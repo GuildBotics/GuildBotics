@@ -157,7 +157,7 @@ const TIMELINE: TicketTimelineResponse = {
       state: "open",
       created_at: at(8),
       closed_at: null,
-      started_at: null,
+      started_at: at(13),
       previous: null,
       // A conversation goes on alongside other work.
       work: [
@@ -349,6 +349,34 @@ describe("TicketTimelinePage", () => {
 
     await user.click(screen.getByRole("link", { name: "1 日全体へ戻る" }));
     expect(await screen.findByText("Other work")).toBeInTheDocument();
+  });
+
+  it("excludes the focused ticket's runs from other work when a pull is shared", async () => {
+    const shared = structuredClone(TIMELINE);
+    const [focused, other] = shared.tickets;
+    const [pull] = focused.pulls;
+    // The API clips each ticket's bars at its own start, so the same trace can
+    // have different times on the two tickets.
+    other.pulls.push({
+      ...pull,
+      work: pull.work.slice(1),
+      reviews: pull.reviews.map((review) => ({ ...review, started_at: at(13, 35) })),
+    });
+    vi.mocked(getTicketTimeline).mockResolvedValue(shared);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderWithProviders(<TicketTimelinePage />, { router: "memory" });
+    await user.click(await screen.findByRole("link", { name: "#445 Timeline" }));
+
+    expect(
+      within(await screen.findByTestId(`track-${pull.url}:reviews`)).getAllByRole("img"),
+    ).toHaveLength(1);
+    const yuki = screen.getByTestId("track-members:yuki");
+    expect(
+      within(yuki)
+        .getAllByRole("img")
+        .map((bar) => bar.getAttribute("aria-label")),
+    ).toEqual([expect.stringMatching(/^Yuki のワークフロー（#446、/)]);
+    expect(within(screen.getByTestId("track-members:aiko")).queryAllByRole("img")).toEqual([]);
   });
 
   it("marks each ticket with how its own work went on", async () => {

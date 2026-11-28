@@ -23,6 +23,12 @@ fn time(v: &Value, key: &str) -> Option<DateTime<Utc>> {
     parse_timestamp(text(v, key)).map(|t| t.to_utc())
 }
 
+fn clip_start(bar: &mut Value, started: DateTime<Utc>) {
+    if time(bar, "started_at").is_some_and(|at| at < started) {
+        bar["started_at"] = started.to_rfc3339().into();
+    }
+}
+
 /// How far back the last thing that ran on a ticket before the window is
 /// looked for, to say what the window's first wait followed.
 const LOOKBACK_DAYS: i64 = 14;
@@ -216,8 +222,13 @@ impl Join<'_> {
         session["mode"] == "workflow" && self.running.contains(text(session, "trace_id"))
     }
 
-    fn bars(&self, session: &Value) -> Vec<Value> {
-        bars(session, self.running(session))
+    fn bars(&self, session: &Value, started: DateTime<Utc>) -> Vec<Value> {
+        let mut bars = bars(session, self.running(session));
+        bars.retain_mut(|bar| {
+            clip_start(bar, started);
+            time(bar, "ended_at").is_some_and(|end| end >= started)
+        });
+        bars
     }
 
     /// A pull request's CI attempts, read once however many rows use them.
@@ -312,7 +323,7 @@ impl Join<'_> {
         for key in order {
             let (repo, number) = key.split_once('#').expect("ticket keys");
             let ticket = (repo.to_owned(), number.to_owned());
-            result.push(self.ticket(&ticket, &worked, &earlier).await?);
+            result.extend(self.ticket(&ticket, &worked, &earlier).await?);
         }
         Ok(result)
     }
@@ -322,9 +333,18 @@ impl Join<'_> {
         ticket: &(String, String),
         worked: &[(Value, Named, Named)],
         earlier: &[(Value, Named, Named)],
-    ) -> AppResult<Value> {
+    ) -> AppResult<Option<Value>> {
         let (repo, key) = ticket;
         let view = self.owner.tickets_get_ticket(repo, key).await?;
+        let Some(started) = view
+            .started_at
+            .as_deref()
+            .and_then(parse_timestamp)
+            .map(|t| t.to_utc())
+            .filter(|t| *t <= self.to)
+        else {
+            return Ok(None);
+        };
         let linked = self
             .all(&format!("timeline-pulls:{repo}#{key}"), |page| {
                 self.owner.tickets_ticket_pulls(repo, key, page)
@@ -408,24 +428,19 @@ impl Join<'_> {
                 continue;
             }
             let session = &part(session);
+            let bars = self.bars(session, started);
             match place(session, links) {
-                Some((i, false)) => rows[i].0.extend(self.bars(session)),
-                Some((i, true)) => rows[i].1.extend(self.bars(session)),
-                None => work.extend(self.bars(session)),
+                Some((i, false)) => rows[i].0.extend(bars),
+                Some((i, true)) => rows[i].1.extend(bars),
+                None => work.extend(bars),
             }
         }
         // The last thing of the ticket that ran before the window since its
         // work started: planning before the start is no work waited on.
-        let started = view
-            .started_at
-            .as_ref()
-            .and_then(|t| time(&json!({"t":t}), "t"));
         let mut previous: Option<Value> = None;
         let mut later = |bar: Value| {
             let end = time(&bar, "ended_at");
-            if started.is_some_and(|s| end >= Some(s))
-                && previous.as_ref().is_none_or(|p| end > time(p, "ended_at"))
-            {
+            if previous.as_ref().is_none_or(|p| end > time(p, "ended_at")) {
                 previous = Some(bar);
             }
         };
@@ -438,7 +453,7 @@ impl Join<'_> {
             }
             let session = &part(session);
             let review = place(session, links).is_some_and(|(_, review)| review);
-            for mut bar in self.bars(session) {
+            for mut bar in self.bars(session, started) {
                 bar["kind"] = if review {
                     json!("review")
                 } else {
@@ -469,8 +484,12 @@ impl Join<'_> {
                 }
             }
             let mut jobs: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-            for a in self.attempts(&pull_repo, number).await? {
+            for mut a in self.attempts(&pull_repo, number).await? {
                 let end = time(&a, "finished_at").unwrap_or_else(Utc::now);
+                if end < started {
+                    continue;
+                }
+                clip_start(&mut a, started);
                 if end < self.from {
                     // Only a job a runner ran was something running.
                     if a["started_at"].is_null() {
@@ -488,13 +507,13 @@ impl Join<'_> {
                 "work":work,"reviews":reviews,
                 "jobs":jobs.into_iter().map(|(name, attempts)| json!({"name":name,"attempts":attempts})).collect::<Vec<_>>()}));
         }
-        events.retain(|e| self.within(time(e, "at")));
+        events.retain(|e| time(e, "at").is_some_and(|at| at >= started && self.within(Some(at))));
         events.sort_by(|a, b| text(a, "at").cmp(text(b, "at")));
-        Ok(
+        Ok(Some(
             json!({"url":view.url,"label":format!("#{}", view.key),"title":view.title,
             "state":view.state,"created_at":view.created_at,"closed_at":view.closed_at,
             "started_at":view.started_at,"previous":previous,"work":work,"pulls":pulls,"events":events}),
-        )
+        ))
     }
 
     /// The tickets of the pull requests open in the window whose CI ran or

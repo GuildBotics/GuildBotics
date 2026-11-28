@@ -111,8 +111,6 @@ describe("the day's first wait", () => {
       [660, 700],
     ]);
     expect(gaps[0]).toMatchObject({ before: null, fromStart: true });
-    // A ticket never moved into progress waited for nothing.
-    expect(ticketGaps(ticket({ started_at: null, work: [work] }), day, 700 * MIN).gaps).toEqual([]);
   });
 
   it("follows what ran last before the day on a ticket already being worked on", () => {
@@ -141,7 +139,6 @@ describe("the open span and the ticket's bars", () => {
       end: 120 * MIN,
     });
     expect(openSpan(ticket({ closed_at: at(-10) }), day, day.end)).toBeNull();
-    expect(openSpan(ticket({ started_at: null }), day, day.end)).toBeNull();
   });
 
   it("starts a CI job's bar when a runner took it, so its queue time is a gap", () => {

@@ -3,7 +3,7 @@
 use super::*;
 use branvil::test_support::input;
 use gb_observability::{
-    interactive::{InteractiveSessions, SessionCommand},
+    interactive::{InteractiveSession, InteractiveSessions, SessionCommand},
     redaction::Redactor,
     runs::{Completion, RunCompletion, RunFinish, RunRecord, RunResult, RunState, RunStore},
 };
@@ -37,7 +37,12 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
         )
         .await;
     let other = hub
-        .ticket("acme/demo", json!({"title":"Talked about"}), None, "ready")
+        .ticket(
+            "acme/demo",
+            json!({"title":"Talked about"}),
+            None,
+            "in_progress",
+        )
         .await;
     let touched = hub
         .ticket("acme/demo", json!({"title":"Only touched"}), None, "ready")
@@ -69,7 +74,7 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
         .unwrap();
     // A ticket whose only movement is its CI: no session works on it.
     let ci_only = hub
-        .ticket("acme/demo", json!({"title":"CI only"}), None, "ready")
+        .ticket("acme/demo", json!({"title":"CI only"}), None, "in_progress")
         .await;
     let ci_head = hub.commit_check_pipeline("acme/demo", "ticket/4", Some(&main));
     hub.pull(
@@ -82,7 +87,12 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
         .await;
     // A ticket whose CI only waited in the queue: no runner ran anything.
     let queued = hub
-        .ticket("acme/demo", json!({"title":"Queued only"}), None, "ready")
+        .ticket(
+            "acme/demo",
+            json!({"title":"Queued only"}),
+            None,
+            "in_progress",
+        )
         .await;
     let queued_head = hub.commit_check_pipeline("acme/demo", "ticket/5", Some(&main));
     hub.pull(
@@ -92,6 +102,26 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
     )
     .await;
     hub.check("acme/demo", "ticket/5", &queued_head, None).await;
+    let planning = hub
+        .ticket(
+            "acme/demo",
+            json!({"title":"Planning only","interactive":true}),
+            None,
+            "ready",
+        )
+        .await;
+    let unstarted_ci = hub
+        .ticket("acme/demo", json!({"title":"Unstarted CI"}), None, "ready")
+        .await;
+    let unstarted_head = hub.commit_check_pipeline("acme/demo", "ticket/7", Some(&main));
+    hub.pull(
+        &alice,
+        "acme/demo",
+        json!({"head":"ticket/7","title":"Unstarted CI","tickets":[{"url":unstarted_ci}]}),
+    )
+    .await;
+    hub.check("acme/demo", "ticket/7", &unstarted_head, Some("success"))
+        .await;
     let owner = hub.data().owner();
     owner
         .tickets_add_comment("acme/demo", "1", input(json!({"body":"Go ahead"})))
@@ -114,6 +144,22 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
     let (stopped, done) = (at(20), at(55));
     // Two days before, before its work started: planning, not work waited on.
     let (before, before_end) = (at(-2 * 24 * 60), at(-2 * 24 * 60 + 15));
+    let started_at = |key: &'static str| {
+        let owner = owner.clone();
+        async move {
+            owner
+                .tickets_get_ticket("acme/demo", key)
+                .await
+                .unwrap()
+                .started_at
+                .unwrap()
+        }
+    };
+    let started = parse(&json!(started_at("1").await)).to_utc();
+    let other_started = parse(&json!(started_at("2").await)).to_utc();
+    let paused = other_started + chrono::Duration::microseconds(1);
+    let resumed =
+        chrono::DateTime::from_timestamp_micros(chrono::Utc::now().timestamp_micros()).unwrap();
     let workspace = f.workspace();
     let writes =
         gb_base::shared_writes::SharedWrites::new(f.root.join("identity"), Some(workspace.clone()));
@@ -180,8 +226,8 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
                     "timestamp":at(15),"attributes":{"target.url":touched,"target.kind":"ticket"}}),
                 &redactor,
             )?;
-            // Started two days ago and stopped; resumed half an hour ago and
-            // still going on, with nothing recorded since its resumption.
+            // Began before the ticket moved into progress, paused, and is now
+            // on its second stretch with nothing recorded since it resumed.
             runs.start(
                 w,
                 run("running", "alice", &other, "ticket", &at(-2 * 24 * 60 - 5)),
@@ -190,12 +236,12 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
             runs.finish(
                 w,
                 "running",
-                finish(RunState::Deferred, &at(-2 * 24 * 60 + 10)),
+                finish(RunState::Deferred, &paused.to_rfc3339()),
                 &redactor,
             )?;
             runs.start(
                 w,
-                run("running", "alice", &other, "ticket", &at(-30)),
+                run("running", "alice", &other, "ticket", &resumed.to_rfc3339()),
                 &redactor,
             )?;
             // One conversation that worked on both tickets.
@@ -207,33 +253,67 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
                 now + chrono::Duration::minutes(56),
                 chrono::Duration::minutes(30),
             )?;
-            // From the ticket on to the other one.
-            for (target, minute) in [(&ticket, 57), (&other, 58), (&other, 59)] {
-                InteractiveSessions::open(&workspace).record(
+            let interactive = InteractiveSessions::open(&workspace);
+            let record = |w: &mut _,
+                          session: &InteractiveSession,
+                          command: &str,
+                          target: &str,
+                          when: &str| {
+                interactive.record(
                     w,
-                    &session,
+                    session,
                     SessionCommand {
-                        command: "member ticket comment",
+                        command,
                         status: "succeeded",
                         attributes: [
-                            ("target.url".into(), target.clone()),
+                            ("target.url".into(), target.into()),
                             ("target.kind".into(), "ticket".into()),
                         ]
                         .into(),
-                        now: &at(minute),
+                        now: when,
                     },
                     &redactor,
+                )
+            };
+            // From the ticket on to the other one.
+            for (target, minute) in [(&ticket, 57), (&other, 58), (&other, 59)] {
+                record(w, &session, "member ticket comment", target, &at(minute))?;
+            }
+            for command in ["create", "comment", "update", "assign"] {
+                record(
+                    w,
+                    &session,
+                    &format!("member ticket {command}"),
+                    &planning,
+                    &at(60),
+                )?;
+            }
+            for (thread, first, last) in [("before", -10, -5), ("across", -2, 2)] {
+                let session = interactive.start_or_touch(
+                    w,
+                    "bob",
+                    "host",
+                    thread,
+                    started + chrono::Duration::minutes(first),
+                    chrono::Duration::minutes(30),
+                )?;
+                record(
+                    w,
+                    &session,
+                    "member ticket comment",
+                    &ticket,
+                    &(started + chrono::Duration::minutes(last)).to_rfc3339(),
                 )?;
             }
             Ok(())
         })
         .unwrap();
 
-    let query = url::form_urlencoded::Serializer::new(String::new())
+    let day = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("start", &(now - chrono::Duration::days(1)).to_rfc3339())
         .append_pair("end", &(now + chrono::Duration::days(1)).to_rfc3339())
         .finish();
-    let timeline = f.get(&format!("/ticket-timeline?{query}")).await;
+    let timeline = f.get(&format!("/ticket-timeline?{day}")).await;
     let tickets = timeline["tickets"].as_array().unwrap();
     assert_eq!(
         timeline["summary"],
@@ -258,8 +338,11 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
     // that is not what its first wait follows.
     assert!(first_ticket["started_at"].is_string(), "{first_ticket}");
     assert!(first_ticket["previous"].is_null(), "{first_ticket}");
-    // The other ticket was never started.
-    assert!(by_url(&other)["started_at"].is_null(), "{}", by_url(&other));
+    let work = first_ticket["work"].as_array().unwrap();
+    let talk: Vec<_> = work.iter().filter(|b| b["mode"] == "interactive").collect();
+    assert_eq!(talk.len(), 2, "{first_ticket}");
+    assert!(talk.iter().any(|b| parse(&b["started_at"]) == started
+        && parse(&b["ended_at"]) == started + chrono::Duration::minutes(2)));
     let pr = &first_ticket["pulls"][0];
     assert_eq!(pr["url"], pull);
     assert_eq!(pr["person_id"], "alice");
@@ -315,7 +398,12 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
     // each for its part: the ticket from the start, the other one after it.
     for (t, (first, last)) in [(by_url(&ticket), (56, 57)), (by_url(&other), (57, 59))] {
         let work = t["work"].as_array().unwrap();
-        let talk: Vec<_> = work.iter().filter(|b| b["mode"] == "interactive").collect();
+        let talk: Vec<_> = work
+            .iter()
+            .filter(|b| {
+                b["mode"] == "interactive" && parse(&b["ended_at"]) == parse(&json!(at(last)))
+            })
+            .collect();
         assert_eq!(talk.len(), 1, "{t}");
         assert_eq!(
             (parse(&talk[0]["started_at"]), parse(&talk[0]["ended_at"])),
@@ -339,8 +427,8 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
     assert_eq!(
         stretches(&running),
         [
-            (parse(&json!(at(-2 * 24 * 60 - 5))), false),
-            (parse(&json!(at(-30))), true)
+            (other_started.into(), false),
+            (resumed.fixed_offset(), true)
         ],
         "{running:?}"
     );
@@ -348,14 +436,49 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
     // Seen in a window that ended before it resumed, its wait stays open.
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("start", &(now - chrono::Duration::days(3)).to_rfc3339())
-        .append_pair("end", &at(-2 * 24 * 60 + 60))
+        .append_pair(
+            "end",
+            &(paused + chrono::Duration::microseconds(1)).to_rfc3339(),
+        )
         .finish();
     let past = runs_on(&f.get(&format!("/ticket-timeline?{query}")).await);
     assert_eq!(stretches(&past), stretches(&running), "{past:?}");
-    assert_eq!(
-        parse(&past[0]["ended_at"]),
-        parse(&json!(at(-2 * 24 * 60 + 10)))
-    );
+    assert_eq!(parse(&past[0]["ended_at"]), paused);
+    // A historical window ending before the ticket started has no ticket row,
+    // even though it contains the planning conversation.
+    let before_start = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair(
+            "start",
+            &(started - chrono::Duration::hours(1)).to_rfc3339(),
+        )
+        .append_pair(
+            "end",
+            &(started - chrono::Duration::minutes(1)).to_rfc3339(),
+        )
+        .finish();
+    let historical = f.get(&format!("/ticket-timeline?{before_start}")).await;
+    assert_eq!(historical["tickets"], json!([]), "{historical}");
+
+    // Once the CI-only ticket starts, a later attempt counts, while an
+    // attempt that finished before it started stays out of the chart.
+    owner
+        .tickets_put_on_board("acme/demo", "7", input(json!({"lane":"in_progress"})))
+        .await
+        .unwrap();
+    hub.check("acme/demo", "ticket/7", &unstarted_head, Some("success"))
+        .await;
+    let after_start = f.get(&format!("/ticket-timeline?{day}")).await;
+    let current = after_start["tickets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["url"] == unstarted_ci)
+        .unwrap();
+    let attempts = current["pulls"][0]["jobs"][0]["attempts"]
+        .as_array()
+        .unwrap();
+    assert_eq!(attempts.len(), 1, "{current}");
+    assert_eq!(attempts[0]["attempt"], 2);
     // Later, a window with only the merge of the CI-only ticket's pull request.
     let late = chrono::Utc::now();
     hub.merge("acme/demo", 2, &ci_head, &main).await;

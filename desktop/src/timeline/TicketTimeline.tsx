@@ -327,15 +327,15 @@ function TimelineChart({
     const name = `${ticket.label} ${ticket.title}`;
     const merges = ticket.pulls.flatMap((pull) => {
       const at = Date.parse(pull.merged_at ?? "");
-      return Number.isNaN(at)
-        ? []
-        : [
+      return at >= Date.parse(ticket.started_at)
+        ? [
             {
               at,
               url: pull.url,
               label: t("timeline.milestone.merged", { pull: pull.label, time: clock(at) }),
             },
-          ];
+          ]
+        : [];
     });
     rows.push({
       key,
@@ -617,14 +617,18 @@ export function memberRows(
   ticket: TicketTimelineTicket,
   day: Span,
 ): Row[] {
-  const own = sessionBars(
-    [ticket.work, ...ticket.pulls.flatMap((pull) => [pull.work, pull.reviews])].flat(),
-  ).filter((bar) => shows(bar, day));
+  const ownSessions = [
+    ticket.work,
+    ...ticket.pulls.flatMap((pull) => [pull.work, pull.reviews]),
+  ].flat();
+  const ownTraces = new Set(ownSessions.map((bar) => bar.trace_id));
+  const own = sessionBars(ownSessions).filter((bar) => shows(bar, day));
   const people = [...new Set(own.map((bar) => bar.person_id).filter(Boolean))];
   if (!people.length) return [];
   // Only runs: a member keeps working in a conversation alongside other
   // work, so one elsewhere does not mean it was busy.
-  const runs = (bars: TicketTimelineBar[]) => bars.filter((bar) => bar.mode === "workflow");
+  const runs = (bars: TicketTimelineBar[]) =>
+    bars.filter((bar) => bar.mode === "workflow" && !ownTraces.has(bar.trace_id));
   const elsewhere = data.tickets
     .filter((other) => other.url !== ticket.url)
     .flatMap((other) =>
