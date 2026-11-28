@@ -1629,6 +1629,8 @@ mod build_tests {
             ],
         }
     }
+    // This fixture installs the runtime embedded in Hub builds.
+    #[cfg(feature = "host")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn a_snapshot_build_can_report_a_missing_local_image_on_a_worker() {
         let workspace = tempfile::tempdir().unwrap();
@@ -3078,7 +3080,8 @@ impl Drop for InputBridge {
     }
 }
 
-#[cfg(test)]
+// This test runs the Linux guest script directly with the host's Python.
+#[cfg(all(test, unix))]
 mod private_files_tests {
     use super::PRIVATE_FILES;
     use std::io::Write;
@@ -3111,16 +3114,13 @@ mod private_files_tests {
         assert!(result.status.success());
         let files: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
         assert_eq!(files[path.to_str().unwrap()], "Zml4dHVyZQ==");
-        #[cfg(unix)]
-        {
-            std::fs::remove_file(&path).unwrap();
-            std::os::unix::fs::symlink(&root, &path).unwrap();
-            assert!(!invoke("get", serde_json::json!([path])).status.success());
-        }
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&root, &path).unwrap();
+        assert!(!invoke("get", serde_json::json!([path])).status.success());
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, unix, feature = "host"))]
 mod real_device;
 
 #[cfg(test)]
