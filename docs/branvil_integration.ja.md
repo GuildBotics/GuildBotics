@@ -1,4 +1,4 @@
-# Branvil ランナーでメンバーの run を動かす
+# 登録済みランナーでメンバーの run を動かす
 
 Microsandbox が使える Windows または Linux マシンを、GuildBotics の SSH
 転送で Hub につなぎます。`guildbotics runner join` を実行し、表示された

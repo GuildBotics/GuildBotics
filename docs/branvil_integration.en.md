@@ -1,4 +1,4 @@
-# Running member work on a Branvil runner
+# Running member work on a registered runner
 
 On a Windows or Linux machine with a working Microsandbox runtime, connect
 to the Hub using the GuildBotics SSH forwarding setup and run
