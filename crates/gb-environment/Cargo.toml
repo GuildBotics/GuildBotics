@@ -13,7 +13,8 @@ autotests = false
 
 [features]
 default = ["host"]
-host = ["dep:gb-vm", "gb-vm/host"]
+host = ["vm", "gb-vm/embed-runtime"]
+vm = ["gb-vm/host"]
 [dependencies]
 iana-time-zone = "0.1.65"
 chrono-tz = { version = "0.10", default-features = false }

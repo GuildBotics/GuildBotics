@@ -876,13 +876,22 @@ The connection badge separately shows whether the Hub can still reach the
 runner through its reports.
 
 The selected runner's settings group its concurrency, memory reserve, and CPU
-multiplier under **Whole machine**. VM CPU and memory, work directory space,
+multiplier under **Whole machine**. These limits apply to CI jobs and member runs together.
+VM CPU and memory, work directory space,
 time limit, and cache size are under **One CI job**. The Hub saves the switch
 and any resource override together under `[ci.runner_limits.<name>]` in
 `config.toml`. A runner without a resource override inherits the
 `[ci.executor]` defaults, even if it has a saved switch. A successful claim
 snapshots the job's resources. The next claim uses the current settings.
 Remote runners set their own `work_dir`.
+
+The **Member runs** switch defaults to on for the Hub and off for other
+runners. An enrolled runner builds the Hub's snapshot recipe before claiming
+member work. It claims eligible CI jobs before member work and keeps each
+member checkout on the machine that ran it. After ten minutes in which that
+machine cannot start the next run, the Hub can place the work on another
+machine and reconstruct it from the published Git branch. See the
+[runner setup](../../../docs/branvil_integration.en.md).
 
 A runner that is no longer used (a retired or replaced machine) can be
 deleted from the runner list under Settings → CI after a confirmation. The

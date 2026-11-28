@@ -101,6 +101,9 @@ fn remaining(deadline: Instant) -> Result<Duration> {
 /// Only the running command can implement this authority. Credentials are
 /// deliberately absent from its arguments and result.
 pub trait Guest: Send + Sync {
+    fn location(&self) -> Option<(&str, &str)> {
+        None
+    }
     fn path(&self, path: &Path) -> Result<String> {
         Ok(path.to_string_lossy().into())
     }
@@ -1118,9 +1121,16 @@ impl Workspace<'_> {
         self.run(path, args, input, MAX_OUTPUT).await?.checked()
     }
     fn record_path(&self, slot: &str) -> PathBuf {
-        self.host_root
-            .join("checkouts")
-            .join(format!("{slot}.json"))
+        self.checkout_records().join(format!("{slot}.json"))
+    }
+    fn checkout_records(&self) -> PathBuf {
+        match self.guest.location() {
+            Some(location) => self
+                .host_root
+                .join("runner-checkouts")
+                .join(digest(location)),
+            None => self.host_root.join("checkouts"),
+        }
     }
     fn save(&self, slot: &str, record: &Checkout) -> Result<()> {
         gb_base::files::atomic_write(
@@ -1130,7 +1140,7 @@ impl Workspace<'_> {
         .map_err(io_error)
     }
     fn records(&self) -> Result<BTreeMap<String, Checkout>> {
-        let root = self.host_root.join("checkouts");
+        let root = self.checkout_records();
         std::fs::create_dir_all(&root).map_err(io_error)?;
         let mut result = BTreeMap::new();
         for entry in std::fs::read_dir(root).map_err(io_error)? {
@@ -1452,7 +1462,10 @@ EOF"#;
         }
         let slot = owned.or_else(|| idle.first().cloned()).unwrap_or_else(|| {
             (0u64..)
-                .map(|n| digest((repository, n)))
+                .map(|n| match self.guest.location() {
+                    Some(location) => digest((repository, n, location)),
+                    None => digest((repository, n)),
+                })
                 .find(|s| !records.contains_key(s))
                 .unwrap()
         });

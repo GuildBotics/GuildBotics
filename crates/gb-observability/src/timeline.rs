@@ -283,7 +283,11 @@ pub fn build(
         let duration = (end - start)
             .num_microseconds()
             .expect("bounded datetime range");
-        sessions.push(json!({"trace_id":id,"person_id":lifecycle["person_id"],"source":lifecycle["source"],"command":lifecycle["command"],"workflow":"","title":title,"mode":if interactive {"interactive"} else {"workflow"},"status":status.resolve(),"started_at":iso_timestamp(start),"ended_at":iso_timestamp(end),"duration_seconds":(duration as f64/1_000_000.0).max(0.0),"links":session_links,"rate_limit":rate,"detail_available":detail(id)}));
+        let mut session = json!({"trace_id":id,"person_id":lifecycle["person_id"],"source":lifecycle["source"],"command":lifecycle["command"],"workflow":"","title":title,"mode":if interactive {"interactive"} else {"workflow"},"status":status.resolve(),"started_at":iso_timestamp(start),"ended_at":iso_timestamp(end),"duration_seconds":(duration as f64/1_000_000.0).max(0.0),"links":session_links,"rate_limit":rate,"detail_available":detail(id)});
+        if let Some(runner) = attrs.get("runner").and_then(Value::as_str) {
+            session["runner"] = runner.into();
+        }
+        sessions.push(session);
         let session = sessions.last_mut().expect("just pushed");
         // Only a resumed run has more than one stretch to tell apart.
         if segments.len() > 1 {

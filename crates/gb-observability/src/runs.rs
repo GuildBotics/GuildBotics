@@ -119,6 +119,25 @@ pub struct RunCompletion<'a> {
     pub now: &'a str,
 }
 impl RunStore {
+    pub fn record_runner(
+        &self,
+        writer: &mut Writer<'_>,
+        id: &str,
+        runner: &str,
+        lost_checkout: bool,
+    ) -> anyhow::Result<()> {
+        writer.check(&self.path(id)?)?;
+        if let Some(mut record) = self.read(id)? {
+            record.attributes.insert("runner".into(), runner.into());
+            if lost_checkout {
+                record
+                    .attributes
+                    .insert("runner_lost_checkout".into(), "true".into());
+            }
+            self.save(writer, record)?;
+        }
+        Ok(())
+    }
     /// Called only while the server owns an idle workspace, before admission.
     pub fn interrupt_running(
         &self,

@@ -216,6 +216,8 @@ export const resources = {
       },
       activity: {
         title: "Activity",
+        runner: "Runner {{name}}",
+        hub: "Hub",
         search: "Search activity",
         searchPlaceholder: "command / member / #42 / URL...",
         previous: "Previous period",
@@ -1742,6 +1744,8 @@ export const resources = {
       },
       activity: {
         title: "アクティビティ",
+        runner: "ランナー {{name}}",
+        hub: "Hub",
         search: "アクティビティ検索",
         searchPlaceholder: "コマンド / メンバー / #42 / URL...",
         previous: "前の期間",

@@ -45,6 +45,10 @@ struct RunState<'a> {
     workspace: Option<&'a PathBuf>,
     work: &'a tokio_util::task::TaskTracker,
     cancelled: &'a tokio_util::sync::CancellationToken,
+    member_runs: Option<(
+        std::sync::Arc<crate::runner_member::hub::Hub>,
+        branvil::api::DataApi,
+    )>,
 }
 
 /// How a run that started did not succeed, as its trace records it.
@@ -142,6 +146,25 @@ async fn served_returned(
     admitted: tokio::sync::OwnedRwLockReadGuard<()>,
     returned: gb_environment::worktree::transfer::Returned,
 ) -> Result<Ran, Response> {
+    if api.branvil.get().is_some_and(|data| {
+        if is_manual_ticket(&request) {
+            !data.member_runs_enabled()
+        } else {
+            !data.hub_member_runs_enabled()
+        }
+    }) {
+        let language = i18n::language(
+            headers
+                .get("x-guildbotics-language")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or(""),
+        );
+        return Err(
+            ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "command_error", headers)
+                .reason(i18n::t(language, "cli.server.member_runners_disabled", &[]))
+                .into_response(),
+        );
+    }
     let active = api.selected();
     let workspace = crate::workspace::for_request(api, headers).await?;
     let selected = if active.workspace == workspace {
@@ -166,6 +189,11 @@ async fn served_returned(
         workspace: selected.workspace.as_ref(),
         work: &api.work,
         cancelled: &api.cancelled,
+        member_runs: api
+            .branvil
+            .get()
+            .cloned()
+            .map(|data| (api.auth.member_runs.clone(), data)),
     };
     if launch
         .attributes
@@ -486,7 +514,7 @@ async fn start(
         }
         trace
     };
-    if request.command == crate::ticket_selector::COMMAND && request.args.is_empty() {
+    if is_manual_ticket(&request) {
         let config = configuration.clone();
         return manual_ticket(api, headers, &person.person_id, config, place, opened).await;
     }
@@ -561,6 +589,7 @@ async fn start(
     let worker_capture = failure_capture.clone();
     let (workspace, cancelled) = (workspace.clone(), api.cancelled.clone());
     let member = api.member.clone();
+    let member_runs = api.member_runs.clone();
     let keychain = api.keychain.clone();
     let mut admission = crate::execution::Admission {
         generation: None,
@@ -580,6 +609,7 @@ async fn start(
             // caller who goes away.
             let _place = place;
             admission.generation = Some(generation.clone());
+            let writes = admission.writes.clone();
             let execution =
                 crate::execution::Execution::enter(admission, generation.draining.clone()).await?;
             let execute = Box::pin(execute(&workspace, async {
@@ -587,6 +617,45 @@ async fn start(
                 if let Some(refusal) = device.refusal.clone() {
                     return Err(failed(Failure::Command(refusal), language));
                 }
+                let _reservation = if let Some((hub, data)) = member_runs {
+                    let work = crate::runner_member::hub::Work {
+                        id: command.run_id.clone(),
+                        key: command.run_id.clone(),
+                        repository: String::new(),
+                        subject: None,
+                        snapshot: None,
+                        allocation: gb_runner::ci::api::Usage {
+                            slots: 1,
+                            cpus: device.resources.cpus.into(),
+                            memory_mib: device.resources.memory_mib.into(),
+                        },
+                    };
+                    let (placement, reservation) = hub
+                        .reserve(&data, work, &cancelled)
+                        .await
+                        .map_err(|error| {
+                            let key = if matches!(
+                                error,
+                                crate::dispatcher::DispatchFailure::RunnersDisabled
+                            ) {
+                                "cli.server.member_runners_disabled"
+                            } else {
+                                "cli.server.member_runner_interrupted"
+                            };
+                            failed(Failure::Command(Sentence::key(key)), language)
+                        })?;
+                    let _ = writes.transaction(|writer| {
+                        gb_observability::runs::RunStore::open(&workspace).record_runner(
+                            writer,
+                            &command.run_id,
+                            placement.runner(),
+                            false,
+                        )
+                    });
+                    Some(reservation)
+                } else {
+                    None
+                };
                 let mut services = crate::host_window::prepare_command(
                     &host,
                     &workspace,
@@ -724,6 +793,10 @@ async fn execute<T>(workspace: &Path, run: impl std::future::Future<Output = T>)
     result
 }
 
+fn is_manual_ticket(request: &RunRequest) -> bool {
+    request.command == crate::ticket_selector::COMMAND && request.args.is_empty()
+}
+
 async fn manual_ticket(
     api: &RunState<'_>,
     headers: &HeaderMap,
@@ -784,6 +857,18 @@ async fn manual_ticket(
         }
         Err(Refused::Dispatch(DispatchFailure::Cancelled)) => {
             return Err(error(StatusCode::SERVICE_UNAVAILABLE, "command_cancelled")
+                .context(traced)
+                .into_response());
+        }
+        Err(Refused::Dispatch(
+            failure @ (DispatchFailure::RunnersDisabled | DispatchFailure::Interrupted),
+        )) => {
+            let key = match failure {
+                DispatchFailure::RunnersDisabled => "cli.server.member_runners_disabled",
+                _ => "cli.server.member_runner_interrupted",
+            };
+            return Err(error(StatusCode::SERVICE_UNAVAILABLE, "command_error")
+                .reason(crate::i18n::t(language, key, &[]))
                 .context(traced)
                 .into_response());
         }
@@ -967,6 +1052,77 @@ pub(crate) fn internal(what: &str, error_type: &str) -> Response {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn manual_ticket_can_use_a_remote_runner_and_reports_disabled_in_both_languages() {
+        use branvil::test_support::Fixture;
+        use serde_json::{Value, json};
+
+        let root = tempfile::tempdir().unwrap();
+        let native = crate::member::native::tests::fixture(root.path());
+        for remote in [false, true] {
+            let (fixture, ()) = Fixture::configured("owner", |root| {
+                std::fs::write(root.join("config.toml"), format!(
+                    "[ci.runner_limits.hub-runner]\nmember_runs_enabled = false\n[ci.runner_limits.runner-fixture]\nmember_runs_enabled = {remote}\n"
+                )).unwrap();
+            }).await;
+            let mut api = crate::api::Api::for_test(
+                root.path(),
+                crate::api::Selected {
+                    workspace: Some(native.workspace.clone()),
+                    ..Default::default()
+                },
+            );
+            api.home = root.path().join("home");
+            std::fs::create_dir_all(&api.home).unwrap();
+            api.identity_root = native.identity_root.clone();
+            assert!(api.branvil.set(fixture.data()).is_ok());
+            let api = std::sync::Arc::new(api);
+            for (language, text) in [
+                ("en", "Member runs are disabled on every eligible machine."),
+                (
+                    "ja",
+                    "この実行を担当できるすべてのマシンでメンバーの run が停止中です。",
+                ),
+            ] {
+                let mut headers = axum::http::HeaderMap::new();
+                headers.insert("x-guildbotics-language", language.parse().unwrap());
+                for (command, enabled) in [
+                    (crate::ticket_selector::COMMAND, remote),
+                    ("fixture", false),
+                ] {
+                    let request = serde_json::from_value(json!({
+                        "command": command, "preflight": true, "person": "aiko",
+                    }))
+                    .unwrap();
+                    let result = super::served_returned(
+                        &api,
+                        &headers,
+                        request,
+                        super::Launch::manual(command),
+                        api.admit().unwrap(),
+                        Default::default(),
+                    )
+                    .await;
+
+                    if enabled {
+                        assert!(result.is_ok(), "remote-only ticket preflight refused");
+                    } else {
+                        let response = result.err().expect("all eligible runners are disabled");
+                        assert_eq!(
+                            response.status(),
+                            axum::http::StatusCode::SERVICE_UNAVAILABLE
+                        );
+                        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+                            .await
+                            .unwrap();
+                        let body: Value = serde_json::from_slice(&bytes).unwrap();
+                        assert!(body.to_string().contains(text), "{language}: {body}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn working_directories_expand_home_and_admit_only_absolute_paths() {
         let root = tempfile::tempdir().unwrap();

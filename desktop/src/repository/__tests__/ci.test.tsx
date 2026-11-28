@@ -40,6 +40,7 @@ const LIMITS = {
 const HUB_RUNNER: CiRunner = {
   name: "hub-runner",
   ci_state: "enabled",
+  member_runs_enabled: true,
   connection: "online",
   last_seen_at: "2026-10-18T05:00:00.000Z",
   executor: "microsandbox",
@@ -59,6 +60,7 @@ const HUB_RUNNER: CiRunner = {
 const REMOTE_RUNNER: CiRunner = {
   ...HUB_RUNNER,
   name: "desktop-runner",
+  member_runs_enabled: false,
   connection: "offline",
   architecture: "amd64",
   version: "older-build",
@@ -71,6 +73,7 @@ const REMOTE_RUNNER: CiRunner = {
 const NEW_RUNNER: CiRunner = {
   name: "new-runner",
   ci_state: "enabled",
+  member_runs_enabled: false,
   connection: "never_seen",
   last_seen_at: null,
   executor: null,
@@ -521,6 +524,33 @@ describe("CI settings", () => {
     expect(window.location.pathname).toBe("/workspaces/acme/repos/demo/settings");
     expect(await screen.findByRole("tab", { name: "CI", selected: true })).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: /^Network for jobs/ })).not.toBeChecked();
+  });
+
+  it("switches member work independently from CI", async () => {
+    const path = "/api/v1/admin/ci/runners/desktop-runner/member-runs";
+    const settings = (member_runs_enabled: boolean) => ({
+      ...CI,
+      runner: {
+        ...CI.runner,
+        runners: [HUB_RUNNER, { ...REMOTE_RUNNER, member_runs_enabled }],
+      },
+    });
+    const fake = fakeApi({
+      ...SHELL,
+      "GET /api/v1/admin/ci": [json(200, settings(false)), json(200, settings(true))],
+      [`PUT ${path}`]: json(200, settings(true)),
+    });
+    const user = userEvent.setup();
+    renderApp("/settings/repositories/ci");
+    const list = await screen.findByRole("list", { name: "Runners" });
+    expect(screen.getByRole("switch", { name: "Member runs" })).toBeChecked();
+    await user.click(within(list).getByRole("radio", { name: REMOTE_RUNNER.name }));
+    const toggle = screen.getByRole("switch", { name: "Member runs" });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(fake.calls("PUT", path)[0]?.body).toEqual({ enabled: true });
+    expect(screen.getByRole("switch", { name: "CI" })).toBeChecked();
   });
 
   it("switches CI for the selected runner and shows draining separately from contact", async () => {

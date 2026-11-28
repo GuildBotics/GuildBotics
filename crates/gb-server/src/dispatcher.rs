@@ -7,18 +7,28 @@ use gb_wire::{CommandFailure, CommandReply, WorkflowInvocation};
 use std::{path::PathBuf, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
+type VmAdmission = (
+    crate::runner_member::hub::Placement,
+    Option<String>,
+    crate::runner_member::hub::Registration,
+);
+
 #[derive(Debug)]
 pub enum DispatchFailure {
     Environment(Failure),
     Guest(Box<CommandFailure>),
     InvalidCommand,
     Cancelled,
+    Interrupted,
+    RunnersDisabled,
     Service(gb_base::service::ServiceError),
     Journal,
 }
 impl DispatchFailure {
     pub fn deferred(&self, source: &str) -> bool {
-        source != "manual" && matches!(self, Self::Service(error) if error.is_unavailable())
+        source != "manual"
+            && (matches!(self, Self::RunnersDisabled | Self::Interrupted)
+                || matches!(self, Self::Service(error) if error.is_unavailable()))
     }
 }
 impl gb_observability::Failure for DispatchFailure {
@@ -30,6 +40,7 @@ impl gb_observability::Failure for DispatchFailure {
             Self::Guest(failure) => failure.type_.clone(),
             Self::Environment(Failure::Runtime(_)) => "AgentRuntimeError".into(),
             Self::Cancelled => "CancelledError".into(),
+            Self::Interrupted => "InterruptedError".into(),
             Self::Service(error) => if error.is_unavailable() {
                 "ServiceUnavailable"
             } else if error.is_not_found() {
@@ -46,6 +57,8 @@ impl gb_observability::Failure for DispatchFailure {
     fn code(&self) -> &str {
         match self {
             Self::Cancelled => "cancelled",
+            Self::Interrupted => "member_runner_interrupted",
+            Self::RunnersDisabled => "member_runners_disabled",
             Self::Guest(failure)
                 if failure
                     .cli_agent_result
@@ -67,6 +80,7 @@ pub struct Dispatcher {
     pub host: Arc<Host>,
     pub workspace: PathBuf,
     pub member: Option<Arc<crate::member::Backend>>,
+    pub(crate) remote: Option<(Arc<crate::runner_member::hub::Hub>, branvil::api::DataApi)>,
 }
 
 /// Executes a resolved command. Drivers must settle their resources before
@@ -223,6 +237,31 @@ impl Dispatcher {
         if let Some(refusal) = device.refusal.clone() {
             return Err(DispatchFailure::Environment(Failure::Command(refusal)));
         }
+        let registration = if let Some((hub, branvil)) = &self.remote {
+            self.admit_vm(hub, branvil, &command, &device, cancelled)
+                .await?
+        } else {
+            None
+        };
+        if let Some((placement, snapshot, _)) = &registration {
+            let lost_checkout = self
+                .remote
+                .as_ref()
+                .is_some_and(|(hub, _)| hub.lost_checkout(&command.run_id));
+            self.record_runner(&command.run_id, placement.runner(), lost_checkout);
+            if let crate::runner_member::hub::Placement::Remote(lease) = placement {
+                return lease
+                    .execute(
+                        self,
+                        &command,
+                        &device,
+                        lease.slot().to_owned(),
+                        snapshot.clone().expect("remote snapshot"),
+                        cancelled,
+                    )
+                    .await;
+            }
+        }
         let services = crate::host_window::prepare_command(
             &self.host,
             &self.workspace,
@@ -235,6 +274,19 @@ impl Dispatcher {
         )
         .await
         .map_err(|error| DispatchFailure::Environment(Failure::Command(Sentence::Text(error))))?;
+        if let Some((
+            crate::runner_member::hub::Placement::Hub {
+                checkout: Some(slot),
+            },
+            _,
+            _,
+        )) = &registration
+        {
+            services
+                .session
+                .guest_process
+                .set_location("hub-runner".into(), slot.clone());
+        }
         let run = gb_environment::run(
             &self.host,
             &self.workspace,
@@ -249,6 +301,106 @@ impl Dispatcher {
         };
         services.settle().await;
         result
+    }
+
+    async fn admit_vm(
+        &self,
+        hub: &Arc<crate::runner_member::hub::Hub>,
+        branvil: &branvil::api::DataApi,
+        command: &Command,
+        device: &gb_environment::device::Device,
+        cancelled: &CancellationToken,
+    ) -> Result<Option<VmAdmission>, DispatchFailure> {
+        use crate::runner_member::hub::Work;
+        use sha2::{Digest, Sha256};
+        let snapshot = self.remote_snapshot(command, device)?;
+        let repository = if snapshot.is_some() {
+            ["tickets", "pulls"]
+                .into_iter()
+                .find_map(|kind| branvil.item_of(&command.work_identity, kind))
+                .map(|(repo, _)| repo)
+        } else {
+            None
+        };
+        let key = loopback_auth::hex(&Sha256::digest(
+            serde_json::to_vec(&(
+                &self.workspace,
+                &command.person_id,
+                &command.work_kind,
+                &command.work_identity,
+            ))
+            .map_err(|_| DispatchFailure::Journal)?,
+        ));
+        let request = Work {
+            id: command.run_id.clone(),
+            key: key.clone(),
+            repository: repository
+                .map(|repo| format!("{}:{}:{repo}", self.workspace.display(), command.person_id))
+                .unwrap_or_else(|| key.clone()),
+            subject: snapshot.as_ref().map(|_| command.work_identity.clone()),
+            snapshot: snapshot.clone(),
+            allocation: gb_runner::ci::api::Usage {
+                slots: 1,
+                cpus: device.resources.cpus.into(),
+                memory_mib: device.resources.memory_mib.into(),
+            },
+        };
+        let (placement, registration) = hub.reserve(branvil, request, cancelled).await?;
+        Ok(Some((placement, snapshot, registration)))
+    }
+
+    fn remote_snapshot(
+        &self,
+        command: &Command,
+        device: &gb_environment::device::Device,
+    ) -> Result<Option<String>, DispatchFailure> {
+        if command.access.read_only
+            || command.client_copy
+            || !matches!(
+                command.work_kind.as_str(),
+                "ticket" | "ticket_mention" | "pull_request" | "pull_request_review"
+            )
+            || device.view["image"]["reference"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+        {
+            return Ok(None);
+        }
+        let registered =
+            gb_environment::registered_workspaces(&self.host.data).map_err(|error| {
+                DispatchFailure::Environment(Failure::Command(Sentence::Text(error)))
+            })?;
+        let access = gb_environment::contract::resolve(
+            &self.workspace,
+            &self.host.home,
+            &registered,
+            false,
+            false,
+        )
+        .map_err(|error| DispatchFailure::Environment(Failure::Command(Sentence::Text(error))))?;
+        Ok(access
+            .grants
+            .is_empty()
+            .then(|| device.view["snapshot"]["name"].as_str().map(str::to_owned))
+            .flatten())
+    }
+
+    fn record_runner(&self, run_id: &str, runner: &str, lost_checkout: bool) {
+        let writes = gb_base::shared_writes::SharedWrites::new(
+            self.host.identity_root.clone(),
+            Some(self.workspace.clone()),
+        );
+        let result = writes.transaction(|writer| {
+            gb_observability::runs::RunStore::open(&self.workspace).record_runner(
+                writer,
+                run_id,
+                runner,
+                lost_checkout,
+            )
+        });
+        if let Err(error) = result {
+            tracing::warn!("cannot record the member runner: {error}");
+        }
     }
 }
 
@@ -312,6 +464,7 @@ mod tests {
                 }),
                 workspace: native.workspace.clone(),
                 member: None,
+                remote: None,
             };
             let trace = Trace::open(
                 &gb_observability::Diagnostics::open(&native.workspace),
@@ -409,6 +562,7 @@ mod tests {
             }),
             workspace,
             member: None,
+            remote: None,
         };
         let invocation:WorkflowInvocation=serde_json::from_value(json!({"command":"functions/work","person_id":"aiko","source":"routine","trigger_type":"ticket","payload":{"ticket_url":"local://ticket/90"},"work":{"kind":"ticket_mention","identity":"local://ticket/90"}})).unwrap();
         let command = dispatcher

@@ -556,6 +556,7 @@ impl Selected {
             return Selected::default();
         };
         let mut service = service_controller(Some(&workspace), &api.data, api.keychain.clone());
+        service.attach_member_runs(api.auth.member_runs.clone());
         if let Some(branvil) = &branvil {
             service.attach_branvil(branvil.clone());
         }

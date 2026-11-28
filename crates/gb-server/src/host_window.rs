@@ -1375,6 +1375,7 @@ mod tests {
             tools: ["codex".into()].into(),
             summary_tools: ["codex".into()].into(),
             loans: BTreeMap::new(),
+            guest_process: Default::default(),
             rate_limits: BTreeMap::new(),
             record: Arc::new(|_| {}),
             required_io: None,
@@ -1607,6 +1608,7 @@ pub struct Context {
     pub summary_tools: std::collections::BTreeSet<String>,
     pub broker: Broker,
     pub loans: BTreeMap<String, Arc<crate::tool_login::ToolLogin>>,
+    pub guest_process: gb_environment::guest_process::Channel,
     pub rate_limits: BTreeMap<String, usize>,
     pub record: Arc<dyn Fn(Value) + Send + Sync>,
     pub required_io: Option<Arc<crate::required_io::RequiredIo>>,
@@ -1668,8 +1670,14 @@ impl HttpHost {
                         if active.is_some() {
                             return Err(HostError::refused("A turn of this command is running."));
                         }
-                        let mut env = if let Some(loan) = context.loans.get(tool) {
-                            loan.begin().await.map_err(HostError::refused)?
+                        let remote = context
+                            .guest_process
+                            .location()
+                            .is_some_and(|(runner, _)| runner != crate::runner_member::hub::HUB);
+                        let crate::tool_login::TurnLoan { mut env, files } = if let Some(loan) =
+                            context.loans.get(tool)
+                        {
+                            loan.begin(remote).await.map_err(HostError::refused)?
                         } else {
                             return Err(HostError::refused("The tool has no credential broker."));
                         };
@@ -1681,7 +1689,7 @@ impl HttpHost {
                         // here (Codex's `bearer_token_env_var`, Claude's header).
                         env.insert(MEMBER_BROKER_TOKEN_ENV.into(), token.clone());
                         Ok(
-                            json!({"turn_grant":grant,"env":env,"cwd":cwd,"home":gb_environment::GUEST_HOME,"mounts":context.turn_mounts,"member":{"name":"guildbotics_member","url":url,"authorization":format!("Bearer {token}")}}),
+                            json!({"turn_grant":grant,"env":env,"cwd":cwd,"home":gb_environment::GUEST_HOME,"mounts":context.turn_mounts,"turn_files":files,"member":{"name":"guildbotics_member","url":url,"authorization":format!("Bearer {token}")}}),
                         )
                     }
                     "end_turn" => {
@@ -1898,28 +1906,54 @@ fn check_key(context: &Context, key: &Value) -> Result<(), HostError> {
     }
     Ok(())
 }
-fn conversation(context: &Context, name: &str, args: &Value) -> Result<Value, HostError> {
+fn conversation_path(
+    workspace: &std::path::Path,
+    person: &str,
+    adapter: &str,
+    kind: &str,
+    identity: &str,
+) -> std::path::PathBuf {
     use sha2::{Digest, Sha256};
+    let source = [person, adapter, kind, identity].join("\0");
+    let digest = loopback_auth::hex(&Sha256::digest(source.as_bytes()));
+    workspace
+        .join(".guildbotics/local/agent-runtime/conversations")
+        .join(person)
+        .join(adapter)
+        .join(format!("{digest}.json"))
+}
+
+pub(crate) fn provider_session_id(
+    workspace: &std::path::Path,
+    person: &str,
+    adapter: &str,
+    kind: &str,
+    identity: &str,
+) -> anyhow::Result<Option<String>> {
+    let path = conversation_path(workspace, person, adapter, kind, identity);
+    gb_base::files::read_if_present(&path)?
+        .map(|bytes| serde_json::from_slice::<Value>(&bytes))
+        .transpose()
+        .map(|record| {
+            record.and_then(|record| record["provider_session_id"].as_str().map(str::to_owned))
+        })
+        .map_err(anyhow::Error::from)
+}
+
+fn conversation(context: &Context, name: &str, args: &Value) -> Result<Value, HostError> {
     let key = if name == "resolve" {
         &args["key"]
     } else {
         &args["record"]["key"]
     };
     check_key(context, key)?;
-    let source = ["person_id", "adapter", "work_kind", "work_identity"]
-        .map(|name| key[name].as_str().unwrap_or(""))
-        .join("\0");
-    let digest = Sha256::digest(source.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
-    // All untrusted names are hashed; no path component comes from the guest.
-    let path = context
-        .workspace
-        .join(".guildbotics/local/agent-runtime/conversations")
-        .join(&context.invocation.person_id)
-        .join(key["adapter"].as_str().unwrap_or(""))
-        .join(format!("{digest}.json"));
+    let path = conversation_path(
+        &context.workspace,
+        &context.invocation.person_id,
+        key["adapter"].as_str().unwrap_or(""),
+        context.invocation.work_kind.as_str(),
+        context.invocation.work_identity.as_str(),
+    );
     let _lock = gb_base::files::FileLock::hold(
         &path.with_extension("lock"),
         std::time::Duration::from_secs(30),
@@ -2309,6 +2343,7 @@ pub async fn prepare_command(
         tools,
         broker,
         loans,
+        guest_process: guest_process.clone(),
         rate_limits: resolved["brains"]
             .as_object()
             .into_iter()

@@ -16,7 +16,7 @@ pub struct Output {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
 }
-pub(crate) struct Job {
+pub struct Job {
     pub process: Process,
     pub deadline: std::time::Instant,
     pub reply: oneshot::Sender<Result<Output, Failure>>,
@@ -25,6 +25,7 @@ pub(crate) struct Job {
 pub struct Channel {
     sender: mpsc::Sender<Job>,
     receiver: Arc<Mutex<Option<mpsc::Receiver<Job>>>>,
+    location: Arc<std::sync::OnceLock<(String, String)>>,
 }
 impl Default for Channel {
     fn default() -> Self {
@@ -37,7 +38,17 @@ impl Channel {
         Self {
             sender,
             receiver: Arc::new(Mutex::new(Some(receiver))),
+            location: Default::default(),
         }
+    }
+    pub fn set_location(&self, runner: String, slot: String) {
+        let _ = self.location.set((runner, slot));
+    }
+
+    pub fn location(&self) -> Option<(&str, &str)> {
+        self.location
+            .get()
+            .map(|(runner, slot)| (runner.as_str(), slot.as_str()))
     }
     pub async fn execute(&self, process: Process) -> Result<Output, Failure> {
         self.execute_until(
@@ -73,7 +84,7 @@ impl Channel {
         .map_err(|_| closed())?;
         result.await.map_err(|_| closed())?
     }
-    pub(crate) async fn take(&self) -> Result<mpsc::Receiver<Job>, Failure> {
+    pub async fn take(&self) -> Result<mpsc::Receiver<Job>, Failure> {
         self.receiver.lock().await.take().ok_or_else(closed)
     }
 }

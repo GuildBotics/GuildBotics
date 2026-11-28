@@ -53,6 +53,10 @@ impl Drop for BeginGuard {
         }
     }
 }
+pub struct TurnLoan {
+    pub env: BTreeMap<String, String>,
+    pub files: BTreeMap<String, String>,
+}
 pub struct ToolLogin {
     pub name: String,
     pub guest_root: String,
@@ -494,13 +498,23 @@ impl ToolLogin {
             state,
         }))
     }
-    pub async fn begin(&self) -> Result<BTreeMap<String, String>, String> {
-        self.begin_with_keychain(self.keychain.clone()).await
+    pub async fn begin(&self, remote: bool) -> Result<TurnLoan, String> {
+        self.lend(self.keychain.clone(), remote).await
     }
+
+    #[cfg(test)]
     async fn begin_with_keychain(
         &self,
         keychain: Arc<dyn gb_config::secrets::Keychain>,
     ) -> Result<BTreeMap<String, String>, String> {
+        Ok(self.lend(keychain, false).await?.env)
+    }
+
+    async fn lend(
+        &self,
+        keychain: Arc<dyn gb_config::secrets::Keychain>,
+        remote: bool,
+    ) -> Result<TurnLoan, String> {
         let mut active = self.state.lock().await;
         if active.as_ref().is_some_and(|held| held._lease.active()) {
             return Err("The tool is already lent.".into());
@@ -559,13 +573,22 @@ impl ToolLogin {
         );
         let (document, token) = stand_in(&document, broker, &random)?;
         let lease = LoanLease::new(self.gateway.lend(token.clone()));
+        let mut files_for_guest = BTreeMap::new();
+        let mut write = |name: &str, contents: &[u8]| {
+            if remote {
+                let contents = std::str::from_utf8(contents).map_err(std::io::Error::other)?;
+                files_for_guest.insert(format!("{}/{name}", self.guest_root), contents.to_owned());
+                Ok(())
+            } else {
+                write_turn_file(&self.host_root.path().join(name), contents)
+            }
+        };
         if broker["stand_in_command_env"]
             .as_str()
             .is_none_or(str::is_empty)
         {
-            let target = self.host_root.path().join(auth);
-            write_turn_file(
-                &target,
+            write(
+                auth,
                 &serde_json::to_vec(&document).map_err(|_| "Invalid stand-in.")?,
             )
             .map_err(|_| "Cannot hold stand-in.")?;
@@ -604,8 +627,7 @@ impl ToolLogin {
             env.insert(name.into(), token.clone());
         }
         if !self.gateway.ca_pem.is_empty() {
-            write_turn_file(&self.host_root.path().join("ca.pem"), &self.gateway.ca_pem)
-                .map_err(|_| "Cannot hold gateway CA.")?;
+            write("ca.pem", &self.gateway.ca_pem).map_err(|_| "Cannot hold gateway CA.")?;
             for name in ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"] {
                 env.insert(name.into(), format!("{}/ca.pem", self.guest_root));
             }
@@ -619,9 +641,8 @@ impl ToolLogin {
             .as_str()
             .filter(|s| !s.is_empty())
         {
-            let path = self.host_root.path().join("stand-in.json");
-            write_turn_file(
-                &path,
+            write(
+                "stand-in.json",
                 &serde_json::to_vec(&json!({"access_token":token,"expires_in":31536000}))
                     .map_err(|_| "Invalid stand-in.")?,
             )
@@ -648,7 +669,10 @@ impl ToolLogin {
             return Err(reason);
         }
         beginning.lease = None;
-        Ok(env)
+        Ok(TurnLoan {
+            env,
+            files: files_for_guest,
+        })
     }
     pub async fn end(&self) -> String {
         self.gateway.revoke();
@@ -1812,6 +1836,8 @@ mod tests {
                 inspects: vec![],
             },
         };
+        let guest_process = gb_environment::guest_process::Channel::new();
+        guest_process.set_location("runner-test".into(), "test-slot".into());
         let host = crate::host_window::HttpHost::start_context(crate::host_window::Context {
             broker: gb_environment::broker::Broker::new(
                 dir.path().join("unused-cli"),
@@ -1824,6 +1850,7 @@ mod tests {
             tools: ["tool".into()].into(),
             summary_tools: ["tool".into()].into(),
             loans: BTreeMap::from([("tool".into(), loan.clone())]),
+            guest_process,
             rate_limits: BTreeMap::new(),
             record: Arc::new(|_| {}),
             required_io: None,
@@ -1842,6 +1869,16 @@ mod tests {
             .await
             .unwrap();
         let grant = begin["result"]["turn_grant"].as_str().unwrap();
+        let remote_files = begin["result"]["turn_files"].as_object().unwrap();
+        assert_eq!(remote_files.len(), 1);
+        let auth: Value = serde_json::from_str(
+            remote_files[&format!("{}/auth.json", loan.guest_root)]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(auth["access"].is_string() && auth["access"] != "synthetic");
+        assert!(!loan.host_root.path().join("auth.json").exists());
         // The provider's MCP client authenticates to the member broker with the
         // token the turn's environment carries, under the guest's name for it.
         assert!(

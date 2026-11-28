@@ -591,7 +591,10 @@ async fn classified_routes_enforce_credentials() {
             }
             if matches!(
                 route.auth,
-                RouteAuth::OwnerSession | RouteAuth::MemberSession | RouteAuth::Session
+                RouteAuth::OwnerSession
+                    | RouteAuth::MemberSession
+                    | RouteAuth::Session
+                    | RouteAuth::RunnerBearer
             ) {
                 for unknown in [false, true] {
                     let mut req = request();
@@ -604,6 +607,12 @@ async fn classified_routes_enforce_credentials() {
                         StatusCode::UNAUTHORIZED,
                         "{method} {path}"
                     );
+                }
+            }
+            if route.auth == RouteAuth::RunnerBearer {
+                for member in [&w.owner, &w.aiko] {
+                    let response = request().bearer_auth(member).send().await.unwrap();
+                    assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method} {path}");
                 }
             }
         }

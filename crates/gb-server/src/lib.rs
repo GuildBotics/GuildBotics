@@ -118,5 +118,6 @@ pub mod member_protocol;
 
 pub mod client_release;
 
+mod runner_member;
 #[cfg(test)]
 mod test_branvil;

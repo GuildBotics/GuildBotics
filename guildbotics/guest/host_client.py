@@ -13,6 +13,7 @@ module is that client; the wire it speaks is
 from __future__ import annotations
 
 import os
+import stat
 from collections.abc import Sequence
 from dataclasses import asdict, fields
 from typing import Any
@@ -94,6 +95,17 @@ class HostClient:
         from guildbotics.guest.gateway_relays import trust_turn
 
         try:
+            for path, contents in answer.pop("turn_files", {}).items():
+                fd = os.open(
+                    path,
+                    os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+                    0o600,
+                )
+                with os.fdopen(fd, "wb") as file:
+                    if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                        raise ValueError("Turn file is not a regular file")
+                    file.truncate(0)
+                    file.write(contents.encode("utf-8"))
             trusted = trust_turn(answer)
         except BaseException:
             await self.acall("end_turn", turn_grant=answer["turn_grant"])

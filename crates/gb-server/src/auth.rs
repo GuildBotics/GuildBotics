@@ -102,6 +102,7 @@ pub struct ServerAuth {
     pub cookie: String,
     directory: PathBuf,
     state: Mutex<State>,
+    pub(crate) member_runs: std::sync::Arc<crate::runner_member::hub::Hub>,
 }
 
 impl ServerAuth {
@@ -118,6 +119,9 @@ impl ServerAuth {
             base_url: format!("http://127.0.0.1:{port}"),
             cookie: format!("{COOKIE_PREFIX}_{port}"),
             directory,
+            member_runs: std::sync::Arc::new(crate::runner_member::hub::Hub::open(
+                data.join("member-run-placements.json"),
+            )?),
             state: Mutex::new(State {
                 records,
                 entries: Codes::default(),
@@ -447,6 +451,40 @@ impl branvil::host::Host for ServerAuth {
     }
     fn owner_token(&self, token: &str) -> bool {
         self.known_token(token, false)
+    }
+
+    fn member_runs_for_runner(
+        &self,
+        runner: &str,
+        report: &gb_runner::ci::api::RunnerReport,
+        limits: gb_runner::ci::config::JobLimits,
+        ci: gb_runner::ci::api::Usage,
+        enabled: bool,
+        can_start: bool,
+    ) -> Option<gb_runner::member_run::ClaimedWork> {
+        self.member_runs
+            .remote_claim(runner, report, limits, ci, enabled, can_start)
+    }
+
+    fn member_usage(&self, runner: &str) -> gb_runner::ci::api::Usage {
+        self.member_runs.usage(runner)
+    }
+
+    fn member_subjects(&self, runner: &str) -> Vec<String> {
+        self.member_runs.subjects(runner)
+    }
+
+    fn member_subject_closed(&self, subject: &str) {
+        self.member_runs.close_subject(subject);
+    }
+
+    fn member_runner_request(
+        &self,
+        runner: String,
+        route: branvil::host::MemberRunnerRoute,
+        request: axum::extract::Request,
+    ) -> std::pin::Pin<Box<dyn Future<Output = axum::response::Response> + Send + '_>> {
+        Box::pin(self.member_runs.request(runner, route, request))
     }
 }
 

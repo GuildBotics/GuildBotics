@@ -334,6 +334,21 @@ impl Selector<'_> {
             self.runner.run(invocation.clone(), trace).await
         }
         .await;
+        if self
+            .runner
+            .record(trace.id())
+            .ok()
+            .flatten()
+            .is_some_and(|record| {
+                record
+                    .attributes
+                    .get("runner_lost_checkout")
+                    .is_some_and(|value| value == "true")
+            })
+        {
+            self.runner_notice(task, trace, "cli.server.member_runner_checkout_moved")
+                .await;
+        }
         match result {
             Ok(reply) => {
                 self.settle_checks(task, trace).await;
@@ -341,6 +356,11 @@ impl Selector<'_> {
                     self.runner.completed(task, trace.id(), trace).await;
                 }
                 Ok(reply)
+            }
+            Err(DispatchFailure::Interrupted) => {
+                self.runner_notice(task, trace, "cli.server.member_runner_interrupted")
+                    .await;
+                Err(DispatchFailure::Interrupted)
             }
             Err(error)
                 if matches!(error, DispatchFailure::Cancelled) || error.deferred(self.source) =>
@@ -357,6 +377,14 @@ impl Selector<'_> {
                     Err(error)
                 }
             }
+        }
+    }
+
+    async fn runner_notice(&self, task: &Task, trace: &Trace, key: &str) {
+        if let Some(url) = task.url.as_deref() {
+            let body = crate::i18n::t(self.language, key, &[]);
+            let notice = status("notice", self.person, trace.id(), url, "", "");
+            let _ = self.comment(task, &body, &notice).await;
         }
     }
 

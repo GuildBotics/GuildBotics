@@ -65,6 +65,8 @@ impl Default for CiConfig {
 pub struct RunnerSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ci_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member_runs_enabled: Option<bool>,
     #[serde(flatten)]
     pub limits: Option<JobLimits>,
 }
@@ -77,6 +79,11 @@ impl<'de> Deserialize<'de> for RunnerSettings {
             .map(|value| value.try_into())
             .transpose()
             .map_err(serde::de::Error::custom)?;
+        let member_runs_enabled = table
+            .remove("member_runs_enabled")
+            .map(|value| value.try_into())
+            .transpose()
+            .map_err(serde::de::Error::custom)?;
         let limits = if table.is_empty() {
             None
         } else {
@@ -86,7 +93,11 @@ impl<'de> Deserialize<'de> for RunnerSettings {
                     .map_err(serde::de::Error::custom)?,
             )
         };
-        Ok(Self { ci_enabled, limits })
+        Ok(Self {
+            ci_enabled,
+            member_runs_enabled,
+            limits,
+        })
     }
 }
 

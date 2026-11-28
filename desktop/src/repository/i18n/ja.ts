@@ -761,7 +761,11 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.ciState.draining": "停止待ち",
   "ci.settings.ciState.disabled": "CI 停止中",
   "ci.settings.machineLimits": "マシン全体",
-  "ci.settings.machineLimitsHelp": "このランナーで動く CI ジョブ全体の上限です。",
+  "ci.settings.machineLimitsHelp":
+    "このマシンで動く CI ジョブとメンバーの run の合計に適用する上限です。",
+  "ci.settings.memberRunsSwitch": "メンバーの run",
+  "ci.settings.memberRunsSwitchHelp":
+    "このマシンで新しいメンバーの run を開始します。無効にしても、実行中の run は完了まで続きます。",
   "ci.settings.jobLimits": "CI のジョブ 1 本",
   "ci.settings.jobLimitsHelp":
     "保存した VM リソースと上限は、次に始める CI ジョブから適用されます。",

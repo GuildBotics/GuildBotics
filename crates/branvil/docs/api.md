@@ -1227,6 +1227,22 @@ The endpoint uses the same repository access as CI attempts.
 
 ## Runner API (`/api/v1/runner`, runner token)
 
+An embedded Hub may also return a member run from `POST /claim`. The report
+includes the runner's available snapshot name and checkout slots under
+`member_runs`. CI claims have priority. A member response contains
+`work: "member"`, the run's `claim` (`id`, `lease`, `lease_secs`) and the
+checkout slots to `keep`. An idle response can also give a `keep` list.
+
+- `GET /member-runs/preparation` returns whether that runner can prepare
+  member work, plus the current snapshot name.
+- `GET /member-runs/package` returns the Hub version's guest Python package
+  as gzip-compressed tar.
+- `GET /member-runs/{id}/stream` upgrades to one WebSocket for the lease
+  holder. Binary frames carry scoped TCP streams and guest-process requests
+  and replies.
+- `POST /member-runs/{id}/heartbeat` renews the 60-second lease. Both
+  assignment routes require the runner Bearer and `X-Branvil-Lease`.
+
 A runner may report `machine.commit` with `available_mib` and
 `started_attempts` (active VM allocations reflected by that sample). The claim
 transaction reserves the full VM allocation against remaining commit headroom.
@@ -1565,6 +1581,10 @@ the rest of the file, and take effect immediately. The Hub uses the shared image
   latest image pull or load:
   `{"kind": "pull"|"load", "target", "state": "running"|"succeeded"|"failed",
   "detail", "started_at", "finished_at", "loaded": [{"reference"}]}`.
+- `PUT /api/v1/admin/ci/runners/{name}/member-runs` (owner) accepts
+  `{"enabled": boolean}` and returns the CI settings with each runner's
+  `member_runs_enabled`. The Hub defaults to enabled. Other runners default
+  to disabled.
 - `PUT /api/v1/admin/ci/runners/{name}/ci` (owner) `{"enabled": boolean}`
   → the settings. Saves `ci_enabled` under `[ci.runner_limits.<name>]`. The
   switch defaults to on for runners on other machines. The built-in Hub

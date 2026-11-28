@@ -171,7 +171,7 @@ pub async fn run(args: gb_runner::RunnerArgs) -> anyhow::Result<u8> {
     let language = super::language().await;
     let port = crate::endpoint::port()?;
     let enrolled = args.needs_token();
-    let args = resolve_token(args, language, || {
+    let mut args = resolve_token(args, language, || {
         gb_config::secrets::get_os_credential(SERVICE, &account(port))
     })?;
     let root = std::path::absolute(gb_base::home::machine_root()?)?.join("runner");
@@ -179,6 +179,12 @@ pub async fn run(args: gb_runner::RunnerArgs) -> anyhow::Result<u8> {
         let runtime = super::runner_runtime::prepare(&root.join("runtime"), language).await?;
         gb_runner::set_runtime_binary(runtime.binary, runtime.firmware)
             .map_err(anyhow::Error::msg)?;
+        args = args.member_runs(std::sync::Arc::new(
+            crate::runner_member::worker::Worker::new(
+                root.join("member-runs"),
+                root.join("runtime"),
+            ),
+        ));
     }
     gb_runner::run_runner(
         args.default_work(root.join("work")),

@@ -15,6 +15,10 @@
       "persisted": [
         "sessions/"
       ],
+      "session_adapter": "codex-app-server",
+      "session_paths": [
+        "rollout-*-{id}.jsonl"
+      ],
       "login": [
         "codex",
         "login",
@@ -120,6 +124,11 @@
         ".claude.json",
         "projects/"
       ],
+      "session_adapter": "claude-stream-json",
+      "session_paths": [
+        "{id}.jsonl",
+        "{id}/"
+      ],
       "login": [
         "claude",
         "auth",
@@ -209,6 +218,10 @@
       "persisted": [
         "agent_id",
         "sessions/"
+      ],
+      "session_adapter": "grok-acp",
+      "session_paths": [
+        "{id}/"
       ],
       "login": [
         "grok",

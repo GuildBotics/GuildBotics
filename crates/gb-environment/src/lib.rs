@@ -15,18 +15,18 @@ pub mod contract;
 pub mod device;
 #[cfg(feature = "host")]
 pub mod gateway;
-#[cfg(feature = "host")]
+#[cfg(feature = "vm")]
 pub mod guest_process;
-#[cfg(feature = "host")]
+#[cfg(feature = "vm")]
 pub mod image;
 #[cfg(feature = "host")]
 pub mod image_archive;
 pub mod language;
-#[cfg(feature = "host")]
+#[cfg(feature = "vm")]
 pub mod recipe;
-#[cfg(feature = "host")]
+#[cfg(feature = "vm")]
 pub mod runtime;
-#[cfg(feature = "host")]
+#[cfg(feature = "vm")]
 pub mod snapshot;
 pub mod worktree;
 
@@ -39,7 +39,9 @@ use gb_wire::{CommandAccess, CommandFacts, CommandReply, CommandRequest, Inspect
 
 pub use configuration::Configuration;
 #[cfg(feature = "host")]
-pub use runtime::{load_image, placed_files};
+pub use runtime::load_image;
+#[cfg(feature = "vm")]
+pub use runtime::placed_files;
 
 /// One mount: a bound host directory or a private directory.
 #[derive(Debug, Clone, PartialEq)]
@@ -70,7 +72,7 @@ pub const CODE_ROOT: &str = "/opt/guildbotics/code/guildbotics";
 /// host's home is linked from the same place under this one.
 pub const GUEST_HOME: &str = "/opt/guildbotics/home";
 /// Private run storage and its lifetime lease.
-#[cfg(feature = "host")]
+#[cfg(feature = "vm")]
 pub mod run_files;
 /// GuildBotics' own roots in the microVM: its code, its venv, the home and
 /// its run state. No host path is taken over or under them.
@@ -207,7 +209,56 @@ pub async fn run(
         .snapshot
         .ok_or_else(|| Failure::Command(Sentence::Text("No ready snapshot".into())))?;
     let resources = device.resources;
-    let mut shape = shape(host, workspace, &command, language::ui_language().await)?;
+    let launch = launch(
+        host,
+        workspace,
+        &command,
+        language::ui_language().await,
+        session,
+    )?;
+    let shape = &launch.shape;
+    let stdin = serde_json::to_vec(&shape.request).expect("JSON");
+    let argv: Vec<String> = ENTRY.iter().map(|s| s.to_string()).collect();
+    runtime::run_once_with_guest(
+        &runtime::Boot {
+            files: command.files.clone(),
+            home: &runtime::home(&host.data),
+            snapshot: &snapshot,
+            memory_mib: resources.memory_mib,
+            cpus: resources.cpus,
+            mounts: &shape.mounts,
+            links: &shape.links,
+            network: &launch.network,
+            worktree: shape.copy.as_ref(),
+        },
+        &runtime::Process {
+            argv: &argv,
+            cwd: &shape.cwd,
+            env: &shape.env,
+            stdin: &stdin,
+        },
+        &session.guest_process,
+    )
+    .await
+}
+
+#[cfg(feature = "host")]
+pub struct Launch {
+    pub shape: Shape,
+    pub network: Network,
+    pub shareable_readonly: std::collections::BTreeSet<String>,
+    _resolved: tempfile::TempDir,
+}
+
+#[cfg(feature = "host")]
+pub fn launch(
+    host: &Host,
+    workspace: &Path,
+    command: &Command,
+    language: Option<String>,
+    session: &Session,
+) -> Result<Launch, Failure> {
+    let mut shape = shape(host, workspace, command, language)?;
     let resolved_dir =
         tempfile::tempdir().map_err(|e| Failure::Runtime(Sentence::Text(e.to_string())))?;
     let resolved_path = resolved_dir.path().join("resolved.json");
@@ -265,29 +316,19 @@ pub async fn run(
                 .map_err(|e| Failure::Command(Sentence::Text(e)))?;
         }
     }
-    let stdin = serde_json::to_vec(&shape.request).expect("JSON");
-    let argv: Vec<String> = ENTRY.iter().map(|s| s.to_string()).collect();
-    runtime::run_once_with_guest(
-        &runtime::Boot {
-            files: command.files.clone(),
-            home: &runtime::home(&host.data),
-            snapshot: &snapshot,
-            memory_mib: resources.memory_mib,
-            cpus: resources.cpus,
-            mounts: &shape.mounts,
-            links: &shape.links,
-            network: &network,
-            worktree: shape.copy.as_ref(),
-        },
-        &runtime::Process {
-            argv: &argv,
-            cwd: &shape.cwd,
-            env: &shape.env,
-            stdin: &stdin,
-        },
-        &session.guest_process,
-    )
-    .await
+    let mut scopes = vec![InspectsItem::Config];
+    scopes.extend(command.access.inspects.iter().copied());
+    let shareable_readonly = inspected_mounts(host, workspace, &command.config, &scopes)?
+        .into_iter()
+        .map(|(_, mount)| mount.guest)
+        .chain(std::iter::once("/run/guildbotics/resolved".to_owned()))
+        .collect();
+    Ok(Launch {
+        shape,
+        network,
+        shareable_readonly,
+        _resolved: resolved_dir,
+    })
 }
 
 /// The microVM `command` runs in, and what its entry is given, told the

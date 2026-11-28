@@ -37,6 +37,7 @@ pub fn ready(home: &Path) -> Result<(), Readiness> {
 }
 
 /// Place the exact runtime carried by this executable, once per version.
+#[cfg(feature = "embed-runtime")]
 pub fn ensure(home: &Path) -> std::io::Result<()> {
     place(
         home,

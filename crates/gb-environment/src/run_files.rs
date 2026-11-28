@@ -188,6 +188,16 @@ pub fn regular(root: &Dir, name: &str) -> std::io::Result<cap_std::fs::File> {
 }
 
 #[cfg(test)]
+fn expire_lease(work: &Path) {
+    std::fs::File::options()
+        .write(true)
+        .open(work.parent().unwrap().join("lease"))
+        .unwrap()
+        .set_modified(SystemTime::now() - RETENTION - Duration::from_secs(1))
+        .unwrap();
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -209,10 +219,7 @@ mod tests {
         let other = completed(root.path(), &id).unwrap();
         assert!(prepare(root.path(), &id).is_err());
         let path = directory(root.path(), &id).unwrap();
-        std::fs::File::open(path.parent().unwrap().join("lease"))
-            .unwrap()
-            .set_modified(SystemTime::now() - RETENTION - Duration::from_secs(1))
-            .unwrap();
+        expire_lease(&path);
         prune(root.path()).unwrap();
         assert!(path.exists());
         drop(reader);
@@ -265,11 +272,7 @@ mod tests {
             assert!(regular(&dir, "link").is_err());
             assert!(regular(&dir, "outside/output.txt").is_err());
         }
-        let finished = first.parent().unwrap().join("lease");
-        std::fs::File::open(&finished)
-            .unwrap()
-            .set_modified(SystemTime::now() - RETENTION - Duration::from_secs(1))
-            .unwrap();
+        expire_lease(&first);
         assert!(completed(root.path(), &a).is_err());
         drop(dir);
         prune(root.path()).unwrap();
@@ -323,10 +326,7 @@ mod failure_tests {
         assert!(regular(&complete, "partial.txt").is_ok());
         drop(complete);
         let path = directory(root.path(), &id).unwrap();
-        std::fs::File::open(path.parent().unwrap().join("lease"))
-            .unwrap()
-            .set_modified(SystemTime::now() - RETENTION - Duration::from_secs(1))
-            .unwrap();
+        expire_lease(&path);
         prune(root.path()).unwrap();
         assert!(!path.exists());
     }

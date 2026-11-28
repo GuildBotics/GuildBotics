@@ -11,4 +11,44 @@ pub trait Host: Send + Sync {
     fn check(&self, cookie: &str, csrf: Option<&str>) -> Result<String, Denied>;
     /// Whether `token` is the host owner's Bearer token.
     fn owner_token(&self, token: &str) -> bool;
+
+    fn member_usage(&self, _runner: &str) -> gb_runner::ci::api::Usage {
+        gb_runner::ci::api::Usage::default()
+    }
+
+    fn member_subjects(&self, _runner: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn member_subject_closed(&self, _subject: &str) {}
+
+    fn member_runs_for_runner(
+        &self,
+        _runner: &str,
+        _report: &gb_runner::ci::api::RunnerReport,
+        _limits: gb_runner::ci::config::JobLimits,
+        _ci: gb_runner::ci::api::Usage,
+        _enabled: bool,
+        _can_start: bool,
+    ) -> Option<gb_runner::member_run::ClaimedWork> {
+        None
+    }
+
+    fn member_runner_request(
+        &self,
+        _runner: String,
+        _route: MemberRunnerRoute,
+        _request: axum::extract::Request,
+    ) -> std::pin::Pin<Box<dyn Future<Output = axum::response::Response> + Send + '_>> {
+        Box::pin(async {
+            axum::response::IntoResponse::into_response(axum::http::StatusCode::NOT_FOUND)
+        })
+    }
+}
+
+pub enum MemberRunnerRoute {
+    Preparation { enabled: bool },
+    Package,
+    Stream(String),
+    Heartbeat(String),
 }

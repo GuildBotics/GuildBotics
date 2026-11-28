@@ -64,6 +64,7 @@ pub fn ready(home: &Path) -> Result<(), Failure> {
     })
 }
 
+#[cfg(feature = "host")]
 pub fn ensure(home: &Path) -> Result<(), Failure> {
     gb_vm::ensure(home).map_err(|error| installation_failure(home, error))?;
     ready(home)
@@ -85,6 +86,7 @@ fn installation_failure(home: &Path, error: std::io::Error) -> Failure {
 }
 
 /// The candidate population shared by the picker, declaration, and startup.
+#[cfg(feature = "host")]
 pub async fn images(
     home: &Path,
     default: &str,
@@ -142,6 +144,7 @@ async fn backend(home: &Path) -> Result<(), Failure> {
 
 /// Import into the local image store, without booting a microVM. Inspect
 /// returned handles rather than comparing inventories: reloading a tag is valid.
+#[cfg(feature = "host")]
 pub async fn load_image(
     home: &Path,
     archive: &Path,
@@ -184,6 +187,7 @@ pub async fn load_image(
 }
 
 /// Read a custom reference without pulling it or booting a microVM.
+#[cfg(feature = "host")]
 pub async fn held_image(
     home: &Path,
     reference: &str,
@@ -196,6 +200,7 @@ pub async fn held_image(
         .map(|(_, digest, _)| digest))
 }
 
+#[cfg(feature = "host")]
 fn eligible_image(
     reference: &str,
     default: &str,
@@ -205,7 +210,7 @@ fn eligible_image(
     reference != default && !reference.contains("@sha256:") && architecture == Some(device)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "host"))]
 mod image_tests {
     use super::eligible_image;
 
@@ -416,8 +421,31 @@ pub async fn run_once_with_guest(
     process: &Process<'_>,
     channel: &crate::guest_process::Channel,
 ) -> Result<gb_wire::CommandReply, Failure> {
-    let mut jobs = channel.take().await?;
-    let sandbox = create_vm(boot, SCRATCH_MIB).await?;
+    run_with_capture(
+        boot,
+        process,
+        channel,
+        &tokio_util::sync::CancellationToken::new(),
+        async |reply| reply,
+    )
+    .await
+}
+
+pub async fn run_with_capture<T>(
+    boot: &Boot<'_>,
+    process: &Process<'_>,
+    channel: &crate::guest_process::Channel,
+    cancelled: &tokio_util::sync::CancellationToken,
+    settle: impl AsyncFnOnce(Result<gb_wire::CommandReply, Failure>) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    let mut jobs = match channel.take().await {
+        Ok(jobs) => jobs,
+        Err(error) => return settle(Err(error)).await,
+    };
+    let sandbox = match create_vm(boot, SCRATCH_MIB).await {
+        Ok(sandbox) => sandbox,
+        Err(error) => return settle(Err(error)).await,
+    };
     let stopped = tokio_util::sync::CancellationToken::new();
     let guest = async {
         loop {
@@ -427,7 +455,8 @@ pub async fn run_once_with_guest(
             };
             let Some(job) = job else { break };
             let result =
-                execute_guest_process(&sandbox, &job.process, process.env, job.deadline).await;
+                execute_guest_process(&sandbox, &job.process, process.env, job.deadline, cancelled)
+                    .await;
             let _ = job.reply.send(result);
         }
     };
@@ -501,7 +530,7 @@ pub async fn run_once_with_guest(
                 }
             }
         };
-        finish_command(execute(&sandbox, process).await, || async {
+        finish_command(execute(&sandbox, process, cancelled).await, || async {
             if let (Some(copy), Some(copied)) = (boot.worktree, copied) {
                 let changes = capture(
                     &sandbox,
@@ -529,8 +558,17 @@ pub async fn run_once_with_guest(
         result
     };
     let (ran, ()) = tokio::join!(main, guest);
-    sandbox.close().await;
-    ran
+    settle_before_close(ran, settle, sandbox.close()).await
+}
+
+async fn settle_before_close<T>(
+    reply: Result<gb_wire::CommandReply, Failure>,
+    settle: impl AsyncFnOnce(Result<gb_wire::CommandReply, Failure>) -> Result<T, Failure>,
+    close: impl Future<Output = ()>,
+) -> Result<T, Failure> {
+    let result = settle(reply).await;
+    close.await;
+    result
 }
 
 fn guest_process_environment(
@@ -649,18 +687,26 @@ async fn execute_guest_process(
     process: &crate::guest_process::Process,
     base_env: &[(String, String)],
     deadline: std::time::Instant,
+    cancelled: &tokio_util::sync::CancellationToken,
 ) -> Result<crate::guest_process::Output, Failure> {
     let (program, args) = process.argv.split_first().expect("validated guest process");
     let fail = guest_process_failure;
-    let mut handle = vm
-        .exec_stream_with(program, |e| {
-            e.args(args.iter().cloned())
-                .cwd(&process.cwd)
-                .envs(guest_process_environment(base_env, &process.env))
-                .stdin_pipe()
-        })
-        .await
-        .map_err(|e| fail("capabilities.member_git.guest_start_failed", e.to_string()))?;
+    let deadline = tokio::time::Instant::from_std(deadline);
+    let start = vm.exec_stream_with(program, |e| {
+        e.args(args.iter().cloned())
+            .cwd(&process.cwd)
+            .envs(guest_process_environment(base_env, &process.env))
+            .stdin_pipe()
+    });
+    let timed_out = || Failure::Command(Sentence::key("capabilities.member_git.guest_timeout"));
+    let closed = || Failure::Command(Sentence::key("capabilities.member_git.guest_closed"));
+    let mut handle = tokio::select! {
+        biased;
+        () = cancelled.cancelled() => return Err(closed()),
+        result = tokio::time::timeout_at(deadline, start) => result
+            .map_err(|_| timed_out())?
+            .map_err(|error| fail("capabilities.member_git.guest_start_failed", error.to_string()))?,
+    };
     let input = handle.take_stdin().expect("piped stdin");
     let sending = async {
         write_stdin(&input, &process.stdin)
@@ -672,19 +718,16 @@ async fn execute_guest_process(
             .map_err(|e| fail("capabilities.member_git.guest_stdin_failed", e.to_string()))
     };
     let reading = read_guest_output(&mut handle, process.limit);
-    let result = tokio::time::timeout_at(deadline.into(), async {
-        let ((), output) = tokio::try_join!(sending, reading)?;
-        Ok::<_, Failure>(output)
-    })
-    .await;
+    let result = tokio::select! {
+        () = cancelled.cancelled() => Err(closed()),
+        result = tokio::time::timeout_at(deadline, async {
+            let ((), output) = tokio::try_join!(sending, reading)?;
+            Ok::<_, Failure>(output)
+        }) => result.unwrap_or_else(|_| Err(timed_out())),
+    };
     match result {
-        Ok(Ok(output)) => Ok(output),
-        failed => {
-            let error = match failed {
-                Ok(Err(error)) => error,
-                Err(_) => fail("capabilities.member_git.guest_timeout", String::new()),
-                Ok(Ok(_)) => unreachable!(),
-            };
+        Ok(output) => Ok(output),
+        Err(error) => {
             let _ = handle.kill().await;
             let _ = tokio::time::timeout(Duration::from_secs(2), async {
                 while let Some(event) = handle.recv().await {
@@ -828,7 +871,11 @@ mod command_tests {
     }
 }
 
-async fn execute(sandbox: &Sandbox, process: &Process<'_>) -> Result<Ended, Failure> {
+async fn execute(
+    sandbox: &Sandbox,
+    process: &Process<'_>,
+    cancelled: &tokio_util::sync::CancellationToken,
+) -> Result<Ended, Failure> {
     let (program, args) = process.argv.split_first().expect("a program");
     let exec_failed = |error: String| {
         Failure::Command(Sentence::Key(
@@ -845,15 +892,34 @@ async fn execute(sandbox: &Sandbox, process: &Process<'_>) -> Result<Ended, Fail
         })
         .await
         .map_err(|e| exec_failed(e.to_string()))?;
-    let stdin = handle.take_stdin().expect("a piped standard input");
-    write_stdin(&stdin, process.stdin)
-        .await
-        .map_err(|e| exec_failed(e.to_string()))?;
-    stdin
-        .close()
-        .await
-        .map_err(|e| exec_failed(e.to_string()))?;
-    read_command_reply(&mut handle, exec_failed).await
+    let task = async {
+        let stdin = handle.take_stdin().expect("a piped standard input");
+        write_stdin(&stdin, process.stdin)
+            .await
+            .map_err(|e| exec_failed(e.to_string()))?;
+        stdin
+            .close()
+            .await
+            .map_err(|e| exec_failed(e.to_string()))?;
+        read_command_reply(&mut handle, exec_failed).await
+    };
+    tokio::select! {
+        biased;
+        () = cancelled.cancelled() => {},
+        result = task => return result,
+    }
+    let _ = handle.kill().await;
+    let _ = tokio::time::timeout(STOP_TIMEOUT, async {
+        while let Some(event) = handle.recv().await {
+            if matches!(event, ExecEvent::Exited { .. } | ExecEvent::Failed(_)) {
+                break;
+            }
+        }
+    })
+    .await;
+    Err(Failure::Command(Sentence::key(
+        "cli.server.member_runner_interrupted",
+    )))
 }
 
 trait CommandEvents: Send {
@@ -998,7 +1064,11 @@ mod stream_tests {
         let invalid = root.path().join("not-a-directory");
         std::fs::write(&invalid, b"file").unwrap();
         let error = doctor(&invalid, &bundle).unwrap_err();
-        assert!(format!("{error:?}").contains(invalid.to_str().unwrap()));
+        let Failure::Command(Sentence::Key(key, parameters)) = error else {
+            panic!("Unexpected runtime installation error: {error:?}");
+        };
+        assert_eq!(key, "intelligences.agent_environment.runtime.not_placed");
+        assert!(parameters.contains(&("home", invalid.display().to_string())));
         let home = root.path().join("home");
         doctor(&home, &bundle).unwrap();
         std::fs::write(home.join("version"), "old-version").unwrap();
@@ -1563,6 +1633,8 @@ mod build_tests {
             ],
         }
     }
+    // This fixture installs the runtime embedded in Hub builds.
+    #[cfg(feature = "host")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn a_snapshot_build_can_report_a_missing_local_image_on_a_worker() {
         let workspace = tempfile::tempdir().unwrap();
@@ -1939,6 +2011,7 @@ pub async fn remove_snapshot(path: PathBuf) -> Result<(), String> {
 /// After a build of a declared image, which every version boots: remove the
 /// workspace's recipes of another image, then the images no longer used.
 /// Recipes of the built image stay, so one prebuilt for an update survives.
+#[cfg(feature = "host")]
 pub async fn retire(
     home: &Path,
     workspace: &Path,
@@ -1963,6 +2036,7 @@ pub async fn retire(
 }
 
 /// The manifest digest of the image a snapshot was built from.
+#[cfg(feature = "host")]
 async fn base_image(path: &Path) -> Result<String, String> {
     microsandbox::Snapshot::open(path.to_string_lossy())
         .await
@@ -1974,6 +2048,7 @@ async fn base_image(path: &Path) -> Result<String, String> {
 /// runtime keeps an image only for an indexed snapshot, and indexes a new one
 /// only best-effort, so the snapshots of `indexed` are indexed again first and
 /// the rows of snapshots that are gone are dropped.
+#[cfg(feature = "host")]
 pub async fn sweep_images(home: &Path, indexed: &[PathBuf]) -> Result<(), String> {
     ensure(home).map_err(|e| format!("{e:?}"))?;
     backend(home).await.map_err(|e| format!("{e:?}"))?;
@@ -2037,6 +2112,7 @@ pub async fn sweep_images(home: &Path, indexed: &[PathBuf]) -> Result<(), String
 }
 
 /// Remove SDK metadata together with artifacts while retaining provider logins.
+#[cfg(feature = "host")]
 pub async fn remove_snapshots(home: &Path, workspace: &Path) -> Result<Vec<String>, Failure> {
     ensure(home)?;
     backend(home).await?;
@@ -2138,6 +2214,34 @@ async fn create_vm(boot: &Boot<'_>, scratch_mib: u32) -> Result<OwnedVm, Failure
         "{NAME_PREFIX}{}",
         &uuid::Uuid::new_v4().simple().to_string()[..12]
     );
+    let base = Sandbox::builder(&name).from_snapshot(boot.snapshot.to_string_lossy());
+    let builder = command_builder(base, boot, &name, scratch_mib)?;
+    remove_stale_disks().await;
+    if let Some(copy) = boot.worktree.filter(|copy| copy.upload.is_none()) {
+        copy.validate()
+            .map_err(|e| Failure::Command(Sentence::Text(e.to_string())))?;
+    }
+    let sandbox = OwnedVm::start(builder, boot.files.clone())
+        .await
+        .map_err(|e| {
+            Failure::Runtime(Sentence::Key(
+                "intelligences.agent_environment.runtime.start_failed",
+                vec![
+                    ("memory_mib", boot.memory_mib.to_string()),
+                    ("cpus", boot.cpus.to_string()),
+                    ("error", e.to_string()),
+                ],
+            ))
+        })?;
+    Ok(sandbox)
+}
+
+fn command_builder(
+    base: microsandbox::sandbox::SandboxBuilder,
+    boot: &Boot<'_>,
+    name: &str,
+    scratch_mib: u32,
+) -> Result<microsandbox::sandbox::SandboxBuilder, Failure> {
     let policy = boot
         .network
         .policy()
@@ -2149,9 +2253,7 @@ async fn create_vm(boot: &Boot<'_>, scratch_mib: u32) -> Result<OwnedVm, Failure
         .map(|s| s.parse::<std::net::IpAddr>())
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| Failure::Command(Sentence::Text(e.to_string())))?;
-    remove_stale_disks().await;
-    let mut builder = Sandbox::builder(&name)
-        .from_snapshot(boot.snapshot.to_string_lossy())
+    let mut builder = base
         .ephemeral(true)
         .memory(boot.memory_mib)
         .cpus(boot.cpus)
@@ -2168,23 +2270,9 @@ async fn create_vm(boot: &Boot<'_>, scratch_mib: u32) -> Result<OwnedVm, Failure
         });
     }
     if let Some(copy) = boot.worktree.filter(|copy| copy.upload.is_none()) {
-        copy.validate()
-            .map_err(|e| Failure::Command(Sentence::Text(e)))?;
         builder = builder.volume(crate::worktree::SOURCE, |m| m.bind(&copy.host).readonly());
     }
-    let sandbox = OwnedVm::start(builder, boot.files.clone())
-        .await
-        .map_err(|e| {
-            Failure::Runtime(Sentence::Key(
-                "intelligences.agent_environment.runtime.start_failed",
-                vec![
-                    ("memory_mib", boot.memory_mib.to_string()),
-                    ("cpus", boot.cpus.to_string()),
-                    ("error", e.to_string()),
-                ],
-            ))
-        })?;
-    Ok(sandbox)
+    Ok(builder)
 }
 
 /// Bind the host directory, create a private disk of the declared capacity,
@@ -2203,6 +2291,78 @@ fn volume(m: MountBuilder, mount: &Mount, scratch_mib: u32, disk_name: &str) -> 
 mod volume_tests {
     use super::*;
     use microsandbox::sandbox::VolumeMount;
+
+    #[tokio::test]
+    async fn command_vm_never_publishes_gateway_ports() {
+        let network = Network {
+            host_ports: vec![12345, 23456],
+            ..Default::default()
+        };
+        let boot = Boot {
+            files: None,
+            home: Path::new("/fixture/runtime"),
+            snapshot: Path::new("/fixture/snapshot"),
+            memory_mib: 512,
+            cpus: 1,
+            mounts: &[],
+            links: &[],
+            network: &network,
+            worktree: None,
+        };
+        let name = "guildbotics-fixture";
+        let base = Sandbox::builder(name).image("alpine:3");
+        let config = command_builder(base, &boot, name, SCRATCH_MIB)
+            .unwrap()
+            .build()
+            .await
+            .unwrap();
+        assert!(config.spec.network.ports.is_empty());
+    }
+
+    #[tokio::test]
+    async fn vm_stays_open_until_cancelled_and_timed_out_runs_have_settled() {
+        use std::cell::Cell;
+        let timeout = serde_json::from_value(serde_json::json!({
+            "text_output": "", "failure": {"command":false,"type":"AgentRuntimeError","message":"timed out",
+                                            "cli_agent_result":{"error_category":"timeout"}}
+        }))
+        .unwrap();
+        for (reply, cancelled) in [
+            (
+                Err(Failure::Command(Sentence::key(
+                    "cli.server.member_runner_interrupted",
+                ))),
+                true,
+            ),
+            (Ok(timeout), false),
+        ] {
+            let sent = Cell::new(false);
+            let closed = Cell::new(false);
+            let result = settle_before_close(
+                reply,
+                async |reply| {
+                    assert!(!closed.get());
+                    if cancelled {
+                        assert!(reply.is_err());
+                    } else {
+                        assert!(reply.unwrap().failure.is_some());
+                    }
+                    tokio::task::yield_now().await;
+                    sent.set(true);
+                    Err::<(), _>(Failure::Runtime(Sentence::Text(
+                        "fixture settlement failure".into(),
+                    )))
+                },
+                async {
+                    assert!(sent.get());
+                    closed.set(true);
+                },
+            )
+            .await;
+            assert!(closed.get());
+            assert!(result.is_err());
+        }
+    }
 
     fn built(mount: &Mount) -> VolumeMount {
         volume(
@@ -2908,7 +3068,7 @@ impl Drop for InputBridge {
         if let Some(thread) = self.thread.take() {
             #[cfg(windows)]
             {
-                use std::os::windows::thread::JoinHandleExt;
+                use std::os::windows::io::AsRawHandle;
                 #[link(name = "kernel32")]
                 unsafe extern "system" {
                     fn CancelSynchronousIo(thread: *mut std::ffi::c_void) -> i32;
@@ -2924,7 +3084,8 @@ impl Drop for InputBridge {
     }
 }
 
-#[cfg(test)]
+// This test runs the Linux guest script directly with the host's Python.
+#[cfg(all(test, unix))]
 mod private_files_tests {
     use super::PRIVATE_FILES;
     use std::io::Write;
@@ -2957,16 +3118,13 @@ mod private_files_tests {
         assert!(result.status.success());
         let files: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
         assert_eq!(files[path.to_str().unwrap()], "Zml4dHVyZQ==");
-        #[cfg(unix)]
-        {
-            std::fs::remove_file(&path).unwrap();
-            std::os::unix::fs::symlink(&root, &path).unwrap();
-            assert!(!invoke("get", serde_json::json!([path])).status.success());
-        }
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&root, &path).unwrap();
+        assert!(!invoke("get", serde_json::json!([path])).status.success());
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, unix, feature = "host"))]
 mod real_device;
 
 #[cfg(test)]

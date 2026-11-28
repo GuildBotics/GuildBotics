@@ -664,6 +664,8 @@ pub struct ClaimView {
     /// How long the attempt waited in the queue, in seconds.
     pub queued_secs: u64,
     pub reuse: Option<queue::Reuse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member_keep: Option<Vec<String>>,
 }
 
 async fn claim(State(app): State<Shared>, c: Caller, body: axum::body::Bytes) -> R {
@@ -678,17 +680,32 @@ async fn claim(State(app): State<Shared>, c: Caller, body: axum::body::Bytes) ->
             && machine.available_memory_mib <= machine.total_memory_mib
     });
     let (limits, _) = app.ci.settings().runner_limits(c.name());
-    let accept =
-        report.accept && report.can_run() && report.running_jobs < limits.max_jobs as usize;
+    let _admission = app.ci.machine_admission().await;
+    let member_usage = app
+        .host
+        .get()
+        .map_or_else(Default::default, |host| host.member_usage(c.name()));
+    let accept = report.accept
+        && report.can_run()
+        && report.running_jobs.max(member_usage.slots) < limits.max_jobs as usize;
     let held = accept.then(|| report.images.clone());
     let machine = report.machine.clone();
     let cache_groups = report.cache_groups.clone();
     let ram_unsupported_images = report.ram_unsupported_images.clone();
+    let member_report = report.member_runs.is_some().then(|| report.clone());
     let reported_at = app
         .ci
         .report_runner(c.name(), &c.member.display_name, report);
     let Some(held) = held.filter(|_| app.ci.settings().ci_enabled(c.name())) else {
-        return Ok(StatusCode::NO_CONTENT.into_response());
+        return member_claim(
+            &app,
+            c.name(),
+            member_report.as_ref(),
+            limits,
+            accept,
+            false,
+        )
+        .await;
     };
     let images = super::images::current(&app.layout.root, held).map_err(AppError::internal)?;
     let (runner, lease_secs, now) = (
@@ -724,6 +741,7 @@ async fn claim(State(app): State<Shared>, c: Caller, body: axum::body::Bytes) ->
                             ram_fresh: reported_at.elapsed() <= super::RAM_REPORT_MAX_AGE,
                             cache_groups,
                             ram_unsupported_images,
+                            member_usage,
                         },
                         lease_secs,
                         &at,
@@ -746,11 +764,36 @@ async fn claim(State(app): State<Shared>, c: Caller, body: axum::body::Bytes) ->
             AppResult::Ok(selection)
         })
         .await?;
+    let reserve_ci_head = waiting.is_some();
     app.ci.report_resource_wait(c.name(), reported_at, waiting);
     let Some(cl) = claimed else {
-        return Ok(StatusCode::NO_CONTENT.into_response());
+        return member_claim(
+            &app,
+            c.name(),
+            member_report.as_ref(),
+            limits,
+            accept,
+            reserve_ci_head,
+        )
+        .await;
     };
     let a = &cl.attempt;
+    let member_keep = member_report
+        .as_ref()
+        .and_then(|report| {
+            app.host.get()?.member_runs_for_runner(
+                c.name(),
+                report,
+                limits,
+                Default::default(),
+                app.ci.settings().member_runs_enabled(c.name()),
+                false,
+            )
+        })
+        .and_then(|work| match work {
+            gb_runner::member_run::ClaimedWork::Idle { keep } => Some(keep),
+            gb_runner::member_run::ClaimedWork::Member { .. } => None,
+        });
     let mut job = a.job.clone();
     // Report indexing is hub-side, and runners do not need a new wire field.
     for artifact in &mut job.artifacts {
@@ -776,7 +819,139 @@ async fn claim(State(app): State<Shared>, c: Caller, body: axum::body::Bytes) ->
         queued_secs: chrono::DateTime::parse_from_rfc3339(&a.created_at)
             .map_or(0, |t| (now - t.to_utc()).num_seconds().max(0) as u64),
         reuse: cl.reuse,
+        member_keep,
     }))
+}
+
+async fn member_claim(
+    app: &Shared,
+    runner: &str,
+    report: Option<&gb_runner::ci::api::RunnerReport>,
+    limits: gb_runner::ci::config::JobLimits,
+    can_start: bool,
+    reserve_ci_head: bool,
+) -> R {
+    let Some(report) = report else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    let Some(host) = app.host.get() else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    let data = crate::api::DataApi::new(app.clone());
+    for subject in host.member_subjects(runner) {
+        if data.member_subject_closed(&subject).await {
+            host.member_subject_closed(&subject);
+        }
+    }
+    let name = runner.to_string();
+    let images = reserve_ci_head.then(|| report.images.clone());
+    let ci = app
+        .store
+        .read(move |r| {
+            let active = queue::usage_by_runner(r, &name)?;
+            let reserve = if let Some(images) = images {
+                queue::reserve_for_members(r, &name, limits, &images)?
+            } else {
+                Default::default()
+            };
+            Ok(active.plus(reserve))
+        })
+        .await?;
+    Ok(host
+        .member_runs_for_runner(
+            runner,
+            report,
+            limits,
+            ci,
+            app.ci.settings().member_runs_enabled(runner),
+            can_start && !app.ci.stopping(),
+        )
+        .map_or_else(|| StatusCode::NO_CONTENT.into_response(), ok))
+}
+
+async fn member_preparation(State(app): State<Shared>, request: axum::extract::Request) -> R {
+    let caller = member_runner_caller(&app, request.method(), request.headers()).await?;
+    let enabled = app.ci.settings().member_runs_enabled(caller.name());
+    member_runner(
+        &app,
+        caller,
+        crate::host::MemberRunnerRoute::Preparation { enabled },
+        request,
+    )
+    .await
+}
+
+async fn member_package(State(app): State<Shared>, request: axum::extract::Request) -> R {
+    let caller = member_runner_caller(&app, request.method(), request.headers()).await?;
+    if !app.ci.settings().member_runs_enabled(caller.name()) {
+        return Err(AppError::forbidden(
+            "Member runs are disabled on this runner.",
+        ));
+    }
+    member_runner(
+        &app,
+        caller,
+        crate::host::MemberRunnerRoute::Package,
+        request,
+    )
+    .await
+}
+
+async fn member_stream(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    request: axum::extract::Request,
+) -> R {
+    let caller = member_runner_caller(&app, request.method(), request.headers()).await?;
+    member_runner(
+        &app,
+        caller,
+        crate::host::MemberRunnerRoute::Stream(id),
+        request,
+    )
+    .await
+}
+
+async fn member_heartbeat(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    request: axum::extract::Request,
+) -> R {
+    let caller = member_runner_caller(&app, request.method(), request.headers()).await?;
+    member_runner(
+        &app,
+        caller,
+        crate::host::MemberRunnerRoute::Heartbeat(id),
+        request,
+    )
+    .await
+}
+
+async fn member_runner_caller(
+    app: &Shared,
+    method: &axum::http::Method,
+    headers: &HeaderMap,
+) -> AppResult<Caller> {
+    if !headers.contains_key(axum::http::header::AUTHORIZATION) {
+        return Err(AppError::unauthorized());
+    }
+    let caller = crate::auth::authenticate(app, method, headers).await?;
+    require_runner(&caller)?;
+    Ok(caller)
+}
+
+async fn member_runner(
+    app: &Shared,
+    caller: Caller,
+    route: crate::host::MemberRunnerRoute,
+    request: axum::extract::Request,
+) -> R {
+    let Some(host) = app.host.get() else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
+    Ok(host
+        .member_runner_request(caller.name().into(), route, request)
+        .await)
 }
 
 async fn images(State(app): State<Shared>, c: Caller, Q(q): Q) -> R {
@@ -1153,6 +1328,10 @@ loopback_auth::classified_routes!(pub fn routes() -> Router<Shared>, ROUTES,
     ("/runner/health", (get, runner_health, MemberSession)),
     ("/runner/cache", (post, runner_cache, MemberSession)),
     ("/runner/claim", (post, claim, MemberSession)),
+    ("/runner/member-runs/preparation", (get, member_preparation, RunnerBearer)),
+    ("/runner/member-runs/package", (get, member_package, RunnerBearer)),
+    ("/runner/member-runs/{id}/stream", (get, member_stream, RunnerBearer)),
+    ("/runner/member-runs/{id}/heartbeat", (post, member_heartbeat, RunnerBearer)),
     ("/runner/attempts/{id}/source", (get, source, MemberSession)),
     ("/runner/attempts/{id}/heartbeat", (post, heartbeat, MemberSession)),
     ("/runner/attempts/{id}/log", (post, log_append, MemberSession)),
@@ -1167,40 +1346,252 @@ mod tests {
     use crate::config::Config;
     use crate::model::{self, Member};
     use crate::store::{self, Store};
+    use gb_runner::ci::config::JobLimits;
     use std::time::Duration;
+
+    fn app_fixture() -> (tempfile::TempDir, Shared) {
+        let temp = tempfile::tempdir().unwrap();
+        let config = Config::load(None, temp.path()).unwrap();
+        let layout = config.layout();
+        layout.create().unwrap();
+        let store = Store::open(&layout.db(), 1 << 20, 2).unwrap();
+        let app = App::new(
+            config,
+            "http://127.0.0.1:7878".into(),
+            store,
+            std::sync::Arc::new(crate::vault::Memory::default()),
+            "http://127.0.0.1:7878".into(),
+        );
+        (temp, app)
+    }
+
+    fn repository() -> Repo {
+        Repo {
+            id: "repo_1".into(),
+            path: "acme/demo".into(),
+            workspace: "ws_1".into(),
+            default_branch: "main".into(),
+            protected_branches: vec![],
+            required_approvals: 0,
+            auto_land: false,
+            hold_while_failing: false,
+            review_rounds: 3,
+            ci_network: false,
+            responder: None,
+            labels: vec![],
+            upstream: None,
+            revision: 1,
+            created_at: util::now(),
+        }
+    }
+
+    #[derive(Default)]
+    struct SchedulingHost {
+        usage: std::sync::Mutex<gb_runner::ci::api::Usage>,
+        claim: std::sync::Mutex<Option<(gb_runner::ci::api::Usage, bool)>>,
+    }
+
+    impl crate::host::Host for SchedulingHost {
+        fn check(&self, _: &str, _: Option<&str>) -> Result<String, crate::host::Denied> {
+            Err(crate::host::Denied::Unauthorized)
+        }
+
+        fn owner_token(&self, _: &str) -> bool {
+            false
+        }
+
+        fn member_usage(&self, runner: &str) -> gb_runner::ci::api::Usage {
+            assert_eq!(runner, super::super::HUB_RUNNER);
+            *self.usage.lock().unwrap()
+        }
+
+        fn member_runs_for_runner(
+            &self,
+            _: &str,
+            _: &gb_runner::ci::api::RunnerReport,
+            _: JobLimits,
+            ci: gb_runner::ci::api::Usage,
+            enabled: bool,
+            can_start: bool,
+        ) -> Option<gb_runner::member_run::ClaimedWork> {
+            assert!(enabled);
+            *self.claim.lock().unwrap() = Some((ci, can_start));
+            Some(gb_runner::member_run::ClaimedWork::Idle { keep: vec![] })
+        }
+    }
+
+    #[tokio::test]
+    async fn ci_claims_first_reserve_the_waiting_head_and_share_capacity_with_hub_member_runs() {
+        use gb_runner::ci::api::{ExecutorState, Machine, RunnerReport, Usage};
+        let (_temp, app) = app_fixture();
+        let host = std::sync::Arc::new(SchedulingHost::default());
+        assert!(app.host.set(host.clone()).is_ok());
+        let runner = super::super::HUB_RUNNER;
+        let limits = JobLimits {
+            max_jobs: 2,
+            ..app.ci.settings().limits()
+        };
+        app.ci
+            .settings()
+            .set_limits(Some(runner), limits)
+            .await
+            .unwrap();
+        app.ci
+            .settings()
+            .set_ci_enabled(runner, true)
+            .await
+            .unwrap();
+        let member = app
+            .store
+            .write(move |w| {
+                let member = crate::domain::members::insert_member(
+                    w,
+                    &crate::domain::members::NewMember {
+                        name: runner.into(),
+                        display_name: None,
+                        kind: MemberKind::Runner,
+                    },
+                )?;
+                let repo = repository();
+                model::put_indexed(
+                    w,
+                    store::REPOS,
+                    &Repo::key(&repo.id),
+                    None,
+                    &repo,
+                    model::repo_index(&repo),
+                )?;
+                queue::register(
+                    w,
+                    queue::Registration {
+                        order: vec![],
+                        inputs: Default::default(),
+                        selection: None,
+                        repo: repo.id,
+                        repo_path: repo.path,
+                        sha: "head".into(),
+                        tree: Some("tree".into()),
+                        branch: "main".into(),
+                        protected: false,
+                        pipeline: queue::PipelineState::Jobs {
+                            jobs: vec![JobDef {
+                                verified_sha: false,
+                                name: "build".into(),
+                                image: "alpine".into(),
+                                commands: vec!["true".into()],
+                                paths: vec![],
+                                timeout_secs: None,
+                                tmpfs_mib: None,
+                                ram_workspace: None,
+                                artifacts: vec![],
+                                cache: None,
+                            }],
+                        },
+                        network: false,
+                    },
+                    10,
+                    &util::now(),
+                )?;
+                assert_eq!(queue::pending_count(w, 10)?, 1);
+                Ok(member)
+            })
+            .await
+            .unwrap();
+        let mut report = RunnerReport {
+            version: gb_base::BUILD_VERSION.into(),
+            max_jobs: 2,
+            architecture: "amd64".into(),
+            executor: "fixture".into(),
+            executor_state: ExecutorState::Ready,
+            executor_detail: None,
+            images: vec![super::super::images::Image {
+                reference: "alpine".into(),
+                architecture: "amd64".into(),
+                digest: format!("sha256:{}", "1".repeat(64)),
+            }],
+            accept: true,
+            running_jobs: 0,
+            machine: Some(Machine {
+                logical_cpus: 8,
+                total_memory_mib: 16384,
+                available_memory_mib: 16384,
+                commit: None,
+            }),
+            cache_groups: None,
+            ram_unsupported_images: Default::default(),
+            member_runs: Some(gb_runner::member_run::Inventory {
+                snapshot: Some("fixture-image".into()),
+                checkouts: vec![],
+            }),
+        };
+        let request = |report: &RunnerReport| {
+            claim(
+                State(app.clone()),
+                Caller {
+                    member: member.clone(),
+                },
+                serde_json::to_vec(report).unwrap().into(),
+            )
+        };
+        let response = |response: axum::response::Response| async move {
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 8192)
+                .await
+                .unwrap();
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+        };
+
+        *host.usage.lock().unwrap() = Usage {
+            slots: 2,
+            ..Default::default()
+        };
+        assert_eq!(
+            response(request(&report).await.unwrap()).await["work"],
+            "idle"
+        );
+        assert!(!host.claim.lock().unwrap().take().unwrap().1);
+        let capacity = crate::api::DataApi::new(app.clone())
+            .member_run_capacity()
+            .await
+            .unwrap();
+        assert_eq!(capacity.ci.slots, 1);
+        assert_eq!(capacity.ci.cpus, u64::from(limits.max_cpus));
+        drop(capacity);
+
+        *host.usage.lock().unwrap() = Usage {
+            slots: 1,
+            memory_mib: 16384,
+            ..Default::default()
+        };
+        assert_eq!(
+            response(request(&report).await.unwrap()).await["work"],
+            "idle"
+        );
+        let (reserved, can_start) = host.claim.lock().unwrap().take().unwrap();
+        assert!(can_start);
+        assert_eq!(reserved.slots, 1);
+        assert_eq!(reserved.cpus, u64::from(limits.max_cpus));
+        assert!(reserved.memory_mib > 0);
+
+        *host.usage.lock().unwrap() = Usage::default();
+        report.machine.as_mut().unwrap().available_memory_mib = 0;
+        assert_eq!(
+            response(request(&report).await.unwrap()).await["work"],
+            "idle"
+        );
+        assert_eq!(host.claim.lock().unwrap().take().unwrap().0.slots, 1);
+
+        report.machine.as_mut().unwrap().available_memory_mib = 16384;
+        let ci = response(request(&report).await.unwrap()).await;
+        assert_eq!(ci["job"]["name"], "build");
+        assert!(!host.claim.lock().unwrap().take().unwrap().1);
+    }
 
     #[tokio::test]
     async fn retry_waits_for_ref_cleanup_and_keeps_the_new_attempt_claimable() {
         for branch in ["gate/3", "feature"] {
-            let temp = tempfile::tempdir().unwrap();
-            let config = Config::load(None, temp.path()).unwrap();
-            let layout = config.layout();
-            layout.create().unwrap();
-            let store = Store::open(&layout.db(), 1 << 20, 2).unwrap();
-            let app = App::new(
-                config,
-                "http://127.0.0.1:7878".into(),
-                store,
-                std::sync::Arc::new(crate::vault::Memory::default()),
-                "http://127.0.0.1:7878".into(),
-            );
-            let repo = Repo {
-                id: "repo_1".into(),
-                path: "acme/demo".into(),
-                workspace: "ws_1".into(),
-                default_branch: "main".into(),
-                protected_branches: vec![],
-                required_approvals: 0,
-                auto_land: false,
-                hold_while_failing: false,
-                review_rounds: 3,
-                ci_network: false,
-                responder: None,
-                labels: vec![],
-                upstream: None,
-                revision: 1,
-                created_at: util::now(),
-            };
+            let (_temp, app) = app_fixture();
+            let repo = repository();
             let c = Caller {
                 member: Member {
                     name: "member1".into(),

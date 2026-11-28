@@ -257,6 +257,7 @@ impl Runtime {
             host,
             workspace: native.workspace.clone(),
             member: Some(broker.backend()?),
+            remote: native.member_runs.clone().zip(native.branvil.clone()),
         };
         Ok((
             Self {
@@ -401,6 +402,7 @@ impl Runtime {
         let state = match result {
             Ok(_) => RunState::Succeeded,
             Err(DispatchFailure::Cancelled) => RunState::Cancelled,
+            Err(DispatchFailure::Interrupted) => RunState::Interrupted,
             Err(error) if error.deferred(source) => RunState::Deferred,
             Err(_) => RunState::Failed,
         };
@@ -843,6 +845,7 @@ impl crate::chat_dispatch::Runner for Runtime {
             let state = match &result {
                 Ok(_) => RunState::Succeeded,
                 Err(DispatchFailure::Cancelled) => RunState::Cancelled,
+                Err(DispatchFailure::Interrupted) => RunState::Interrupted,
                 Err(error) if error.deferred("event_queue") => RunState::Deferred,
                 _ => RunState::Failed,
             };
