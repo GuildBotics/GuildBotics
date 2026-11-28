@@ -558,9 +558,17 @@ pub async fn run_with_capture<T>(
         result
     };
     let (ran, ()) = tokio::join!(main, guest);
-    let ran = settle(ran).await;
-    sandbox.close().await;
-    ran
+    settle_before_close(ran, settle, sandbox.close()).await
+}
+
+async fn settle_before_close<T>(
+    reply: Result<gb_wire::CommandReply, Failure>,
+    settle: impl AsyncFnOnce(Result<gb_wire::CommandReply, Failure>) -> Result<T, Failure>,
+    close: impl Future<Output = ()>,
+) -> Result<T, Failure> {
+    let result = settle(reply).await;
+    close.await;
+    result
 }
 
 fn guest_process_environment(
@@ -2200,6 +2208,34 @@ async fn create_vm(boot: &Boot<'_>, scratch_mib: u32) -> Result<OwnedVm, Failure
         "{NAME_PREFIX}{}",
         &uuid::Uuid::new_v4().simple().to_string()[..12]
     );
+    let base = Sandbox::builder(&name).from_snapshot(boot.snapshot.to_string_lossy());
+    let builder = command_builder(base, boot, &name, scratch_mib)?;
+    remove_stale_disks().await;
+    if let Some(copy) = boot.worktree.filter(|copy| copy.upload.is_none()) {
+        copy.validate()
+            .map_err(|e| Failure::Command(Sentence::Text(e.to_string())))?;
+    }
+    let sandbox = OwnedVm::start(builder, boot.files.clone())
+        .await
+        .map_err(|e| {
+            Failure::Runtime(Sentence::Key(
+                "intelligences.agent_environment.runtime.start_failed",
+                vec![
+                    ("memory_mib", boot.memory_mib.to_string()),
+                    ("cpus", boot.cpus.to_string()),
+                    ("error", e.to_string()),
+                ],
+            ))
+        })?;
+    Ok(sandbox)
+}
+
+fn command_builder(
+    base: microsandbox::sandbox::SandboxBuilder,
+    boot: &Boot<'_>,
+    name: &str,
+    scratch_mib: u32,
+) -> Result<microsandbox::sandbox::SandboxBuilder, Failure> {
     let policy = boot
         .network
         .policy()
@@ -2211,9 +2247,7 @@ async fn create_vm(boot: &Boot<'_>, scratch_mib: u32) -> Result<OwnedVm, Failure
         .map(|s| s.parse::<std::net::IpAddr>())
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| Failure::Command(Sentence::Text(e.to_string())))?;
-    remove_stale_disks().await;
-    let mut builder = Sandbox::builder(&name)
-        .from_snapshot(boot.snapshot.to_string_lossy())
+    let mut builder = base
         .ephemeral(true)
         .memory(boot.memory_mib)
         .cpus(boot.cpus)
@@ -2230,23 +2264,9 @@ async fn create_vm(boot: &Boot<'_>, scratch_mib: u32) -> Result<OwnedVm, Failure
         });
     }
     if let Some(copy) = boot.worktree.filter(|copy| copy.upload.is_none()) {
-        copy.validate()
-            .map_err(|e| Failure::Command(Sentence::Text(e)))?;
         builder = builder.volume(crate::worktree::SOURCE, |m| m.bind(&copy.host).readonly());
     }
-    let sandbox = OwnedVm::start(builder, boot.files.clone())
-        .await
-        .map_err(|e| {
-            Failure::Runtime(Sentence::Key(
-                "intelligences.agent_environment.runtime.start_failed",
-                vec![
-                    ("memory_mib", boot.memory_mib.to_string()),
-                    ("cpus", boot.cpus.to_string()),
-                    ("error", e.to_string()),
-                ],
-            ))
-        })?;
-    Ok(sandbox)
+    Ok(builder)
 }
 
 /// Bind the host directory, create a private disk of the declared capacity,
@@ -2265,6 +2285,78 @@ fn volume(m: MountBuilder, mount: &Mount, scratch_mib: u32, disk_name: &str) -> 
 mod volume_tests {
     use super::*;
     use microsandbox::sandbox::VolumeMount;
+
+    #[tokio::test]
+    async fn command_vm_never_publishes_gateway_ports() {
+        let network = Network {
+            host_ports: vec![12345, 23456],
+            ..Default::default()
+        };
+        let boot = Boot {
+            files: None,
+            home: Path::new("/fixture/runtime"),
+            snapshot: Path::new("/fixture/snapshot"),
+            memory_mib: 512,
+            cpus: 1,
+            mounts: &[],
+            links: &[],
+            network: &network,
+            worktree: None,
+        };
+        let name = "guildbotics-fixture";
+        let base = Sandbox::builder(name).image("alpine:3");
+        let config = command_builder(base, &boot, name, SCRATCH_MIB)
+            .unwrap()
+            .build()
+            .await
+            .unwrap();
+        assert!(config.spec.network.ports.is_empty());
+    }
+
+    #[tokio::test]
+    async fn vm_stays_open_until_cancelled_and_timed_out_runs_have_settled() {
+        use std::cell::Cell;
+        let timeout = serde_json::from_value(serde_json::json!({
+            "text_output": "", "failure": {"command":false,"type":"AgentRuntimeError","message":"timed out",
+                                            "cli_agent_result":{"error_category":"timeout"}}
+        }))
+        .unwrap();
+        for (reply, cancelled) in [
+            (
+                Err(Failure::Command(Sentence::key(
+                    "cli.server.member_runner_interrupted",
+                ))),
+                true,
+            ),
+            (Ok(timeout), false),
+        ] {
+            let sent = Cell::new(false);
+            let closed = Cell::new(false);
+            let result = settle_before_close(
+                reply,
+                async |reply| {
+                    assert!(!closed.get());
+                    if cancelled {
+                        assert!(reply.is_err());
+                    } else {
+                        assert!(reply.unwrap().failure.is_some());
+                    }
+                    tokio::task::yield_now().await;
+                    sent.set(true);
+                    Err::<(), _>(Failure::Runtime(Sentence::Text(
+                        "fixture settlement failure".into(),
+                    )))
+                },
+                async {
+                    assert!(sent.get());
+                    closed.set(true);
+                },
+            )
+            .await;
+            assert!(closed.get());
+            assert!(result.is_err());
+        }
+    }
 
     fn built(mount: &Mount) -> VolumeMount {
         volume(

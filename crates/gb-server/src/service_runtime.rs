@@ -702,6 +702,74 @@ fn wakes_patrol(notice: &branvil::events::Notice) -> bool {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn disabled_runners_defer_scheduler_cycles_without_recording_failures() {
+        let root = tempfile::tempdir().unwrap();
+        let native = crate::member::native::tests::fixture(root.path());
+        let (fixture, ()) = branvil::test_support::Fixture::configured("owner", |data| {
+            std::fs::write(
+                data.join("config.toml"),
+                "[ci.runner_limits.hub-runner]\nmember_runs_enabled = false\n",
+            )
+            .unwrap();
+        })
+        .await;
+        let host = Arc::new(gb_environment::Host {
+            data: native.data.clone(),
+            home: root.path().join("home"),
+            package: native.package.clone(),
+            identity_root: native.identity_root.clone(),
+        });
+        let settings = Settings {
+            event_queue: false,
+            max_consecutive_errors: 1,
+            ..Default::default()
+        };
+        let (mut worker, members) = NativeWorker::assemble(
+            &native,
+            host,
+            &settings,
+            crate::execution::Coordinator::default(),
+            "fixture".into(),
+        )
+        .await
+        .unwrap();
+        let state = Arc::get_mut(&mut worker).unwrap();
+        state.branvil = Some(fixture.data());
+        // A tick reaching the underlying scheduler fails for a missing member.
+        let person = "unregistered-fixture-member";
+        assert!(!members.iter().any(|member| member == person));
+        assert_eq!(
+            worker.scheduler.cycle(person, &settings).await,
+            Outcome::Failed
+        );
+        assert_eq!(worker.cycle(person, &settings).await, Outcome::Deferred);
+        let service = crate::service::Service::default();
+        service
+            .start(
+                &native.workspace,
+                &native.identity_root,
+                vec![person.into()],
+                settings,
+                worker,
+            )
+            .await
+            .unwrap();
+        let status = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let status = service.status().await;
+                if status.cycle_count.unwrap_or_default() > 0 {
+                    break status;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(status.cycle_failure_count, Some(0));
+        service.stop(true).await;
+    }
+
     #[test]
     fn patrol_wakes_for_people_system_changes_and_reset_but_not_agent_writes() {
         use branvil::{

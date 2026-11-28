@@ -281,24 +281,30 @@ pub async fn connect<Msg, E>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use tokio_tungstenite::{
         WebSocketStream,
         tungstenite::{Message, protocol::Role},
     };
 
-    #[tokio::test]
-    async fn one_socket_multiplexes_binary_streams_and_control_and_refuses_another_port() {
-        let upstream = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let allowed = upstream.local_addr().unwrap().port();
-        let disallowed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    pub(in super::super) struct TestRelay {
+        pub hub: Arc<Relay>,
+        pub runner: Arc<Relay>,
+        pub hub_in: mpsc::Receiver<Vec<u8>>,
+        pub runner_in: mpsc::Receiver<Vec<u8>>,
+    }
+
+    pub(in super::super) async fn paired_relays(
+        ports: BTreeSet<u16>,
+        stop: &CancellationToken,
+        drivers: &mut tokio::task::JoinSet<()>,
+    ) -> TestRelay {
         let (hub_net, remote_net) = tokio::io::duplex(96 * 1024);
-        let stop = CancellationToken::new();
-        let (hub, hub_out) = Relay::new([allowed].into(), stop.clone());
+        let (hub, hub_out) = Relay::new(ports, stop.clone());
         let (runner, runner_out) = Relay::new(BTreeSet::new(), stop.clone());
-        let (hub_control, mut hub_in) = mpsc::channel(2);
-        let (runner_control, mut runner_in) = mpsc::channel(2);
+        let (hub_control, hub_in) = mpsc::channel(2);
+        let (runner_control, runner_in) = mpsc::channel(2);
         let binary = |msg| match msg {
             Message::Binary(bytes) => Some(bytes.to_vec()),
             _ => None,
@@ -306,7 +312,7 @@ mod tests {
         let message = |bytes: Vec<_>| Message::Binary(bytes.into());
         let hub_socket = WebSocketStream::from_raw_socket(hub_net, Role::Server, None).await;
         let runner_socket = WebSocketStream::from_raw_socket(remote_net, Role::Client, None).await;
-        let hub_driver = tokio::spawn(connect(
+        drivers.spawn(connect(
             hub_socket,
             hub.clone(),
             hub_out,
@@ -314,7 +320,7 @@ mod tests {
             binary,
             message,
         ));
-        let runner_driver = tokio::spawn(connect(
+        drivers.spawn(connect(
             runner_socket,
             runner.clone(),
             runner_out,
@@ -322,6 +328,28 @@ mod tests {
             binary,
             message,
         ));
+        TestRelay {
+            hub,
+            runner,
+            hub_in,
+            runner_in,
+        }
+    }
+
+    #[tokio::test]
+    async fn one_socket_multiplexes_binary_streams_and_control_and_refuses_another_port() {
+        let upstream = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let allowed = upstream.local_addr().unwrap().port();
+        let disallowed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+
+        let stop = CancellationToken::new();
+        let mut drivers = tokio::task::JoinSet::new();
+        let TestRelay {
+            hub,
+            runner,
+            mut hub_in,
+            mut runner_in,
+        } = paired_relays([allowed].into(), &stop, &mut drivers).await;
         let allowed_local = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let allowed_addr = allowed_local.local_addr().unwrap();
         let blocked_local = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
@@ -361,8 +389,9 @@ mod tests {
         #[cfg(feature = "server")]
         exercise_guest_commands(&hub, &runner, &mut hub_in, &mut runner_in).await;
         stop.cancel();
-        hub_driver.await.unwrap();
-        runner_driver.await.unwrap();
+        while let Some(result) = drivers.join_next().await {
+            result.unwrap();
+        }
         allowed_driver.await.unwrap().unwrap();
         blocked_driver.await.unwrap().unwrap();
     }

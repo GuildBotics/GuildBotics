@@ -128,21 +128,7 @@ impl Lease {
                 .map_err(|_| DispatchFailure::Interrupted)?;
             let packet =
                 run_commands(&relay, &mut incoming, &session.guest_process, cancelled).await?;
-            let (reply, archive) = self.finish(&packet)?;
-            if !archive.is_empty() {
-                let received = tempfile::tempdir().map_err(io)?;
-                transfer::unpack(archive, received.path(), 256 << 20).map_err(io)?;
-                for output in outputs {
-                    let file = received.path().join(output.index.to_string());
-                    if file.exists() {
-                        restore(&file, &output.path, output.baseline.as_deref()).map_err(io)?;
-                    }
-                }
-            }
-            relay
-                .send_control(&wire::encode(Control::Finished, &[]).map_err(io)?)
-                .await
-                .map_err(|_| DispatchFailure::Interrupted)?;
+            let reply = self.accept_result(&packet, outputs, &relay).await?;
             if cancelled.is_cancelled() {
                 return Err(DispatchFailure::Cancelled);
             }
@@ -156,6 +142,30 @@ impl Lease {
             result = run => result,
             () = driving => Err(DispatchFailure::Interrupted),
         }
+    }
+
+    pub(super) async fn accept_result(
+        &self,
+        packet: &[u8],
+        outputs: Vec<Output>,
+        relay: &Relay,
+    ) -> Result<MemberReply, DispatchFailure> {
+        let (reply, archive) = self.finish(packet)?;
+        if !archive.is_empty() {
+            let received = tempfile::tempdir().map_err(io)?;
+            transfer::unpack(archive, received.path(), 256 << 20).map_err(io)?;
+            for output in outputs {
+                let file = received.path().join(output.index.to_string());
+                if file.exists() {
+                    restore(&file, &output.path, output.baseline.as_deref()).map_err(io)?;
+                }
+            }
+        }
+        relay
+            .send_control(&wire::encode(Control::Finished, &[]).map_err(io)?)
+            .await
+            .map_err(|_| DispatchFailure::Interrupted)?;
+        Ok(reply)
     }
 
     fn finish<'a>(&self, packet: &'a [u8]) -> Result<(MemberReply, &'a [u8]), DispatchFailure> {
@@ -230,10 +240,10 @@ async fn wait_until(at: Option<Instant>) {
     }
 }
 
-struct Output {
-    index: usize,
-    path: PathBuf,
-    baseline: Option<PathBuf>,
+pub(super) struct Output {
+    pub index: usize,
+    pub path: PathBuf,
+    pub baseline: Option<PathBuf>,
 }
 
 fn stage(
@@ -583,6 +593,202 @@ fn io(error: impl std::fmt::Display) -> DispatchFailure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn staging_preserves_guest_mounts_and_copies_only_the_allowed_inputs() {
+        use gb_environment::{Host, Mount, Session};
+        use serde_json::json;
+
+        let root = tempfile::tempdir().unwrap();
+        let native = crate::member::native::tests::fixture(root.path());
+        let dispatcher = Dispatcher {
+            keychain: native.keychain.clone(),
+            driver: Arc::new(crate::dispatcher::MicroVm),
+            host: Arc::new(Host {
+                data: native.data.clone(),
+                home: root.path().join("home"),
+                package: native.package.clone(),
+                identity_root: native.identity_root.clone(),
+            }),
+            workspace: native.workspace.clone(),
+            member: None,
+            remote: None,
+        };
+        let run = "1".repeat(32);
+        let cwd = gb_environment::run_files::directory(&native.data, &run).unwrap();
+        let clone_root = native.workspace.join(".guildbotics/local/clones/aiko");
+        let diagnostics = native.workspace.join(".guildbotics/local/run");
+        let stand_in = root.path().join("stand-in");
+        let private = native.data.join("private");
+        for path in [
+            &cwd,
+            &clone_root,
+            &diagnostics,
+            &stand_in,
+            &private,
+            &dispatcher.host.home,
+        ] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        std::fs::write(clone_root.join("local-only"), "fixture-host-checkout").unwrap();
+        std::fs::write(diagnostics.join("state"), "fixture-diagnostic").unwrap();
+        let identity_config = native.identity_root.join(".guildbotics/config");
+        let excluded = ["fixture-hub-only-credential", "fixture-identity-index"];
+        std::fs::write(private.join("credential"), excluded[0]).unwrap();
+        std::fs::write(identity_config.join("secrets.fixture"), excluded[1]).unwrap();
+        std::fs::write(stand_in.join("ready"), "fixture-stand-in").unwrap();
+        let command = Command {
+            files: None,
+            client_copy: false,
+            remote_copy: false,
+            upload: None,
+            returned: Default::default(),
+            config: Arc::new(
+                gb_environment::Configuration::copied(&dispatcher.host, &native.workspace)
+                    .await
+                    .unwrap(),
+            ),
+            wants_result: false,
+            invocation: None,
+            person_id: "aiko".into(),
+            run_id: run,
+            trace_id: "fixture".into(),
+            work_kind: "ticket".into(),
+            work_identity: "fixture".into(),
+            path: native
+                .package
+                .join("templates/commands/repository/pr_checks.py"),
+            name: "repository/pr_checks".into(),
+            access: gb_wire::CommandAccess {
+                read_only: false,
+                inspects: vec![gb_wire::InspectsItem::Diagnostics],
+            },
+            args: vec![],
+            cwd,
+            pipe: String::new(),
+        };
+        let session = Session {
+            guest_process: Default::default(),
+            window_url: "http://host.microsandbox.internal:12345".into(),
+            window_token: "fixture-window-grant".into(),
+            resolved: json!({"fixture":"resolved"}),
+            mounts: vec![Mount {
+                guest: format!("{}/.codex", gb_environment::GUEST_HOME),
+                host: Some(stand_in),
+                readonly: false,
+                quota_mib: None,
+            }],
+            env: vec![],
+            ports: vec![12345],
+        };
+        let mut launch = gb_environment::launch(
+            &dispatcher.host,
+            &native.workspace,
+            &command,
+            None,
+            &session,
+        )
+        .unwrap();
+        let staged = tempfile::tempdir().unwrap();
+        let (mounts, _) = stage(&launch, &session, &dispatcher, &command, staged.path()).unwrap();
+        let readonly = mounts
+            .iter()
+            .filter(|m| matches!(m.source, Source::ReadOnly))
+            .map(|m| m.at.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            readonly,
+            [
+                gb_environment::guest_path(&native.workspace.join(".guildbotics/config")).unwrap(),
+                gb_environment::guest_path(&identity_config.join("team/members")).unwrap(),
+                gb_environment::guest_path(&diagnostics).unwrap(),
+                "/run/guildbotics/resolved".into(),
+            ]
+            .into()
+        );
+        assert_eq!(mounts.len(), launch.shape.mounts.len());
+        for (index, (sent, guest)) in mounts.iter().zip(&launch.shape.mounts).enumerate() {
+            assert_eq!(sent.at, guest.guest);
+            assert_eq!(sent.quota_mib, guest.quota_mib);
+            let copied = staged.path().join(index.to_string());
+            if matches!(sent.source, Source::ReadOnly | Source::StandIn) {
+                assert!(copied.exists());
+            } else {
+                assert!(!copied.exists());
+            }
+        }
+        let index_of = |guest: &str| {
+            mounts
+                .iter()
+                .position(|item| item.at == guest)
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            std::fs::read_to_string(
+                staged
+                    .path()
+                    .join(index_of("/run/guildbotics/resolved"))
+                    .join("resolved.json")
+            )
+            .unwrap(),
+            r#"{"fixture":"resolved"}"#
+        );
+        assert_eq!(
+            std::fs::read_to_string(
+                staged
+                    .path()
+                    .join(index_of(&gb_environment::guest_path(&diagnostics).unwrap()))
+                    .join("state")
+            )
+            .unwrap(),
+            "fixture-diagnostic"
+        );
+        assert_eq!(
+            std::fs::read_to_string(
+                staged
+                    .path()
+                    .join(index_of(&session.mounts[0].guest))
+                    .join("ready")
+            )
+            .unwrap(),
+            "fixture-stand-in"
+        );
+        let sent = transfer::pack(staged.path()).unwrap();
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(sent.as_slice()));
+        for item in archive.entries().unwrap() {
+            let mut item = item.unwrap();
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut item, &mut bytes).unwrap();
+            for marker in excluded {
+                assert!(
+                    !bytes
+                        .windows(marker.len())
+                        .any(|part| part == marker.as_bytes())
+                );
+            }
+        }
+        assert!(
+            !launch
+                .shape
+                .env
+                .iter()
+                .any(|(_, value)| { excluded.iter().any(|marker| value.contains(marker)) })
+        );
+
+        launch.shape.mounts.push(Mount {
+            guest: "/unauthorized-fixture".into(),
+            host: Some(private),
+            readonly: true,
+            quota_mib: None,
+        });
+        let staged = tempfile::tempdir().unwrap();
+        let error = stage(&launch, &session, &dispatcher, &command, staged.path())
+            .err()
+            .unwrap();
+        assert_eq!(error.to_string(), "unexpected Hub mount for a member run");
+        assert!(!staged.path().join(mounts.len().to_string()).exists());
+    }
 
     #[tokio::test(start_paused = true)]
     async fn an_expired_assignment_cannot_return_a_result_and_defers_workflow_retry() {

@@ -1052,6 +1052,77 @@ pub(crate) fn internal(what: &str, error_type: &str) -> Response {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn manual_ticket_can_use_a_remote_runner_and_reports_disabled_in_both_languages() {
+        use branvil::test_support::Fixture;
+        use serde_json::{Value, json};
+
+        let root = tempfile::tempdir().unwrap();
+        let native = crate::member::native::tests::fixture(root.path());
+        for remote in [false, true] {
+            let (fixture, ()) = Fixture::configured("owner", |root| {
+                std::fs::write(root.join("config.toml"), format!(
+                    "[ci.runner_limits.hub-runner]\nmember_runs_enabled = false\n[ci.runner_limits.runner-fixture]\nmember_runs_enabled = {remote}\n"
+                )).unwrap();
+            }).await;
+            let mut api = crate::api::Api::for_test(
+                root.path(),
+                crate::api::Selected {
+                    workspace: Some(native.workspace.clone()),
+                    ..Default::default()
+                },
+            );
+            api.home = root.path().join("home");
+            std::fs::create_dir_all(&api.home).unwrap();
+            api.identity_root = native.identity_root.clone();
+            assert!(api.branvil.set(fixture.data()).is_ok());
+            let api = std::sync::Arc::new(api);
+            for (language, text) in [
+                ("en", "Member runs are disabled on every eligible machine."),
+                (
+                    "ja",
+                    "この実行を担当できるすべてのマシンでメンバーの run が停止中です。",
+                ),
+            ] {
+                let mut headers = axum::http::HeaderMap::new();
+                headers.insert("x-guildbotics-language", language.parse().unwrap());
+                for (command, enabled) in [
+                    (crate::ticket_selector::COMMAND, remote),
+                    ("fixture", false),
+                ] {
+                    let request = serde_json::from_value(json!({
+                        "command": command, "preflight": true, "person": "aiko",
+                    }))
+                    .unwrap();
+                    let result = super::served_returned(
+                        &api,
+                        &headers,
+                        request,
+                        super::Launch::manual(command),
+                        api.admit().unwrap(),
+                        Default::default(),
+                    )
+                    .await;
+
+                    if enabled {
+                        assert!(result.is_ok(), "remote-only ticket preflight refused");
+                    } else {
+                        let response = result.err().expect("all eligible runners are disabled");
+                        assert_eq!(
+                            response.status(),
+                            axum::http::StatusCode::SERVICE_UNAVAILABLE
+                        );
+                        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+                            .await
+                            .unwrap();
+                        let body: Value = serde_json::from_slice(&bytes).unwrap();
+                        assert!(body.to_string().contains(text), "{language}: {body}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn working_directories_expand_home_and_admit_only_absolute_paths() {
         let root = tempfile::tempdir().unwrap();

@@ -616,11 +616,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_idle_checkout_only_takes_priority_when_its_runner_can_fit_the_run() {
-        let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
-        let run = work("next", "next");
-        let mut report = RunnerReport {
+    fn report(limits: JobLimits) -> RunnerReport {
+        RunnerReport {
             version: gb_base::BUILD_VERSION.into(),
             max_jobs: limits.max_jobs,
             architecture: "test".into(),
@@ -634,10 +631,65 @@ mod tests {
             cache_groups: None,
             ram_unsupported_images: BTreeSet::new(),
             member_runs: Some(Inventory {
-                snapshot: run.snapshot.clone(),
+                snapshot: Some("recipe".into()),
                 checkouts: vec!["cached".into()],
             }),
+        }
+    }
+
+    #[test]
+    fn host_accounts_for_hub_member_usage_and_preserves_ci_reservations() {
+        use branvil::host::Host as _;
+
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::auth::ServerAuth::open(root.path(), 7878).unwrap();
+        let hub = &host.member_runs;
+        let limits = JobLimits {
+            max_jobs: 1,
+            ..JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default())
         };
+        let mut pending = hub.enqueue(work("hub-job", "hub-job"));
+        hub.claim_hub(&machine(), limits, Usage::default());
+        assert!(matches!(
+            pending.placement.try_recv(),
+            Ok(Placement::Hub { .. })
+        ));
+        let usage = host.member_usage(HUB);
+        assert_eq!((usage.slots, usage.cpus, usage.memory_mib), (1, 2, 4000));
+        drop(pending.registration);
+        let usage = host.member_usage(HUB);
+        assert_eq!((usage.slots, usage.cpus, usage.memory_mib), (0, 0, 0));
+
+        let mut remote = hub.enqueue(work("remote-job", "remote-job"));
+        let report = report(limits);
+        let ci = Usage {
+            slots: 1,
+            cpus: 2,
+            memory_mib: 4000,
+        };
+        assert!(matches!(
+            host.member_runs_for_runner("remote", &report, limits, ci, true, true),
+            Some(ClaimedWork::Idle { .. })
+        ));
+        assert!(matches!(
+            remote.placement.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        assert!(matches!(
+            host.member_runs_for_runner("remote", &report, limits, Usage::default(), true, true),
+            Some(ClaimedWork::Member { .. })
+        ));
+        assert!(matches!(
+            remote.placement.try_recv(),
+            Ok(Placement::Remote(_))
+        ));
+    }
+
+    #[test]
+    fn an_idle_checkout_only_takes_priority_when_its_runner_can_fit_the_run() {
+        let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
+        let run = work("next", "next");
+        let mut report = report(limits);
         let hub = Arc::new(Hub::default());
         assert!(matches!(
             hub.remote_claim("remote", &report, limits, Usage::default(), true, true),

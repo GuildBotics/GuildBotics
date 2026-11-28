@@ -332,20 +332,13 @@ impl Worker {
         incoming: &mut mpsc::Receiver<Vec<u8>>,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(valid_key(&plan.key), "invalid member checkout key");
-        let runs = self.root.join("runs");
-        std::fs::create_dir_all(&runs)?;
-        let dir = tempfile::tempdir_in(&runs)?;
-        let returned = dir.path().join("return");
-        std::fs::create_dir(&returned)?;
-        let staged = dir.path().join("inputs");
-        std::fs::create_dir(&staged)?;
-        transfer::unpack(files, &staged, 256 << 20)?;
+        let files = RunFiles::receive(&self.root, files)?;
         let persistent = self.root.join("work").join(&plan.key);
         let mut mounts = Vec::new();
         let mut generated = Vec::new();
         for (index, mount) in plan.mounts.into_iter().enumerate() {
-            let src = staged.join(index.to_string());
-            let capture = returned.join(index.to_string());
+            let src = files.staged.join(index.to_string());
+            let capture = files.returned.join(index.to_string());
             let (path, readonly) = match mount.source {
                 Source::Code => (package_at(&self.root), true),
                 Source::Checkout => (persistent.join("clones"), false),
@@ -369,7 +362,7 @@ impl Worker {
                         && components.next().is_none(),
                     "invalid generated tool state path"
                 );
-                generated.push((path.join(leaf), returned.join(id.to_string())));
+                generated.push((path.join(leaf), files.returned.join(id.to_string())));
             }
             mounts.push(gb_environment::Mount {
                 guest: mount.at,
@@ -380,7 +373,7 @@ impl Worker {
         }
         let mut listeners = tokio::task::JoinSet::new();
         for port in &plan.connection_ports {
-            let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, *port)).await?;
+            let listener = relay_listener(*port).await?;
             let (relay, port) = (relay.clone(), *port);
             listeners.spawn(async move { relay.listen(listener, port).await });
         }
@@ -420,50 +413,25 @@ impl Worker {
         let commands = guest_process::Channel::new();
         let cancel_command = stop.child_token();
         let (acknowledge, acknowledgement) = tokio::sync::oneshot::channel();
-        let vm = runtime::run_with_capture(
-            &boot,
-            &process,
-            &commands,
-            &cancel_command,
-            async |reply| {
-                let result = async {
-                    for (source, target) in generated {
-                        transfer::copy_state_file(&source, &target)?;
-                    }
-                    let data = transfer::pack(&returned)?;
-                    relay
-                        .send_control(&wire::encode(
-                            Control::Finish {
-                                reply: reply.map(Box::new).map_err(|failure| {
-                                    RemoteFailure::from_failure(failure, language)
-                                }),
-                            },
-                            &data,
-                        )?)
-                        .await?;
-                    tokio::select! {
-                        biased;
-                        result = acknowledgement => result.map_err(anyhow::Error::from),
-                        () = stop.cancelled() => anyhow::bail!("member result was not acknowledged"),
-                    }
-                }
-                .await;
+        let vm =
+            runtime::run_with_capture(&boot, &process, &commands, &cancel_command, async |reply| {
+                let result = files
+                    .send_result(generated, reply, language, relay, acknowledgement, stop)
+                    .await;
                 result.map_err(|_| {
                     gb_environment::Failure::Runtime(gb_environment::Sentence::key(
                         "cli.server.member_runner_interrupted",
                     ))
                 })
-            },
+            });
+        let bridge = serve_until_finished(
+            &commands,
+            relay,
+            incoming,
+            &cancel_command,
+            language,
+            acknowledge,
         );
-        let bridge = async {
-            let result =
-                serve_commands(&commands, relay, incoming, &cancel_command, language).await;
-            if result.is_ok() {
-                let _ = acknowledge.send(());
-            } else {
-                cancel_command.cancel();
-            }
-        };
         tokio::pin!(vm, bridge);
         let result = tokio::select! {
             result = &mut vm => result,
@@ -474,10 +442,85 @@ impl Worker {
     }
 }
 
+struct RunFiles {
+    _directory: tempfile::TempDir,
+    staged: PathBuf,
+    returned: PathBuf,
+}
+
+impl RunFiles {
+    fn receive(root: &Path, archive: &[u8]) -> anyhow::Result<Self> {
+        let runs = root.join("runs");
+        std::fs::create_dir_all(&runs)?;
+        let directory = tempfile::tempdir_in(&runs)?;
+        let staged = directory.path().join("inputs");
+        let returned = directory.path().join("return");
+        std::fs::create_dir(&staged)?;
+        std::fs::create_dir(&returned)?;
+        transfer::unpack(archive, &staged, 256 << 20)?;
+        Ok(Self {
+            _directory: directory,
+            staged,
+            returned,
+        })
+    }
+
+    async fn send_result(
+        &self,
+        generated: Vec<(PathBuf, PathBuf)>,
+        reply: Result<gb_wire::CommandReply, gb_environment::Failure>,
+        language: &str,
+        relay: &Relay,
+        acknowledgement: tokio::sync::oneshot::Receiver<()>,
+        stop: &CancellationToken,
+    ) -> anyhow::Result<()> {
+        for (source, target) in generated {
+            transfer::copy_state_file(&source, &target)?;
+        }
+        let archive = transfer::pack(&self.returned)?;
+        let packet = wire::encode(
+            Control::Finish {
+                reply: reply
+                    .map(Box::new)
+                    .map_err(|failure| RemoteFailure::from_failure(failure, language)),
+            },
+            &archive,
+        )?;
+        relay.send_control(&packet).await?;
+        tokio::select! {
+            biased;
+            result = acknowledgement => result.map_err(anyhow::Error::from),
+            () = stop.cancelled() => anyhow::bail!("member result was not acknowledged"),
+        }
+    }
+}
+
+async fn relay_listener(port: u16) -> std::io::Result<tokio::net::TcpListener> {
+    tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await
+}
+
 fn run_language(env: &[(String, String)]) -> &'static str {
     env.iter()
         .find(|(key, _)| key == "LANGUAGE")
         .map_or("en", |(_, value)| crate::i18n::language(value))
+}
+
+async fn serve_until_finished(
+    commands: &guest_process::Channel,
+    relay: &Relay,
+    incoming: &mut mpsc::Receiver<Vec<u8>>,
+    cancel: &CancellationToken,
+    language: &'static str,
+    acknowledge: tokio::sync::oneshot::Sender<()>,
+) {
+    if serve_commands(commands, relay, incoming, cancel, language)
+        .await
+        .is_ok()
+    {
+        let _ = acknowledge.send(());
+    } else {
+        cancel.cancel();
+    }
 }
 
 pub(super) async fn serve_commands(
@@ -541,6 +584,147 @@ pub(super) async fn serve_commands(
                 });
             }
             _ => anyhow::bail!("unexpected runner member command"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn runner_relay_listens_only_on_ipv4_loopback() {
+        let listener = relay_listener(0).await.unwrap();
+        assert_eq!(listener.local_addr().unwrap().ip(), Ipv4Addr::LOCALHOST);
+        let (_, connected) = tokio::join!(
+            tokio::net::TcpStream::connect(listener.local_addr().unwrap()),
+            listener.accept()
+        );
+        assert!(connected.unwrap().1.ip().is_loopback());
+    }
+
+    #[cfg(feature = "server")]
+    #[tokio::test]
+    async fn stopping_or_timing_out_returns_session_files_before_acknowledging_and_cleaning_up() {
+        use super::super::{
+            execution::{self, Output},
+            lease::Lease,
+            relay::tests::{TestRelay, paired_relays},
+        };
+        use gb_environment::{Failure, Sentence};
+
+        for cancelled in [true, false] {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                let stop = CancellationToken::new();
+                let hub_cancel = CancellationToken::new();
+                let runner_cancel = stop.child_token();
+                let mut drivers = tokio::task::JoinSet::new();
+                let TestRelay {
+                    hub,
+                    runner,
+                    mut hub_in,
+                    mut runner_in,
+                } = paired_relays(BTreeSet::new(), &stop, &mut drivers).await;
+                let runner_root = tempfile::tempdir().unwrap();
+                let hub_root = tempfile::tempdir().unwrap();
+                let inputs = tempfile::tempdir().unwrap();
+                let files =
+                    RunFiles::receive(runner_root.path(), &transfer::pack(inputs.path()).unwrap())
+                        .unwrap();
+                let directory = files._directory.path().to_owned();
+                std::fs::write(files.returned.join("7"), b"current session").unwrap();
+                let generated = files.staged.join("account-state");
+                std::fs::write(&generated, b"current settings").unwrap();
+
+                let (ack, acknowledged) = tokio::sync::oneshot::channel();
+                let hub_commands = guest_process::Channel::new();
+                let worker_commands = guest_process::Channel::new();
+                let sender = async {
+                    let reply = if cancelled {
+                        runner_cancel.cancelled().await;
+                        Err(Failure::Command(Sentence::key(
+                            "cli.server.member_runner_interrupted",
+                        )))
+                    } else {
+                        Ok(serde_json::from_value(serde_json::json!({
+                            "text_output": "",
+                            "failure": {"command":false,"type":"AgentRuntimeError","message":"timed out",
+                                        "cli_agent_result":{"error_category":"timeout"}}
+                        }))
+                        .unwrap())
+                    };
+                    files
+                        .send_result(
+                            vec![(generated, files.returned.join("8"))],
+                            reply,
+                            "en",
+                            &runner,
+                            acknowledged,
+                            &stop,
+                        )
+                        .await
+                        .unwrap();
+                    assert_eq!(
+                        std::fs::read(hub_root.path().join("session")).unwrap(),
+                        b"current session"
+                    );
+                    assert_eq!(
+                        std::fs::read(hub_root.path().join("state")).unwrap(),
+                        b"current settings"
+                    );
+                    drop(files);
+                };
+                let receive = async {
+                    if cancelled {
+                        hub_cancel.cancel();
+                    }
+                    let packet =
+                        execution::run_commands(&hub, &mut hub_in, &hub_commands, &hub_cancel)
+                            .await
+                            .unwrap();
+                    assert!(
+                        directory.is_dir(),
+                        "runner cleaned up before Hub acknowledged"
+                    );
+                    let lease = Lease::new("run".into(), "runner".into(), "slot".into());
+                    let outputs = [(7, "session"), (8, "state")]
+                        .into_iter()
+                        .map(|(index, name)| Output {
+                            index,
+                            path: hub_root.path().join(name),
+                            baseline: None,
+                        })
+                        .collect();
+                    let reply = lease.accept_result(&packet, outputs, &hub).await.unwrap();
+                    if cancelled {
+                        assert!(reply.is_err());
+                    } else {
+                        assert!(matches!(reply, Ok(reply) if reply.failure.is_some()));
+                    }
+                };
+                let bridge = serve_until_finished(
+                    &worker_commands,
+                    &runner,
+                    &mut runner_in,
+                    &runner_cancel,
+                    "en",
+                    ack,
+                );
+                tokio::join!(sender, receive, bridge);
+                assert!(!directory.exists());
+                assert_eq!(
+                    std::fs::read_dir(runner_root.path().join("runs"))
+                        .unwrap()
+                        .count(),
+                    0
+                );
+                stop.cancel();
+                while let Some(result) = drivers.join_next().await {
+                    result.unwrap();
+                }
+            })
+            .await
+            .expect("member result round trip timed out");
         }
     }
 }
