@@ -8,12 +8,11 @@ const DAY = 24 * 60 * MINUTE;
 const STEPS = [10, 30, 60, 180, 360, 720, 1440, 2880, 10080].map((minutes) => minutes * MINUTE);
 
 /**
- * The span of one ticket's work: from when it moved into progress (or was
- * created, if it never did) until it closed, or now, with a little room on
- * each side.
+ * The span of one ticket's work: from when it moved into progress until it
+ * closed, or now, with a little room on each side.
  */
 export function focusSpan(ticket: TicketTimelineTicket, now: number): Span {
-  const started = Date.parse(ticket.started_at ?? ticket.created_at);
+  const started = Date.parse(ticket.started_at);
   const closed = ticket.closed_at ? Date.parse(ticket.closed_at) : now;
   const end = Math.max(closed, started + 60 * MINUTE);
   const room = Math.max(10 * MINUTE, (end - started) * 0.05);

@@ -1337,7 +1337,7 @@ export type TicketTimelineTicket = {
   created_at: string;
   closed_at: string | null;
   /** When it first moved into progress: its work, and its waits, began. */
-  started_at: string | null;
+  started_at: string;
   /** What ran last on the ticket since its start, before the day: the day's first wait follows it. */
   previous: {
     kind: "workflow" | "interactive" | "review" | "job";

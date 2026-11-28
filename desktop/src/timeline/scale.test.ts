@@ -12,9 +12,9 @@ function ticket(overrides: Partial<TicketTimelineTicket>): TicketTimelineTicket 
     label: "#1",
     title: "Ticket",
     state: "open",
-    created_at: new Date(at(1, 8)).toISOString(),
+    created_at: new Date(2026, 5, 20, 8).toISOString(),
     closed_at: null,
-    started_at: null,
+    started_at: new Date(at(1, 9)).toISOString(),
     previous: null,
     work: [],
     pulls: [],
@@ -67,7 +67,6 @@ describe("the span of a ticket's work", () => {
   it("runs from its start until it closed, or until now, with room on each side", () => {
     const closed = focusSpan(
       ticket({
-        started_at: new Date(at(1, 9)).toISOString(),
         closed_at: new Date(at(1, 12)).toISOString(),
       }),
       at(3, 0),
@@ -76,7 +75,5 @@ describe("the span of a ticket's work", () => {
     expect(closed).toEqual({ start: at(1, 8, 50), end: at(1, 12, 10) });
     const open = focusSpan(ticket({ started_at: new Date(at(1, 0)).toISOString() }), at(2, 0));
     expect(open.end - at(2, 0)).toBe(72 * 60 * 1000);
-    // Never started: from its creation.
-    expect(focusSpan(ticket({}), at(1, 18)).start).toBe(at(1, 8) - 30 * 60 * 1000);
   });
 });

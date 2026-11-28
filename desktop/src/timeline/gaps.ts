@@ -117,11 +117,10 @@ export function ticketBars(ticket: TicketTimelineTicket, now: number): TimedBar[
 /**
  * The time in `day` the ticket's work went on, up to now: from when it moved
  * into progress until it closed. Before that it was planned or waited to be
- * picked up, which is no wait of its work; one never started has none.
+ * picked up.
  */
 export function openSpan(ticket: TicketTimelineTicket, day: Span, now: number): Span | null {
-  const started = ticket.started_at ? Date.parse(ticket.started_at) : NaN;
-  if (Number.isNaN(started)) return null;
+  const started = Date.parse(ticket.started_at);
   const closed = ticket.closed_at ? Date.parse(ticket.closed_at) : Infinity;
   const start = Math.max(day.start, started);
   const end = Math.min(day.end, now, closed);
@@ -197,7 +196,7 @@ export function ticketGaps(
   if (!open) return { bars, gaps: [] };
   // Open past the gap's end: it went on after the day (or until now).
   const stillOpen = !ticket.closed_at || Date.parse(ticket.closed_at) > open.end;
-  const started = Date.parse(ticket.started_at ?? "");
+  const started = Date.parse(ticket.started_at);
   return { bars, gaps: findGaps(bars, open, previousBar(ticket), stillOpen, started) };
 }
 
