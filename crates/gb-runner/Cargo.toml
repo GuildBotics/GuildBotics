@@ -36,7 +36,7 @@ windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_ToolHelp
 
 [features]
 test-support=[]
-host = ["gb-vm/host"]
+host = ["gb-vm/embed-runtime"]
 
 [dev-dependencies]
 axum="0.8.9"

@@ -64,6 +64,7 @@ pub fn ready(home: &Path) -> Result<(), Failure> {
     })
 }
 
+#[cfg(feature = "host")]
 pub fn ensure(home: &Path) -> Result<(), Failure> {
     gb_vm::ensure(home).map_err(|error| installation_failure(home, error))?;
     ready(home)
@@ -85,6 +86,7 @@ fn installation_failure(home: &Path, error: std::io::Error) -> Failure {
 }
 
 /// The candidate population shared by the picker, declaration, and startup.
+#[cfg(feature = "host")]
 pub async fn images(
     home: &Path,
     default: &str,
@@ -142,6 +144,7 @@ async fn backend(home: &Path) -> Result<(), Failure> {
 
 /// Import into the local image store, without booting a microVM. Inspect
 /// returned handles rather than comparing inventories: reloading a tag is valid.
+#[cfg(feature = "host")]
 pub async fn load_image(
     home: &Path,
     archive: &Path,
@@ -184,6 +187,7 @@ pub async fn load_image(
 }
 
 /// Read a custom reference without pulling it or booting a microVM.
+#[cfg(feature = "host")]
 pub async fn held_image(
     home: &Path,
     reference: &str,
@@ -196,6 +200,7 @@ pub async fn held_image(
         .map(|(_, digest, _)| digest))
 }
 
+#[cfg(feature = "host")]
 fn eligible_image(
     reference: &str,
     default: &str,
@@ -205,7 +210,7 @@ fn eligible_image(
     reference != default && !reference.contains("@sha256:") && architecture == Some(device)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "host"))]
 mod image_tests {
     use super::eligible_image;
 
@@ -416,6 +421,23 @@ pub async fn run_once_with_guest(
     process: &Process<'_>,
     channel: &crate::guest_process::Channel,
 ) -> Result<gb_wire::CommandReply, Failure> {
+    run_with_capture(
+        boot,
+        process,
+        channel,
+        &tokio_util::sync::CancellationToken::new(),
+        async |reply| reply,
+    )
+    .await
+}
+
+pub async fn run_with_capture<T>(
+    boot: &Boot<'_>,
+    process: &Process<'_>,
+    channel: &crate::guest_process::Channel,
+    cancelled: &tokio_util::sync::CancellationToken,
+    settle: impl AsyncFnOnce(Result<gb_wire::CommandReply, Failure>) -> Result<T, Failure>,
+) -> Result<T, Failure> {
     let mut jobs = channel.take().await?;
     let sandbox = create_vm(boot, SCRATCH_MIB).await?;
     let stopped = tokio_util::sync::CancellationToken::new();
@@ -501,7 +523,7 @@ pub async fn run_once_with_guest(
                 }
             }
         };
-        finish_command(execute(&sandbox, process).await, || async {
+        finish_command(execute(&sandbox, process, cancelled).await, || async {
             if let (Some(copy), Some(copied)) = (boot.worktree, copied) {
                 let changes = capture(
                     &sandbox,
@@ -529,6 +551,7 @@ pub async fn run_once_with_guest(
         result
     };
     let (ran, ()) = tokio::join!(main, guest);
+    let ran = settle(ran).await;
     sandbox.close().await;
     ran
 }
@@ -828,7 +851,11 @@ mod command_tests {
     }
 }
 
-async fn execute(sandbox: &Sandbox, process: &Process<'_>) -> Result<Ended, Failure> {
+async fn execute(
+    sandbox: &Sandbox,
+    process: &Process<'_>,
+    cancelled: &tokio_util::sync::CancellationToken,
+) -> Result<Ended, Failure> {
     let (program, args) = process.argv.split_first().expect("a program");
     let exec_failed = |error: String| {
         Failure::Command(Sentence::Key(
@@ -845,15 +872,34 @@ async fn execute(sandbox: &Sandbox, process: &Process<'_>) -> Result<Ended, Fail
         })
         .await
         .map_err(|e| exec_failed(e.to_string()))?;
-    let stdin = handle.take_stdin().expect("a piped standard input");
-    write_stdin(&stdin, process.stdin)
-        .await
-        .map_err(|e| exec_failed(e.to_string()))?;
-    stdin
-        .close()
-        .await
-        .map_err(|e| exec_failed(e.to_string()))?;
-    read_command_reply(&mut handle, exec_failed).await
+    let task = async {
+        let stdin = handle.take_stdin().expect("a piped standard input");
+        write_stdin(&stdin, process.stdin)
+            .await
+            .map_err(|e| exec_failed(e.to_string()))?;
+        stdin
+            .close()
+            .await
+            .map_err(|e| exec_failed(e.to_string()))?;
+        read_command_reply(&mut handle, exec_failed).await
+    };
+    tokio::select! {
+        biased;
+        () = cancelled.cancelled() => {},
+        result = task => return result,
+    }
+    let _ = handle.kill().await;
+    let _ = tokio::time::timeout(STOP_TIMEOUT, async {
+        while let Some(event) = handle.recv().await {
+            if matches!(event, ExecEvent::Exited { .. } | ExecEvent::Failed(_)) {
+                break;
+            }
+        }
+    })
+    .await;
+    Err(Failure::Command(Sentence::key(
+        "cli.server.member_runner_interrupted",
+    )))
 }
 
 trait CommandEvents: Send {
@@ -1939,6 +1985,7 @@ pub async fn remove_snapshot(path: PathBuf) -> Result<(), String> {
 /// After a build of a declared image, which every version boots: remove the
 /// workspace's recipes of another image, then the images no longer used.
 /// Recipes of the built image stay, so one prebuilt for an update survives.
+#[cfg(feature = "host")]
 pub async fn retire(
     home: &Path,
     workspace: &Path,
@@ -1963,6 +2010,7 @@ pub async fn retire(
 }
 
 /// The manifest digest of the image a snapshot was built from.
+#[cfg(feature = "host")]
 async fn base_image(path: &Path) -> Result<String, String> {
     microsandbox::Snapshot::open(path.to_string_lossy())
         .await
@@ -1974,6 +2022,7 @@ async fn base_image(path: &Path) -> Result<String, String> {
 /// runtime keeps an image only for an indexed snapshot, and indexes a new one
 /// only best-effort, so the snapshots of `indexed` are indexed again first and
 /// the rows of snapshots that are gone are dropped.
+#[cfg(feature = "host")]
 pub async fn sweep_images(home: &Path, indexed: &[PathBuf]) -> Result<(), String> {
     ensure(home).map_err(|e| format!("{e:?}"))?;
     backend(home).await.map_err(|e| format!("{e:?}"))?;
@@ -2037,6 +2086,7 @@ pub async fn sweep_images(home: &Path, indexed: &[PathBuf]) -> Result<(), String
 }
 
 /// Remove SDK metadata together with artifacts while retaining provider logins.
+#[cfg(feature = "host")]
 pub async fn remove_snapshots(home: &Path, workspace: &Path) -> Result<Vec<String>, Failure> {
     ensure(home)?;
     backend(home).await?;
@@ -2908,7 +2958,7 @@ impl Drop for InputBridge {
         if let Some(thread) = self.thread.take() {
             #[cfg(windows)]
             {
-                use std::os::windows::thread::JoinHandleExt;
+                use std::os::windows::io::AsRawHandle;
                 #[link(name = "kernel32")]
                 unsafe extern "system" {
                     fn CancelSynchronousIo(thread: *mut std::ffi::c_void) -> i32;

@@ -135,6 +135,48 @@ impl Control {
         Ok(())
     }
 
+    pub fn member_runs_enabled(&self, name: &str) -> bool {
+        let name = util::fold(name);
+        self.limits
+            .lock()
+            .unwrap()
+            .1
+            .get(&name)
+            .and_then(|settings| settings.member_runs_enabled)
+            .unwrap_or(name == AUTO_RUNNER)
+    }
+
+    pub fn remote_member_runs_enabled(&self) -> bool {
+        self.limits
+            .lock()
+            .unwrap()
+            .1
+            .iter()
+            .any(|(name, settings)| {
+                name != AUTO_RUNNER && settings.member_runs_enabled == Some(true)
+            })
+    }
+
+    pub async fn set_member_runs_enabled(&self, name: &str, enabled: bool) -> AppResult<()> {
+        let _w = self.writing.lock().await;
+        let name = util::fold(name);
+        if self.member_runs_enabled(&name) == enabled {
+            return Ok(());
+        }
+        self.persist(&["ci", "runner_limits", &name], |table| {
+            set(table, "member_runs_enabled", enabled)
+        })
+        .await?;
+        self.limits
+            .lock()
+            .unwrap()
+            .1
+            .entry(name)
+            .or_default()
+            .member_runs_enabled = Some(enabled);
+        Ok(())
+    }
+
     pub fn runner_limits(&self, name: &str) -> (Limits, LimitsSource) {
         let (defaults, overrides) = &*self.limits.lock().unwrap();
         match overrides.get(&util::fold(name)).and_then(|r| r.limits) {
@@ -209,6 +251,9 @@ impl Control {
                     }
                     if let Some(enabled) = settings.ci_enabled {
                         set(t, "ci_enabled", enabled);
+                    }
+                    if let Some(enabled) = settings.member_runs_enabled {
+                        set(t, "member_runs_enabled", enabled);
                     }
                 })
                 .await
@@ -427,6 +472,33 @@ mod tests {
             assert_eq!(control.ci_enabled(AUTO_RUNNER), enabled, "{text}");
             assert!(control.ci_enabled("other"), "{text}");
         }
+    }
+
+    #[tokio::test]
+    async fn member_switches_have_independent_defaults_and_survive_reopening() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("config.toml");
+        let base: crate::config::ConfigFile = toml::from_str("[ci]\nrunner = \"off\"\n").unwrap();
+        std::fs::write(&file, "[ci]\nrunner = \"off\"\n").unwrap();
+        let control = Control::new(file.clone(), &base.ci);
+        assert!(control.member_runs_enabled(AUTO_RUNNER));
+        assert!(!control.member_runs_enabled("remote"));
+        control
+            .set_member_runs_enabled(AUTO_RUNNER, false)
+            .await
+            .unwrap();
+        control
+            .set_member_runs_enabled("remote", true)
+            .await
+            .unwrap();
+        let restored: crate::config::ConfigFile =
+            toml::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let control = Control::new(file, &restored.ci);
+        assert!(!control.member_runs_enabled(AUTO_RUNNER));
+        assert!(control.member_runs_enabled("remote"));
+        assert!(!control.ci_enabled(AUTO_RUNNER));
+        assert!(control.ci_enabled("remote"));
+        assert!(control.remote_member_runs_enabled());
     }
 
     #[tokio::test]

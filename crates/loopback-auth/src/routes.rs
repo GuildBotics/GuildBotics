@@ -6,6 +6,7 @@
 pub enum RouteAuth {
     OwnerSession,
     MemberSession,
+    RunnerBearer,
     Session,
     OwnerOrConsent,
     Basic,

@@ -591,7 +591,10 @@ async fn classified_routes_enforce_credentials() {
             }
             if matches!(
                 route.auth,
-                RouteAuth::OwnerSession | RouteAuth::MemberSession | RouteAuth::Session
+                RouteAuth::OwnerSession
+                    | RouteAuth::MemberSession
+                    | RouteAuth::Session
+                    | RouteAuth::RunnerBearer
             ) {
                 for unknown in [false, true] {
                     let mut req = request();

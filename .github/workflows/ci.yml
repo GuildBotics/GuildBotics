@@ -98,11 +98,12 @@ jobs:
         if: steps.changes.outputs.rust == 'true'
         run: |
           client_contracts=(-p guildbotics -p gb-server -p gb-environment -p gb-base -p gb-config)
-          deps=$(cargo tree --locked --prefix none "${client_contracts[@]}" --no-default-features --target x86_64-pc-windows-gnu) || exit 1
-          if grep -E '^microsandbox v' <<<"$deps"; then
-            echo 'Windows client contracts must not build the microsandbox SDK' >&2
+          deps=$(cargo tree --locked --prefix none -p guildbotics -e normal,features --no-default-features --target x86_64-pc-windows-gnu) || exit 1
+          if grep -E '^(branvil v|gb-environment feature "host"|gb-vm feature "embed-runtime")' <<<"$deps"; then
+            echo 'The Windows client must exclude Hub services and the embedded runtime' >&2
             exit 1
           fi
+          grep -E '^gb-vm feature "host"' <<<"$deps"
           status=0
           cargo test --locked --no-fail-fast "${client_contracts[@]}" --no-default-features --target x86_64-pc-windows-gnu --lib --bins || status=1
           cargo test --locked --no-fail-fast -p guildbotics --no-default-features --target x86_64-pc-windows-gnu --test main || status=1

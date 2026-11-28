@@ -82,6 +82,11 @@ impl Controller {
             native.branvil = Some(branvil);
         }
     }
+    pub(crate) fn attach_member_runs(&mut self, hub: Arc<crate::runner_member::hub::Hub>) {
+        if let Some(native) = &mut self.native {
+            native.member_runs = Some(hub);
+        }
+    }
     pub async fn start(
         &self,
         shutdown: &crate::server::Shutdown,
@@ -346,6 +351,7 @@ pub struct NativeWorker {
     quotas: BTreeMap<String, Arc<crate::ticket_selector::PullRequestQuota>>,
     groups: Vec<Arc<crate::chat_receiver::Group>>,
     branvil_events: std::sync::Mutex<Option<BranvilEvents>>,
+    branvil: Option<branvil::api::DataApi>,
     started: OnceCell<()>,
     receivers: TaskTracker,
     cleanup: TaskTracker,
@@ -479,6 +485,7 @@ impl NativeWorker {
                 service: Default::default(),
                 service_instance_id,
                 scheduler,
+                branvil: native.branvil.clone(),
                 quotas,
                 groups,
                 branvil_events: std::sync::Mutex::new(
@@ -611,6 +618,13 @@ impl Worker for NativeWorker {
                     }
                 })
                 .await;
+            if self
+                .branvil
+                .as_ref()
+                .is_some_and(|data| !data.member_runs_enabled())
+            {
+                return Outcome::Deferred;
+            }
             self.scheduler.cycle(person, settings).await
         })
     }
@@ -1052,6 +1066,7 @@ mod tests {
             quotas: Default::default(),
             groups: vec![],
             branvil_events: Default::default(),
+            branvil: None,
             started: OnceCell::new(),
             receivers: TaskTracker::new(),
             cleanup: TaskTracker::new(),

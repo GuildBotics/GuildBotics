@@ -766,6 +766,11 @@ function ActivityBlockDetail({ block }: { block: ActivityBlock }) {
           );
         })}
       </Stack>
+      {block.sessions.length === 1 && block.sessions[0].runner ? (
+        <Text c="dimmed" size="xs">
+          {t("activity.runner", { name: block.sessions[0].runner })}
+        </Text>
+      ) : null}
       {block.sessions.length > 1 ? (
         <div className="activity-block-session-list">
           {block.sessions.map((session) => (
@@ -791,6 +796,7 @@ function ActivityBlockDetail({ block }: { block: ActivityBlock }) {
               </Group>
               <Text c="dimmed" size="xs">
                 {formatTimeRange(session.started_at, session.ended_at)}
+                {session.runner ? ` · ${t("activity.runner", { name: session.runner })}` : ""}
               </Text>
             </div>
           ))}

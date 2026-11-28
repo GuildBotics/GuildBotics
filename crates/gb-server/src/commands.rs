@@ -45,6 +45,10 @@ struct RunState<'a> {
     workspace: Option<&'a PathBuf>,
     work: &'a tokio_util::task::TaskTracker,
     cancelled: &'a tokio_util::sync::CancellationToken,
+    member_runs: Option<(
+        std::sync::Arc<crate::runner_member::hub::Hub>,
+        branvil::api::DataApi,
+    )>,
 }
 
 /// How a run that started did not succeed, as its trace records it.
@@ -142,6 +146,23 @@ async fn served_returned(
     admitted: tokio::sync::OwnedRwLockReadGuard<()>,
     returned: gb_environment::worktree::transfer::Returned,
 ) -> Result<Ran, Response> {
+    if api
+        .branvil
+        .get()
+        .is_some_and(|data| !data.hub_member_runs_enabled())
+    {
+        let language = i18n::language(
+            headers
+                .get("x-guildbotics-language")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or(""),
+        );
+        return Err(
+            ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "command_error", headers)
+                .reason(i18n::t(language, "cli.server.member_runners_disabled", &[]))
+                .into_response(),
+        );
+    }
     let active = api.selected();
     let workspace = crate::workspace::for_request(api, headers).await?;
     let selected = if active.workspace == workspace {
@@ -166,6 +187,11 @@ async fn served_returned(
         workspace: selected.workspace.as_ref(),
         work: &api.work,
         cancelled: &api.cancelled,
+        member_runs: api
+            .branvil
+            .get()
+            .cloned()
+            .map(|data| (api.auth.member_runs.clone(), data)),
     };
     if launch
         .attributes
@@ -561,6 +587,7 @@ async fn start(
     let worker_capture = failure_capture.clone();
     let (workspace, cancelled) = (workspace.clone(), api.cancelled.clone());
     let member = api.member.clone();
+    let member_runs = api.member_runs.clone();
     let keychain = api.keychain.clone();
     let mut admission = crate::execution::Admission {
         generation: None,
@@ -580,6 +607,7 @@ async fn start(
             // caller who goes away.
             let _place = place;
             admission.generation = Some(generation.clone());
+            let writes = admission.writes.clone();
             let execution =
                 crate::execution::Execution::enter(admission, generation.draining.clone()).await?;
             let execute = Box::pin(execute(&workspace, async {
@@ -587,6 +615,45 @@ async fn start(
                 if let Some(refusal) = device.refusal.clone() {
                     return Err(failed(Failure::Command(refusal), language));
                 }
+                let _reservation = if let Some((hub, data)) = member_runs {
+                    let work = crate::runner_member::hub::Work {
+                        id: command.run_id.clone(),
+                        key: command.run_id.clone(),
+                        repository: String::new(),
+                        subject: None,
+                        snapshot: None,
+                        allocation: gb_runner::ci::api::Usage {
+                            slots: 1,
+                            cpus: device.resources.cpus.into(),
+                            memory_mib: device.resources.memory_mib.into(),
+                        },
+                    };
+                    let (placement, reservation) = hub
+                        .reserve(&data, work, &cancelled)
+                        .await
+                        .map_err(|error| {
+                            let key = if matches!(
+                                error,
+                                crate::dispatcher::DispatchFailure::RunnersDisabled
+                            ) {
+                                "cli.server.member_runners_disabled"
+                            } else {
+                                "cli.server.member_runner_interrupted"
+                            };
+                            failed(Failure::Command(Sentence::key(key)), language)
+                        })?;
+                    let _ = writes.transaction(|writer| {
+                        gb_observability::runs::RunStore::open(&workspace).record_runner(
+                            writer,
+                            &command.run_id,
+                            placement.runner(),
+                            false,
+                        )
+                    });
+                    Some(reservation)
+                } else {
+                    None
+                };
                 let mut services = crate::host_window::prepare_command(
                     &host,
                     &workspace,
@@ -784,6 +851,16 @@ async fn manual_ticket(
         }
         Err(Refused::Dispatch(DispatchFailure::Cancelled)) => {
             return Err(error(StatusCode::SERVICE_UNAVAILABLE, "command_cancelled")
+                .context(traced)
+                .into_response());
+        }
+        Err(Refused::Dispatch(DispatchFailure::RunnersDisabled)) => {
+            return Err(error(StatusCode::SERVICE_UNAVAILABLE, "command_error")
+                .reason(crate::i18n::t(
+                    language,
+                    "cli.server.member_runners_disabled",
+                    &[],
+                ))
                 .context(traced)
                 .into_response());
         }

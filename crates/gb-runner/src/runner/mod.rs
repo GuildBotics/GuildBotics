@@ -8,6 +8,9 @@
 mod disk;
 pub mod executor;
 mod machine;
+pub fn sample_machine() -> Option<crate::ci::api::Machine> {
+    machine::sample(Vec::new)
+}
 mod resources;
 pub mod workspace;
 pub mod zip;
@@ -27,6 +30,14 @@ use crate::ci::pipeline::JobDef;
 use crate::ci::queue::{Basis, ResultInfo, Reuse};
 use executor::{Executor, Health, JobRun, Microsandbox, Outcome};
 
+type MemberFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<(), ApiError>> + Send + 'a>>;
+
+pub trait MemberRuns: Send + Sync {
+    fn inventory(&self, api: &Api) -> crate::member_run::Inventory;
+    fn retain(&self, keys: Vec<String>);
+    fn run<'a>(&'a self, api: &'a Api, claim: crate::member_run::Claim) -> MemberFuture<'a>;
+}
+
 /// The runner's command line: run it, or one of its subcommands.
 #[derive(Args)]
 #[command(args_conflicts_with_subcommands = true)]
@@ -38,6 +49,8 @@ pub struct RunnerArgs {
     work_dir: Option<PathBuf>,
     #[arg(skip)]
     default_work_dir: Option<PathBuf>,
+    #[arg(skip)]
+    member_runs: Option<Arc<dyn MemberRuns>>,
     #[cfg(feature = "host")]
     #[arg(skip)]
     vm_home: Option<PathBuf>,
@@ -56,6 +69,10 @@ pub struct RunnerArgs {
 }
 
 impl RunnerArgs {
+    pub fn member_runs(mut self, worker: Arc<dyn MemberRuns>) -> Self {
+        self.member_runs = Some(worker);
+        self
+    }
     pub fn default_work(mut self, path: PathBuf) -> Self {
         self.default_work_dir = Some(path);
         self
@@ -105,6 +122,7 @@ pub async fn main(
         config.as_ref(),
         args.default_work_dir,
     )?;
+    settings.member_runs = args.member_runs;
     #[cfg(feature = "host")]
     {
         settings.vm_home = args.vm_home;
@@ -158,6 +176,7 @@ pub struct Settings {
     pub msb_path: Option<PathBuf>,
     pub msb_home: PathBuf,
     pub idle_wait: Duration,
+    member_runs: Option<Arc<dyn MemberRuns>>,
     #[cfg(feature = "host")]
     pub vm_home: Option<PathBuf>,
 }
@@ -180,6 +199,7 @@ impl Settings {
                 .unwrap_or_else(|| executor::runner_home().join("work")),
             msb_path: ci.microsandbox.msb_path.clone(),
             idle_wait: DEFAULT_IDLE_WAIT,
+            member_runs: None,
             #[cfg(feature = "host")]
             vm_home: None,
             msb_home: ci
@@ -219,10 +239,16 @@ impl Settings {
 
 // ---------------------------------------------------------------- service client
 
+#[derive(Clone)]
 pub struct Api {
     url: String,
     token: String,
     http: reqwest::Client,
+}
+
+enum Work {
+    Ci(Box<Claim>),
+    Member(crate::member_run::ClaimedWork),
 }
 
 #[derive(Debug)]
@@ -261,6 +287,8 @@ pub struct Claim {
     pub network: bool,
     pub queued_secs: u64,
     pub reuse: Option<Reuse>,
+    #[serde(default)]
+    pub member_keep: Option<Vec<String>>,
 }
 
 impl Api {
@@ -437,7 +465,7 @@ impl Api {
         }
     }
 
-    async fn claim(&self, report: &RunnerReport) -> Result<Option<Claim>, ApiError> {
+    async fn claim(&self, report: &RunnerReport) -> Result<Option<Work>, ApiError> {
         let resp = self
             .http
             .post(self.at("/runner/claim"))
@@ -451,7 +479,30 @@ impl Api {
         if resp.status() == reqwest::StatusCode::NO_CONTENT {
             return Ok(None);
         }
-        resp.json().await.map(Some).map_err(Self::net)
+        let body: serde_json::Value = resp.json().await.map_err(Self::net)?;
+        if body.get("work").is_some() {
+            serde_json::from_value(body)
+                .map(Work::Member)
+                .map(Some)
+                .map_err(|error| ApiError::Other(error.to_string()))
+        } else {
+            serde_json::from_value(body)
+                .map(Work::Ci)
+                .map(Some)
+                .map_err(|error| ApiError::Other(error.to_string()))
+        }
+    }
+
+    pub fn member_request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        self.http
+            .request(method, self.at(&format!("/runner/member-runs/{path}")))
+            .bearer_auth(&self.token)
+    }
+
+    pub async fn member_response(
+        response: reqwest::Response,
+    ) -> Result<reqwest::Response, ApiError> {
+        Self::check(response).await
     }
 
     async fn cache_decisions(
@@ -721,7 +772,8 @@ pub async fn run(settings: Settings) -> anyhow::Result<()> {
             settings.work_dir.display()
         );
     }
-    let runner = Runner::new(api, settings.work_dir.clone()).idle_wait(settings.idle_wait);
+    let mut runner = Runner::new(api, settings.work_dir.clone()).idle_wait(settings.idle_wait);
+    runner.member_runs = settings.member_runs.clone();
     tracing::info!(
         "runner {name} serving {} (work directory {})",
         settings.url,
@@ -748,6 +800,7 @@ pub struct Runner {
     cache: Arc<workspace::Cache>,
     sync_detail: Mutex<Option<String>>,
     idle_wait: Duration,
+    member_runs: Option<Arc<dyn MemberRuns>>,
 }
 
 impl Runner {
@@ -756,6 +809,7 @@ impl Runner {
             cache: Arc::new(workspace::Cache::new(work_dir.join("cache"))),
             sync_detail: Mutex::new(None),
             idle_wait: DEFAULT_IDLE_WAIT,
+            member_runs: None,
             api,
             work_dir,
         }
@@ -834,11 +888,31 @@ impl Runner {
                 break 'claiming;
             }
             match result {
-                Ok(Some((claim, health))) => {
+                Ok(Some((Work::Ci(mut claim), health))) => {
                     backoff = 1;
+                    if let Some((worker, keep)) =
+                        self.member_runs.as_ref().zip(claim.member_keep.take())
+                    {
+                        worker.retain(keep);
+                    }
                     let (runner, executor) = (self.clone(), current.clone());
-                    running.spawn(async move { runner.run(&*executor, &health, claim).await });
+                    running.spawn(async move { runner.run(&*executor, &health, *claim).await });
                     continue;
+                }
+                Ok(Some((Work::Member(work), _))) => {
+                    use crate::member_run::ClaimedWork;
+                    if let Some(worker) = &self.member_runs {
+                        match work {
+                            ClaimedWork::Member { claim, keep } => {
+                                worker.retain(keep);
+                                let (worker, api) = (worker.clone(), self.api.clone());
+                                running.spawn(async move { worker.run(&api, claim).await });
+                                continue;
+                            }
+                            ClaimedWork::Idle { keep } => worker.retain(keep),
+                        }
+                    }
+                    backoff = 1;
                 }
                 Ok(None) => backoff = 1,
                 Err(ApiError::Unauthorized) => break 'claiming,
@@ -884,7 +958,7 @@ impl Runner {
         accept: bool,
         max_jobs: u32,
         running_jobs: usize,
-    ) -> Result<Option<(Claim, Health)>, ApiError> {
+    ) -> Result<Option<(Work, Health)>, ApiError> {
         let mut health = executor.health().await;
         let images = if health.ready {
             match tokio::time::timeout(Duration::from_secs(10), executor.inventory(&self.api))
@@ -956,6 +1030,11 @@ impl Runner {
                 }),
                 cache_groups,
                 ram_unsupported_images,
+                member_runs: self
+                    .member_runs
+                    .as_ref()
+                    .filter(|_| accept)
+                    .map(|w| w.inventory(&self.api)),
             })
             .await?;
         Ok(claim.map(|c| (c, health)))
@@ -975,13 +1054,13 @@ impl Runner {
         let max_jobs = hub
             .max_jobs
             .ok_or_else(|| ApiError::Other("Hub did not report runner capacity".into()))?;
-        let Some((claim, health)) = self
+        let Some((Work::Ci(claim), health)) = self
             .claim(executor, hub.version == gb_base::BUILD_VERSION, max_jobs, 0)
             .await?
         else {
             return Ok(false);
         };
-        self.run(executor, &health, claim).await?;
+        self.run(executor, &health, *claim).await?;
         if let Some(max) = max_bytes {
             self.reconcile_cache(max).await?;
         }

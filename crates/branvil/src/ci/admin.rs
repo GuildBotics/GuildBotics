@@ -194,6 +194,18 @@ async fn put_runner_ci(
     Ok(axum::Json(view(&app).await?).into_response())
 }
 
+async fn put_runner_member_runs(
+    State(app): State<Shared>,
+    c: Caller,
+    RoutePath(name): RoutePath<String>,
+    J(input): J<RunnerCiInput>,
+) -> AppResult<Response> {
+    c.require_owner()?;
+    app.finish(move |app| async move { app.ci.set_runner_member_runs(&name, input.enabled).await })
+        .await?;
+    Ok(axum::Json(view(&app).await?).into_response())
+}
+
 async fn put_limits(
     State(app): State<Shared>,
     c: Caller,
@@ -474,6 +486,7 @@ fn archive_references(path: &Path) -> std::io::Result<(Vec<String>, usize)> {
 loopback_auth::classified_routes!(pub fn routes() -> Router<Shared>, ROUTES,
     ("/admin/ci", (get, get_settings, OwnerSession)),
     ("/admin/ci/runners/{name}/ci", (put, put_runner_ci, OwnerSession)),
+    ("/admin/ci/runners/{name}/member-runs", (put, put_runner_member_runs, OwnerSession)),
     ("/admin/ci/limits", (put, put_limits, OwnerSession)),
     ("/admin/ci/runners/{name}", (delete, delete_runner, OwnerSession)),
     ("/admin/ci/runners/{name}/limits", (put, put_runner_limits, OwnerSession)),

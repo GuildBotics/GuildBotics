@@ -246,6 +246,7 @@ struct Inner {
     /// saved for a runner being deleted are never left for one that joins
     /// again under its name.
     runner_settings: tokio::sync::Mutex<()>,
+    machine_admission: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Ci {
@@ -277,6 +278,7 @@ impl Ci {
                 attempts_ended: tokio::sync::Notify::new(),
                 log_lock: tokio::sync::Mutex::new(()),
                 runner_settings: tokio::sync::Mutex::new(()),
+                machine_admission: Default::default(),
             }),
         }
     }
@@ -1377,6 +1379,22 @@ impl Ci {
         Ok(())
     }
 
+    pub async fn set_runner_member_runs(&self, name: &str, enabled: bool) -> AppResult<()> {
+        let _held = self.inner.runner_settings.lock().await;
+        if util::fold(name) != supervise::AUTO_RUNNER {
+            let owned = name.to_owned();
+            self.inner
+                .store
+                .read(move |r| runner_member(r, &owned))
+                .await?;
+        }
+        self.settings()
+            .set_member_runs_enabled(name, enabled)
+            .await?;
+        self.sweep_changed();
+        Ok(())
+    }
+
     /// Deletes the runner member `name` that has stopped: its tokens, its
     /// record (and so its row in the runner list), and its own job
     /// resources in `config.toml`. Attempts and checks keep the name they
@@ -1470,6 +1488,35 @@ impl Ci {
         Ok(runners)
     }
 
+    pub(crate) async fn machine_admission(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.inner.machine_admission.clone().lock_owned().await
+    }
+
+    pub(crate) fn local_ci_reservation(&self, r: &impl Rd) -> AppResult<gb_runner::ci::api::Usage> {
+        let runner = supervise::AUTO_RUNNER;
+        if !self.settings().ci_enabled(runner) {
+            return Ok(Default::default());
+        }
+        let Some(seen) = self
+            .reported_runners(r)?
+            .into_iter()
+            .find(|seen| seen.name == runner)
+        else {
+            return Ok(Default::default());
+        };
+        if !seen.report.can_run()
+            || !seen.online(Duration::from_secs(self.inner.config.runner_absent_secs))
+        {
+            return Ok(Default::default());
+        }
+        queue::reserve_for_members(
+            r,
+            runner,
+            self.settings().runner_limits(runner).0,
+            &seen.report.images,
+        )
+    }
+
     fn online_alternatives(&self, r: &impl Rd, runner: &str) -> AppResult<Vec<queue::ClaimRunner>> {
         let settings = self.settings();
         let absent = Duration::from_secs(self.inner.config.runner_absent_secs);
@@ -1492,6 +1539,7 @@ impl Ci {
                     ram_fresh: seen.seen.elapsed() <= RAM_REPORT_MAX_AGE,
                     cache_groups: seen.report.cache_groups,
                     ram_unsupported_images: seen.report.ram_unsupported_images,
+                    member_usage: Default::default(),
                 })
             })
             .collect())
@@ -1774,6 +1822,7 @@ impl Ci {
             rows.push(serde_json::json!({
                 "name": member.name,
                 "ci_state": ci_state,
+                "member_runs_enabled": self.settings().member_runs_enabled(&member.name),
                 "connection": connection,
                 "last_seen_at": seen.map(|r| &r.last_seen_at),
                 "running_jobs": running_jobs,
@@ -2029,6 +2078,8 @@ fn runner_member(r: &impl Rd, name: &str) -> AppResult<Member> {
         .ok_or_else(|| AppError::not_found("Runner member not found."))
 }
 
+pub(crate) use supervise::AUTO_RUNNER as HUB_RUNNER;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2165,6 +2216,7 @@ mod tests {
             machine: None,
             cache_groups: None,
             ram_unsupported_images: Default::default(),
+            member_runs: None,
         }
     }
 
@@ -2493,6 +2545,7 @@ CI: runner connected runner="runner-1" runner_id=runner-1 version="older\nbuild"
                     version: gb_base::BUILD_VERSION.into(),
                     cache_groups: None,
                     ram_unsupported_images: Default::default(),
+                    member_runs: None,
                     max_jobs: 1,
                     accept: true,
                     running_jobs: 0,

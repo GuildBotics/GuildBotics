@@ -41,6 +41,7 @@ pub struct Native {
     pub branvil: Option<branvil::api::DataApi>,
     pub invocation: Option<gb_environment::broker::Invocation>,
     pub guest: Option<gb_environment::guest_process::Channel>,
+    pub(crate) member_runs: Option<Arc<crate::runner_member::hub::Hub>>,
     pub keychain: Arc<dyn Keychain>,
 }
 pub use crate::member_protocol::binary_version;
@@ -58,6 +59,7 @@ impl Native {
             branvil: None,
             invocation: None,
             guest: None,
+            member_runs: None,
             keychain: Arc::new(SystemKeychain),
         })
     }
@@ -963,6 +965,11 @@ struct Guest<'a> {
     deadline: Instant,
 }
 impl crate::member::git::Guest for Guest<'_> {
+    fn location(&self) -> Option<(&str, &str)> {
+        self.channel
+            .and_then(gb_environment::guest_process::Channel::location)
+    }
+
     fn path(&self, path: &Path) -> gb_member::Result<String> {
         gb_environment::guest_path(path)
             .map_err(|_| MemberError::Capability("capabilities.member_git.invalid_path"))
@@ -1179,6 +1186,7 @@ pub(crate) mod tests {
             branvil: Some(embedded.data.clone()),
             invocation: None,
             guest: None,
+            member_runs: None,
             keychain: keys,
         }
     }

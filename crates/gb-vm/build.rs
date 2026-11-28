@@ -1,9 +1,8 @@
 //! The SDK installs its pinned runtime during its own build. Embed that
-//! runtime in the final executable instead of depending on a developer's home.
-//! The SDK does not fetch Windows assets: release builders must supply the
-//! pinned Windows msb.exe and libkrunfw.dll under MSB_HOME before compiling.
+//! runtime in the Hub executable instead of depending on a developer's home.
+//! Runners install the pinned runtime independently.
 fn main() {
-    if std::env::var_os("CARGO_FEATURE_HOST").is_none() {
+    if std::env::var_os("CARGO_FEATURE_EMBED_RUNTIME").is_none() {
         return;
     }
     let home = std::env::var_os("MSB_HOME")

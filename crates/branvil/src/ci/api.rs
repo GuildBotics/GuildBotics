@@ -664,6 +664,8 @@ pub struct ClaimView {
     /// How long the attempt waited in the queue, in seconds.
     pub queued_secs: u64,
     pub reuse: Option<queue::Reuse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member_keep: Option<Vec<String>>,
 }
 
 async fn claim(State(app): State<Shared>, c: Caller, body: axum::body::Bytes) -> R {
@@ -678,17 +680,32 @@ async fn claim(State(app): State<Shared>, c: Caller, body: axum::body::Bytes) ->
             && machine.available_memory_mib <= machine.total_memory_mib
     });
     let (limits, _) = app.ci.settings().runner_limits(c.name());
-    let accept =
-        report.accept && report.can_run() && report.running_jobs < limits.max_jobs as usize;
+    let _admission = app.ci.machine_admission().await;
+    let member_usage = app
+        .host
+        .get()
+        .map_or_else(Default::default, |host| host.member_usage(c.name()));
+    let accept = report.accept
+        && report.can_run()
+        && report.running_jobs.max(member_usage.slots) < limits.max_jobs as usize;
     let held = accept.then(|| report.images.clone());
     let machine = report.machine.clone();
     let cache_groups = report.cache_groups.clone();
     let ram_unsupported_images = report.ram_unsupported_images.clone();
+    let member_report = report.member_runs.is_some().then(|| report.clone());
     let reported_at = app
         .ci
         .report_runner(c.name(), &c.member.display_name, report);
     let Some(held) = held.filter(|_| app.ci.settings().ci_enabled(c.name())) else {
-        return Ok(StatusCode::NO_CONTENT.into_response());
+        return member_claim(
+            &app,
+            c.name(),
+            member_report.as_ref(),
+            limits,
+            accept,
+            false,
+        )
+        .await;
     };
     let images = super::images::current(&app.layout.root, held).map_err(AppError::internal)?;
     let (runner, lease_secs, now) = (
@@ -724,6 +741,7 @@ async fn claim(State(app): State<Shared>, c: Caller, body: axum::body::Bytes) ->
                             ram_fresh: reported_at.elapsed() <= super::RAM_REPORT_MAX_AGE,
                             cache_groups,
                             ram_unsupported_images,
+                            member_usage,
                         },
                         lease_secs,
                         &at,
@@ -746,11 +764,36 @@ async fn claim(State(app): State<Shared>, c: Caller, body: axum::body::Bytes) ->
             AppResult::Ok(selection)
         })
         .await?;
+    let reserve_ci_head = waiting.is_some();
     app.ci.report_resource_wait(c.name(), reported_at, waiting);
     let Some(cl) = claimed else {
-        return Ok(StatusCode::NO_CONTENT.into_response());
+        return member_claim(
+            &app,
+            c.name(),
+            member_report.as_ref(),
+            limits,
+            accept,
+            reserve_ci_head,
+        )
+        .await;
     };
     let a = &cl.attempt;
+    let member_keep = member_report
+        .as_ref()
+        .and_then(|report| {
+            app.host.get()?.member_runs_for_runner(
+                c.name(),
+                report,
+                limits,
+                Default::default(),
+                app.ci.settings().member_runs_enabled(c.name()),
+                false,
+            )
+        })
+        .and_then(|work| match work {
+            gb_runner::member_run::ClaimedWork::Idle { keep } => Some(keep),
+            gb_runner::member_run::ClaimedWork::Member { .. } => None,
+        });
     let mut job = a.job.clone();
     // Report indexing is hub-side, and runners do not need a new wire field.
     for artifact in &mut job.artifacts {
@@ -776,7 +819,139 @@ async fn claim(State(app): State<Shared>, c: Caller, body: axum::body::Bytes) ->
         queued_secs: chrono::DateTime::parse_from_rfc3339(&a.created_at)
             .map_or(0, |t| (now - t.to_utc()).num_seconds().max(0) as u64),
         reuse: cl.reuse,
+        member_keep,
     }))
+}
+
+async fn member_claim(
+    app: &Shared,
+    runner: &str,
+    report: Option<&gb_runner::ci::api::RunnerReport>,
+    limits: gb_runner::ci::config::JobLimits,
+    can_start: bool,
+    reserve_ci_head: bool,
+) -> R {
+    let Some(report) = report else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    let Some(host) = app.host.get() else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    let data = crate::api::DataApi::new(app.clone());
+    for subject in host.member_subjects(runner) {
+        if data.member_subject_closed(&subject).await {
+            host.member_subject_closed(&subject);
+        }
+    }
+    let name = runner.to_string();
+    let images = reserve_ci_head.then(|| report.images.clone());
+    let ci = app
+        .store
+        .read(move |r| {
+            let active = queue::usage_by_runner(r, &name)?;
+            let reserve = if let Some(images) = images {
+                queue::reserve_for_members(r, &name, limits, &images)?
+            } else {
+                Default::default()
+            };
+            Ok(active.plus(reserve))
+        })
+        .await?;
+    Ok(host
+        .member_runs_for_runner(
+            runner,
+            report,
+            limits,
+            ci,
+            app.ci.settings().member_runs_enabled(runner),
+            can_start && !app.ci.stopping(),
+        )
+        .map_or_else(|| StatusCode::NO_CONTENT.into_response(), ok))
+}
+
+async fn member_preparation(State(app): State<Shared>, request: axum::extract::Request) -> R {
+    let caller = member_runner_caller(&app, request.method(), request.headers()).await?;
+    let enabled = app.ci.settings().member_runs_enabled(caller.name());
+    member_runner(
+        &app,
+        caller,
+        crate::host::MemberRunnerRoute::Preparation { enabled },
+        request,
+    )
+    .await
+}
+
+async fn member_package(State(app): State<Shared>, request: axum::extract::Request) -> R {
+    let caller = member_runner_caller(&app, request.method(), request.headers()).await?;
+    if !app.ci.settings().member_runs_enabled(caller.name()) {
+        return Err(AppError::forbidden(
+            "Member runs are disabled on this runner.",
+        ));
+    }
+    member_runner(
+        &app,
+        caller,
+        crate::host::MemberRunnerRoute::Package,
+        request,
+    )
+    .await
+}
+
+async fn member_stream(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    request: axum::extract::Request,
+) -> R {
+    let caller = member_runner_caller(&app, request.method(), request.headers()).await?;
+    member_runner(
+        &app,
+        caller,
+        crate::host::MemberRunnerRoute::Stream(id),
+        request,
+    )
+    .await
+}
+
+async fn member_heartbeat(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    request: axum::extract::Request,
+) -> R {
+    let caller = member_runner_caller(&app, request.method(), request.headers()).await?;
+    member_runner(
+        &app,
+        caller,
+        crate::host::MemberRunnerRoute::Heartbeat(id),
+        request,
+    )
+    .await
+}
+
+async fn member_runner_caller(
+    app: &Shared,
+    method: &axum::http::Method,
+    headers: &HeaderMap,
+) -> AppResult<Caller> {
+    if !headers.contains_key(axum::http::header::AUTHORIZATION) {
+        return Err(AppError::unauthorized());
+    }
+    let caller = crate::auth::authenticate(app, method, headers).await?;
+    require_runner(&caller)?;
+    Ok(caller)
+}
+
+async fn member_runner(
+    app: &Shared,
+    caller: Caller,
+    route: crate::host::MemberRunnerRoute,
+    request: axum::extract::Request,
+) -> R {
+    let Some(host) = app.host.get() else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
+    Ok(host
+        .member_runner_request(caller.name().into(), route, request)
+        .await)
 }
 
 async fn images(State(app): State<Shared>, c: Caller, Q(q): Q) -> R {
@@ -1153,6 +1328,10 @@ loopback_auth::classified_routes!(pub fn routes() -> Router<Shared>, ROUTES,
     ("/runner/health", (get, runner_health, MemberSession)),
     ("/runner/cache", (post, runner_cache, MemberSession)),
     ("/runner/claim", (post, claim, MemberSession)),
+    ("/runner/member-runs/preparation", (get, member_preparation, RunnerBearer)),
+    ("/runner/member-runs/package", (get, member_package, RunnerBearer)),
+    ("/runner/member-runs/{id}/stream", (get, member_stream, RunnerBearer)),
+    ("/runner/member-runs/{id}/heartbeat", (post, member_heartbeat, RunnerBearer)),
     ("/runner/attempts/{id}/source", (get, source, MemberSession)),
     ("/runner/attempts/{id}/heartbeat", (post, heartbeat, MemberSession)),
     ("/runner/attempts/{id}/log", (post, log_append, MemberSession)),

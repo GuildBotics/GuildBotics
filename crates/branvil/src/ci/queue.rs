@@ -1627,6 +1627,7 @@ pub struct ClaimRunner {
     pub ram_fresh: bool,
     pub cache_groups: Option<BTreeSet<String>>,
     pub ram_unsupported_images: BTreeSet<String>,
+    pub member_usage: gb_runner::ci::api::Usage,
 }
 
 impl ClaimRunner {
@@ -1681,7 +1682,10 @@ impl ClaimRunner {
                     self.limits.max_memory_mib,
                     self.limits,
                     machine.total_memory_mib,
-                ) && capacity(machine, self.limits, &[]).0.cpus >= u64::from(self.limits.max_cpus)
+                ) && capacity(machine, self.limits, &[], Default::default())
+                    .0
+                    .cpus
+                    >= u64::from(self.limits.max_cpus)
             })
             && self
                 .images
@@ -1703,20 +1707,21 @@ impl ClaimRunner {
             .iter()
             .filter(|a| a.runner.as_deref().map(util::fold).as_ref() == Some(&key))
             .collect::<Vec<_>>();
-        if running.len() >= self.limits.max_jobs as usize {
+        if running.len() + self.member_usage.slots >= self.limits.max_jobs as usize {
             return None;
         }
         let commit = machine.commit.as_ref().map(|commit| {
-            running
+            let unreflected = running
                 .iter()
                 .filter(|a| !commit.started_attempts.contains(&a.id))
                 .filter_map(|a| a.allocation)
                 .fold(commit.available_mib, |free, a| {
                     free.saturating_sub(a.vm_memory_mib)
-                })
+                });
+            unreflected.saturating_sub(self.member_usage.memory_mib)
         });
         Some(Budget {
-            physical: Some(capacity(machine, self.limits, &running)),
+            physical: Some(capacity(machine, self.limits, &running, self.member_usage)),
             commit,
         })
     }
@@ -1750,6 +1755,32 @@ fn allocation(r: &impl Rd, a: &Attempt, limits: JobLimits) -> AppResult<(Allocat
         },
         samples,
     ))
+}
+
+pub(crate) fn reserve_for_members(
+    r: &impl Rd,
+    runner: &str,
+    limits: JobLimits,
+    images: &[super::images::Image],
+) -> AppResult<gb_runner::ci::api::Usage> {
+    let head = scheduled(r, false)?.into_iter().find(|(attempt, _)| {
+        attempt
+            .retry_decision
+            .as_ref()
+            .is_none_or(|retry| retry.selection.allows(runner))
+            && images
+                .iter()
+                .any(|image| image.supports(&attempt.job.image))
+    });
+    let Some((head, _)) = head else {
+        return Ok(Default::default());
+    };
+    let reserved = Resources::from(allocation(r, &head, limits)?.0);
+    Ok(gb_runner::ci::api::Usage {
+        slots: 1,
+        cpus: reserved.cpus,
+        memory_mib: reserved.memory,
+    })
 }
 
 /// Choose a compatible attempt and reserve its capacity in the lease transaction.
@@ -2106,7 +2137,12 @@ fn alternative_can_run(
     Ok(false)
 }
 
-fn capacity(machine: &Machine, limits: JobLimits, running: &[&Attempt]) -> (Resources, Resources) {
+fn capacity(
+    machine: &Machine,
+    limits: JobLimits,
+    running: &[&Attempt],
+    member_usage: gb_runner::ci::api::Usage,
+) -> (Resources, Resources) {
     let logical_cpus = u64::from(machine.logical_cpus);
     let cpus = match limits.cpu_multiplier_percent {
         0 => logical_cpus.max(u64::from(limits.max_cpus) * u64::from(limits.max_jobs)),
@@ -2117,10 +2153,13 @@ fn capacity(machine: &Machine, limits: JobLimits, running: &[&Attempt]) -> (Reso
         cpus,
         memory: machine.total_memory_mib.saturating_sub(reserve),
     };
-    let used = running
-        .iter()
-        .filter_map(|a| a.allocation)
-        .fold(Resources::default(), |used, a| used.plus(a.into()));
+    let used = running.iter().filter_map(|a| a.allocation).fold(
+        Resources {
+            cpus: member_usage.cpus,
+            memory: member_usage.memory_mib,
+        },
+        |used, a| used.plus(a.into()),
+    );
     let free = total.minus(used);
     let available = machine.available_memory_mib.saturating_sub(reserve);
     (
@@ -2659,6 +2698,25 @@ fn active(r: &impl Rd) -> AppResult<Vec<Attempt>> {
     Ok(out)
 }
 
+pub(crate) fn usage_by_runner(r: &impl Rd, name: &str) -> AppResult<gb_runner::ci::api::Usage> {
+    use gb_runner::ci::api::Usage;
+    let name = util::fold(name);
+    Ok(active(r)?
+        .into_iter()
+        .filter_map(|attempt| {
+            if attempt.runner.as_deref().map(util::fold).as_ref() != Some(&name) {
+                return None;
+            }
+            let resources = attempt.allocation.map(Resources::from).unwrap_or_default();
+            Some(Usage {
+                slots: 1,
+                cpus: resources.cpus,
+                memory_mib: resources.memory,
+            })
+        })
+        .fold(Usage::default(), Usage::plus))
+}
+
 /// The next lease expiry or age at which an attempt can fail for lack of a runner.
 pub(super) fn next_sweep_at(
     r: &impl Rd,
@@ -2881,7 +2939,7 @@ pub(super) fn fits_runner(
         return Ok(true);
     };
     let need = Resources::from(allocation(r, attempt, limits)?.0);
-    Ok(need.minus(capacity(machine, limits, &[]).0) == Resources::default())
+    Ok(need.minus(capacity(machine, limits, &[], Default::default()).0) == Resources::default())
 }
 
 pub(super) fn fail_unavailable_attempts(
@@ -2983,6 +3041,7 @@ mod tests {
                 ram_fresh: false,
                 cache_groups: None,
                 ram_unsupported_images: BTreeSet::new(),
+                member_usage: Default::default(),
             },
             lease_secs,
             now,
@@ -3020,6 +3079,7 @@ mod tests {
             ram_fresh: true,
             cache_groups: None,
             ram_unsupported_images: BTreeSet::new(),
+            member_usage: Default::default(),
         }
     }
 
@@ -3603,6 +3663,7 @@ mod tests {
                     ram_fresh: false,
                     cache_groups: None,
                     ram_unsupported_images: BTreeSet::new(),
+                    member_usage: Default::default(),
                 };
                 let empty = || Ok(Vec::new());
                 let first = super::claim_images(w, runner("windows", None), 60, T0, empty)?

@@ -439,6 +439,7 @@ export type ActivityHistorySession = {
   title: string;
   mode: "interactive" | "workflow";
   status: string;
+  runner?: string;
   started_at: string;
   ended_at: string;
   duration_seconds: number;

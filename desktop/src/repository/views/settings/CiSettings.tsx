@@ -480,6 +480,9 @@ function RunnerConfiguration({ runner }: { runner: CiRunner }) {
   }
   const save = useCiChange((value: CiLimits) => api.admin.setRunnerLimits(runner.name, value));
   const toggle = useCiChange((enabled: boolean) => api.admin.setRunnerCi(runner.name, enabled));
+  const toggleMemberRuns = useCiChange((enabled: boolean) =>
+    api.admin.setRunnerMemberRuns(runner.name, enabled),
+  );
   const filled = LIMIT_GROUPS.every(({ fields }) => fields.every(({ key }) => form[key] !== ""));
   return (
     <Section title={t("ci.settings.runnerConfiguration", { name: label(runner.name, true) })}>
@@ -492,6 +495,15 @@ function RunnerConfiguration({ runner }: { runner: CiRunner }) {
         onChange={(e) => toggle.mutate(e.currentTarget.checked)}
       />
       {toggle.isError && <ErrorMessage error={toggle.error} />}
+      <Switch
+        label={t("ci.settings.memberRunsSwitch")}
+        aria-label={t("ci.settings.memberRunsSwitch")}
+        description={t("ci.settings.memberRunsSwitchHelp")}
+        checked={runner.member_runs_enabled}
+        disabled={toggleMemberRuns.isPending}
+        onChange={(e) => toggleMemberRuns.mutate(e.currentTarget.checked)}
+      />
+      {toggleMemberRuns.isError && <ErrorMessage error={toggleMemberRuns.error} />}
       <Text size="xs" c="dimmed" mt="md" mb="xs">
         {t(`ci.settings.limitsSource.${runner.limits_source}`)}
       </Text>

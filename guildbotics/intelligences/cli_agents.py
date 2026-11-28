@@ -266,6 +266,8 @@ class CliAgentProvision(BaseModel):
     #: credentials do not stay at their default place under the state root.
     auth_env: str = ""
     persisted: tuple[str, ...] = ()
+    session_adapter: str = ""
+    session_paths: tuple[str, ...] = ()
     #: The login command, run interactively inside the environment.
     login: tuple[str, ...] = ()
     #: The provider's own domains, which the environments that hold the
@@ -359,6 +361,8 @@ CLI_AGENTS: tuple[CliAgentInfo, ...] = (
             state_root_env="CODEX_HOME",
             auth="auth.json",
             persisted=("sessions/",),
+            session_adapter="codex-app-server",
+            session_paths=("rollout-*-{id}.jsonl",),
             login=("codex", "login", "--device-auth"),
             # A ChatGPT login talks to chatgpt.com and refreshes through
             # auth.openai.com.
@@ -437,6 +441,8 @@ CLI_AGENTS: tuple[CliAgentInfo, ...] = (
             state_root_env="CLAUDE_CONFIG_DIR",
             auth=".credentials.json",
             persisted=(".claude.json", "projects/"),
+            session_adapter="claude-stream-json",
+            session_paths=("{id}.jsonl", "{id}/"),
             login=("claude", "auth", "login"),
             # A subscription login refreshes through platform.claude.com.
             api_domains=(
@@ -498,6 +504,8 @@ CLI_AGENTS: tuple[CliAgentInfo, ...] = (
             auth="auth/auth.json",
             auth_env="GROK_AUTH_PATH",
             persisted=("agent_id", "sessions/"),
+            session_adapter="grok-acp",
+            session_paths=("{id}/",),
             login=("grok", "login", "--device-auth"),
             api_domains=("x.ai", "*.x.ai", "grok.com", "*.grok.com"),
             credential_broker=CredentialBroker(

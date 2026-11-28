@@ -652,6 +652,7 @@ export interface CiSettings {
 export interface CiRunner {
   name: string;
   ci_state: "enabled" | "draining" | "disabled";
+  member_runs_enabled: boolean;
   connection: "online" | "offline" | "never_seen";
   last_seen_at: string | null;
   running_jobs: number;

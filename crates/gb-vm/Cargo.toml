@@ -10,6 +10,7 @@ publish = false
 
 [features]
 host = ["dep:microsandbox", "dep:microsandbox-image", "dep:microsandbox-utils", "dep:tokio-util"]
+embed-runtime = ["host"]
 
 [dependencies]
 gb-base = { path = "../gb-base" }

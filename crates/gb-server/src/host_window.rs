@@ -1898,28 +1898,54 @@ fn check_key(context: &Context, key: &Value) -> Result<(), HostError> {
     }
     Ok(())
 }
-fn conversation(context: &Context, name: &str, args: &Value) -> Result<Value, HostError> {
+fn conversation_path(
+    workspace: &std::path::Path,
+    person: &str,
+    adapter: &str,
+    kind: &str,
+    identity: &str,
+) -> std::path::PathBuf {
     use sha2::{Digest, Sha256};
+    let source = [person, adapter, kind, identity].join("\0");
+    let digest = loopback_auth::hex(&Sha256::digest(source.as_bytes()));
+    workspace
+        .join(".guildbotics/local/agent-runtime/conversations")
+        .join(person)
+        .join(adapter)
+        .join(format!("{digest}.json"))
+}
+
+pub(crate) fn provider_session_id(
+    workspace: &std::path::Path,
+    person: &str,
+    adapter: &str,
+    kind: &str,
+    identity: &str,
+) -> anyhow::Result<Option<String>> {
+    let path = conversation_path(workspace, person, adapter, kind, identity);
+    gb_base::files::read_if_present(&path)?
+        .map(|bytes| serde_json::from_slice::<Value>(&bytes))
+        .transpose()
+        .map(|record| {
+            record.and_then(|record| record["provider_session_id"].as_str().map(str::to_owned))
+        })
+        .map_err(anyhow::Error::from)
+}
+
+fn conversation(context: &Context, name: &str, args: &Value) -> Result<Value, HostError> {
     let key = if name == "resolve" {
         &args["key"]
     } else {
         &args["record"]["key"]
     };
     check_key(context, key)?;
-    let source = ["person_id", "adapter", "work_kind", "work_identity"]
-        .map(|name| key[name].as_str().unwrap_or(""))
-        .join("\0");
-    let digest = Sha256::digest(source.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
-    // All untrusted names are hashed; no path component comes from the guest.
-    let path = context
-        .workspace
-        .join(".guildbotics/local/agent-runtime/conversations")
-        .join(&context.invocation.person_id)
-        .join(key["adapter"].as_str().unwrap_or(""))
-        .join(format!("{digest}.json"));
+    let path = conversation_path(
+        &context.workspace,
+        &context.invocation.person_id,
+        key["adapter"].as_str().unwrap_or(""),
+        context.invocation.work_kind.as_str(),
+        context.invocation.work_identity.as_str(),
+    );
     let _lock = gb_base::files::FileLock::hold(
         &path.with_extension("lock"),
         std::time::Duration::from_secs(30),

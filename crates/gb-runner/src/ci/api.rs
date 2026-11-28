@@ -42,6 +42,8 @@ pub struct RunnerReport {
     /// Image digests whose guest tool probe failed on this executor.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub ram_unsupported_images: std::collections::BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member_runs: Option<crate::member_run::Inventory>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -52,6 +54,36 @@ pub struct Machine {
     pub available_memory_mib: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<CommitMemory>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Usage {
+    pub slots: usize,
+    pub cpus: u64,
+    pub memory_mib: u64,
+}
+
+impl Usage {
+    pub fn plus(self, other: Self) -> Self {
+        Self {
+            slots: self.slots.saturating_add(other.slots),
+            cpus: self.cpus.saturating_add(other.cpus),
+            memory_mib: self.memory_mib.saturating_add(other.memory_mib),
+        }
+    }
+
+    pub fn fits(self, machine: &Machine, limits: JobLimits) -> bool {
+        let cpu_capacity = if limits.cpu_multiplier_percent == 0 {
+            u64::from(machine.logical_cpus)
+                .max(u64::from(limits.max_cpus) * u64::from(limits.max_jobs))
+        } else {
+            u64::from(machine.logical_cpus) * u64::from(limits.cpu_multiplier_percent) / 100
+        };
+        let reserve = limits.memory_reserve_mib(machine.total_memory_mib);
+        self.slots <= limits.max_jobs as usize
+            && self.cpus <= cpu_capacity
+            && self.memory_mib <= machine.total_memory_mib.saturating_sub(reserve)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]

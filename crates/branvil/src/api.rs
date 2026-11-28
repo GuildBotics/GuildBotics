@@ -25,7 +25,26 @@ pub struct DataApi {
     pub(crate) app: Shared,
 }
 
+pub struct MemberRunCapacity {
+    pub hub_enabled: bool,
+    pub remote_enabled: bool,
+    pub limits: gb_runner::ci::config::JobLimits,
+    pub ci: gb_runner::ci::api::Usage,
+    _held: tokio::sync::OwnedMutexGuard<()>,
+}
+
 impl DataApi {
+    pub fn hub_member_runs_enabled(&self) -> bool {
+        self.app
+            .ci
+            .settings()
+            .member_runs_enabled(crate::ci::HUB_RUNNER)
+    }
+
+    pub fn member_runs_enabled(&self) -> bool {
+        let settings = self.app.ci.settings();
+        settings.member_runs_enabled(crate::ci::HUB_RUNNER) || settings.remote_member_runs_enabled()
+    }
     pub fn subscribe(&self) -> impl futures_util::Stream<Item = crate::events::Notice> + use<> {
         self.app.events.subscribe()
     }
@@ -45,6 +64,28 @@ impl DataApi {
     }
     pub async fn running_ci_jobs(&self) -> Option<u64> {
         self.app.ci.diagnostics().await["queue"]["in_progress"].as_u64()
+    }
+
+    pub async fn member_run_capacity(&self) -> AppResult<MemberRunCapacity> {
+        use crate::ci::HUB_RUNNER as AUTO_RUNNER;
+        let settings = self.app.ci.settings();
+        let held = self.app.ci.machine_admission().await;
+        let ci_service = self.app.ci.clone();
+        let ci = self
+            .app
+            .store
+            .read(move |r| {
+                let active = crate::ci::queue::usage_by_runner(r, AUTO_RUNNER)?;
+                Ok(active.plus(ci_service.local_ci_reservation(r)?))
+            })
+            .await?;
+        Ok(MemberRunCapacity {
+            hub_enabled: settings.member_runs_enabled(AUTO_RUNNER),
+            remote_enabled: settings.remote_member_runs_enabled(),
+            limits: settings.runner_limits(AUTO_RUNNER).0,
+            ci,
+            _held: held,
+        })
     }
     pub(crate) fn new(app: Shared) -> Self {
         Self { app }
@@ -73,6 +114,26 @@ impl DataApi {
     /// URLs (`tickets` or `pulls`), or None for any other URL.
     pub fn item_of(&self, url: &str, kind: &str) -> Option<(String, String)> {
         crate::util::parse_item_url(&self.app.base_url, url, kind)
+    }
+
+    pub(crate) async fn member_subject_closed(&self, url: &str) -> bool {
+        if let Some((repo, key)) = self.item_of(url, "tickets") {
+            return self
+                .owner()
+                .tickets_get_ticket(&repo, &key)
+                .await
+                .is_ok_and(|ticket| ticket.state == "closed" || ticket.lane == "done");
+        }
+        if let Some((repo, number)) = self.item_of(url, "pulls")
+            && let Ok(number) = number.parse()
+        {
+            return self
+                .owner()
+                .pulls_get(&repo, number)
+                .await
+                .is_ok_and(|pull| pull.state == "closed" || pull.merged);
+        }
+        false
     }
     /// Send an embedding host notice through the owner's shared webhook.
     pub async fn notify_owner(&self, text: &str) -> bool {

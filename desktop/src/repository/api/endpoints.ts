@@ -327,6 +327,10 @@ export const admin = {
     request<CiSettings>("PUT", `/admin/ci/runners/${encodeURIComponent(runner)}/limits`, {
       body: limits,
     }),
+  setRunnerMemberRuns: (runner: string, enabled: boolean) =>
+    request<CiSettings>("PUT", `/admin/ci/runners/${encodeURIComponent(runner)}/member-runs`, {
+      body: { enabled },
+    }),
   deleteRunner: (runner: string) =>
     request<CiSettings>("DELETE", `/admin/ci/runners/${encodeURIComponent(runner)}`),
   /** Starts an image operation (one at a time); the answer's `operation` is running. */
