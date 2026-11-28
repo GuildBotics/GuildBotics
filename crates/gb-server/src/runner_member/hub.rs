@@ -63,8 +63,13 @@ struct Runner {
     snapshot: Option<String>,
     checkouts: BTreeSet<String>,
     seen: Instant,
-    enabled: bool,
-    can_start: bool,
+    capacity: Option<RunnerCapacity>,
+}
+
+struct RunnerCapacity {
+    machine: Machine,
+    limits: JobLimits,
+    ci: Usage,
 }
 
 #[derive(Clone)]
@@ -221,22 +226,29 @@ impl Hub {
         can_start: bool,
     ) -> Option<ClaimedWork> {
         let inventory = report.member_runs.as_ref()?;
-        let can_start = enabled && can_start && inventory.snapshot.is_some();
-        self.observe(name, inventory, enabled, can_start);
-        let claim = if can_start {
-            report.machine.as_ref().and_then(|machine| {
-                self.claim(
-                    name,
-                    inventory.snapshot.as_deref(),
-                    machine,
-                    limits,
-                    ci,
-                    false,
-                )
-            })
-        } else {
-            None
-        };
+        let machine = report
+            .machine
+            .as_ref()
+            .filter(|_| enabled && can_start && inventory.snapshot.is_some());
+        self.observe(
+            name,
+            inventory,
+            machine.map(|machine| RunnerCapacity {
+                machine: machine.clone(),
+                limits,
+                ci,
+            }),
+        );
+        let claim = machine.and_then(|machine| {
+            self.claim(
+                name,
+                inventory.snapshot.as_deref(),
+                machine,
+                limits,
+                ci,
+                false,
+            )
+        });
         let keep = self.keep(name);
         Some(match claim {
             Some(claim) => ClaimedWork::Member { claim, keep },
@@ -342,7 +354,7 @@ impl Hub {
         }
     }
 
-    pub fn observe(&self, name: &str, inventory: &Inventory, enabled: bool, can_start: bool) {
+    fn observe(&self, name: &str, inventory: &Inventory, capacity: Option<RunnerCapacity>) {
         let mut state = self.state.lock().unwrap();
         let previous = state.runners.insert(
             name.into(),
@@ -350,8 +362,7 @@ impl Hub {
                 snapshot: inventory.snapshot.clone(),
                 checkouts: inventory.checkouts.iter().cloned().collect(),
                 seen: Instant::now(),
-                enabled,
-                can_start,
+                capacity,
             },
         );
         if previous.is_none_or(|previous| {
@@ -431,8 +442,6 @@ impl Hub {
         if usage.slots >= limits.max_jobs as usize {
             return None;
         }
-        let spare = limits.memory_reserve_mib(machine.total_memory_mib);
-        let remaining_memory = machine.available_memory_mib.saturating_sub(spare);
         let mut best = None;
         for (index, (work, tx)) in state.waiting.iter().enumerate() {
             if tx.is_closed()
@@ -447,12 +456,18 @@ impl Hub {
                     && !place.running
                     && place.repository == work.repository
                     && state.runners.get(&place.runner).is_some_and(|r| {
-                        r.enabled
-                            && r.can_start
-                            && r.snapshot == work.snapshot
+                        r.snapshot == work.snapshot
                             && r.checkouts.contains(&place.slot)
                             && now.duration_since(r.seen)
                                 < Duration::from_secs(gb_runner::member_run::LEASE_SECS)
+                            && r.capacity.as_ref().is_some_and(|capacity| {
+                                fits(
+                                    &capacity.machine,
+                                    capacity.limits,
+                                    capacity.ci.plus(state.usage(&place.runner)),
+                                    work.allocation,
+                                )
+                            })
                     })
             });
             let rank = match location {
@@ -485,12 +500,7 @@ impl Hub {
         }
         let (index, _) = best?;
         let allocation = state.waiting[index].0.allocation;
-        if allocation.memory_mib > remaining_memory
-            || !usage.plus(allocation).fits(machine, limits)
-            || machine.commit.as_ref().is_some_and(|commit| {
-                allocation.memory_mib > commit.available_mib.saturating_sub(usage.memory_mib)
-            })
-        {
+        if !fits(machine, limits, usage, allocation) {
             return None;
         }
         let (work, reply) = state.waiting.remove(index)?;
@@ -560,6 +570,15 @@ impl Hub {
     }
 }
 
+fn fits(machine: &Machine, limits: JobLimits, usage: Usage, allocation: Usage) -> bool {
+    let reserve = limits.memory_reserve_mib(machine.total_memory_mib);
+    allocation.memory_mib <= machine.available_memory_mib.saturating_sub(reserve)
+        && usage.plus(allocation).fits(machine, limits)
+        && machine.commit.as_ref().is_none_or(|commit| {
+            allocation.memory_mib <= commit.available_mib.saturating_sub(usage.memory_mib)
+        })
+}
+
 impl State {
     fn usage(&self, runner: &str) -> Usage {
         self.active
@@ -595,6 +614,65 @@ mod tests {
             available_memory_mib: 16000,
             commit: None,
         }
+    }
+
+    #[test]
+    fn an_idle_checkout_only_takes_priority_when_its_runner_can_fit_the_run() {
+        let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
+        let run = work("next", "next");
+        let mut report = RunnerReport {
+            version: gb_base::BUILD_VERSION.into(),
+            max_jobs: limits.max_jobs,
+            architecture: "test".into(),
+            executor: "test".into(),
+            executor_state: gb_runner::ci::api::ExecutorState::Ready,
+            executor_detail: None,
+            images: vec![],
+            accept: true,
+            running_jobs: 0,
+            machine: Some(machine()),
+            cache_groups: None,
+            ram_unsupported_images: BTreeSet::new(),
+            member_runs: Some(Inventory {
+                snapshot: run.snapshot.clone(),
+                checkouts: vec!["cached".into()],
+            }),
+        };
+        let hub = Arc::new(Hub::default());
+        assert!(matches!(
+            hub.remote_claim("remote", &report, limits, Usage::default(), true, true),
+            Some(ClaimedWork::Idle { .. })
+        ));
+        hub.state.lock().unwrap().locations.insert(
+            "finished".into(),
+            Location {
+                runner: "remote".into(),
+                slot: "cached".into(),
+                repository: run.repository.clone(),
+                subject: Some("finished".into()),
+                closed: true,
+                waiting_since: None,
+                running: false,
+                lost_checkout: false,
+            },
+        );
+        let mut pending = hub.enqueue(run);
+        hub.claim_hub(&machine(), limits, Usage::default());
+        assert!(matches!(
+            pending.placement.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+
+        report.machine.as_mut().unwrap().available_memory_mib = 2000;
+        assert!(matches!(
+            hub.remote_claim("remote", &report, limits, Usage::default(), true, true),
+            Some(ClaimedWork::Idle { .. })
+        ));
+        hub.claim_hub(&machine(), limits, Usage::default());
+        assert!(matches!(
+            pending.placement.try_recv(),
+            Ok(Placement::Hub { .. })
+        ));
     }
 
     #[tokio::test(start_paused = true)]
