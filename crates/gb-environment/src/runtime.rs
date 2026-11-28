@@ -1064,7 +1064,11 @@ mod stream_tests {
         let invalid = root.path().join("not-a-directory");
         std::fs::write(&invalid, b"file").unwrap();
         let error = doctor(&invalid, &bundle).unwrap_err();
-        assert!(format!("{error:?}").contains(invalid.to_str().unwrap()));
+        let Failure::Command(Sentence::Key(key, parameters)) = error else {
+            panic!("Unexpected runtime installation error: {error:?}");
+        };
+        assert_eq!(key, "intelligences.agent_environment.runtime.not_placed");
+        assert!(parameters.contains(&("home", invalid.display().to_string())));
         let home = root.path().join("home");
         doctor(&home, &bundle).unwrap();
         std::fs::write(home.join("version"), "old-version").unwrap();
