@@ -308,7 +308,7 @@ mod tests {
         let runner_socket = WebSocketStream::from_raw_socket(remote_net, Role::Client, None).await;
         let hub_driver = tokio::spawn(connect(
             hub_socket,
-            hub,
+            hub.clone(),
             hub_out,
             hub_control,
             binary,
@@ -358,10 +358,104 @@ mod tests {
                 .await
                 .is_err()
         );
+        #[cfg(feature = "server")]
+        exercise_guest_commands(&hub, &runner, &mut hub_in, &mut runner_in).await;
         stop.cancel();
         hub_driver.await.unwrap();
         runner_driver.await.unwrap();
         allowed_driver.await.unwrap().unwrap();
         blocked_driver.await.unwrap().unwrap();
+    }
+
+    #[cfg(feature = "server")]
+    async fn exercise_guest_commands(
+        hub: &Arc<Relay>,
+        runner: &Arc<Relay>,
+        hub_in: &mut mpsc::Receiver<Vec<u8>>,
+        runner_in: &mut mpsc::Receiver<Vec<u8>>,
+    ) {
+        use super::super::{
+            execution,
+            wire::{self, Control, RemoteFailure},
+            worker,
+        };
+        use gb_environment::{Failure, Sentence, guest_process};
+        let cancel = CancellationToken::new();
+        let hub_jobs = guest_process::Channel::new();
+        let vm_jobs = guest_process::Channel::new();
+        let mut vm_receiver = vm_jobs.take().await.unwrap();
+        let vm = async {
+            for expected in 0..3 {
+                let job = vm_receiver.recv().await.unwrap();
+                assert_eq!(job.process.stdin, [expected]);
+                let result = if expected == 1 {
+                    Err(Failure::Command(Sentence::key(
+                        "capabilities.member_git.guest_timeout",
+                    )))
+                } else {
+                    Ok(guest_process::Output {
+                        code: 0,
+                        stdout: vec![expected],
+                        stderr: vec![],
+                    })
+                };
+                assert!(job.reply.send(result).is_ok());
+            }
+        };
+        let caller = async {
+            for input in 0..3 {
+                let result = hub_jobs
+                    .execute(guest_process::Process {
+                        argv: vec!["git".into(), "status".into()],
+                        cwd: "/work".into(),
+                        env: vec![],
+                        stdin: vec![input],
+                        limit: 32,
+                    })
+                    .await;
+                if input == 1 {
+                    assert_eq!(
+                        result.err(),
+                        Some(Failure::Command(Sentence::Text(
+                            "Guest process timed out.".into(),
+                        )))
+                    );
+                } else {
+                    assert_eq!(result.unwrap().stdout, [input]);
+                }
+            }
+            runner
+                .send_control(
+                    &wire::encode(
+                        Control::Finish {
+                            reply: Err(RemoteFailure::Runtime("fixture VM failure".into())),
+                        },
+                        &[],
+                    )
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+        };
+        let host = async {
+            let packet = execution::run_commands(hub, hub_in, &hub_jobs, &cancel)
+                .await
+                .unwrap();
+            assert!(matches!(
+                wire::decode(&packet).unwrap(),
+                (
+                    Control::Finish {
+                        reply: Err(RemoteFailure::Runtime(_))
+                    },
+                    []
+                )
+            ));
+            hub.send_control(&wire::encode(Control::Finished, &[]).unwrap())
+                .await
+                .unwrap();
+        };
+        let worker = worker::serve_commands(&vm_jobs, runner, runner_in, &cancel, "en");
+        let ((), (), (), worker) = tokio::join!(vm, caller, host, worker);
+        worker.unwrap();
     }
 }

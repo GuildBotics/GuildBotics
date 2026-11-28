@@ -121,11 +121,14 @@ pub fn pull_request_work(
     if !pr.open || pr.is_draft {
         return None;
     }
-    if let Some(latest) = pr.comments.iter().rev().find(|c| c.author == me)
-        && latest.status.as_ref().is_some_and(|s| {
-            s.holds_selection(now) && !(pr.repair && s.reason() == WorkflowStatusReason::Failed)
-        })
-    {
+    if let Some(latest) = pr.comments.iter().rev().find(|c| {
+        c.author == me
+            && c.status
+                .as_ref()
+                .is_none_or(|s| s.reason() != WorkflowStatusReason::Notice)
+    }) && latest.status.as_ref().is_some_and(|s| {
+        s.holds_selection(now) && !(pr.repair && s.reason() == WorkflowStatusReason::Failed)
+    }) {
         let lifted = pr
             .comments
             .iter()
@@ -189,7 +192,11 @@ pub async fn patrol(
         .iter()
         .filter(|c| c.author == me)
         .filter_map(|c| c.status.as_ref())
-        .rfind(|s| s.reason() != WorkflowStatusReason::RateLimited || s.holds_selection(now))
+        .rfind(|s| match s.reason() {
+            WorkflowStatusReason::Notice => false,
+            WorkflowStatusReason::RateLimited => s.holds_selection(now),
+            _ => true,
+        })
         .filter(|s| {
             s.reason() == WorkflowStatusReason::AwaitingChecks
                 && pr.author == me

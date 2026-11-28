@@ -346,7 +346,7 @@ impl Selector<'_> {
                     .is_some_and(|value| value == "true")
             })
         {
-            self.runner_notice(task, "cli.server.member_runner_checkout_moved")
+            self.runner_notice(task, trace, "cli.server.member_runner_checkout_moved")
                 .await;
         }
         match result {
@@ -358,7 +358,7 @@ impl Selector<'_> {
                 Ok(reply)
             }
             Err(DispatchFailure::Interrupted) => {
-                self.runner_notice(task, "cli.server.member_runner_interrupted")
+                self.runner_notice(task, trace, "cli.server.member_runner_interrupted")
                     .await;
                 Err(DispatchFailure::Interrupted)
             }
@@ -380,16 +380,11 @@ impl Selector<'_> {
         }
     }
 
-    async fn runner_notice(&self, task: &Task, key: &str) {
+    async fn runner_notice(&self, task: &Task, trace: &Trace, key: &str) {
         if let Some(url) = task.url.as_deref() {
             let body = crate::i18n::t(self.language, key, &[]);
-            if task.pull_request_url.is_some() {
-                if let Some(code) = self.code {
-                    let _ = code.comment(url, &body, None).await;
-                }
-            } else {
-                let _ = self.ticket.comment(url, &body, None).await;
-            }
+            let notice = status("notice", self.person, trace.id(), url, "", "");
+            let _ = self.comment(task, &body, &notice).await;
         }
     }
 

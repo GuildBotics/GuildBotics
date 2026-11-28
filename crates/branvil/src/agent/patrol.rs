@@ -158,9 +158,13 @@ impl TicketAgent {
             .iter()
             .zip(comments)
             .filter(|(m, c)| {
-                c.mentions.as_ref().is_none_or(Vec::is_empty)
-                    || mentions(c.mentions.as_deref().unwrap_or_default())
-                    || m.author_type == "Assistant"
+                c.meta
+                    .as_ref()
+                    .and_then(WorkflowStatus::from_payload)
+                    .is_none_or(|s| s.reason() != WorkflowStatusReason::Notice)
+                    && (c.mentions.as_ref().is_none_or(Vec::is_empty)
+                        || mentions(c.mentions.as_deref().unwrap_or_default())
+                        || m.author_type == "Assistant")
             })
             .map(|(m, _)| m.clone())
             .collect();

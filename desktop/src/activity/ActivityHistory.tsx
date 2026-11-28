@@ -64,6 +64,7 @@ import {
   tracePresentationTone,
 } from "../tracePresentation";
 import { traceStatusColor } from "../traceStatus";
+import { useRunnerLabel } from "../repository/query/hooks";
 
 // Statuses from the workflow-completion / dispatch-lifecycle layers
 // (issue #313): a session can look identical to a successful one (clean
@@ -710,6 +711,11 @@ function EventPin({
 
 function ActivityBlockDetail({ block }: { block: ActivityBlock }) {
   const { t } = useTranslation();
+  const runnerLabel = useRunnerLabel();
+  const executionPlace = (runner: string) =>
+    runner === "hub-runner"
+      ? t("activity.hub")
+      : t("activity.runner", { name: runnerLabel(runner) });
   const executionUrl = activityBlockExecutionUrl(block);
   const rateLimitReset = block.rate_limit ? formatRateLimitReset(block.rate_limit) : "";
   return (
@@ -768,7 +774,7 @@ function ActivityBlockDetail({ block }: { block: ActivityBlock }) {
       </Stack>
       {block.sessions.length === 1 && block.sessions[0].runner ? (
         <Text c="dimmed" size="xs">
-          {t("activity.runner", { name: block.sessions[0].runner })}
+          {executionPlace(block.sessions[0].runner)}
         </Text>
       ) : null}
       {block.sessions.length > 1 ? (
@@ -796,7 +802,7 @@ function ActivityBlockDetail({ block }: { block: ActivityBlock }) {
               </Group>
               <Text c="dimmed" size="xs">
                 {formatTimeRange(session.started_at, session.ended_at)}
-                {session.runner ? ` · ${t("activity.runner", { name: session.runner })}` : ""}
+                {session.runner ? ` · ${executionPlace(session.runner)}` : ""}
               </Text>
             </div>
           ))}

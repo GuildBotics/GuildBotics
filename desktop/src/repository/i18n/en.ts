@@ -763,7 +763,8 @@ export const en = {
   "ci.settings.machineLimits": "Whole machine",
   "ci.settings.machineLimitsHelp": "Capacity shared by CI jobs and member runs on this machine.",
   "ci.settings.memberRunsSwitch": "Member runs",
-  "ci.settings.memberRunsSwitchHelp": "Allow this machine to start new member runs.",
+  "ci.settings.memberRunsSwitchHelp":
+    "Allow this machine to start new member runs. Runs already in progress continue when this is off.",
   "ci.settings.jobLimits": "One CI job",
   "ci.settings.jobLimitsHelp": "Each new CI job uses the saved VM resources and limits.",
   "ci.settings.connectedRunnersDisabled": ciMessages.en.connected_runners_disabled,

@@ -6,6 +6,7 @@ use std::{
 };
 
 use axum::extract::ws::Message;
+use cap_fs_ext::DirExt;
 use gb_environment::{Command, Failure, Sentence, guest_process};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -16,7 +17,7 @@ use super::{
     lease::Lease,
     relay::{self, Relay},
     transfer,
-    wire::{self, Control, Plan, Source},
+    wire::{self, Control, MemberReply, Plan, Source},
 };
 
 impl Lease {
@@ -127,19 +128,15 @@ impl Lease {
                 .map_err(|_| DispatchFailure::Interrupted)?;
             let packet =
                 run_commands(&relay, &mut incoming, &session.guest_process, cancelled).await?;
-            let claim = self.claim();
-            if !self.admitted(self.runner(), &claim.lease) {
-                return Err(DispatchFailure::Interrupted);
-            }
-            let (Control::Finish { reply }, archive) = wire::decode(&packet).map_err(io)? else {
-                return Err(DispatchFailure::Interrupted);
-            };
-            let received = tempfile::tempdir().map_err(io)?;
-            transfer::unpack(archive, received.path(), 256 << 20).map_err(io)?;
-            for output in outputs {
-                let file = received.path().join(output.index.to_string());
-                if file.exists() {
-                    restore(&file, &output.path, output.baseline.as_deref()).map_err(io)?;
+            let (reply, archive) = self.finish(&packet)?;
+            if !archive.is_empty() {
+                let received = tempfile::tempdir().map_err(io)?;
+                transfer::unpack(archive, received.path(), 256 << 20).map_err(io)?;
+                for output in outputs {
+                    let file = received.path().join(output.index.to_string());
+                    if file.exists() {
+                        restore(&file, &output.path, output.baseline.as_deref()).map_err(io)?;
+                    }
                 }
             }
             relay
@@ -151,7 +148,7 @@ impl Lease {
             }
             reply
                 .map(|reply| *reply)
-                .ok_or(DispatchFailure::Interrupted)
+                .map_err(|failure| DispatchFailure::Environment(failure.into()))
         };
         tokio::select! {
             biased;
@@ -160,9 +157,23 @@ impl Lease {
             () = driving => Err(DispatchFailure::Interrupted),
         }
     }
+
+    fn finish<'a>(&self, packet: &'a [u8]) -> Result<(MemberReply, &'a [u8]), DispatchFailure> {
+        let claim = self.claim();
+        if !self.admitted(self.runner(), &claim.lease) {
+            return Err(DispatchFailure::Interrupted);
+        }
+        let (Control::Finish { reply }, archive) = wire::decode(packet).map_err(io)? else {
+            return Err(io("unexpected member result"));
+        };
+        if archive.is_empty() && reply.is_ok() {
+            return Err(io("missing member run archive"));
+        }
+        Ok((reply, archive))
+    }
 }
 
-async fn run_commands(
+pub(super) async fn run_commands(
     relay: &Arc<Relay>,
     incoming: &mut mpsc::Receiver<Vec<u8>>,
     jobs: &guest_process::Channel,
@@ -173,12 +184,7 @@ async fn run_commands(
     let mut stopping = None;
     loop {
         tokio::select! {
-            () = async {
-                tokio::select! {
-                    () = cancelled.cancelled() => {},
-                    () = wait_until(pending.as_ref().map(|job| job.deadline)), if pending.is_some() => {},
-                }
-            }, if stopping.is_none() => {
+            () = cancelled.cancelled(), if stopping.is_none() => {
                 relay.send_control(&wire::encode(Control::Stop, &[]).map_err(io)?)
                     .await.map_err(|_| DispatchFailure::Interrupted)?;
                 stopping = Some(Instant::now() + std::time::Duration::from_secs(60));
@@ -197,21 +203,22 @@ async fn run_commands(
                 match wire::decode(&packet).map_err(io)? {
                     (Control::Finish { .. }, _) => return Ok(packet),
                     (reply, payload) => {
-                        let job = pending.take().ok_or(DispatchFailure::Interrupted)?;
+                        let job = pending.take().ok_or_else(|| io("unsolicited member process result"))?;
                         let result = match reply {
                             Control::Output { code, stdout_len } if payload.len() <= job.process.limit.saturating_mul(2) => {
                                 let (stdout, stderr) = payload.split_at_checked(stdout_len)
-                                    .ok_or(DispatchFailure::Interrupted)?;
+                                    .ok_or_else(|| io("invalid member process output"))?;
                                 Ok(guest_process::Output { code, stdout: stdout.to_vec(), stderr: stderr.to_vec() })
                             }
-                            _ => Err(Failure::Command(Sentence::key("capabilities.member_git.guest_closed"))),
+                            Control::Error(failure) if payload.is_empty() => Err(failure.into()),
+                            _ => return Err(io("invalid member process result")),
                         };
                         let _ = job.reply.send(result);
                     }
                 }
             }
             () = wait_until(stopping), if stopping.is_some() => {
-                return Err(DispatchFailure::Interrupted);
+                return Err(DispatchFailure::Cancelled);
             }
         }
     }
@@ -399,11 +406,21 @@ fn copy_session(
     patterns: &[serde_json::Value],
     id: &str,
 ) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(source)? {
+    let directory =
+        gb_base::host_path::open_directory(source, false).map_err(std::io::Error::other)?;
+    copy_selected_session(&directory, target, patterns, id)
+}
+
+fn copy_selected_session(
+    source: &cap_std::fs::Dir,
+    target: &Path,
+    patterns: &[serde_json::Value],
+    id: &str,
+) -> std::io::Result<()> {
+    for entry in source.entries()? {
         let entry = entry?;
         let kind = entry.file_type()?;
         let name = entry.file_name();
-        let path = entry.path();
         let dest = target.join(&name);
         let matches = patterns
             .iter()
@@ -411,10 +428,15 @@ fn copy_session(
             .any(|pattern| {
                 session_path_matches(pattern, &name.to_string_lossy(), id, kind.is_dir())
             });
-        if matches {
-            copy(&path, &dest)?;
-        } else if kind.is_dir() {
-            copy_session(&path, &dest, patterns, id)?;
+        if kind.is_dir() {
+            let dir = source.open_dir_nofollow(&name)?;
+            if matches {
+                copy_directory(&dir, &dest)?;
+            } else {
+                copy_selected_session(&dir, &dest, patterns, id)?;
+            }
+        } else if matches && kind.is_file() {
+            copy_input_file(source, Path::new(&name), &dest)?;
         }
     }
     Ok(())
@@ -436,54 +458,117 @@ fn session_path_matches(pattern: &str, name: &str, id: &str, directory: bool) ->
 fn copy(source: &Path, target: &Path) -> std::io::Result<()> {
     let metadata = std::fs::symlink_metadata(source)?;
     if metadata.is_dir() {
-        std::fs::create_dir_all(target)?;
-        for entry in std::fs::read_dir(source)? {
-            let entry = entry?;
-            copy(&entry.path(), &target.join(entry.file_name()))?;
-        }
+        let dir =
+            gb_base::host_path::open_directory(source, false).map_err(std::io::Error::other)?;
+        copy_directory(&dir, target)?;
     } else if metadata.is_file() {
-        std::fs::create_dir_all(
-            target
-                .parent()
-                .ok_or_else(|| std::io::Error::other("missing input directory"))?,
-        )?;
-        std::fs::copy(source, target)?;
+        let parent = source
+            .parent()
+            .ok_or_else(|| std::io::Error::other("missing source directory"))?;
+        let name = source
+            .file_name()
+            .ok_or_else(|| std::io::Error::other("missing source filename"))?;
+        let dir =
+            gb_base::host_path::open_directory(parent, false).map_err(std::io::Error::other)?;
+        copy_input_file(&dir, Path::new(name), target)?;
     }
     Ok(())
 }
 
+fn copy_directory(dir: &cap_std::fs::Dir, target: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(target)?;
+    for entry in dir.entries()? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let target = target.join(&name);
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_directory(&dir.open_dir_nofollow(name)?, &target)?;
+        } else if kind.is_file() {
+            copy_input_file(dir, Path::new(&name), &target)?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_input_file(dir: &cap_std::fs::Dir, name: &Path, target: &Path) -> std::io::Result<()> {
+    let mut source = transfer::open_regular(dir, name)?;
+    std::fs::create_dir_all(
+        target
+            .parent()
+            .ok_or_else(|| std::io::Error::other("missing input directory"))?,
+    )?;
+    let mut output = std::fs::File::create_new(target)?;
+    std::io::copy(&mut source, &mut output)?;
+    output.set_permissions(source.metadata()?.permissions())
+}
+
 fn restore(source: &Path, target: &Path, baseline: Option<&Path>) -> std::io::Result<()> {
+    use std::io::Error;
+    let parent = target
+        .parent()
+        .ok_or_else(|| Error::other("missing state directory"))?;
+    let name = target
+        .file_name()
+        .ok_or_else(|| Error::other("missing state file"))?;
+    let directory = gb_base::host_path::open_directory(parent, true).map_err(Error::other)?;
+    restore_entry(source, &directory, Path::new(name), baseline)
+}
+
+fn restore_entry(
+    source: &Path,
+    directory: &cap_std::fs::Dir,
+    name: &Path,
+    baseline: Option<&Path>,
+) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
     if source.is_dir() {
-        gb_base::host_path::directory(target, true).map_err(std::io::Error::other)?;
-        std::fs::create_dir_all(target)?;
+        match directory.create_dir(name) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        let child = directory.open_dir_nofollow(name)?;
         for entry in std::fs::read_dir(source)? {
             let entry = entry?;
             let name = entry.file_name();
             let original = baseline.map(|path| path.join(&name));
-            restore(&entry.path(), &target.join(&name), original.as_deref())?;
+            restore_entry(&entry.path(), &child, Path::new(&name), original.as_deref())?;
         }
     } else if source.is_file() {
-        if target
-            .symlink_metadata()
-            .is_ok_and(|metadata| metadata.file_type().is_symlink())
-        {
-            return Err(std::io::Error::other("invalid state destination"));
+        if let Some(baseline) = baseline {
+            match transfer::open_regular(directory, name) {
+                Ok(mut file) => {
+                    let mut contents = Vec::new();
+                    file.read_to_end(&mut contents)?;
+                    if gb_base::files::read_if_present(baseline)?.as_ref() != Some(&contents) {
+                        return Ok(());
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
         }
-        if let Some(baseline) = baseline
-            && let Some(current) = gb_base::files::read_if_present(target)?
-            && gb_base::files::read_if_present(baseline)?.as_ref() != Some(&current)
+        let temp_name = format!(".member-{}", uuid::Uuid::new_v4().simple());
+        let mut options = cap_std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
         {
-            // Another work item may be using a different session in this directory.
-            return Ok(());
+            use cap_std::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
-        gb_base::host_path::directory(
-            target
-                .parent()
-                .ok_or_else(|| std::io::Error::other("missing state directory"))?,
-            false,
-        )
-        .map_err(std::io::Error::other)?;
-        gb_base::files::atomic_write(target, &std::fs::read(source)?)?;
+        let mut temp_file = directory.open_with(&temp_name, &options)?;
+        let result = (|| {
+            temp_file.write_all(&std::fs::read(source)?)?;
+            temp_file.sync_all()?;
+            Ok(())
+        })();
+        drop(temp_file);
+        let result = result.and_then(|()| directory.rename(&temp_name, directory, name));
+        if result.is_err() {
+            let _ = directory.remove_file(&temp_name);
+        }
+        result?;
     }
     Ok(())
 }
@@ -498,6 +583,34 @@ fn io(error: impl std::fmt::Display) -> DispatchFailure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn an_expired_assignment_cannot_return_a_result_and_defers_workflow_retry() {
+        let lease = Lease::new("run".into(), "test-runner".into(), "test-slot".into());
+        let packet = wire::encode(
+            Control::Finish {
+                reply: Err(wire::RemoteFailure::Runtime("fixture failure".into())),
+            },
+            &[],
+        )
+        .unwrap();
+        let (reply, archive) = lease.finish(&packet).unwrap();
+        let Err(failure) = reply else {
+            panic!("expected VM failure")
+        };
+        assert!(archive.is_empty());
+        assert!(!DispatchFailure::Environment(failure.into()).deferred("workflow"));
+
+        tokio::time::advance(std::time::Duration::from_secs(
+            gb_runner::member_run::LEASE_SECS,
+        ))
+        .await;
+        let Err(failure) = lease.finish(&packet) else {
+            panic!("expired result was accepted")
+        };
+        assert!(matches!(failure, DispatchFailure::Interrupted));
+        assert!(failure.deferred("workflow"));
+    }
 
     #[test]
     fn copies_only_the_selected_session_and_cannot_overwrite_another_sessions_files() {

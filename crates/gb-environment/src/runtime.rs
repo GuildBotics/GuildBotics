@@ -438,8 +438,14 @@ pub async fn run_with_capture<T>(
     cancelled: &tokio_util::sync::CancellationToken,
     settle: impl AsyncFnOnce(Result<gb_wire::CommandReply, Failure>) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
-    let mut jobs = channel.take().await?;
-    let sandbox = create_vm(boot, SCRATCH_MIB).await?;
+    let mut jobs = match channel.take().await {
+        Ok(jobs) => jobs,
+        Err(error) => return settle(Err(error)).await,
+    };
+    let sandbox = match create_vm(boot, SCRATCH_MIB).await {
+        Ok(sandbox) => sandbox,
+        Err(error) => return settle(Err(error)).await,
+    };
     let stopped = tokio_util::sync::CancellationToken::new();
     let guest = async {
         loop {
@@ -449,7 +455,8 @@ pub async fn run_with_capture<T>(
             };
             let Some(job) = job else { break };
             let result =
-                execute_guest_process(&sandbox, &job.process, process.env, job.deadline).await;
+                execute_guest_process(&sandbox, &job.process, process.env, job.deadline, cancelled)
+                    .await;
             let _ = job.reply.send(result);
         }
     };
@@ -672,18 +679,26 @@ async fn execute_guest_process(
     process: &crate::guest_process::Process,
     base_env: &[(String, String)],
     deadline: std::time::Instant,
+    cancelled: &tokio_util::sync::CancellationToken,
 ) -> Result<crate::guest_process::Output, Failure> {
     let (program, args) = process.argv.split_first().expect("validated guest process");
     let fail = guest_process_failure;
-    let mut handle = vm
-        .exec_stream_with(program, |e| {
-            e.args(args.iter().cloned())
-                .cwd(&process.cwd)
-                .envs(guest_process_environment(base_env, &process.env))
-                .stdin_pipe()
-        })
-        .await
-        .map_err(|e| fail("capabilities.member_git.guest_start_failed", e.to_string()))?;
+    let deadline = tokio::time::Instant::from_std(deadline);
+    let start = vm.exec_stream_with(program, |e| {
+        e.args(args.iter().cloned())
+            .cwd(&process.cwd)
+            .envs(guest_process_environment(base_env, &process.env))
+            .stdin_pipe()
+    });
+    let timed_out = || Failure::Command(Sentence::key("capabilities.member_git.guest_timeout"));
+    let closed = || Failure::Command(Sentence::key("capabilities.member_git.guest_closed"));
+    let mut handle = tokio::select! {
+        biased;
+        () = cancelled.cancelled() => return Err(closed()),
+        result = tokio::time::timeout_at(deadline, start) => result
+            .map_err(|_| timed_out())?
+            .map_err(|error| fail("capabilities.member_git.guest_start_failed", error.to_string()))?,
+    };
     let input = handle.take_stdin().expect("piped stdin");
     let sending = async {
         write_stdin(&input, &process.stdin)
@@ -695,19 +710,16 @@ async fn execute_guest_process(
             .map_err(|e| fail("capabilities.member_git.guest_stdin_failed", e.to_string()))
     };
     let reading = read_guest_output(&mut handle, process.limit);
-    let result = tokio::time::timeout_at(deadline.into(), async {
-        let ((), output) = tokio::try_join!(sending, reading)?;
-        Ok::<_, Failure>(output)
-    })
-    .await;
+    let result = tokio::select! {
+        () = cancelled.cancelled() => Err(closed()),
+        result = tokio::time::timeout_at(deadline, async {
+            let ((), output) = tokio::try_join!(sending, reading)?;
+            Ok::<_, Failure>(output)
+        }) => result.unwrap_or_else(|_| Err(timed_out())),
+    };
     match result {
-        Ok(Ok(output)) => Ok(output),
-        failed => {
-            let error = match failed {
-                Ok(Err(error)) => error,
-                Err(_) => fail("capabilities.member_git.guest_timeout", String::new()),
-                Ok(Ok(_)) => unreachable!(),
-            };
+        Ok(output) => Ok(output),
+        Err(error) => {
             let _ = handle.kill().await;
             let _ = tokio::time::timeout(Duration::from_secs(2), async {
                 while let Some(event) = handle.recv().await {

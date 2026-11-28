@@ -1375,6 +1375,7 @@ mod tests {
             tools: ["codex".into()].into(),
             summary_tools: ["codex".into()].into(),
             loans: BTreeMap::new(),
+            guest_process: Default::default(),
             rate_limits: BTreeMap::new(),
             record: Arc::new(|_| {}),
             required_io: None,
@@ -1607,6 +1608,7 @@ pub struct Context {
     pub summary_tools: std::collections::BTreeSet<String>,
     pub broker: Broker,
     pub loans: BTreeMap<String, Arc<crate::tool_login::ToolLogin>>,
+    pub guest_process: gb_environment::guest_process::Channel,
     pub rate_limits: BTreeMap<String, usize>,
     pub record: Arc<dyn Fn(Value) + Send + Sync>,
     pub required_io: Option<Arc<crate::required_io::RequiredIo>>,
@@ -1668,8 +1670,14 @@ impl HttpHost {
                         if active.is_some() {
                             return Err(HostError::refused("A turn of this command is running."));
                         }
-                        let mut env = if let Some(loan) = context.loans.get(tool) {
-                            loan.begin().await.map_err(HostError::refused)?
+                        let remote = context
+                            .guest_process
+                            .location()
+                            .is_some_and(|(runner, _)| runner != crate::runner_member::hub::HUB);
+                        let crate::tool_login::TurnLoan { mut env, files } = if let Some(loan) =
+                            context.loans.get(tool)
+                        {
+                            loan.begin(remote).await.map_err(HostError::refused)?
                         } else {
                             return Err(HostError::refused("The tool has no credential broker."));
                         };
@@ -1681,7 +1689,7 @@ impl HttpHost {
                         // here (Codex's `bearer_token_env_var`, Claude's header).
                         env.insert(MEMBER_BROKER_TOKEN_ENV.into(), token.clone());
                         Ok(
-                            json!({"turn_grant":grant,"env":env,"cwd":cwd,"home":gb_environment::GUEST_HOME,"mounts":context.turn_mounts,"member":{"name":"guildbotics_member","url":url,"authorization":format!("Bearer {token}")}}),
+                            json!({"turn_grant":grant,"env":env,"cwd":cwd,"home":gb_environment::GUEST_HOME,"mounts":context.turn_mounts,"turn_files":files,"member":{"name":"guildbotics_member","url":url,"authorization":format!("Bearer {token}")}}),
                         )
                     }
                     "end_turn" => {
@@ -2335,6 +2343,7 @@ pub async fn prepare_command(
         tools,
         broker,
         loans,
+        guest_process: guest_process.clone(),
         rate_limits: resolved["brains"]
             .as_object()
             .into_iter()

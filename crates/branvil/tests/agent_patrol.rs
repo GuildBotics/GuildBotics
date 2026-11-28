@@ -208,6 +208,7 @@ fn holds_lift_for_thread_review_comment_or_ready_but_not_other_notices() {
         let mut p = own();
         statement(&mut p, kind, "02", &[]);
         p.comments.push(notice(ME, "03", "failed"));
+        p.comments.push(notice(ME, "035", "notice"));
         assert_eq!(work(&p), None);
         statement(&mut p, kind, "04", &[]);
         assert_eq!(work(&p), FEEDBACK, "{kind}");
@@ -633,6 +634,7 @@ async fn only_next_notice_ends_wait_and_ordinary_comments_do_not() {
     let f = AwaitedFixture::new().await;
     f.conclude("success").await;
     f.code.comment(&f.url, "CI passed", None).await.unwrap();
+    f.notice("notice", json!({})).await;
     assert_eq!(f.woken().await.len(), 1);
     f.notice("checks_settled", json!({})).await;
     assert!(f.woken().await.is_empty());

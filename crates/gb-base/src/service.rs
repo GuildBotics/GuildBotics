@@ -171,6 +171,7 @@ pub enum WorkflowStatusReason {
     ReviewLimit,
     AwaitingChecks,
     ChecksSettled,
+    Notice,
     Asking,
     Blocked,
 }

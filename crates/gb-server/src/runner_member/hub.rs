@@ -18,7 +18,7 @@ use tokio::{sync::oneshot, time::Instant};
 use super::lease::Lease;
 
 const RELOCATE_AFTER: Duration = Duration::from_secs(600);
-const HUB: &str = "hub-runner";
+pub(crate) const HUB: &str = "hub-runner";
 
 pub struct Work {
     pub id: String,

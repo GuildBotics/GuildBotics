@@ -609,6 +609,12 @@ async fn classified_routes_enforce_credentials() {
                     );
                 }
             }
+            if route.auth == RouteAuth::RunnerBearer {
+                for member in [&w.owner, &w.aiko] {
+                    let response = request().bearer_auth(member).send().await.unwrap();
+                    assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method} {path}");
+                }
+            }
         }
     }
 }

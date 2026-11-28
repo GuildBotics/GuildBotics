@@ -146,11 +146,13 @@ async fn served_returned(
     admitted: tokio::sync::OwnedRwLockReadGuard<()>,
     returned: gb_environment::worktree::transfer::Returned,
 ) -> Result<Ran, Response> {
-    if api
-        .branvil
-        .get()
-        .is_some_and(|data| !data.hub_member_runs_enabled())
-    {
+    if api.branvil.get().is_some_and(|data| {
+        if is_manual_ticket(&request) {
+            !data.member_runs_enabled()
+        } else {
+            !data.hub_member_runs_enabled()
+        }
+    }) {
         let language = i18n::language(
             headers
                 .get("x-guildbotics-language")
@@ -512,7 +514,7 @@ async fn start(
         }
         trace
     };
-    if request.command == crate::ticket_selector::COMMAND && request.args.is_empty() {
+    if is_manual_ticket(&request) {
         let config = configuration.clone();
         return manual_ticket(api, headers, &person.person_id, config, place, opened).await;
     }
@@ -791,6 +793,10 @@ async fn execute<T>(workspace: &Path, run: impl std::future::Future<Output = T>)
     result
 }
 
+fn is_manual_ticket(request: &RunRequest) -> bool {
+    request.command == crate::ticket_selector::COMMAND && request.args.is_empty()
+}
+
 async fn manual_ticket(
     api: &RunState<'_>,
     headers: &HeaderMap,
@@ -854,13 +860,15 @@ async fn manual_ticket(
                 .context(traced)
                 .into_response());
         }
-        Err(Refused::Dispatch(DispatchFailure::RunnersDisabled)) => {
+        Err(Refused::Dispatch(
+            failure @ (DispatchFailure::RunnersDisabled | DispatchFailure::Interrupted),
+        )) => {
+            let key = match failure {
+                DispatchFailure::RunnersDisabled => "cli.server.member_runners_disabled",
+                _ => "cli.server.member_runner_interrupted",
+            };
             return Err(error(StatusCode::SERVICE_UNAVAILABLE, "command_error")
-                .reason(crate::i18n::t(
-                    language,
-                    "cli.server.member_runners_disabled",
-                    &[],
-                ))
+                .reason(crate::i18n::t(language, key, &[]))
                 .context(traced)
                 .into_response());
         }

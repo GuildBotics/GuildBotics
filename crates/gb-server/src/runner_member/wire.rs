@@ -1,3 +1,6 @@
+use gb_environment::Failure;
+#[cfg(feature = "server")]
+use gb_environment::Sentence;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -52,12 +55,39 @@ pub enum Control {
         code: i32,
         stdout_len: usize,
     },
-    Error,
+    Error(RemoteFailure),
     Stop,
     Finish {
-        reply: Option<Box<gb_wire::CommandReply>>,
+        reply: MemberReply,
     },
     Finished,
+}
+
+pub type MemberReply = Result<Box<gb_wire::CommandReply>, RemoteFailure>;
+
+#[derive(Serialize, Deserialize)]
+pub enum RemoteFailure {
+    Command(String),
+    Runtime(String),
+}
+
+impl RemoteFailure {
+    pub fn from_failure(failure: Failure, language: &str) -> Self {
+        match failure {
+            Failure::Command(sentence) => Self::Command(crate::i18n::say(sentence, language)),
+            Failure::Runtime(sentence) => Self::Runtime(crate::i18n::say(sentence, language)),
+        }
+    }
+}
+
+#[cfg(feature = "server")]
+impl From<RemoteFailure> for Failure {
+    fn from(failure: RemoteFailure) -> Self {
+        match failure {
+            RemoteFailure::Command(text) => Self::Command(Sentence::Text(text)),
+            RemoteFailure::Runtime(text) => Self::Runtime(Sentence::Text(text)),
+        }
+    }
 }
 
 pub fn encode(control: Control, payload: &[u8]) -> anyhow::Result<Vec<u8>> {

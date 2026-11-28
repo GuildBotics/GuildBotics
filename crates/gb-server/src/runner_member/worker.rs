@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     relay::{self, Relay},
     transfer,
-    wire::{self, Control, Plan, Source},
+    wire::{self, Control, Plan, RemoteFailure, Source},
 };
 
 pub struct Worker {
@@ -288,8 +288,30 @@ impl Worker {
             let (Control::Start(plan), files) = wire::decode(&packet)? else {
                 anyhow::bail!("member relay did not offer a run");
             };
-            self.execute(*plan, files, &relay, &stop, &mut incoming)
+            let language = run_language(&plan.env);
+            if let Err(error) = self
+                .execute(*plan, files, &relay, &stop, &mut incoming)
                 .await
+            {
+                tracing::warn!("member VM setup or state transfer failed: {error}");
+                let reply = Err(RemoteFailure::Runtime(crate::i18n::t(
+                    language,
+                    "cli.server.member_runner_transfer_failed",
+                    &[],
+                )));
+                relay
+                    .send_control(&wire::encode(Control::Finish { reply }, &[])?)
+                    .await?;
+                let packet = incoming
+                    .recv()
+                    .await
+                    .ok_or_else(|| anyhow::anyhow!("member result was not acknowledged"))?;
+                anyhow::ensure!(
+                    matches!(wire::decode(&packet)?, (Control::Finished, [])),
+                    "member result was not acknowledged"
+                );
+            }
+            Ok(())
         };
         let result = tokio::select! {
             result = vm => result,
@@ -394,6 +416,7 @@ impl Worker {
             env: &plan.env,
             stdin: &stdin,
         };
+        let language = run_language(process.env);
         let commands = guest_process::Channel::new();
         let cancel_command = stop.child_token();
         let (acknowledge, acknowledgement) = tokio::sync::oneshot::channel();
@@ -405,18 +428,15 @@ impl Worker {
             async |reply| {
                 let result = async {
                     for (source, target) in generated {
-                        if source
-                            .symlink_metadata()
-                            .is_ok_and(|metadata| metadata.is_file())
-                        {
-                            std::fs::copy(source, target)?;
-                        }
+                        transfer::copy_state_file(&source, &target)?;
                     }
                     let data = transfer::pack(&returned)?;
                     relay
                         .send_control(&wire::encode(
                             Control::Finish {
-                                reply: reply.ok().map(Box::new),
+                                reply: reply.map(Box::new).map_err(|failure| {
+                                    RemoteFailure::from_failure(failure, language)
+                                }),
                             },
                             &data,
                         )?)
@@ -436,65 +456,13 @@ impl Worker {
             },
         );
         let bridge = async {
-            let mut requests = tokio::task::JoinSet::new();
-            while let Some(packet) = incoming.recv().await {
-                match wire::decode(&packet) {
-                    Ok((Control::Finished, [])) => {
-                        let _ = acknowledge.send(());
-                        return;
-                    }
-                    Ok((Control::Stop, [])) => cancel_command.cancel(),
-                    Ok((
-                        Control::Run {
-                            argv,
-                            cwd,
-                            environment,
-                            limit,
-                            timeout_ms,
-                        },
-                        input,
-                    )) if requests.is_empty() => {
-                        let input = input.to_vec();
-                        let (commands, relay) = (commands.clone(), relay.clone());
-                        requests.spawn(async move {
-                            let deadline = std::time::Instant::now()
-                                + Duration::from_millis(timeout_ms.min(300_000));
-                            let result = commands
-                                .execute_until(
-                                    guest_process::Process {
-                                        argv,
-                                        cwd,
-                                        env: environment,
-                                        stdin: input,
-                                        limit,
-                                    },
-                                    deadline,
-                                )
-                                .await;
-                            let packet = match result {
-                                Ok(mut output) => {
-                                    let stdout_len = output.stdout.len();
-                                    output.stdout.append(&mut output.stderr);
-                                    wire::encode(
-                                        Control::Output {
-                                            code: output.code,
-                                            stdout_len,
-                                        },
-                                        &output.stdout,
-                                    )
-                                }
-                                Err(_) => wire::encode(Control::Error, &[]),
-                            };
-                            if let Ok(packet) = packet {
-                                let _ = relay.send_control(&packet).await;
-                            }
-                        });
-                    }
-                    _ => cancel_command.cancel(),
-                }
-                while requests.try_join_next().is_some() {}
+            let result =
+                serve_commands(&commands, relay, incoming, &cancel_command, language).await;
+            if result.is_ok() {
+                let _ = acknowledge.send(());
+            } else {
+                cancel_command.cancel();
             }
-            cancel_command.cancel();
         };
         tokio::pin!(vm, bridge);
         let result = tokio::select! {
@@ -503,5 +471,76 @@ impl Worker {
         };
         listeners.abort_all();
         result.map_err(|error| anyhow::anyhow!("{error:?}"))
+    }
+}
+
+fn run_language(env: &[(String, String)]) -> &'static str {
+    env.iter()
+        .find(|(key, _)| key == "LANGUAGE")
+        .map_or("en", |(_, value)| crate::i18n::language(value))
+}
+
+pub(super) async fn serve_commands(
+    commands: &guest_process::Channel,
+    relay: &Relay,
+    incoming: &mut mpsc::Receiver<Vec<u8>>,
+    cancel_command: &CancellationToken,
+    language: &'static str,
+) -> anyhow::Result<()> {
+    let mut requests = tokio::task::JoinSet::<anyhow::Result<Vec<u8>>>::new();
+    loop {
+        let packet = tokio::select! {
+            completed = requests.join_next(), if !requests.is_empty() => {
+                let output = completed.expect("pending member request")??;
+                relay.send_control(&output).await?;
+                continue;
+            }
+            packet = incoming.recv() => packet.ok_or_else(|| anyhow::anyhow!("member relay closed"))?,
+        };
+        match wire::decode(&packet)? {
+            (Control::Finished, []) => return Ok(()),
+            (Control::Stop, []) => cancel_command.cancel(),
+            (
+                Control::Run {
+                    argv,
+                    cwd,
+                    environment,
+                    limit,
+                    timeout_ms,
+                },
+                input,
+            ) if requests.is_empty() && !cancel_command.is_cancelled() => {
+                let process = guest_process::Process {
+                    argv,
+                    cwd,
+                    env: environment,
+                    stdin: input.to_vec(),
+                    limit,
+                };
+                let commands = commands.clone();
+                let deadline =
+                    std::time::Instant::now() + Duration::from_millis(timeout_ms.min(300_000));
+                requests.spawn(async move {
+                    match commands.execute_until(process, deadline).await {
+                        Ok(mut output) => {
+                            let stdout_len = output.stdout.len();
+                            output.stdout.append(&mut output.stderr);
+                            wire::encode(
+                                Control::Output {
+                                    code: output.code,
+                                    stdout_len,
+                                },
+                                &output.stdout,
+                            )
+                        }
+                        Err(failure) => wire::encode(
+                            Control::Error(RemoteFailure::from_failure(failure, language)),
+                            &[],
+                        ),
+                    }
+                });
+            }
+            _ => anyhow::bail!("unexpected runner member command"),
+        }
     }
 }

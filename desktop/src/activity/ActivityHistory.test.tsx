@@ -37,8 +37,14 @@ import type {
   TraceRecord,
 } from "../api/client";
 import i18n from "../i18n";
+import { members } from "../repository/api/endpoints";
 import { runtimeStatus as baseRuntimeStatus, runtimeUnit } from "../test/factories";
 import { renderWithProviders } from "../test/render";
+
+vi.mock("../repository/api/endpoints", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../repository/api/endpoints")>();
+  return { ...actual, members: { ...actual.members, list: vi.fn() } };
+});
 
 vi.mock("../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/client")>();
@@ -194,6 +200,18 @@ function liveTraceRecord(message: string): TraceRecord {
 }
 
 beforeEach(() => {
+  vi.mocked(members.list).mockResolvedValue({
+    items: [
+      {
+        name: "runner-local",
+        display_name: "Build desktop",
+        kind: "runner",
+        accounts: [],
+        reviewers: [],
+      },
+    ],
+    complete: true,
+  });
   vi.mocked(getCliAgentLastTurns).mockResolvedValue([]);
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(new Date("2026-07-01T12:00:00Z"));
@@ -516,6 +534,7 @@ describe("ActivityHistoryPage", () => {
           ...ACTIVITY_FIXTURE.sessions[0],
           trace_id: "shared",
           title: "Shared work",
+          runner: "runner-local",
           detail_available: detailAvailable,
         },
       ],
@@ -524,6 +543,7 @@ describe("ActivityHistoryPage", () => {
     const user = userEvent.setup({ delay: null });
 
     await user.hover(await screen.findByRole("button", { name: "Shared work" }));
+    expect(await screen.findByText("Runner Build desktop")).toBeInTheDocument();
 
     const title = await waitFor(() => {
       const inCard = screen
@@ -549,6 +569,7 @@ describe("ActivityHistoryPage", () => {
           ...ACTIVITY_FIXTURE.sessions[0],
           trace_id: "wf",
           title: "First task",
+          runner: "hub-runner",
           mode: "workflow",
           started_at: "2026-07-01T12:05:00Z",
           ended_at: "2026-07-01T12:20:00Z",
@@ -557,6 +578,7 @@ describe("ActivityHistoryPage", () => {
           ...ACTIVITY_FIXTURE.sessions[0],
           trace_id: "chat",
           title: "Second task",
+          runner: "runner-local",
           mode: "interactive",
           started_at: "2026-07-01T12:30:00Z",
           ended_at: "2026-07-01T12:45:00Z",
@@ -567,6 +589,9 @@ describe("ActivityHistoryPage", () => {
 
     const bar = await screen.findByRole("button", { name: "First task +1" });
     expect(bar).toHaveClass("activity-session-mixed");
+    await userEvent.setup({ delay: null }).hover(bar);
+    expect(await screen.findByText(/· Hub$/)).toBeInTheDocument();
+    expect(await screen.findByText(/· Runner Build desktop$/)).toBeInTheDocument();
   });
 
   // Mirror the component's Intl formatting options so date assertions stay
