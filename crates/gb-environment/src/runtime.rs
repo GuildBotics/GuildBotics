@@ -2044,71 +2044,11 @@ async fn base_image(path: &Path) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Remove the images and layers no snapshot and no running microVM uses. The
-/// runtime keeps an image only for an indexed snapshot, and indexes a new one
-/// only best-effort, so the snapshots of `indexed` are indexed again first and
-/// the rows of snapshots that are gone are dropped.
+/// Retire unused images after restoring the snapshot index.
 #[cfg(feature = "host")]
 pub async fn sweep_images(home: &Path, indexed: &[PathBuf]) -> Result<(), String> {
     ensure(home).map_err(|e| format!("{e:?}"))?;
-    backend(home).await.map_err(|e| format!("{e:?}"))?;
-    let _held = gb_base::files::FileLock::try_hold(&home.join(IMAGE_LOCK))
-        .map_err(|e| e.to_string())?
-        .ok_or("An image load or a build is starting")?;
-    for snapshot in microsandbox::Snapshot::list()
-        .await
-        .map_err(|e| e.to_string())?
-    {
-        // A build in its directory may be putting a new artifact at the path.
-        let held =
-            match std::fs::File::open(snapshot.path().with_file_name(crate::snapshot::LOCK_FILE)) {
-                Ok(file) => {
-                    match gb_base::files::FileLock::try_file(file).map_err(|e| e.to_string())? {
-                        Some(held) => Some(held),
-                        None => continue,
-                    }
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(error) => return Err(error.to_string()),
-            };
-        if !snapshot.path().try_exists().unwrap_or(true) {
-            microsandbox::Snapshot::remove(snapshot.digest(), true)
-                .await
-                .map_err(|e| e.to_string())?;
-        }
-        drop(held);
-    }
-    let directories: Vec<_> = indexed.iter().filter(|d| d.is_dir()).collect();
-    for directory in &directories {
-        microsandbox::Snapshot::reindex(directory)
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    // A reindex skips what it fails to index, and one row stands for a name.
-    let mut protected = std::collections::HashSet::new();
-    for handle in microsandbox::Snapshot::list()
-        .await
-        .map_err(|e| e.to_string())?
-    {
-        // An unreadable row protects nothing here; that only refuses more.
-        if let Ok(image) = base_image(handle.path()).await {
-            protected.insert(image);
-        }
-    }
-    for directory in directories {
-        for snapshot in microsandbox::Snapshot::list_dir(directory)
-            .await
-            .map_err(|e| e.to_string())?
-        {
-            if !protected.contains(&snapshot.manifest().image.manifest_digest) {
-                return Err(format!(
-                    "The image of {} is not protected by the snapshot index",
-                    snapshot.path().display()
-                ));
-            }
-        }
-    }
-    gb_vm::collect_images().await
+    gb_vm::sweep_images(home, indexed).await
 }
 
 /// Remove SDK metadata together with artifacts while retaining provider logins.

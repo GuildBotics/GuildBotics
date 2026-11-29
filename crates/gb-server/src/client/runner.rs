@@ -53,7 +53,7 @@ pub async fn join(open: impl FnOnce(&str)) -> anyhow::Result<()> {
     } else {
         None
     };
-    let _ = super::runner_runtime::prepare(&root.join("runtime"), language).await?;
+    super::runner_runtime::prepare(&root.join("runtime"), language).await?;
     let token = super::connect::connect_runner(port, &id, language, open).await?;
     gb_config::secrets::keep_os_credential(SERVICE, &account(port), &token)?;
     if let Some(unit) = unit {
@@ -170,32 +170,45 @@ WantedBy=default.target
 pub async fn run(args: gb_runner::RunnerArgs) -> anyhow::Result<u8> {
     let language = super::language().await;
     let port = crate::endpoint::port()?;
-    let enrolled = args.needs_token();
-    let mut args = resolve_token(args, language, || {
+    let needs_runtime = args.needs_runtime();
+    let args = resolve_token(args, language, || {
         gb_config::secrets::get_os_credential(SERVICE, &account(port))
     })?;
     let root = std::path::absolute(gb_base::home::machine_root()?)?.join("runner");
-    if cfg!(windows) || (LINUX_JOIN && enrolled) {
-        let runtime = super::runner_runtime::prepare(&root.join("runtime"), language).await?;
-        gb_runner::set_runtime_binary(runtime.binary, runtime.firmware)
-            .map_err(anyhow::Error::msg)?;
-        args = args.member_runs(std::sync::Arc::new(
-            crate::runner_member::worker::Worker::new(
-                root.join("member-runs"),
-                root.join("runtime"),
-            ),
-        ));
-    }
-    gb_runner::run_runner(
+    gb_runner::runner::configured(
         args.default_work(root.join("work")),
         format!("http://127.0.0.1:{port}"),
-        root,
+        root.clone(),
         async {
             anyhow::bail!(crate::i18n::t(
                 language,
                 "cli.server.runner_join_required",
                 &[]
             ))
+        },
+        async |settings| {
+            if needs_runtime && (WINDOWS_JOIN || LINUX_JOIN) {
+                let source = root.join("runtime");
+                super::runner_runtime::prepare(&source, language).await?;
+                gb_environment::runtime::doctor(&settings.msb_home, &source).map_err(|error| {
+                    let sentence = match error {
+                        gb_environment::Failure::Command(sentence)
+                        | gb_environment::Failure::Runtime(sentence) => sentence,
+                    };
+                    anyhow::Error::msg(crate::i18n::say(sentence, language))
+                })?;
+            }
+            settings.member_snapshots =
+                Some(gb_environment::snapshot::snapshots_dir(&settings.msb_home));
+            if WINDOWS_JOIN || LINUX_JOIN {
+                settings.member_runs = Some(std::sync::Arc::new(
+                    crate::runner_member::worker::Worker::new(
+                        root.join("member-runs"),
+                        settings.msb_home.clone(),
+                    ),
+                ));
+            }
+            Ok(())
         },
     )
     .await
@@ -282,7 +295,6 @@ mod tests {
             vec!["doctor"],
             vec!["register", "test-runner"],
             vec!["pull", "test:latest"],
-            vec!["install-msb", "--from", "test-msb"],
         ] {
             assert!(
                 resolve_token(args(&command), "ja", || panic!("unneeded keychain read")).is_ok()

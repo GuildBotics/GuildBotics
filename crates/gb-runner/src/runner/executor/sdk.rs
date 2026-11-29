@@ -8,7 +8,7 @@ use gb_vm::{OwnedVm, owned_boot};
 impl DiskMount<'_> {
     fn attach_to_sdk(self, builder: SandboxBuilder, at: &str) -> SandboxBuilder {
         match self {
-            Self::Named { name, .. } => builder.volume(at, |m| m.named(name)),
+            Self::Named(name) => builder.volume(at, |m| m.named(name)),
             Self::Overlay(path) => builder.volume(at, |m| m.disk(path).fstype("ext4")),
         }
     }
@@ -79,27 +79,64 @@ impl Microsandbox {
         }))
     }
 
-    pub(super) async fn sdk_listed(&self) -> Result<Vec<Listed>, String> {
+    pub(super) async fn references(&self) -> Result<Vec<String>, String> {
         gb_vm::backend(&self.home).await?;
         let images = Image::list().await.map_err(|e| e.to_string())?;
         Ok(images
             .into_iter()
-            .map(|h| Listed {
-                reference: h.reference().to_owned(),
-                digest: h.manifest_digest().unwrap_or_default().to_owned(),
-            })
+            .map(|image| image.reference().to_owned())
             .collect())
     }
 
-    pub(super) async fn sdk_load(&self, archive: &Path, tags: Vec<String>) -> Result<(), String> {
+    pub(super) async fn sweep_sandboxes(&self) -> Result<(), String> {
         gb_vm::backend(&self.home).await?;
-        gb_vm::load_image(archive, tags).await?;
-        Ok(())
+        let mut cursor = None;
+        loop {
+            let page = Sandbox::list_with(|list| {
+                let list = list.label("branvil.runner", &self.runner);
+                match cursor {
+                    Some(cursor) => list.cursor(cursor),
+                    None => list,
+                }
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+            for vm in page.sandboxes {
+                if let Err(error) = vm.destroy().await {
+                    tracing::warn!("removing leftover sandbox {} failed: {error}", vm.name());
+                }
+            }
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                return Ok(());
+            }
+        }
     }
 
-    pub(super) async fn sdk_register_pulled_image(&self, name: &str) -> Result<(), String> {
+    pub(super) async fn remove_volumes(&self, pick: impl Fn(&str) -> bool) {
+        use gb_vm::sdk::Volume;
+
+        match Volume::list().await {
+            Ok(volumes) => {
+                for volume in volumes.into_iter().filter(|volume| pick(volume.name())) {
+                    if let Err(error) = volume.remove().await {
+                        tracing::warn!("removing volume {} failed: {error}", volume.name());
+                    }
+                }
+            }
+            Err(error) => tracing::warn!("listing volumes failed: {error}"),
+        }
+    }
+
+    pub(super) async fn sdk_load(
+        &self,
+        archive: &Path,
+        tags: Vec<String>,
+    ) -> Result<Vec<gb_vm::sdk::ImageHandle>, String> {
         gb_vm::backend(&self.home).await?;
-        gb_vm::register_pulled_image(name).await
+        tokio::time::timeout(IMAGE_TRANSFER, gb_vm::load_image(archive, tags))
+            .await
+            .map_err(|_| format!("loading {} timed out", archive.display()))?
     }
 
     async fn builder(&self, job: &JobRun<'_>, name: &str) -> Result<SandboxBuilder, String> {
@@ -115,7 +152,7 @@ impl Microsandbox {
             .ephemeral(true))
     }
 
-    pub(super) async fn sdk_create_disk(&self, name: &str, mib: u64) -> Result<PathBuf, String> {
+    pub(super) async fn create_disk(&self, name: &str, mib: u64) -> Result<PathBuf, String> {
         gb_vm::backend(&self.home).await?;
         let volume = gb_vm::sdk::Volume::builder(name)
             .disk()
@@ -128,7 +165,7 @@ impl Microsandbox {
             .ok_or_else(|| format!("{name} is not a disk volume"))
     }
 
-    pub(super) async fn sdk_helper(
+    pub(super) async fn helper(
         &self,
         job: &mut JobRun<'_>,
         what: &str,
@@ -232,26 +269,20 @@ impl Microsandbox {
         let deadline = tokio::time::Instant::now()
             + Duration::from_secs(job.timeout_secs).saturating_sub(started.elapsed());
         let pid = vm_pid(&vm).await;
+        if cfg!(windows) {
+            self.started.lock().unwrap().insert(job.attempt_id.into());
+        }
         let mut meter = resources::CommandMeter::start();
         let sample = || {
             let process = pid.map_or_else(resources::Process::default, resources::process);
             (process, ram.is_some_and(|r| r.exit_code().is_some()))
         };
-        let outcome = resources::observe(async {
-            let has_artifacts = !job.job.artifacts.is_empty();
-            let stream = stream_job(&vm, job, ram, log, started);
-            tokio::pin!(stream);
-            let mut outcome = tokio::select! {
-                biased;
-                _ = async { let _ = cancel.wait_for(|stop| *stop).await; } => ram_workspace::cancelled_outcome(ram, has_artifacts),
-                result = &mut stream => result,
-                _ = tokio::time::sleep_until(deadline) => Outcome::TimedOut,
-            };
-            if outcome == Outcome::TimedOut
-                && let Some(timeout) = ram_workspace::timeout_flush(ram, has_artifacts)
-            {
-                let flush = async {
-                    if ram.is_some() {
+        let has_artifacts = !job.job.artifacts.is_empty();
+        let outcome = resources::observe(
+            settle_commands(
+                stream_job(&vm, job, ram, log, started),
+                async {
+                    let result = if ram.is_some() {
                         vm.exec(
                             "/bin/sh",
                             ["-c", &ram_workspace::RamWorkspace::flush_script()],
@@ -259,38 +290,70 @@ impl Microsandbox {
                         .await
                     } else {
                         vm.exec("sync", [] as [&str; 0]).await
-                    }
-                };
-                outcome = tokio::select! {
-                    biased;
-                    _ = async { let _ = cancel.wait_for(|stop| *stop).await; } => ram_workspace::cancelled_outcome(ram, has_artifacts),
-                    flushed = tokio::time::timeout(timeout, flush) => {
-                        if !flushed.is_ok_and(|result| result.is_ok_and(|out| out.status().success)) {
-                            let _ = log.send(b"[guildbotics] flushing the job at its timeout failed: returned files may be incomplete\n".to_vec()).await;
-                        }
-                        Outcome::TimedOut
-                    }
-                };
-            }
-            if outcome == Outcome::TimedOut
-                && let Some(code) = ram.and_then(|r| r.exit_code())
-            {
-                outcome = Outcome::Exited(code);
-            }
-            outcome
-        }, || std::future::ready(sample()),
+                    };
+                    result.is_ok_and(|out| out.status().success)
+                },
+                cancel,
+                deadline,
+                ram,
+                has_artifacts,
+                log,
+            ),
+            || std::future::ready(sample()),
             |(process, collecting)| meter.sample(process, collecting),
-        ).await;
+        )
+        .await;
         let (process, collecting) = sample();
         meter.sample(process, collecting);
         let host = meter.finish(job.resources).map(|kib| kib.div_ceil(1024));
         *job.peak_memory_mib = (*job.peak_memory_mib).max(host);
         sample_guest(&vm, job).await;
+        if cfg!(windows) {
+            self.started.lock().unwrap().remove(job.attempt_id);
+        }
         vm.close().await;
         *job.peak_memory_mib =
             log_peak_memory(log, job.peak_memory_mib.unwrap_or_default() * 1024).await;
         outcome
     }
+}
+
+async fn settle_commands(
+    commands: impl Future<Output = Outcome>,
+    flush: impl Future<Output = bool>,
+    cancel: &mut watch::Receiver<bool>,
+    deadline: tokio::time::Instant,
+    ram: Option<&ram_workspace::RamWorkspace<'_>>,
+    has_artifacts: bool,
+    log: &mpsc::Sender<Vec<u8>>,
+) -> Outcome {
+    tokio::pin!(commands);
+    let mut outcome = tokio::select! {
+        biased;
+        Ok(()) = async { cancel.wait_for(|stop| *stop).await.map(|_| ()) } => ram_workspace::cancelled_outcome(ram, has_artifacts),
+        result = &mut commands => result,
+        _ = tokio::time::sleep_until(deadline) => Outcome::TimedOut,
+    };
+    if outcome == Outcome::TimedOut
+        && let Some(timeout) = ram_workspace::timeout_flush(ram, has_artifacts)
+    {
+        outcome = tokio::select! {
+            biased;
+            Ok(()) = async { cancel.wait_for(|stop| *stop).await.map(|_| ()) } => ram_workspace::cancelled_outcome(ram, has_artifacts),
+            flushed = tokio::time::timeout(timeout, flush) => {
+                if !flushed.is_ok_and(|success| success) {
+                    let _ = log.send(b"[guildbotics] flushing the job at its timeout failed: returned files may be incomplete\n".to_vec()).await;
+                }
+                Outcome::TimedOut
+            }
+        };
+    }
+    if outcome == Outcome::TimedOut
+        && let Some(code) = ram.and_then(|ram| ram.exit_code())
+    {
+        outcome = Outcome::Exited(code);
+    }
+    outcome
 }
 
 async fn vm_pid(vm: &Sandbox) -> Option<u32> {
@@ -318,10 +381,7 @@ async fn stream_job(
     log: &mpsc::Sender<Vec<u8>>,
     boot_started: Instant,
 ) -> Outcome {
-    let script = ram.map_or_else(
-        || job_script(&job.job.commands, false),
-        |ram| ram.script(job.job, false),
-    );
+    let script = ram.map_or_else(|| job_script(&job.job.commands), |ram| ram.script(job.job));
     let mut exec = match vm
         .exec_stream_with("/bin/sh", |exec| {
             exec.args(["-c", &script]).envs(job.env.iter().cloned())
@@ -372,8 +432,69 @@ mod tests {
     use gb_vm::sdk::sandbox::{SandboxConfig, VolumeMount};
 
     #[tokio::test]
+    async fn sdk_command_outcomes_control_artifacts_and_cache() {
+        use std::{cell::Cell, future};
+
+        let (log, _lines) = mpsc::channel(4);
+        for (stopped, exit, expected, artifacts, cache) in [
+            (true, None, Outcome::Cancelled, false, false),
+            (false, None, Outcome::TimedOut, true, false),
+            (false, Some(1), Outcome::Exited(1), true, false),
+            (false, Some(0), Outcome::Exited(0), true, true),
+        ] {
+            let (_stop, mut cancel) = watch::channel(stopped);
+            let flushed = Cell::new(false);
+            let result = settle_commands(
+                async {
+                    match exit {
+                        Some(code) => Outcome::Exited(code),
+                        None => future::pending().await,
+                    }
+                },
+                async {
+                    flushed.set(true);
+                    true
+                },
+                &mut cancel,
+                tokio::time::Instant::now(),
+                None,
+                true,
+                &log,
+            )
+            .await;
+            assert_eq!(result, expected);
+            assert_eq!(flushed.get(), result == Outcome::TimedOut);
+            assert_eq!(result.returns_artifacts(), artifacts);
+            assert_eq!(result.saves_cache(true, false), cache);
+            assert!(!result.saves_cache(true, true));
+        }
+    }
+
+    #[tokio::test]
+    async fn cancellation_interrupts_timeout_flush() {
+        let (log, mut lines) = mpsc::channel(1);
+        let (stop, mut cancel) = watch::channel(false);
+        let outcome = settle_commands(
+            std::future::pending(),
+            async {
+                stop.send(true).unwrap();
+                std::future::pending().await
+            },
+            &mut cancel,
+            tokio::time::Instant::now(),
+            None,
+            true,
+            &log,
+        )
+        .await;
+        assert_eq!(outcome, Outcome::Cancelled);
+        assert!(!outcome.returns_artifacts());
+        assert!(lines.try_recv().is_err());
+    }
+
+    #[tokio::test]
     async fn sdk_job_tmp_mount_is_executable_and_matches_the_requested_storage() {
-        let runner = Microsandbox::new(Msb::Missing(String::new()), PathBuf::new(), "fixture");
+        let runner = Microsandbox::runner(PathBuf::new(), "fixture", None);
         for size in [None, Some(2048)] {
             let builder = Sandbox::builder("job").image("img:dev");
             let config = runner
@@ -425,16 +546,9 @@ mod tests {
         crate::runner::disk::create_work_overlay(&overlay, 128 << 20).unwrap();
         let cache = JobDisk {
             name: "cache".into(),
-            mib: 128,
             path: PathBuf::new(),
         };
-        for work in [
-            DiskMount::Named {
-                name: "work",
-                mib: 128,
-            },
-            DiskMount::Overlay(&overlay),
-        ] {
+        for work in [DiskMount::Named("work"), DiskMount::Overlay(&overlay)] {
             for phase in ["prep", "job", "collect"] {
                 let mut config = SandboxConfig::default();
                 config.spec.name = phase.into();
@@ -457,7 +571,7 @@ mod tests {
                     .find(|mount| mount.guest() == "/work")
                     .unwrap();
                 match (work, work_mount) {
-                    (DiskMount::Named { .. }, VolumeMount::Named { name, .. }) => {
+                    (DiskMount::Named(_), VolumeMount::Named { name, .. }) => {
                         assert_eq!(name, "work");
                     }
                     (

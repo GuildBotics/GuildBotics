@@ -49,8 +49,6 @@ pub struct RunnerArgs {
     work_dir: Option<PathBuf>,
     #[arg(skip)]
     default_work_dir: Option<PathBuf>,
-    #[arg(skip)]
-    member_runs: Option<Arc<dyn MemberRuns>>,
     #[cfg(feature = "host")]
     #[arg(skip)]
     vm_home: Option<PathBuf>,
@@ -69,10 +67,6 @@ pub struct RunnerArgs {
 }
 
 impl RunnerArgs {
-    pub fn member_runs(mut self, worker: Arc<dyn MemberRuns>) -> Self {
-        self.member_runs = Some(worker);
-        self
-    }
     pub fn default_work(mut self, path: PathBuf) -> Self {
         self.default_work_dir = Some(path);
         self
@@ -84,6 +78,13 @@ impl RunnerArgs {
     }
     pub fn is_join(&self) -> bool {
         matches!(self.command, Some(RunnerCommand::Join))
+    }
+    /// Whether this command uses the microVM runtime.
+    pub fn needs_runtime(&self) -> bool {
+        matches!(
+            self.command,
+            None | Some(RunnerCommand::Pull { .. } | RunnerCommand::Doctor)
+        )
     }
     /// Only serving claims needs a runner credential; maintenance commands do not.
     pub fn needs_token(&self) -> bool {
@@ -106,6 +107,18 @@ pub async fn main(
     data_dir: PathBuf,
     owner_token: impl Future<Output = anyhow::Result<String>>,
 ) -> anyhow::Result<u8> {
+    configured(args, url, data_dir, owner_token, async |_| Ok(())).await
+}
+
+/// Let the client install its runtime and attach a member worker using the
+/// same image home selected for CI.
+pub async fn configured(
+    args: RunnerArgs,
+    url: String,
+    data_dir: PathBuf,
+    owner_token: impl Future<Output = anyhow::Result<String>>,
+    configure: impl AsyncFnOnce(&mut Settings) -> anyhow::Result<()>,
+) -> anyhow::Result<u8> {
     let data_dir = args.data_dir.unwrap_or(data_dir);
     // A configuration named explicitly (the supervised runner gets the
     // service's) has to be read for its machine settings.
@@ -114,7 +127,6 @@ pub async fn main(
         None => crate::config::Config::load(None, &data_dir).ok(),
     };
     let url = args.url.unwrap_or(url);
-    #[allow(unused_mut)]
     let mut settings = Settings::new(
         url,
         args.token,
@@ -122,11 +134,11 @@ pub async fn main(
         config.as_ref(),
         args.default_work_dir,
     )?;
-    settings.member_runs = args.member_runs;
     #[cfg(feature = "host")]
     {
         settings.vm_home = args.vm_home;
     }
+    configure(&mut settings).await?;
     match args.command {
         Some(RunnerCommand::Join) => bail!("Join requires the GuildBotics client"),
         None => run(settings).await.map(|_| 0),
@@ -137,7 +149,6 @@ pub async fn main(
         }
         Some(RunnerCommand::Pull { image }) => pull(&settings, &image).await.map(|_| 0),
         Some(RunnerCommand::Doctor) => doctor(&settings).await,
-        Some(RunnerCommand::InstallMsb { from }) => install_msb(&from).map(|_| 0),
     }
 }
 
@@ -155,14 +166,8 @@ enum RunnerCommand {
         /// Image reference by tag, [registry/]name[:tag], as pipelines name it
         image: String,
     },
-    /// Show which msb is used and whether the executor is ready
+    /// Show the SDK home and whether the executor is ready
     Doctor,
-    /// Copy an msb binary (and the libkrunfw next to it) into <machine root>/runner/msb
-    InstallMsb {
-        /// Path of an msb binary that reports the pinned version
-        #[arg(long)]
-        from: PathBuf,
-    },
 }
 
 const DEFAULT_IDLE_WAIT: Duration = Duration::from_secs(2);
@@ -173,10 +178,10 @@ pub struct Settings {
     pub url: String,
     pub token: Option<String>,
     pub work_dir: PathBuf,
-    pub msb_path: Option<PathBuf>,
     pub msb_home: PathBuf,
     pub idle_wait: Duration,
-    member_runs: Option<Arc<dyn MemberRuns>>,
+    pub member_runs: Option<Arc<dyn MemberRuns>>,
+    pub member_snapshots: Option<PathBuf>,
     #[cfg(feature = "host")]
     pub vm_home: Option<PathBuf>,
 }
@@ -197,16 +202,16 @@ impl Settings {
                 .or(ci.executor.work_dir)
                 .or(default_work_dir)
                 .unwrap_or_else(|| executor::runner_home().join("work")),
-            msb_path: ci.microsandbox.msb_path.clone(),
             idle_wait: DEFAULT_IDLE_WAIT,
             member_runs: None,
+            member_snapshots: None,
             #[cfg(feature = "host")]
             vm_home: None,
-            msb_home: ci
-                .microsandbox
-                .home
-                .clone()
-                .unwrap_or_else(|| executor::runner_home().join("msb-home")),
+            msb_home: std::path::absolute(
+                ci.microsandbox
+                    .home
+                    .unwrap_or_else(|| executor::runner_home().join("msb-home")),
+            )?,
         })
     }
 
@@ -215,11 +220,7 @@ impl Settings {
         if let Some(home) = &self.vm_home {
             return Microsandbox::hub(home.clone(), runner);
         }
-        Microsandbox::new(
-            executor::resolve_msb(self.msb_path.as_deref()),
-            self.msb_home.clone(),
-            runner,
-        )
+        Microsandbox::runner(self.msb_home.clone(), runner, self.member_snapshots.clone())
     }
 
     fn api(&self) -> anyhow::Result<Api> {
@@ -446,9 +447,7 @@ impl Api {
                             image.reference
                         )));
                     }
-                    ms.pin(&image.reference, Some(temp.path())).await;
                 }
-                ms.collect().await;
                 Ok(())
             }
             .await;
@@ -458,6 +457,7 @@ impl Api {
                 Err(e) => failures.push(format!("{reference}: {e}")),
             }
         }
+        ms.collect().await;
         if failures.is_empty() {
             Ok(())
         } else {
@@ -658,45 +658,22 @@ pub async fn pull(settings: &Settings, image: &str) -> anyhow::Result<()> {
         bail!("'{image}' is not an image reference by tag ([registry/]name[:tag])");
     }
     let ms = settings.microsandbox("pull");
-    let Some(mut cmd) = ms.command() else {
-        bail!(
-            "{}",
-            match ms.msb() {
-                executor::Msb::Missing(m) => m.clone(),
-                executor::Msb::Found(_) => String::new(),
-            }
-        );
-    };
-    let _lock = ms
-        .lock_images(true, || {
-            eprintln!("waiting for another image pull or load to finish")
-        })
-        .await
-        .map_err(anyhow::Error::msg)?;
-    // Bounded like the GUI's pulls: jobs wait for the lock it holds.
-    let status = tokio::time::timeout(
-        executor::IMAGE_TRANSFER,
-        cmd.args(["pull", image])
-            .stdout(std::process::Stdio::inherit())
-            .stderr(std::process::Stdio::inherit())
-            .status(),
-    )
-    .await
-    .with_context(|| format!("msb pull {image} timed out"))??;
-    if !status.success() {
-        bail!("msb pull {image} failed ({status})");
+    {
+        let _lock = ms
+            .lock_images(true, || {
+                eprintln!("waiting for another image pull or load to finish")
+            })
+            .await
+            .map_err(anyhow::Error::msg)?;
+        ms.pull(image).await.map_err(anyhow::Error::msg)?;
     }
-    ms.register_pull(image).await.map_err(anyhow::Error::msg)?;
     ms.collect().await;
     Ok(())
 }
 
 pub async fn doctor(settings: &Settings) -> anyhow::Result<u8> {
     let ms = settings.microsandbox("doctor");
-    match ms.msb() {
-        executor::Msb::Found(p) => println!("msb: {} (msb {})", p.display(), executor::MSB_VERSION),
-        executor::Msb::Missing(m) => println!("msb: {m}"),
-    }
+    println!("runtime: SDK (msb {})", gb_vm::RUNTIME_VERSION);
     println!("MSB_HOME: {}", ms.home().display());
     println!("work directory: {}", settings.work_dir.display());
     let h = ms.health().await;
@@ -706,46 +683,6 @@ pub async fn doctor(settings: &Settings) -> anyhow::Result<u8> {
         h.detail.map(|d| format!(" ({d})")).unwrap_or_default()
     );
     Ok(if h.ready { 0 } else { 1 })
-}
-
-/// Copies an msb binary that reports the pinned version, and the libkrunfw
-/// library next to it (`../lib/`), into `<machine root>/runner/msb`.
-pub fn install_msb(from: &Path) -> anyhow::Result<()> {
-    match executor::resolve_msb(Some(from)) {
-        executor::Msb::Found(p) if p == from => {}
-        _ => bail!(
-            "{} is not an msb {} binary",
-            from.display(),
-            executor::MSB_VERSION
-        ),
-    }
-    let dest = executor::runner_home().join("msb");
-    let lib_src = from
-        .parent()
-        .and_then(Path::parent)
-        .map(|p| p.join("lib"))
-        .context("cannot find the lib directory next to msb")?;
-    std::fs::create_dir_all(dest.join("bin"))?;
-    std::fs::create_dir_all(dest.join("lib"))?;
-    let bin = dest
-        .join("bin")
-        .join(from.file_name().context("msb file name")?);
-    std::fs::copy(from, &bin)?;
-    let mut libs = 0;
-    for e in std::fs::read_dir(&lib_src)
-        .with_context(|| format!("reading {}", lib_src.display()))?
-        .flatten()
-    {
-        if e.file_name().to_string_lossy().starts_with("libkrunfw") && e.path().is_file() {
-            std::fs::copy(e.path(), dest.join("lib").join(e.file_name()))?;
-            libs += 1;
-        }
-    }
-    if libs == 0 {
-        bail!("no libkrunfw found in {}", lib_src.display());
-    }
-    println!("installed {} and {libs} libkrunfw file(s)", bin.display());
-    Ok(())
 }
 
 /// Runs the runner until the process is stopped.
@@ -779,9 +716,11 @@ pub async fn run(settings: Settings) -> anyhow::Result<()> {
         settings.url,
         settings.work_dir.display()
     );
-    Arc::new(runner)
+    let result = Arc::new(runner)
         .serve(move || Arc::new(settings.microsandbox(&name)))
-        .await
+        .await;
+    gb_vm::drain_vms().await;
+    result
 }
 
 /// Signals that the service should restart after all held attempts have drained.
@@ -833,9 +772,9 @@ impl Runner {
     /// removing its microVM) before it returns.
     pub async fn serve<E: Executor + 'static>(
         self: Arc<Self>,
-        executor: impl Fn() -> Arc<E> + Send,
+        executor: impl FnOnce() -> Arc<E> + Send,
     ) -> anyhow::Result<()> {
-        let mut current = executor();
+        let current = executor();
         current.sweep().await;
         let _ = std::fs::remove_dir_all(self.work_dir.join("jobs"));
         if let Err(e) = self.cache.remove_earlier_forms() {
@@ -860,11 +799,6 @@ impl Runner {
                     }
                     return Err(ApiError::Other("Hub did not report runner capacity".into()));
                 };
-                // Retry only unresolved runtimes, retaining the health cache
-                // of a runtime that has already been resolved.
-                if current.needs_resolution() {
-                    current = executor();
-                }
                 if !version_changed
                     && syncing.is_empty()
                     && Instant::now() >= next_sync
@@ -1309,7 +1243,7 @@ impl Runner {
         let (conclusion, details) = async {
             // The work directory as the VM will see it: canonical (the runner's
             // directory may sit behind system links such as macOS's /var),
-            // spelled as Git and msb take it on Windows (the names joined below
+            // spelled as Git takes it on Windows (the names joined below
             // it never end in a dot or space, which Windows would drop), and
             // with no link anywhere below the runner's directory.
             let root = match std::fs::create_dir_all(&self.work_dir)
@@ -1325,17 +1259,12 @@ impl Runner {
                 }
             };
             let rel = format!("jobs/{}/work", c.attempt_id);
-            let log_rel = format!("jobs/{}/log", c.attempt_id);
             let io_rel = format!("jobs/{}/io", c.attempt_id);
             let dir = root.join("jobs").join(&c.attempt_id);
             let work = root.join(&rel);
-            let log_dir = root.join(&log_rel);
             let io = root.join(&io_rel);
             let _ = std::fs::remove_dir_all(&dir);
-            if let Err(e) = std::fs::create_dir_all(&work)
-                .and_then(|_| std::fs::create_dir(&log_dir))
-                .and_then(|_| std::fs::create_dir(&io))
-            {
+            if let Err(e) = std::fs::create_dir_all(&work).and_then(|_| std::fs::create_dir(&io)) {
                 return (
                     "startup_failure",
                     Some(format!("Cannot create the work directory: {e}")),
@@ -1394,7 +1323,6 @@ impl Runner {
             }
             // Re-check right before the VM gets the directories.
             if let Err(e) = workspace::no_links_below(&root, &rel)
-                .and_then(|_| workspace::no_links_below(&root, &log_rel))
                 .and_then(|_| workspace::no_links_below(&root, &io_rel))
             {
                 return (
@@ -1484,7 +1412,6 @@ impl Runner {
                         kept_data: &mut kept_data,
                         save_cache: c.cache_write,
                         work: &work,
-                        log_dir: &log_dir,
                         network: c.network,
                         env,
                     },
@@ -1767,13 +1694,7 @@ mod tests {
         ));
         let home = temp.path().join("msb");
         let result = runner
-            .serve(move || {
-                Arc::new(Microsandbox::new(
-                    executor::Msb::Missing("fixture".into()),
-                    home.clone(),
-                    "fixture",
-                ))
-            })
+            .serve(move || Arc::new(Microsandbox::runner(home, "fixture", None)))
             .await;
         assert!(result.unwrap_err().is::<VersionChanged>());
         let report = reports.try_recv().unwrap();

@@ -191,8 +191,27 @@ impl From<&ExecutorConfig> for JobLimits {
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields, default)]
 pub struct MicrosandboxConfig {
-    /// An `msb` binary to use (it must report the pinned version).
-    pub msb_path: Option<PathBuf>,
-    /// Branvil's own `MSB_HOME` [default: <machine root>/runner/msb-home].
+    // Existing configuration files may still name the retired CLI override.
+    #[serde(rename = "msb_path", skip_serializing)]
+    _retired_binary: Option<serde::de::IgnoredAny>,
+    /// SDK home for CI and member runs [default: <machine root>/runner/msb-home].
     pub home: Option<PathBuf>,
+}
+
+#[cfg(test)]
+mod microsandbox_tests {
+    use super::MicrosandboxConfig;
+    use std::path::Path;
+
+    #[test]
+    fn a_retired_binary_setting_does_not_discard_the_existing_image_home() {
+        let config: MicrosandboxConfig =
+            toml::from_str("msb_path = '/missing/old-msb'\nhome = '/existing/ci-store'\n").unwrap();
+        assert_eq!(
+            config.home.as_deref(),
+            Some(Path::new("/existing/ci-store"))
+        );
+        assert!(!toml::to_string(&config).unwrap().contains("msb_path"));
+        assert!(toml::from_str::<MicrosandboxConfig>("hom = '/typo'").is_err());
+    }
 }

@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub const SNAPSHOT_BUILD_LOCK: &str = "build.lock";
+
 pub const IMAGE_LOCK: &str = "images.lock";
 
 pub const RUNTIME_VERSION: &str = "0.6.17";

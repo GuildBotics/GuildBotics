@@ -323,16 +323,12 @@ impl Control {
         if let Some(home) = self.vm_home.get() {
             return Microsandbox::hub(home.clone(), runner);
         }
-        let path = self.microsandbox.msb_path.clone();
-        let msb = tokio::task::spawn_blocking(move || executor::resolve_msb(path.as_deref()))
-            .await
-            .unwrap_or_else(|e| executor::Msb::Missing(format!("resolving msb failed: {e}")));
         let home = self
             .microsandbox
             .home
             .clone()
             .unwrap_or_else(|| executor::runner_home().join("msb-home"));
-        Microsandbox::new(msb, home, runner)
+        Microsandbox::runner(home, runner, None)
     }
 
     pub fn operation(&self) -> Option<Operation> {

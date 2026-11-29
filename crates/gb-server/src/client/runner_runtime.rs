@@ -1,10 +1,7 @@
 //! The remote runner's pinned runtime, installed before taking any work.
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{path::Path, time::Duration};
 
-pub use gb_runner::runner::executor::MSB_VERSION as VERSION;
+use gb_environment::runtime::{RUNTIME_VERSION, placed_files};
 const RELEASE: &str = "https://github.com/superradcompany/microsandbox/releases/download/v0.6.17";
 const WINDOWS: [(&str, &str, &str); 2] = [
     (
@@ -32,11 +29,6 @@ const LINUX: [(&str, &str, &str); 2] = [
     ),
 ];
 
-pub struct Runtime {
-    pub binary: PathBuf,
-    pub firmware: Option<PathBuf>,
-}
-
 fn matches(bytes: &[u8], expected: &str) -> bool {
     crate::client_release::digest(bytes) == expected
 }
@@ -48,7 +40,7 @@ fn installed(root: &Path, files: &[(&str, &str, &str)]) -> bool {
 }
 
 /// Return only a fully verified runtime; interrupted installs remain retryable.
-pub async fn prepare(root: &Path, language: &str) -> anyhow::Result<Runtime> {
+pub async fn prepare(root: &Path, language: &str) -> anyhow::Result<()> {
     let files = if cfg!(windows) { WINDOWS } else { LINUX };
     prepare_from(root, language, &files, RELEASE).await
 }
@@ -58,7 +50,7 @@ async fn prepare_from(
     language: &str,
     files: &[(&str, &str, &str); 2],
     release: &str,
-) -> anyhow::Result<Runtime> {
+) -> anyhow::Result<()> {
     let mismatch = || {
         anyhow::anyhow!(crate::i18n::t(
             language,
@@ -97,7 +89,6 @@ async fn prepare_from(
         }
     }
     let executable = root.join(files[0].1);
-    let firmware = (!cfg!(windows)).then(|| root.join(files[1].1));
     let output = tokio::time::timeout(
         Duration::from_secs(10),
         tokio::process::Command::new(&executable)
@@ -108,13 +99,17 @@ async fn prepare_from(
     .await??;
     anyhow::ensure!(
         output.status.success()
-            && String::from_utf8_lossy(&output.stdout).trim() == format!("msb {VERSION}"),
+            && String::from_utf8_lossy(&output.stdout).trim() == format!("msb {RUNTIME_VERSION}"),
         mismatch()
     );
-    Ok(Runtime {
-        binary: executable,
-        firmware,
-    })
+    // The Linux release uses an unversioned filename; the SDK expects its ABI filename.
+    let firmware = placed_files(root)[1].clone();
+    if firmware != root.join(files[1].1)
+        && !std::fs::read(&firmware).is_ok_and(|bytes| matches(&bytes, files[1].2))
+    {
+        gb_base::files::atomic_write(&firmware, &std::fs::read(root.join(files[1].1))?)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

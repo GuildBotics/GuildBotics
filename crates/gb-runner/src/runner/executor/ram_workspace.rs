@@ -161,7 +161,7 @@ impl<'a> RamWorkspace<'a> {
         result
     }
 
-    pub(super) fn script(&self, job: &JobDef, log_file: bool) -> String {
+    pub(super) fn script(&self, job: &JobDef) -> String {
         let paths: Vec<_> = self
             .config
             .paths
@@ -189,7 +189,7 @@ impl<'a> RamWorkspace<'a> {
             "exec python3 -I -S -c {} {} {}",
             shell_quote(include_str!("ram_workspace.py")),
             shell_quote(&args),
-            shell_quote(&job_script(&job.commands, log_file)),
+            shell_quote(&job_script(&job.commands)),
         )
     }
 
@@ -249,7 +249,6 @@ mod tests {
             std::fs::write(&path, b"cache image").unwrap();
             Some(JobDisk {
                 name: "cache".into(),
-                mib: 64,
                 path: path.clone(),
             })
         };
@@ -469,18 +468,10 @@ with patch("time.monotonic", side_effect=[0, 60]), patch("__main__.run") as moun
         assert!(data.is_absolute());
         let home = data.join("msb");
         let name = format!("ram-test-{}", std::process::id());
-        let runner = if std::env::var("GUILDBOTICS_RAM_TEST_EXECUTOR").as_deref() == Ok("cli") {
-            Microsandbox::new(Msb::Found(home.join("bin").join(msb_file())), home, &name)
-        } else {
-            #[cfg(feature = "host")]
-            {
-                Microsandbox::hub(home, &name)
-            }
-            #[cfg(not(feature = "host"))]
-            {
-                Microsandbox::new(Msb::Found(home.join("bin").join(msb_file())), home, &name)
-            }
-        };
+        #[cfg(feature = "host")]
+        let runner = Microsandbox::hub(home, &name);
+        #[cfg(not(feature = "host"))]
+        let runner = Microsandbox::runner(home, &name, None);
 
         let temp = tempfile::tempdir().unwrap();
         let root = plain_path(std::fs::canonicalize(temp.path()).unwrap(), |path| {
@@ -586,12 +577,8 @@ with patch("time.monotonic", side_effect=[0, 60]), patch("__main__.run") as moun
             }
             commands.push(command.to_string());
             let attempt = root.join(case);
-            let (io, work, logs) = (
-                attempt.join("io"),
-                attempt.join("work"),
-                attempt.join("logs"),
-            );
-            for dir in [&io, &work, &logs] {
+            let (io, work) = (attempt.join("io"), attempt.join("work"));
+            for dir in [&io, &work] {
                 std::fs::create_dir_all(dir).unwrap();
             }
             tar::Builder::new(std::fs::File::create(io.join(CHECKOUT)).unwrap())
@@ -677,7 +664,6 @@ with patch("time.monotonic", side_effect=[0, 60]), patch("__main__.run") as moun
                         kept_data: &mut kept,
                         save_cache,
                         work: &work,
-                        log_dir: &logs,
                         network: false,
                         env: vec![],
                     },
