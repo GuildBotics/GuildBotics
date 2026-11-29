@@ -319,6 +319,30 @@ body {
   margin: 0 0 8px;
 }
 
+.markdown li:has(> input[type="checkbox"], > p:first-child > input[type="checkbox"])::marker {
+  content: "";
+}
+
+.markdown input[type="checkbox"] {
+  margin: 0;
+  vertical-align: -0.1em;
+}
+
+.markdown blockquote {
+  border-inline-start: 3px solid var(--color-text-muted);
+  color: var(--color-text-subtle);
+  margin: 0 0 8px;
+  padding-inline-start: 12px;
+}
+
+.markdown blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown blockquote pre {
+  overflow-x: auto;
+}
+
 .markdown :not(pre) > code {
   background: var(--color-bg-hover);
   border-radius: 4px;

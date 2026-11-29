@@ -12,6 +12,53 @@ describe("shared Markdown rendering", () => {
     expect(html).not.toMatch(/<script|javascript:/);
   });
 
+  it.each([
+    ["tight", "- [x] Completed\n- [ ] Remaining"],
+    ["nested in ordered items", "1. Steps\n   - [x] Completed\n   - [ ] Remaining"],
+    ["loose and ordered", "1. [x] Completed\n\n2. [ ] Remaining"],
+  ])("renders %s task lists with disabled checkboxes", (_, source) => {
+    const element = document.createElement("div");
+    element.innerHTML = renderMarkdown(source);
+    const checkboxes = [...element.querySelectorAll<HTMLInputElement>("li input")];
+    expect(checkboxes.map(({ type, disabled, checked }) => [type, disabled, checked])).toEqual([
+      ["checkbox", true, true],
+      ["checkbox", true, false],
+    ]);
+  });
+
+  it("only creates checkboxes from Markdown task syntax", () => {
+    const element = document.createElement("div");
+    element.innerHTML = renderMarkdown(
+      [
+        "- [x] Real task",
+        '- <input type="checkbox" checked disabled> Raw input',
+        '- <span data-markdown-task="true"></span> Raw marker',
+        '<form><button onclick="alert(1)">Send</button><input></form>',
+        '<p id="x" class="task" style="color:red" onclick="alert(2)">Text</p>',
+      ].join("\n\n"),
+    );
+    expect(element.querySelectorAll("input")).toHaveLength(1);
+    expect(element.querySelector("input")).toBeChecked();
+    expect(
+      element.querySelector(
+        "form, button, [onclick], [id], [class], [style], [data-markdown-task]",
+      ),
+    ).toBeNull();
+  });
+
+  it("preserves the structure of nested block quotes and their contents", () => {
+    const element = document.createElement("div");
+    element.innerHTML = renderMarkdown(
+      "> Quoted paragraph\n>\n> > - Quoted list\n> >\n> > ```\n> > code\n> > ```\n\nOutside",
+    );
+    expect(element.querySelector("blockquote > p")).toHaveTextContent("Quoted paragraph");
+    expect(element.querySelector("blockquote > blockquote ul > li")).toHaveTextContent(
+      "Quoted list",
+    );
+    expect(element.querySelector("blockquote > blockquote pre > code")).toHaveTextContent("code");
+    expect(element.querySelector(":scope > p")).toHaveTextContent("Outside");
+  });
+
   it.each(["https://example.com", "mailto:a@example.com", "/files/image.png", "#heading"])(
     "allows %s",
     (url) => {
