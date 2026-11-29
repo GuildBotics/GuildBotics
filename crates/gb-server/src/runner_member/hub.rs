@@ -1119,6 +1119,92 @@ mod tests {
         assert_eq!(Hub::open(file).unwrap().keep("new"), [slot]);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn collection_retries_hub_clones_and_preserves_live_checkouts() {
+        use crate::member::git::runner_checkout_key;
+
+        let root = tempfile::tempdir().unwrap();
+        let hub = Arc::new(Hub::open(root.path().join("placements.json")).unwrap());
+        let local = root.path().join(".guildbotics/local");
+        let member = local.join("member_git/bot");
+        let clones = local.join("clones/bot");
+        let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
+
+        let warm = hub.enqueue(work("warm", "a-warm"));
+        hub.claim_hub(&machine(), limits, Usage::default());
+        drop(warm.registration);
+        hub.close_subject("a-warm");
+
+        let remote = hub.enqueue(work("remote-run", "ticket"));
+        hub.claim(
+            "runner",
+            Some("recipe"),
+            &machine(),
+            limits,
+            Usage::default(),
+            false,
+        )
+        .unwrap();
+        drop(remote.registration);
+        let mut moved = hub.enqueue(work("hub-run", "ticket"));
+        tokio::time::advance(RELOCATE_AFTER).await;
+        hub.claim_hub(&machine(), limits, Usage::default());
+        let Ok(Ok(Placement::Hub {
+            checkout: Some(slot),
+        })) = moved.placement.try_recv()
+        else {
+            panic!("the resumed work must have a Hub checkout");
+        };
+
+        let write_record = |group: &Path, slot: &str| {
+            std::fs::create_dir_all(group).unwrap();
+            std::fs::write(group.join(format!("{slot}.json")), "{}").unwrap();
+        };
+        let groups = member.join("runner-checkouts");
+        let hub_group = groups.join(runner_checkout_key((HUB, &slot)));
+        let remote_group = groups.join(runner_checkout_key(("runner", "ticket")));
+        let ordinary_group = member.join("checkouts");
+        let hub_slot = "1".repeat(64);
+        let remote_slot = "2".repeat(64);
+        let ordinary_slot = "3".repeat(64);
+        write_record(&hub_group, &hub_slot);
+        write_record(&remote_group, &remote_slot);
+        write_record(&ordinary_group, &ordinary_slot);
+        let clone = clones.join(hub_slot);
+        let ordinary = clones.join(ordinary_slot);
+        let unrecorded = clones.join("4".repeat(64));
+        let remote_clone = root.path().join("runner-workspace").join(remote_slot);
+        for path in [&clone, &ordinary, &unrecorded, &remote_clone] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+
+        let collect = || hub.collect(|name| name == "runner", std::iter::once(root.path()));
+        hub.close_subject("ticket");
+        collect();
+        assert!(hub_group.is_dir() && clone.is_dir());
+        assert!(!remote_group.exists());
+        assert!(remote_clone.is_dir());
+
+        drop(moved.registration);
+        collect();
+        assert!(hub_group.is_dir() && clone.is_dir());
+
+        hub.close_subject("ticket");
+        assert_eq!(hub.keep(HUB), ["a-warm"]);
+        std::fs::remove_dir(&clone).unwrap();
+        std::fs::write(&clone, "blocks directory removal").unwrap();
+        collect();
+        assert!(hub_group.is_dir() && clone.is_file());
+
+        std::fs::remove_file(&clone).unwrap();
+        std::fs::create_dir(&clone).unwrap();
+        collect();
+        assert!(!hub_group.exists() && !clone.exists());
+        assert!(ordinary_group.is_dir() && ordinary.is_dir());
+        assert!(unrecorded.is_dir());
+        assert!(remote_clone.is_dir());
+    }
+
     #[test]
     fn host_accounts_for_hub_member_usage_and_preserves_ci_reservations() {
         use branvil::host::Host as _;

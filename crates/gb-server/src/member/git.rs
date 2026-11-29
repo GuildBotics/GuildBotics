@@ -879,7 +879,8 @@ pub(crate) fn collect_runner_checkouts(workspace: &Path, keep: &BTreeSet<String>
             .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
     }
 
-    for member in directories(&workspace.join(".guildbotics/local/member_git")) {
+    let local = workspace.join(".guildbotics/local");
+    for member in directories(&local.join("member_git")) {
         let root = member.path().join(RUNNER_CHECKOUTS);
         if !root.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
             continue;
@@ -890,13 +891,55 @@ pub(crate) fn collect_runner_checkouts(workspace: &Path, keep: &BTreeSet<String>
             if key.len() == 64
                 && key.bytes().all(|byte| byte.is_ascii_hexdigit())
                 && !keep.contains(key)
-                && let Err(error) = std::fs::remove_dir_all(record.path())
-                && error.kind() != std::io::ErrorKind::NotFound
             {
-                tracing::warn!("cannot collect member runner checkout records: {error}");
+                let path = record.path();
+                if let Err(error) = remove_runner_clones(&local, &member.file_name(), &path) {
+                    tracing::warn!("cannot collect member runner clones: {error}");
+                    continue;
+                }
+                if let Err(error) = std::fs::remove_dir_all(path)
+                    && error.kind() != std::io::ErrorKind::NotFound
+                {
+                    tracing::warn!("cannot collect member runner checkout records: {error}");
+                }
             }
         }
     }
+}
+
+fn remove_runner_clones(
+    local: &Path,
+    member: &std::ffi::OsStr,
+    records: &Path,
+) -> std::io::Result<()> {
+    use cap_fs_ext::DirExt;
+    use cap_std::{ambient_authority, fs::Dir};
+    use std::io::ErrorKind::NotFound;
+
+    let local = Dir::open_ambient_dir(local, ambient_authority())?;
+    let clones = match local
+        .open_dir_nofollow("clones")
+        .and_then(|root| root.open_dir_nofollow(member))
+    {
+        Ok(clones) => clones,
+        Err(error) if error.kind() == NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    // A clone slot hashes the repository, index and runner location. Only Hub
+    // location records can match this directory; remote clones live on their runner.
+    for entry in std::fs::read_dir(records)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "json")
+            && let Some(slot) = path.file_stem().and_then(|stem| stem.to_str())
+            && slot.len() == 64
+            && object(slot).is_ok()
+            && let Err(error) = clones.remove_dir_all(slot)
+            && error.kind() != NotFound
+        {
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 impl Workspace<'_> {
