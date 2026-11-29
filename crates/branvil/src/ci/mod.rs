@@ -1492,6 +1492,32 @@ impl Ci {
         self.inner.machine_admission.clone().lock_owned().await
     }
 
+    pub(crate) fn remote_member_run_capacity(
+        &self,
+        r: &impl Rd,
+    ) -> AppResult<Vec<(String, Option<gb_runner::ci::api::Usage>)>> {
+        use gb_runner::ci::api::Usage;
+        let limits = self.settings().remote_member_run_limits();
+        let runners = self.inner.runners.lock().unwrap();
+        let absent = Duration::from_secs(self.inner.config.runner_absent_secs);
+        let mut remote = Vec::new();
+        for (name, limits) in limits {
+            let Some(member) = r
+                .get::<Member>(store::MEMBERS, &Member::key(&name))?
+                .filter(|member| member.kind == MemberKind::Runner)
+            else {
+                continue;
+            };
+            let capacity = runners
+                .get(&name)
+                .filter(|runner| runner.online(absent))
+                .and_then(|runner| runner.report.machine.as_ref())
+                .map(|machine| Usage::capacity(machine, limits));
+            remote.push((member.name, capacity));
+        }
+        Ok(remote)
+    }
+
     pub(crate) fn local_ci_reservation(&self, r: &impl Rd) -> AppResult<gb_runner::ci::api::Usage> {
         let runner = supervise::AUTO_RUNNER;
         if !self.settings().ci_enabled(runner) {
@@ -2218,6 +2244,66 @@ mod tests {
             ram_unsupported_images: Default::default(),
             member_runs: None,
         }
+    }
+
+    #[tokio::test]
+    async fn member_run_capacity_uses_current_limits_and_requires_an_online_machine_report() {
+        use gb_runner::ci::{api::Machine, config::JobLimits};
+
+        let (_dir, ci, _) = setup();
+        ci.inner
+            .store
+            .write(|w| {
+                crate::domain::members::insert_member(
+                    w,
+                    &crate::domain::members::NewMember {
+                        name: "runner".into(),
+                        display_name: None,
+                        kind: MemberKind::Runner,
+                    },
+                )
+            })
+            .await
+            .unwrap();
+        let capacity = || {
+            ci.inner
+                .store
+                .read_sync(|r| ci.remote_member_run_capacity(r))
+        };
+        assert!(capacity().unwrap().is_empty());
+        ci.set_runner_member_runs("runner", true).await.unwrap();
+        let limits = JobLimits {
+            cpu_multiplier_percent: 100,
+            memory_reserve_percent: 20,
+            ..ci.settings().limits()
+        };
+        ci.set_runner_limits("runner", limits).await.unwrap();
+        assert!(matches!(capacity().unwrap().as_slice(), [(_, None)]));
+        ci.report_runner("runner", "", runner_report());
+        assert!(matches!(capacity().unwrap().as_slice(), [(_, None)]));
+        let report = RunnerReport {
+            accept: false,
+            machine: Some(Machine {
+                logical_cpus: 8,
+                total_memory_mib: 10000,
+                available_memory_mib: 0,
+                commit: None,
+            }),
+            ..runner_report()
+        };
+        ci.report_runner("runner", "", report);
+        let candidates = capacity().unwrap();
+        let total = candidates[0].1.unwrap();
+        assert_eq!((total.cpus, total.memory_mib), (8, 8000));
+        let limits = JobLimits {
+            cpu_multiplier_percent: 50,
+            ..limits
+        };
+        ci.set_runner_limits("runner", limits).await.unwrap();
+        let candidates = capacity().unwrap();
+        assert_eq!(candidates[0].1.unwrap().cpus, 4);
+        ci.runner_stopped("runner");
+        assert!(matches!(capacity().unwrap().as_slice(), [(_, None)]));
     }
 
     #[tokio::test]

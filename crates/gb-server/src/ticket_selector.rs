@@ -431,7 +431,9 @@ impl Selector<'_> {
         };
         let retry_at = text("retry_after_at");
         let retry_text = text("retry_after_text");
-        let body = if limited {
+        let body = if let DispatchFailure::RunnerCapacity(sentence) = error {
+            crate::i18n::say(sentence.clone(), self.language)
+        } else if limited {
             rate_limit_notice(self.language, retry_at, retry_text, false)
         } else {
             let text = crate::i18n::t(

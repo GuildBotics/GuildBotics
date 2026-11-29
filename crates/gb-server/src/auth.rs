@@ -471,11 +471,18 @@ impl branvil::host::Host for ServerAuth {
     }
 
     fn member_subjects(&self, runner: &str) -> Vec<String> {
-        self.member_runs.subjects(runner)
+        self.member_runs
+            .subjects(Some(runner))
+            .into_iter()
+            .collect()
     }
 
     fn member_subject_closed(&self, subject: &str) {
         self.member_runs.close_subject(subject);
+    }
+
+    fn member_runner_deleted(&self, runner: &str, workspaces: &[PathBuf]) {
+        self.member_runs.forget_runner(runner, workspaces);
     }
 
     fn member_runner_request(

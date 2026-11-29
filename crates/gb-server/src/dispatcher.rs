@@ -21,6 +21,7 @@ pub enum DispatchFailure {
     Cancelled,
     Interrupted,
     RunnersDisabled,
+    RunnerCapacity(Sentence),
     Service(gb_base::service::ServiceError),
     Journal,
 }
@@ -59,6 +60,7 @@ impl gb_observability::Failure for DispatchFailure {
             Self::Cancelled => "cancelled",
             Self::Interrupted => "member_runner_interrupted",
             Self::RunnersDisabled => "member_runners_disabled",
+            Self::RunnerCapacity(_) => "member_runner_capacity",
             Self::Guest(failure)
                 if failure
                     .cli_agent_result
@@ -70,6 +72,13 @@ impl gb_observability::Failure for DispatchFailure {
                 "cli_agent_authentication"
             }
             _ => "",
+        }
+    }
+
+    fn message(&self) -> Option<String> {
+        match self {
+            Self::RunnerCapacity(sentence) => Some(crate::i18n::say(sentence.clone(), "en")),
+            _ => None,
         }
     }
 }
