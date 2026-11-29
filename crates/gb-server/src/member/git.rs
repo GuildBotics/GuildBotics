@@ -6,7 +6,7 @@ use gb_member::{MemberError, Result, WriteGuard};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
@@ -863,6 +863,42 @@ fn digest(value: impl Serialize) -> String {
         .map(|b| format!("{b:02x}"))
         .collect()
 }
+
+const RUNNER_CHECKOUTS: &str = "runner-checkouts";
+
+pub(crate) fn runner_checkout_key(location: (&str, &str)) -> String {
+    digest(location)
+}
+
+pub(crate) fn collect_runner_checkouts(workspace: &Path, keep: &BTreeSet<String>) {
+    fn directories(path: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
+        std::fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+    }
+
+    for member in directories(&workspace.join(".guildbotics/local/member_git")) {
+        let root = member.path().join(RUNNER_CHECKOUTS);
+        if !root.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+            continue;
+        }
+        for record in directories(&root) {
+            let name = record.file_name();
+            let Some(key) = name.to_str() else { continue };
+            if key.len() == 64
+                && key.bytes().all(|byte| byte.is_ascii_hexdigit())
+                && !keep.contains(key)
+                && let Err(error) = std::fs::remove_dir_all(record.path())
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!("cannot collect member runner checkout records: {error}");
+            }
+        }
+    }
+}
+
 impl Workspace<'_> {
     pub fn resolve(&self, path: &Path) -> Result<PathBuf> {
         gb_base::host_path::normalize(&if path.is_absolute() || path.starts_with("~") {
@@ -1127,8 +1163,8 @@ impl Workspace<'_> {
         match self.guest.location() {
             Some(location) => self
                 .host_root
-                .join("runner-checkouts")
-                .join(digest(location)),
+                .join(RUNNER_CHECKOUTS)
+                .join(runner_checkout_key(location)),
             None => self.host_root.join("checkouts"),
         }
     }

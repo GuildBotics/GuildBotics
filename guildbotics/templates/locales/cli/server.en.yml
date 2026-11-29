@@ -22,6 +22,8 @@ en:
   runner_join_required: "Run guildbotics runner join first."
   runner_version_changed: "The Hub version changed. Restarting the runner after draining its attempts."
   member_runners_disabled: "Member runs are disabled on every eligible machine. Enable them under Settings → CI."
+  member_runner_capacity: "The member run exceeds the capacity of every eligible machine. It requires %{cpus} vCPU and %{memory} MiB of memory.\n\nLimits by machine\n%{limits}\n\nReduce resources in agent_environment.yml or review the machine limits in Settings → CI."
+  member_runner_capacity_limit: "- `%{name}` (%{cpus} vCPU, %{memory} MiB of memory)"
   member_runner_interrupted: "The member run was interrupted when its runner connection ended."
   member_runner_checkout_moved: "The runner was unreachable. Work has moved and resumes from the published branch. Uncommitted changes on the previous runner may have been lost."
   member_runner_transfer_failed: "The runner could not exchange the member run's files with the Hub."
