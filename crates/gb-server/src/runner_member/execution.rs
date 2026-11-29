@@ -27,7 +27,6 @@ impl Lease {
         command: &Command,
         device: &gb_environment::device::Device,
         key: String,
-        snapshot: String,
         cancelled: &CancellationToken,
     ) -> Result<gb_wire::CommandReply, DispatchFailure> {
         let socket = self.socket().await.ok_or(DispatchFailure::Interrupted)?;
@@ -56,7 +55,6 @@ impl Lease {
                 &services.session,
                 device,
                 key,
-                snapshot,
                 cancelled,
             )
             .await;
@@ -74,7 +72,6 @@ impl Lease {
         session: &gb_environment::Session,
         device: &gb_environment::device::Device,
         key: String,
-        snapshot: String,
         cancelled: &CancellationToken,
     ) -> Result<gb_wire::CommandReply, DispatchFailure> {
         let launch = gb_environment::launch(
@@ -91,7 +88,7 @@ impl Lease {
         let network = launch.network;
         let plan = Plan {
             key,
-            snapshot,
+            snapshot: self.snapshot().into(),
             memory_mib: device.resources.memory_mib,
             cpus: device.resources.cpus,
             mounts,
@@ -792,7 +789,12 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn an_expired_assignment_cannot_return_a_result_and_defers_workflow_retry() {
-        let lease = Lease::new("run".into(), "test-runner".into(), "test-slot".into());
+        let lease = Lease::new(
+            "run".into(),
+            "test-runner".into(),
+            "test-slot".into(),
+            "recipe".into(),
+        );
         let packet = wire::encode(
             Control::Finish {
                 reply: Err(wire::RemoteFailure::Runtime("fixture failure".into())),

@@ -6,12 +6,15 @@ use std::{
     time::Duration,
 };
 
+use gb_config::agent_environment::{self, BaseImage};
+use gb_environment::recipe::Recipe;
 use gb_runner::{
     ci::{
         api::{LEASE_HEADER, Machine, RunnerReport, Usage},
         config::JobLimits,
+        images::Image,
     },
-    member_run::{Claim, ClaimedWork, Inventory, Preparation},
+    member_run::{ClaimedWork, Inventory, Preparation},
 };
 use tokio::{sync::oneshot, time::Instant};
 
@@ -27,8 +30,52 @@ pub struct Work {
     pub key: String,
     pub repository: String,
     pub subject: Option<String>,
-    pub snapshot: Option<String>,
+    pub snapshot: Option<Snapshot>,
     pub allocation: Usage,
+}
+
+pub enum Snapshot {
+    Default(String),
+    Custom {
+        image: BaseImage,
+        names: BTreeMap<String, String>,
+    },
+}
+
+impl Snapshot {
+    pub fn custom(image: BaseImage, recipe: &Recipe) -> Self {
+        let names = image
+            .digests
+            .iter()
+            .map(|(cpu, digest)| (cpu.clone(), recipe.name(Some(digest))))
+            .collect();
+        Self::Custom { image, names }
+    }
+
+    fn on<'a>(&'a self, runner: &ReadySnapshots) -> Option<&'a str> {
+        let name = match self {
+            Self::Default(name) => name,
+            Self::Custom { image, names } => {
+                let digest = image.digests.get(&runner.architecture)?;
+                if !runner.images.iter().any(|held| {
+                    held.architecture == runner.architecture
+                        && held.digest == *digest
+                        && held.supports(&image.reference)
+                }) {
+                    return None;
+                }
+                names.get(&runner.architecture)?
+            }
+        };
+        runner.names.contains(name).then_some(name)
+    }
+}
+
+#[derive(Default)]
+struct ReadySnapshots {
+    architecture: String,
+    images: Vec<Image>,
+    names: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -63,13 +110,13 @@ struct Location {
 }
 
 struct Runner {
-    snapshot: Option<String>,
     checkouts: BTreeSet<String>,
     seen: Instant,
     capacity: Option<RunnerCapacity>,
 }
 
 struct RunnerCapacity {
+    snapshots: Arc<ReadySnapshots>,
     machine: Machine,
     limits: JobLimits,
     ci: Usage,
@@ -361,31 +408,75 @@ impl Hub {
         let machine = report
             .machine
             .as_ref()
-            .filter(|_| enabled && can_start && inventory.snapshot.is_some());
+            .filter(|_| enabled && can_start && !inventory.snapshots.is_empty());
+        let snapshots = Arc::new(ReadySnapshots {
+            architecture: report.architecture.clone(),
+            images: report.images.clone(),
+            names: inventory.snapshots.clone(),
+        });
         self.observe(
             name,
             inventory,
             machine.map(|machine| RunnerCapacity {
+                snapshots: snapshots.clone(),
                 machine: machine.clone(),
                 limits,
                 ci,
             }),
         );
         let claim = machine.and_then(|machine| {
-            self.claim(
-                name,
-                inventory.snapshot.as_deref(),
-                machine,
-                limits,
-                ci,
-                false,
-            )
+            match self.assign(name, Some(&snapshots), machine, limits, ci, false)? {
+                Placement::Remote(lease) => Some(lease.claim()),
+                Placement::Hub { .. } => None,
+            }
         });
         let keep = self.keep(name);
         Some(match claim {
             Some(claim) => ClaimedWork::Member { claim, keep },
             None => ClaimedWork::Idle { keep },
         })
+    }
+
+    fn preparation_images(&self, templates: &Path) -> Vec<Image> {
+        let mut images = BTreeSet::new();
+        let mut add = |image: &BaseImage| {
+            images.extend(image.digests.iter().map(|(architecture, digest)| Image {
+                reference: image.reference.clone(),
+                architecture: architecture.clone(),
+                digest: digest.clone(),
+            }));
+        };
+        if let Some(data) = self.file.as_deref().and_then(Path::parent) {
+            match gb_environment::registered_workspaces(data) {
+                Ok(workspaces) => {
+                    for workspace in workspaces {
+                        match agent_environment::image(
+                            &workspace.join(".guildbotics/config"),
+                            templates,
+                        ) {
+                            Ok(Some(image)) => add(&image),
+                            Ok(None) => {}
+                            Err(error) => tracing::warn!("cannot read member image: {error}"),
+                        }
+                    }
+                }
+                Err(error) => tracing::warn!("cannot read member workspaces: {error}"),
+            }
+        }
+        // Also cover work from execution roots outside the workspace registry
+        // and a declaration captured before the workspace was edited.
+        let state = self.state.lock().unwrap();
+        for (work, _) in &state.waiting {
+            if let Some(Snapshot::Custom { image, .. }) = &work.snapshot {
+                add(image);
+            }
+        }
+        for (work, _) in state.active.values() {
+            if let Some(Snapshot::Custom { image, .. }) = &work.snapshot {
+                add(image);
+            }
+        }
+        images.into_iter().collect()
     }
 
     pub async fn request(
@@ -410,22 +501,26 @@ impl Hub {
         };
         match route {
             MemberRunnerRoute::Preparation { enabled } => {
+                let templates = gb_base::home::python_package().join("templates");
                 let snapshot = enabled
                     .then(|| {
-                        gb_environment::recipe::Recipe::load(
-                            &gb_base::home::python_package().join("templates"),
-                        )
-                        .map(|recipe| recipe.name(None))
-                        .inspect_err(|error| {
-                            tracing::warn!("cannot read the member snapshot recipe: {error}")
-                        })
-                        .ok()
+                        Recipe::load(&templates)
+                            .map(|recipe| recipe.name(None))
+                            .inspect_err(|error| {
+                                tracing::warn!("cannot read the member snapshot recipe: {error}")
+                            })
+                            .ok()
                     })
                     .flatten();
                 axum::Json(Preparation {
                     version: gb_base::BUILD_VERSION.into(),
                     enabled,
                     snapshot,
+                    images: if enabled {
+                        self.preparation_images(&templates)
+                    } else {
+                        Vec::new()
+                    },
                 })
                 .into_response()
             }
@@ -512,7 +607,6 @@ impl Hub {
         state.runners.insert(
             name.into(),
             Runner {
-                snapshot: inventory.snapshot.clone(),
                 checkouts,
                 seen: Instant::now(),
                 capacity,
@@ -553,7 +647,8 @@ impl Hub {
             .is_some_and(|location| location.lost_checkout)
     }
 
-    pub fn claim(
+    #[cfg(test)]
+    fn claim(
         &self,
         runner: &str,
         snapshot: Option<&str>,
@@ -561,8 +656,12 @@ impl Hub {
         limits: JobLimits,
         ci: Usage,
         hub_available: bool,
-    ) -> Option<Claim> {
-        match self.assign(runner, snapshot, machine, limits, ci, hub_available)? {
+    ) -> Option<gb_runner::member_run::Claim> {
+        let snapshots = ReadySnapshots {
+            names: snapshot.into_iter().map(str::to_owned).collect(),
+            ..Default::default()
+        };
+        match self.assign(runner, Some(&snapshots), machine, limits, ci, hub_available)? {
             Placement::Remote(lease) => Some(lease.claim()),
             Placement::Hub { .. } => None,
         }
@@ -575,7 +674,7 @@ impl Hub {
     fn assign(
         &self,
         runner: &str,
-        snapshot: Option<&str>,
+        snapshots: Option<&ReadySnapshots>,
         machine: &Machine,
         limits: JobLimits,
         ci: Usage,
@@ -590,8 +689,9 @@ impl Hub {
         }
         let mut best = None;
         for (index, (work, tx)) in state.waiting.iter().enumerate() {
+            let snapshot = snapshots.and_then(|ready| work.snapshot.as_ref()?.on(ready));
             if tx.is_closed()
-                || (runner != HUB && (snapshot.is_none() || work.snapshot.as_deref() != snapshot))
+                || (runner != HUB && snapshot.is_none())
                 || !work.allocation.within(total)
             {
                 continue;
@@ -603,17 +703,20 @@ impl Hub {
                     && !place.running
                     && place.repository == work.repository
                     && state.runners.get(&place.runner).is_some_and(|r| {
-                        r.snapshot == work.snapshot
-                            && r.checkouts.contains(&place.slot)
+                        r.checkouts.contains(&place.slot)
                             && now.duration_since(r.seen)
                                 < Duration::from_secs(gb_runner::member_run::LEASE_SECS)
                             && r.capacity.as_ref().is_some_and(|capacity| {
-                                fits(
-                                    &capacity.machine,
-                                    capacity.limits,
-                                    capacity.ci.plus(state.usage(&place.runner)),
-                                    work.allocation,
-                                )
+                                work.snapshot
+                                    .as_ref()
+                                    .and_then(|snapshot| snapshot.on(&capacity.snapshots))
+                                    .is_some()
+                                    && fits(
+                                        &capacity.machine,
+                                        capacity.limits,
+                                        capacity.ci.plus(state.usage(&place.runner)),
+                                        work.allocation,
+                                    )
                             })
                     })
             });
@@ -641,11 +744,14 @@ impl Hub {
                 _ if hub_available => continue,
                 _ => 3,
             };
-            if best.is_none_or(|(_, best_rank)| rank < best_rank) {
-                best = Some((index, rank));
+            if best
+                .as_ref()
+                .is_none_or(|(_, best_rank, _)| rank < *best_rank)
+            {
+                best = Some((index, rank, snapshot.map(str::to_owned)));
             }
         }
-        let (index, _) = best?;
+        let (index, _, snapshot) = best?;
         let allocation = state.waiting[index].0.allocation;
         if !fits(machine, limits, usage, allocation) {
             return None;
@@ -689,6 +795,7 @@ impl Hub {
                 work.id.clone(),
                 runner.into(),
                 slot.clone(),
+                snapshot.expect("remote snapshot was matched"),
             )))
         };
         reply.send(Ok(place.clone())).ok()?;
@@ -792,7 +899,7 @@ mod tests {
             key: key.into(),
             repository: "example".into(),
             subject: Some(key.into()),
-            snapshot: Some("recipe".into()),
+            snapshot: Some(Snapshot::Default("recipe".into())),
             allocation: Usage {
                 slots: 1,
                 cpus: 2,
@@ -825,11 +932,89 @@ mod tests {
             cache_groups: None,
             ram_unsupported_images: BTreeSet::new(),
             member_runs: Some(Inventory {
-                snapshot: Some("recipe".into()),
+                snapshots: BTreeSet::from(["recipe".into()]),
                 checkouts: vec!["cached".into()],
                 preparation: None,
             }),
         }
+    }
+
+    #[test]
+    fn custom_work_requires_the_claiming_cpus_snapshot_and_current_image() {
+        let hub = Arc::new(Hub::default());
+        let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
+        let recipe = Recipe {
+            image: "base:1".into(),
+            steps: vec![],
+        };
+        let arm = "sha256:".to_owned() + &"a".repeat(64);
+        let amd = "sha256:".to_owned() + &"b".repeat(64);
+        let image = BaseImage {
+            reference: "example/agent:dev".into(),
+            digests: [("arm64".into(), arm.clone()), ("amd64".into(), amd.clone())].into(),
+        };
+        let mut custom = work("custom", "custom");
+        custom.snapshot = Some(Snapshot::custom(image.clone(), &recipe));
+        let mut waiting = hub.enqueue(custom);
+        assert_eq!(hub.preparation_images(Path::new(".")).len(), 2);
+        let mut report = report(limits);
+        report.architecture = "amd64".into();
+        let claim = |report: &RunnerReport| {
+            hub.remote_claim("remote", report, limits, Usage::default(), true, true)
+        };
+
+        // An arm64 artifact plus the correct amd64 image cannot run the job.
+        let advertised = report.member_runs.as_mut().unwrap();
+        advertised.snapshots.insert(recipe.name(Some(&arm)));
+        report.images.push(Image {
+            reference: image.reference.clone(),
+            architecture: "amd64".into(),
+            digest: amd.clone(),
+        });
+        assert!(matches!(claim(&report), Some(ClaimedWork::Idle { .. })));
+
+        let expected = recipe.name(Some(&amd));
+        report
+            .member_runs
+            .as_mut()
+            .unwrap()
+            .snapshots
+            .insert(expected.clone());
+        for held in [
+            vec![],
+            vec![Image {
+                digest: arm.clone(),
+                ..report.images[0].clone()
+            }],
+            vec![Image {
+                reference: "example/other:dev".into(),
+                ..report.images[0].clone()
+            }],
+        ] {
+            let mismatched = RunnerReport {
+                images: held,
+                ..report.clone()
+            };
+            assert!(matches!(claim(&mismatched), Some(ClaimedWork::Idle { .. })));
+        }
+
+        // A missing custom image does not prevent a default-image claim.
+        let mut default = hub.enqueue(work("default", "default"));
+        let missing = RunnerReport {
+            images: vec![],
+            ..report.clone()
+        };
+        assert!(matches!(claim(&missing), Some(ClaimedWork::Member { .. })));
+        assert!(matches!(
+            default.placement.try_recv(),
+            Ok(Ok(Placement::Remote(_)))
+        ));
+        drop(default);
+        assert!(matches!(claim(&report), Some(ClaimedWork::Member { .. })));
+        let Ok(Ok(Placement::Remote(lease))) = waiting.placement.try_recv() else {
+            panic!("custom work must be assigned");
+        };
+        assert_eq!(lease.snapshot(), expected);
     }
 
     #[test]
@@ -1106,7 +1291,7 @@ mod tests {
         hub.observe(
             "ending",
             &Inventory {
-                snapshot: Some("recipe".into()),
+                snapshots: BTreeSet::from(["recipe".into()]),
                 checkouts: vec!["ending".into()],
                 preparation: None,
             },

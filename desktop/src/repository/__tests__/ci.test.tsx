@@ -559,47 +559,74 @@ describe("CI settings", () => {
     {
       language: "en" as const,
       preparing: "Preparing the snapshot.",
-      failed: "Could not prepare the guest code. The runner will retry automatically.",
+      failed:
+        "A declared custom image is missing from the runner’s local image store. The runner will retry automatically.",
+      mismatch:
+        "A local custom image does not match the declared CPU or digest. Check the workspace’s image declaration.",
+      architecture:
+        "A custom image has no declared digest for this runner’s CPU. Add the digest for this CPU to the workspace’s image declaration.",
     },
     {
       language: "ja" as const,
       preparing: "スナップショットを準備しています。",
-      failed: "ゲストのコードを準備できませんでした。ランナーが自動でやり直します。",
+      failed:
+        "宣言された独自イメージがランナーのローカルストアにありません。ランナーが自動でやり直します。",
+      mismatch:
+        "ローカルの独自イメージの CPU またはダイジェストが宣言と一致しません。ワークスペースのイメージの宣言を確認してください。",
+      architecture:
+        "このランナーの CPU 用のダイジェストが宣言されていない独自イメージがあります。ワークスペースのイメージの宣言に、この CPU のダイジェストを追加してください。",
     },
-  ])("shows member snapshot preparation in $language", async ({ language, preparing, failed }) => {
-    fakeApi({
-      ...SHELL,
-      "GET /api/v1/admin/ci": json(200, {
-        ...CI,
-        runner: {
-          ...CI.runner,
-          runners: [
-            {
-              ...REMOTE_RUNNER,
-              connection: "online",
-              version_matches: true,
-              member_runs_enabled: true,
-              member_run_preparation: { state: "preparing" },
-            },
-            {
-              ...HUB_RUNNER,
-              name: "failed-runner",
-              member_run_preparation: { state: "failed", reason: "package" },
-            },
-          ],
-        },
-      }),
-    });
-    const user = userEvent.setup();
-    renderApp("/settings/repositories/ci", language);
-    expect(await screen.findByText((value) => value.startsWith(preparing))).toHaveAttribute(
-      "role",
-      "status",
-    );
-    await user.click(screen.getByRole("radio", { name: "failed-runner" }));
-    expect(screen.getByText(failed)).toHaveAttribute("role", "status");
-    expect(screen.queryByText((value) => value.startsWith(preparing))).not.toBeInTheDocument();
-  });
+  ])(
+    "shows member snapshot preparation in $language",
+    async ({ language, preparing, failed, mismatch, architecture }) => {
+      fakeApi({
+        ...SHELL,
+        "GET /api/v1/admin/ci": json(200, {
+          ...CI,
+          runner: {
+            ...CI.runner,
+            runners: [
+              {
+                ...REMOTE_RUNNER,
+                connection: "online",
+                version_matches: true,
+                member_runs_enabled: true,
+                member_run_preparation: { state: "preparing" },
+              },
+              {
+                ...HUB_RUNNER,
+                name: "failed-runner",
+                member_run_preparation: { state: "failed", reason: "image_missing" },
+              },
+              {
+                ...HUB_RUNNER,
+                name: "mismatched-runner",
+                member_run_preparation: { state: "failed", reason: "image_mismatch" },
+              },
+              {
+                ...HUB_RUNNER,
+                name: "undeclared-runner",
+                member_run_preparation: { state: "failed", reason: "image_architecture" },
+              },
+            ],
+          },
+        }),
+      });
+      const user = userEvent.setup();
+      renderApp("/settings/repositories/ci", language);
+      expect(await screen.findByText((value) => value.startsWith(preparing))).toHaveAttribute(
+        "role",
+        "status",
+      );
+      await user.click(screen.getByRole("radio", { name: "failed-runner" }));
+      expect(screen.getByText(failed)).toHaveAttribute("role", "status");
+      expect(screen.queryByText((value) => value.startsWith(preparing))).not.toBeInTheDocument();
+      await user.click(screen.getByRole("radio", { name: "mismatched-runner" }));
+      expect(screen.getByText(mismatch)).toHaveAttribute("role", "status");
+      await user.click(screen.getByRole("radio", { name: "undeclared-runner" }));
+      expect(screen.getByText(architecture)).toHaveAttribute("role", "status");
+    },
+  );
 
   it.each([
     { member_run_preparation: { state: "ready" } },

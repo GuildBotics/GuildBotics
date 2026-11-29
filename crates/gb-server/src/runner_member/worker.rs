@@ -8,12 +8,16 @@ use std::{
 };
 
 use anyhow::Context as _;
-use gb_environment::{guest_process, runtime};
+use gb_environment::{guest_process, recipe::Recipe, runtime, snapshot};
 use gb_runner::{
+    ci::images::architecture,
     member_run::{Claim, Inventory, Preparation, PreparationFailure, PreparationState},
-    runner::{Api, ApiError, MemberRuns},
+    runner::{
+        Api, ApiError, MemberRuns,
+        executor::{ImageInfo, Microsandbox},
+    },
 };
-use tokio::sync::mpsc;
+use tokio::sync::{RwLock, mpsc};
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 use tokio_util::sync::CancellationToken;
 
@@ -27,26 +31,28 @@ pub struct Worker {
     root: PathBuf,
     vm_home: PathBuf,
     state: Arc<Mutex<State>>,
+    active: Arc<RwLock<()>>,
 }
 
 #[derive(Default)]
 struct State {
     updating: bool,
     next_check: Option<Instant>,
-    snapshot: Option<String>,
+    snapshots: BTreeSet<String>,
+    prune_due: bool,
     preparation: Option<PreparationState>,
 }
 
 impl State {
-    fn finish(&mut self, result: Result<Option<String>, PreparationFailure>) {
-        self.preparation = match &result {
-            Ok(Some(_)) => Some(PreparationState::Ready),
-            Ok(None) => None,
-            Err(reason) => Some(PreparationState::Failed { reason: *reason }),
-        };
-        self.snapshot = result.ok().flatten();
+    fn finish(&mut self, preparation: Option<PreparationState>) {
+        self.preparation = preparation;
         self.updating = false;
         self.next_check = Some(Instant::now() + Duration::from_secs(20));
+    }
+
+    fn advertise(&mut self, name: String, built: bool) {
+        self.snapshots.insert(name);
+        self.prune_due |= built;
     }
 }
 
@@ -56,6 +62,7 @@ impl Worker {
             root,
             vm_home,
             state: Default::default(),
+            active: Default::default(),
         }
     }
 }
@@ -73,26 +80,27 @@ impl MemberRuns for Worker {
                 }
             }
             state.updating = true;
-            let (state, api, root, home) = (
+            state.snapshots.clear();
+            let (state, api, root, home, active) = (
                 self.state.clone(),
                 api.clone(),
                 self.root.clone(),
                 self.vm_home.clone(),
+                self.active.clone(),
             );
             tokio::spawn(async move {
                 let mut stage = PreparationFailure::Check;
-                let result = prepare(&api, &root, &home, &state, &mut stage)
+                let result = prepare(&api, &root, &home, &state, &active, &mut stage)
                     .await
-                    .map_err(|error| {
+                    .unwrap_or_else(|error| {
                         tracing::warn!(?stage, "cannot prepare member VM: {error:#}");
-                        stage
+                        Some(PreparationState::Failed { reason: stage })
                     });
                 state.lock().unwrap().finish(result);
             });
         }
         Inventory {
-            // Hold admission until the check confirms the snapshot still matches.
-            snapshot: (!state.updating).then(|| state.snapshot.clone()).flatten(),
+            snapshots: state.snapshots.clone(),
             checkouts: slots(&self.root.join("work")),
             preparation: state.preparation,
         }
@@ -108,6 +116,7 @@ impl MemberRuns for Worker {
         claim: Claim,
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), ApiError>> + Send + 'a>> {
         Box::pin(async move {
+            let _active = self.active.read().await;
             self.run_claim(api, claim)
                 .await
                 .map_err(|e| ApiError::Other(e.to_string()))
@@ -153,8 +162,9 @@ async fn prepare(
     root: &Path,
     home: &Path,
     state: &Arc<Mutex<State>>,
+    active: &RwLock<()>,
     stage: &mut PreparationFailure,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<Option<PreparationState>> {
     let status: Preparation = checked(api.member_request(reqwest::Method::GET, "preparation"))
         .await?
         .json()
@@ -192,51 +202,169 @@ async fn prepare(
         std::fs::create_dir_all(package.parent().unwrap())?;
         std::fs::rename(temp.path(), &package)?;
     }
-    let recipe = gb_environment::recipe::Recipe::load(&package.join("templates"))
+    let recipe = Recipe::load(&package.join("templates"))
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     anyhow::ensure!(
         recipe.name(None) == name,
         "member snapshot recipe differs from Hub"
     );
-    *stage = PreparationFailure::Snapshot;
-    if gb_environment::snapshot::ready(home, &name).is_err() {
-        let state = state.clone();
-        let vm_home = home.to_path_buf();
-        gb_environment::snapshot::build(
+    let mut failure = None;
+    match prepare_snapshot(home, state, &recipe, &name, &recipe.image, None).await {
+        Ok(created) => state.lock().unwrap().advertise(name.clone(), created),
+        Err(error) => {
+            tracing::warn!("cannot prepare the default member snapshot: {error:#}");
+            failure = Some(PreparationFailure::Snapshot);
+        }
+    }
+    let sdk = Microsandbox::runner(home.to_owned(), "member-runs", None);
+    let cpu = architecture();
+    let mut keep = BTreeSet::from([name.clone()]);
+    for image in status
+        .images
+        .iter()
+        .filter(|image| image.architecture == cpu)
+    {
+        let snapshot = recipe.name(Some(&image.digest));
+        keep.insert(snapshot.clone());
+        let held = matching_image(sdk.inspect(&image.reference).await, cpu, &image.digest);
+        let result = match held {
+            Ok(held) => {
+                match prepare_snapshot(
+                    home,
+                    state,
+                    &recipe,
+                    &snapshot,
+                    &held.reference,
+                    Some(&image.digest),
+                )
+                .await
+                {
+                    Ok(created) => {
+                        state.lock().unwrap().advertise(snapshot, created);
+                        Ok(())
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            reference = image.reference,
+                            "cannot prepare member snapshot: {error:#}"
+                        );
+                        Err(PreparationFailure::Snapshot)
+                    }
+                }
+            }
+            Err(reason) => {
+                tracing::warn!(
+                    reference = image.reference,
+                    cpu,
+                    ?reason,
+                    "member image is unavailable"
+                );
+                Err(reason)
+            }
+        };
+        if let Err(reason) = result {
+            failure.get_or_insert(reason);
+        }
+    }
+    if status.images.iter().any(|image| {
+        !status.images.iter().any(|candidate| {
+            candidate.reference == image.reference && candidate.architecture == cpu
+        })
+    }) {
+        failure.get_or_insert(PreparationFailure::ImageArchitecture);
+    }
+    let prune_due = state.lock().unwrap().prune_due;
+    if prune_due
+        && let Ok(_idle) = active.try_write()
+        && snapshot::ready(home, &name).is_ok()
+    {
+        match snapshot::prune_except(
             home,
             &name,
-            "Member snapshot build timed out".into(),
-            move |directory, stop| {
-                let home = vm_home.clone();
-                let recipe = recipe.clone();
-                async move {
-                    state.lock().unwrap().preparation = Some(PreparationState::Preparing);
-                    runtime::build_snapshot(
-                        runtime::Build {
-                            home: &home,
-                            directory: &directory,
-                            image: &recipe.image,
-                            recipe: &recipe,
-                            pull: true,
-                            resources: gb_config::agent_environment::Resources::default(),
-                            nameservers: &[],
-                        },
-                        |_| {},
-                        stop,
-                    )
-                    .await
-                }
-            },
+            |recipe| keep.contains(recipe),
+            |path| async move { runtime::remove_snapshot(path).await.map(|()| true) },
         )
         .await
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-        gb_environment::snapshot::prune(home, &name, |path| async move {
-            runtime::remove_snapshot(path).await.map(|()| true)
-        })
-        .await
-        .map_err(|error| anyhow::anyhow!(error))?;
+        {
+            Ok(_) => state.lock().unwrap().prune_due = false,
+            Err(error) => {
+                tracing::warn!("cannot prune member snapshots: {error}");
+                failure.get_or_insert(PreparationFailure::Snapshot);
+            }
+        }
     }
-    Ok(Some(name))
+    Ok(Some(failure.map_or(PreparationState::Ready, |reason| {
+        PreparationState::Failed { reason }
+    })))
+}
+
+fn matching_image(
+    held: Result<Option<ImageInfo>, String>,
+    cpu: &str,
+    digest: &str,
+) -> Result<ImageInfo, PreparationFailure> {
+    match held {
+        Ok(Some(held))
+            if held.architecture.as_deref() == Some(cpu) && held.config_digest == digest =>
+        {
+            Ok(held)
+        }
+        Ok(Some(_)) => Err(PreparationFailure::ImageMismatch),
+        Ok(None) => Err(PreparationFailure::ImageMissing),
+        Err(error) => {
+            tracing::warn!("cannot inspect the cached member image: {error}");
+            Err(PreparationFailure::Check)
+        }
+    }
+}
+
+async fn prepare_snapshot(
+    home: &Path,
+    state: &Arc<Mutex<State>>,
+    recipe: &Recipe,
+    name: &str,
+    reference: &str,
+    digest: Option<&str>,
+) -> anyhow::Result<bool> {
+    let status = snapshot::status(home, name)?;
+    if status.state == snapshot::State::Ready {
+        return Ok(false);
+    }
+    if digest.is_some() && !snapshot::needs_build(&status, std::time::SystemTime::now()) {
+        anyhow::bail!("member snapshot is waiting for a rebuild");
+    }
+    let state = state.clone();
+    let vm_home = home.to_path_buf();
+    let recipe = recipe.clone();
+    let image = reference.to_owned();
+    let digest = digest.map(str::to_owned);
+    snapshot::build(
+        home,
+        name,
+        "Member snapshot build timed out".into(),
+        move |directory, stop| async move {
+            state.lock().unwrap().preparation = Some(PreparationState::Preparing);
+            Box::pin(runtime::build_snapshot(
+                runtime::Build {
+                    home: &vm_home,
+                    directory: &directory,
+                    image: &image,
+                    expected_image_digest: digest.as_deref(),
+                    recipe: &recipe,
+                    pull: digest.is_none(),
+                    resources: gb_config::agent_environment::Resources::default(),
+                    nameservers: &[],
+                },
+                |_| {},
+                stop,
+            ))
+            .await
+        },
+    )
+    .await
+    .map_err(anyhow::Error::msg)?;
+    snapshot::ready(home, name).map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    Ok(true)
 }
 
 fn package_at(root: &Path) -> PathBuf {
@@ -400,8 +528,7 @@ impl Worker {
             let (relay, port) = (relay.clone(), *port);
             listeners.spawn(async move { relay.listen(listener, port).await });
         }
-        let snapshot = gb_environment::snapshot::ready(&self.vm_home, &plan.snapshot)
-            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        let snapshot = snapshot::prepared(&self.vm_home, &plan.snapshot)?;
         let network = gb_environment::Network {
             unrestricted: plan.unrestricted,
             domains: plan.domains,
@@ -614,9 +741,63 @@ pub(super) async fn serve_commands(
 mod tests {
     use super::*;
 
+    // The SDK binds each process to one runtime home. Give each test that
+    // opens a real store a fresh process so it can use its own temporary home.
+    fn in_isolated_sdk_test_process(test: &str) -> bool {
+        const CHILD: &str = "GUILDBOTICS_MEMBER_WORKER_SDK_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            return true;
+        }
+        let (_, module) = module_path!().split_once("::").expect("a test module path");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{module}::{test}")])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+        false
+    }
+
+    #[test]
+    fn custom_image_requires_the_declared_cpu_and_configuration_digest() {
+        let held = ImageInfo {
+            reference: "example/agent:dev".into(),
+            architecture: Some("amd64".into()),
+            digest: "manifest".into(),
+            config_digest: "config".into(),
+            size_bytes: 0,
+            created_at: String::new(),
+        };
+        assert!(matching_image(Ok(Some(held.clone())), "amd64", "config").is_ok());
+        for (cpu, digest) in [
+            ("amd64", "other"),
+            ("arm64", "config"),
+            ("amd64", "manifest"),
+        ] {
+            assert_eq!(
+                matching_image(Ok(Some(held.clone())), cpu, digest).unwrap_err(),
+                PreparationFailure::ImageMismatch,
+            );
+        }
+        assert_eq!(
+            matching_image(Ok(None), "amd64", "config").unwrap_err(),
+            PreparationFailure::ImageMissing,
+        );
+    }
+
     #[tokio::test]
     async fn member_snapshot_preparation_can_use_the_ci_sdk_home_in_the_same_process() {
         use gb_runner::runner::executor::Microsandbox;
+        if !in_isolated_sdk_test_process(
+            "member_snapshot_preparation_can_use_the_ci_sdk_home_in_the_same_process",
+        ) {
+            return;
+        }
         let directory = tempfile::tempdir().unwrap();
         let home = directory.path().join("configured-ci-home");
         let worker = Worker::new(directory.path().join("member-runs"), home.clone());
@@ -631,6 +812,7 @@ mod tests {
             directory: &missing,
             recipe: &recipe,
             image: &recipe.image,
+            expected_image_digest: None,
             pull: true,
             resources: gb_config::agent_environment::Resources::default(),
             nameservers: &[],
@@ -655,6 +837,11 @@ mod tests {
         };
         use tokio::sync::oneshot;
 
+        if !in_isolated_sdk_test_process(
+            "preparation_reports_actual_work_and_keeps_the_last_state_during_checks",
+        ) {
+            return;
+        }
         let root = tempfile::tempdir().unwrap();
         let home = runtime::home(root.path());
         for file in runtime::placed_files(&home) {
@@ -680,6 +867,7 @@ mod tests {
             version: gb_base::BUILD_VERSION.into(),
             enabled: true,
             snapshot: Some(snapshot.clone()),
+            images: Vec::new(),
         };
         let packed = transfer::pack(package.path()).unwrap();
 
@@ -721,7 +909,7 @@ mod tests {
                 assert_eq!(kind, "package");
                 let report = worker.inventory(&api);
                 assert_eq!(report.preparation, Some(PreparationState::Preparing));
-                assert_eq!(report.snapshot, None);
+                assert!(report.snapshots.is_empty());
                 if retry {
                     let headers = [("x-guildbotics-version", gb_base::BUILD_VERSION)];
                     assert!(
@@ -740,14 +928,14 @@ mod tests {
                         serde_json::to_value(&report).unwrap()["preparation"],
                         serde_json::json!({"state":"failed","reason":"package"})
                     );
-                    assert_eq!(report.snapshot, None);
+                    assert!(report.snapshots.is_empty());
                     check_again();
                     worker.inventory(&api);
                 }
             }
             let report = settled(&worker, &api).await;
             assert_eq!(report.preparation, Some(PreparationState::Ready));
-            assert_eq!(report.snapshot.as_deref(), Some(snapshot.as_str()));
+            assert_eq!(report.snapshots, BTreeSet::from([snapshot.clone()]));
 
             check_again();
             assert_eq!(
@@ -765,6 +953,26 @@ mod tests {
                 settled(&worker, &api).await.preparation,
                 Some(PreparationState::Ready)
             );
+
+            check_again();
+            worker.inventory(&api);
+            let (kind, reply) = incoming.recv().await.unwrap();
+            assert_eq!(kind, "preparation");
+            let declares_custom = Preparation {
+                images: vec![gb_runner::ci::images::Image {
+                    reference: "example/missing-member-fixture:dev".into(),
+                    architecture: architecture().into(),
+                    digest: "sha256:".to_owned() + &"d".repeat(64),
+                }],
+                ..preparation
+            };
+            assert!(reply.send(Json(declares_custom).into_response()).is_ok());
+            let report = settled(&worker, &api).await;
+            assert_eq!(
+                serde_json::to_value(&report).unwrap()["preparation"],
+                serde_json::json!({"state":"failed","reason":"image_missing"})
+            );
+            assert_eq!(report.snapshots, BTreeSet::from([snapshot]));
         })
         .await;
         server.abort();
@@ -865,7 +1073,7 @@ mod tests {
                         directory.is_dir(),
                         "runner cleaned up before Hub acknowledged"
                     );
-                    let lease = Lease::new("run".into(), "runner".into(), "slot".into());
+                    let lease = Lease::new("run".into(), "runner".into(), "slot".into(), "recipe".into());
                     let outputs = [(7, "session"), (8, "state")]
                         .into_iter()
                         .map(|(index, name)| Output {

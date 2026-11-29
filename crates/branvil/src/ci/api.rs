@@ -1520,7 +1520,7 @@ mod tests {
             cache_groups: None,
             ram_unsupported_images: Default::default(),
             member_runs: Some(gb_runner::member_run::Inventory {
-                snapshot: Some("fixture-image".into()),
+                snapshots: ["fixture-image".into()].into(),
                 checkouts: vec![],
                 preparation: None,
             }),

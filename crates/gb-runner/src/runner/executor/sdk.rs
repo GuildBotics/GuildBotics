@@ -66,6 +66,7 @@ impl Microsandbox {
             .ok_or_else(|| format!("Missing image configuration for {reference}"))?;
         Ok(Some(ImageInfo {
             reference: handle.reference().to_owned(),
+            architecture: handle.architecture().map(str::to_owned),
             digest: handle.manifest_digest().unwrap_or_default().to_owned(),
             config_digest: config.digest,
             size_bytes: handle

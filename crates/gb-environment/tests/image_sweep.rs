@@ -246,6 +246,41 @@ async fn tagged_and_snapshot_images_stay_and_unused_versions_go() {
     let base = hex(&tar(&[("base.txt", b"shared base\n")]));
     assert!(layer(&home, &base));
 
+    // A runner can prune an obsolete snapshot without dropping the synchronized
+    // tag in its shared SDK home, even after that tag's last snapshot is gone.
+    let runner_index = [
+        snapshots_dir(&home),
+        snapshots_dir(&built),
+        snapshots_dir(&other),
+    ];
+    let runner_old = snapshot(&home, "guildbotics-1111111111111111", &m2);
+    let runner_current = snapshot(&home, "guildbotics-2222222222222222", &m2);
+    let default = snapshot(&home, "guildbotics-3333333333333333", &m2);
+    gb_environment::snapshot::prune_except(
+        &home,
+        default.file_name().unwrap().to_str().unwrap(),
+        |name| runner_current.ends_with(name),
+        |path| async move { runtime::remove_snapshot(path).await.map(|()| true) },
+    )
+    .await
+    .unwrap();
+    assert!(!runner_old.exists());
+    assert!(runner_current.exists() && default.exists());
+    runtime::remove_snapshot(runner_current).await.unwrap();
+    runtime::remove_snapshot(default).await.unwrap();
+    runtime::remove_snapshot(current).await.unwrap();
+    runtime::remove_snapshot(prebuilt).await.unwrap();
+    gb_vm::sweep_images(&home, &runner_index).await.unwrap();
+    assert_eq!(
+        microsandbox::Image::inspect(TAG)
+            .await
+            .unwrap()
+            .handle
+            .manifest_digest(),
+        Some(m2.as_str()),
+    );
+    assert!(layer(&home, &base));
+
     let running_archive = root.path().join("running.tar");
     let running_layer = archive(&running_archive, "test/running:x", "running\n");
     let running = load(&home, &running_archive).await;

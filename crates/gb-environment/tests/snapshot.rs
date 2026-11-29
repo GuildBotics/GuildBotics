@@ -207,6 +207,11 @@ async fn pruning_requires_a_ready_active_recipe_and_keeps_it_on_removal_failure(
         .await
         .is_err()
     );
+    assert_eq!(
+        gb_environment::snapshot::prepared(root.path(), NAME).unwrap(),
+        directory.join(NAME)
+    );
+    assert!(gb_environment::snapshot::prepared(root.path(), "../other").is_err());
     drop(held);
     assert!(
         gb_environment::snapshot::prune(root.path(), NAME, |_| async {
