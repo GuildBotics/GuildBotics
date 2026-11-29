@@ -15,7 +15,7 @@ use gb_runner::{
 };
 use tokio::{sync::oneshot, time::Instant};
 
-use crate::dispatcher::DispatchFailure;
+use crate::dispatcher::{CapacityRefusal, DispatchFailure};
 
 use super::lease::Lease;
 
@@ -718,7 +718,6 @@ fn fits(machine: &Machine, limits: JobLimits, usage: Usage, allocation: Usage) -
 
 impl State {
     fn reject_unplaceable<'a>(&mut self, places: impl Iterator<Item = (&'a str, Option<Usage>)>) {
-        use gb_environment::Sentence;
         let places = places.collect::<Vec<_>>();
         self.waiting = std::mem::take(&mut self.waiting)
             .into_iter()
@@ -737,23 +736,15 @@ impl State {
                     return Some((work, reply));
                 }
                 let limits = eligible()
-                    .filter_map(|(name, total)| {
-                        total.map(|total| {
-                            format!("{name}: {} CPU, {} MiB", total.cpus, total.memory_mib)
-                        })
-                    })
+                    .filter_map(|(name, total)| total.map(|total| ((*name).to_owned(), total)))
                     .collect::<Vec<_>>();
                 let failure = if limits.is_empty() {
                     DispatchFailure::RunnersDisabled
                 } else {
-                    DispatchFailure::RunnerCapacity(Sentence::Key(
-                        "cli.server.member_runner_capacity",
-                        vec![
-                            ("cpus", work.allocation.cpus.to_string()),
-                            ("memory", work.allocation.memory_mib.to_string()),
-                            ("limits", limits.join(", ")),
-                        ],
-                    ))
+                    DispatchFailure::RunnerCapacity(CapacityRefusal {
+                        required: work.allocation,
+                        limits,
+                    })
                 };
                 let _ = reply.send(Err(failure));
                 None
@@ -850,21 +841,40 @@ mod tests {
             Ok(Ok(Placement::Hub { .. }))
         ));
 
+        let remote = Usage { cpus: 1, ..total };
         hub.state
             .lock()
             .unwrap()
-            .reject_unplaceable([(HUB, Some(total)), ("remote", Some(total))].into_iter());
+            .reject_unplaceable([(HUB, Some(total)), ("_east_", Some(remote))].into_iter());
         let Ok(Err(DispatchFailure::RunnerCapacity(reason))) = oversized.placement.try_recv()
         else {
             panic!("the oversized run must receive its refusal");
         };
-        let message = crate::i18n::say(reason, "en");
-        assert!(message.contains("5 CPUs and 16000 MiB"), "{message}");
+        let english = reason.render("en");
+        assert!(english.contains("5 vCPU and 16000 MiB"), "{english}");
         assert!(
-            message.contains("hub-runner: 4 CPU, 14400 MiB"),
-            "{message}"
+            english.contains(
+                "Limits by machine\n- `hub-runner` (4 vCPU, 14400 MiB of memory)\n- `_east_` (1 vCPU, 14400 MiB of memory)"
+            ),
+            "{english}"
         );
-        assert!(message.contains("remote: 4 CPU, 14400 MiB"), "{message}");
+        assert!(
+            english.contains("agent_environment.yml") && english.contains("Settings → CI"),
+            "{english}"
+        );
+        let japanese = reason.render("ja");
+        assert!(
+            japanese.contains("CPU 5 個とメモリ 16000 MiB"),
+            "{japanese}"
+        );
+        assert!(
+            japanese.contains("実行先ごとの上限\n- `hub-runner`（CPU 4 個、メモリ 14400 MiB）\n- `_east_`（CPU 1 個、メモリ 14400 MiB）"),
+            "{japanese}"
+        );
+        assert!(
+            japanese.contains("agent_environment.yml") && japanese.contains("設定 → CI"),
+            "{japanese}"
+        );
     }
 
     #[test]
@@ -890,9 +900,12 @@ mod tests {
         let Ok(Err(DispatchFailure::RunnerCapacity(reason))) = manual.placement.try_recv() else {
             panic!("the Hub-only run must receive its refusal");
         };
-        let message = crate::i18n::say(reason, "ja");
+        let message = reason.render("ja");
         assert!(message.contains("CPU 2 個とメモリ 4000 MiB"), "{message}");
-        assert!(message.contains("hub-runner: 2 CPU, 2000 MiB"), "{message}");
+        assert!(
+            message.contains("- `hub-runner`（CPU 2 個、メモリ 2000 MiB）"),
+            "{message}"
+        );
         assert!(!message.contains("remote"), "{message}");
     }
 

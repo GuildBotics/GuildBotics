@@ -32,7 +32,7 @@ pub enum Failure {
     Rejected,
     Unavailable,
     Failed,
-    RunnerCapacity(gb_environment::Sentence),
+    RunnerCapacity(crate::dispatcher::CapacityRefusal),
     RateLimited { at: String, hint: String },
 }
 pub trait Runner: Send + Sync {
@@ -653,12 +653,7 @@ impl Dispatcher {
                 hint.as_str(),
                 crate::ticket_selector::rate_limit_notice(&self.language, at, hint, true),
             ),
-            Failure::RunnerCapacity(sentence) => (
-                "failed",
-                "",
-                "",
-                crate::i18n::say(sentence.clone(), &self.language),
-            ),
+            Failure::RunnerCapacity(reason) => ("failed", "", "", reason.render(&self.language)),
             _ => (
                 "failed",
                 "",
@@ -1001,14 +996,22 @@ mod tests {
             .receive("local", "aiko", pending.event.clone(), "social")
             .unwrap();
         history(&dispatcher, "C1", std::slice::from_ref(&pending));
-        let reason = gb_environment::Sentence::Key(
-            "cli.server.member_runner_capacity",
-            vec![
-                ("cpus", "8".into()),
-                ("memory", "8192".into()),
-                ("limits", "hub-runner: 4 CPU, 4096 MiB".into()),
-            ],
-        );
+        use gb_runner::ci::api::Usage;
+        let reason = crate::dispatcher::CapacityRefusal {
+            required: Usage {
+                slots: 1,
+                cpus: 8,
+                memory_mib: 8192,
+            },
+            limits: vec![(
+                "hub-runner".into(),
+                Usage {
+                    slots: 1,
+                    cpus: 4,
+                    memory_mib: 4096,
+                },
+            )],
+        };
         pending.max_attempts = 3;
         for attempt in 1..=2 {
             pending.attempt_count = attempt;
@@ -1037,9 +1040,9 @@ mod tests {
                 .join(".guildbotics/local/services/chat/C1.jsonl"),
         )
         .unwrap();
-        assert!(messages.contains("8 CPUs and 8192 MiB"), "{messages}");
+        assert!(messages.contains("8 vCPU and 8192 MiB"), "{messages}");
         assert!(
-            messages.contains("hub-runner: 4 CPU, 4096 MiB"),
+            messages.contains("- `hub-runner` (4 vCPU, 4096 MiB of memory)"),
             "{messages}"
         );
     }

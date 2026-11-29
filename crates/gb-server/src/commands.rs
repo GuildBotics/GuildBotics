@@ -636,7 +636,9 @@ async fn start(
                         .await
                         .map_err(|error| {
                             let sentence = match error {
-                                DispatchFailure::RunnerCapacity(sentence) => sentence,
+                                DispatchFailure::RunnerCapacity(reason) => {
+                                    Sentence::Text(reason.render(language))
+                                }
                                 DispatchFailure::RunnersDisabled => {
                                     Sentence::key("cli.server.member_runners_disabled")
                                 }
@@ -873,9 +875,10 @@ async fn manual_ticket(
                 .into_response());
         }
         Err(Refused::Dispatch(DispatchFailure::Guest(failure))) => failed_in_environment(*failure),
-        Err(Refused::Dispatch(DispatchFailure::RunnerCapacity(sentence))) => {
-            failed(Failure::Command(sentence), language)
-        }
+        Err(Refused::Dispatch(DispatchFailure::RunnerCapacity(reason))) => failed(
+            Failure::Command(Sentence::Text(reason.render(language))),
+            language,
+        ),
         Err(Refused::Dispatch(DispatchFailure::Environment(failure))) => failed(failure, language),
         Err(Refused::Dispatch(DispatchFailure::Service(problem))) => {
             let arguments = problem.translation_args();

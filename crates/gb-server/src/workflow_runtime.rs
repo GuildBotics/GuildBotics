@@ -856,8 +856,8 @@ impl crate::chat_dispatch::Runner for Runtime {
                     .map_err(|_| Failure::Failed)?
                     .ok_or(Failure::Failed),
                 Err(DispatchFailure::Cancelled) => Err(Failure::Rejected),
-                Err(DispatchFailure::RunnerCapacity(sentence)) => {
-                    Err(Failure::RunnerCapacity(sentence))
+                Err(DispatchFailure::RunnerCapacity(reason)) => {
+                    Err(Failure::RunnerCapacity(reason))
                 }
                 Err(DispatchFailure::Guest(error))
                     if matches!(
