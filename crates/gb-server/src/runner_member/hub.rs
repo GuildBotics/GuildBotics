@@ -268,11 +268,14 @@ impl Hub {
             };
             let hub = hub.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                let _admission = admission;
                 hub.collect(
                     |name| registered.contains(name),
                     workspaces.iter().map(PathBuf::as_path),
                 );
+                drop(admission);
+                for workspace in &workspaces {
+                    crate::member::git::remove_retired_runner_checkouts(workspace);
+                }
             })
             .await;
         }
@@ -341,7 +344,7 @@ impl Hub {
             }
         }));
         for workspace in workspaces {
-            crate::member::git::collect_runner_checkouts(workspace, &keep);
+            crate::member::git::stage_runner_checkout_collection(workspace, &keep);
         }
     }
 
@@ -1126,6 +1129,130 @@ mod tests {
         assert_eq!(hub.keep("offline"), ["offline"]);
         drop(next.registration);
         assert_eq!(Hub::open(file).unwrap().keep("new"), [slot]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn collection_retries_hub_clones_and_preserves_live_checkouts() {
+        use crate::member::git::{remove_retired_runner_checkouts, runner_checkout_key};
+
+        let root = tempfile::tempdir().unwrap();
+        let hub = Arc::new(Hub::open(root.path().join("placements.json")).unwrap());
+        let local = root.path().join(".guildbotics/local");
+        let member = local.join("member_git/bot");
+        let clones = local.join("clones/bot");
+        let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
+
+        let warm = hub.enqueue(work("warm", "a-warm"));
+        hub.claim_hub(&machine(), limits, Usage::default());
+        drop(warm.registration);
+        hub.close_subject("a-warm");
+
+        let remote = hub.enqueue(work("remote-run", "ticket"));
+        hub.claim(
+            "runner",
+            Some("recipe"),
+            &machine(),
+            limits,
+            Usage::default(),
+            false,
+        )
+        .unwrap();
+        drop(remote.registration);
+        let mut moved = hub.enqueue(work("hub-run", "ticket"));
+        tokio::time::advance(RELOCATE_AFTER).await;
+        hub.claim_hub(&machine(), limits, Usage::default());
+        let Ok(Ok(Placement::Hub {
+            checkout: Some(slot),
+        })) = moved.placement.try_recv()
+        else {
+            panic!("the resumed work must have a Hub checkout");
+        };
+
+        let write_record = |group: &Path, slot: &str| {
+            std::fs::create_dir_all(group).unwrap();
+            std::fs::write(group.join(format!("{slot}.json")), "{}").unwrap();
+        };
+        let groups = member.join("runner-checkouts");
+        let hub_key = runner_checkout_key((HUB, &slot));
+        let hub_group = groups.join(&hub_key);
+        let remote_group = groups.join(runner_checkout_key(("runner", "ticket")));
+        let ordinary_group = member.join("checkouts");
+        let hub_slot = "1".repeat(64);
+        let remote_slot = "2".repeat(64);
+        let ordinary_slot = "3".repeat(64);
+        write_record(&hub_group, &hub_slot);
+        write_record(&remote_group, &remote_slot);
+        write_record(&ordinary_group, &ordinary_slot);
+        let clone = clones.join(&hub_slot);
+        let ordinary = clones.join(ordinary_slot);
+        let unrecorded = clones.join("4".repeat(64));
+        let remote_clone = root.path().join("runner-workspace").join(remote_slot);
+        for path in [&clone, &ordinary, &unrecorded, &remote_clone] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+
+        let collect = || hub.collect(|name| name == "runner", std::iter::once(root.path()));
+        hub.close_subject("ticket");
+        collect();
+        assert!(hub_group.is_dir() && clone.is_dir());
+        assert!(!remote_group.exists());
+        assert!(remote_clone.is_dir());
+
+        drop(moved.registration);
+        collect();
+        assert!(hub_group.is_dir() && clone.is_dir());
+
+        hub.close_subject("ticket");
+        assert_eq!(hub.keep(HUB), ["a-warm"]);
+        std::fs::remove_dir(&clone).unwrap();
+        std::fs::write(&clone, "blocks directory removal").unwrap();
+        collect();
+        assert!(hub_group.is_dir() && clone.is_file());
+
+        std::fs::remove_file(&clone).unwrap();
+        std::fs::create_dir_all(clone.join("target")).unwrap();
+        std::fs::write(clone.join("target/cache"), "old clone").unwrap();
+        let unrelated = clones.join(format!(".retired-{hub_key}"));
+        std::fs::create_dir_all(&unrelated).unwrap();
+        collect();
+        assert!(!hub_group.exists() && !clone.exists());
+        let retired_records = groups.join(format!(".retired-{hub_key}"));
+        assert!(
+            retired_records.is_dir(),
+            "retired records must survive the locked phase"
+        );
+        let retired = clones.join(
+            std::fs::read_dir(&retired_records)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .find(|name| name.to_string_lossy().starts_with(".retired-"))
+                .unwrap(),
+        );
+        assert!(retired.join("target/cache").is_file());
+        let record = retired_records.join(format!("{hub_slot}.json"));
+        assert!(record.is_file());
+
+        // A deletion error keeps the detached records. A later checkout at the
+        // same slot can be prepared independently while that deletion is retried.
+        let blocked = retired.with_extension("blocked");
+        std::fs::rename(&retired, &blocked).unwrap();
+        std::fs::write(&retired, "blocks directory removal").unwrap();
+        write_record(&hub_group, &hub_slot);
+        std::fs::create_dir(&clone).unwrap();
+        collect();
+        remove_retired_runner_checkouts(root.path());
+        assert!(record.is_file() && retired.is_file());
+        assert!(hub_group.is_dir() && clone.is_dir());
+        std::fs::remove_file(&retired).unwrap();
+        std::fs::rename(blocked, &retired).unwrap();
+
+        remove_retired_runner_checkouts(root.path());
+        assert!(!retired_records.exists() && !retired.exists());
+        assert!(hub_group.is_dir() && clone.is_dir());
+        assert!(ordinary_group.is_dir() && ordinary.is_dir());
+        assert!(unrecorded.is_dir());
+        assert!(unrelated.is_dir());
+        assert!(remote_clone.is_dir());
     }
 
     #[test]

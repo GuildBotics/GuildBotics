@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ffi::{OsStr, OsString},
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
@@ -865,13 +866,14 @@ fn digest(value: impl Serialize) -> String {
 }
 
 const RUNNER_CHECKOUTS: &str = "runner-checkouts";
+const RETIRED_CHECKOUT: &str = ".retired-";
 
 pub(crate) fn runner_checkout_key(location: (&str, &str)) -> String {
     digest(location)
 }
 
-pub(crate) fn collect_runner_checkouts(workspace: &Path, keep: &BTreeSet<String>) {
-    fn directories(path: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
+fn runner_checkout_groups(local: &Path) -> impl Iterator<Item = (OsString, std::fs::DirEntry)> {
+    fn directories(path: &Path) -> impl Iterator<Item = std::fs::DirEntry> + use<> {
         std::fs::read_dir(path)
             .into_iter()
             .flatten()
@@ -879,24 +881,162 @@ pub(crate) fn collect_runner_checkouts(workspace: &Path, keep: &BTreeSet<String>
             .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
     }
 
-    for member in directories(&workspace.join(".guildbotics/local/member_git")) {
+    directories(&local.join("member_git")).flat_map(|member| {
         let root = member.path().join(RUNNER_CHECKOUTS);
-        if !root.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
-            continue;
-        }
-        for record in directories(&root) {
-            let name = record.file_name();
-            let Some(key) = name.to_str() else { continue };
-            if key.len() == 64
-                && key.bytes().all(|byte| byte.is_ascii_hexdigit())
-                && !keep.contains(key)
-                && let Err(error) = std::fs::remove_dir_all(record.path())
-                && error.kind() != std::io::ErrorKind::NotFound
-            {
-                tracing::warn!("cannot collect member runner checkout records: {error}");
-            }
+        let name = member.file_name();
+        root.symlink_metadata()
+            .is_ok_and(|meta| meta.is_dir())
+            .then(|| directories(&root))
+            .into_iter()
+            .flatten()
+            .map(move |group| (name.clone(), group))
+    })
+}
+
+pub(crate) fn stage_runner_checkout_collection(workspace: &Path, keep: &BTreeSet<String>) {
+    let local = workspace.join(".guildbotics/local");
+    for (member, group) in runner_checkout_groups(&local) {
+        let name = group.file_name();
+        let Some(key) = name.to_str() else { continue };
+        if checkout_hash(key)
+            && !keep.contains(key)
+            && let Err(error) = retire_runner_checkout(&local, &member, &group.path(), key)
+        {
+            tracing::warn!("cannot retire member runner checkout: {error}");
         }
     }
+}
+
+fn checkout_hash(name: &str) -> bool {
+    name.len() == 64 && object(name).is_ok()
+}
+
+fn member_clone_dir(local: &Path, member: &OsStr) -> std::io::Result<Option<cap_std::fs::Dir>> {
+    use cap_fs_ext::DirExt;
+    use cap_std::{ambient_authority, fs::Dir};
+
+    let local = Dir::open_ambient_dir(local, ambient_authority())?;
+    match local
+        .open_dir_nofollow("clones")
+        .and_then(|root| root.open_dir_nofollow(member))
+    {
+        Ok(clones) => Ok(Some(clones)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn retire_runner_checkout(
+    local: &Path,
+    member: &OsStr,
+    records: &Path,
+    key: &str,
+) -> std::io::Result<()> {
+    let retired = format!("{RETIRED_CHECKOUT}{key}");
+    let retired_records = records.with_file_name(&retired);
+    // Upkeep may be deleting the previous generation outside the placement lock.
+    if retired_records.try_exists()? {
+        return Ok(());
+    }
+    if let Some(clones) = member_clone_dir(local, member)? {
+        detach_runner_clones(&clones, records)?;
+    }
+    // Keep the records until the detached clones have actually been deleted.
+    std::fs::rename(records, retired_records)
+}
+
+fn detach_runner_clones(clones: &cap_std::fs::Dir, records: &Path) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind::NotFound};
+
+    // A clone slot hashes the repository, index and runner location. Only Hub
+    // location records can match this directory; remote clones live on their runner.
+    for entry in std::fs::read_dir(records)? {
+        let name = entry?.file_name();
+        let Some(slot) = name.to_str().and_then(|name| name.strip_suffix(".json")) else {
+            continue;
+        };
+        if !checkout_hash(slot) {
+            continue;
+        }
+        match clones.symlink_metadata(slot) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Err(Error::other("checkout slot is not a directory")),
+            Err(error) if error.kind() == NotFound => continue,
+            Err(error) => return Err(error),
+        }
+        // Record the exact destination before moving anything. A unique name
+        // keeps older detached copies separate if the slot was used again.
+        let name = format!("{RETIRED_CHECKOUT}{slot}-{}", uuid::Uuid::new_v4().simple());
+        match clones.symlink_metadata(&name) {
+            Err(error) if error.kind() == NotFound => {}
+            Err(error) => return Err(error),
+            Ok(_) => {
+                return Err(Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "retired checkout already exists",
+                ));
+            }
+        }
+        let marker = records.join(&name);
+        std::fs::File::create_new(&marker)?;
+        if let Err(error) = clones.rename(slot, clones, &name) {
+            let _ = std::fs::remove_file(marker);
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+// Called only by upkeep, after releasing the placement and runner registry locks.
+pub(crate) fn remove_retired_runner_checkouts(workspace: &Path) {
+    let local = workspace.join(".guildbotics/local");
+    for (member, group) in runner_checkout_groups(&local) {
+        let name = group.file_name();
+        if !name
+            .to_str()
+            .and_then(|name| name.strip_prefix(RETIRED_CHECKOUT))
+            .is_some_and(checkout_hash)
+        {
+            continue;
+        }
+        let records = group.path();
+        if let Err(error) = remove_detached_runner_clones(&local, &member, &records)
+            .and_then(|()| std::fs::remove_dir_all(records))
+        {
+            tracing::warn!("cannot remove retired member runner checkout: {error}");
+        }
+    }
+}
+
+fn remove_detached_runner_clones(
+    local: &Path,
+    member: &OsStr,
+    records: &Path,
+) -> std::io::Result<()> {
+    use std::io::ErrorKind::NotFound;
+
+    let Some(clones) = member_clone_dir(local, member)? else {
+        return Ok(());
+    };
+    for entry in std::fs::read_dir(records)? {
+        let name = entry?.file_name();
+        let Some((slot, generation)) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(RETIRED_CHECKOUT))
+            .and_then(|name| name.split_once('-'))
+        else {
+            continue;
+        };
+        if checkout_hash(slot)
+            && generation.len() == 32
+            && uuid::Uuid::try_parse(generation).is_ok()
+            && let Err(error) = clones.remove_dir_all(&name)
+            && error.kind() != NotFound
+        {
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 impl Workspace<'_> {
