@@ -319,8 +319,8 @@ body {
   margin: 0 0 8px;
 }
 
-.markdown li:has(> input[type="checkbox"], > p:first-child > input[type="checkbox"])::marker {
-  content: "";
+.markdown li:has(> input[type="checkbox"], > p:first-child > input[type="checkbox"]) {
+  list-style-type: none;
 }
 
 .markdown input[type="checkbox"] {

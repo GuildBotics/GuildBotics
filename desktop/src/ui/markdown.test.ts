@@ -24,6 +24,10 @@ describe("shared Markdown rendering", () => {
       ["checkbox", true, true],
       ["checkbox", true, false],
     ]);
+    expect(checkboxes.map((checkbox) => checkbox.nextSibling?.textContent)).toEqual([
+      " Completed",
+      " Remaining",
+    ]);
   });
 
   it("only creates checkboxes from Markdown task syntax", () => {

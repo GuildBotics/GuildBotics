@@ -31,7 +31,7 @@ export function renderMarkdown(
     async: false,
     renderer: {
       checkbox({ checked }) {
-        return `<span data-markdown-task="${checked ? checkedTask : taskMarker}"></span>`;
+        return `<span data-markdown-task="${checked ? checkedTask : taskMarker}"></span> `;
       },
       // A Mermaid block stays readable source until the page draws it.
       code({ text, lang }) {
