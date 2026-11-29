@@ -774,9 +774,9 @@ export const en = {
   "ci.settings.memberPreparation.reason.image_missing":
     "A declared custom image is missing from the runner’s local image store.",
   "ci.settings.memberPreparation.reason.image_mismatch":
-    "A local custom image does not match the declared CPU or digest.",
+    "A local custom image does not match the declared CPU or digest. Check the workspace’s image declaration.",
   "ci.settings.memberPreparation.reason.image_architecture":
-    "A custom image has no declared digest for this runner’s CPU.",
+    "A custom image has no declared digest for this runner’s CPU. Add the digest for this CPU to the workspace’s image declaration.",
   "ci.settings.memberPreparation.reason.snapshot": "Could not prepare the snapshot.",
   "ci.settings.jobLimits": "One CI job",
   "ci.settings.jobLimitsHelp": "Each new CI job uses the saved VM resources and limits.",

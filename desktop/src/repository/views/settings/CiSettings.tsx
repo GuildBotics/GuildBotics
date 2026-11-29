@@ -475,6 +475,15 @@ function RunnerConfiguration({ runner }: { runner: CiRunner }) {
     runner.member_runs_enabled && runner.connection === "online" && runner.version_matches
       ? runner.member_run_preparation
       : null;
+  let preparationFailure = null;
+  if (preparation?.state === "failed") {
+    const { reason } = preparation;
+    const detail = t(`ci.settings.memberPreparation.reason.${reason}`);
+    preparationFailure =
+      reason === "image_mismatch" || reason === "image_architecture"
+        ? detail
+        : t("ci.settings.memberPreparation.failed", { reason: detail });
+  }
   const [form, setForm] = useState<LimitsForm>(limits);
   // Saved limits that change (another tab, a restart) replace the form's.
   const [shown, setShown] = useState(limits);
@@ -513,11 +522,9 @@ function RunnerConfiguration({ runner }: { runner: CiRunner }) {
           {t("ci.settings.memberPreparation.preparing")}
         </Text>
       )}
-      {preparation?.state === "failed" && (
+      {preparationFailure && (
         <Text size="sm" c="var(--color-danger-text)" role="status">
-          {t("ci.settings.memberPreparation.failed", {
-            reason: t(`ci.settings.memberPreparation.reason.${preparation.reason}`),
-          })}
+          {preparationFailure}
         </Text>
       )}
       <Text size="xs" c="dimmed" mt="md" mb="xs">

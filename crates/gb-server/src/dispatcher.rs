@@ -563,6 +563,264 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_ticket_with_a_custom_image_is_claimed_by_a_runner_with_a_different_cpu() {
+        use crate::runner_member::hub::{Hub, Placement};
+        use branvil::test_support::{Fixture, input};
+        use gb_environment::{device, image, recipe::Recipe, runtime, snapshot};
+        use gb_runner::{
+            ci::{
+                api::{ExecutorState, Machine, RunnerReport},
+                images::Image,
+            },
+            member_run::{ClaimedWork, Inventory, PreparationState},
+        };
+        use std::{io::Write as _, time::Duration};
+
+        let (fixture, ()) = Fixture::configured("owner", |root| {
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(root.join("config.toml"))
+                .unwrap()
+                .write_all(b"\n[ci.runner_limits.hub-runner]\nmember_runs_enabled = false\n[ci.runner_limits.fixture-runner]\nmember_runs_enabled = true\n")
+                .unwrap();
+        })
+        .await;
+        let repo = "acme/demo";
+        let person = "fixture-agent";
+        fixture.workspace("acme").await;
+        fixture.repository(repo).await;
+        fixture.member(person).await;
+        fixture
+            .owner
+            .members_create(input(json!({"name":"fixture-runner","kind":"runner"})))
+            .await
+            .unwrap();
+        let ticket = fixture
+            .ticket(
+                repo,
+                json!({"title":"Custom image work"}),
+                Some(person),
+                "ready",
+            )
+            .await;
+        let branvil = fixture.data();
+        let capacity = branvil.member_run_capacity().await.unwrap();
+        assert!(!capacity.hub_enabled);
+        assert_eq!(capacity.remote.len(), 1);
+        assert_eq!(capacity.remote[0].0, "fixture-runner");
+        let limits = capacity.limits;
+        drop(capacity);
+
+        let root = fixture.root();
+        let hub = Arc::new(Hub::default());
+        let dispatcher = Dispatcher {
+            keychain: Arc::new(TestKeys),
+            driver: Arc::new(MicroVm),
+            host: Arc::new(Host {
+                data: root.join("machine/data"),
+                home: root.join("home"),
+                package: gb_base::home::python_package(),
+                identity_root: root.join("identity"),
+            }),
+            workspace: root.join("workspace"),
+            member: None,
+            remote: Some((hub.clone(), branvil.clone())),
+        };
+        let config = dispatcher.workspace.join(".guildbotics/config");
+        let identity = dispatcher.host.identity_root.join(".guildbotics/config");
+        for (path, content) in [
+            (
+                config.join("team/project.yml"),
+                "name: fixture\nlanguage: en\n",
+            ),
+            (
+                config.join("team/members").join(person).join("member.yml"),
+                "is_active: true\n",
+            ),
+            (
+                identity
+                    .join("team/members")
+                    .join(person)
+                    .join("identity.yml"),
+                "person_id: fixture-agent\nname: Fixture Agent\nperson_type: agent\n",
+            ),
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        }
+        let allowed = dispatcher.host.home.join("Documents/reference");
+        std::fs::create_dir_all(allowed).unwrap();
+
+        let templates = dispatcher.host.package.join("templates");
+        let recipe = Recipe::load(&templates).unwrap();
+        let (hub_cpu, runner_cpu) = match image::device_architecture() {
+            "arm64" => ("arm64", "amd64"),
+            "amd64" => ("amd64", "arm64"),
+            other => panic!("unsupported test architecture {other}"),
+        };
+        let reference = "example/agent:dev";
+        let archive = root.join("agent.tar");
+        std::fs::write(&archive, image_archive(reference, hub_cpu)).unwrap();
+        let [(loaded_reference, hub_digest)] =
+            runtime::load_image(&runtime::home(&dispatcher.host.data), &archive, None)
+                .await
+                .unwrap()
+                .try_into()
+                .unwrap();
+        assert_eq!(loaded_reference, reference);
+        let runner_digest = format!("sha256:{}", "b".repeat(64));
+        let hub_snapshot = recipe.name(Some(&hub_digest));
+        let runner_snapshot = recipe.name(Some(&runner_digest));
+        std::fs::create_dir_all(snapshot::snapshots_dir(&dispatcher.workspace).join(&hub_snapshot))
+            .unwrap();
+
+        let declaration = config.join(gb_config::agent_environment::PATH);
+        std::fs::create_dir_all(declaration.parent().unwrap()).unwrap();
+        std::fs::write(declaration, format!(
+            "image:\n  reference: {reference}\n  digests:\n    {hub_cpu}: {hub_digest}\n    {runner_cpu}: {runner_digest}\n\
+             resources:\n  cpus: 2\n  memory_mib: 4096\n\
+             network:\n  mode: allowlist\n  allowed_domains: [example.org]\n\
+             dns:\n  nameservers: [192.0.2.53, 198.51.100.53]\n"
+        )).unwrap();
+
+        let workflow = "workflows/ticket_driven_workflow";
+        let invocation = input(json!({
+            "command": workflow, "person_id": person, "source": "routine",
+            "trigger_type": "ticket", "payload": {"ticket_url": ticket},
+            "work": {"kind": "ticket", "identity": ticket},
+        }));
+        let command = dispatcher
+            .prepare(workflow, invocation, "a".repeat(32).as_str())
+            .await
+            .unwrap();
+        let device = device::read(&dispatcher.host, &dispatcher.workspace).await;
+        assert!(device.refusal.is_none(), "{:?}", device.refusal);
+        assert!(device.warning.is_none(), "{:?}", device.warning);
+        assert_eq!(device.view["network"]["mode"], "allowlist");
+        assert_eq!(
+            device.view["dns"]["nameservers"],
+            json!(["192.0.2.53", "198.51.100.53"])
+        );
+
+        let cancelled = CancellationToken::new();
+        let mut admission =
+            Box::pin(dispatcher.admit_vm(&hub, &branvil, &command, &device, &cancelled));
+        assert!(
+            futures_util::poll!(admission.as_mut()).is_pending(),
+            "ticket must wait for a remote claim"
+        );
+        let mut report = RunnerReport {
+            version: gb_base::BUILD_VERSION.into(),
+            max_jobs: limits.max_jobs,
+            architecture: runner_cpu.into(),
+            executor: "fixture".into(),
+            executor_state: ExecutorState::Ready,
+            executor_detail: None,
+            images: vec![Image {
+                reference: reference.into(),
+                architecture: runner_cpu.into(),
+                digest: runner_digest.clone(),
+            }],
+            accept: true,
+            running_jobs: 0,
+            machine: Some(Machine {
+                logical_cpus: 8,
+                total_memory_mib: 16384,
+                available_memory_mib: 16384,
+                commit: None,
+            }),
+            cache_groups: None,
+            ram_unsupported_images: Default::default(),
+            member_runs: Some(Inventory {
+                snapshots: [hub_snapshot].into(),
+                checkouts: vec![],
+                preparation: Some(PreparationState::Ready),
+            }),
+        };
+        let claim = |report: &RunnerReport| {
+            hub.remote_claim(
+                "fixture-runner",
+                report,
+                limits,
+                Usage::default(),
+                true,
+                true,
+            )
+        };
+
+        assert!(matches!(claim(&report), Some(ClaimedWork::Idle { .. })));
+        report.member_runs.as_mut().unwrap().snapshots = [runner_snapshot.clone()].into();
+        report.images[0].digest = hub_digest;
+        assert!(matches!(claim(&report), Some(ClaimedWork::Idle { .. })));
+        report.images[0].digest = runner_digest;
+        let Some(ClaimedWork::Member { claim, .. }) = claim(&report) else {
+            panic!("The remote runner with the declared image must receive the ticket");
+        };
+        assert_eq!(claim.id, command.run_id);
+        let (placement, registration) = tokio::time::timeout(Duration::from_secs(2), admission)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let Placement::Remote(lease) = placement else {
+            panic!("The ticket must be placed on the remote runner");
+        };
+        assert_eq!(lease.runner(), "fixture-runner");
+        assert_eq!(lease.snapshot(), runner_snapshot);
+        let usage = hub.usage("fixture-runner");
+        assert_eq!((usage.slots, usage.cpus, usage.memory_mib), (1, 2, 4096));
+        drop(registration);
+        assert_eq!(hub.subjects(Some("fixture-runner")), [ticket].into());
+
+        std::fs::write(
+            config.join("intelligences/cli_agent_filesystem_grants.yml"),
+            "documents:\n  - path: Documents/reference\n    access: read\n",
+        )
+        .unwrap();
+        assert!(
+            dispatcher
+                .remote_snapshot(&command, &device)
+                .unwrap()
+                .is_none()
+        );
+        fixture.stop().await;
+    }
+
+    fn image_archive(reference: &str, architecture: &str) -> Vec<u8> {
+        use sha2::{Digest, Sha256};
+
+        fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
+            let mut tar = tar::Builder::new(Vec::new());
+            for (name, content) in files {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(content.len() as u64);
+                header.set_mode(0o644);
+                header.set_cksum();
+                tar.append_data(&mut header, name, *content).unwrap();
+            }
+            tar.into_inner().unwrap()
+        }
+
+        let layer = archive(&[("fixture.txt", b"member runner image\n")]);
+        let diff_id = format!("sha256:{}", loopback_auth::hex(&Sha256::digest(&layer)));
+        let config = serde_json::to_vec(&json!({
+            "architecture": architecture, "os": "linux", "config": {"Cmd": ["/bin/sh"]},
+            "rootfs": {"type": "layers", "diff_ids": [diff_id]},
+        }))
+        .unwrap();
+        let config_name = format!("{}.json", loopback_auth::hex(&Sha256::digest(&config)));
+        let manifest = serde_json::to_vec(&json!([
+            {"Config": config_name, "RepoTags": [reference], "Layers": ["layer.tar"]},
+        ]))
+        .unwrap();
+        archive(&[
+            ("manifest.json", &manifest),
+            (&config_name, &config),
+            ("layer.tar", &layer),
+        ])
+    }
+
+    #[tokio::test]
     async fn dispatcher_resolves_member_override_once_and_carries_the_callers_work_and_run() {
         let root = tempfile::tempdir().unwrap();
         let workspace = root.path().join("workspace");
@@ -630,49 +888,6 @@ mod tests {
         assert_eq!(command.work_kind, "ticket_mention");
         assert_eq!(command.work_identity, "local://ticket/90");
         assert_eq!(command.run_id, command.trace_id);
-
-        let package = gb_base::home::python_package();
-        let routing = Dispatcher {
-            host: Arc::new(Host {
-                package,
-                data: dispatcher.host.data.clone(),
-                home: dispatcher.host.home.clone(),
-                identity_root: dispatcher.host.identity_root.clone(),
-            }),
-            workspace: dispatcher.workspace.clone(),
-            driver: Arc::new(MicroVm),
-            keychain: Arc::new(TestKeys),
-            member: None,
-            remote: None,
-        };
-        std::fs::create_dir_all(config.join("intelligences")).unwrap();
-        let image_config = config.join(gb_config::agent_environment::PATH);
-        std::fs::write(
-            &image_config,
-            format!(
-                "image:\n  reference: example/agent:dev\n  digests:\n    amd64: sha256:{}\n",
-                "b".repeat(64)
-            ),
-        )
-        .unwrap();
-        let allowed = dispatcher.host.home.join("Documents/reference");
-        std::fs::create_dir_all(allowed).unwrap();
-        let device = gb_environment::device::read(&routing.host, &routing.workspace).await;
-        assert!(matches!(
-            routing.remote_snapshot(&command, &device).unwrap(),
-            Some(crate::runner_member::hub::Snapshot::Custom { .. })
-        ));
-        std::fs::write(
-            config.join("intelligences/cli_agent_filesystem_grants.yml"),
-            "documents:\n  - path: Documents/reference\n    access: read\n",
-        )
-        .unwrap();
-        assert!(
-            routing
-                .remote_snapshot(&command, &device)
-                .unwrap()
-                .is_none()
-        );
 
         assert_eq!(
             command.invocation.unwrap().run_id,

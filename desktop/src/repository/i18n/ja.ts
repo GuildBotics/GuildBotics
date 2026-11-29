@@ -776,9 +776,9 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.memberPreparation.reason.image_missing":
     "宣言された独自イメージがランナーのローカルストアにありません。",
   "ci.settings.memberPreparation.reason.image_mismatch":
-    "ローカルの独自イメージの CPU またはダイジェストが宣言と一致しません。",
+    "ローカルの独自イメージの CPU またはダイジェストが宣言と一致しません。ワークスペースのイメージの宣言を確認してください。",
   "ci.settings.memberPreparation.reason.image_architecture":
-    "このランナーの CPU 用のダイジェストが宣言されていない独自イメージがあります。",
+    "このランナーの CPU 用のダイジェストが宣言されていない独自イメージがあります。ワークスペースのイメージの宣言に、この CPU のダイジェストを追加してください。",
   "ci.settings.memberPreparation.reason.snapshot": "スナップショットを準備できませんでした。",
   "ci.settings.jobLimits": "CI のジョブ 1 本",
   "ci.settings.jobLimitsHelp":
