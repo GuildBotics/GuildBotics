@@ -519,7 +519,7 @@ async fn forward(State(state): State<GatewayState>, request: axum::extract::Requ
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1380,6 +1380,31 @@ mod tests {
             record: Arc::new(|_| {}),
             required_io: None,
         }
+    }
+
+    pub(crate) fn save_provider_session(
+        workspace: &std::path::Path,
+        command: &gb_environment::Command,
+        tool: &str,
+        session_id: &str,
+    ) {
+        let mut context = command_context(workspace);
+        context.invocation = broker_invocation(command);
+        context.tools = [tool.to_owned()].into();
+        let key = json!({
+            "person_id": command.person_id,
+            "adapter": tool,
+            "work_kind": command.work_kind,
+            "work_identity": command.work_identity,
+        });
+        let mut record = conversation(&context, "resolve", &json!({"key":key,"policy":"auto"}))
+            .map_err(|error| error.message)
+            .unwrap();
+        record["provider_session_id"] = session_id.into();
+        record["last_run_id"] = "previous-run".into();
+        conversation(&context, "save", &json!({"record":record}))
+            .map_err(|error| error.message)
+            .unwrap();
     }
 
     #[test]

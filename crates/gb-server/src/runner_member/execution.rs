@@ -286,7 +286,7 @@ fn stage(
         } else if mount.readonly && launch.shareable_readonly.contains(&mount.guest) {
             copy(source, &stage)?;
             Source::ReadOnly
-        } else if let Some((adapter, directory, patterns)) = persisted(&catalog, &mount.guest) {
+        } else if let Some((tool, directory, patterns)) = persisted(&catalog, &mount.guest) {
             outputs.push(Output {
                 index,
                 path: source.clone(),
@@ -296,7 +296,7 @@ fn stage(
                 let id = crate::host_window::provider_session_id(
                     &dispatcher.workspace,
                     &command.person_id,
-                    adapter,
+                    tool,
                     &command.work_kind,
                     &command.work_identity,
                 )?;
@@ -381,7 +381,6 @@ fn persisted<'a>(
 ) -> Option<(&'a str, bool, &'a [serde_json::Value])> {
     for item in catalog {
         let provision = &item["provision"];
-        let adapter = provision["session_adapter"].as_str()?;
         let state = provision["state_root"].as_str()?;
         for entry in provision["persisted"]
             .as_array()?
@@ -397,7 +396,7 @@ fn persisted<'a>(
                 )
             {
                 return Some((
-                    adapter,
+                    item["name"].as_str()?,
                     entry.ends_with('/'),
                     provision["session_paths"].as_array()?,
                 ));
@@ -590,20 +589,17 @@ fn io(error: impl std::fmt::Display) -> DispatchFailure {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gb_environment::{Host, Mount, Session};
+    use serde_json::json;
 
-    #[tokio::test]
-    async fn staging_preserves_guest_mounts_and_copies_only_the_allowed_inputs() {
-        use gb_environment::{Host, Mount, Session};
-        use serde_json::json;
-
-        let root = tempfile::tempdir().unwrap();
-        let native = crate::member::native::tests::fixture(root.path());
+    async fn staging_command(root: &Path) -> (Dispatcher, Command) {
+        let native = crate::member::native::tests::fixture(root);
         let dispatcher = Dispatcher {
             keychain: native.keychain.clone(),
             driver: Arc::new(crate::dispatcher::MicroVm),
             host: Arc::new(Host {
                 data: native.data.clone(),
-                home: root.path().join("home"),
+                home: root.join("home"),
                 package: native.package.clone(),
                 identity_root: native.identity_root.clone(),
             }),
@@ -613,27 +609,9 @@ mod tests {
         };
         let run = "1".repeat(32);
         let cwd = gb_environment::run_files::directory(&native.data, &run).unwrap();
-        let clone_root = native.workspace.join(".guildbotics/local/clones/aiko");
-        let diagnostics = native.workspace.join(".guildbotics/local/run");
-        let stand_in = root.path().join("stand-in");
-        let private = native.data.join("private");
-        for path in [
-            &cwd,
-            &clone_root,
-            &diagnostics,
-            &stand_in,
-            &private,
-            &dispatcher.host.home,
-        ] {
+        for path in [&cwd, &dispatcher.host.home] {
             std::fs::create_dir_all(path).unwrap();
         }
-        std::fs::write(clone_root.join("local-only"), "fixture-host-checkout").unwrap();
-        std::fs::write(diagnostics.join("state"), "fixture-diagnostic").unwrap();
-        let identity_config = native.identity_root.join(".guildbotics/config");
-        let excluded = ["fixture-hub-only-credential", "fixture-identity-index"];
-        std::fs::write(private.join("credential"), excluded[0]).unwrap();
-        std::fs::write(identity_config.join("secrets.fixture"), excluded[1]).unwrap();
-        std::fs::write(stand_in.join("ready"), "fixture-stand-in").unwrap();
         let command = Command {
             files: None,
             client_copy: false,
@@ -664,23 +642,48 @@ mod tests {
             cwd,
             pipe: String::new(),
         };
-        let session = Session {
+        (dispatcher, command)
+    }
+
+    fn staging_session(mounts: Vec<Mount>) -> Session {
+        Session {
             guest_process: Default::default(),
             window_url: "http://host.microsandbox.internal:12345".into(),
             window_token: "fixture-window-grant".into(),
             resolved: json!({"fixture":"resolved"}),
-            mounts: vec![Mount {
-                guest: format!("{}/.codex", gb_environment::GUEST_HOME),
-                host: Some(stand_in),
-                readonly: false,
-                quota_mib: None,
-            }],
+            mounts,
             env: vec![],
             ports: vec![12345],
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn staging_preserves_guest_mounts_and_copies_only_the_allowed_inputs() {
+        let root = tempfile::tempdir().unwrap();
+        let (dispatcher, command) = staging_command(root.path()).await;
+        let clone_root = dispatcher.workspace.join(".guildbotics/local/clones/aiko");
+        let diagnostics = dispatcher.workspace.join(".guildbotics/local/run");
+        let stand_in = root.path().join("stand-in");
+        let private = dispatcher.host.data.join("private");
+        for path in [&clone_root, &diagnostics, &stand_in, &private] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        std::fs::write(clone_root.join("local-only"), "fixture-host-checkout").unwrap();
+        std::fs::write(diagnostics.join("state"), "fixture-diagnostic").unwrap();
+        let identity_config = dispatcher.host.identity_root.join(".guildbotics/config");
+        let excluded = ["fixture-hub-only-credential", "fixture-identity-index"];
+        std::fs::write(private.join("credential"), excluded[0]).unwrap();
+        std::fs::write(identity_config.join("secrets.fixture"), excluded[1]).unwrap();
+        std::fs::write(stand_in.join("ready"), "fixture-stand-in").unwrap();
+        let session = staging_session(vec![Mount {
+            guest: format!("{}/.codex", gb_environment::GUEST_HOME),
+            host: Some(stand_in),
+            readonly: false,
+            quota_mib: None,
+        }]);
         let mut launch = gb_environment::launch(
             &dispatcher.host,
-            &native.workspace,
+            &dispatcher.workspace,
             &command,
             None,
             &session,
@@ -696,7 +699,8 @@ mod tests {
         assert_eq!(
             readonly,
             [
-                gb_environment::guest_path(&native.workspace.join(".guildbotics/config")).unwrap(),
+                gb_environment::guest_path(&dispatcher.workspace.join(".guildbotics/config"))
+                    .unwrap(),
                 gb_environment::guest_path(&identity_config.join("team/members")).unwrap(),
                 gb_environment::guest_path(&diagnostics).unwrap(),
                 "/run/guildbotics/resolved".into(),
@@ -785,6 +789,106 @@ mod tests {
             .unwrap();
         assert_eq!(error.to_string(), "unexpected Hub mount for a member run");
         assert!(!staged.path().join(mounts.len().to_string()).exists());
+    }
+
+    #[tokio::test]
+    async fn staging_resumes_sessions_saved_for_each_cli() {
+        let root = tempfile::tempdir().unwrap();
+        let (dispatcher, command) = staging_command(root.path()).await;
+        let catalog = tool_catalog(&dispatcher.host.package).unwrap();
+        assert!(!catalog.is_empty());
+        for item in &catalog {
+            let tool = item["name"].as_str().unwrap();
+            let provision = &item["provision"];
+            let state = provision["state_root"].as_str().unwrap();
+            let leaf = provision["persisted"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .find_map(|path| path.strip_suffix('/'))
+                .unwrap();
+            let source = root.path().join(tool).join(leaf);
+            let session_id = format!("previous-{tool}");
+            let files_for = |id| {
+                provision["session_paths"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|pattern| {
+                        let name = pattern
+                            .as_str()
+                            .unwrap()
+                            .replace("{id}", id)
+                            .replace('*', "fixture");
+                        let path = Path::new("nested").join(&name);
+                        if name.ends_with('/') {
+                            path.join("history.jsonl")
+                        } else {
+                            path
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let previous = files_for(&session_id);
+            let unrelated = files_for("other-work");
+            assert!(!previous.is_empty(), "{tool}");
+            for relative in previous.iter().chain(&unrelated) {
+                let file = source.join(relative);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, tool).unwrap();
+            }
+            let guest = format!("{}/{state}/{leaf}", gb_environment::GUEST_HOME);
+            let session = staging_session(vec![Mount {
+                guest: guest.clone(),
+                host: Some(source),
+                readonly: false,
+                quota_mib: None,
+            }]);
+            let launch = gb_environment::launch(
+                &dispatcher.host,
+                &dispatcher.workspace,
+                &command,
+                None,
+                &session,
+            )
+            .unwrap();
+            let stage_session = |directory: &Path| {
+                let (mounts, _) =
+                    stage(&launch, &session, &dispatcher, &command, directory).unwrap();
+                let index = mounts.iter().position(|mount| mount.at == guest).unwrap();
+                assert!(matches!(mounts[index].source, Source::SessionDir), "{tool}");
+                directory.join(index.to_string())
+            };
+            let fresh = tempfile::tempdir().unwrap();
+            assert_eq!(
+                std::fs::read_dir(stage_session(fresh.path()))
+                    .unwrap()
+                    .count(),
+                0,
+                "{tool}"
+            );
+
+            crate::host_window::tests::save_provider_session(
+                &dispatcher.workspace,
+                &command,
+                tool,
+                &session_id,
+            );
+            let resumed = tempfile::tempdir().unwrap();
+            let staged = stage_session(resumed.path());
+            for relative in previous {
+                assert_eq!(
+                    std::fs::read_to_string(staged.join(&relative))
+                        .unwrap_or_else(|error| panic!("{tool}: {relative:?}: {error}")),
+                    tool,
+                    "{tool}: {relative:?}"
+                );
+            }
+            for relative in unrelated {
+                assert!(!staged.join(&relative).exists(), "{tool}: {relative:?}");
+            }
+        }
     }
 
     #[tokio::test(start_paused = true)]
