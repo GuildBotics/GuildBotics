@@ -1132,6 +1132,24 @@ their snapshot in the shared home. Old `ci.microsandbox.msb_path` entries are
 ignored. The runner periodically removes superseded image versions after
 checking the image tags, the snapshot index, and sandbox references.
 
+After upgrading all runners on a machine and verifying both CI and member
+runs, the machine owner can reclaim the old member VM storage during
+maintenance. Stop all runner processes on the machine first. The old paths
+are relative to `<machine root>/runner/member-runs`:
+
+- `msb`
+- `.guildbotics/local/agent_environment/snapshots`
+
+Compare the resolved locations with every runner's current SDK home, image
+cache, snapshots, CI work directory, and any SDK configuration or storage
+overrides. Take links, junctions, and mount points into account. Leave a
+directory in place if it is still in use or if its ownership or resolved
+location is unclear. Move the unused directories
+aside, then restart the runners and verify that CI and member runs work in
+the shared home before deleting the moved copies. Keep the current SDK home,
+`member-runs/work`, and `member-runs/package`. This cleanup is optional after
+the upgrade.
+
 The job gets private disks at `/work` and `/tmp`. A preparation VM uses the
 job's `io` directory to put the checkout into `/work`. The job cannot access
 the host home, Docker socket, code host data, or secrets. By default the
