@@ -741,6 +741,28 @@ pub(super) async fn serve_commands(
 mod tests {
     use super::*;
 
+    // The SDK binds each process to one runtime home. Give each test that
+    // opens a real store a fresh process so it can use its own temporary home.
+    fn in_isolated_sdk_test_process(test: &str) -> bool {
+        const CHILD: &str = "GUILDBOTICS_MEMBER_WORKER_SDK_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            return true;
+        }
+        let (_, module) = module_path!().split_once("::").expect("a test module path");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{module}::{test}")])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+        false
+    }
+
     #[test]
     fn custom_image_requires_the_declared_cpu_and_configuration_digest() {
         let held = ImageInfo {
@@ -771,6 +793,11 @@ mod tests {
     #[tokio::test]
     async fn member_snapshot_preparation_can_use_the_ci_sdk_home_in_the_same_process() {
         use gb_runner::runner::executor::Microsandbox;
+        if !in_isolated_sdk_test_process(
+            "member_snapshot_preparation_can_use_the_ci_sdk_home_in_the_same_process",
+        ) {
+            return;
+        }
         let directory = tempfile::tempdir().unwrap();
         let home = directory.path().join("configured-ci-home");
         let worker = Worker::new(directory.path().join("member-runs"), home.clone());
@@ -810,6 +837,11 @@ mod tests {
         };
         use tokio::sync::oneshot;
 
+        if !in_isolated_sdk_test_process(
+            "preparation_reports_actual_work_and_keeps_the_last_state_during_checks",
+        ) {
+            return;
+        }
         let root = tempfile::tempdir().unwrap();
         let home = runtime::home(root.path());
         for file in runtime::placed_files(&home) {
