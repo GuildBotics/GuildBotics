@@ -471,6 +471,10 @@ function RunnerConfiguration({ runner }: { runner: CiRunner }) {
   const t = useT();
   const label = useRunnerLabel();
   const { limits } = runner;
+  const preparation =
+    runner.member_runs_enabled && runner.connection === "online" && runner.version_matches
+      ? runner.member_run_preparation
+      : null;
   const [form, setForm] = useState<LimitsForm>(limits);
   // Saved limits that change (another tab, a restart) replace the form's.
   const [shown, setShown] = useState(limits);
@@ -504,6 +508,18 @@ function RunnerConfiguration({ runner }: { runner: CiRunner }) {
         onChange={(e) => toggleMemberRuns.mutate(e.currentTarget.checked)}
       />
       {toggleMemberRuns.isError && <ErrorMessage error={toggleMemberRuns.error} />}
+      {preparation?.state === "preparing" && (
+        <Text size="sm" c="dimmed" role="status">
+          {t("ci.settings.memberPreparation.preparing")}
+        </Text>
+      )}
+      {preparation?.state === "failed" && (
+        <Text size="sm" c="var(--color-danger-text)" role="status">
+          {t("ci.settings.memberPreparation.failed", {
+            reason: t(`ci.settings.memberPreparation.reason.${preparation.reason}`),
+          })}
+        </Text>
+      )}
       <Text size="xs" c="dimmed" mt="md" mb="xs">
         {t(`ci.settings.limitsSource.${runner.limits_source}`)}
       </Text>

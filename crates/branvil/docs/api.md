@@ -1267,7 +1267,13 @@ attempts are not interrupted by changes in class.
   "total_memory_mib","available_memory_mib"}`. It records a report even when
   there is no work or `accept` is false. The
   runner reports its build, the concurrency it read, and the number of locally
-  held attempts, including when idle or at capacity. The Hub returns `204`
+  held attempts, including when idle or at capacity. The optional `member_runs`
+  inventory contains `snapshot` (the recipe name eligible for new assignments
+  or `null`), `checkouts` (checkout keys), and `preparation`. The preparation
+  state is `null`, `{"state":"preparing"}`, `{"state":"ready"}`, or
+  `{"state":"failed","reason":"check"|"runtime"|"package"|"snapshot"}`.
+  Periodic checks retain the displayed state while checking for changes.
+  The Hub returns `204`
   when the runner did not ask for work, the version differs, the executor is
   unavailable, the Hub's current concurrency has been reached, no compatible
   attempt fits the reported capacity, or the service is stopping. Otherwise it returns:
@@ -1570,7 +1576,10 @@ the rest of the file, and take effect immediately. The Hub uses the shared image
   `runner` includes the diagnostics' runner section (below). Each row adds a
   `missing_images` array of tags named by default-branch pipelines without a
   matching image in the runner's last reported inventory for its CPU. The
-  field is `null` before the first report. Top-level `limits` are the Hub
+  field is `null` before the first report. Runner rows include
+  `member_run_preparation` from the latest claim report when member runs are
+  enabled, the runner is online, and its version matches the Hub. Otherwise
+  the field is `null`. Top-level `limits` are the Hub
   defaults from `[ci.executor]`. `executor.msb` is the
   msb the runner would use (`null` with the reason in `problem`). `cached` are
   the images of the cache; `reference` is the tag a pipeline writes as

@@ -41,6 +41,7 @@ const HUB_RUNNER: CiRunner = {
   name: "hub-runner",
   ci_state: "enabled",
   member_runs_enabled: true,
+  member_run_preparation: null,
   connection: "online",
   last_seen_at: "2026-10-18T05:00:00.000Z",
   executor: "microsandbox",
@@ -74,6 +75,7 @@ const NEW_RUNNER: CiRunner = {
   name: "new-runner",
   ci_state: "enabled",
   member_runs_enabled: false,
+  member_run_preparation: null,
   connection: "never_seen",
   last_seen_at: null,
   executor: null,
@@ -551,6 +553,79 @@ describe("CI settings", () => {
     await waitFor(() => expect(toggle).toBeChecked());
     expect(fake.calls("PUT", path)[0]?.body).toEqual({ enabled: true });
     expect(screen.getByRole("switch", { name: "CI" })).toBeChecked();
+  });
+
+  it.each([
+    {
+      language: "en" as const,
+      preparing: "Preparing the snapshot.",
+      failed: "Could not prepare the guest code. The runner will retry automatically.",
+    },
+    {
+      language: "ja" as const,
+      preparing: "スナップショットを準備しています。",
+      failed: "ゲストのコードを準備できませんでした。ランナーが自動でやり直します。",
+    },
+  ])("shows member snapshot preparation in $language", async ({ language, preparing, failed }) => {
+    fakeApi({
+      ...SHELL,
+      "GET /api/v1/admin/ci": json(200, {
+        ...CI,
+        runner: {
+          ...CI.runner,
+          runners: [
+            {
+              ...REMOTE_RUNNER,
+              connection: "online",
+              version_matches: true,
+              member_runs_enabled: true,
+              member_run_preparation: { state: "preparing" },
+            },
+            {
+              ...HUB_RUNNER,
+              name: "failed-runner",
+              member_run_preparation: { state: "failed", reason: "package" },
+            },
+          ],
+        },
+      }),
+    });
+    const user = userEvent.setup();
+    renderApp("/settings/repositories/ci", language);
+    expect(await screen.findByText((value) => value.startsWith(preparing))).toHaveAttribute(
+      "role",
+      "status",
+    );
+    await user.click(screen.getByRole("radio", { name: "failed-runner" }));
+    expect(screen.getByText(failed)).toHaveAttribute("role", "status");
+    expect(screen.queryByText((value) => value.startsWith(preparing))).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { member_run_preparation: { state: "ready" } },
+    { member_runs_enabled: false },
+    { connection: "offline" },
+    { version_matches: false },
+  ])("hides member snapshot preparation for %j", async (change) => {
+    fakeApi({
+      ...SHELL,
+      "GET /api/v1/admin/ci": json(200, {
+        ...CI,
+        runner: {
+          ...CI.runner,
+          runners: [
+            {
+              ...HUB_RUNNER,
+              member_run_preparation: { state: "failed", reason: "snapshot" },
+              ...change,
+            },
+          ],
+        },
+      }),
+    });
+    renderApp("/settings/repositories/ci");
+    await screen.findByRole("switch", { name: "Member runs" });
+    expect(screen.queryByText(/snapshot|retry automatically/i)).not.toBeInTheDocument();
   });
 
   it("switches CI for the selected runner and shows draining separately from contact", async () => {

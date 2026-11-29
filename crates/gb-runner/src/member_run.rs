@@ -7,6 +7,24 @@ pub const LEASE_SECS: u64 = 60;
 pub struct Inventory {
     pub snapshot: Option<String>,
     pub checkouts: Vec<String>,
+    pub preparation: Option<PreparationState>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PreparationState {
+    Preparing,
+    Ready,
+    Failed { reason: PreparationFailure },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PreparationFailure {
+    Check,
+    Runtime,
+    Package,
+    Snapshot,
 }
 
 #[derive(Clone, Deserialize, Serialize)]

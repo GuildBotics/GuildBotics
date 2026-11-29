@@ -1522,6 +1522,7 @@ mod tests {
             member_runs: Some(gb_runner::member_run::Inventory {
                 snapshot: Some("fixture-image".into()),
                 checkouts: vec![],
+                preparation: None,
             }),
         };
         let request = |report: &RunnerReport| {
