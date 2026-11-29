@@ -43,6 +43,31 @@ describe("Markdown rendering", () => {
     expect(html).toContain("<code>code</code>");
   });
 
+  it("displays task status and quotations from the resolved ticket body", async () => {
+    const source = "- [x] 終えた手順\n- [ ] 残りの手順\n\n> 引用した文\n\n引用のあとの文";
+    fakeApi({
+      [`POST ${endpoint}`]: json(200, {
+        markdown: `${source}\n\n<input type="checkbox"><button>送信</button>`,
+      }),
+    });
+    const { client, container } = markdownView(source);
+    await waitFor(() =>
+      expect(client.getQueryData(keys.markdown("acme/demo", source))).toBeDefined(),
+    );
+    const completed = screen.getByRole("checkbox", { checked: true });
+    const remaining = screen.getByRole("checkbox", { checked: false });
+    expect(completed.closest("li")).toHaveTextContent("終えた手順");
+    expect(remaining.closest("li")).toHaveTextContent("残りの手順");
+    expect(completed).toBeDisabled();
+    expect(remaining).toBeDisabled();
+    await userEvent.click(remaining);
+    expect(remaining).not.toBeChecked();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "送信" })).toBeNull();
+    expect(container.querySelector("blockquote")).toHaveTextContent("引用した文");
+    expect(container.querySelector("blockquote + p")).toHaveTextContent("引用のあとの文");
+  });
+
   it("removes scripts, event handlers, and dangerous URLs", () => {
     const html = renderMarkdown(
       [
