@@ -278,11 +278,18 @@ impl Hub {
         };
         match route {
             MemberRunnerRoute::Preparation { enabled } => {
-                let snapshot = gb_environment::recipe::Recipe::load(
-                    &gb_base::home::python_package().join("templates"),
-                )
-                .ok()
-                .map(|recipe| recipe.name(None));
+                let snapshot = enabled
+                    .then(|| {
+                        gb_environment::recipe::Recipe::load(
+                            &gb_base::home::python_package().join("templates"),
+                        )
+                        .map(|recipe| recipe.name(None))
+                        .inspect_err(|error| {
+                            tracing::warn!("cannot read the member snapshot recipe: {error}")
+                        })
+                        .ok()
+                    })
+                    .flatten();
                 axum::Json(Preparation {
                     version: gb_base::BUILD_VERSION.into(),
                     enabled,
@@ -633,6 +640,7 @@ mod tests {
             member_runs: Some(Inventory {
                 snapshot: Some("recipe".into()),
                 checkouts: vec!["cached".into()],
+                preparation: None,
             }),
         }
     }

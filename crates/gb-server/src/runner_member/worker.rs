@@ -7,9 +7,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use anyhow::Context as _;
 use gb_environment::{guest_process, runtime};
 use gb_runner::{
-    member_run::{Claim, Inventory, Preparation},
+    member_run::{Claim, Inventory, Preparation, PreparationFailure, PreparationState},
     runner::{Api, ApiError, MemberRuns},
 };
 use tokio::sync::mpsc;
@@ -33,6 +34,20 @@ struct State {
     updating: bool,
     next_check: Option<Instant>,
     snapshot: Option<String>,
+    preparation: Option<PreparationState>,
+}
+
+impl State {
+    fn finish(&mut self, result: Result<Option<String>, PreparationFailure>) {
+        self.preparation = match &result {
+            Ok(Some(_)) => Some(PreparationState::Ready),
+            Ok(None) => None,
+            Err(reason) => Some(PreparationState::Failed { reason: *reason }),
+        };
+        self.snapshot = result.ok().flatten();
+        self.updating = false;
+        self.next_check = Some(Instant::now() + Duration::from_secs(20));
+    }
 }
 
 impl Worker {
@@ -65,22 +80,21 @@ impl MemberRuns for Worker {
                 self.runtime.clone(),
             );
             tokio::spawn(async move {
-                let snapshot = match prepare(&api, &root, &runtime).await {
-                    Ok(snapshot) => snapshot,
-                    Err(error) => {
-                        tracing::warn!("cannot prepare member VM: {error}");
-                        None
-                    }
-                };
-                let mut state = state.lock().unwrap();
-                state.snapshot = snapshot;
-                state.updating = false;
-                state.next_check = Some(Instant::now() + Duration::from_secs(20));
+                let mut stage = PreparationFailure::Check;
+                let result = prepare(&api, &root, &runtime, &state, &mut stage)
+                    .await
+                    .map_err(|error| {
+                        tracing::warn!(?stage, "cannot prepare member VM: {error:#}");
+                        stage
+                    });
+                state.lock().unwrap().finish(result);
             });
         }
         Inventory {
+            // Hold admission until the check confirms the snapshot still matches.
             snapshot: (!state.updating).then(|| state.snapshot.clone()).flatten(),
             checkouts: slots(&self.root.join("work")),
+            preparation: state.preparation,
         }
     }
 
@@ -134,7 +148,13 @@ async fn checked(request: reqwest::RequestBuilder) -> anyhow::Result<reqwest::Re
     Ok(response)
 }
 
-async fn prepare(api: &Api, root: &Path, runtime_source: &Path) -> anyhow::Result<Option<String>> {
+async fn prepare(
+    api: &Api,
+    root: &Path,
+    runtime_source: &Path,
+    state: &Arc<Mutex<State>>,
+    stage: &mut PreparationFailure,
+) -> anyhow::Result<Option<String>> {
     let status: Preparation = checked(api.member_request(reqwest::Method::GET, "preparation"))
         .await?
         .json()
@@ -143,12 +163,18 @@ async fn prepare(api: &Api, root: &Path, runtime_source: &Path) -> anyhow::Resul
         status.version == gb_base::BUILD_VERSION,
         "member VM package version differs from runner"
     );
-    let Some(name) = status.snapshot.filter(|_| status.enabled) else {
+    if !status.enabled {
         return Ok(None);
-    };
-    std::fs::create_dir_all(root)?;
+    }
+    let name = status
+        .snapshot
+        .context("Hub did not provide a member snapshot recipe")?;
+    let preparing = || state.lock().unwrap().preparation = Some(PreparationState::Preparing);
+    *stage = PreparationFailure::Runtime;
     let home = runtime::home(root);
     if runtime::ready(&home).is_err() {
+        preparing();
+        std::fs::create_dir_all(root)?;
         let sources = runtime::placed_files(runtime_source);
         if !sources[1].is_file() && cfg!(target_os = "linux") {
             let parent = sources[1].parent().unwrap();
@@ -156,8 +182,10 @@ async fn prepare(api: &Api, root: &Path, runtime_source: &Path) -> anyhow::Resul
         }
         runtime::doctor(&home, runtime_source).map_err(|e| anyhow::anyhow!("{e:?}"))?;
     }
+    *stage = PreparationFailure::Package;
     let package = package_at(root);
     if !package.is_dir() {
+        preparing();
         let response = checked(api.member_request(reqwest::Method::GET, "package")).await?;
         anyhow::ensure!(
             response
@@ -179,7 +207,9 @@ async fn prepare(api: &Api, root: &Path, runtime_source: &Path) -> anyhow::Resul
         recipe.name(None) == name,
         "member snapshot recipe differs from Hub"
     );
+    *stage = PreparationFailure::Snapshot;
     if gb_environment::snapshot::ready(root, &name).is_err() {
+        let state = state.clone();
         gb_environment::snapshot::build(
             root,
             &name,
@@ -188,6 +218,7 @@ async fn prepare(api: &Api, root: &Path, runtime_source: &Path) -> anyhow::Resul
                 let home = home.clone();
                 let recipe = recipe.clone();
                 async move {
+                    state.lock().unwrap().preparation = Some(PreparationState::Preparing);
                     runtime::build_snapshot(
                         runtime::Build {
                             home: &home,
@@ -591,6 +622,132 @@ pub(super) async fn serve_commands(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn preparation_reports_actual_work_and_keeps_the_last_state_during_checks() {
+        use axum::{
+            Json, Router, extract::Path as RequestPath, http::StatusCode, response::IntoResponse,
+            routing::get,
+        };
+        use tokio::sync::oneshot;
+
+        let root = tempfile::tempdir().unwrap();
+        let home = runtime::home(root.path());
+        for file in runtime::placed_files(&home) {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"").unwrap();
+        }
+        std::fs::write(home.join("version"), runtime::RUNTIME_VERSION).unwrap();
+        let package = tempfile::tempdir().unwrap();
+        let templates = package.path().join("templates");
+        let environment = templates.join("environment");
+        std::fs::create_dir_all(&environment).unwrap();
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../guildbotics/templates/environment");
+        for name in ["recipe.json", "cli_provision.json", "requirements.txt"] {
+            std::fs::copy(source.join(name), environment.join(name)).unwrap();
+        }
+        let snapshot = gb_environment::recipe::Recipe::load(&templates)
+            .unwrap()
+            .name(None);
+        std::fs::create_dir_all(
+            gb_environment::snapshot::snapshots_dir(root.path()).join(&snapshot),
+        )
+        .unwrap();
+        let preparation = Preparation {
+            version: gb_base::BUILD_VERSION.into(),
+            enabled: true,
+            snapshot: Some(snapshot.clone()),
+        };
+        let packed = transfer::pack(package.path()).unwrap();
+
+        let (requests, mut incoming) = mpsc::channel(1);
+        let app = Router::new().route(
+            "/api/v1/runner/member-runs/{kind}",
+            get(move |RequestPath(kind): RequestPath<String>| async move {
+                let (reply, response) = oneshot::channel::<axum::response::Response>();
+                requests.send((kind, reply)).await.unwrap();
+                response.await.unwrap()
+            }),
+        );
+        let listener = relay_listener(0).await.unwrap();
+        let api = Api::new(
+            &format!("http://{}", listener.local_addr().unwrap()),
+            "fixture",
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let worker = Worker::new(root.path().into(), home);
+        let check_again = || worker.state.lock().unwrap().next_check = Some(Instant::now());
+        async fn settled(worker: &Worker, api: &Api) -> Inventory {
+            while worker.state.lock().unwrap().updating {
+                tokio::task::yield_now().await;
+            }
+            worker.inventory(api)
+        }
+
+        let result = tokio::time::timeout(Duration::from_secs(5), async {
+            assert_eq!(worker.inventory(&api).preparation, None);
+            for retry in [false, true] {
+                let (kind, reply) = incoming.recv().await.unwrap();
+                assert_eq!(kind, "preparation");
+                let previous = retry.then_some(PreparationState::Failed {
+                    reason: PreparationFailure::Package,
+                });
+                assert_eq!(worker.inventory(&api).preparation, previous);
+                assert!(reply.send(Json(&preparation).into_response()).is_ok());
+                let (kind, reply) = incoming.recv().await.unwrap();
+                assert_eq!(kind, "package");
+                let report = worker.inventory(&api);
+                assert_eq!(report.preparation, Some(PreparationState::Preparing));
+                assert_eq!(report.snapshot, None);
+                if retry {
+                    let headers = [("x-guildbotics-version", gb_base::BUILD_VERSION)];
+                    assert!(
+                        reply
+                            .send((headers, packed.clone()).into_response())
+                            .is_ok()
+                    );
+                } else {
+                    assert!(
+                        reply
+                            .send(StatusCode::SERVICE_UNAVAILABLE.into_response())
+                            .is_ok()
+                    );
+                    let report = settled(&worker, &api).await;
+                    assert_eq!(
+                        serde_json::to_value(&report).unwrap()["preparation"],
+                        serde_json::json!({"state":"failed","reason":"package"})
+                    );
+                    assert_eq!(report.snapshot, None);
+                    check_again();
+                    worker.inventory(&api);
+                }
+            }
+            let report = settled(&worker, &api).await;
+            assert_eq!(report.preparation, Some(PreparationState::Ready));
+            assert_eq!(report.snapshot.as_deref(), Some(snapshot.as_str()));
+
+            check_again();
+            assert_eq!(
+                worker.inventory(&api).preparation,
+                Some(PreparationState::Ready)
+            );
+            let (kind, reply) = incoming.recv().await.unwrap();
+            assert_eq!(kind, "preparation");
+            assert_eq!(
+                worker.inventory(&api).preparation,
+                Some(PreparationState::Ready)
+            );
+            assert!(reply.send(Json(&preparation).into_response()).is_ok());
+            assert_eq!(
+                settled(&worker, &api).await.preparation,
+                Some(PreparationState::Ready)
+            );
+        })
+        .await;
+        server.abort();
+        result.unwrap();
+    }
 
     #[tokio::test]
     async fn runner_relay_listens_only_on_ipv4_loopback() {

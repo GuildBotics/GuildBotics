@@ -653,6 +653,10 @@ export interface CiRunner {
   name: string;
   ci_state: "enabled" | "draining" | "disabled";
   member_runs_enabled: boolean;
+  member_run_preparation:
+    | { state: "preparing" | "ready" }
+    | { state: "failed"; reason: "check" | "runtime" | "package" | "snapshot" }
+    | null;
   connection: "online" | "offline" | "never_seen";
   last_seen_at: string | null;
   running_jobs: number;

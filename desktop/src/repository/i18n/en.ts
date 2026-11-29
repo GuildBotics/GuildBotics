@@ -765,6 +765,13 @@ export const en = {
   "ci.settings.memberRunsSwitch": "Member runs",
   "ci.settings.memberRunsSwitchHelp":
     "Allow this machine to start new member runs. Runs already in progress continue when this is off.",
+  "ci.settings.memberPreparation.preparing":
+    "Preparing the snapshot. This runner will start accepting member runs once the snapshot is ready.",
+  "ci.settings.memberPreparation.failed": "{{reason}} The runner will retry automatically.",
+  "ci.settings.memberPreparation.reason.check": "Could not check the snapshot requirements.",
+  "ci.settings.memberPreparation.reason.runtime": "Could not prepare the VM runtime.",
+  "ci.settings.memberPreparation.reason.package": "Could not prepare the guest code.",
+  "ci.settings.memberPreparation.reason.snapshot": "Could not prepare the snapshot.",
   "ci.settings.jobLimits": "One CI job",
   "ci.settings.jobLimitsHelp": "Each new CI job uses the saved VM resources and limits.",
   "ci.settings.connectedRunnersDisabled": ciMessages.en.connected_runners_disabled,

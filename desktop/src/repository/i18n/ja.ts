@@ -766,6 +766,14 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.memberRunsSwitch": "メンバーの run",
   "ci.settings.memberRunsSwitchHelp":
     "このマシンで新しいメンバーの run を開始します。無効にしても、実行中の run は完了まで続きます。",
+  "ci.settings.memberPreparation.preparing":
+    "スナップショットを準備しています。準備ができると、このランナーはメンバーの run を受け付けます。",
+  "ci.settings.memberPreparation.failed": "{{reason}}ランナーが自動でやり直します。",
+  "ci.settings.memberPreparation.reason.check":
+    "スナップショットの準備に必要な情報を確認できませんでした。",
+  "ci.settings.memberPreparation.reason.runtime": "VM ランタイムを準備できませんでした。",
+  "ci.settings.memberPreparation.reason.package": "ゲストのコードを準備できませんでした。",
+  "ci.settings.memberPreparation.reason.snapshot": "スナップショットを準備できませんでした。",
   "ci.settings.jobLimits": "CI のジョブ 1 本",
   "ci.settings.jobLimitsHelp":
     "保存した VM リソースと上限は、次に始める CI ジョブから適用されます。",

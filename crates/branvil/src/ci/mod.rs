@@ -1814,6 +1814,12 @@ impl Ci {
             let (limits, limits_source) = self.inner.settings.runner_limits(&member.name);
             let running_jobs = running.get(&key).copied().unwrap_or(0);
             let ci_enabled = self.settings().ci_enabled(&member.name);
+            let member_runs_enabled = self.settings().member_runs_enabled(&member.name);
+            let member_run_preparation = report
+                .filter(|r| {
+                    member_runs_enabled && connection == "online" && r.matches_hub_version()
+                })
+                .and_then(|r| r.member_runs.as_ref()?.preparation);
             let ci_state = match (ci_enabled, running_jobs) {
                 (true, _) => "enabled",
                 (false, 0) => "disabled",
@@ -1822,7 +1828,8 @@ impl Ci {
             rows.push(serde_json::json!({
                 "name": member.name,
                 "ci_state": ci_state,
-                "member_runs_enabled": self.settings().member_runs_enabled(&member.name),
+                "member_runs_enabled": member_runs_enabled,
+                "member_run_preparation": member_run_preparation,
                 "connection": connection,
                 "last_seen_at": seen.map(|r| &r.last_seen_at),
                 "running_jobs": running_jobs,
@@ -2218,6 +2225,79 @@ mod tests {
             ram_unsupported_images: Default::default(),
             member_runs: None,
         }
+    }
+
+    #[tokio::test]
+    async fn runner_diagnostics_shows_current_member_run_preparation() {
+        use crate::domain::members::{NewMember, insert_member};
+        use gb_runner::member_run::{Inventory, PreparationFailure, PreparationState};
+        use serde_json::{Value, json};
+
+        let (_dir, ci, _) = setup();
+        let runner = "remote-runner";
+        ci.inner
+            .store
+            .write(move |w| {
+                insert_member(
+                    w,
+                    &NewMember {
+                        name: runner.into(),
+                        kind: MemberKind::Runner,
+                        display_name: None,
+                    },
+                )
+            })
+            .await
+            .unwrap();
+        ci.set_runner_member_runs(runner, true).await.unwrap();
+        let view = || async {
+            let view = ci.runner_diagnostics(Some(&[])).await.unwrap();
+            view["runners"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["name"] == runner)
+                .unwrap()["member_run_preparation"]
+                .clone()
+        };
+        let mut report = runner_report();
+        assert_eq!(view().await, Value::Null);
+        let failed = PreparationState::Failed {
+            reason: PreparationFailure::Snapshot,
+        };
+        let failed_json = json!({"state":"failed","reason":"snapshot"});
+        for (state, expected) in [
+            (PreparationState::Preparing, json!({"state":"preparing"})),
+            (failed, failed_json.clone()),
+            (PreparationState::Preparing, json!({"state":"preparing"})),
+            (PreparationState::Ready, json!({"state":"ready"})),
+        ] {
+            report.member_runs = Some(Inventory {
+                preparation: Some(state),
+                ..Default::default()
+            });
+            ci.report_runner(runner, "", report.clone());
+            assert_eq!(view().await, expected);
+        }
+
+        report.member_runs.as_mut().unwrap().preparation = Some(failed);
+        ci.report_runner(runner, "", report.clone());
+        ci.set_runner_member_runs(runner, false).await.unwrap();
+        assert_eq!(view().await, Value::Null);
+        ci.set_runner_member_runs(runner, true).await.unwrap();
+        ci.report_runner(runner, "", report.clone());
+        assert_eq!(view().await, failed_json);
+        ci.inner
+            .runners
+            .lock()
+            .unwrap()
+            .get_mut(runner)
+            .unwrap()
+            .seen -= Duration::from_secs(ci.config().runner_absent_secs + 1);
+        assert_eq!(view().await, Value::Null);
+        report.version = "another-build".into();
+        ci.report_runner(runner, "", report);
+        assert_eq!(view().await, Value::Null);
     }
 
     #[tokio::test]
