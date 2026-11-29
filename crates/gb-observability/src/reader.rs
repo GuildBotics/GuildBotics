@@ -1,6 +1,7 @@
 //! Reading the index and command transcripts written by either host.
 
 use crate::diagnostics::{Diagnostics, read_records, safe_id};
+use crate::runs::RunStore;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,15 +55,19 @@ impl Diagnostics {
             .join(format!("{}.jsonl", crate::diagnostics::safe_id(id)))
             .is_file()
     }
-    fn completion_summaries(&self) -> BTreeMap<(String, String), String> {
+    fn run_store(&self) -> Option<RunStore> {
         let workspace = self
             .index
             .parent()
             .and_then(|p| p.parent())
             .and_then(|p| p.parent())
-            .and_then(|p| p.parent());
-        workspace
-            .and_then(|w| crate::runs::RunStore::open(w).summaries_by_subject().ok())
+            .and_then(|p| p.parent())?;
+        Some(RunStore::open(workspace))
+    }
+
+    fn completion_summaries(&self) -> BTreeMap<(String, String), String> {
+        self.run_store()
+            .and_then(|runs| runs.summaries_by_subject().ok())
             .unwrap_or_default()
     }
     fn indexed(&self) -> std::io::Result<Vec<Value>> {
@@ -210,6 +215,11 @@ impl Diagnostics {
             ))
         });
         summaries.truncate(limit);
+        if let Some(runs) = self.run_store() {
+            for summary in &mut summaries {
+                add_runner(&runs, summary);
+            }
+        }
         Ok(json!({"traces":summaries}))
     }
 
@@ -250,7 +260,7 @@ impl Diagnostics {
             "{}.jsonl",
             safe_id(id.strip_prefix("system:").unwrap_or(id))
         ));
-        let summary = if id.starts_with("system:") {
+        let mut summary = if id.starts_with("system:") {
             system_summaries(&self.indexed()?, true)
                 .into_iter()
                 .find(|s| s["trace_id"] == id)
@@ -269,6 +279,9 @@ impl Diagnostics {
                 })
             }
         };
+        if let Some(runs) = self.run_store() {
+            add_runner(&runs, &mut summary);
+        }
         let mut records: Vec<Value> = read_records(&path)?
             .into_iter()
             .map(Value::Object)
@@ -298,6 +311,20 @@ impl Diagnostics {
         Ok(
             json!({"trace_id":id,"summary":summary,"records":records.iter().map(record).collect::<Vec<_>>(),"transcript_available":path.is_file()}),
         )
+    }
+}
+
+fn add_runner(runs: &RunStore, summary: &mut Value) {
+    let id = text(summary, "trace_id");
+    if !id.is_empty()
+        && !id.starts_with("system:")
+        && let Ok(Some(mut run)) = runs.read(id)
+        && let Some(runner) = run
+            .attributes
+            .remove("runner")
+            .filter(|name| !name.is_empty())
+    {
+        summary["runner"] = runner.into();
     }
 }
 

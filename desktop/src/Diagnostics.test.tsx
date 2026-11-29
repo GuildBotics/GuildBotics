@@ -21,9 +21,11 @@ import {
   type DiagnosticCheck,
   type MemoryEvent,
   type ScenarioDiagnosticsResponse,
+  type TraceSummary,
   type TranscriptSettingsStatus,
 } from "./api/client";
 import i18n from "./i18n";
+import { members } from "./repository/api/endpoints";
 import { makeTraceRecord } from "./test/factories";
 import { configStatus, projectConfig, runtimeStatus } from "./test/factories";
 import { renderWithProviders } from "./test/render";
@@ -37,6 +39,11 @@ if (!Element.prototype.scrollIntoView) {
 }
 
 vi.mock("./setup/SetupPage", () => ({ SetupPage: () => <div>Setup Mock</div> }));
+
+vi.mock("./repository/api/endpoints", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./repository/api/endpoints")>();
+  return { ...actual, members: { ...actual.members, list: vi.fn() } };
+});
 
 vi.mock("./api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./api/client")>();
@@ -72,6 +79,18 @@ vi.mock("./api/client", async (importOriginal) => {
 });
 
 beforeEach(() => {
+  vi.mocked(members.list).mockResolvedValue({
+    items: [
+      {
+        name: "runner-local",
+        display_name: "Build desktop",
+        kind: "runner",
+        accounts: [],
+        reviewers: [],
+      },
+    ],
+    complete: true,
+  });
   vi.mocked(getConfigStatus).mockReset().mockResolvedValue(configStatus());
   vi.mocked(getTeam)
     .mockReset()
@@ -350,6 +369,43 @@ describe("Diagnostics memory tab", () => {
 });
 
 describe("Diagnostics executions tab", () => {
+  it("shows the execution place on the trace cards when recorded", async () => {
+    const user = userEvent.setup();
+    const traces = [
+      executionSummary("hub", { runner: "hub-runner", status: "running" }),
+      executionSummary("remote", { runner: "runner-local" }),
+      executionSummary("waiting", { status: "running" }),
+    ];
+    vi.mocked(getTraces).mockResolvedValue({ traces });
+    vi.mocked(getTraceDetail).mockImplementation(async (id) => ({
+      trace_id: id,
+      summary: traces.find((trace) => trace.trace_id === id) ?? null,
+      records: [],
+    }));
+
+    renderApp("/diagnostics?tab=executions");
+    for (const [id, label] of [
+      ["hub", "Hub"],
+      ["remote", "Runner Build desktop"],
+      ["waiting", null],
+    ] as const) {
+      const card = await screen.findByRole("button", { name: new RegExp(`Task ${id}`) });
+      if (label) {
+        expect(await within(card).findByText(label, { exact: true })).toBeVisible();
+      } else {
+        expect(within(card).queryByText(/^(Hub$|Runner )/)).not.toBeInTheDocument();
+      }
+      await user.click(card);
+      await screen.findByText(`Task ${id}`, { selector: ".exec-summary p" });
+      const summaryLabel = { exact: true, selector: ".exec-summary span" };
+      if (label) {
+        expect(await screen.findByText(label, summaryLabel)).toBeVisible();
+      } else {
+        expect(screen.queryByText(/^(Hub$|Runner )/, summaryLabel)).not.toBeInTheDocument();
+      }
+    }
+  });
+
   it("titles a trace by its work target and keeps the command as a subtitle", async () => {
     const user = userEvent.setup();
     vi.mocked(getTraces).mockResolvedValue({
@@ -604,22 +660,9 @@ describe("Diagnostics executions tab", () => {
   it("opens a combined execution timeline from trace_ids query parameters", async () => {
     vi.mocked(getTraceDetail).mockImplementation(async (traceId: string) => ({
       trace_id: traceId,
-      summary: {
-        trace_id: traceId,
-        source: "manual",
-        person_id: "alice",
-        command: traceId === "trace-a" ? "first task" : "second task",
-        workflow: "",
-        title: "",
-        started_at: traceId === "trace-a" ? "2026-06-12T00:00:01Z" : "2026-06-12T00:00:03Z",
-        updated_at: traceId === "trace-a" ? "2026-06-12T00:00:02Z" : "2026-06-12T00:00:04Z",
-        status: "success",
-        event_count: 1,
-        log_count: 0,
-        error_count: 0,
-        span_count: 0,
-        attributes: {},
-      },
+      summary: executionSummary(traceId, {
+        runner: traceId === "trace-a" ? "hub-runner" : "runner-local",
+      }),
       records: [
         makeTraceRecord({
           trace_id: traceId,
@@ -630,16 +673,20 @@ describe("Diagnostics executions tab", () => {
       ],
     }));
 
-    renderApp("/diagnostics?tab=executions&trace_ids=trace-a%2Ctrace-b");
+    renderApp("/diagnostics?tab=executions&trace_ids=trace-a%2Ctrace-b%2Ctrace-c");
 
     expect(
       (await screen.findAllByText(t("diagnostics.executions.compositeTitle"))).length,
     ).toBeGreaterThan(0);
     expect((await screen.findAllByText("second.record")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("first.record").length).toBeGreaterThan(0);
+    const summaryLabel = { exact: true, selector: ".exec-summary span" };
+    expect(await screen.findByText("Hub", summaryLabel)).toBeVisible();
+    expect(screen.getAllByText("Runner Build desktop", summaryLabel)).toHaveLength(1);
     await waitFor(() => {
       expect(vi.mocked(getTraceDetail)).toHaveBeenCalledWith("trace-a");
       expect(vi.mocked(getTraceDetail)).toHaveBeenCalledWith("trace-b");
+      expect(vi.mocked(getTraceDetail)).toHaveBeenCalledWith("trace-c");
     });
   });
 
@@ -1051,6 +1098,26 @@ async function openTab(user: ReturnType<typeof userEvent.setup>, name: string) {
 
 function renderApp(initialPath = "/diagnostics") {
   return renderWithProviders(<App />, { router: "memory", initialPath });
+}
+
+function executionSummary(traceId: string, overrides: Partial<TraceSummary> = {}): TraceSummary {
+  return {
+    trace_id: traceId,
+    source: "routine",
+    person_id: "alice",
+    command: "workflows/demo",
+    workflow: "",
+    title: `Task ${traceId}`,
+    started_at: "2026-06-12T00:00:01Z",
+    updated_at: "2026-06-12T00:00:03Z",
+    status: "success",
+    event_count: 1,
+    log_count: 0,
+    error_count: 0,
+    span_count: 0,
+    attributes: {},
+    ...overrides,
+  };
 }
 
 function transcriptSettings(

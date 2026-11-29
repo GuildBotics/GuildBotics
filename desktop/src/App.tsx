@@ -126,6 +126,7 @@ import { href, parseRoute, workspacePath } from "./repository/router/routes";
 import { useCurrentWorkspace } from "./repository/workspace";
 import { WorkspaceNavLink } from "./ui/workspaceLinks";
 import { ChangeStreamLost } from "./repository/query/events";
+import { useRunnerLabel } from "./repository/query/hooks";
 import { ServerMachineBadge, useServerMachineLabel } from "./serverMachine";
 import { SetupPage } from "./setup/SetupPage";
 import {
@@ -1624,6 +1625,11 @@ function TraceExplorer({
   members: Array<{ person_id: string; name: string; person_type?: string }>;
 }) {
   const { t } = useTranslation();
+  const runnerLabel = useRunnerLabel();
+  const executionPlace = (runner: string) =>
+    runner === "hub-runner"
+      ? t("activity.hub")
+      : t("activity.runner", { name: runnerLabel(runner) });
   const [searchParams, setSearchParams] = useSearchParams();
   const focusedTraceId = searchParams.get("trace_id") ?? "";
   const compositeTraceIds = useMemo(() => traceIdsFromSearch(searchParams), [searchParams]);
@@ -1721,6 +1727,18 @@ function TraceExplorer({
       traceItems.find((trace) => trace.trace_id === selectedTraceId) ?? detail.data?.summary ?? null
     );
   }, [isComposite, compositeSummary, traceItems, selectedTraceId, detail.data]);
+  const selectedRunner = (detail.data?.summary ?? selectedSummary)?.runner;
+  const selectedRunners = isComposite
+    ? [
+        ...new Set(
+          (compositeDetail.data ?? []).flatMap(({ summary }) =>
+            summary?.runner ? [summary.runner] : [],
+          ),
+        ),
+      ]
+    : selectedRunner
+      ? [selectedRunner]
+      : [];
 
   const troubleshootingFocus = useMemo<TroubleshootingFocus>(
     () => ({
@@ -2006,6 +2024,11 @@ function TraceExplorer({
                     ) : null}
                   </span>
                 </div>
+                {trace.runner ? (
+                  <Text component="span" c="dimmed" size="xs" style={{ overflowWrap: "anywhere" }}>
+                    {executionPlace(trace.runner)}
+                  </Text>
+                ) : null}
               </button>
             ))
           )}
@@ -2190,6 +2213,11 @@ function TraceExplorer({
                     <span>
                       {t("diagnostics.executions.meta.duration")}: {traceDuration(selectedSummary)}
                     </span>
+                    {selectedRunners.map((runner) => (
+                      <span key={runner} style={{ overflowWrap: "anywhere" }}>
+                        {executionPlace(runner)}
+                      </span>
+                    ))}
                     {isTerminalTraceStatus(selectedSummary.status) ? (
                       <span>
                         {t("diagnostics.executions.counts", {
