@@ -3,6 +3,7 @@
 use gb_config::commands::{CommandRoots, command_access};
 use gb_environment::{Command, Failure, Host, Sentence};
 use gb_observability::Trace;
+use gb_runner::ci::api::Usage;
 use gb_wire::{CommandFailure, CommandReply, WorkflowInvocation};
 use std::{path::PathBuf, sync::Arc};
 use tokio_util::sync::CancellationToken;
@@ -13,6 +14,44 @@ type VmAdmission = (
     crate::runner_member::hub::Registration,
 );
 
+#[derive(Clone, Debug)]
+pub struct CapacityRefusal {
+    pub(crate) required: Usage,
+    pub(crate) limits: Vec<(String, Usage)>,
+}
+
+impl CapacityRefusal {
+    pub(crate) fn render(&self, language: &str) -> String {
+        use crate::i18n::t;
+
+        let limits = self
+            .limits
+            .iter()
+            .map(|(name, limit)| {
+                t(
+                    language,
+                    "cli.server.member_runner_capacity_limit",
+                    &[
+                        ("cpus", &limit.cpus.to_string()),
+                        ("memory", &limit.memory_mib.to_string()),
+                        ("name", name),
+                    ],
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        t(
+            language,
+            "cli.server.member_runner_capacity",
+            &[
+                ("cpus", &self.required.cpus.to_string()),
+                ("memory", &self.required.memory_mib.to_string()),
+                ("limits", &limits),
+            ],
+        )
+    }
+}
+
 #[derive(Debug)]
 pub enum DispatchFailure {
     Environment(Failure),
@@ -21,6 +60,7 @@ pub enum DispatchFailure {
     Cancelled,
     Interrupted,
     RunnersDisabled,
+    RunnerCapacity(CapacityRefusal),
     Service(gb_base::service::ServiceError),
     Journal,
 }
@@ -59,6 +99,7 @@ impl gb_observability::Failure for DispatchFailure {
             Self::Cancelled => "cancelled",
             Self::Interrupted => "member_runner_interrupted",
             Self::RunnersDisabled => "member_runners_disabled",
+            Self::RunnerCapacity(_) => "member_runner_capacity",
             Self::Guest(failure)
                 if failure
                     .cli_agent_result
@@ -70,6 +111,13 @@ impl gb_observability::Failure for DispatchFailure {
                 "cli_agent_authentication"
             }
             _ => "",
+        }
+    }
+
+    fn message(&self) -> Option<String> {
+        match self {
+            Self::RunnerCapacity(reason) => Some(reason.render("en")),
+            _ => None,
         }
     }
 }

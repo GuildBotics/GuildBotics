@@ -27,7 +27,8 @@ pub struct DataApi {
 
 pub struct MemberRunCapacity {
     pub hub_enabled: bool,
-    pub remote_enabled: bool,
+    /// Enabled remote runners. Missing totals mean capacity is unknown.
+    pub remote: Vec<(String, Option<gb_runner::ci::api::Usage>)>,
     pub limits: gb_runner::ci::config::JobLimits,
     pub ci: gb_runner::ci::api::Usage,
     _held: tokio::sync::OwnedMutexGuard<()>,
@@ -71,17 +72,20 @@ impl DataApi {
         let settings = self.app.ci.settings();
         let held = self.app.ci.machine_admission().await;
         let ci_service = self.app.ci.clone();
-        let ci = self
+        let (ci, remote) = self
             .app
             .store
             .read(move |r| {
                 let active = crate::ci::queue::usage_by_runner(r, AUTO_RUNNER)?;
-                Ok(active.plus(ci_service.local_ci_reservation(r)?))
+                Ok((
+                    active.plus(ci_service.local_ci_reservation(r)?),
+                    ci_service.remote_member_run_capacity(r)?,
+                ))
             })
             .await?;
         Ok(MemberRunCapacity {
             hub_enabled: settings.member_runs_enabled(AUTO_RUNNER),
-            remote_enabled: settings.remote_member_runs_enabled(),
+            remote,
             limits: settings.runner_limits(AUTO_RUNNER).0,
             ci,
             _held: held,
@@ -116,7 +120,7 @@ impl DataApi {
         crate::util::parse_item_url(&self.app.base_url, url, kind)
     }
 
-    pub(crate) async fn member_subject_closed(&self, url: &str) -> bool {
+    pub async fn member_subject_closed(&self, url: &str) -> bool {
         if let Some((repo, key)) = self.item_of(url, "tickets") {
             return self
                 .owner()
@@ -134,6 +138,27 @@ impl DataApi {
                 .is_ok_and(|pull| pull.state == "closed" || pull.merged);
         }
         false
+    }
+
+    pub async fn member_runner_registry(
+        &self,
+    ) -> AppResult<(
+        std::collections::BTreeSet<String>,
+        tokio::sync::OwnedMutexGuard<()>,
+    )> {
+        let held = self.app.ci.machine_admission().await;
+        let registered = self
+            .app
+            .store
+            .read(|r| {
+                Ok(r.prefix_all::<crate::model::Member>(store::MEMBERS, &[])?
+                    .into_iter()
+                    .filter(|member| member.kind == MemberKind::Runner)
+                    .map(|member| member.name)
+                    .collect())
+            })
+            .await?;
+        Ok((registered, held))
     }
     /// Send an embedding host notice through the owner's shared webhook.
     pub async fn notify_owner(&self, text: &str) -> bool {

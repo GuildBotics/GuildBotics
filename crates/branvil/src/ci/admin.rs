@@ -237,8 +237,28 @@ async fn delete_runner(
     RoutePath(name): RoutePath<String>,
 ) -> AppResult<Response> {
     c.require_owner()?;
-    app.finish(move |app| async move { app.ci.delete_runner(&name).await })
-        .await?;
+    app.finish(move |app| async move {
+        let admission = app.ci.machine_admission().await;
+        app.ci.delete_runner(&name).await?;
+        if let Some(host) = app.host.get().cloned() {
+            let workspaces = crate::api::DataApi::new(app.clone())
+                .execution_roots()
+                .inspect_err(|error| {
+                    tracing::warn!("cannot read workspaces for runner deletion: {error}")
+                })
+                .unwrap_or_default();
+            if let Err(error) = tokio::task::spawn_blocking(move || {
+                let _admission = admission;
+                host.member_runner_deleted(&name, &workspaces);
+            })
+            .await
+            {
+                tracing::warn!("cannot collect deleted member runner records: {error}");
+            }
+        }
+        AppResult::Ok(())
+    })
+    .await?;
     Ok(axum::Json(view(&app).await?).into_response())
 }
 

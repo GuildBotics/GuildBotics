@@ -2143,15 +2143,11 @@ fn capacity(
     running: &[&Attempt],
     member_usage: gb_runner::ci::api::Usage,
 ) -> (Resources, Resources) {
-    let logical_cpus = u64::from(machine.logical_cpus);
-    let cpus = match limits.cpu_multiplier_percent {
-        0 => logical_cpus.max(u64::from(limits.max_cpus) * u64::from(limits.max_jobs)),
-        percent => logical_cpus * u64::from(percent) / 100,
-    };
+    let total = gb_runner::ci::api::Usage::capacity(machine, limits);
     let reserve = limits.memory_reserve_mib(machine.total_memory_mib);
     let total = Resources {
-        cpus,
-        memory: machine.total_memory_mib.saturating_sub(reserve),
+        cpus: total.cpus,
+        memory: total.memory_mib,
     };
     let used = running.iter().filter_map(|a| a.allocation).fold(
         Resources {

@@ -157,6 +157,17 @@ impl Control {
             })
     }
 
+    pub(super) fn remote_member_run_limits(&self) -> Vec<(String, Limits)> {
+        let (defaults, overrides) = &*self.limits.lock().unwrap();
+        overrides
+            .iter()
+            .filter(|(name, settings)| {
+                name.as_str() != AUTO_RUNNER && settings.member_runs_enabled == Some(true)
+            })
+            .map(|(name, settings)| (name.clone(), settings.limits.unwrap_or(*defaults)))
+            .collect()
+    }
+
     pub async fn set_member_runs_enabled(&self, name: &str, enabled: bool) -> AppResult<()> {
         let _w = self.writing.lock().await;
         let name = util::fold(name);

@@ -72,17 +72,29 @@ impl Usage {
         }
     }
 
-    pub fn fits(self, machine: &Machine, limits: JobLimits) -> bool {
-        let cpu_capacity = if limits.cpu_multiplier_percent == 0 {
+    pub fn capacity(machine: &Machine, limits: JobLimits) -> Self {
+        let cpus = if limits.cpu_multiplier_percent == 0 {
             u64::from(machine.logical_cpus)
                 .max(u64::from(limits.max_cpus) * u64::from(limits.max_jobs))
         } else {
             u64::from(machine.logical_cpus) * u64::from(limits.cpu_multiplier_percent) / 100
         };
         let reserve = limits.memory_reserve_mib(machine.total_memory_mib);
-        self.slots <= limits.max_jobs as usize
-            && self.cpus <= cpu_capacity
-            && self.memory_mib <= machine.total_memory_mib.saturating_sub(reserve)
+        Self {
+            slots: limits.max_jobs as usize,
+            cpus,
+            memory_mib: machine.total_memory_mib.saturating_sub(reserve),
+        }
+    }
+
+    pub fn within(self, capacity: Self) -> bool {
+        self.slots <= capacity.slots
+            && self.cpus <= capacity.cpus
+            && self.memory_mib <= capacity.memory_mib
+    }
+
+    pub fn fits(self, machine: &Machine, limits: JobLimits) -> bool {
+        self.within(Self::capacity(machine, limits))
     }
 }
 

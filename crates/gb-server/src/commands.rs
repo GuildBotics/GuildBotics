@@ -26,6 +26,7 @@ use gb_wire::{CliAgentExecutionResult, CommandFailure};
 use serde_json::json;
 
 use crate::api::{ApiError, Body, Shared};
+use crate::dispatcher::DispatchFailure;
 use crate::i18n;
 
 pub(crate) use crate::command_protocol::{HISTORY_TIMEOUT, RunRequest};
@@ -634,15 +635,16 @@ async fn start(
                         .reserve(&data, work, &cancelled)
                         .await
                         .map_err(|error| {
-                            let key = if matches!(
-                                error,
-                                crate::dispatcher::DispatchFailure::RunnersDisabled
-                            ) {
-                                "cli.server.member_runners_disabled"
-                            } else {
-                                "cli.server.member_runner_interrupted"
+                            let sentence = match error {
+                                DispatchFailure::RunnerCapacity(reason) => {
+                                    Sentence::Text(reason.render(language))
+                                }
+                                DispatchFailure::RunnersDisabled => {
+                                    Sentence::key("cli.server.member_runners_disabled")
+                                }
+                                _ => Sentence::key("cli.server.member_runner_interrupted"),
                             };
-                            failed(Failure::Command(Sentence::key(key)), language)
+                            failed(Failure::Command(sentence), language)
                         })?;
                     let _ = writes.transaction(|writer| {
                         gb_observability::runs::RunStore::open(&workspace).record_runner(
@@ -805,7 +807,7 @@ async fn manual_ticket(
     place: Option<Place>,
     opened: impl FnOnce(&Option<Place>, Trace) -> Trace + Send + 'static,
 ) -> Result<Ran, Response> {
-    use crate::{dispatcher::DispatchFailure, workflow_runtime::Refused};
+    use crate::workflow_runtime::Refused;
     let error = |status, code| ApiError::new(status, code, headers);
     let mut runtime = api
         .service
@@ -873,6 +875,10 @@ async fn manual_ticket(
                 .into_response());
         }
         Err(Refused::Dispatch(DispatchFailure::Guest(failure))) => failed_in_environment(*failure),
+        Err(Refused::Dispatch(DispatchFailure::RunnerCapacity(reason))) => failed(
+            Failure::Command(Sentence::Text(reason.render(language))),
+            language,
+        ),
         Err(Refused::Dispatch(DispatchFailure::Environment(failure))) => failed(failure, language),
         Err(Refused::Dispatch(DispatchFailure::Service(problem))) => {
             let arguments = problem.translation_args();

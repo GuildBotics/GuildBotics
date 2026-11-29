@@ -22,6 +22,8 @@ pub trait Host: Send + Sync {
 
     fn member_subject_closed(&self, _subject: &str) {}
 
+    fn member_runner_deleted(&self, _runner: &str, _workspaces: &[std::path::PathBuf]) {}
+
     fn member_runs_for_runner(
         &self,
         _runner: &str,

@@ -32,6 +32,7 @@ pub enum Failure {
     Rejected,
     Unavailable,
     Failed,
+    RunnerCapacity(crate::dispatcher::CapacityRefusal),
     RateLimited { at: String, hint: String },
 }
 pub trait Runner: Send + Sync {
@@ -596,11 +597,7 @@ impl Dispatcher {
         }
         .into();
         if !unavailable && pending.attempt_count >= pending.max_attempts {
-            if let Failure::RateLimited { at, hint } = &error {
-                self.notice(pending, "rate_limited", at, hint).await;
-            } else {
-                self.notice(pending, "failed", "", "").await;
-            }
+            self.notice(pending, &error).await;
             self.runner.event(
                 "chat_dispatch.abandoned",
                 pending,
@@ -613,15 +610,14 @@ impl Dispatcher {
                 std::slice::from_ref(&pending.event.event_id),
             );
         }
+        if matches!(
+            error,
+            Failure::RateLimited { .. } | Failure::RunnerCapacity(_)
+        ) {
+            self.notice(pending, &error).await;
+        }
         let next = match error {
-            Failure::RateLimited { at, hint } => {
-                self.notice(pending, "rate_limited", &at, &hint).await;
-                if at.is_empty() {
-                    (now + Duration::seconds(backoff(pending.attempt_count))).to_rfc3339()
-                } else {
-                    at
-                }
-            }
+            Failure::RateLimited { at, .. } if !at.is_empty() => at,
             _ => (now + Duration::seconds(backoff(pending.attempt_count.max(1)))).to_rfc3339(),
         };
         pending.next_attempt_at = Some(next);
@@ -629,7 +625,7 @@ impl Dispatcher {
         self.runner.event("chat_dispatch.retry_scheduled",pending,json!({"error_category":pending.last_error_category,"next_attempt_at":pending.next_attempt_at}));
         Ok(())
     }
-    async fn notice(&self, pending: &Pending, reason: &str, at: &str, hint: &str) {
+    async fn notice(&self, pending: &Pending, error: &Failure) {
         if self.runner.stopping() {
             return;
         }
@@ -650,14 +646,24 @@ impl Dispatcher {
         }) {
             return;
         }
-        let body = if reason == "rate_limited" {
-            crate::ticket_selector::rate_limit_notice(&self.language, at, hint, true)
-        } else {
-            crate::i18n::t(
-                &self.language,
-                "commands.workflows.chat_conversation_workflow.incomplete_escalation",
-                &[],
-            )
+        let (reason, at, hint, body) = match error {
+            Failure::RateLimited { at, hint } => (
+                "rate_limited",
+                at.as_str(),
+                hint.as_str(),
+                crate::ticket_selector::rate_limit_notice(&self.language, at, hint, true),
+            ),
+            Failure::RunnerCapacity(reason) => ("failed", "", "", reason.render(&self.language)),
+            _ => (
+                "failed",
+                "",
+                "",
+                crate::i18n::t(
+                    &self.language,
+                    "commands.workflows.chat_conversation_workflow.incomplete_escalation",
+                    &[],
+                ),
+            ),
         };
         let Ok(status) = serde_json::from_value::<WorkflowStatus>(
             json!({"reason":reason,"person_id":self.person,"run_id":pending.run_id,"subject":pending.event.event_id,"retry_after_at":at,"retry_after_text":hint}),
@@ -978,6 +984,67 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn runner_capacity_refusal_is_explained_once_in_the_source_thread() {
+        let root = tempfile::tempdir().unwrap();
+        let (dispatcher, chat) = fixture(root.path(), Arc::new(Runs::default()));
+        let mut pending = pending("C1", "T1");
+        dispatcher
+            .store
+            .receive("local", "aiko", pending.event.clone(), "social")
+            .unwrap();
+        history(&dispatcher, "C1", std::slice::from_ref(&pending));
+        use gb_runner::ci::api::Usage;
+        let reason = crate::dispatcher::CapacityRefusal {
+            required: Usage {
+                slots: 1,
+                cpus: 8,
+                memory_mib: 8192,
+            },
+            limits: vec![(
+                "hub-runner".into(),
+                Usage {
+                    slots: 1,
+                    cpus: 4,
+                    memory_mib: 4096,
+                },
+            )],
+        };
+        pending.max_attempts = 3;
+        for attempt in 1..=2 {
+            pending.attempt_count = attempt;
+            dispatcher
+                .retry(
+                    &mut pending,
+                    Failure::RunnerCapacity(reason.clone()),
+                    Utc::now(),
+                )
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            chat.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|call| call["operation"] == "post")
+                .count(),
+            1
+        );
+        let messages = std::fs::read_to_string(
+            dispatcher
+                .store
+                .workspace
+                .join(".guildbotics/local/services/chat/C1.jsonl"),
+        )
+        .unwrap();
+        assert!(messages.contains("8 vCPU and 8192 MiB"), "{messages}");
+        assert!(
+            messages.contains("- `hub-runner` (4 vCPU, 4096 MiB of memory)"),
+            "{messages}"
+        );
     }
 
     #[tokio::test]

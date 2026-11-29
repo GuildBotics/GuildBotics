@@ -403,6 +403,7 @@ impl Server {
         });
         let maintenance = tokio::spawn(crate::diagnostics::maintenance(self.api.clone()));
         let upkeep = tokio::spawn(crate::environment::upkeep(self.api.clone()));
+        let member_upkeep = tokio::spawn(crate::runner_member::hub::Hub::upkeep(self.api.clone()));
         let service_api = self.api.clone();
         let router = api::router_with_host(self.api, host);
         let (network_stop, network_stopped) = tokio::sync::oneshot::channel();
@@ -447,6 +448,8 @@ impl Server {
         let _ = maintenance.await;
         upkeep.abort();
         let _ = upkeep.await;
+        member_upkeep.abort();
+        let _ = member_upkeep.await;
         if !startup_consumed {
             if !startup.is_finished() {
                 startup.abort();
