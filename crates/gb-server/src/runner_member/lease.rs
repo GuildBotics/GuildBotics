@@ -9,6 +9,7 @@ use gb_runner::member_run::{Claim, LEASE_SECS};
 pub struct Lease {
     runner: String,
     slot: String,
+    snapshot: String,
     claim: Claim,
     state: Mutex<State>,
     changed: tokio::sync::Notify,
@@ -23,11 +24,12 @@ struct State {
 }
 
 impl Lease {
-    pub fn new(id: String, runner: String, slot: String) -> Self {
+    pub fn new(id: String, runner: String, slot: String, snapshot: String) -> Self {
         let (socket, connection) = tokio::sync::oneshot::channel();
         Self {
             runner,
             slot,
+            snapshot,
             claim: Claim {
                 id,
                 lease: uuid::Uuid::new_v4().simple().to_string(),
@@ -54,6 +56,10 @@ impl Lease {
 
     pub fn slot(&self) -> &str {
         &self.slot
+    }
+
+    pub fn snapshot(&self) -> &str {
+        &self.snapshot
     }
 
     pub fn claim(&self) -> Claim {
@@ -137,7 +143,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn only_the_claimant_can_renew_or_connect_before_the_lease_expires() {
-        let lease = Lease::new("run".into(), "one".into(), "slot".into());
+        let lease = Lease::new("run".into(), "one".into(), "slot".into(), "recipe".into());
         let claim = lease.claim();
         assert!(!lease.connect("two", &claim.lease));
         assert!(lease.connect("one", &claim.lease));

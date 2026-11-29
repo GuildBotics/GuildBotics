@@ -1228,13 +1228,19 @@ The endpoint uses the same repository access as CI attempts.
 ## Runner API (`/api/v1/runner`, runner token)
 
 An embedded Hub may also return a member run from `POST /claim`. The report
-includes the runner's available snapshot name and checkout slots under
-`member_runs`. CI claims have priority. A member response contains
+includes the runner's available snapshot names (`snapshots`), checkout slots
+(`checkouts`) and preparation state (`preparation`) under `member_runs`.
+For a custom image, the Hub matches both the snapshot name for the reported
+architecture and the declared reference and configuration digest against
+the runner's image inventory. CI claims have priority. A member response contains
 `work: "member"`, the run's `claim` (`id`, `lease`, `lease_secs`) and the
 checkout slots to `keep`. An idle response can also give a `keep` list.
 
-- `GET /member-runs/preparation` returns whether that runner can prepare
-  member work, plus the current snapshot name.
+- `GET /member-runs/preparation` returns `version`, `enabled`, the default
+  `snapshot` name or `null`, and `images`, the custom image declarations as
+  `{reference, architecture, digest}` entries. The digest identifies the OCI
+  image configuration. Runners prepare the entries for their own CPU using the
+  shared local SDK store. The response contains no workspace paths.
 - `GET /member-runs/package` returns the Hub version's guest Python package
   as gzip-compressed tar.
 - `GET /member-runs/{id}/stream` upgrades to one WebSocket for the lease
@@ -1579,7 +1585,10 @@ the rest of the file, and take effect immediately. The Hub uses the shared image
   field is `null` before the first report. Runner rows include
   `member_run_preparation` from the latest claim report when member runs are
   enabled, the runner is online, and its version matches the Hub. Otherwise
-  the field is `null`. Top-level `limits` are the Hub
+  the field is `null`. Custom-image failures use `state: "failed"` with
+  `reason: "image_missing"`, `"image_mismatch"` or `"image_architecture"`
+  (no declared digest for the runner's CPU). Other prepared snapshots are
+  still eligible for member work. Top-level `limits` are the Hub
   defaults from `[ci.executor]`. `executor.msb` is the
   msb the runner would use (`null` with the reason in `problem`). `cached` are
   the images of the cache; `reference` is the tag a pipeline writes as

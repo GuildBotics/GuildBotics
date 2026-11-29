@@ -8,6 +8,7 @@ pub struct Device {
     pub view: Value,
     pub resources: Resources,
     pub snapshot: Option<PathBuf>,
+    pub image: Option<agent_environment::BaseImage>,
     pub refusal: Option<Sentence>,
     pub warning: Option<Sentence>,
     dns_problem: Option<Sentence>,
@@ -48,6 +49,7 @@ pub async fn read(host: &Host, workspace: &Path) -> Device {
             "access":{"documents":[],"paths":[],"denied":[],"problem":""},"members":[]}),
         resources: Resources::default(),
         snapshot: None,
+        image: None,
         refusal: health,
         warning: None,
         dns_problem: None,
@@ -92,7 +94,7 @@ pub async fn read(host: &Host, workspace: &Path) -> Device {
     }
     let mut held = None;
     let custom = declared.is_some();
-    if let Some(declared) = declared {
+    if let Some(declared) = &declared {
         device.view["image"]["reference"] = json!(declared.reference);
         device.view["image"]["digests"] = json!(declared.digests);
         device.view["image"]["digest"] = json!(
@@ -125,7 +127,7 @@ pub async fn read(host: &Host, workspace: &Path) -> Device {
         }
         device.view["image"]["held"] = json!(held.clone().unwrap_or_default());
         let status = image::status(
-            &declared,
+            declared,
             image::device_architecture(),
             held.clone(),
             &command,
@@ -138,6 +140,7 @@ pub async fn read(host: &Host, workspace: &Path) -> Device {
             device.view["problem_setting"] = json!("image");
         }
     }
+    device.image = declared;
     let name = recipe.name(if custom {
         Some(held.as_deref().unwrap_or(""))
     } else {
@@ -220,6 +223,7 @@ mod tests {
                 view: json!({"problem_setting": if runtime_failed { "runtime" } else { "declaration" }, "runtime":{}, "dns":{}, "image":{}}),
                 resources: Resources::default(),
                 snapshot: None,
+                image: None,
                 refusal: Some(if runtime_failed {
                     Sentence::Text("runtime failed".into())
                 } else {

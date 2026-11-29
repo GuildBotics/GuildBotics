@@ -11,6 +11,16 @@ member work disabled and build their snapshot after the switch is enabled.
 CI jobs and member runs share the machine limits. Running work can finish
 after its switch is turned off.
 
+If a workspace declares a custom image, the runner uses the copy for its CPU
+from the local Microsandbox SDK store it shares with CI. The existing image
+sync supplies the image to the runner. Both the reference and the digest
+declared for that CPU must match for the runner to take the work. **Settings →
+CI** shows preparation failures for missing images, mismatched images and
+missing CPU declarations.
+
+Work with allowed filesystem folders
+(`cli_agent_filesystem_grants.yml`) runs on the Hub.
+
 Member work stays with its checkout whenever that machine can start it.
 After ten minutes without capacity or contact, or with the switch turned off,
 the Hub can move the work and rebuild the checkout from the published branch.

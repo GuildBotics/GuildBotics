@@ -39,9 +39,7 @@ pub fn snapshots_dir(workspace: &Path) -> PathBuf {
     workspace.join(".guildbotics/local/agent_environment/snapshots")
 }
 
-/// Only the current recipe's failure and directory affect readiness.
-/// A running build takes precedence; filesystem errors are never "missing".
-pub fn status(workspace: &Path, name: &str) -> std::io::Result<Status> {
+fn named_path(workspace: &Path, name: &str) -> std::io::Result<PathBuf> {
     if !name.strip_prefix(PREFIX).is_some_and(|digest| {
         digest.len() == 16
             && digest
@@ -53,8 +51,29 @@ pub fn status(workspace: &Path, name: &str) -> std::io::Result<Status> {
             "Invalid snapshot recipe name",
         ));
     }
+    Ok(snapshots_dir(workspace).join(name))
+}
+
+/// Locate an already advertised snapshot while another recipe may be building.
+pub fn prepared(workspace: &Path, name: &str) -> std::io::Result<PathBuf> {
+    let path = named_path(workspace, name)?;
+    if !std::fs::symlink_metadata(&path)?.file_type().is_dir()
+        || path
+            .with_file_name(format!("{name}{FAILED_SUFFIX}"))
+            .try_exists()?
+    {
+        return Err(std::io::Error::other(
+            "The prepared snapshot is no longer ready",
+        ));
+    }
+    Ok(path)
+}
+
+/// Only the current recipe's failure and directory affect readiness.
+/// A running build takes precedence; filesystem errors are never "missing".
+pub fn status(workspace: &Path, name: &str) -> std::io::Result<Status> {
+    let path = named_path(workspace, name)?;
     let directory = snapshots_dir(workspace);
-    let path = directory.join(name);
     let lock = directory.join(LOCK_FILE);
     let _read_lock = match std::fs::File::open(lock) {
         Ok(file) => match file.try_lock_shared() {
@@ -202,6 +221,20 @@ where
     F: FnMut(PathBuf) -> Fut,
     Fut: Future<Output = Result<bool, String>>,
 {
+    prune_except(workspace, name, |_| false, &mut perform).await
+}
+
+/// Retain other requested recipes and their retry state while pruning.
+pub async fn prune_except<F, Fut>(
+    workspace: &Path,
+    name: &str,
+    keep: impl Fn(&str) -> bool,
+    mut perform: F,
+) -> Result<Vec<String>, String>
+where
+    F: FnMut(PathBuf) -> Fut,
+    Fut: Future<Output = Result<bool, String>>,
+{
     ready(workspace, name).map_err(|e| format!("{e:?}"))?;
     let directory = snapshots_dir(workspace);
     let _held = FileLock::try_hold(&directory.join(LOCK_FILE))
@@ -223,6 +256,13 @@ where
         let entry = entry.map_err(|e| e.to_string())?;
         let other = entry.file_name().to_string_lossy().into_owned();
         if other == name || !other.starts_with(PREFIX) {
+            continue;
+        }
+        let recipe = other
+            .strip_suffix(FAILED_SUFFIX)
+            .or_else(|| other.strip_suffix(RETRY_SUFFIX))
+            .unwrap_or(&other);
+        if keep(recipe) {
             continue;
         }
         let kind = entry.file_type().map_err(|e| e.to_string())?;

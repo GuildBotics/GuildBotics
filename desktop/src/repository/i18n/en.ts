@@ -771,6 +771,12 @@ export const en = {
   "ci.settings.memberPreparation.reason.check": "Could not check the snapshot requirements.",
   "ci.settings.memberPreparation.reason.runtime": "Could not prepare the VM runtime.",
   "ci.settings.memberPreparation.reason.package": "Could not prepare the guest code.",
+  "ci.settings.memberPreparation.reason.image_missing":
+    "A declared custom image is missing from the runner’s local image store.",
+  "ci.settings.memberPreparation.reason.image_mismatch":
+    "A local custom image does not match the declared CPU or digest.",
+  "ci.settings.memberPreparation.reason.image_architecture":
+    "A custom image has no declared digest for this runner’s CPU.",
   "ci.settings.memberPreparation.reason.snapshot": "Could not prepare the snapshot.",
   "ci.settings.jobLimits": "One CI job",
   "ci.settings.jobLimitsHelp": "Each new CI job uses the saved VM resources and limits.",

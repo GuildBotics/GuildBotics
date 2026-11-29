@@ -655,7 +655,17 @@ export interface CiRunner {
   member_runs_enabled: boolean;
   member_run_preparation:
     | { state: "preparing" | "ready" }
-    | { state: "failed"; reason: "check" | "runtime" | "package" | "snapshot" }
+    | {
+        state: "failed";
+        reason:
+          | "check"
+          | "runtime"
+          | "package"
+          | "image_missing"
+          | "image_mismatch"
+          | "image_architecture"
+          | "snapshot";
+      }
     | null;
   connection: "online" | "offline" | "never_seen";
   last_seen_at: string | null;

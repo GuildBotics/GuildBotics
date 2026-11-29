@@ -559,12 +559,14 @@ describe("CI settings", () => {
     {
       language: "en" as const,
       preparing: "Preparing the snapshot.",
-      failed: "Could not prepare the guest code. The runner will retry automatically.",
+      failed:
+        "A declared custom image is missing from the runner’s local image store. The runner will retry automatically.",
     },
     {
       language: "ja" as const,
       preparing: "スナップショットを準備しています。",
-      failed: "ゲストのコードを準備できませんでした。ランナーが自動でやり直します。",
+      failed:
+        "宣言された独自イメージがランナーのローカルストアにありません。ランナーが自動でやり直します。",
     },
   ])("shows member snapshot preparation in $language", async ({ language, preparing, failed }) => {
     fakeApi({
@@ -584,7 +586,7 @@ describe("CI settings", () => {
             {
               ...HUB_RUNNER,
               name: "failed-runner",
-              member_run_preparation: { state: "failed", reason: "package" },
+              member_run_preparation: { state: "failed", reason: "image_missing" },
             },
           ],
         },

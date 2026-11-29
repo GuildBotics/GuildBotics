@@ -1268,6 +1268,7 @@ pub struct Build<'a> {
     pub directory: &'a Path,
     pub recipe: &'a crate::recipe::Recipe,
     pub image: &'a str,
+    pub expected_image_digest: Option<&'a str>,
     pub pull: bool,
     pub resources: gb_config::agent_environment::Resources,
     pub nameservers: &'a [String],
@@ -1509,6 +1510,7 @@ pub async fn build_snapshot(
         directory,
         recipe,
         image,
+        expected_image_digest,
         pull,
         resources,
         nameservers,
@@ -1528,11 +1530,23 @@ pub async fn build_snapshot(
         nameservers,
     )?;
     let images = home.join(IMAGE_LOCK);
+    let expected = expected_image_digest.map(|digest| (image.to_owned(), digest.to_owned()));
     // The SDK futures make debug-build poll frames too large for a worker's
     // stack if they are stored inline across the lifecycle's selects.
     let boot = Box::pin(async move {
         Box::pin(reclaim_build_vms(&prefix)).await?;
         let vm = boot_holding(&images, async move {
+            if let Some((reference, expected)) = expected {
+                let held = microsandbox::Image::inspect(&reference)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                gb_vm::verify_cached_image(&held.handle).await?;
+                if held.handle.architecture() != Some(crate::image::device_architecture())
+                    || held.config.is_none_or(|config| config.digest != expected)
+                {
+                    return Err(format!("The cached image {reference} changed before boot"));
+                }
+            }
             Box::pin(OwnedVm::start(builder, ()))
                 .await
                 .map_err(|e| e.to_string())
@@ -1567,6 +1581,9 @@ pub async fn build_snapshot(
             ))
         })
         .await?;
+        if expected_image_digest.is_some_and(|digest| name != recipe.name(Some(digest))) {
+            return Err("The build VM did not start from the declared image".into());
+        }
         let guest = &guest;
         let output = &on_line;
         run_recipe(
@@ -1653,6 +1670,7 @@ mod build_tests {
                         directory: &directory,
                         recipe: &recipe,
                         image: missing,
+                        expected_image_digest: None,
                         pull: false,
                         resources: gb_config::agent_environment::Resources {
                             memory_mib: 512,

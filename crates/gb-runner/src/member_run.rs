@@ -1,11 +1,16 @@
 //! Runner wire types for member executions.
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
+
+use crate::ci::images::Image;
 
 pub const LEASE_SECS: u64 = 60;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Inventory {
-    pub snapshot: Option<String>,
+    #[serde(default)]
+    pub snapshots: BTreeSet<String>,
     pub checkouts: Vec<String>,
     pub preparation: Option<PreparationState>,
 }
@@ -24,6 +29,9 @@ pub enum PreparationFailure {
     Check,
     Runtime,
     Package,
+    ImageMissing,
+    ImageMismatch,
+    ImageArchitecture,
     Snapshot,
 }
 
@@ -39,6 +47,7 @@ pub struct Preparation {
     pub version: String,
     pub enabled: bool,
     pub snapshot: Option<String>,
+    pub images: Vec<Image>,
 }
 
 #[derive(Deserialize, Serialize)]

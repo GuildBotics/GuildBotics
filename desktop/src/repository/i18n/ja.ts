@@ -773,6 +773,12 @@ export const ja: Record<MessageKey, string> = {
     "スナップショットの準備に必要な情報を確認できませんでした。",
   "ci.settings.memberPreparation.reason.runtime": "VM ランタイムを準備できませんでした。",
   "ci.settings.memberPreparation.reason.package": "ゲストのコードを準備できませんでした。",
+  "ci.settings.memberPreparation.reason.image_missing":
+    "宣言された独自イメージがランナーのローカルストアにありません。",
+  "ci.settings.memberPreparation.reason.image_mismatch":
+    "ローカルの独自イメージの CPU またはダイジェストが宣言と一致しません。",
+  "ci.settings.memberPreparation.reason.image_architecture":
+    "このランナーの CPU 用のダイジェストが宣言されていない独自イメージがあります。",
   "ci.settings.memberPreparation.reason.snapshot": "スナップショットを準備できませんでした。",
   "ci.settings.jobLimits": "CI のジョブ 1 本",
   "ci.settings.jobLimitsHelp":

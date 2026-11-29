@@ -10,7 +10,6 @@ use tokio_util::sync::CancellationToken;
 
 type VmAdmission = (
     crate::runner_member::hub::Placement,
-    Option<String>,
     crate::runner_member::hub::Registration,
 );
 
@@ -291,7 +290,7 @@ impl Dispatcher {
         } else {
             None
         };
-        if let Some((placement, snapshot, _)) = &registration {
+        if let Some((placement, _)) = &registration {
             let lost_checkout = self
                 .remote
                 .as_ref()
@@ -299,14 +298,7 @@ impl Dispatcher {
             self.record_runner(&command.run_id, placement.runner(), lost_checkout);
             if let crate::runner_member::hub::Placement::Remote(lease) = placement {
                 return lease
-                    .execute(
-                        self,
-                        &command,
-                        &device,
-                        lease.slot().to_owned(),
-                        snapshot.clone().expect("remote snapshot"),
-                        cancelled,
-                    )
+                    .execute(self, &command, &device, lease.slot().to_owned(), cancelled)
                     .await;
             }
         }
@@ -326,7 +318,6 @@ impl Dispatcher {
             crate::runner_member::hub::Placement::Hub {
                 checkout: Some(slot),
             },
-            _,
             _,
         )) = &registration
         {
@@ -386,7 +377,7 @@ impl Dispatcher {
                 .map(|repo| format!("{}:{}:{repo}", self.workspace.display(), command.person_id))
                 .unwrap_or_else(|| key.clone()),
             subject: snapshot.as_ref().map(|_| command.work_identity.clone()),
-            snapshot: snapshot.clone(),
+            snapshot,
             allocation: gb_runner::ci::api::Usage {
                 slots: 1,
                 cpus: device.resources.cpus.into(),
@@ -394,23 +385,22 @@ impl Dispatcher {
             },
         };
         let (placement, registration) = hub.reserve(branvil, request, cancelled).await?;
-        Ok(Some((placement, snapshot, registration)))
+        Ok(Some((placement, registration)))
     }
 
     fn remote_snapshot(
         &self,
         command: &Command,
         device: &gb_environment::device::Device,
-    ) -> Result<Option<String>, DispatchFailure> {
+    ) -> Result<Option<crate::runner_member::hub::Snapshot>, DispatchFailure> {
+        use crate::runner_member::hub::Snapshot;
+
         if command.access.read_only
             || command.client_copy
             || !matches!(
                 command.work_kind.as_str(),
                 "ticket" | "ticket_mention" | "pull_request" | "pull_request_review"
             )
-            || device.view["image"]["reference"]
-                .as_str()
-                .is_some_and(|s| !s.is_empty())
         {
             return Ok(None);
         }
@@ -426,11 +416,21 @@ impl Dispatcher {
             false,
         )
         .map_err(|error| DispatchFailure::Environment(Failure::Command(Sentence::Text(error))))?;
-        Ok(access
-            .grants
-            .is_empty()
-            .then(|| device.view["snapshot"]["name"].as_str().map(str::to_owned))
-            .flatten())
+        if !access.grants.is_empty() {
+            return Ok(None);
+        }
+        if let Some(image) = &device.image {
+            let recipe = gb_environment::recipe::Recipe::load(&self.host.package.join("templates"))
+                .map_err(|error| {
+                    DispatchFailure::Environment(Failure::Command(Sentence::Text(
+                        error.to_string(),
+                    )))
+                })?;
+            return Ok(Some(Snapshot::custom(image.clone(), &recipe)));
+        }
+        Ok(device.view["snapshot"]["name"]
+            .as_str()
+            .map(|name| Snapshot::Default(name.into())))
     }
 
     fn record_runner(&self, run_id: &str, runner: &str, lost_checkout: bool) {
@@ -630,6 +630,50 @@ mod tests {
         assert_eq!(command.work_kind, "ticket_mention");
         assert_eq!(command.work_identity, "local://ticket/90");
         assert_eq!(command.run_id, command.trace_id);
+
+        let package = gb_base::home::python_package();
+        let routing = Dispatcher {
+            host: Arc::new(Host {
+                package,
+                data: dispatcher.host.data.clone(),
+                home: dispatcher.host.home.clone(),
+                identity_root: dispatcher.host.identity_root.clone(),
+            }),
+            workspace: dispatcher.workspace.clone(),
+            driver: Arc::new(MicroVm),
+            keychain: Arc::new(TestKeys),
+            member: None,
+            remote: None,
+        };
+        std::fs::create_dir_all(config.join("intelligences")).unwrap();
+        let image_config = config.join(gb_config::agent_environment::PATH);
+        std::fs::write(
+            &image_config,
+            format!(
+                "image:\n  reference: example/agent:dev\n  digests:\n    amd64: sha256:{}\n",
+                "b".repeat(64)
+            ),
+        )
+        .unwrap();
+        let allowed = dispatcher.host.home.join("Documents/reference");
+        std::fs::create_dir_all(allowed).unwrap();
+        let device = gb_environment::device::read(&routing.host, &routing.workspace).await;
+        assert!(matches!(
+            routing.remote_snapshot(&command, &device).unwrap(),
+            Some(crate::runner_member::hub::Snapshot::Custom { .. })
+        ));
+        std::fs::write(
+            config.join("intelligences/cli_agent_filesystem_grants.yml"),
+            "documents:\n  - path: Documents/reference\n    access: read\n",
+        )
+        .unwrap();
+        assert!(
+            routing
+                .remote_snapshot(&command, &device)
+                .unwrap()
+                .is_none()
+        );
+
         assert_eq!(
             command.invocation.unwrap().run_id,
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

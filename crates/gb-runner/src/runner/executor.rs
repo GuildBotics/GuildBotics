@@ -25,6 +25,8 @@ pub const IMAGE_TRANSFER: Duration = Duration::from_secs(1800);
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct ImageInfo {
     pub reference: String,
+    #[serde(skip)]
+    pub architecture: Option<String>,
     /// The manifest digest, which `docker save` and `msb load` re-encode.
     pub digest: String,
     /// The configuration digest, which survives saving and loading: it

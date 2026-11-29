@@ -761,6 +761,7 @@ pub async fn build(
                     directory: &directory,
                     recipe: &recipe,
                     image: &base,
+                    expected_image_digest: None,
                     pull,
                     resources,
                     nameservers: &network.nameservers,
