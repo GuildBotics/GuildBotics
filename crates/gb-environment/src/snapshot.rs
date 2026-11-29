@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 const PREFIX: &str = "guildbotics-";
-pub(crate) const LOCK_FILE: &str = "build.lock";
+use gb_vm::SNAPSHOT_BUILD_LOCK as LOCK_FILE;
 const FAILED_SUFFIX: &str = ".failed";
 const RETRY_SUFFIX: &str = ".retry";
 

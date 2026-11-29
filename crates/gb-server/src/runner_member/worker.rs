@@ -25,7 +25,7 @@ use super::{
 
 pub struct Worker {
     root: PathBuf,
-    runtime: PathBuf,
+    vm_home: PathBuf,
     state: Arc<Mutex<State>>,
 }
 
@@ -51,10 +51,10 @@ impl State {
 }
 
 impl Worker {
-    pub fn new(root: PathBuf, runtime: PathBuf) -> Self {
+    pub fn new(root: PathBuf, vm_home: PathBuf) -> Self {
         Self {
             root,
-            runtime,
+            vm_home,
             state: Default::default(),
         }
     }
@@ -73,15 +73,15 @@ impl MemberRuns for Worker {
                 }
             }
             state.updating = true;
-            let (state, api, root, runtime) = (
+            let (state, api, root, home) = (
                 self.state.clone(),
                 api.clone(),
                 self.root.clone(),
-                self.runtime.clone(),
+                self.vm_home.clone(),
             );
             tokio::spawn(async move {
                 let mut stage = PreparationFailure::Check;
-                let result = prepare(&api, &root, &runtime, &state, &mut stage)
+                let result = prepare(&api, &root, &home, &state, &mut stage)
                     .await
                     .map_err(|error| {
                         tracing::warn!(?stage, "cannot prepare member VM: {error:#}");
@@ -151,7 +151,7 @@ async fn checked(request: reqwest::RequestBuilder) -> anyhow::Result<reqwest::Re
 async fn prepare(
     api: &Api,
     root: &Path,
-    runtime_source: &Path,
+    home: &Path,
     state: &Arc<Mutex<State>>,
     stage: &mut PreparationFailure,
 ) -> anyhow::Result<Option<String>> {
@@ -171,17 +171,8 @@ async fn prepare(
         .context("Hub did not provide a member snapshot recipe")?;
     let preparing = || state.lock().unwrap().preparation = Some(PreparationState::Preparing);
     *stage = PreparationFailure::Runtime;
-    let home = runtime::home(root);
-    if runtime::ready(&home).is_err() {
-        preparing();
-        std::fs::create_dir_all(root)?;
-        let sources = runtime::placed_files(runtime_source);
-        if !sources[1].is_file() && cfg!(target_os = "linux") {
-            let parent = sources[1].parent().unwrap();
-            std::fs::copy(parent.join("libkrunfw.so"), &sources[1])?;
-        }
-        runtime::doctor(&home, runtime_source).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    }
+    runtime::ready(home).map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    std::fs::create_dir_all(root)?;
     *stage = PreparationFailure::Package;
     let package = package_at(root);
     if !package.is_dir() {
@@ -208,14 +199,15 @@ async fn prepare(
         "member snapshot recipe differs from Hub"
     );
     *stage = PreparationFailure::Snapshot;
-    if gb_environment::snapshot::ready(root, &name).is_err() {
+    if gb_environment::snapshot::ready(home, &name).is_err() {
         let state = state.clone();
+        let vm_home = home.to_path_buf();
         gb_environment::snapshot::build(
-            root,
+            home,
             &name,
             "Member snapshot build timed out".into(),
             move |directory, stop| {
-                let home = home.clone();
+                let home = vm_home.clone();
                 let recipe = recipe.clone();
                 async move {
                     state.lock().unwrap().preparation = Some(PreparationState::Preparing);
@@ -238,7 +230,7 @@ async fn prepare(
         )
         .await
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-        gb_environment::snapshot::prune(root, &name, |path| async move {
+        gb_environment::snapshot::prune(home, &name, |path| async move {
             runtime::remove_snapshot(path).await.map(|()| true)
         })
         .await
@@ -408,9 +400,8 @@ impl Worker {
             let (relay, port) = (relay.clone(), *port);
             listeners.spawn(async move { relay.listen(listener, port).await });
         }
-        let snapshot = gb_environment::snapshot::ready(&self.root, &plan.snapshot)
+        let snapshot = gb_environment::snapshot::ready(&self.vm_home, &plan.snapshot)
             .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-        let home = runtime::home(&self.root);
         let network = gb_environment::Network {
             unrestricted: plan.unrestricted,
             domains: plan.domains,
@@ -420,7 +411,7 @@ impl Worker {
         };
         let boot = runtime::Boot {
             files: None,
-            home: &home,
+            home: &self.vm_home,
             snapshot: &snapshot,
             memory_mib: plan.memory_mib,
             cpus: plan.cpus,
@@ -624,6 +615,39 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn member_snapshot_preparation_can_use_the_ci_sdk_home_in_the_same_process() {
+        use gb_runner::runner::executor::Microsandbox;
+        let directory = tempfile::tempdir().unwrap();
+        let home = directory.path().join("configured-ci-home");
+        let worker = Worker::new(directory.path().join("member-runs"), home.clone());
+        let ci = Microsandbox::runner(home, "fixture", None);
+        assert!(ci.images().await.unwrap().is_empty());
+
+        let templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../guildbotics/templates");
+        let recipe = gb_environment::recipe::Recipe::load(&templates).unwrap();
+        let missing = gb_environment::snapshot::snapshots_dir(&worker.vm_home).join("missing");
+        let build = |home| runtime::Build {
+            home,
+            directory: &missing,
+            recipe: &recipe,
+            image: &recipe.image,
+            pull: true,
+            resources: gb_config::agent_environment::Resources::default(),
+            nameservers: &[],
+        };
+        // The builder binds to the SDK backend before trying to resolve the
+        // snapshot directory. A missing directory stops it before it boots.
+        let expected = missing.canonicalize().unwrap_err().to_string();
+        let result =
+            runtime::build_snapshot(build(&worker.vm_home), |_| {}, CancellationToken::new()).await;
+        assert_eq!(result.unwrap_err(), expected);
+        let old_home = runtime::home(&worker.root);
+        let result =
+            runtime::build_snapshot(build(&old_home), |_| {}, CancellationToken::new()).await;
+        assert!(result.unwrap_err().contains("configured-ci-home"));
+    }
+
+    #[tokio::test]
     async fn preparation_reports_actual_work_and_keeps_the_last_state_during_checks() {
         use axum::{
             Json, Router, extract::Path as RequestPath, http::StatusCode, response::IntoResponse,
@@ -650,10 +674,8 @@ mod tests {
         let snapshot = gb_environment::recipe::Recipe::load(&templates)
             .unwrap()
             .name(None);
-        std::fs::create_dir_all(
-            gb_environment::snapshot::snapshots_dir(root.path()).join(&snapshot),
-        )
-        .unwrap();
+        std::fs::create_dir_all(gb_environment::snapshot::snapshots_dir(&home).join(&snapshot))
+            .unwrap();
         let preparation = Preparation {
             version: gb_base::BUILD_VERSION.into(),
             enabled: true,

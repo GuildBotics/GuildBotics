@@ -357,8 +357,7 @@ GUILDBOTICS_REAL_EXECUTOR=1 GUILDBOTICS_REAL_EXECUTOR_DATA=/absolute/test-data \
   cargo nextest run --locked -p gb-runner --features host --run-ignored only -E 'test(ram_workspace_in_real_microvms)'
 ```
 
-Set `GUILDBOTICS_RAM_TEST_EXECUTOR=cli` to exercise the remote CLI path against
-the same fixture. To cover customized guests, set
+To cover customized guests, set
 `GUILDBOTICS_RAM_TEST_IMAGE_NO_LOSETUP` to a loaded image with `losetup` removed
 and `GUILDBOTICS_RAM_TEST_IMAGE_NO_LOOP` to a loaded image where `mount -o loop`
 fails. Both images must still provide the other preparation tools. The fixture
@@ -844,7 +843,7 @@ guildbotics runner register runner1 --url http://127.0.0.1:7878
 # once per image the pipelines use, and again to move them to a new version of the tag
 guildbotics runner pull docker.io/library/alpine:3.22
 
-guildbotics runner doctor                                          # which msb, executor ready?
+guildbotics runner doctor                                          # SDK home and executor readiness
 GUILDBOTICS_RUNNER_TOKEN=<runner token> guildbotics runner --url http://127.0.0.1:7878
 ```
 
@@ -1086,8 +1085,8 @@ highest host RSS sample while the job ran.
 
 Job details show process write bytes, CPU time and host-wide CPU utilization
 for workspace preparation (restore), command execution, and collection (save).
-The Hub samples each SDK-owned VM and external runners sample the `msb run`
-process tree. Runner-side measurements cover the downloaded bundle, the
+The runner samples the SDK-owned VM process and its guest metrics.
+Runner-side measurements cover the downloaded bundle, the
 checkout archive, cache filesystem work, and artifact unpacking. Linux reads
 per-thread I/O during blocking filesystem operations. Other platforms count
 the payload written by those operations. Restore hard-links the backing
@@ -1119,26 +1118,26 @@ stronger than a container sharing the host kernel, and it starts fast (about
 0.25 s measured, `docs/performance.md`). GuildBotics already deploys the same
 runtime, so no second VM stack is installed.
 
-The Hub boots VMs and streams job output through the microsandbox Rust SDK
-(0.6.17). CI and isolated commands share the runtime and images at
-`<GuildBotics data>/msb`. The Hub uses the tagged images already in that store.
-To make a local archive available to runners of the same CPU on other machines,
-run `guildbotics environment image load --ci <archive>` on the Hub.
+The Hub and remote runners boot VMs and stream job output through the
+microsandbox Rust SDK (0.6.17). On the Hub, CI and isolated commands share
+the images under `<GuildBotics data>/msb`. To distribute a local archive to
+runners of the same CPU, run `guildbotics environment image load --ci <archive>`
+on the Hub.
 
-An external runner uses the pinned `msb` executable. Its configured
-`ci.microsandbox.msb_path` takes precedence over the enrolled runtime and the
-copy installed by `guildbotics runner install-msb --from <msb>`. On an external
-runner, `ci.microsandbox.home` sets `MSB_HOME` (default `<machine root>/runner/msb-home`).
-External runners read job output live from the mounted log file.
+On remote runners, CI and member runs share the existing CI image store at
+`<machine root>/runner/msb-home`, or at `ci.microsandbox.home` when configured.
+The runner installs the downloaded, hash-verified runtime into that home.
+Existing CI images are reused. The first member runs after the update prepare
+their snapshot in the shared home. Old `ci.microsandbox.msb_path` entries are
+ignored. The runner periodically removes superseded image versions after
+checking the image tags, the snapshot index, and sandbox references.
 
 The job gets private disks at `/work` and `/tmp`. A preparation VM uses the
-job's `io` directory to put the checkout into `/work`. On an external runner the
-job also gets an empty log directory at `/.branvil-log`. The job cannot access
-the host home, Docker socket, code host data, or secrets. By default the Hub
-disables the VM network device and external runners pass `--no-net`. With
-`ci_network = true` set by the owner, the Public policy allows only public
-destinations and blocks the host and private networks. The policy does not
-rely on hostname filtering.
+job's `io` directory to put the checkout into `/work`. The job cannot access
+the host home, Docker socket, code host data, or secrets. By default the
+executor disables the VM network device. With `ci_network = true` set by the
+owner, the Public policy allows only public destinations and blocks the host
+and private networks. The policy does not rely on hostname filtering.
 
 ### Host prerequisites
 
@@ -1147,9 +1146,9 @@ rely on hostname filtering.
 | macOS, Apple Silicon | Hypervisor.framework (built in) | **verified** on macOS 26.6 (M1 Pro) with msb 0.6.17 |
 | Linux | KVM (`/dev/kvm` readable and writable by the runner's user) | CI |
 
-On every OS: `msb doctor` (run by `guildbotics runner doctor`) must pass, and
-`git` must be on the runner's `PATH` (it checks the source out; the executor
-reports itself unavailable without it, as without `msb`).
+On every OS, `git` must be on the runner's `PATH` for source checkout.
+`guildbotics runner doctor` prints the SDK home and checks the installed
+runtime, Git, access to the SDK store, and access to KVM on Linux.
 
 ## Testing
 

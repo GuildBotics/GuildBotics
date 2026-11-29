@@ -28,7 +28,7 @@ mod integration {
             use crate::ci::images;
             let dir = tempfile::tempdir().unwrap();
             let ms = Microsandbox::hub(dir.path().to_owned(), "test");
-            let _images = ms.lock_images(true, || {}).await.unwrap();
+            let images_lock = ms.lock_images(true, || {}).await.unwrap();
             ms.load(images::tests::docker(images::architecture(), "1").path())
                 .await
                 .unwrap();
@@ -51,36 +51,31 @@ mod integration {
             assert_eq!(alias.config_digest, current.config_digest);
             assert!(ms.inspect(&pin).await.unwrap().is_some());
 
+            drop(images_lock);
             ms.collect().await;
             assert_eq!(
                 ms.inspect(&pin).await.unwrap().unwrap().digest,
                 first.digest
             );
 
-            // An interrupted GuildBotics registration can leave the runtime's
-            // cache updated with one spelling while another catalog row is stale.
-            let third = images::tests::docker_tagged(
-                images::architecture(),
-                "3",
-                "docker.io/test/image:dev",
+            let remote = Microsandbox::runner(
+                ms.home().to_path_buf(),
+                "remote",
+                Some(ms.home().join("member-snapshots")),
             );
-            let output = ms
-                .command()
-                .unwrap()
-                .args(["load", "--quiet", "--input"])
-                .arg(third.path())
-                .output()
-                .await
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
+            remote.collect().await;
+            assert!(remote.inspect(&pin).await.unwrap().is_none());
+            assert_eq!(
+                remote
+                    .inspect(&first.reference)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .digest,
+                current.digest
             );
-            assert!(ms.inspect(&first.reference).await.is_err());
         }
 
-        #[cfg(unix)]
         #[tokio::test]
         async fn hub_archives_follow_cpu_and_digest_without_reloading_equal_versions() {
             use crate::ci::images;
@@ -95,165 +90,68 @@ mod integration {
             )
             .unwrap();
             let dir = tempfile::tempdir().unwrap();
-            let msb = dir.path().join("msb");
-            let digest = &saved.images[0].digest;
-            executor::test_support::write_script(
-                &msb,
-                &format!(
-                    r#"#!/bin/sh
-case "$1 $2" in
-"load --quiet") echo loaded >> "$MSB_HOME/loads"; echo '{digest}' > "$MSB_HOME/digest" ;;
-"image inspect") [ -f "$MSB_HOME/digest" ] || exit 1; printf '{{"reference":"%s","digest":"sha256:manifest","config":{{"digest":"%s"}}}}' "$5" "$(cat "$MSB_HOME/digest")" ;;
-"image list") echo '[{{"reference":"test/image:dev","digest":"m"}}]' ;;
-esac
-"#
-                ),
-            );
-            let ms = Microsandbox::new(executor::Msb::Found(msb), dir.path().join("cache"), "test");
+            let ms = Microsandbox::runner(dir.path().join("cache"), "test", None);
             let api = Api::new(&s.url, &s.runner_token);
             api.sync_images(&ms).await.unwrap();
-            let blob = images::path(&s.app.layout.root, &saved.id).unwrap();
-            std::fs::remove_file(&blob).unwrap();
-            // Equal digests work even when the archive cannot be fetched.
+            let image = &saved.images[0];
+            let held = ms.inspect(&image.reference).await.unwrap().unwrap();
+            assert_eq!(held.config_digest, image.digest);
+
+            // Neither an equal version nor the other architecture fetches a blob.
+            for entry in images::list(&s.app.layout.root).unwrap() {
+                std::fs::remove_file(images::path(&s.app.layout.root, &entry.id).unwrap()).unwrap();
+            }
             api.sync_images(&ms).await.unwrap();
-            std::fs::copy(archive.path(), &blob).unwrap();
-            assert_eq!(
-                std::fs::read_to_string(ms.home().join("loads")).unwrap(),
-                "loaded\n"
-            );
-            std::fs::write(ms.home().join("digest"), "sha256:old").unwrap();
-            api.sync_images(&ms).await.unwrap();
-            assert_eq!(
-                std::fs::read_to_string(ms.home().join("loads")).unwrap(),
-                "loaded\nloaded\n"
-            );
-            let mut catalog = images::list(&s.app.layout.root).unwrap();
-            catalog.insert(
-                0,
-                images::Archive {
-                    id: "0".repeat(64),
-                    images: vec![images::Image {
-                        reference: "broken:dev".into(),
-                        architecture: native.into(),
-                        digest: "sha256:broken".into(),
-                    }],
-                },
-            );
-            std::fs::write(
-                s.app.layout.root.join("ci/images/catalog.json"),
-                serde_json::to_vec(&catalog).unwrap(),
-            )
-            .unwrap();
-            std::fs::write(ms.home().join("digest"), "sha256:old").unwrap();
-            assert!(
-                api.sync_images(&ms)
-                    .await
-                    .unwrap_err()
-                    .to_string()
-                    .contains("broken:dev")
-            );
-            assert_eq!(
-                std::fs::read_to_string(ms.home().join("digest"))
-                    .unwrap()
-                    .trim(),
-                digest
-            );
         }
 
-        #[cfg(unix)]
         #[tokio::test]
         async fn a_download_cannot_overwrite_a_concurrently_installed_version() {
             use crate::ci::images;
             let dir = tempfile::tempdir().unwrap();
-            let home = dir.path().join("cache");
-            std::fs::create_dir_all(&home).unwrap();
-            std::fs::write(home.join("digest"), "sha256:old").unwrap();
+            let ms = Arc::new(Microsandbox::runner(dir.path().join("cache"), "test", None));
             let archive = images::tests::docker(images::architecture(), "1");
             let bytes = std::fs::read(archive.path()).unwrap();
             let saved = images::Archive {
                 id: crate::util::hex(&crate::util::sha256(&bytes)),
                 images: images::inspect(archive.path()).unwrap(),
             };
-            let msb = dir.path().join("msb");
-            executor::test_support::write_script(
-                &msb,
-                r#"#!/bin/sh
-case "$1 $2" in
-"image inspect") printf '{"reference":"test/image:dev","digest":"m","config":{"digest":"%s"}}' "$(cat "$MSB_HOME/digest")" ;;
-"load --quiet") touch "$MSB_HOME/overwritten" ;;
-"image list") echo '[{"reference":"test/image:dev","digest":"m"}]' ;;
-esac
-"#,
-            );
+            let replacement = Arc::new(images::tests::docker(images::architecture(), "2"));
+            let current = images::inspect(replacement.path()).unwrap()[0].clone();
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());
-            let target = home.join("digest");
-            let catalog_target = target.clone();
+            let downloader = ms.clone();
             let router = axum::Router::new()
                 .route(
                     "/api/v1/runner/images",
                     axum::routing::get(move || {
                         let saved = saved.clone();
-                        let target = catalog_target.clone();
-                        async move {
-                            std::fs::write(target, "sha256:concurrent").unwrap();
-                            axum::Json(vec![saved])
-                        }
+                        async move { axum::Json(vec![saved]) }
                     }),
                 )
                 .route(
                     "/api/v1/runner/images/{id}",
                     axum::routing::get(move || {
                         let bytes = bytes.clone();
-                        let target = target.clone();
+                        let ms = downloader.clone();
+                        let replacement = replacement.clone();
                         async move {
-                            std::fs::write(target, "sha256:concurrent").unwrap();
+                            let _lock = ms.lock_images(true, || {}).await.unwrap();
+                            ms.load(replacement.path()).await.unwrap();
                             bytes
                         }
                     }),
                 );
             let server = tokio::spawn(axum::serve(listener, router).into_future());
-            let ms = Microsandbox::new(executor::Msb::Found(msb), home, "t");
             Api::new(&url, "unused").sync_images(&ms).await.unwrap();
-            assert!(!ms.home().join("overwritten").exists());
             assert_eq!(
-                std::fs::read_to_string(ms.home().join("digest")).unwrap(),
-                "sha256:concurrent"
+                ms.inspect(&current.reference)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .config_digest,
+                current.digest
             );
             server.abort();
-        }
-
-        #[cfg(unix)]
-        #[tokio::test]
-        async fn inventory_preserves_good_tags_and_reports_each_bad_tag() {
-            let dir = tempfile::tempdir().unwrap();
-            let msb = dir.path().join("msb");
-            executor::test_support::write_script(
-                &msb,
-                r#"#!/bin/sh
-if [ "$2" = list ]; then
-  echo '[{"reference":"failed","digest":"m"},{"reference":"malformed","digest":"m"},{"reference":"good","digest":"m"}]'
-else
-  case "$5" in
-    failed) echo 'permission denied' >&2; exit 1 ;;
-    malformed) echo 'not json' ;;
-    good) echo '{"reference":"good","digest":"m","config":{"digest":"sha256:c"}}' ;;
-  esac
-fi
-"#,
-            );
-            let ms = Microsandbox::new(executor::Msb::Found(msb), dir.path().join("cache"), "t");
-            let inventory = ms
-                .inventory(&Api::new("http://127.0.0.1:1", "unused"))
-                .await
-                .unwrap();
-            assert_eq!(inventory.images.len(), 1);
-            assert_eq!(inventory.images[0].reference, "good");
-            let detail = inventory.detail.unwrap();
-            assert!(
-                detail.contains("permission denied") && detail.contains("malformed"),
-                "{detail}"
-            );
         }
 
         #[tokio::test]
@@ -833,199 +731,6 @@ fi
         }
 
         /// The same runner must recover on the next attempt after msb arrives.
-        #[cfg(unix)]
-        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-        async fn a_runtime_installed_after_startup_runs_the_next_job() {
-            // Isolate the resolver's fallback paths without changing this process's
-            // environment or depending on an msb installed in the developer's home.
-            const CHILD: &str = "GUILDBOTICS_TEST_LATE_RUNTIME_CHILD";
-            if std::env::var_os(CHILD).is_none() {
-                let run_child = |mode: &'static str| async move {
-                    let home = tempfile::tempdir().unwrap();
-                    let (_, module) = module_path!().split_once("::").unwrap();
-                    let name =
-                        format!("{module}::a_runtime_installed_after_startup_runs_the_next_job");
-                    let output = tokio::process::Command::new(std::env::current_exe().unwrap())
-                        .args(["--exact", &name, "--nocapture"])
-                        .env(CHILD, mode)
-                        .env("HOME", home.path())
-                        .env("USERPROFILE", home.path())
-                        .env("GUILDBOTICS_HOME", home.path().join(".guildbotics"))
-                        .output()
-                        .await
-                        .unwrap();
-                    assert!(output.status.success(), "{mode}: {output:?}");
-                    let stdout = String::from_utf8(output.stdout).unwrap();
-                    assert!(stdout.contains("1 passed"), "{mode}: {stdout}");
-                };
-                tokio::join!(run_child("ready"), run_child("doctor-failure"));
-                return;
-            }
-            let doctor_fails = std::env::var(CHILD).unwrap() == "doctor-failure";
-            let s = service(
-                "[[jobs]]\nname = \"build\"\nimage = \"alpine\"\ncommands = [\"echo ok\"]\n",
-            )
-            .await;
-            // This stand-in never starts a VM. Give its claims a budget that
-            // fits even on a small test runner.
-            let limits = crate::ci::config::JobLimits {
-                max_cpus: 1,
-                max_memory_mib: 512,
-                ..s.app.ci.settings().limits()
-            };
-            s.app
-                .ci
-                .settings()
-                .set_limits(Some("runner1"), limits)
-                .await
-                .unwrap();
-            let msb = s.dir.path().join("msb");
-            let home = s.dir.path().join("msb-home");
-            let mut settings = Settings::new(
-                s.url.clone(),
-                Some(s.runner_token.clone()),
-                Some(s.dir.path().join("runner")),
-                None,
-                None,
-            )
-            .unwrap();
-            settings.msb_path = Some(msb.clone());
-            settings.msb_home = home.clone();
-            settings.idle_wait = TEST_IDLE_WAIT;
-            let serving = tokio::spawn(run(settings));
-            let sha = s.app.git.branch_tips(&s.bare).await.unwrap()["main"].clone();
-            let settled = |sha: String| {
-                let s = &s;
-                async move {
-                    let result = tokio::time::timeout(Duration::from_secs(20), async {
-                        loop {
-                            let result = result_of(s, &sha).await;
-                            if result.conclusion.is_some() {
-                                return result;
-                            }
-                            tokio::time::sleep(Duration::from_millis(20)).await;
-                        }
-                    })
-                    .await;
-                    match result {
-                        Ok(result) => result,
-                        Err(_) => panic!(
-                            "attempt {sha} did not finish: {}",
-                            s.app.ci.diagnostics().await
-                        ),
-                    }
-                }
-            };
-            tokio::time::timeout(Duration::from_secs(10), async {
-                loop {
-                    if s.app.ci.diagnostics().await["state"] == "executor_unavailable" {
-                        break;
-                    }
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .unwrap();
-            assert_eq!(result_of(&s, &sha).await.status, "queued");
-            // Install atomically, as the embedding host does. No VM is started.
-            let staged = s.dir.path().join("msb-staged");
-            executor::test_support::write_script(
-                &staged,
-                r#"#!/bin/sh
-echo "$1" >> "$0.calls"
-case "$1" in
---version) echo 'msb 0.6.17' ;;
-doctor) [ ! -f "$MSB_HOME/doctor-fails" ] ;;
-remove) exit 0 ;;
-volume)
-  case "$2" in
-  create) : > "$MSB_HOME/disk-$3" ;;
-  inspect) printf 'Path:           %s\n' "$MSB_HOME/disk-$3" ;;
-  *) echo '[]' ;;
-  esac ;;
-image)
-  if [ "$2" = list ]; then
-    echo '[{"reference":"alpine","digest":"sha256:m"}]'
-  else
-    printf '{"reference":"alpine","digest":"sha256:m","config":{"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
-  fi ;;
-run)
-  prev=''
-  for arg in "$@"; do
-    if [ "$prev" = '--mount-dir' ]; then
-      case "$arg" in *:/.branvil-log:*) printf '\036branvil:started\nok\n' > "${arg%%:/.branvil-log:*}/out" ;; esac
-    fi
-    prev="$arg"
-  done
-  touch "$MSB_HOME/ran" ;;
-*) exit 1 ;;
-esac
-"#,
-            );
-            if doctor_fails {
-                std::fs::create_dir_all(&home).unwrap();
-                std::fs::write(home.join("doctor-fails"), "").unwrap();
-            }
-            std::fs::rename(staged, &msb).unwrap();
-            if doctor_fails {
-                tokio::time::timeout(Duration::from_secs(10), async {
-                    loop {
-                        if std::fs::read_to_string(msb.with_extension("calls"))
-                            .unwrap_or_default()
-                            .lines()
-                            .any(|l| l == "doctor")
-                        {
-                            break;
-                        }
-                        tokio::task::yield_now().await;
-                    }
-                })
-                .await
-                .unwrap();
-                assert_eq!(result_of(&s, &sha).await.status, "queued");
-            } else {
-                let result = settled(sha.clone()).await;
-                assert_eq!(
-                    result.conclusion.as_deref(),
-                    Some("success"),
-                    "{:?}",
-                    result.details
-                );
-            }
-            assert_eq!(home.join("ran").is_file(), !doctor_fails);
-            assert!(!serving.is_finished(), "the same runner is still serving");
-            if !doctor_fails {
-                let another_sha = empty_main(&s, "runtime still ready").await;
-                let result = settled(another_sha).await;
-                assert_eq!(
-                    result.conclusion.as_deref(),
-                    Some("success"),
-                    "{:?}",
-                    result.details
-                );
-            }
-            observe_more_claims(&s.claims).await;
-            let calls = std::fs::read_to_string(msb.with_extension("calls")).unwrap();
-            assert_eq!(
-                calls.lines().filter(|c| *c == "doctor").count(),
-                1,
-                "{calls}"
-            );
-            assert_eq!(
-                calls.lines().filter(|c| *c == "--version").count(),
-                1,
-                "{calls}"
-            );
-            s.revoke_runner_token().await;
-            assert!(
-                tokio::time::timeout(Duration::from_secs(10), serving)
-                    .await
-                    .expect("the runner stops")
-                    .unwrap()
-                    .is_err()
-            );
-        }
-
         #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
         async fn a_pull_requests_head_reuses_a_result_by_the_contents_of_paths() {
             let s = service("[[jobs]]\nname = \"build\"\nimage = \"alpine\"\ncommands = [\"write out/report yes\"]\npaths = [\"src/**\"]\n").await;

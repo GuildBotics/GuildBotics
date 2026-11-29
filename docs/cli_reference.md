@@ -121,7 +121,6 @@ For workspace setup and examples, see the [README](../README.md).
 - [`guildbotics runner register`](#guildbotics-runner-register)
 - [`guildbotics runner pull`](#guildbotics-runner-pull)
 - [`guildbotics runner doctor`](#guildbotics-runner-doctor)
-- [`guildbotics runner install-msb`](#guildbotics-runner-install-msb)
 
 ## guildbotics
 
@@ -1836,12 +1835,11 @@ Usage: guildbotics runner [OPTIONS]
        guildbotics runner <COMMAND>
 
 Commands:
-  join         Join this machine as a runner through the owner consent screen
-  register     Create a runner member and print its token once (needs the owner's token)
-  pull         Pull an image into the runner's image cache (jobs never pull)
-  doctor       Show which msb is used and whether the executor is ready
-  install-msb  Copy an msb binary (and the libkrunfw next to it) into <machine root>/runner/msb
-  help         Print this message or the help of the given subcommand(s)
+  join      Join this machine as a runner through the owner consent screen
+  register  Create a runner member and print its token once (needs the owner's token)
+  pull      Pull an image into the runner's image cache (jobs never pull)
+  doctor    Show the SDK home and whether the executor is ready
+  help      Print this message or the help of the given subcommand(s)
 
 Options:
       --work-dir <WORK_DIR>
@@ -1916,26 +1914,11 @@ Options:
 ## guildbotics runner doctor
 
 ```text
-Show which msb is used and whether the executor is ready
+Show the SDK home and whether the executor is ready
 
 Usage: guildbotics runner doctor
 
 Options:
-  -h, --help
-          Print help
-```
-
-## guildbotics runner install-msb
-
-```text
-Copy an msb binary (and the libkrunfw next to it) into <machine root>/runner/msb
-
-Usage: guildbotics runner install-msb --from <FROM>
-
-Options:
-      --from <FROM>
-          Path of an msb binary that reports the pinned version
-
   -h, --help
           Print help
 ```

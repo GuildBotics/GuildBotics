@@ -96,6 +96,37 @@ fn layer(home: &Path, diff_id: &str) -> bool {
         .exists()
 }
 
+/// Write the SDK's rootfs reference for a running sandbox without booting it.
+fn sandbox_reference(home: &Path, manifest: Option<&str>) {
+    let status = std::process::Command::new("python3")
+        .args(["-I", "-S", "-c", r#"
+import sqlite3
+import sys
+
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("PRAGMA foreign_keys = ON")
+    if sys.argv[2]:
+        sandbox = db.execute(
+            "INSERT INTO sandbox (name, config, status, ephemeral) VALUES (?, ?, ?, ?)",
+            ("image-sweep-fixture", "{}", "Running", False),
+        ).lastrowid
+        manifest, = db.execute(
+            "SELECT id FROM manifest WHERE digest = ?", (sys.argv[2],)
+        ).fetchone()
+        db.execute(
+            "INSERT INTO sandbox_rootfs (sandbox_id, manifest_id, mode, root_disk_kind) VALUES (?, ?, ?, ?)",
+            (sandbox, manifest, "erofs", "managed"),
+        )
+    else:
+        db.execute("DELETE FROM sandbox WHERE name = ?", ("image-sweep-fixture",))
+"#])
+        .arg(home.join("db/msb.db"))
+        .arg(manifest.unwrap_or_default())
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
 async fn held() -> Vec<(String, String)> {
     let mut held: Vec<_> = microsandbox::Image::list()
         .await
@@ -138,7 +169,15 @@ async fn tagged_and_snapshot_images_stay_and_unused_versions_go() {
     }
     let ci_archive = root.path().join("ci.tar");
     let ci_layer = archive(&ci_archive, "test/ci:dev", "ci\n");
-    let ci = load(&home, &ci_archive).await;
+    // The old CLI loaded images through the SDK archive API. A runner using
+    // the same store can inspect the old image and verify its boot metadata.
+    let [image] = microsandbox::Image::load(&ci_archive, vec![])
+        .await
+        .unwrap()
+        .try_into()
+        .unwrap();
+    gb_vm::verify_cached_image(&image).await.unwrap();
+    let ci = image.manifest_digest().unwrap().to_owned();
     // Indexed while it exists, then gone: its row outlives it.
     let gone_path = snapshot(&gone, "guildbotics-cccccccccccccccc", &stale);
     microsandbox::Snapshot::reindex(snapshots_dir(&gone))
@@ -191,7 +230,7 @@ async fn tagged_and_snapshot_images_stay_and_unused_versions_go() {
 
     // Once the other workspace drops its snapshot, v1 goes; shared layers stay.
     std::fs::remove_dir_all(&shared).unwrap();
-    runtime::sweep_images(&home, &indexed).await.unwrap();
+    gb_vm::sweep_images(&home, &indexed).await.unwrap();
     assert!(!layer(&home, &v1));
     assert!(
         !rows().await.contains(&gone_path),
@@ -206,6 +245,19 @@ async fn tagged_and_snapshot_images_stay_and_unused_versions_go() {
     );
     let base = hex(&tar(&[("base.txt", b"shared base\n")]));
     assert!(layer(&home, &base));
+
+    let running_archive = root.path().join("running.tar");
+    let running_layer = archive(&running_archive, "test/running:x", "running\n");
+    let running = load(&home, &running_archive).await;
+    microsandbox::Image::remove("test/running:x", false)
+        .await
+        .unwrap();
+    sandbox_reference(&home, Some(&running));
+    gb_vm::sweep_images(&home, &indexed).await.unwrap();
+    assert!(layer(&home, &running_layer));
+    sandbox_reference(&home, None);
+    gb_vm::sweep_images(&home, &indexed).await.unwrap();
+    assert!(!layer(&home, &running_layer));
 
     // One row stands for a name: two workspaces' snapshots of one name on
     // different images leave one image unprotected, so nothing is swept.

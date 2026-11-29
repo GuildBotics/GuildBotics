@@ -11,20 +11,6 @@ pub(super) struct Process {
     pub rss_kib: Option<u64>,
 }
 
-impl Process {
-    pub fn add(&mut self, sample: Self) {
-        for (total, value) in [
-            (&mut self.write_bytes, sample.write_bytes),
-            (&mut self.cpu_ms, sample.cpu_ms),
-            (&mut self.rss_kib, sample.rss_kib),
-        ] {
-            if let Some(value) = value {
-                *total = Some(total.unwrap_or_default().saturating_add(value));
-            }
-        }
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Meter {
     previous: Option<(u64, u64)>,
