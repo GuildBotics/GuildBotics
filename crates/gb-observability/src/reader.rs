@@ -318,11 +318,8 @@ fn add_runner(runs: &RunStore, summary: &mut Value) {
     let id = text(summary, "trace_id");
     if !id.is_empty()
         && !id.starts_with("system:")
-        && let Ok(Some(mut run)) = runs.read(id)
-        && let Some(runner) = run
-            .attributes
-            .remove("runner")
-            .filter(|name| !name.is_empty())
+        && let Ok(Some(run)) = runs.read(id)
+        && let Some(runner) = run.runner()
     {
         summary["runner"] = runner.into();
     }

@@ -859,11 +859,11 @@ async fn traces_and_detail_report_the_latest_runner() {
         }))
         .unwrap()
     };
-    let finish = |state| RunFinish {
+    let finish = |state, now| RunFinish {
         state,
         summary: "",
         attributes: Default::default(),
-        now: "2026-11-01T12:01:00Z",
+        now,
     };
     let redactor = Default::default();
     for id in ["running", "finished", "waiting", "unrecorded"] {
@@ -877,10 +877,15 @@ async fn traces_and_detail_report_the_latest_runner() {
                 .transaction(|writer| {
                     runs.start(writer, run(id, "2026-11-01T12:00:00Z"), &redactor)?;
                     match id {
-                        "running" => runs.record_runner(writer, id, "hub-runner", false)?,
+                        "running" => runs.record_runner(writer, id, "hub-runner", true)?,
                         "finished" => {
                             runs.record_runner(writer, id, "linux-runner", false)?;
-                            runs.finish(writer, id, finish(RunState::Succeeded), &redactor)?;
+                            runs.finish(
+                                writer,
+                                id,
+                                finish(RunState::Succeeded, "2026-11-01T12:01:00Z"),
+                                &redactor,
+                            )?;
                         }
                         _ => {}
                     }
@@ -890,21 +895,12 @@ async fn traces_and_detail_report_the_latest_runner() {
         }
     }
 
-    for (running_runner, resumed) in [("hub-runner", false), ("windows-runner", true)] {
-        if resumed {
-            writes
-                .transaction(|writer| {
-                    runs.finish(writer, "running", finish(RunState::Interrupted), &redactor)?;
-                    runs.start(writer, run("running", "2026-11-01T12:02:00Z"), &redactor)?;
-                    runs.record_runner(writer, "running", running_runner, false)
-                })
-                .unwrap();
-        }
+    let check = async |running_runner: Option<&str>| {
         let listed = f.get("/diagnostics/traces?source=routine").await;
         let listed = listed["traces"].as_array().unwrap();
         assert_eq!(listed.len(), 4);
         for (id, runner) in [
-            ("running", Some(running_runner)),
+            ("running", running_runner),
             ("finished", Some("linux-runner")),
             ("waiting", None),
             ("unrecorded", None),
@@ -928,7 +924,50 @@ async fn traces_and_detail_report_the_latest_runner() {
                 );
             }
         }
-    }
+    };
+    check(Some("hub-runner")).await;
+
+    writes
+        .transaction(|writer| {
+            runs.finish(
+                writer,
+                "running",
+                finish(RunState::Interrupted, "2026-11-01T12:01:00Z"),
+                &redactor,
+            )?;
+            runs.start(writer, run("running", "2026-11-01T12:02:00Z"), &redactor)?;
+            Ok(())
+        })
+        .unwrap();
+    check(None).await;
+    let waiting = runs.read("running").unwrap().unwrap();
+    assert_eq!(waiting.attributes["runner"], "hub-runner");
+    assert_eq!(waiting.attributes["runner_lost_checkout"], "true");
+
+    writes
+        .transaction(|writer| runs.record_runner(writer, "running", "windows-runner", false))
+        .unwrap();
+    check(Some("windows-runner")).await;
+
+    writes
+        .transaction(|writer| {
+            runs.finish(
+                writer,
+                "running",
+                finish(RunState::Interrupted, "2026-11-01T12:03:00Z"),
+                &redactor,
+            )?;
+            runs.start(writer, run("running", "2026-11-01T12:04:00Z"), &redactor)?;
+            runs.finish(
+                writer,
+                "running",
+                finish(RunState::Cancelled, "2026-11-01T12:05:00Z"),
+                &redactor,
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    check(Some("windows-runner")).await;
 }
 
 #[tokio::test]
