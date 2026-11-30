@@ -303,6 +303,7 @@ set -eu
 export CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER= CARGO_INCREMENTAL=0
 find crates -exec touch -c {} +
 python3 .cargo/ci-cache.py run cargo build --locked -p guildbotics --no-default-features --target x86_64-pc-windows-gnu --release
+test "$(wc -c < target/x86_64-pc-windows-gnu/release/guildbotics.exe)" -le 67108864
 mkdir -p client-release
 cp target/x86_64-pc-windows-gnu/release/guildbotics.exe client-release/guildbotics.exe
 sha256sum client-release/guildbotics.exe | cut -d ' ' -f 1 > client-release/sha256

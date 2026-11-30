@@ -1,4 +1,6 @@
 //! Integration tests share one executable; select a file with nextest's `--test main -E 'test(/^<file>::/)'`.
+//! The Windows client contracts run only the unit tests of this crate.
+#![cfg(not(windows))]
 
 #[cfg(feature = "host")]
 mod archive;

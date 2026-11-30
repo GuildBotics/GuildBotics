@@ -64,9 +64,12 @@ libc = "0.2"
 [dev-dependencies]
 clap = { version = "4.6.7", features = ["derive", "env"] }
 syn = { version = "2", features = ["full", "visit"] }
-branvil = { path = "../branvil", default-features = false, features = ["test-support"] }
 tokio = { version = "1.53.3", features = ["test-util"] }
 x509-parser = "0.18"
+
+# The Windows client excludes the code host, and so do its tests.
+[target.'cfg(not(windows))'.dev-dependencies]
+branvil = { path = "../branvil", default-features = false, features = ["test-support"] }
 
 [[test]]
 name = "member"
