@@ -467,7 +467,7 @@ pub(super) mod tests {
                 .unwrap();
         };
         let host = async {
-            let packet = execution::run_commands(hub, hub_in, &hub_jobs, &cancel)
+            let packet = execution::run_commands(hub, hub_in, &hub_jobs, &cancel, None)
                 .await
                 .unwrap();
             assert!(matches!(
@@ -483,7 +483,9 @@ pub(super) mod tests {
                 .await
                 .unwrap();
         };
-        let worker = worker::serve_commands(&vm_jobs, runner, runner_in, &cancel, "en");
+        let session_dirs = BTreeMap::new();
+        let worker =
+            worker::serve_commands(&vm_jobs, runner, runner_in, &cancel, "en", &session_dirs);
         let ((), (), (), worker) = tokio::join!(vm, caller, host, worker);
         worker.unwrap();
     }

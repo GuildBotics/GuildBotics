@@ -309,6 +309,7 @@ impl Dispatcher {
             &device,
             self.keychain.clone(),
             self.member.as_deref(),
+            None,
             #[cfg(test)]
             None,
         )

@@ -53,6 +53,110 @@ pub(super) fn open_regular(dir: &Dir, path: &Path) -> io::Result<std::fs::File> 
     Ok(file.into_std())
 }
 
+pub(super) fn copy_session(
+    source: &Path,
+    target: &Path,
+    patterns: &[String],
+    id: &str,
+) -> io::Result<bool> {
+    let directory =
+        gb_base::host_path::open_directory(source, false).map_err(std::io::Error::other)?;
+    copy_selected_session(&directory, target, patterns, id)
+}
+
+fn copy_selected_session(
+    source: &cap_std::fs::Dir,
+    target: &Path,
+    patterns: &[String],
+    id: &str,
+) -> io::Result<bool> {
+    let mut copied = false;
+    for entry in source.entries()? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let name = entry.file_name();
+        let dest = target.join(&name);
+        let matches = patterns.iter().any(|pattern| {
+            session_path_matches(pattern, &name.to_string_lossy(), id, kind.is_dir())
+        });
+        if kind.is_dir() {
+            let dir = source.open_dir_nofollow(&name)?;
+            if matches {
+                copied |= copy_directory(&dir, &dest)?;
+            } else {
+                copied |= copy_selected_session(&dir, &dest, patterns, id)?;
+            }
+        } else if matches && kind.is_file() {
+            copied |= copy_input_file(source, Path::new(&name), &dest)?;
+        }
+    }
+    Ok(copied)
+}
+
+pub(super) fn session_path_matches(pattern: &str, name: &str, id: &str, directory: bool) -> bool {
+    if directory != pattern.ends_with('/') {
+        return false;
+    }
+    let pattern = pattern.trim_end_matches('/').replace("{id}", id);
+    match pattern.split_once('*') {
+        Some((prefix, suffix)) => name
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.ends_with(suffix)),
+        None => name == pattern,
+    }
+}
+
+#[cfg(feature = "server")]
+pub(super) fn copy(source: &Path, target: &Path) -> std::io::Result<()> {
+    let metadata = std::fs::symlink_metadata(source)?;
+    if metadata.is_dir() {
+        let dir =
+            gb_base::host_path::open_directory(source, false).map_err(std::io::Error::other)?;
+        copy_directory(&dir, target)?;
+    } else if metadata.is_file() {
+        let parent = source
+            .parent()
+            .ok_or_else(|| std::io::Error::other("missing source directory"))?;
+        let name = source
+            .file_name()
+            .ok_or_else(|| std::io::Error::other("missing source filename"))?;
+        let dir =
+            gb_base::host_path::open_directory(parent, false).map_err(std::io::Error::other)?;
+        copy_input_file(&dir, Path::new(name), target)?;
+    }
+    Ok(())
+}
+
+fn copy_directory(dir: &Dir, target: &Path) -> io::Result<bool> {
+    std::fs::create_dir_all(target)?;
+    let mut copied = false;
+    for entry in dir.entries()? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let target = target.join(&name);
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copied |= copy_directory(&dir.open_dir_nofollow(name)?, &target)?;
+        } else if kind.is_file() {
+            copied |= copy_input_file(dir, Path::new(&name), &target)?;
+        }
+    }
+    Ok(copied)
+}
+
+fn copy_input_file(dir: &Dir, name: &Path, target: &Path) -> io::Result<bool> {
+    let mut source = open_regular(dir, name)?;
+    std::fs::create_dir_all(
+        target
+            .parent()
+            .ok_or_else(|| std::io::Error::other("missing input directory"))?,
+    )?;
+    let mut output = std::fs::File::create_new(target)?;
+    let copied = io::copy(&mut source, &mut output)?;
+    output.set_permissions(source.metadata()?.permissions())?;
+    Ok(copied > 0)
+}
+
 pub fn copy_state_file(source: &Path, target: &Path) -> io::Result<()> {
     let result = (|| -> io::Result<()> {
         let parent = source.parent().expect("state file parent");

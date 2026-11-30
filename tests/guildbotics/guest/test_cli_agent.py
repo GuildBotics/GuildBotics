@@ -148,6 +148,85 @@ async def test_a_new_run_resumes_the_session_saved_by_its_timed_out_first_turn(
     ]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["codex", "claude", "grok"])
+async def test_runner_disconnect_keeps_the_active_provider_session(
+    tmp_path, monkeypatch, window, tool
+):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    class RunnerDisconnected(BaseException):
+        pass
+
+    monkeypatch.setenv("GUILDBOTICS_RUNNER_SESSION_CHECKPOINTS", "1")
+    session_id = f"{tool}-session"
+    seen = []
+    now = 100.0
+    checkpoints = []
+    monkeypatch.setattr(cli_agent, "time", SimpleNamespace(monotonic=lambda: now))
+    save = cli_agent.ClientConversationStore.checkpoint
+
+    async def checkpoint(store, record):
+        nonlocal now
+        checkpoints.append(now)
+        now += 12.0
+        await save(store, record)
+
+    monkeypatch.setattr(cli_agent.ClientConversationStore, "checkpoint", checkpoint)
+
+    async def run_turn(prompt, context, conversation, emit):
+        seen.append((prompt, conversation.provider_session_id))
+        nonlocal now
+        if context.run_id == "interrupted":
+            conversation.provider_session_id = session_id
+            event = agent_models.AgentEvent(
+                agent_models.AgentEventKind.COMMAND,
+                "completed",
+                provider_session_id=session_id,
+            )
+            for now in (100.0, 160.0, 171.0, 172.0):
+                await emit(event)
+            raise RunnerDisconnected
+        return agent_models.AgentTerminalResult(
+            output="continued", events=(), provider_session_id=session_id
+        )
+
+    monkeypatch.setattr(
+        cli_agent,
+        "create_native_adapter",
+        lambda _: SimpleNamespace(run_turn=run_turn, close=AsyncMock()),
+    )
+    brain = cli_agent.CliAgentBrain("aiko", "agent", _test_logger())
+    key = agent_models.ConversationKey("aiko", tool, "ticket", "T1")
+    context = agent_models.AgentExecutionContext(
+        person_id="aiko", run_id="interrupted", cwd=tmp_path, conversation_key=key
+    )
+
+    async def turn(input, active_context):
+        return await brain._execute_native_turn(
+            input=input,
+            configured={},
+            context=active_context,
+            adapter_name=tool,
+            records=cli_agent._TurnRecords(window),
+        )
+
+    with pytest.raises(RunnerDisconnected):
+        await turn("start", context)
+    saved = window.conversations.load(key)
+    assert checkpoints == [100.0, 172.0]
+    assert saved.provider_session_id == session_id
+    assert saved.last_run_id == "interrupted"
+    assert saved.turn_count == 0
+
+    result = await turn("continue the ticket", replace(context, run_id="resumed"))
+    assert result.stdout == "continued"
+    assert seen == [("start", ""), ("continue the ticket", session_id)]
+    assert window.conversations.load(key).turn_count == 1
+
+
 @pytest.mark.parametrize(
     ("mapping_value", "adapter"),
     [

@@ -256,6 +256,7 @@ impl Device {
             &device,
             Arc::new(FakeKeychain),
             None,
+            None,
             Some(&test),
         )
         .await
