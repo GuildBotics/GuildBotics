@@ -306,8 +306,9 @@ export CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER= CARGO_INCREMENTAL=0
 find crates -exec touch -c {} +
 CARGO_PROFILE_RELEASE_OPT_LEVEL=s python3 .cargo/ci-cache.py run cargo rustc --locked -p guildbotics --bin guildbotics --no-default-features --target x86_64-pc-windows-gnu --release -- -C strip=symbols
 size=$(wc -c < target/x86_64-pc-windows-gnu/release/guildbotics.exe)
-echo "Windows client size: $size bytes (limit: 67108864)"
-test "$size" -le 67108864
+# 1 MiB below the 64 MiB artifact limits, for the metadata and the zip.
+echo "Windows client size: $size bytes (limit: 66060288)"
+test "$size" -le 66060288
 mkdir -p client-release
 cp target/x86_64-pc-windows-gnu/release/guildbotics.exe client-release/guildbotics.exe
 sha256sum client-release/guildbotics.exe | cut -d ' ' -f 1 > client-release/sha256
@@ -333,7 +334,11 @@ if [ "$(uname -m)" != x86_64 ]; then
     export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc
 fi
 find crates -exec touch -c {} +
-python3 .cargo/ci-cache.py run cargo build --locked -p guildbotics --no-default-features --target x86_64-unknown-linux-gnu --release
+CARGO_PROFILE_RELEASE_OPT_LEVEL=s python3 .cargo/ci-cache.py run cargo rustc --locked -p guildbotics --bin guildbotics --no-default-features --target x86_64-unknown-linux-gnu --release -- -C strip=symbols
+size=$(wc -c < target/x86_64-unknown-linux-gnu/release/guildbotics)
+# 1 MiB below the 64 MiB artifact limits, for the metadata and the zip.
+echo "Linux client size: $size bytes (limit: 66060288)"
+test "$size" -le 66060288
 mkdir -p client-release
 cp target/x86_64-unknown-linux-gnu/release/guildbotics client-release/guildbotics
 sha256sum client-release/guildbotics | cut -d ' ' -f 1 > client-release/sha256
