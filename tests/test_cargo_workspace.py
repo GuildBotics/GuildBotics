@@ -465,3 +465,29 @@ def test_repo_policy_runs_all_repository_wide_checks() -> None:
         "tests/guildbotics/test_no_compat_code.py",
         "tests/scripts/test_check_schema_raise.py::test_repository_itself",
     } <= set(words)
+
+
+def test_client_release_jobs_fail_before_packaging_an_oversized_client() -> None:
+    """The runner drops an artifact above its 64 MiB allowance without failing
+    the job, so an oversized client would leave a verified commit that the
+    Hub's update cannot distribute."""
+    jobs = {
+        job["name"]: "\n".join(job["commands"])
+        for job in _load(".guildbotics-ci.toml")["jobs"]
+        if any(
+            path.startswith("client-release/")
+            for artifact in job.get("artifacts", [])
+            for path in artifact["paths"]
+        )
+    }
+    assert set(jobs) == {"client-windows", "client-linux"}
+    for name, commands in jobs.items():
+        [binary] = re.findall(r"^cp (\S+) client-release/", commands, re.MULTILINE)
+        check = f"size=$(wc -c < {binary})\n"
+        limit = f'test "$size" -le {64 << 20}\n'
+        assert check in commands and limit in commands, name
+        assert (
+            commands.index(check)
+            < commands.index(limit)
+            < commands.index(f"cp {binary}")
+        ), name
