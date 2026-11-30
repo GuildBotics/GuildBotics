@@ -467,27 +467,45 @@ def test_repo_policy_runs_all_repository_wide_checks() -> None:
     } <= set(words)
 
 
-def test_client_release_jobs_fail_before_packaging_an_oversized_client() -> None:
-    """The runner drops an artifact above its 64 MiB allowance without failing
-    the job, so an oversized client would leave a verified commit that the
-    Hub's update cannot distribute."""
-    jobs = {
-        job["name"]: "\n".join(job["commands"])
+@pytest.mark.parametrize("name", ["client-windows", "client-linux"])
+def test_client_release_jobs_fail_before_packaging_an_oversized_client(
+    name: str, tmp_path: Path
+) -> None:
+    """An artifact above the limits is dropped without failing the job, so an
+    oversized client would leave a verified commit that the Hub's update
+    cannot distribute. Both the files and their zip must fit in 64 MiB."""
+    [job] = [
+        job
         for job in _load(".guildbotics-ci.toml")["jobs"]
-        if any(
-            path.startswith("client-release/")
-            for artifact in job.get("artifacts", [])
-            for path in artifact["paths"]
+        if any(artifact["name"] == name for artifact in job.get("artifacts", []))
+    ]
+    [commands] = job["commands"]
+    options = commands.strip().splitlines()[0]
+    [binary] = re.findall(r"^cp (\S+) client-release/", commands, re.MULTILINE)
+    check = commands[
+        commands.index("size=$(") : commands.index("mkdir -p client-release")
+    ]
+    client = tmp_path / binary
+    client.parent.mkdir(parents=True)
+    limit = 63 << 20
+    for size, accepted in ((limit, True), (limit + 1, False)):
+        with client.open("wb") as file:
+            file.truncate(size)
+        result = subprocess.run(
+            ["sh", "-c", f"{options}\n{check}true"],
+            cwd=tmp_path,
+            capture_output=True,
+            check=False,
         )
+        assert (result.returncode == 0) is accepted, (size, result)
+
+
+def test_every_client_release_artifact_has_the_size_check() -> None:
+    """The size check's test covers every job that packages a client."""
+    packaged = {
+        artifact["name"]
+        for job in _load(".guildbotics-ci.toml")["jobs"]
+        for artifact in job.get("artifacts", [])
+        if any(path.startswith("client-release/") for path in artifact["paths"])
     }
-    assert set(jobs) == {"client-windows", "client-linux"}
-    for name, commands in jobs.items():
-        [binary] = re.findall(r"^cp (\S+) client-release/", commands, re.MULTILINE)
-        check = f"size=$(wc -c < {binary})\n"
-        limit = f'test "$size" -le {64 << 20}\n'
-        assert check in commands and limit in commands, name
-        assert (
-            commands.index(check)
-            < commands.index(limit)
-            < commands.index(f"cp {binary}")
-        ), name
+    assert packaged == {"client-windows", "client-linux"}
