@@ -825,7 +825,7 @@ Git of its machine).
 
 How the owner joins a machine is in the user guide,
 [Join another machine as a CI runner](../../../docs/code_host.en.md#join-another-machine-as-a-ci-runner).
-`guildbotics runner join` verifies and installs msb 0.6.17, stores the runner
+`guildbotics runner join` verifies and installs the pinned msb runtime, stores the runner
 credential in the OS keychain, and registers a Windows login task or a systemd
 user service at `guildbotics-runner-<port>.service`. Joining again replaces the
 previous credential for that device. Work is kept under the machine's
@@ -1123,7 +1123,8 @@ stronger than a container sharing the host kernel, and it starts fast (about
 runtime, so no second VM stack is installed.
 
 The Hub and remote runners boot VMs and stream job output through the
-microsandbox Rust SDK (0.6.17). On the Hub, CI and isolated commands share
+microsandbox Rust SDK. The SDK and runtime version is pinned in
+[`gb-vm`](../../gb-vm/src/lib.rs). On the Hub, CI and isolated commands share
 the images under `<GuildBotics data>/msb`. To distribute a local archive to
 runners of the same CPU, run `guildbotics environment image load --ci <archive>`
 on the Hub.
@@ -1131,7 +1132,8 @@ on the Hub.
 On remote runners, CI and member runs share the existing CI image store at
 `<machine root>/runner/msb-home`, or at `ci.microsandbox.home` when configured.
 The runner installs the downloaded, hash-verified runtime into that home.
-Existing CI images are reused. The first member runs after the update prepare
+The SDK upgrades the local catalog on first use and keeps the registered CI
+images. The first member runs after the update prepare
 their snapshot in the shared home. Old `ci.microsandbox.msb_path` entries are
 ignored. The runner periodically removes superseded image versions after
 checking the image tags, the snapshot index, and sandbox references.
@@ -1210,6 +1212,20 @@ runtime, Git, access to the SDK store, and access to KVM on Linux.
   (no network or host files; a checkout of the commit at `/work` whose index
   is clean, a non-root user that cannot read a file of mode 0, `/tmp` on a
   disk, the cache restored in the next attempt, nothing left behind).
+
+Run the `/work` disk handoff regression on a Unix host with the owner present.
+Use a disposable data directory with the pinned runtime installed and
+`docker.io/library/alpine:3.22` already loaded in its `msb` store.
+
+```sh
+GUILDBOTICS_REAL_EXECUTOR=1 GUILDBOTICS_REAL_EXECUTOR_DATA=/absolute/test-data \
+  cargo nextest run --locked -p gb-runner --run-ignored only \
+  -E 'test(work_disks_reopen_while_an_unrelated_vm_is_running)'
+```
+
+The job VM reads the file written by the preparation VM on each `/work` disk,
+once with a named volume and once with a qcow2 overlay. An unrelated VM from
+the same runner process stays up during each handoff.
 
 ## 集約用ブランチの確認
 
