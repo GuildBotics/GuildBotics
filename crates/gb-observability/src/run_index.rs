@@ -203,19 +203,29 @@ impl RunIndex {
         keys: Keys,
         write: impl FnOnce() -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        let _lock = self.lock()?;
         let path = self.journal();
+        let _lock = match self.lock() {
+            Ok(lock) => lock,
+            // Where the cache cannot be a directory, no journal can be kept
+            // or rebuilt: the record is saved without the index.
+            Err(_) if !self.dir.is_dir() => return write(),
+            // Another holder may be rebuilding: its journal could be written
+            // after the record, so nothing is saved.
+            Err(e) => return Err(e),
+        };
         if !path.is_file() {
             return write();
         }
-        self.append(
-            &path,
-            &Line {
-                id: id.into(),
-                keys: None,
-            },
-            true,
-        )?;
+        let pending = Line {
+            id: id.into(),
+            keys: None,
+        };
+        if let Err(e) = self.append(&path, &pending, true) {
+            // An index that cannot learn of the save must not answer with
+            // the run's old keys: it is dropped, and rebuilt by a later read.
+            forget(&path, &e)?;
+            return write();
+        }
         write()?;
         // The record is saved: without this line its run stays a candidate
         // of every question, which costs a read, not an answer.
@@ -258,14 +268,30 @@ impl RunIndex {
     /// Forgets the journal after the records were changed without it.
     pub(crate) fn discard(workspace: &Path) -> anyhow::Result<()> {
         let index = Self::open(workspace);
-        if !index.journal().exists() {
+        // Without the directory no journal is kept, nor one being rebuilt:
+        // a rebuild creates it before reading a record.
+        if !index.dir.is_dir() {
             return Ok(());
         }
+        // Waits for a rebuild that may have read records before they changed.
         let _lock = index.lock()?;
         match std::fs::remove_file(index.journal()) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
         }
+    }
+}
+
+/// Drops the journal at `path` that could not learn of a save, under the
+/// lock. A save fails only when the journal can neither learn of it nor be
+/// dropped.
+fn forget(path: &Path, cause: &anyhow::Error) -> anyhow::Result<()> {
+    tracing::warn!("cannot keep the index of the task runs: {cause:#}");
+    match std::fs::remove_file(path) {
+        Err(e) if path.is_file() => {
+            Err(anyhow::Error::new(e).context("the index of the task runs is out of date"))
+        }
+        _ => Ok(()),
     }
 }
 

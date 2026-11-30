@@ -296,3 +296,57 @@ fn an_index_that_cannot_be_read_or_rebuilt_leaves_every_run_a_candidate() {
         ["new"]
     );
 }
+
+#[test]
+fn a_cache_that_cannot_be_used_leaves_the_saves_and_reads_working() {
+    let finish = |w: &mut gb_base::shared_writes::Writer<'_>, store: &RunStore, id: &str| {
+        store
+            .finish(
+                w,
+                id,
+                RunFinish {
+                    state: RunState::Succeeded,
+                    summary: "",
+                    attributes: BTreeMap::new(),
+                    now: "2026-11-10T10:00:00Z",
+                },
+                &Redactor::default(),
+            )
+            .map(|_| ())
+    };
+    // A workspace whose cache is blocked by a file from the start, and one
+    // whose index existed before its cache was blocked.
+    let fresh = tempfile::tempdir().unwrap();
+    let cache = fresh.path().join(".guildbotics/local/cache/task-runs");
+    std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    std::fs::write(&cache, "blocked").unwrap();
+    let (indexed, ..) = indexed();
+    let cache = indexed.path().join(".guildbotics/local/cache/task-runs");
+    std::fs::remove_dir_all(&cache).unwrap();
+    std::fs::write(&cache, "blocked").unwrap();
+    for root in [fresh.path(), indexed.path()] {
+        let store = RunStore::open(root);
+        SharedWrites::new(root.into(), None)
+            .transaction(|w| {
+                store.start(
+                    w,
+                    record("late", "t/5", "2026-11-10T09:30:00Z"),
+                    &Redactor::default(),
+                )?;
+                finish(w, &store, "late")
+            })
+            .unwrap();
+        let (start, end) = day("2026-11-10");
+        assert!(ids(store.records_between(start, end).unwrap()).contains(&"late".to_owned()));
+        assert_eq!(
+            ids(store.records_of("alice", &work("t/5")).unwrap()),
+            ["late"]
+        );
+    }
+    // Once the cache can be used again, the index is rebuilt from the records.
+    std::fs::remove_file(&cache).unwrap();
+    let store = RunStore::open(indexed.path());
+    let (start, end) = day("2026-11-11");
+    assert_eq!(ids(store.records_between(start, end).unwrap()), ["new"]);
+    assert!(journal(indexed.path()).is_file());
+}
