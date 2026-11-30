@@ -892,6 +892,10 @@ machine cannot start the next run, the Hub can place the work on another
 machine and reconstruct it from the published Git branch. See the
 [runner setup](../../../docs/branvil_integration.en.md).
 
+On Windows, a Windows Firewall prompt for `msb.exe` can appear when a member run
+starts. Inbound access is not required: CI jobs and member runs work with it
+blocked.
+
 A runner that is no longer used (a retired or replaced machine) can be
 deleted from the runner list under Settings → CI after a confirmation. The
 deletion revokes all of its tokens, removes its member record and its row,
