@@ -475,11 +475,81 @@ impl Join<'_> {
         ))
     }
 
-    /// The tickets of the pull requests open in the window whose CI ran or
-    /// that merged in it: those open now and those closed since it began.
+    /// The tickets whose work went on in the window (started by its end, not
+    /// closed before it began) and whose pull requests' CI ran or that merged
+    /// in it. Only those tickets' pull requests are read.
     async fn ci_tickets(&self) -> AppResult<Vec<String>> {
         let Some(workspace) = &self.workspace else {
             return Ok(vec![]);
+        };
+        let started = |at: Option<&str>| {
+            at.and_then(parse_timestamp)
+                .is_some_and(|t| t.to_utc() <= self.to)
+        };
+        let (mut tickets, mut pulls) = (BTreeSet::new(), BTreeSet::new());
+        let open = || branvil::api::tickets::CardQuery {
+            state: Some("open".into()),
+            comments: Some("none".into()),
+            ..Default::default()
+        };
+        for card in self
+            .all(&format!("timeline-cards:{workspace}"), |page| {
+                self.owner.tickets_cards(workspace, open(), page)
+            })
+            .await?
+        {
+            if started(card.ticket.started_at.as_deref()) {
+                tickets.extend(self.data.item_of(&card.ticket.url, "tickets"));
+                for pull in card.pull_requests {
+                    pulls.extend(self.data.item_of(&pull.url, "pulls"));
+                }
+            }
+        }
+        let since = || branvil::api::tickets::ClosedQuery {
+            since: Some(self.from.to_rfc3339()),
+            until: None,
+        };
+        let closed = self
+            .all(&format!("timeline-since:{workspace}"), |page| {
+                self.owner.tickets_closed(workspace, since(), page)
+            })
+            .await?;
+        for item in closed.iter().filter(|item| item.kind == "ticket") {
+            let Some((repo, key)) = self.data.item_of(&item.url, "tickets") else {
+                continue;
+            };
+            // One ticket that cannot be read leaves out only itself.
+            let read = async {
+                let view = self.owner.tickets_get_ticket(&repo, &key).await?;
+                if !started(view.started_at.as_deref()) {
+                    return AppResult::Ok(vec![]);
+                }
+                self.all(&format!("timeline-pulls:{repo}#{key}"), |page| {
+                    self.owner.tickets_ticket_pulls(&repo, &key, page)
+                })
+                .await
+                .map(|linked| {
+                    linked
+                        .into_iter()
+                        .map(|l| l.url)
+                        .chain([view.url])
+                        .collect()
+                })
+            };
+            match read.await {
+                Ok(urls) => {
+                    for url in urls {
+                        tickets.extend(self.data.item_of(&url, "tickets"));
+                        pulls.extend(self.data.item_of(&url, "pulls"));
+                    }
+                }
+                Err(e) => tracing::warn!("timeline: cannot read {}: {e}", item.url),
+            }
+        }
+        let linked = |url: &str| {
+            self.data
+                .item_of(url, "pulls")
+                .is_some_and(|p| pulls.contains(&p))
         };
         let prefix = format!("{workspace}/");
         let mut candidates = vec![];
@@ -500,20 +570,14 @@ impl Join<'_> {
                 self.all(&format!("timeline-open:{}", repo.path), |page| {
                     self.owner.pulls_list(&repo.path, open(), page)
                 })
-                .await?,
+                .await?
+                .into_iter()
+                .filter(|pull| linked(&pull.url)),
             );
         }
-        let since = || branvil::api::tickets::ClosedQuery {
-            since: Some(self.from.to_rfc3339()),
-            until: None,
-        };
-        for item in self
-            .all(&format!("timeline-since:{workspace}"), |page| {
-                self.owner.tickets_closed(workspace, since(), page)
-            })
-            .await?
-            .into_iter()
-            .filter(|item| item.kind == "pull_request")
+        for item in closed
+            .iter()
+            .filter(|item| item.kind == "pull_request" && linked(&item.url))
         {
             if let Some((repo, number)) = self.data.item_of(&item.url, "pulls")
                 && let Ok(number) = number.parse::<u64>()
@@ -554,8 +618,10 @@ impl Join<'_> {
                 continue;
             }
             for link in &pull.tickets {
-                if let Some((repo, number)) = self.data.item_of(&link.url, "tickets") {
-                    keys.push(format!("{repo}#{number}"));
+                if let Some(ticket) = self.data.item_of(&link.url, "tickets")
+                    && tickets.contains(&ticket)
+                {
+                    keys.push(format!("{}#{}", ticket.0, ticket.1));
                 }
             }
         }
@@ -604,5 +670,58 @@ impl Join<'_> {
                 None => return Ok(items),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only the pull requests of the tickets whose work went on in the window
+    /// are read: an unstarted ticket's, though its CI ran or it merged, is not.
+    #[tokio::test]
+    async fn ci_tickets_read_only_the_pull_requests_of_started_tickets() {
+        let hub = branvil::test_support::Fixture::new("owner").await;
+        hub.workspace("acme").await;
+        hub.repository("acme/demo").await;
+        let main = hub.commit("acme/demo", "main", None, "a.txt", "main");
+        let alice = hub.member("alice").await;
+        let mut heads = vec![];
+        for (n, lane) in [(1, "in_progress"), (2, "ready"), (3, "ready")] {
+            let title = format!("Ticket {n}");
+            let ticket = hub
+                .ticket("acme/demo", json!({"title":title}), None, lane)
+                .await;
+            let branch = format!("ticket/{n}");
+            let head = hub.commit_check_pipeline("acme/demo", &branch, Some(&main));
+            hub.pull(
+                &alice,
+                "acme/demo",
+                json!({"head":branch,"title":title,"tickets":[{"url":ticket}]}),
+            )
+            .await;
+            hub.check("acme/demo", &branch, &head, Some("success"))
+                .await;
+            heads.push(head);
+        }
+        hub.merge("acme/demo", 3, &heads[2], &main).await;
+        let data = hub.data();
+        let now = Utc::now();
+        let join = Join {
+            data: &data,
+            owner: data.owner(),
+            people: BTreeMap::new(),
+            subjects: BTreeMap::new(),
+            running: BTreeSet::new(),
+            attempts: Default::default(),
+            touched: BTreeMap::new(),
+            workspace: Some("acme".into()),
+            from: now - chrono::Duration::days(1),
+            to: now + chrono::Duration::days(1),
+        };
+        assert_eq!(join.ci_tickets().await.unwrap(), ["acme/demo#1"]);
+        let read: Vec<_> = join.attempts.lock().unwrap().keys().cloned().collect();
+        assert_eq!(read, [("acme/demo".to_owned(), 1)]);
+        hub.stop().await;
     }
 }
