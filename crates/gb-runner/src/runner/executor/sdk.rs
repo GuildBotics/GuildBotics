@@ -2,6 +2,7 @@ use super::*;
 use gb_vm::sdk::sandbox::{PullPolicy, SandboxBuilder};
 use gb_vm::sdk::{
     ExecEvent, Image, MicrosandboxError, NetworkPolicy, NetworkProfile, RegistryAuth, Sandbox,
+    Volume,
 };
 use gb_vm::{OwnedVm, owned_boot};
 
@@ -114,19 +115,62 @@ impl Microsandbox {
         }
     }
 
-    pub(super) async fn remove_volumes(&self, pick: impl Fn(&str) -> bool) {
-        use gb_vm::sdk::Volume;
-
-        match Volume::list().await {
-            Ok(volumes) => {
-                for volume in volumes.into_iter().filter(|volume| pick(volume.name())) {
-                    if let Err(error) = volume.remove().await {
-                        tracing::warn!("removing volume {} failed: {error}", volume.name());
-                    }
-                }
-            }
-            Err(error) => tracing::warn!("listing volumes failed: {error}"),
+    /// Remove an ended attempt's volumes, or sweep this runner's leftovers before it claims work.
+    pub(super) async fn remove_volumes(&self, ended: Option<&[String]>) {
+        let result = async {
+            gb_vm::backend(&self.home).await?;
+            self.remove_local_volumes(ended).await
         }
+        .await;
+        if let Err(error) = result {
+            tracing::warn!("cleaning up volumes failed: {error}");
+        }
+    }
+
+    async fn remove_local_volumes(&self, ended: Option<&[String]>) -> Result<(), String> {
+        let backend = gb_vm::sdk::default_backend();
+        let dir = backend
+            .as_local()
+            .ok_or("expected a local volume store")?
+            .volumes_dir();
+        let volumes = Volume::list().await.map_err(|error| error.to_string())?;
+        let prefixes = [
+            (self.tmp_volume(""), false),
+            (self.work_volume(""), true),
+            (self.cache_volume(""), false),
+        ];
+        let pick = |name: &str| match ended {
+            Some(names) => names.iter().any(|owned| owned == name),
+            None => prefixes.iter().any(|(prefix, fresh)| {
+                name.strip_prefix(prefix.as_str()).is_some_and(|id| {
+                    let id = if *fresh {
+                        id.strip_suffix(FRESH).unwrap_or(id)
+                    } else {
+                        id
+                    };
+                    crate::ci::files::valid_attempt_id(id)
+                })
+            }),
+        };
+        let mut orphans = match ended {
+            Some(names) => names.iter().cloned().collect(),
+            None => match volume_lock_names(&dir, pick).await {
+                Ok(names) => names,
+                Err(error) => {
+                    tracing::warn!("listing volume locks failed: {error}");
+                    BTreeSet::new()
+                }
+            },
+        };
+        for volume in volumes.into_iter().filter(|volume| pick(volume.name())) {
+            let name = volume.name();
+            orphans.remove(name);
+            if let Err(error) = gb_vm::remove_retired_volume(name).await {
+                tracing::warn!("removing volume {name} failed: {error}");
+            }
+        }
+        gb_vm::remove_retired_volume_locks(dir, orphans).await;
+        Ok(())
     }
 
     pub(super) async fn sdk_load(
@@ -319,6 +363,27 @@ impl Microsandbox {
     }
 }
 
+async fn volume_lock_names(
+    volumes: &Path,
+    pick: impl Fn(&str) -> bool,
+) -> std::io::Result<BTreeSet<String>> {
+    let mut locks = match tokio::fs::read_dir(gb_vm::volume_name_locks_dir(volumes)).await {
+        Ok(locks) => locks,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(error) => return Err(error),
+    };
+    let mut names = BTreeSet::new();
+    while let Some(entry) = locks.next_entry().await? {
+        let file = entry.file_name();
+        if let Some(name) = file.to_str().and_then(|file| file.strip_suffix(".lock"))
+            && pick(name)
+        {
+            names.insert(name.to_owned());
+        }
+    }
+    Ok(names)
+}
+
 async fn settle_commands(
     commands: impl Future<Output = Outcome>,
     flush: impl Future<Output = bool>,
@@ -431,6 +496,173 @@ async fn stream_job(
 mod tests {
     use super::*;
     use gb_vm::sdk::sandbox::{SandboxConfig, VolumeMount};
+    use gb_vm::sdk::{LocalBackend, with_backend};
+
+    const ATTEMPT: &str = "att_0123456789ABCDEFGHIJKLMNOP";
+
+    async fn volume_store(root: &Path) -> LocalBackend {
+        LocalBackend::builder()
+            .home(root)
+            .config_path(root.join("config.json"))
+            .volumes_dir(root.join("custom-volumes"))
+            .build()
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn volume_locks_are_removed_after_the_attempt_ends() {
+        let root = tempfile::tempdir().unwrap();
+        let backend = volume_store(root.path()).await;
+        let locks = backend.volumes_dir().join(".locks");
+        let runner = Microsandbox::runner(root.path().to_owned(), "fixture", None);
+        let work = runner.work_volume(ATTEMPT);
+        let names = [
+            runner.tmp_volume(ATTEMPT),
+            Microsandbox::fresh_volume(&work),
+            work,
+            runner.cache_volume(ATTEMPT),
+        ];
+        with_backend(backend, async {
+            for name in &names {
+                Volume::builder(name).create().await.unwrap();
+                assert!(locks.join(format!("{name}.lock")).is_file());
+            }
+            let running = runner.work_volume("att_1123456789ABCDEFGHIJKLMNOP");
+            Volume::builder(&running).create().await.unwrap();
+            runner.remove_local_volumes(Some(&names)).await.unwrap();
+            for name in names {
+                assert!(matches!(
+                    Volume::get(&name).await,
+                    Err(MicrosandboxError::VolumeNotFound(_))
+                ));
+                assert!(!locks.join(format!("{name}.lock")).exists());
+            }
+            assert!(Volume::get(&running).await.is_ok());
+            assert!(locks.join(format!("{running}.lock")).is_file());
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn volume_locks_are_removed_with_retired_member_disks() {
+        let root = tempfile::tempdir().unwrap();
+        let backend = volume_store(root.path()).await;
+        let locks = backend.volumes_dir().join(".locks");
+        let owned = ["guildbotics-0123456789ab-0", "guildbotics-0123456789ab-1"];
+        let other = "guildbotics-abcdef012345-0";
+        with_backend(backend, async {
+            for name in owned.into_iter().chain([other]) {
+                Volume::builder(name)
+                    .disk()
+                    .size(128u32)
+                    .create()
+                    .await
+                    .unwrap();
+                assert!(locks.join(format!("{name}.lock")).is_file());
+            }
+            for name in owned {
+                gb_vm::remove_retired_volume(name).await.unwrap();
+                assert!(matches!(
+                    Volume::get(name).await,
+                    Err(MicrosandboxError::VolumeNotFound(_))
+                ));
+                assert!(!locks.join(format!("{name}.lock")).exists());
+                assert!(matches!(
+                    gb_vm::remove_retired_volume(name).await,
+                    Err(MicrosandboxError::VolumeNotFound(_))
+                ));
+                assert!(!locks.join(format!("{name}.lock")).exists());
+            }
+            assert!(Volume::get(other).await.is_ok());
+            assert!(locks.join(format!("{other}.lock")).is_file());
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn volume_lock_sweep_preserves_live_and_foreign_names() {
+        let root = tempfile::tempdir().unwrap();
+        let backend = volume_store(root.path()).await;
+        let dir = backend.volumes_dir();
+        let lock = |name: &str| dir.join(".locks").join(format!("{name}.lock"));
+        let runner = Microsandbox::runner(root.path().to_owned(), "fixture", None);
+        let orphan = Microsandbox::fresh_volume(&runner.work_volume(ATTEMPT));
+        let member = "guildbotics-0123456789ab-1";
+        let other_runner = format!("bv-tmp-fixture-other-{ATTEMPT}");
+        with_backend(backend, async {
+            Volume::builder(member)
+                .disk()
+                .size(128u32)
+                .create()
+                .await
+                .unwrap();
+            Volume::remove(member).await.unwrap();
+            assert!(lock(member).is_file());
+            for name in [orphan.as_str(), other_runner.as_str()] {
+                Volume::builder(name).create().await.unwrap();
+                Volume::remove(name).await.unwrap();
+                assert!(lock(name).is_file());
+            }
+            let leftover = runner.cache_volume(ATTEMPT);
+            Volume::builder(&leftover).create().await.unwrap();
+            let starting = runner.tmp_volume(ATTEMPT);
+            let held = std::fs::File::create(lock(&starting)).unwrap();
+            held.try_lock().unwrap();
+            let storage_only = runner.work_volume(ATTEMPT);
+            std::fs::create_dir(dir.join(&storage_only)).unwrap();
+            std::fs::File::create(lock(&storage_only)).unwrap();
+            let invalid = format!("{starting}{FRESH}");
+            std::fs::File::create(lock(&invalid)).unwrap();
+
+            runner.remove_local_volumes(None).await.unwrap();
+
+            assert!(!lock(&orphan).exists());
+            assert!(!lock(&leftover).exists());
+            assert!(matches!(
+                Volume::get(&leftover).await,
+                Err(MicrosandboxError::VolumeNotFound(_))
+            ));
+            for name in [member, &other_runner, &starting, &storage_only, &invalid] {
+                assert!(lock(name).is_file(), "{name}");
+            }
+            drop(held);
+            runner.remove_local_volumes(None).await.unwrap();
+            assert!(!lock(&starting).exists());
+        })
+        .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn volume_lock_sweep_preserves_a_disk_that_the_sdk_cannot_remove() {
+        let root = tempfile::tempdir().unwrap();
+        let backend = volume_store(root.path()).await;
+        let dir = backend.volumes_dir();
+        let runner = Microsandbox::runner(root.path().to_owned(), "fixture", None);
+        let name = runner.work_volume(ATTEMPT);
+        with_backend(backend, async {
+            let disk = Volume::builder(&name)
+                .disk()
+                .size(128u32)
+                .create()
+                .await
+                .unwrap();
+            let disk_path = disk.disk_path().unwrap();
+            let disk_file = std::fs::File::open(&disk_path).unwrap();
+            disk_file.try_lock().unwrap();
+            let lock = dir.join(".locks").join(format!("{name}.lock"));
+            runner.remove_local_volumes(None).await.unwrap();
+            assert!(disk_path.is_file());
+            assert!(lock.is_file());
+
+            drop(disk_file);
+            runner.remove_local_volumes(None).await.unwrap();
+            assert!(!disk_path.exists());
+            assert!(!lock.exists());
+        })
+        .await;
+    }
 
     #[tokio::test]
     async fn sdk_command_outcomes_control_artifacts_and_cache() {
@@ -631,7 +863,9 @@ mod tests {
             let result = check_work_disk_handoff(&format!("{name}-{kind}"), disk).await;
             results.push((kind, result));
         }
-        runner.remove_volumes(|volume| volume == name).await;
+        runner
+            .remove_volumes(Some(std::slice::from_ref(&name)))
+            .await;
         assert!(
             results.iter().all(|(_, result)| result.is_ok()),
             "disk handoff results: {results:?}"

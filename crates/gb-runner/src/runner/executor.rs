@@ -819,7 +819,7 @@ impl Executor for Microsandbox {
             DiskMount::Overlay(overlay)
         } else {
             if let Err(e) = self.create_disk(&name, disk_mib).await {
-                self.remove_volumes(|n| n == name).await;
+                self.remove_volumes(Some(&[name])).await;
                 return Outcome::StartupFailure(format!("Creating /work failed: {e}"));
             }
             DiskMount::Named(&name)
@@ -1103,8 +1103,7 @@ impl Executor for Microsandbox {
             Self::fresh_volume(&self.work_volume(job.attempt_id)),
             cache_name,
         ];
-        self.remove_volumes(|n| volumes.iter().any(|v| v == n))
-            .await;
+        self.remove_volumes(Some(&volumes)).await;
         say(format!(
             "sandbox removed in {} ms",
             removing.elapsed().as_millis()
@@ -1150,19 +1149,7 @@ impl Executor for Microsandbox {
             tracing::warn!("removing leftover sandboxes failed: {error}");
             return;
         }
-        let prefixes = [
-            self.tmp_volume(""),
-            self.work_volume(""),
-            self.cache_volume(""),
-        ];
-        self.remove_volumes(|n| {
-            prefixes.iter().any(|p| {
-                n.strip_prefix(p.as_str())
-                    .map(|id| id.strip_suffix(FRESH).unwrap_or(id))
-                    .is_some_and(crate::ci::files::valid_attempt_id)
-            })
-        })
-        .await;
+        self.remove_volumes(None).await;
     }
 }
 

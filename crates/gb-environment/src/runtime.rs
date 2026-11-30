@@ -1461,7 +1461,7 @@ async fn reclaim_build_vms(prefix: &str) -> Result<(), String> {
             .into_iter()
             .map(|disk| (disk.name().to_owned(), disk)),
         |disk| async move {
-            match microsandbox::Volume::remove(disk.name()).await {
+            match gb_vm::remove_retired_volume(disk.name()).await {
                 Ok(()) | Err(microsandbox::MicrosandboxError::VolumeNotFound(_)) => Ok(()),
                 Err(e) => Err(e.to_string()),
             }
@@ -2937,7 +2937,7 @@ async fn remove_stale_disks() {
                     .created_at()
                     .is_some_and(|t| t.timestamp_millis() < age)
             {
-                let _ = microsandbox::Volume::remove(name).await;
+                let _ = gb_vm::remove_retired_volume(name).await;
             }
         }
     }

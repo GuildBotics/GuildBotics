@@ -431,6 +431,72 @@ pub fn temporary_disk_names<'a>(
     })
 }
 
+pub fn volume_name_locks_dir(volumes: &Path) -> PathBuf {
+    volumes.join(".locks")
+}
+
+/// Remove a named volume belonging to a retired job or VM whose name is never reused.
+pub async fn remove_retired_volume(name: &str) -> microsandbox::MicrosandboxResult<()> {
+    let backend = microsandbox::default_backend();
+    let result = backend.volumes().remove(backend.clone(), name).await;
+    // The SDK can recreate the name lock even when a concurrent cleanup removed the volume.
+    if matches!(
+        result,
+        Ok(()) | Err(microsandbox::MicrosandboxError::VolumeNotFound(_))
+    ) && let Some(local) = backend.as_local()
+    {
+        remove_retired_volume_locks(local.volumes_dir(), [name.to_owned()]).await;
+    }
+    result
+}
+
+/// Reclaim msb name locks for known retired names with no remaining volume catalog entry.
+pub async fn remove_retired_volume_locks(
+    volumes: PathBuf,
+    names: impl IntoIterator<Item = String> + Send + 'static,
+) {
+    if let Err(error) = tokio::task::spawn_blocking(move || {
+        for name in names {
+            if let Err(error) = remove_volume_lock(&volumes, &name)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!("removing volume lock {name} failed: {error}");
+            }
+        }
+    })
+    .await
+    {
+        tracing::warn!("cleaning up volume locks failed: {error}");
+    }
+}
+
+fn remove_volume_lock(volumes: &Path, name: &str) -> std::io::Result<()> {
+    // Until msb reclaims its name locks, unlink only locks for non-reused names.
+    if Path::new(name).file_name() != Some(std::ffi::OsStr::new(name)) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid volume name",
+        ));
+    }
+    let lock = volume_name_locks_dir(volumes).join(format!("{name}.lock"));
+    if !std::fs::symlink_metadata(&lock)?.is_file() {
+        return Ok(());
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lock)?;
+    let Some(_held) = gb_base::files::FileLock::try_file(file)? else {
+        return Ok(());
+    };
+    // Hold the name lock through unlink and preserve storage left without a catalog row.
+    match std::fs::symlink_metadata(volumes.join(name)) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::fs::remove_file(lock),
+        Err(error) => Err(error),
+    }
+}
+
 async fn stop_vm(sandbox: Sandbox) {
     let name = sandbox.name();
     let disks: Vec<_> = temporary_disk_names(name, &sandbox.config().spec.mounts)
@@ -446,7 +512,7 @@ async fn stop_vm(sandbox: Sandbox) {
     // Release any locks retained by the SDK handle before removing volumes.
     drop(sandbox);
     for disk in disks {
-        let _ = microsandbox::Volume::remove(&disk).await;
+        let _ = remove_retired_volume(&disk).await;
     }
 }
 
