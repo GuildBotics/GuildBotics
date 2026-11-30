@@ -87,7 +87,23 @@ fn generation() -> u64 {
     SHARED_RECORD_SCHEMA_VERSION
 }
 
+const RUNNER_FROM_PREVIOUS_ATTEMPT: &str = "runner_from_previous_attempt";
+
 impl RunRecord {
+    /// Keep showing the last recorded place for ended runs. While a retry
+    /// waits for placement, that place still belongs to the earlier attempt.
+    pub(crate) fn runner(&self) -> Option<&str> {
+        if self.status == RunState::Running
+            && self.attributes.contains_key(RUNNER_FROM_PREVIOUS_ATTEMPT)
+        {
+            return None;
+        }
+        self.attributes
+            .get("runner")
+            .map(String::as_str)
+            .filter(|name| !name.is_empty())
+    }
+
     pub fn left_work_undone(&self) -> bool {
         self.result.is_none()
             && matches!(
@@ -129,6 +145,7 @@ impl RunStore {
         writer.check(&self.path(id)?)?;
         if let Some(mut record) = self.read(id)? {
             record.attributes.insert("runner".into(), runner.into());
+            record.attributes.remove(RUNNER_FROM_PREVIOUS_ATTEMPT);
             if lost_checkout {
                 record
                     .attributes
@@ -223,6 +240,11 @@ impl RunStore {
                 "person_id": incoming.member_id, "timestamp": incoming.started_at,
                 "payload": {"stopped_at": stopped_at, "stopped_status": record.status}});
             self.events.record(writer, &fact, redactor)?;
+            if record.attributes.contains_key("runner") {
+                record
+                    .attributes
+                    .insert(RUNNER_FROM_PREVIOUS_ATTEMPT.into(), "true".into());
+            }
         }
         record.work_kind = incoming.work_kind;
         record.execution_mode = incoming.execution_mode;

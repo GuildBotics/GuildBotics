@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { expect } from "@playwright/test";
 
@@ -151,4 +152,53 @@ test("sends a troubleshooting question through the real backend and reports the 
   // empty is what proves that nothing on the machine running the suite — a
   // real, possibly logged-in binary — was ever launched.
   expect(readFileSync(ctx.cliStubLog, "utf-8")).toBe("");
+});
+
+test("shows a recorded execution place on the list and detail cards", async ({ page }) => {
+  // Leave room for the diagnostics cards below the offline stack's warning banners.
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  const ctx = readStackContext("diagnostics");
+  const traceId = "e2e-runner-placement";
+  const command = "e2e runner placement";
+  const startedAt = new Date().toISOString();
+  const runDir = join(ctx.workspaceDir, ".guildbotics", "state", "task-runs", traceId);
+  const diagnosticsDir = join(ctx.workspaceDir, ".guildbotics", "local", "run");
+  mkdirSync(runDir, { recursive: true });
+  mkdirSync(diagnosticsDir, { recursive: true });
+  writeFileSync(
+    join(runDir, "result.json"),
+    JSON.stringify({
+      run_id: traceId,
+      work_kind: "ticket",
+      execution_mode: "autonomous",
+      member_id: ctx.memberId,
+      device_id: "e2e",
+      started_at: startedAt,
+      attributes: { runner: "hub-runner" },
+    }),
+  );
+  appendFileSync(
+    join(diagnosticsDir, "diagnostics.jsonl"),
+    JSON.stringify({
+      kind: "event",
+      type: "command.started",
+      trace_id: traceId,
+      source: "routine",
+      person_id: ctx.memberId,
+      command,
+      timestamp: startedAt,
+      attributes: {},
+      payload: {},
+    }) + "\n",
+  );
+
+  await page.goto("/diagnostics?tab=executions");
+  const card = page.getByRole("button", { name: new RegExp(command) });
+  await expect(card.getByText("Hub", { exact: true })).toBeInViewport();
+  const detail = page.waitForResponse((response) =>
+    response.url().endsWith(`/diagnostics/traces/${traceId}`),
+  );
+  await card.click();
+  expect((await detail).ok()).toBe(true);
+  await expect(page.locator(".exec-summary").getByText("Hub", { exact: true })).toBeInViewport();
 });

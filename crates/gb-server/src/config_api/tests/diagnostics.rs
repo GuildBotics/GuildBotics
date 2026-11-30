@@ -839,6 +839,138 @@ async fn traces_and_detail_localize_chat_titles_and_use_completion_summaries() {
     }
 }
 #[tokio::test]
+async fn traces_and_detail_report_the_latest_runner() {
+    use gb_observability::runs::{RunFinish, RunRecord, RunState, RunStore};
+
+    let f = fixture();
+    let workspace = f.workspace();
+    let diagnostics = gb_observability::Diagnostics::open(&workspace);
+    let runs = RunStore::open(&workspace);
+    let writes =
+        gb_base::shared_writes::SharedWrites::new(f.root.join("identity"), Some(workspace));
+    let run = |id: &str, started_at: &str| -> RunRecord {
+        serde_json::from_value(json!({
+            "run_id": id,
+            "work_kind": "ticket",
+            "execution_mode": "autonomous",
+            "member_id": "alice",
+            "device_id": "test",
+            "started_at": started_at
+        }))
+        .unwrap()
+    };
+    let finish = |state, now| RunFinish {
+        state,
+        summary: "",
+        attributes: Default::default(),
+        now,
+    };
+    let redactor = Default::default();
+    for id in ["running", "finished", "waiting", "unrecorded"] {
+        let trace = gb_observability::Trace::resume(&diagnostics, "routine", id).unwrap();
+        trace.event("command.started", Default::default());
+        if id == "finished" {
+            trace.event("command.finished", Default::default());
+        }
+        if id != "unrecorded" {
+            writes
+                .transaction(|writer| {
+                    runs.start(writer, run(id, "2026-11-01T12:00:00Z"), &redactor)?;
+                    match id {
+                        "running" => runs.record_runner(writer, id, "hub-runner", true)?,
+                        "finished" => {
+                            runs.record_runner(writer, id, "linux-runner", false)?;
+                            runs.finish(
+                                writer,
+                                id,
+                                finish(RunState::Succeeded, "2026-11-01T12:01:00Z"),
+                                &redactor,
+                            )?;
+                        }
+                        _ => {}
+                    }
+                    Ok(())
+                })
+                .unwrap();
+        }
+    }
+
+    let check = async |running_runner: Option<&str>| {
+        let listed = f.get("/diagnostics/traces?source=routine").await;
+        let listed = listed["traces"].as_array().unwrap();
+        assert_eq!(listed.len(), 4);
+        for (id, runner) in [
+            ("running", running_runner),
+            ("finished", Some("linux-runner")),
+            ("waiting", None),
+            ("unrecorded", None),
+        ] {
+            let list_item = listed.iter().find(|item| item["trace_id"] == id).unwrap();
+            let detail = f.get(&format!("/diagnostics/traces/{id}")).await;
+            for summary in [list_item, &detail["summary"]] {
+                assert_eq!(summary["trace_id"], id);
+                assert_eq!(
+                    summary["status"],
+                    if id == "finished" {
+                        "success"
+                    } else {
+                        "running"
+                    }
+                );
+                assert_eq!(
+                    summary.get("runner"),
+                    runner.map(Value::from).as_ref(),
+                    "{id}"
+                );
+            }
+        }
+    };
+    check(Some("hub-runner")).await;
+
+    writes
+        .transaction(|writer| {
+            runs.finish(
+                writer,
+                "running",
+                finish(RunState::Interrupted, "2026-11-01T12:01:00Z"),
+                &redactor,
+            )?;
+            runs.start(writer, run("running", "2026-11-01T12:02:00Z"), &redactor)?;
+            Ok(())
+        })
+        .unwrap();
+    check(None).await;
+    let waiting = runs.read("running").unwrap().unwrap();
+    assert_eq!(waiting.attributes["runner"], "hub-runner");
+    assert_eq!(waiting.attributes["runner_lost_checkout"], "true");
+
+    writes
+        .transaction(|writer| runs.record_runner(writer, "running", "windows-runner", false))
+        .unwrap();
+    check(Some("windows-runner")).await;
+
+    writes
+        .transaction(|writer| {
+            runs.finish(
+                writer,
+                "running",
+                finish(RunState::Interrupted, "2026-11-01T12:03:00Z"),
+                &redactor,
+            )?;
+            runs.start(writer, run("running", "2026-11-01T12:04:00Z"), &redactor)?;
+            runs.finish(
+                writer,
+                "running",
+                finish(RunState::Cancelled, "2026-11-01T12:05:00Z"),
+                &redactor,
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    check(Some("windows-runner")).await;
+}
+
+#[tokio::test]
 async fn command_run_list_prefers_a_running_command_before_applying_the_limit() {
     let f = fixture();
     let store = gb_observability::Diagnostics::open(&f.workspace());

@@ -359,6 +359,7 @@ export type CommandInputFileResponse = {
 
 export type TraceSummary = {
   trace_id: string;
+  runner?: string;
   source: string;
   person_id: string;
   command: string;
