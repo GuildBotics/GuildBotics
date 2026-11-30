@@ -355,7 +355,7 @@ async fn real_device_owner_exit_stops_the_vm() {
     }
     // The named scratch disk is reclaimed separately from the VM. This test
     // places the synthetic credential on a tmpfs and cleans up its own disk.
-    let _ = microsandbox::Volume::remove(&format!("{name}-0")).await;
+    let _ = gb_vm::remove_retired_volume(&format!("{name}-0")).await;
     assert_eq!(
         status.signal(),
         Some(libc::SIGKILL),

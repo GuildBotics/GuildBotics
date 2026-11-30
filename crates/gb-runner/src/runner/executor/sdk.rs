@@ -152,7 +152,7 @@ impl Microsandbox {
                 })
             }),
         };
-        let mut locks = match ended {
+        let mut orphans = match ended {
             Some(names) => names.iter().cloned().collect(),
             None => match volume_lock_names(&dir, pick).await {
                 Ok(names) => names,
@@ -164,28 +164,13 @@ impl Microsandbox {
         };
         for volume in volumes.into_iter().filter(|volume| pick(volume.name())) {
             let name = volume.name();
-            match volume.remove().await {
-                Ok(()) => {
-                    locks.insert(name.to_owned());
-                }
-                Err(error) => {
-                    locks.remove(name);
-                    tracing::warn!("removing volume {name} failed: {error}");
-                }
+            orphans.remove(name);
+            if let Err(error) = gb_vm::remove_retired_volume(name).await {
+                tracing::warn!("removing volume {name} failed: {error}");
             }
         }
-        super::super::blocking(move || {
-            for name in locks {
-                if let Err(error) = remove_volume_lock(&dir, &name)
-                    && error.kind() != std::io::ErrorKind::NotFound
-                {
-                    tracing::warn!("removing volume lock {name} failed: {error}");
-                }
-            }
-            Ok(())
-        })
-        .await
-        .map_err(|error| error.to_string())
+        gb_vm::remove_retired_volume_locks(dir, orphans).await;
+        Ok(())
     }
 
     pub(super) async fn sdk_load(
@@ -382,7 +367,7 @@ async fn volume_lock_names(
     volumes: &Path,
     pick: impl Fn(&str) -> bool,
 ) -> std::io::Result<BTreeSet<String>> {
-    let mut locks = match tokio::fs::read_dir(volumes.join(".locks")).await {
+    let mut locks = match tokio::fs::read_dir(gb_vm::volume_name_locks_dir(volumes)).await {
         Ok(locks) => locks,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
         Err(error) => return Err(error),
@@ -397,29 +382,6 @@ async fn volume_lock_names(
         }
     }
     Ok(names)
-}
-
-fn remove_volume_lock(volumes: &Path, name: &str) -> std::io::Result<()> {
-    // Until msb reclaims its name locks, unlink only locks of retired CI names.
-    // Attempt IDs are never reused and the startup sweep precedes new attempts.
-    let lock = volumes.join(".locks").join(format!("{name}.lock"));
-    if !std::fs::symlink_metadata(&lock)?.is_file() {
-        return Ok(());
-    }
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&lock)?;
-    let Some(_held) = gb_base::files::FileLock::try_file(file)? else {
-        return Ok(());
-    };
-    // Keep the lock held across the filesystem check and unlink. Provisioning can
-    // have started since the catalog was listed, or left storage without a row.
-    match std::fs::symlink_metadata(volumes.join(name)) {
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => std::fs::remove_file(lock),
-        Err(error) => Err(error),
-    }
 }
 
 async fn settle_commands(
@@ -578,6 +540,42 @@ mod tests {
             }
             assert!(Volume::get(&running).await.is_ok());
             assert!(locks.join(format!("{running}.lock")).is_file());
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn volume_locks_are_removed_with_retired_member_disks() {
+        let root = tempfile::tempdir().unwrap();
+        let backend = volume_store(root.path()).await;
+        let locks = backend.volumes_dir().join(".locks");
+        let owned = ["guildbotics-0123456789ab-0", "guildbotics-0123456789ab-1"];
+        let other = "guildbotics-abcdef012345-0";
+        with_backend(backend, async {
+            for name in owned.into_iter().chain([other]) {
+                Volume::builder(name)
+                    .disk()
+                    .size(128u32)
+                    .create()
+                    .await
+                    .unwrap();
+                assert!(locks.join(format!("{name}.lock")).is_file());
+            }
+            for name in owned {
+                gb_vm::remove_retired_volume(name).await.unwrap();
+                assert!(matches!(
+                    Volume::get(name).await,
+                    Err(MicrosandboxError::VolumeNotFound(_))
+                ));
+                assert!(!locks.join(format!("{name}.lock")).exists());
+                assert!(matches!(
+                    gb_vm::remove_retired_volume(name).await,
+                    Err(MicrosandboxError::VolumeNotFound(_))
+                ));
+                assert!(!locks.join(format!("{name}.lock")).exists());
+            }
+            assert!(Volume::get(other).await.is_ok());
+            assert!(locks.join(format!("{other}.lock")).is_file());
         })
         .await;
     }
