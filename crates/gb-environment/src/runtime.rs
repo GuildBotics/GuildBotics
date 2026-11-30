@@ -2222,7 +2222,12 @@ fn command_builder(
         .memory(boot.memory_mib)
         .cpus(boot.cpus)
         .workdir("/")
-        .network(|n| n.policy(policy).dns(|d| d.nameservers(nameservers)))
+        // Strict mode closes every TLS connection a domain rule allows unless TLS is intercepted.
+        .network(|n| {
+            n.strict(false)
+                .policy(policy)
+                .dns(|d| d.nameservers(nameservers))
+        })
         .volume("/tmp", |m| {
             m.named_with(format!("{name}-0"), |v| v.create().disk().size(4096))
         });
@@ -2257,8 +2262,9 @@ mod volume_tests {
     use microsandbox::sandbox::VolumeMount;
 
     #[tokio::test]
-    async fn command_vm_never_publishes_gateway_ports() {
+    async fn command_vm_never_publishes_gateway_ports_and_disables_strict_tls() {
         let network = Network {
+            domains: vec!["api.example.test".into()],
             host_ports: vec![12345, 23456],
             ..Default::default()
         };
@@ -2281,6 +2287,7 @@ mod volume_tests {
             .await
             .unwrap();
         assert!(config.spec.network.ports.is_empty());
+        assert!(!config.spec.network.strict);
     }
 
     #[tokio::test]
