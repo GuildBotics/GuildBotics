@@ -43,38 +43,47 @@ pub(crate) async fn read(
     let identities = api.identity_root.clone();
     let root = workspace.clone();
     let read = tokio::task::spawn_blocking(move || {
-        let config = workspace.join(".guildbotics/config");
-        let team = gb_config::team::Team::load(&config, &identities)?;
-        let roster = team.screen_summary(&config, &identities)?["members"].clone();
-        let history = crate::activity::read(&workspace, &identities, from, to, language)?;
-        let runs = gb_observability::runs::RunStore::open(&workspace).records_between(from, to)?;
+        // Each record is read once for the request: the team, the runs and
+        // the conversations of the window.
+        let roster = crate::activity::members(&workspace, &identities)?;
+        let read = crate::activity::Lifecycles::read(&workspace, from, to)?;
         // What each run worked on: not every ticket it touched on the way.
-        let subjects: BTreeMap<String, String> = runs
+        let subjects: BTreeMap<String, String> = read
+            .runs
             .iter()
             .filter_map(|r| Some((r.run_id.clone(), r.attributes.get("target.url")?.clone())))
             .collect();
         // The runs still going on: only their record knows, not their last event.
-        let running: BTreeSet<String> = runs
-            .into_iter()
+        let running: BTreeSet<String> = read
+            .runs
+            .iter()
             .filter(|r| r.finished_at.is_none())
-            .map(|r| r.run_id)
+            .map(|r| r.run_id.clone())
             .collect();
         // What each conversation worked on, and when.
-        let touched: BTreeMap<String, Vec<Value>> =
-            gb_observability::interactive::InteractiveSessions::open(&workspace)
-                .list_between(from, to)?
-                .into_iter()
-                .filter_map(|r| {
-                    Some((
-                        text(&r, "trace_id").to_owned(),
-                        r["targets"].as_array()?.clone(),
-                    ))
-                })
-                .collect();
-        anyhow::Ok((roster, history, subjects, running, touched))
+        let touched: BTreeMap<String, Vec<Value>> = read
+            .conversations
+            .iter()
+            .filter_map(|r| {
+                Some((
+                    text(r, "trace_id").to_owned(),
+                    r["targets"].as_array()?.clone(),
+                ))
+            })
+            .collect();
+        let mut sessions =
+            crate::activity::sessions(&workspace, roster.clone(), &read, from, to, language)?;
+        // A run still going on is in the window however long ago it last
+        // recorded something.
+        sessions.retain(|s| {
+            time(s, "started_at").is_some_and(|t| t <= to)
+                && (time(s, "ended_at").is_some_and(|t| t >= from)
+                    || s["mode"] == "workflow" && running.contains(text(s, "trace_id")))
+        });
+        anyhow::Ok((roster, sessions, subjects, running, touched))
     })
     .await;
-    let (roster, history, subjects, running, touched) = match read {
+    let (roster, sessions, subjects, running, touched) = match read {
         Ok(Ok(read)) => read,
         Ok(Err(e)) => return crate::screens::answer(Err(e), &headers),
         Err(_) => {
@@ -92,9 +101,7 @@ pub(crate) async fn read(
             .into_response();
     };
     let members: Vec<Value> = roster
-        .as_array()
-        .into_iter()
-        .flatten()
+        .iter()
         .map(
             |m| json!({"person_id":m["person_id"],"name":m["name"],"person_type":m["person_type"]}),
         )
@@ -130,9 +137,7 @@ pub(crate) async fn read(
         to,
     };
     let joined = async {
-        let tickets = join
-            .tickets(history["sessions"].as_array().cloned().unwrap_or_default())
-            .await?;
+        let tickets = join.tickets(sessions).await?;
         let summary = match &join.workspace {
             Some(name) => join.closed(name).await?,
             None => Value::Null,

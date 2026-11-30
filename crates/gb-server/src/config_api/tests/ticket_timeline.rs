@@ -164,6 +164,7 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
     let writes =
         gb_base::shared_writes::SharedWrites::new(f.root.join("identity"), Some(workspace.clone()));
     let (runs, redactor) = (RunStore::open(&workspace), Redactor::default());
+    let mut conversation = String::new();
     writes
         .transaction(|w| {
             let finish = |state, now| RunFinish {
@@ -253,6 +254,7 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
                 now + chrono::Duration::minutes(56),
                 chrono::Duration::minutes(30),
             )?;
+            conversation = session.trace_id.clone();
             let interactive = InteractiveSessions::open(&workspace);
             let record = |w: &mut _,
                           session: &InteractiveSession,
@@ -308,6 +310,15 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
             Ok(())
         })
         .unwrap();
+    // The conversation wrote a memory document, whose title the Activity
+    // screen gives a conversation that has no title of its own.
+    let memory = json!({"kind":"memory","type":"memory.record","timestamp":at(57),
+        "trace_id":conversation,"person_id":"bob","message":"memory record: Notes",
+        "attributes":{"memory.action":"record","memory.doc_id":"d1"},
+        "payload":{"title":"Notes on the timeline","doc_id":"d1"}});
+    let journal = workspace.join(".guildbotics/state/documents/memory_events/device.jsonl");
+    std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
+    std::fs::write(&journal, format!("{memory}\n")).unwrap();
 
     let day = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("start", &(now - chrono::Duration::days(1)).to_rfc3339())
@@ -409,7 +420,14 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
             (parse(&talk[0]["started_at"]), parse(&talk[0]["ended_at"])),
             (parse(&json!(at(first))), parse(&json!(at(last))))
         );
+        // The timeline does not read the memory audit: the conversation is
+        // titled by its own first command.
+        assert_eq!(talk[0]["title"], "member ticket comment", "{t}");
     }
+    let history = f.get(&format!("/activity/history?{day}")).await;
+    let titled = history["sessions"].as_array().unwrap().iter();
+    let titled: Vec<_> = titled.filter(|s| s["trace_id"] == conversation).collect();
+    assert_eq!(titled[0]["title"], "Notes on the timeline", "{history}");
     // A run still going on runs until now, not until the last thing it
     // recorded; only its last stretch does.
     let runs_on = |timeline: &Value| -> Vec<Value> {
