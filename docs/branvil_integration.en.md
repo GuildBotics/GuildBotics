@@ -21,6 +21,10 @@ missing CPU declarations.
 Work with allowed filesystem folders
 (`cli_agent_filesystem_grants.yml`) runs on the Hub.
 
+On Windows, a Windows Firewall prompt for `msb.exe` can appear when a member run
+starts. Allowing it is not required: CI jobs and member runs work with inbound
+traffic blocked.
+
 Member work stays with its checkout whenever that machine can start it.
 After ten minutes without capacity or contact, or with the switch turned off,
 the Hub can move the work and rebuild the checkout from the published branch.
