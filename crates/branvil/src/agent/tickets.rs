@@ -225,7 +225,7 @@ impl TicketAgent {
                     .cloned(),
             )?;
             let m = self.member().await?;
-            let placement = if let Some(ref placement) = r.placement {
+            let mut placement = if let Some(ref placement) = r.placement {
                 let (anchor_repo, anchor_key) = self.item(placement.url(), "tickets")?;
                 self.writable(&anchor_repo)?;
                 let own = m
@@ -245,10 +245,20 @@ impl TicketAgent {
                 {
                     return Err(diagnostic("integrations.resources.ticket_placement", []));
                 }
-                Some((own.lane.clone(), format!("{anchor_repo}#{anchor_key}")))
+                let anchor = format!("{anchor_repo}#{anchor_key}");
+                let (before, after) = match placement {
+                    TicketPlacement::Before(_) => (Some(anchor), None),
+                    TicketPlacement::After(_) => (None, Some(anchor)),
+                };
+                Some(tickets::Placement {
+                    lane: own.lane,
+                    before,
+                    after,
+                })
             } else {
                 None
             };
+            let moves_to_ready = r.lane == Some(MoveLane::Ready);
             let patch = tickets::TicketPatch {
                 title: r.title,
                 body: r.body,
@@ -262,6 +272,11 @@ impl TicketAgent {
                 remove_blocked_by: r.remove_blocked_by,
                 upstream_issue: None,
                 revision: None,
+                ready: moves_to_ready.then(|| tickets::ReadyUpdate {
+                    assignee: r.assignee.as_ref().map(|actor| actor.0.clone()),
+                    current_ticket: r.current_ticket,
+                    placement: placement.take(),
+                }),
             };
             let t = self
                 .member()
@@ -270,20 +285,17 @@ impl TicketAgent {
                 .await
                 .map_err(|e| error(e, "tickets_update_ticket"))?;
             let changed = t.state_changed;
-            if let Some((lane, anchor)) = placement {
-                m.tickets_put_on_board(
-                    &repo,
-                    &key,
-                    tickets::Placement {
-                        lane,
-                        before: matches!(r.placement, Some(TicketPlacement::Before(_)))
-                            .then(|| anchor.clone()),
-                        after: matches!(r.placement, Some(TicketPlacement::After(_)))
-                            .then_some(anchor),
-                    },
-                )
-                .await
-                .map_err(|e| error(e, "tickets_put_on_board"))?;
+            if moves_to_ready {
+                let target = self.target_ticket(&t.ticket);
+                return Ok(Written {
+                    view: t.ticket,
+                    target,
+                });
+            }
+            if let Some(placement) = placement {
+                m.tickets_put_on_board(&repo, &key, placement)
+                    .await
+                    .map_err(|e| error(e, "tickets_put_on_board"))?;
             }
             if let Some(actor) = r.assignee {
                 self.ticket_assign(url, &actor.0).await?;

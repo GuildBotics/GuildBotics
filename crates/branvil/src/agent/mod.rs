@@ -339,6 +339,9 @@ pub fn error(e: AppError, operation: &str) -> ServiceError {
     }
     match e.code {
         "head_moved" => diagnostic("integrations.branvil.api.head_moved", []),
+        "ticket_ready_current" => diagnostic("integrations.branvil.api.ticket_ready_current", []),
+        "ticket_ready_closed" => diagnostic("integrations.branvil.api.ticket_ready_closed", []),
+        "ticket_placement" => diagnostic("integrations.resources.ticket_placement", []),
         "retry_pr_head_required" => {
             diagnostic("integrations.branvil.api.retry_pr_head_required", [])
         }

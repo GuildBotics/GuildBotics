@@ -1211,6 +1211,7 @@ async fn prepare_dispatch_resolves_ticket_and_fork_heads_and_rejects_invalid_anc
         person_type: "agent",
         delegated_to: Some("aiko"),
         workflow: true,
+        current_ticket: None,
         repository: gb_server::member::repository::Repository {
             services: &f.services,
             guard: &Current,
@@ -1766,6 +1767,7 @@ async fn prepare_dispatch_selects_draft_parent_base() {
         person_type: "agent",
         delegated_to: Some("aiko"),
         workflow: true,
+        current_ticket: None,
         repository: gb_server::member::repository::Repository {
             services: &f.services,
             guard: &Current,

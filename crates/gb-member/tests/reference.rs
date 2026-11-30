@@ -23,7 +23,9 @@ fn ticket_update_help_preserves_order_and_assignment_conditions() {
     for text in [summary, reference] {
         for sentence in [
             "Use --before or --after to apply a human-approved order within the same tracker and lane, in interactive sessions only.",
-            "In interactive sessions, --assignee assigns the ticket in place of its assignee and --lane in_progress moves the ticket; both require --human-approved.",
+            "With a human's approval (--human-approved), use --lane ready and optionally --assignee in one update.",
+            "In a workflow or delegated run, this is allowed on other tickets.",
+            "Moving to in_progress or assigning without --lane ready requires an interactive session.",
             "Updates return the ticket.",
         ] {
             assert!(text.contains(sentence), "{sentence}");
@@ -185,15 +187,18 @@ fn reference_states_which_code_host_writes_stay_human_decisions() {
         )
     );
     for term in [
-        "because who takes a ticket is assigned by a human on the board",
+        "a human must request or approve assignment and lane changes for the specific ticket",
+        "Another member's request does not count as human approval.",
+        "apply --lane ready --human-approved and any requested --assignee in one update",
+        "Workflow and delegated runs cannot move their own ticket to ready.",
         "because it changes whether patrol starts work automatically",
         "it never authorizes changing an existing ticket",
         "PR state, draft, and base are read-only because humans decide them",
         "In interactive sessions",
         "replacing its assignee",
-        "Workflow and delegated runs must not change assignment or lane",
+        "Moving to in_progress and changing the assignee without --lane ready are limited to interactive sessions.",
         "--assignee <person_id>",
-        "--lane in_progress",
+        "--lane ready|in_progress --human-approved",
     ] {
         assert!(text.contains(term), "{term}");
     }

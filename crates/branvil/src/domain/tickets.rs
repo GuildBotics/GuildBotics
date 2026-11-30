@@ -743,6 +743,16 @@ pub struct TicketPatch {
     #[serde(default)]
     pub remove_blocked_by: Vec<String>,
     pub revision: Option<u64>,
+    #[serde(skip)]
+    pub(crate) ready: Option<ReadyUpdate>,
+}
+
+/// The member command's ready move shares the ticket patch transaction.
+#[derive(Debug)]
+pub(crate) struct ReadyUpdate {
+    pub assignee: Option<String>,
+    pub current_ticket: Option<String>,
+    pub placement: Option<Placement>,
 }
 
 #[derive(Serialize, Debug)]
@@ -817,6 +827,16 @@ pub async fn update_ticket(
         .write(move |w| {
             let repo = repo_by_id(w, &repo.id)?;
             let (repo, old) = ticket_by_key(w, &repo, &key)?;
+            if let Some(ready) = &patch.ready
+                && let Some(url) = &ready.current_ticket
+                && let Some(current) = resolve_ticket_url(w, &base_url, url)
+                && id_of(&current?.1) == id_of(&old)
+            {
+                return Err(AppError::conflict_code(
+                    "ticket_ready_current",
+                    "A run cannot move its own ticket to ready.",
+                ));
+            }
             let before = ticket_view(w, &base_url, &repo, &old)?;
             if let Some(rev) = patch.revision
                 && rev != old.revision
@@ -897,6 +917,31 @@ pub async fn update_ticket(
             if completed(&t) && !completed(&old) {
                 check_children_closed(w, &t)?;
             }
+            if let Some(ready) = patch.ready {
+                if old.state == "closed" || t.state == "closed" {
+                    return Err(AppError::conflict_code(
+                        "ticket_ready_closed",
+                        "A closed ticket cannot move to ready.",
+                    ));
+                }
+                if let Some(name) = ready.assignee {
+                    let name = domain::member_by_name(w, &name)?.name;
+                    if t.assignee.as_ref().is_none_or(|a| fold(&a.name) != fold(&name)) {
+                        t.assignee = Some(Assignee { name, assigned_at: now.clone() });
+                    }
+                }
+                if let Some(placement) = ready.placement {
+                    if old.lane != "ready" {
+                        return Err(AppError::conflict_code(
+                            "ticket_placement",
+                            "The ticket must be in the same lane as the anchor.",
+                        ));
+                    }
+                    t = place(w, &t, "ready", placement.before.as_deref(), placement.after.as_deref())?;
+                } else if t.lane != "ready" {
+                    t = place(w, &t, "ready", None, None)?;
+                }
+            }
             // A ticket closed on the board leaves its lane for done, as one
             // closed by a merge does.
             if state_changed && t.state == "closed" && t.lane != "done" {
@@ -948,6 +993,16 @@ pub async fn update_ticket(
         })
         .await?;
     publish_tickets(app, event_actor, [&before, &result.ticket]);
+    if result.ticket.lane == "ready"
+        && (result.ticket.lane != before.lane || result.ticket.rank != before.rank)
+    {
+        app.events.publish_as(
+            "board",
+            workspace_of(&result.ticket.repository),
+            "",
+            event_actor,
+        );
+    }
     if result.ticket.repair && result.state_changed {
         app.events
             .publish_as("verification", &result.ticket.repository, "", event_actor);

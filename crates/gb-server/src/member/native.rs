@@ -459,6 +459,7 @@ impl Native {
                 .filter(|v| !v.access.read_only)
                 .map(|v| v.person_id.as_str()),
             workflow: invocation.is_some(),
+            current_ticket: matches!(kind, "ticket" | "ticket_mention").then_some(work_identity),
             repository: Repository {
                 services: &services,
                 guard: &guard,

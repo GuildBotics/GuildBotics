@@ -43,6 +43,7 @@ fn session<'a>(
         person_type: "agent",
         delegated_to: Some("aiko"),
         workflow: true,
+        current_ticket: None,
         repository: Repository {
             services,
             guard: &Current,
@@ -58,6 +59,125 @@ fn session<'a>(
 }
 fn args(values: &[&str]) -> Vec<String> {
     values.iter().map(|v| (*v).into()).collect()
+}
+#[tokio::test]
+async fn ticket_ready_assigns_and_enqueues_in_all_sessions() {
+    let services = support::Embedded::new().await;
+    let roster = BTreeMap::from([("worker".into(), ActorName("aiko".into()))]);
+    let records = Records::default();
+    let current = services.ticket("Current ticket").await;
+    let current_before = services.code.ticket_view(&current).await.unwrap();
+    let current_alias = current.replace(
+        "/workspaces/acme/repos/repo/",
+        "/workspaces/ACME/repos/REPO/",
+    );
+    assert_ne!(current_alias, current);
+    let closed = services.ticket("Closed ticket").await;
+    services.close_ticket(&closed).await;
+    let closed_before = services.code.ticket_view(&closed).await.unwrap();
+
+    for (workflow, delegated_to) in [(false, None), (true, Some("aiko")), (false, Some("aiko"))] {
+        let mut session = session(&services, &roster, &records);
+        session.workflow = workflow;
+        session.delegated_to = delegated_to;
+        session.current_ticket = delegated_to.map(|_| current.as_str());
+        let url = services.ticket("Prepare for patrol").await;
+        let before = services.code.ticket_view(&url).await.unwrap();
+        assert_eq!(before.lane, "new");
+        assert!(before.assignee.is_none());
+        assert!(
+            services
+                .code
+                .receive_candidate(&url)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let update = |target: &str, options: &[&str]| {
+            let mut command = args(&["ticket", "update", "--person", "aiko", "--url", target]);
+            command.extend(args(options));
+            command
+        };
+        let ready = ["--lane", "ready", "--assignee", "worker"];
+        let ready_before = ["--lane", "ready", "--before", current.as_str()];
+        let denied = session
+            .execute(&update(&url, &ready), "")
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(denied.to_string(), "cli.member.human_approval_required");
+
+        let mut refusals = vec![(
+            closed.as_str(),
+            ready.as_slice(),
+            "integrations.branvil.api.ticket_ready_closed",
+        )];
+        if delegated_to.is_some() {
+            refusals.extend([
+                (
+                    url.as_str(),
+                    &["--lane", "in_progress"][..],
+                    "cli.member.ticket_update_interactive_only",
+                ),
+                (
+                    &url,
+                    &["--assignee", "worker"],
+                    "cli.member.ticket_update_interactive_only",
+                ),
+                (&url, &ready_before, "cli.member.ticket_order_workflow"),
+                (
+                    &current_alias,
+                    &ready,
+                    "integrations.branvil.api.ticket_ready_current",
+                ),
+            ]);
+        }
+        for (target, options, key) in refusals {
+            let mut command = update(target, options);
+            command.extend(args(&[
+                "--human-approved",
+                "--title",
+                "Must stay unchanged",
+            ]));
+            let denial = session.execute(&command, "").await.err().unwrap();
+            assert_eq!(denial.to_string(), key);
+        }
+        for unchanged in [&before, &closed_before, &current_before] {
+            let actual = services.code.ticket_view(&unchanged.url).await.unwrap();
+            assert_eq!(actual.revision, unchanged.revision);
+        }
+
+        let mut command = update(&url, &ready);
+        command.push("--human-approved".into());
+        let updated = session.execute(&command, "").await.unwrap().payload;
+        assert_eq!(updated["lane"], "ready");
+        assert_eq!(updated["assignee"]["name"], "aiko");
+        assert_eq!(updated["revision"], before.revision + 1);
+        assert!(
+            services
+                .code
+                .candidates()
+                .await
+                .unwrap()
+                .iter()
+                .any(|ticket| ticket.url.as_deref() == Some(url.as_str()))
+        );
+        let retried = session.execute(&command, "").await.unwrap().payload;
+        assert_eq!(retried, updated);
+    }
+    for key in [
+        "cli.member.ticket_update_interactive_only",
+        "integrations.branvil.api.ticket_ready_closed",
+        "integrations.branvil.api.ticket_ready_current",
+    ] {
+        assert_ne!(gb_server::i18n::t("en", key, &[]), key);
+        assert_ne!(
+            gb_server::i18n::t("ja", key, &[]),
+            gb_server::i18n::t("en", key, &[])
+        );
+    }
+    services.stop().await;
 }
 #[tokio::test]
 async fn human_subject_and_missing_or_foreign_delegation_fail_before_a_write() {

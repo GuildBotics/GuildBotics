@@ -4,6 +4,8 @@ en:
   unsupported: "GuildBotics does not offer this: %{message}"
   head_moved: "The pull request's head is no longer the commit the member read: read the new commits, then submit again on the current head."
   retry_pr_head_required: "Runner selection requires a current, unprotected pull request head."
+  ticket_ready_current: "A workflow or delegated run cannot move its own ticket to ready."
+  ticket_ready_closed: "A closed ticket cannot move to ready."
   retry_runner_ineligible: "Select a runner with the job's image and the Hub version."
   retry_runner_excluded: "The selected runner is also excluded."
   label_undefined: "A label is not defined in the repository. %{message} Ask a human to add the label instead of introducing a new one."

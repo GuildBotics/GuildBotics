@@ -347,6 +347,7 @@ async fn channel_inspection_parses_naive_times_from_cli_arguments_before_the_pro
         person_type: "agent",
         delegated_to: None,
         workflow: true,
+        current_ticket: None,
         repository: Repository {
             services: &Forbidden,
             guard: &Current,
