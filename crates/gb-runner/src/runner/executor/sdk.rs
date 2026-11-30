@@ -599,4 +599,96 @@ mod tests {
             }
         }
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "requires an attending owner and a disposable microVM runtime with Alpine loaded"]
+    async fn work_disks_reopen_while_an_unrelated_vm_is_running() {
+        assert_eq!(
+            std::env::var("GUILDBOTICS_REAL_EXECUTOR").as_deref(),
+            Ok("1")
+        );
+        assert!(std::env::var_os("CI").is_none());
+        let data = PathBuf::from(std::env::var_os("GUILDBOTICS_REAL_EXECUTOR_DATA").unwrap());
+        assert!(data.is_absolute());
+        let home = gb_vm::home(&data);
+        gb_vm::check_runtime(&home).unwrap();
+        let name = format!("disk-handoff-{}", std::process::id());
+        let runner = Microsandbox::runner(home, &name, None);
+        let size_mib = 128;
+        let volume = runner.create_disk(&name, size_mib).await.unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let seed = temp.path().canonicalize().unwrap();
+        std::fs::copy(&volume, seed.join(crate::runner::disk::CACHE_BASE)).unwrap();
+        let overlay = seed.join("work.qcow2");
+        crate::runner::disk::create_work_overlay(&overlay, size_mib << 20).unwrap();
+
+        let mut results = Vec::new();
+        for (kind, disk) in [
+            ("named", DiskMount::Named(&name)),
+            ("qcow2", DiskMount::Overlay(&overlay)),
+        ] {
+            let result = check_work_disk_handoff(&format!("{name}-{kind}"), disk).await;
+            results.push((kind, result));
+        }
+        runner.remove_volumes(|volume| volume == name).await;
+        assert!(
+            results.iter().all(|(_, result)| result.is_ok()),
+            "disk handoff results: {results:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    async fn check_work_disk_handoff(name: &str, disk: DiskMount<'_>) -> anyhow::Result<()> {
+        let builder = |phase| {
+            Sandbox::builder(format!("{name}-{phase}"))
+                .image("docker.io/library/alpine:3.22")
+                .pull_policy(PullPolicy::Never)
+                .disable_network()
+                .ephemeral(true)
+                .user("0:0")
+                .cpus(1)
+                .memory(256)
+                .max_duration(90)
+        };
+        let prep = OwnedVm::start(disk.attach_to_sdk(builder("prep"), "/work"), ()).await?;
+        let started = async {
+            let written = prep
+                .exec("/bin/sh", ["-ec", "echo prepared >/work/marker; sync"])
+                .await?;
+            anyhow::ensure!(written.status().success, "preparation did not write /work");
+            // With 0.6.17 this supervisor inherits the prep VM's disk lock from our process.
+            OwnedVm::start(builder("unrelated"), ())
+                .await
+                .map_err(Into::into)
+        }
+        .await;
+        eprintln!("{name}: closing prep VM {:?}", vm_pid(&prep).await);
+        prep.close().await;
+        let unrelated = started?;
+        eprintln!(
+            "{name}: reopening /work while VM {:?} is running",
+            vm_pid(&unrelated).await
+        );
+        let result = async {
+            let job = OwnedVm::start(disk.attach_to_sdk(builder("job"), "/work"), ()).await?;
+            let read = job.exec("/bin/cat", ["/work/marker"]).await;
+            job.close().await;
+            let read = read?;
+            anyhow::ensure!(
+                read.status().success && read.stdout()? == "prepared\n",
+                "job did not read the prepared /work"
+            );
+            let live = unrelated.exec("/bin/true", [] as [&str; 0]).await?;
+            anyhow::ensure!(
+                live.status().success,
+                "the unrelated VM stopped during the handoff"
+            );
+            Ok(())
+        }
+        .await;
+        eprintln!("{name}: {result:?}");
+        unrelated.close().await;
+        result
+    }
 }

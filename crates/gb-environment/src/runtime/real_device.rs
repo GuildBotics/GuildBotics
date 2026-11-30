@@ -43,6 +43,7 @@ async fn isolated_command_uses_the_ci_image_store() {
         .create()
         .await
         .unwrap();
+    let path = snapshot.path().unwrap();
     vm.close().await;
     sweep_images(&home, &[dir.path().to_owned()]).await.unwrap();
     assert_eq!(
@@ -56,7 +57,7 @@ async fn isolated_command_uses_the_ci_image_store() {
         &Boot {
             files: None,
             home: &home,
-            snapshot: snapshot.path(),
+            snapshot: path,
             memory_mib: 512,
             cpus: 1,
             mounts: &[],
@@ -76,7 +77,7 @@ async fn isolated_command_uses_the_ci_image_store() {
         },
     )
     .await;
-    remove_snapshot(snapshot.path().to_owned()).await.unwrap();
+    remove_snapshot(path.to_owned()).await.unwrap();
     assert_eq!(result.unwrap().result, serde_json::json!("shared image"));
 }
 

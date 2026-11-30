@@ -63,7 +63,11 @@ fn loads_and_reloads_real_archives_without_booting_a_vm() {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, "not an executable").unwrap();
     }
-    std::fs::write(home.join("version"), "0.6.17").unwrap();
+    std::fs::write(
+        home.join("version"),
+        gb_environment::runtime::RUNTIME_VERSION,
+    )
+    .unwrap();
     let cpu = gb_environment::image::device_architecture();
     let config = format!(
         r#"{{"architecture":"{cpu}","os":"linux","rootfs":{{"type":"layers","diff_ids":[]}},"config":{{}}}}"#

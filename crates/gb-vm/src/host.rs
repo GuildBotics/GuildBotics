@@ -240,22 +240,20 @@ pub async fn sweep_images(home: &Path, indexed: &[PathBuf]) -> Result<(), String
         .await
         .map_err(|e| e.to_string())?
     {
+        let path = snapshot.path().map_err(|e| e.to_string())?;
         // A build in its directory may be putting a new artifact at the path.
-        let held =
-            match std::fs::File::open(snapshot.path().with_file_name(crate::SNAPSHOT_BUILD_LOCK)) {
-                Ok(file) => {
-                    match gb_base::files::FileLock::try_file(file).map_err(|e| e.to_string())? {
-                        Some(held) => Some(held),
-                        None => continue,
-                    }
+        let held = match std::fs::File::open(path.with_file_name(crate::SNAPSHOT_BUILD_LOCK)) {
+            Ok(file) => {
+                match gb_base::files::FileLock::try_file(file).map_err(|e| e.to_string())? {
+                    Some(held) => Some(held),
+                    None => continue,
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(error) => return Err(error.to_string()),
-            };
-        if !snapshot.path().try_exists().unwrap_or(true) {
-            microsandbox::Snapshot::remove(snapshot.digest(), true)
-                .await
-                .map_err(|e| e.to_string())?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.to_string()),
+        };
+        if !path.try_exists().unwrap_or(true) {
+            snapshot.remove(true).await.map_err(|e| e.to_string())?;
         }
         drop(held);
     }
@@ -265,14 +263,14 @@ pub async fn sweep_images(home: &Path, indexed: &[PathBuf]) -> Result<(), String
             .await
             .map_err(|e| e.to_string())?;
     }
-    // A reindex skips what it fails to index, and one row stands for a name.
+    // Reindex can skip an artifact, so verify its image is protected before pruning.
     let mut protected = std::collections::HashSet::new();
     for handle in microsandbox::Snapshot::list()
         .await
         .map_err(|e| e.to_string())?
     {
         // An unreadable row protects nothing here; that only refuses more.
-        if let Ok(snapshot) = microsandbox::Snapshot::open(handle.path().to_string_lossy()).await {
+        if let Ok(snapshot) = handle.open().await {
             protected.insert(snapshot.manifest().image.manifest_digest.clone());
         }
     }
@@ -284,7 +282,7 @@ pub async fn sweep_images(home: &Path, indexed: &[PathBuf]) -> Result<(), String
             if !protected.contains(&snapshot.manifest().image.manifest_digest) {
                 return Err(format!(
                     "The image of {} is not protected by the snapshot index",
-                    snapshot.path().display()
+                    snapshot.path().map_err(|e| e.to_string())?.display()
                 ));
             }
         }
@@ -309,7 +307,7 @@ async fn collect_images() -> Result<(), String> {
         keep.extend(image.manifest_digest().map(str::to_owned));
     }
     for snapshot in Snapshot::list().await.map_err(|e| e.to_string())? {
-        let Ok(opened) = Snapshot::open(snapshot.path().to_string_lossy()).await else {
+        let Ok(opened) = snapshot.open().await else {
             // The build holding this directory may be replacing its snapshot.
             return Ok(());
         };
@@ -445,7 +443,7 @@ async fn stop_vm(sandbox: Sandbox) {
         }
     }
     let _ = sandbox.destroy().await;
-    // The stopped process handle still owns its disk locks until the last Sandbox drops.
+    // Release any locks retained by the SDK handle before removing volumes.
     drop(sandbox);
     for disk in disks {
         let _ = microsandbox::Volume::remove(&disk).await;

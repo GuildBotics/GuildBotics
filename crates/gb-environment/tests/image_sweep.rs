@@ -179,7 +179,9 @@ async fn tagged_and_snapshot_images_stay_and_unused_versions_go() {
     gb_vm::verify_cached_image(&image).await.unwrap();
     let ci = image.manifest_digest().unwrap().to_owned();
     // Indexed while it exists, then gone: its row outlives it.
-    let gone_path = snapshot(&gone, "guildbotics-cccccccccccccccc", &stale);
+    let gone_path = snapshot(&gone, "guildbotics-cccccccccccccccc", &stale)
+        .canonicalize()
+        .unwrap();
     microsandbox::Snapshot::reindex(snapshots_dir(&gone))
         .await
         .unwrap();
@@ -189,7 +191,7 @@ async fn tagged_and_snapshot_images_stay_and_unused_versions_go() {
     let shared = snapshot(&other, "guildbotics-dddddddddddddddd", &m1);
 
     // Reloading the tag leaves v1 with no reference: only its snapshots name it.
-    archive(&root.path().join("v2.tar"), TAG, "two\n");
+    let m2_layer = archive(&root.path().join("v2.tar"), TAG, "two\n");
     let m2 = load(&home, &root.path().join("v2.tar")).await;
     let current = snapshot(&built, CURRENT, &m2);
     let prebuilt = snapshot(&built, "guildbotics-eeeeeeeeeeeeeeee", &m2);
@@ -294,17 +296,16 @@ async fn tagged_and_snapshot_images_stay_and_unused_versions_go() {
     gb_vm::sweep_images(&home, &indexed).await.unwrap();
     assert!(!layer(&home, &running_layer));
 
-    // One row stands for a name: two workspaces' snapshots of one name on
-    // different images leave one image unprotected, so nothing is swept.
+    // Snapshots in different workspaces can share a name and protect both images.
     let v3 = archive(&root.path().join("v3.tar"), "test/three:x", "three\n");
     let m3 = load(&home, &root.path().join("v3.tar")).await;
-    snapshot(&built, "guildbotics-ffffffffffffffff", &m3);
-    snapshot(&other, "guildbotics-ffffffffffffffff", &m2);
-    let refused = runtime::sweep_images(&home, &indexed).await.unwrap_err();
-    assert!(
-        refused.contains("not protected by the snapshot index"),
-        "{refused}"
-    );
+    let first = snapshot(&built, "guildbotics-ffffffffffffffff", &m3);
+    let second = snapshot(&other, "guildbotics-ffffffffffffffff", &m2);
+    runtime::sweep_images(&home, &indexed).await.unwrap();
+    let registered = rows().await;
+    assert!(registered.contains(&first.canonicalize().unwrap()));
+    assert!(registered.contains(&second.canonicalize().unwrap()));
+    assert!(layer(&home, &m2_layer));
     assert!(layer(&home, &v3));
 }
 
@@ -313,6 +314,6 @@ async fn rows() -> Vec<PathBuf> {
         .await
         .unwrap()
         .iter()
-        .map(|s| s.path().to_owned())
+        .map(|s| s.path().unwrap().to_owned())
         .collect()
 }

@@ -40,4 +40,4 @@ host = ["gb-vm/embed-runtime"]
 
 [dev-dependencies]
 axum="0.8.9"
-msb-imago = "=0.1.6"
+msb-imago = "=0.1.7"
