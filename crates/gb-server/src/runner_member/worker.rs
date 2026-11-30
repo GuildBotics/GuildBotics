@@ -1,6 +1,6 @@
 //! Runner-side staging and the shared VM lifecycle.
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     net::Ipv4Addr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -487,6 +487,7 @@ impl Worker {
         let persistent = self.root.join("work").join(&plan.key);
         let mut mounts = Vec::new();
         let mut generated = Vec::new();
+        let mut session_dirs = BTreeMap::new();
         for (index, mount) in plan.mounts.into_iter().enumerate() {
             let src = files.staged.join(index.to_string());
             let capture = files.returned.join(index.to_string());
@@ -497,6 +498,9 @@ impl Worker {
                 Source::Artifacts | Source::SessionDir | Source::SessionFile => {
                     if src.exists() {
                         std::fs::rename(src, &capture)?;
+                    }
+                    if matches!(mount.source, Source::SessionDir) {
+                        session_dirs.insert(index, capture.clone());
                     }
                     (capture, false)
                 }
@@ -580,6 +584,7 @@ impl Worker {
             &cancel_command,
             language,
             acknowledge,
+            &session_dirs,
         );
         tokio::pin!(vm, bridge);
         let result = tokio::select! {
@@ -661,8 +666,9 @@ async fn serve_until_finished(
     cancel: &CancellationToken,
     language: &'static str,
     acknowledge: tokio::sync::oneshot::Sender<()>,
+    session_dirs: &BTreeMap<usize, PathBuf>,
 ) {
-    if serve_commands(commands, relay, incoming, cancel, language)
+    if serve_commands(commands, relay, incoming, cancel, language, session_dirs)
         .await
         .is_ok()
     {
@@ -678,6 +684,7 @@ pub(super) async fn serve_commands(
     incoming: &mut mpsc::Receiver<Vec<u8>>,
     cancel_command: &CancellationToken,
     language: &'static str,
+    session_dirs: &BTreeMap<usize, PathBuf>,
 ) -> anyhow::Result<()> {
     let mut requests = tokio::task::JoinSet::<anyhow::Result<Vec<u8>>>::new();
     loop {
@@ -692,6 +699,27 @@ pub(super) async fn serve_commands(
         match wire::decode(&packet)? {
             (Control::Finished, []) => return Ok(()),
             (Control::Stop, []) => cancel_command.cancel(),
+            (
+                Control::CaptureSession {
+                    index,
+                    id,
+                    patterns,
+                },
+                [],
+            ) if requests.is_empty() && !cancel_command.is_cancelled() => {
+                let source = session_dirs
+                    .get(&index)
+                    .context("invalid session mount index")?
+                    .clone();
+                requests.spawn_blocking(move || {
+                    let archive =
+                        capture_session(&source, &patterns, &id).unwrap_or_else(|error| {
+                            tracing::warn!("cannot capture member session: {error}");
+                            Vec::new()
+                        });
+                    wire::encode(Control::SessionCaptured, &archive)
+                });
+            }
             (
                 Control::Run {
                     argv,
@@ -734,6 +762,19 @@ pub(super) async fn serve_commands(
             }
             _ => anyhow::bail!("unexpected runner member command"),
         }
+    }
+}
+
+pub(super) fn capture_session(
+    source: &Path,
+    patterns: &[String],
+    id: &str,
+) -> anyhow::Result<Vec<u8>> {
+    let captured = tempfile::tempdir()?;
+    if transfer::copy_session(source, captured.path(), patterns, id)? {
+        Ok(transfer::pack(captured.path())?)
+    } else {
+        Ok(Vec::new())
     }
 }
 
@@ -1066,7 +1107,7 @@ mod tests {
                         hub_cancel.cancel();
                     }
                     let packet =
-                        execution::run_commands(&hub, &mut hub_in, &hub_commands, &hub_cancel)
+                        execution::run_commands(&hub, &mut hub_in, &hub_commands, &hub_cancel, None)
                             .await
                             .unwrap();
                     assert!(
@@ -1080,6 +1121,7 @@ mod tests {
                             index,
                             path: hub_root.path().join(name),
                             baseline: None,
+                            session: None,
                         })
                         .collect();
                     let reply = lease.accept_result(&packet, outputs, &hub).await.unwrap();
@@ -1089,6 +1131,7 @@ mod tests {
                         assert!(matches!(reply, Ok(reply) if reply.failure.is_some()));
                     }
                 };
+                let session_dirs = BTreeMap::new();
                 let bridge = serve_until_finished(
                     &worker_commands,
                     &runner,
@@ -1096,6 +1139,7 @@ mod tests {
                     &runner_cancel,
                     "en",
                     ack,
+                    &session_dirs,
                 );
                 tokio::join!(sender, receive, bridge);
                 assert!(!directory.exists());

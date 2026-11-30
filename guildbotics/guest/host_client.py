@@ -189,6 +189,10 @@ class ClientConversationStore:
     def save(self, record: ConversationRecord) -> None:
         _adopt(record, self._client.call("save", record=_dump(record)))
 
+    async def checkpoint(self, record: ConversationRecord) -> None:
+        """Publish the runner's resumable state without completing the turn."""
+        await self._client.acall("save", record=_dump(record))
+
     def mark_unhealthy(self, record: ConversationRecord, reason: str) -> None:
         _adopt(
             record,

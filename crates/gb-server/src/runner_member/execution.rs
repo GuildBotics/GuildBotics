@@ -8,10 +8,13 @@ use std::{
 use axum::extract::ws::Message;
 use cap_fs_ext::DirExt;
 use gb_environment::{Command, Failure, Sentence, guest_process};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::dispatcher::{DispatchFailure, Dispatcher};
+use crate::{
+    dispatcher::{DispatchFailure, Dispatcher},
+    host_window::HostError,
+};
 
 use super::{
     lease::Lease,
@@ -30,6 +33,7 @@ impl Lease {
         cancelled: &CancellationToken,
     ) -> Result<gb_wire::CommandReply, DispatchFailure> {
         let socket = self.socket().await.ok_or(DispatchFailure::Interrupted)?;
+        let (checkpoints, requests) = mpsc::channel(1);
         let services = crate::host_window::prepare_command(
             &dispatcher.host,
             &dispatcher.workspace,
@@ -37,6 +41,7 @@ impl Lease {
             device,
             dispatcher.keychain.clone(),
             dispatcher.member.as_deref(),
+            Some(checkpoints),
             #[cfg(test)]
             None,
         )
@@ -56,6 +61,7 @@ impl Lease {
                 device,
                 key,
                 cancelled,
+                requests,
             )
             .await;
         services.settle().await;
@@ -73,6 +79,7 @@ impl Lease {
         device: &gb_environment::device::Device,
         key: String,
         cancelled: &CancellationToken,
+        requests: mpsc::Receiver<Checkpoint>,
     ) -> Result<gb_wire::CommandReply, DispatchFailure> {
         let launch = gb_environment::launch(
             &dispatcher.host,
@@ -86,6 +93,8 @@ impl Lease {
         let (mounts, outputs) =
             stage(&launch, session, dispatcher, command, staged.path()).map_err(io)?;
         let network = launch.network;
+        let mut env = launch.shape.env;
+        env.push(("GUILDBOTICS_RUNNER_SESSION_CHECKPOINTS".into(), "1".into()));
         let plan = Plan {
             key,
             snapshot: self.snapshot().into(),
@@ -98,7 +107,7 @@ impl Lease {
             local_network: network.local_network,
             nameservers: network.nameservers,
             cwd: launch.shape.cwd,
-            env: launch.shape.env,
+            env,
             request: launch.shape.request,
         };
         let files = transfer::pack(staged.path()).map_err(io)?;
@@ -123,8 +132,18 @@ impl Lease {
                 .send_control(&offer)
                 .await
                 .map_err(|_| DispatchFailure::Interrupted)?;
-            let packet =
-                run_commands(&relay, &mut incoming, &session.guest_process, cancelled).await?;
+            let packet = run_commands(
+                &relay,
+                &mut incoming,
+                &session.guest_process,
+                cancelled,
+                Some(Captures {
+                    lease: self,
+                    outputs: &outputs,
+                    requests,
+                }),
+            )
+            .await?;
             let reply = self.accept_result(&packet, outputs, &relay).await?;
             if cancelled.is_cancelled() {
                 return Err(DispatchFailure::Cancelled);
@@ -180,14 +199,66 @@ impl Lease {
     }
 }
 
+pub(crate) struct Checkpoint {
+    pub tool: String,
+    pub id: String,
+    pub persist: Box<dyn FnOnce() -> Result<serde_json::Value, HostError> + Send>,
+    pub reply: oneshot::Sender<Result<serde_json::Value, HostError>>,
+}
+
+pub(super) struct Captures<'a> {
+    lease: &'a Lease,
+    outputs: &'a [Output],
+    requests: mpsc::Receiver<Checkpoint>,
+}
+
+impl<'a> Captures<'a> {
+    async fn next(&mut self) -> Option<Checkpoint> {
+        self.requests.recv().await
+    }
+
+    fn output(&self, tool: &str) -> Option<(&'a Output, &'a [String])> {
+        self.outputs.iter().find_map(|output| {
+            let (name, patterns) = output.session.as_ref()?;
+            (name == tool).then_some((output, patterns.as_slice()))
+        })
+    }
+
+    fn store(&self, output: &Output, archive: &[u8]) -> Result<(), HostError> {
+        let claim = self.lease.claim();
+        let restore_session = || -> std::io::Result<()> {
+            let received = tempfile::tempdir()?;
+            transfer::unpack(archive, received.path(), 256 << 20)?;
+            if !self.lease.admitted(self.lease.runner(), &claim.lease) {
+                return Err(std::io::Error::other("member assignment expired"));
+            }
+            restore(received.path(), &output.path, output.baseline.as_deref())
+        };
+        restore_session().map_err(|error| {
+            tracing::warn!("cannot store member session: {error}");
+            HostError::refused("The runner session could not be saved.")
+        })?;
+        if !self.lease.admitted(self.lease.runner(), &claim.lease) {
+            return Err(HostError::refused("The member assignment expired."));
+        }
+        Ok(())
+    }
+}
+
+enum Pending<'a> {
+    Process(guest_process::Job),
+    Session(&'a Output, Checkpoint),
+}
+
 pub(super) async fn run_commands(
     relay: &Arc<Relay>,
     incoming: &mut mpsc::Receiver<Vec<u8>>,
     jobs: &guest_process::Channel,
     cancelled: &CancellationToken,
+    mut captures: Option<Captures<'_>>,
 ) -> Result<Vec<u8>, DispatchFailure> {
     let mut jobs = jobs.take().await.map_err(DispatchFailure::Environment)?;
-    let mut pending: Option<guest_process::Job> = None;
+    let mut pending = None;
     let mut stopping = None;
     loop {
         tokio::select! {
@@ -203,14 +274,42 @@ pub(super) async fn run_commands(
                     environment: process.env.clone(), limit: process.limit, timeout_ms };
                 relay.send_control(&wire::encode(command, &process.stdin).map_err(io)?)
                     .await.map_err(|_| DispatchFailure::Interrupted)?;
-                pending = Some(job);
+                pending = Some(Pending::Process(job));
+            }
+            Some(request) = async { captures.as_mut()?.next().await },
+                if pending.is_none() && stopping.is_none() =>
+            {
+                let Some((output, patterns)) = captures.as_ref().and_then(|capture| capture.output(&request.tool)) else {
+                    let _ = request.reply.send(Err(HostError::refused("The runner has no session mount for this tool.")));
+                    continue;
+                };
+                let control = Control::CaptureSession {
+                    index: output.index, id: request.id.clone(), patterns: patterns.to_vec(),
+                };
+                relay.send_control(&wire::encode(control, &[]).map_err(io)?)
+                    .await.map_err(|_| DispatchFailure::Interrupted)?;
+                pending = Some(Pending::Session(output, request));
             }
             packet = incoming.recv() => {
                 let packet = packet.ok_or(DispatchFailure::Interrupted)?;
                 match wire::decode(&packet).map_err(io)? {
                     (Control::Finish { .. }, _) => return Ok(packet),
+                    (Control::SessionCaptured, archive) => {
+                        let Some(Pending::Session(output, request)) = pending.take() else {
+                            return Err(io("unsolicited session capture"));
+                        };
+                        let captures = captures.as_ref().expect("session capture enabled");
+                        let result = if archive.is_empty() {
+                            Ok(serde_json::Value::Null)
+                        } else {
+                            captures.store(output, archive).and_then(|()| (request.persist)())
+                        };
+                        let _ = request.reply.send(result);
+                    }
                     (reply, payload) => {
-                        let job = pending.take().ok_or_else(|| io("unsolicited member process result"))?;
+                        let Some(Pending::Process(job)) = pending.take() else {
+                            return Err(io("unsolicited member process result"));
+                        };
                         let result = match reply {
                             Control::Output { code, stdout_len } if payload.len() <= job.process.limit.saturating_mul(2) => {
                                 let (stdout, stderr) = payload.split_at_checked(stdout_len)
@@ -241,6 +340,7 @@ pub(super) struct Output {
     pub index: usize,
     pub path: PathBuf,
     pub baseline: Option<PathBuf>,
+    pub(super) session: Option<(String, Vec<String>)>,
 }
 
 fn stage(
@@ -281,16 +381,18 @@ fn stage(
                 index,
                 path: source.clone(),
                 baseline: None,
+                session: None,
             });
             Source::Artifacts
         } else if mount.readonly && launch.shareable_readonly.contains(&mount.guest) {
-            copy(source, &stage)?;
+            transfer::copy(source, &stage)?;
             Source::ReadOnly
         } else if let Some((tool, directory, patterns)) = persisted(&catalog, &mount.guest) {
             outputs.push(Output {
                 index,
                 path: source.clone(),
                 baseline: Some(stage.clone()),
+                session: directory.then(|| (tool.to_owned(), patterns.clone())),
             });
             if directory {
                 let id = crate::host_window::provider_session_id(
@@ -302,11 +404,11 @@ fn stage(
                 )?;
                 std::fs::create_dir(&stage)?;
                 if let Some(id) = id {
-                    copy_session(source, &stage, patterns, &id)?;
+                    transfer::copy_session(source, &stage, &patterns, &id)?;
                 }
                 Source::SessionDir
             } else {
-                copy(source, &stage)?;
+                transfer::copy(source, &stage)?;
                 Source::SessionFile
             }
         } else if session
@@ -321,7 +423,7 @@ fn stage(
                     })
             })
         {
-            copy(source, &stage)?;
+            transfer::copy(source, &stage)?;
             let provision = &tool["provision"];
             let state = provision["state_root"].as_str().expect("matched tool root");
             let name = tool["name"]
@@ -352,6 +454,7 @@ fn stage(
                             .join(state)
                             .join(leaf),
                         baseline: Some(root.join(index.to_string())),
+                        session: None,
                     });
                 }
             }
@@ -378,7 +481,7 @@ fn tool_catalog(package: &Path) -> anyhow::Result<Vec<serde_json::Value>> {
 fn persisted<'a>(
     catalog: &'a [serde_json::Value],
     guest: &str,
-) -> Option<(&'a str, bool, &'a [serde_json::Value])> {
+) -> Option<(&'a str, bool, Vec<String>)> {
     for item in catalog {
         let provision = &item["provision"];
         let state = provision["state_root"].as_str()?;
@@ -398,115 +501,17 @@ fn persisted<'a>(
                 return Some((
                     item["name"].as_str()?,
                     entry.ends_with('/'),
-                    provision["session_paths"].as_array()?,
+                    provision["session_paths"]
+                        .as_array()?
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                        .collect(),
                 ));
             }
         }
     }
     None
-}
-
-fn copy_session(
-    source: &Path,
-    target: &Path,
-    patterns: &[serde_json::Value],
-    id: &str,
-) -> std::io::Result<()> {
-    let directory =
-        gb_base::host_path::open_directory(source, false).map_err(std::io::Error::other)?;
-    copy_selected_session(&directory, target, patterns, id)
-}
-
-fn copy_selected_session(
-    source: &cap_std::fs::Dir,
-    target: &Path,
-    patterns: &[serde_json::Value],
-    id: &str,
-) -> std::io::Result<()> {
-    for entry in source.entries()? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        let name = entry.file_name();
-        let dest = target.join(&name);
-        let matches = patterns
-            .iter()
-            .filter_map(serde_json::Value::as_str)
-            .any(|pattern| {
-                session_path_matches(pattern, &name.to_string_lossy(), id, kind.is_dir())
-            });
-        if kind.is_dir() {
-            let dir = source.open_dir_nofollow(&name)?;
-            if matches {
-                copy_directory(&dir, &dest)?;
-            } else {
-                copy_selected_session(&dir, &dest, patterns, id)?;
-            }
-        } else if matches && kind.is_file() {
-            copy_input_file(source, Path::new(&name), &dest)?;
-        }
-    }
-    Ok(())
-}
-
-fn session_path_matches(pattern: &str, name: &str, id: &str, directory: bool) -> bool {
-    if directory != pattern.ends_with('/') {
-        return false;
-    }
-    let pattern = pattern.trim_end_matches('/').replace("{id}", id);
-    match pattern.split_once('*') {
-        Some((prefix, suffix)) => name
-            .strip_prefix(prefix)
-            .is_some_and(|rest| rest.ends_with(suffix)),
-        None => name == pattern,
-    }
-}
-
-fn copy(source: &Path, target: &Path) -> std::io::Result<()> {
-    let metadata = std::fs::symlink_metadata(source)?;
-    if metadata.is_dir() {
-        let dir =
-            gb_base::host_path::open_directory(source, false).map_err(std::io::Error::other)?;
-        copy_directory(&dir, target)?;
-    } else if metadata.is_file() {
-        let parent = source
-            .parent()
-            .ok_or_else(|| std::io::Error::other("missing source directory"))?;
-        let name = source
-            .file_name()
-            .ok_or_else(|| std::io::Error::other("missing source filename"))?;
-        let dir =
-            gb_base::host_path::open_directory(parent, false).map_err(std::io::Error::other)?;
-        copy_input_file(&dir, Path::new(name), target)?;
-    }
-    Ok(())
-}
-
-fn copy_directory(dir: &cap_std::fs::Dir, target: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(target)?;
-    for entry in dir.entries()? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let target = target.join(&name);
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            copy_directory(&dir.open_dir_nofollow(name)?, &target)?;
-        } else if kind.is_file() {
-            copy_input_file(dir, Path::new(&name), &target)?;
-        }
-    }
-    Ok(())
-}
-
-fn copy_input_file(dir: &cap_std::fs::Dir, name: &Path, target: &Path) -> std::io::Result<()> {
-    let mut source = transfer::open_regular(dir, name)?;
-    std::fs::create_dir_all(
-        target
-            .parent()
-            .ok_or_else(|| std::io::Error::other("missing input directory"))?,
-    )?;
-    let mut output = std::fs::File::create_new(target)?;
-    std::io::copy(&mut source, &mut output)?;
-    output.set_permissions(source.metadata()?.permissions())
 }
 
 fn restore(source: &Path, target: &Path, baseline: Option<&Path>) -> std::io::Result<()> {
@@ -555,6 +560,7 @@ fn restore_entry(
                 Err(error) => return Err(error),
             }
         }
+        let contents = std::fs::read(source)?;
         let temp_name = format!(".member-{}", uuid::Uuid::new_v4().simple());
         let mut options = cap_std::fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -565,7 +571,7 @@ fn restore_entry(
         }
         let mut temp_file = directory.open_with(&temp_name, &options)?;
         let result = (|| {
-            temp_file.write_all(&std::fs::read(source)?)?;
+            temp_file.write_all(&contents)?;
             temp_file.sync_all()?;
             Ok(())
         })();
@@ -575,6 +581,10 @@ fn restore_entry(
             let _ = directory.remove_file(&temp_name);
         }
         result?;
+        if let Some(baseline) = baseline {
+            // A later checkpoint or Finish may advance this same file.
+            gb_base::files::atomic_write(baseline, &contents)?;
+        }
     }
     Ok(())
 }
@@ -792,7 +802,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn staging_resumes_sessions_saved_for_each_cli() {
+    async fn staging_resumes_sessions_saved_at_completion() {
+        check_session_restaging(false).await;
+    }
+
+    #[tokio::test]
+    async fn staging_resumes_checkpointed_sessions_after_runner_disconnect() {
+        check_session_restaging(true).await;
+    }
+
+    async fn check_session_restaging(disconnect: bool) {
         let root = tempfile::tempdir().unwrap();
         let (dispatcher, command) = staging_command(root.path()).await;
         let catalog = tool_catalog(&dispatcher.host.package).unwrap();
@@ -833,15 +852,13 @@ mod tests {
             let previous = files_for(&session_id);
             let unrelated = files_for("other-work");
             assert!(!previous.is_empty(), "{tool}");
-            for relative in previous.iter().chain(&unrelated) {
-                let file = source.join(relative);
-                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-                std::fs::write(file, tool).unwrap();
+            for relative in &unrelated {
+                write_session_fixture(&source, relative, tool);
             }
             let guest = format!("{}/{state}/{leaf}", gb_environment::GUEST_HOME);
             let session = staging_session(vec![Mount {
                 guest: guest.clone(),
-                host: Some(source),
+                host: Some(source.clone()),
                 readonly: false,
                 quota_mib: None,
             }]);
@@ -854,29 +871,42 @@ mod tests {
             )
             .unwrap();
             let stage_session = |directory: &Path| {
-                let (mounts, _) =
+                let (mounts, outputs) =
                     stage(&launch, &session, &dispatcher, &command, directory).unwrap();
                 let index = mounts.iter().position(|mount| mount.at == guest).unwrap();
                 assert!(matches!(mounts[index].source, Source::SessionDir), "{tool}");
-                directory.join(index.to_string())
+                (directory.join(index.to_string()), outputs)
             };
             let fresh = tempfile::tempdir().unwrap();
-            assert_eq!(
-                std::fs::read_dir(stage_session(fresh.path()))
-                    .unwrap()
-                    .count(),
-                0,
-                "{tool}"
-            );
-
-            crate::host_window::tests::save_provider_session(
-                &dispatcher.workspace,
-                &command,
-                tool,
-                &session_id,
-            );
+            let (fresh_dir, outputs) = stage_session(fresh.path());
+            assert_eq!(std::fs::read_dir(fresh_dir).unwrap().count(), 0, "{tool}");
+            if disconnect {
+                let runner = tempfile::tempdir().unwrap();
+                checkpoint_then_disconnect(
+                    &dispatcher.workspace,
+                    &command,
+                    outputs.iter().find(|output| output.path == source).unwrap(),
+                    &session_id,
+                    runner.path(),
+                    &previous,
+                    &unrelated,
+                )
+                .await;
+            } else {
+                for relative in &previous {
+                    write_session_fixture(&source, relative, tool);
+                }
+                crate::host_window::tests::save_provider_session(
+                    &dispatcher.workspace,
+                    &command,
+                    tool,
+                    &session_id,
+                    None,
+                )
+                .await;
+            }
             let resumed = tempfile::tempdir().unwrap();
-            let staged = stage_session(resumed.path());
+            let (staged, _) = stage_session(resumed.path());
             for relative in previous {
                 assert_eq!(
                     std::fs::read_to_string(staged.join(&relative))
@@ -889,6 +919,108 @@ mod tests {
                 assert!(!staged.join(&relative).exists(), "{tool}: {relative:?}");
             }
         }
+    }
+
+    fn write_session_fixture(root: &Path, relative: &Path, contents: &str) {
+        let file = root.join(relative);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, contents).unwrap();
+    }
+
+    async fn checkpoint_then_disconnect(
+        workspace: &Path,
+        command: &Command,
+        output: &Output,
+        session_id: &str,
+        runner: &Path,
+        history: &[PathBuf],
+        unrelated: &[PathBuf],
+    ) {
+        use super::super::{relay::tests::paired_relays, worker};
+
+        let tool = output.session.as_ref().unwrap().0.as_str();
+        let stop = CancellationToken::new();
+        let mut drivers = tokio::task::JoinSet::new();
+        let mut pair = paired_relays(Default::default(), &stop, &mut drivers).await;
+        let lease = Lease::new(
+            "run".into(),
+            "runner".into(),
+            "slot".into(),
+            "recipe".into(),
+        );
+        let (send, requests) = mpsc::channel(1);
+        let jobs = guest_process::Channel::new();
+        let worker_jobs = guest_process::Channel::new();
+        let cancelled = CancellationToken::new();
+        let dirs = [(output.index, runner.to_owned())].into();
+        let hub = run_commands(
+            &pair.hub,
+            &mut pair.hub_in,
+            &jobs,
+            &cancelled,
+            Some(Captures {
+                lease: &lease,
+                outputs: std::slice::from_ref(output),
+                requests,
+            }),
+        );
+        let worker = worker::serve_commands(
+            &worker_jobs,
+            &pair.runner,
+            &mut pair.runner_in,
+            &cancelled,
+            "en",
+            &dirs,
+        );
+        let guest = async {
+            let save = || {
+                crate::host_window::tests::save_provider_session(
+                    workspace,
+                    command,
+                    tool,
+                    session_id,
+                    Some(send.clone()),
+                )
+            };
+            save().await;
+            let id = || {
+                crate::host_window::provider_session_id(
+                    workspace,
+                    &command.person_id,
+                    tool,
+                    &command.work_kind,
+                    &command.work_identity,
+                )
+                .unwrap()
+            };
+            assert_eq!(id().as_deref(), Some(""));
+            for file in unrelated {
+                write_session_fixture(runner, file, "unrelated runner session");
+            }
+            for contents in ["first checkpoint", tool] {
+                for file in history {
+                    write_session_fixture(runner, file, contents);
+                }
+                save().await;
+                assert_eq!(id().as_deref(), Some(session_id));
+                for file in history {
+                    assert_eq!(
+                        std::fs::read_to_string(output.path.join(file)).unwrap(),
+                        contents
+                    );
+                }
+            }
+            for file in unrelated {
+                assert_eq!(
+                    std::fs::read_to_string(output.path.join(file)).unwrap(),
+                    tool
+                );
+            }
+            stop.cancel();
+        };
+        let (result, worker, ()) = tokio::join!(hub, worker, guest);
+        assert!(matches!(result, Err(DispatchFailure::Interrupted)));
+        assert!(worker.is_err());
     }
 
     #[tokio::test(start_paused = true)]
@@ -936,13 +1068,7 @@ mod tests {
         let other = "2026/11/rollout-2026-11-28-two.jsonl";
         std::fs::write(source.join(selected), b"current").unwrap();
         std::fs::write(source.join(other), b"other").unwrap();
-        copy_session(
-            &source,
-            &stage,
-            &[serde_json::json!("rollout-*-{id}.jsonl")],
-            "one",
-        )
-        .unwrap();
+        transfer::copy_session(&source, &stage, &["rollout-*-{id}.jsonl".into()], "one").unwrap();
         assert_eq!(std::fs::read(stage.join(selected)).unwrap(), b"current");
         assert!(!stage.join(other).exists());
         std::fs::write(edited.join(selected), b"after cancellation").unwrap();
@@ -956,8 +1082,10 @@ mod tests {
         let grok = source.join("subfolder/grok-one");
         std::fs::create_dir_all(&grok).unwrap();
         std::fs::write(grok.join("chat_history.jsonl"), b"history").unwrap();
-        assert!(session_path_matches("{id}/", "grok-one", "grok-one", true));
-        copy_session(&source, &stage, &[serde_json::json!("{id}/")], "grok-one").unwrap();
+        assert!(transfer::session_path_matches(
+            "{id}/", "grok-one", "grok-one", true
+        ));
+        transfer::copy_session(&source, &stage, &["{id}/".into()], "grok-one").unwrap();
         assert!(
             stage
                 .join("subfolder/grok-one/chat_history.jsonl")

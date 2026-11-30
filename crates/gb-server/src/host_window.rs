@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, future::Future, pin::Pin, sync::Arc};
 use tokio::task::JoinHandle;
 
+use crate::runner_member::execution::Checkpoint;
+
 type Answer = Pin<Box<dyn Future<Output = Result<Value, HostError>> + Send>>;
 pub type HostCalls = Arc<dyn Fn(String, Value) -> Answer + Send + Sync>;
 pub type TokenSource = Arc<
@@ -625,6 +627,7 @@ pub(crate) mod tests {
             &preflight,
             Arc::new(Keys),
             None,
+            None,
             Some(&test),
         )
         .await
@@ -683,6 +686,7 @@ pub(crate) mod tests {
             &command,
             &preflight,
             Arc::new(Keys),
+            None,
             None,
             Some(&test),
         )
@@ -759,6 +763,7 @@ pub(crate) mod tests {
             &command,
             &preflight,
             Arc::new(RecordingKeychain),
+            None,
             None,
             None,
         )
@@ -1379,16 +1384,19 @@ pub(crate) mod tests {
             rate_limits: BTreeMap::new(),
             record: Arc::new(|_| {}),
             required_io: None,
+            checkpoints: None,
         }
     }
 
-    pub(crate) fn save_provider_session(
+    pub(crate) async fn save_provider_session(
         workspace: &std::path::Path,
         command: &gb_environment::Command,
         tool: &str,
         session_id: &str,
+        checkpoints: Option<tokio::sync::mpsc::Sender<Checkpoint>>,
     ) {
         let mut context = command_context(workspace);
+        context.checkpoints = checkpoints;
         context.invocation = broker_invocation(command);
         context.tools = [tool.to_owned()].into();
         let key = json!({
@@ -1402,9 +1410,14 @@ pub(crate) mod tests {
             .unwrap();
         record["provider_session_id"] = session_id.into();
         record["last_run_id"] = "previous-run".into();
-        conversation(&context, "save", &json!({"record":record}))
-            .map_err(|error| error.message)
-            .unwrap();
+        let args = json!({"record":record});
+        if context.checkpoints.is_some() {
+            save_runner_conversation(context, args).await
+        } else {
+            conversation(&context, "save", &args)
+        }
+        .map_err(|error| error.message)
+        .unwrap();
     }
 
     #[test]
@@ -1637,6 +1650,7 @@ pub struct Context {
     pub rate_limits: BTreeMap<String, usize>,
     pub record: Arc<dyn Fn(Value) + Send + Sync>,
     pub required_io: Option<Arc<crate::required_io::RequiredIo>>,
+    pub(crate) checkpoints: Option<tokio::sync::mpsc::Sender<Checkpoint>>,
 }
 async fn wait_for_turn(
     serial: &Arc<tokio::sync::Mutex<()>>,
@@ -1865,6 +1879,9 @@ impl HttpHost {
                         }
                         Ok(Value::Null)
                     }
+                    "save" if context.checkpoints.is_some() => {
+                        save_runner_conversation(context, args).await
+                    }
                     "resolve" | "save" | "mark_unhealthy" => conversation(&context, &name, &args),
                     _ => Err(HostError::refused("Unknown host call.")),
                 }
@@ -1963,6 +1980,41 @@ pub(crate) fn provider_session_id(
             record.and_then(|record| record["provider_session_id"].as_str().map(str::to_owned))
         })
         .map_err(anyhow::Error::from)
+}
+
+async fn save_runner_conversation(context: Context, args: Value) -> Result<Value, HostError> {
+    let record = &args["record"];
+    let key = &record["key"];
+    check_key(&context, key)?;
+    let id = record["provider_session_id"].as_str().unwrap_or("");
+    if id.is_empty() || record["healthy"] != true {
+        return conversation(&context, "save", &args);
+    }
+    if id.len() > 255 || matches!(id, "." | "..") || id.contains(['/', '\\', ':', '*', '\0']) {
+        return Err(HostError::refused("Invalid provider session ID."));
+    }
+    let (reply, saved) = tokio::sync::oneshot::channel();
+    let checkpoints = context.checkpoints.clone().expect("remote command");
+    let request = Checkpoint {
+        tool: key["adapter"].as_str().unwrap_or("").into(),
+        id: id.into(),
+        // Persist in the lease's control loop, after the archive is durable.
+        // An interrupted command must not publish a newer conversation record.
+        persist: Box::new({
+            let args = args.clone();
+            move || conversation(&context, "save", &args)
+        }),
+        reply,
+    };
+    let interrupted = || HostError::refused("The runner session transfer was interrupted.");
+    checkpoints.send(request).await.map_err(|_| interrupted())?;
+    let result = saved.await.map_err(|_| interrupted())??;
+    if result.is_null() {
+        // A provider may not have written its history yet. Keep the last
+        // resumable record and let the caller continue the current turn.
+        return Ok(args["record"].clone());
+    }
+    Ok(result)
 }
 
 fn conversation(context: &Context, name: &str, args: &Value) -> Result<Value, HostError> {
@@ -2127,13 +2179,15 @@ fn member_program(
         .unwrap_or_else(|| gb_base::home::managed_cli(data.parent().unwrap_or(data)))
 }
 
-pub async fn prepare_command(
+#[cfg_attr(test, allow(clippy::too_many_arguments))]
+pub(crate) async fn prepare_command(
     host: &gb_environment::Host,
     workspace: &std::path::Path,
     command: &gb_environment::Command,
     preflight: &gb_environment::device::Device,
     keychain: Arc<dyn gb_config::secrets::Keychain>,
     member: Option<&crate::member::Backend>,
+    checkpoints: Option<tokio::sync::mpsc::Sender<Checkpoint>>,
     #[cfg(test)] test: Option<&CommandTestServices>,
 ) -> Result<CommandServices, String> {
     if !command.access.read_only {
@@ -2385,6 +2439,7 @@ pub async fn prepare_command(
             .collect(),
         record,
         required_io: Some(required_io),
+        checkpoints,
     };
     let window = HttpHost::start_context(context)
         .await

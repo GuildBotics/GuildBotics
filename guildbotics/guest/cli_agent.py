@@ -3,7 +3,7 @@ import json
 import os
 import time
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -62,6 +62,7 @@ from guildbotics.utils.text_utils import replace_placeholders
 #: waits at most before it goes.
 _RECORD_BATCH = 64
 _RECORD_SECONDS = 0.5
+_SESSION_CHECKPOINT_SECONDS = 5.0
 
 
 #: The one effort-mapping key the core gives a name of its own for diagnostics.
@@ -561,7 +562,13 @@ class CliAgentBrain(Brain):
                     error_category="session_unavailable",
                 )
 
+            checkpoint_at = 0.0
+            checkpoint_enabled = (
+                os.environ.get("GUILDBOTICS_RUNNER_SESSION_CHECKPOINTS") == "1"
+            )
+
             async def emit(event: Any) -> None:
+                nonlocal checkpoint_at
                 if (
                     event.kind is AgentEventKind.TURN
                     and event.name == CONTEXT_COMPACTION
@@ -577,6 +584,39 @@ class CliAgentBrain(Brain):
                         event=event,
                     )
                 )
+
+                now = time.monotonic()
+                if (
+                    checkpoint_enabled
+                    and event.kind
+                    in {
+                        AgentEventKind.ASSISTANT,
+                        AgentEventKind.COMMAND,
+                        AgentEventKind.FILE_CHANGE,
+                        AgentEventKind.TOOL,
+                    }
+                    and conversation.healthy
+                    and event.provider_session_id
+                    and event.provider_session_id == conversation.provider_session_id
+                    and now >= checkpoint_at
+                ):
+                    checkpoint_at = now + _SESSION_CHECKPOINT_SECONDS
+                    checkpoint = replace(
+                        conversation,
+                        provider=adapter_name,
+                        provider_turn_id=event.provider_turn_id
+                        or conversation.provider_turn_id,
+                        context_cursor=context.context_cursor
+                        or conversation.context_cursor,
+                        last_event_id=context.event_id,
+                        last_run_id=context.run_id,
+                    )
+                    try:
+                        await store.checkpoint(checkpoint)
+                    except HostCallError as exc:
+                        get_logger().warning(
+                            "The host did not checkpoint the session: %s", exc
+                        )
 
             try:
                 rejection = _continuation_rejection(context, conversation)

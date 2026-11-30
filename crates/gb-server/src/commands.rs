@@ -665,6 +665,7 @@ async fn start(
                     &device,
                     keychain,
                     member.as_deref(),
+                    None,
                     #[cfg(test)]
                     None,
                 )

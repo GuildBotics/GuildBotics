@@ -1854,6 +1854,7 @@ mod tests {
             rate_limits: BTreeMap::new(),
             record: Arc::new(|_| {}),
             required_io: None,
+            checkpoints: None,
         })
         .await
         .unwrap();

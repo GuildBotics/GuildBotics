@@ -56,6 +56,12 @@ pub enum Control {
         stdout_len: usize,
     },
     Error(RemoteFailure),
+    CaptureSession {
+        index: usize,
+        id: String,
+        patterns: Vec<String>,
+    },
+    SessionCaptured,
     Stop,
     Finish {
         reply: MemberReply,
