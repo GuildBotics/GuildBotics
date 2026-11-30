@@ -1,6 +1,7 @@
 //! Select unread thread batches and settle their bounded, durable retries.
 use crate::{
     chat_state::{Pending, Store},
+    dispatcher::service_reason,
     service::Pending as Future,
 };
 use chrono::{DateTime, Duration, Utc};
@@ -20,10 +21,10 @@ pub fn attributes(service: &str, pending: &Pending) -> serde_json::Map<String, V
     serde_json::from_value(json!({"chat.provider":service,"chat.channel":pending.event.message.channel_id,"chat.thread":pending.event.message.thread_id,"chat.message":pending.event.message.message_id,"event_id":pending.event.event_id})).expect("chat attributes")
 }
 #[derive(Debug)]
-pub struct ContextUnavailable;
+pub struct ContextUnavailable(String);
 impl std::fmt::Display for ContextUnavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("thread context unavailable")
+        write!(f, "thread context unavailable: {}", self.0)
     }
 }
 impl std::error::Error for ContextUnavailable {}
@@ -247,7 +248,7 @@ impl Dispatcher {
                 .chat
                 .list_thread_events(channel, thread, cursor, 100)
                 .await
-                .map_err(|_| ContextUnavailable)?;
+                .map_err(|error| ContextUnavailable(service_reason(&error, "en")))?;
             for item in page.events {
                 snapshot.insert(item.message.position(), item);
             }
@@ -262,7 +263,7 @@ impl Dispatcher {
             cursor = page.cursor;
             if let Some(cursor) = &cursor {
                 if !seen.insert(cursor.clone()) {
-                    return Err(ContextUnavailable.into());
+                    return Err(ContextUnavailable("repeated page cursor".into()).into());
                 }
             } else {
                 break;

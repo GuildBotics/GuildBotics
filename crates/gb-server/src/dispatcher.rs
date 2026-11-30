@@ -1,6 +1,6 @@
 //! Resolve once and dispatch inside one VM. The caller owns the execution
 //! lease, run journal, trace boundary and settlement around this operation.
-use gb_config::commands::{CommandRoots, command_access};
+use gb_config::commands::{CommandProblem, CommandRoots, command_access};
 use gb_environment::{Command, Failure, Host, Sentence};
 use gb_observability::Trace;
 use gb_runner::ci::api::Usage;
@@ -55,15 +55,42 @@ impl CapacityRefusal {
 pub enum DispatchFailure {
     Environment(Failure),
     Guest(Box<CommandFailure>),
-    InvalidCommand,
+    InvalidCommand(String),
     Cancelled,
     Interrupted,
     RunnersDisabled,
     RunnerCapacity(CapacityRefusal),
     Service(gb_base::service::ServiceError),
-    Journal,
+    Journal(String),
+    ContextUnavailable(String),
 }
+
+pub(crate) fn service_reason(error: &gb_base::service::ServiceError, language: &str) -> String {
+    let arguments = error.translation_args();
+    let arguments = arguments
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect::<Vec<_>>();
+    crate::i18n::t(language, error.translation_key(), &arguments)
+}
+
 impl DispatchFailure {
+    /// What the host refused or could not do, when its code does not say it
+    /// and the guest did not report it.
+    pub fn reason(&self, language: &str) -> Option<String> {
+        match self {
+            Self::Environment(failure) => {
+                Some(crate::i18n::say(failure.clone().sentence(), language))
+            }
+            Self::InvalidCommand(reason)
+            | Self::Journal(reason)
+            | Self::ContextUnavailable(reason) => Some(reason.clone()),
+            Self::RunnerCapacity(reason) => Some(reason.render(language)),
+            Self::Service(error) => Some(service_reason(error, language)),
+            Self::Guest(_) | Self::Cancelled | Self::Interrupted | Self::RunnersDisabled => None,
+        }
+    }
+
     pub fn deferred(&self, source: &str) -> bool {
         source != "manual"
             && (matches!(self, Self::RunnersDisabled | Self::Interrupted)
@@ -78,6 +105,7 @@ impl gb_observability::Failure for DispatchFailure {
         match self {
             Self::Guest(failure) => failure.type_.clone(),
             Self::Environment(Failure::Runtime(_)) => "AgentRuntimeError".into(),
+            Self::ContextUnavailable(_) => "ThreadContextUnavailableError".into(),
             Self::Cancelled => "CancelledError".into(),
             Self::Interrupted => "InterruptedError".into(),
             Self::Service(error) => if error.is_unavailable() {
@@ -114,10 +142,7 @@ impl gb_observability::Failure for DispatchFailure {
     }
 
     fn message(&self) -> Option<String> {
-        match self {
-            Self::RunnerCapacity(reason) => Some(reason.render("en")),
-            _ => None,
-        }
+        self.reason("en")
     }
 }
 
@@ -178,28 +203,34 @@ impl Dispatcher {
         mut invocation: WorkflowInvocation,
         trace_id: &str,
     ) -> Result<Command, DispatchFailure> {
+        let invalid = |problem: CommandProblem| {
+            DispatchFailure::InvalidCommand(config.spoken(&problem.to_string()))
+        };
         if trace_id.is_empty() {
-            return Err(DispatchFailure::InvalidCommand);
+            return Err(DispatchFailure::InvalidCommand(format!(
+                "trace_id: {trace_id:?}"
+            )));
         }
-        let mut words = shlex::split(line)
-            .ok_or(DispatchFailure::InvalidCommand)?
-            .into_iter();
-        let name = words.next().ok_or(DispatchFailure::InvalidCommand)?;
+        let mut words = shlex::split(line).unwrap_or_default().into_iter();
+        let name = words
+            .next()
+            .ok_or_else(|| invalid(CommandProblem::InvalidName(line.into())))?;
         let roots = CommandRoots {
             config: config.path(),
             templates: self.host.package.join("templates"),
         };
-        let team = gb_config::team::Team::load(&roots.config, &self.host.identity_root)
-            .map_err(|_| DispatchFailure::InvalidCommand)?;
+        let team = gb_config::team::Team::load(&roots.config, &self.host.identity_root).map_err(
+            |error| DispatchFailure::InvalidCommand(config.spoken(&format!("{error:#}"))),
+        )?;
         if team.find(&invocation.person_id).is_none() {
-            return Err(DispatchFailure::InvalidCommand);
+            return Err(invalid(CommandProblem::InvalidPerson(invocation.person_id)));
         }
         let path = roots
             .resolve(&name, &team.language, Some(&invocation.person_id))
-            .map_err(|_| DispatchFailure::InvalidCommand)?;
-        let access = command_access(&path).map_err(|_| DispatchFailure::InvalidCommand)?;
-        let work =
-            serde_json::to_value(&invocation.work).map_err(|_| DispatchFailure::InvalidCommand)?;
+            .map_err(invalid)?;
+        let access = command_access(&path).map_err(invalid)?;
+        let work = serde_json::to_value(&invocation.work)
+            .map_err(|error| DispatchFailure::InvalidCommand(error.to_string()))?;
         let kind = work["kind"].as_str().unwrap_or("manual").to_owned();
         let identity = work["identity"].as_str().unwrap_or(trace_id).to_owned();
         let files = if access.read_only {
@@ -369,7 +400,7 @@ impl Dispatcher {
                 &command.work_kind,
                 &command.work_identity,
             ))
-            .map_err(|_| DispatchFailure::Journal)?,
+            .map_err(|error| DispatchFailure::Journal(error.to_string()))?,
         ));
         let request = Work {
             id: command.run_id.clone(),
@@ -486,7 +517,7 @@ mod tests {
                     assert_eq!(self.count.load(Ordering::SeqCst), 1);
                     match self.mode {
                         0 => Ok(serde_json::from_value(json!({"text_output":"done"})).unwrap()),
-                        1 => Err(DispatchFailure::Journal),
+                        1 => Err(DispatchFailure::Journal("disk full".into())),
                         _ => std::future::pending().await,
                     }
                 })

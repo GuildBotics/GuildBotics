@@ -1562,6 +1562,7 @@ pub(crate) mod tests {
         generation: Arc<crate::execution::Generation>,
         arguments: Mutex<Vec<Vec<String>>>,
         failures: Mutex<std::collections::VecDeque<crate::dispatcher::DispatchFailure>>,
+        topics: Mutex<Vec<String>>,
         tickets: Arc<TicketAgent>,
         native: Native,
         calls: Mutex<Vec<gb_wire::WorkflowInvocation>>,
@@ -1591,6 +1592,7 @@ pub(crate) mod tests {
                     assert!(command.pipe.is_empty());
                     assert_eq!(command.args.len(), 2);
                     assert_eq!(command.args[1], "context_location=Ticket");
+                    self.topics.lock().unwrap().push(command.args[0].clone());
                     return Ok(gb_wire::CommandReply {
                         result: json!({"content":" \nSafe failure explanation.\n "}),
                         ..Default::default()
@@ -1918,6 +1920,7 @@ pub(crate) mod tests {
             generation,
             arguments: Default::default(),
             failures: Default::default(),
+            topics: Default::default(),
             tickets: runtime.tickets.clone().unwrap(),
             native: native.clone(),
             calls: Default::default(),
@@ -2346,6 +2349,7 @@ pub(crate) mod tests {
                 } else {
                     "ServiceError"
                 };
+                let message = crate::i18n::t("en", problem.translation_key(), &[]);
                 driver
                     .failures
                     .lock()
@@ -2399,6 +2403,7 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>();
                 assert_eq!(events.len(), 2);
                 assert_eq!(events.last().unwrap()["payload"]["error_type"], error_type);
+                assert_eq!(events.last().unwrap()["payload"]["message"], message);
                 assert_eq!(events.first().unwrap()["type"], "command.started");
                 assert_eq!(
                     events.last().unwrap()["type"],
@@ -2412,6 +2417,89 @@ pub(crate) mod tests {
         }
         cleanup.close();
         cleanup.wait().await;
+    }
+    #[tokio::test]
+    async fn a_ticket_run_the_host_could_not_run_keeps_its_reason_in_the_diagnostics_only() {
+        use crate::dispatcher::DispatchFailure;
+        use gb_environment::{Failure, Sentence};
+        let exec_failed = |error: &str| {
+            Sentence::Key(
+                "intelligences.agent_environment.runtime.exec_failed",
+                vec![("command", "python".into()), ("error", error.into())],
+            )
+        };
+        for (failure, error_type, reason) in [
+            (
+                DispatchFailure::Environment(Failure::Command(exec_failed("closed"))),
+                "CommandError",
+                "Could not start 'python' in the environment: closed",
+            ),
+            (
+                DispatchFailure::Environment(Failure::Runtime(Sentence::Text("no VM".into()))),
+                "AgentRuntimeError",
+                "no VM",
+            ),
+            (
+                DispatchFailure::Journal("disk full".into()),
+                "CommandError",
+                "disk full",
+            ),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let native = fixture(root.path());
+            let cleanup = tokio_util::task::TaskTracker::new();
+            let (runtime, driver) = workflow_fixture(&native, root.path(), &cleanup, false);
+            driver.failures.lock().unwrap().push_back(failure);
+            let ticket = ready_ticket(&native, &runtime).await;
+            let slot = crate::scheduler::slot(
+                "routine",
+                "aiko",
+                crate::ticket_selector::COMMAND,
+                "2026-11-05T12:00:00".parse().unwrap(),
+            );
+            assert!(
+                runtime
+                    .command(crate::ticket_selector::COMMAND, "routine", slot)
+                    .await
+                    .is_err()
+            );
+            let record = RunStore::open(&native.workspace)
+                .records()
+                .unwrap()
+                .remove(0);
+            assert_eq!(record.status, gb_observability::runs::RunState::Failed);
+            assert!(!serde_json::to_string(&record).unwrap().contains(reason));
+            let failed = runtime
+                .diagnostics()
+                .event(&record.run_id, "command.failed")
+                .unwrap()
+                .unwrap();
+            assert_eq!(failed["payload"]["error_type"], error_type);
+            assert_eq!(failed["payload"]["message"], reason);
+            let comments = runtime
+                .tickets
+                .as_ref()
+                .unwrap()
+                .read(
+                    branvil::agent::port::Resource::TicketComments,
+                    &ticket.target.url,
+                    None,
+                    "",
+                )
+                .await
+                .unwrap();
+            assert_eq!(comments.items().len(), 1);
+            assert_eq!(comments.items()[0]["body"], "Safe failure explanation.");
+            assert_eq!(
+                *driver.topics.lock().unwrap(),
+                [format!(
+                    "topic={}",
+                    crate::i18n::t("en", "drivers.task_scheduler.task_error", &[])
+                )]
+            );
+            cleanup.close();
+            cleanup.wait().await;
+        }
     }
     async fn ready_ticket(
         _native: &Native,
@@ -2659,15 +2747,14 @@ pub(crate) mod tests {
             let (runtime, driver) = workflow_fixture(&native, root.path(), &cleanup, false);
             *driver.completion.lock().unwrap() = status;
             if fails_later {
-                *driver.after_completion.lock().unwrap() =
-                    Some(crate::dispatcher::DispatchFailure::Journal);
+                *driver.after_completion.lock().unwrap() = Some(
+                    crate::dispatcher::DispatchFailure::Journal("disk full".into()),
+                );
             }
             if phase == "before" {
-                driver
-                    .failures
-                    .lock()
-                    .unwrap()
-                    .push_back(crate::dispatcher::DispatchFailure::Journal);
+                driver.failures.lock().unwrap().push_back(
+                    crate::dispatcher::DispatchFailure::Journal("disk full".into()),
+                );
             }
             let ticket = ready_ticket(&native, &runtime).await;
             let slot = crate::scheduler::slot(
@@ -3252,7 +3339,7 @@ pub(crate) mod tests {
                 assert!(matches!(
                     runtime.command(line, source, slot).await,
                     Err(crate::workflow_runtime::Refused::Dispatch(
-                        crate::dispatcher::DispatchFailure::InvalidCommand
+                        crate::dispatcher::DispatchFailure::InvalidCommand(_)
                     ))
                 ));
             }
@@ -3269,6 +3356,7 @@ pub(crate) mod tests {
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
         .collect::<Vec<_>>();
+        let mut messages = vec![];
         for record in records {
             assert_eq!(record.status, gb_observability::runs::RunState::Failed);
             assert!(record.finished_at.is_some());
@@ -3284,7 +3372,25 @@ pub(crate) mod tests {
             assert_eq!(boundary.len(), 2);
             assert_eq!(boundary[0]["type"], "command.started");
             assert_eq!(boundary[1]["type"], "command.failed");
+            messages.push(
+                boundary[1]["payload"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
         }
+        messages.sort();
+        assert_eq!(
+            messages,
+            [
+                "'   ' is not a command's name.",
+                "'   ' is not a command's name.",
+                "'functions/talk_as '' is not a command's name.",
+                "'functions/talk_as '' is not a command's name.",
+                "Unable to locate command 'missing'.",
+                "Unable to locate command 'missing'.",
+            ]
+        );
         cleanup.close();
         cleanup.wait().await;
     }
@@ -3396,6 +3502,19 @@ pub(crate) mod tests {
                             "command.failed"
                         }
                     );
+                    let reason = crate::i18n::t("en", error.translation_key(), &[]);
+                    if operation == "identity:" {
+                        assert_eq!(pair[1]["payload"]["message"], reason);
+                    } else {
+                        assert_eq!(
+                            pair[1]["payload"]["error_type"],
+                            "ThreadContextUnavailableError"
+                        );
+                        assert_eq!(
+                            pair[1]["payload"]["message"],
+                            format!("thread context unavailable: {reason}")
+                        );
+                    }
                     assert_eq!(pair[1]["attributes"]["chat.channel"], "C1");
                     assert_eq!(pair[1]["attributes"]["chat.thread"], "M1");
                     assert_eq!(pair[1]["attributes"]["chat.message"], "M1");

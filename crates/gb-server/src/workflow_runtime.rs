@@ -351,7 +351,7 @@ impl Runtime {
         }
         let trace = self.traced(Trace::open(&self.diagnostics(), source), Default::default());
         let invocation:WorkflowInvocation=serde_json::from_value(json!({"command":name,"person_id":self.person.person_id,"source":source,"trigger_type":if source=="scheduled" {"scheduled"} else {"generic"}}))
-            .map_err(|_|Refused::Dispatch(DispatchFailure::InvalidCommand))?;
+            .map_err(|error|Refused::Dispatch(DispatchFailure::InvalidCommand(error.to_string())))?;
         let command = self
             .dispatcher
             .prepare(line, invocation, trace.id())
@@ -406,10 +406,11 @@ impl Runtime {
             Err(error) if error.deferred(source) => RunState::Deferred,
             Err(_) => RunState::Failed,
         };
-        execution
-            .finish(state)
-            .await
-            .map_err(|_| Refused::Dispatch(DispatchFailure::Journal))
+        execution.finish(state).await.map_err(|error| {
+            // The trace has ended, so only the log can carry the reason.
+            tracing::error!("cannot record how the run ended: {error:#}");
+            Refused::Dispatch(DispatchFailure::Journal(format!("{error:#}")))
+        })
     }
     pub fn diagnostics(&self) -> Diagnostics {
         Diagnostics::open(&self.dispatcher.workspace)
@@ -484,7 +485,9 @@ impl Runtime {
         if invocation.person_id != self.person.person_id
             || invocation.command != ticket_selector::COMMAND
         {
-            return Err(Refused::Dispatch(DispatchFailure::InvalidCommand));
+            return Err(Refused::Dispatch(DispatchFailure::InvalidCommand(
+                invocation.command,
+            )));
         }
         slot = slot_identity(slot);
         slot.insert("ticket_url".into(), task.url.clone().unwrap_or_default());
@@ -562,7 +565,7 @@ impl Runner for Runtime {
                 .remove("command_arguments")
                 .map(serde_json::from_value::<Vec<String>>)
                 .transpose()
-                .map_err(|_| DispatchFailure::InvalidCommand)?
+                .map_err(|error| DispatchFailure::InvalidCommand(error.to_string()))?
                 .unwrap_or_default();
             let mut command = match &self.config {
                 Some(config) => {
@@ -728,18 +731,17 @@ impl crate::chat_dispatch::Runner for Runtime {
                 trace,
                 crate::chat_dispatch::attributes(&self.chat_provider, pending),
             );
-            let failure = if let Some(error) =
-                error.downcast_ref::<gb_base::service::ServiceError>()
-            {
-                DispatchFailure::Service(error.clone())
-            } else if error
-                .downcast_ref::<crate::chat_dispatch::ContextUnavailable>()
-                .is_some()
-            {
-                DispatchFailure::Guest(Box::new(serde_json::from_value(json!({"command":false,"type":"ThreadContextUnavailableError","message":""})).expect("typed failure")))
-            } else {
-                DispatchFailure::Journal
-            };
+            let failure =
+                if let Some(error) = error.downcast_ref::<gb_base::service::ServiceError>() {
+                    DispatchFailure::Service(error.clone())
+                } else if error
+                    .downcast_ref::<crate::chat_dispatch::ContextUnavailable>()
+                    .is_some()
+                {
+                    DispatchFailure::ContextUnavailable(error.to_string())
+                } else {
+                    DispatchFailure::Journal(format!("{error:#}"))
+                };
             let _ = trace
                 .run_command(
                     crate::chat_dispatch::COMMAND,
@@ -822,15 +824,14 @@ impl crate::chat_dispatch::Runner for Runtime {
             };
             pending.attempt_count = pending.attempt_count.saturating_add(1);
             pending.next_attempt_at = None;
-            if store
-                .save(&service, &self.person.person_id, pending)
-                .is_err()
-            {
+            if let Err(error) = store.save(&service, &self.person.person_id, pending) {
+                tracing::error!("cannot save the pending chat event: {error:#}");
                 execution.finish(RunState::Failed).await.ok();
                 return Err(Failure::Failed);
             }
             let batch = json!({"event_ids":invocation.payload["prompt"]["event_ids"],"context_cursor":invocation.payload["context_cursor"]});
-            if Runner::evidence(self, &pending.run_id, "chat_batch", batch).is_err() {
+            if let Err(error) = Runner::evidence(self, &pending.run_id, "chat_batch", batch) {
+                tracing::error!("cannot record the chat batch: {error:#}");
                 execution.finish(RunState::Failed).await.ok();
                 return Err(Failure::Failed);
             }
@@ -849,7 +850,10 @@ impl crate::chat_dispatch::Runner for Runtime {
                 Err(error) if error.deferred("event_queue") => RunState::Deferred,
                 _ => RunState::Failed,
             };
-            execution.finish(state).await.map_err(|_| Failure::Failed)?;
+            execution.finish(state).await.map_err(|error| {
+                tracing::error!("cannot record how the run ended: {error:#}");
+                Failure::Failed
+            })?;
             match result {
                 Ok(_) => RunStore::open(&self.dispatcher.workspace)
                     .read(&pending.run_id)
@@ -859,12 +863,7 @@ impl crate::chat_dispatch::Runner for Runtime {
                 Err(DispatchFailure::RunnerCapacity(reason)) => {
                     Err(Failure::RunnerCapacity(reason))
                 }
-                Err(DispatchFailure::Guest(error))
-                    if matches!(
-                        error.type_.as_str(),
-                        "JudgmentIncomplete" | "ThreadContextUnavailableError"
-                    ) =>
-                {
+                Err(DispatchFailure::Guest(error)) if error.type_ == "JudgmentIncomplete" => {
                     pending.attempt_count = pending.attempt_count.saturating_sub(1);
                     Err(Failure::Unavailable)
                 }
