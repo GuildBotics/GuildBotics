@@ -119,5 +119,5 @@ pub mod member_protocol;
 pub mod client_release;
 
 mod runner_member;
-#[cfg(test)]
+#[cfg(all(test, feature = "server"))]
 mod test_branvil;

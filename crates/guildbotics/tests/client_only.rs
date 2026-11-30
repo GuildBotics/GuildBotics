@@ -167,7 +167,7 @@ fn source_free_ci_step_preserves_the_checkout_and_restores_partial_moves() {
         for name in [
             "guildbotics",
             "skills",
-            "target/x86_64-pc-windows-gnu/release",
+            "target/x86_64-pc-windows-gnu/debug",
         ] {
             fs::create_dir_all(root.join(name)).unwrap();
         }
@@ -178,7 +178,7 @@ fn source_free_ci_step_preserves_the_checkout_and_restores_partial_moves() {
             fs::write(path, content).unwrap();
             fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
         };
-        let binary = root.join("target/x86_64-pc-windows-gnu/release/guildbotics.exe");
+        let binary = root.join("target/x86_64-pc-windows-gnu/debug/guildbotics.exe");
         let client = r#"#!/bin/bash
 set -eu
  test -d "$GITHUB_WORKSPACE"
