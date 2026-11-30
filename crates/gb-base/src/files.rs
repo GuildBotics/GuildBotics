@@ -37,6 +37,7 @@ impl FileLock {
     }
 
     /// Lock an already opened file without reopening any pathname.
+    /// On Windows only the reserved first byte is locked.
     pub fn try_file(file: File) -> std::io::Result<Option<FileLock>> {
         #[cfg(windows)]
         {
@@ -64,8 +65,18 @@ impl FileLock {
             }
         }
         #[cfg(not(windows))]
-        match file.try_lock() {
-            Ok(()) => Ok(Some(FileLock(file))),
+        Self::try_whole_file(file, false)
+    }
+
+    /// Lock the entire open file in shared or exclusive mode.
+    pub fn try_whole_file(file: File, shared: bool) -> std::io::Result<Option<Self>> {
+        let result = if shared {
+            file.try_lock_shared()
+        } else {
+            file.try_lock()
+        };
+        match result {
+            Ok(()) => Ok(Some(Self(file))),
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
             Err(std::fs::TryLockError::Error(e)) => Err(e),
         }
@@ -89,6 +100,16 @@ impl FileLock {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        // A child being spawned can still hold a copy of the open file
+        // description before close-on-exec runs. Closing our fd alone would
+        // leave the flock held until that copy is closed.
+        let _ = self.0.unlock();
     }
 }
 
@@ -158,6 +179,20 @@ mod tests {
         assert_eq!(refused.kind(), std::io::ErrorKind::TimedOut);
         drop(held);
         FileLock::hold(&path, Duration::ZERO).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dropping_the_guard_releases_the_lock_while_a_duplicate_remains_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("duplicate.lock");
+        let held = FileLock::try_hold(&path).unwrap().unwrap();
+        // A forked child keeps the same open file description until exec.
+        let duplicate = held.file().try_clone().unwrap();
+        assert!(FileLock::try_hold(&path).unwrap().is_none());
+        drop(held);
+        assert!(FileLock::try_hold(&path).unwrap().is_some());
+        drop(duplicate);
     }
 
     #[test]

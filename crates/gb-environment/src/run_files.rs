@@ -1,6 +1,7 @@
 //! Host-owned run directories. Only the payload directory is exposed to a guest.
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
+use gb_base::files::FileLock;
 use std::{
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
@@ -24,17 +25,17 @@ pub fn directory(data: &Path, id: &str) -> std::io::Result<PathBuf> {
 }
 pub struct Lease {
     pub path: PathBuf,
-    _lock: std::fs::File,
+    lock: FileLock,
 }
 impl Drop for Lease {
     fn drop(&mut self) {
         // The timestamp is host-owned and updated before the OS unlocks.
-        let _ = self._lock.set_modified(SystemTime::now());
+        let _ = self.lock.file().set_modified(SystemTime::now());
     }
 }
 pub struct Completed {
     dir: Dir,
-    _lock: std::fs::File,
+    _lock: FileLock,
 }
 impl std::ops::Deref for Completed {
     type Target = Dir;
@@ -42,7 +43,7 @@ impl std::ops::Deref for Completed {
         &self.dir
     }
 }
-fn lock(dir: &Dir, create: bool, shared: bool) -> std::io::Result<Option<std::fs::File>> {
+fn lock(dir: &Dir, create: bool, shared: bool) -> std::io::Result<Option<FileLock>> {
     let file = dir.open_with(
         "lease",
         OpenOptions::new()
@@ -51,17 +52,7 @@ fn lock(dir: &Dir, create: bool, shared: bool) -> std::io::Result<Option<std::fs
             .create(create)
             .follow(FollowSymlinks::No),
     )?;
-    let file = file.into_std();
-    let result = if shared {
-        file.try_lock_shared()
-    } else {
-        file.try_lock()
-    };
-    match result {
-        Ok(()) => Ok(Some(file)),
-        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-        Err(std::fs::TryLockError::Error(error)) => Err(error),
-    }
+    FileLock::try_whole_file(file.into_std(), shared)
 }
 pub fn prepare(data: &Path, id: &str) -> std::io::Result<Lease> {
     prune(data)?;
@@ -76,7 +67,7 @@ pub fn prepare(data: &Path, id: &str) -> std::io::Result<Lease> {
         return Err(error);
     }
     parent.open_dir_nofollow("work")?;
-    Ok(Lease { path, _lock: held })
+    Ok(Lease { path, lock: held })
 }
 pub fn completed(data: &Path, id: &str) -> std::io::Result<Completed> {
     let path = directory(data, id)?;
@@ -116,7 +107,7 @@ pub fn prune(data: &Path) -> std::io::Result<()> {
             .create(true)
             .follow(FollowSymlinks::No),
     )?;
-    let Some(_cleanup) = gb_base::files::FileLock::try_file(cleanup.into_std())? else {
+    let Some(_cleanup) = FileLock::try_file(cleanup.into_std())? else {
         return Ok(());
     };
     for entry in root.entries()? {
@@ -131,7 +122,7 @@ pub fn prune(data: &Path) -> std::io::Result<()> {
         };
         if let Some(held) = lock(&dir, true, false)? {
             if let Some(time) = orphan_time {
-                held.set_modified(time)?;
+                held.file().set_modified(time)?;
             }
             let meta = dir.symlink_metadata("lease")?;
             if SystemTime::now()
@@ -225,9 +216,13 @@ mod tests {
         drop(reader);
         prune(root.path()).unwrap();
         assert!(path.exists());
+        #[cfg(unix)]
+        let inherited = other._lock.file().try_clone().unwrap();
         drop(other);
         prune(root.path()).unwrap();
         assert!(!path.exists());
+        #[cfg(unix)]
+        drop(inherited);
         #[cfg(unix)]
         {
             let lease = prepare(root.path(), &id).unwrap();
@@ -252,8 +247,13 @@ mod tests {
         std::fs::write(first.join("output.txt"), "result").unwrap();
         assert!(completed(root.path(), &a).is_err());
         assert!(directory(root.path(), "../outside").is_err());
+        // Keep the writer's open file description alive as a child would before exec.
+        #[cfg(unix)]
+        let inherited = first_lease.lock.file().try_clone().unwrap();
         drop(first_lease);
         let dir = completed(root.path(), &a).unwrap();
+        #[cfg(unix)]
+        drop(inherited);
         assert_eq!(
             regular(&dir, "output.txt")
                 .unwrap()
@@ -292,7 +292,8 @@ mod failure_tests {
             let lease = prepare(root.path(), &id).unwrap();
             std::fs::write(lease.path.join("partial.txt"), "partial").unwrap();
             lease
-                ._lock
+                .lock
+                .file()
                 .set_modified(SystemTime::now() - RETENTION - Duration::from_secs(1))
                 .unwrap();
             prune(root.path()).unwrap();
