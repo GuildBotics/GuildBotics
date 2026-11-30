@@ -91,6 +91,11 @@ pub fn maintain(operation: branvil::Maintenance, archive: Option<&Path>) -> anyh
         };
         let mut migration = crate::workspace::Migration::plan(&files, &locations)?;
         records(true, archive)?;
+        // Another build may have written the task runs since this device
+        // indexed them (an update rolled back): the index is built anew.
+        for root in &files {
+            gb_observability::runs::RunStore::discard_index(root)?;
+        }
         branvil::maintain_with_execution_roots(
             operation,
             &code_host,
