@@ -1132,7 +1132,8 @@ on the Hub.
 On remote runners, CI and member runs share the existing CI image store at
 `<machine root>/runner/msb-home`, or at `ci.microsandbox.home` when configured.
 The runner installs the downloaded, hash-verified runtime into that home.
-Existing CI images are reused. The first member runs after the update prepare
+The SDK upgrades the local catalog on first use and keeps the registered CI
+images. The first member runs after the update prepare
 their snapshot in the shared home. Old `ci.microsandbox.msb_path` entries are
 ignored. The runner periodically removes superseded image versions after
 checking the image tags, the snapshot index, and sandbox references.

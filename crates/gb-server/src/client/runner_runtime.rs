@@ -7,12 +7,12 @@ const WINDOWS: [(&str, &str, &str); 2] = [
     (
         "msb-windows-x86_64.exe",
         "bin/msb.exe",
-        "3db0b79c096f1f7831ef02619e0055b9fcce7c2da0e805db67eeffff99b941cc",
+        "3b828d85a5168988ac0d3989614a798d79e75268758147f0b2d85301acef8987",
     ),
     (
         "libkrunfw-windows-x86_64.dll",
         "lib/libkrunfw.dll",
-        "00acdb20734a5c9793c6590c19bd388bb9c931f355ea9f2ee30d107d0b26e92a",
+        "985ecbdffdf33f024eaf53b75f6e8f3d8b4d6ffd538e63bc5aca73f4e71b1fb3",
     ),
 ];
 
@@ -20,12 +20,12 @@ const LINUX: [(&str, &str, &str); 2] = [
     (
         "msb-linux-x86_64",
         "bin/msb",
-        "bce88f9c017d0b01f785907da34b8126c1fa809838c79fed89b1abc2ca4f58a8",
+        "cd9fa9270987f1627cf1fd04205e5e9d8ad3d3075ffc0e98236a2398d8636f3e",
     ),
     (
         "libkrunfw-linux-x86_64.so",
         "lib/libkrunfw.so",
-        "ce9a749e8471e89aa5e2ad88de0c1581c3384c100bcb107a75bb12739a12d590",
+        "e5480f2feb911c5d9a508559cc13e35983c9811acc2f136e24bb8040461a7a52",
     ),
 ];
 

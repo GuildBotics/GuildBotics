@@ -14,9 +14,9 @@ embed-runtime = ["host"]
 
 [dependencies]
 gb-base = { path = "../gb-base" }
-microsandbox = { version = "=0.7.0", default-features = false, features = ["download-binaries", "net"], optional = true }
-microsandbox-image = { version = "=0.7.0", optional = true }
-microsandbox-utils = { version = "=0.7.0", optional = true }
+microsandbox = { version = "=0.7.14", default-features = false, features = ["download-binaries", "net"], optional = true }
+microsandbox-image = { version = "=0.7.14", optional = true }
+microsandbox-utils = { version = "=0.7.14", optional = true }
 tokio = { version = "1.53.3", features = ["rt", "sync", "time"] }
 tokio-util = { version = "0.7.20", features = ["rt"], optional = true }
 tracing = "0.1"
