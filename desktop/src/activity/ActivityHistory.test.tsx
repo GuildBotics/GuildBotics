@@ -6,15 +6,13 @@ import {
   ActivityHistoryPage,
   activityBlockExecutionUrl,
   activityLinkHref,
-  activityRange,
+  activitySyncRange,
   blockModes,
-  blockHoverCardPosition,
   buildActivityBlocks,
   formatCompactReset,
   matchActivityHistory,
   orderedActivityLinks,
   stackedEventTops,
-  weekRowMinHeight,
   usageWindowElapsedPercent,
 } from "./ActivityHistory";
 import {
@@ -508,18 +506,6 @@ describe("ActivityHistoryPage", () => {
 
     expect(session).toHaveClass("activity-filtered-out");
     expect(event).toHaveClass("activity-highlighted");
-  });
-
-  it("stacks sessions in day columns in week view", async () => {
-    const user = userEvent.setup();
-    renderActivity();
-
-    await screen.findByRole("button", { name: "workflows/ticket_driven_workflow" });
-    await user.click(screen.getByText("1 week"));
-
-    expect(screen.getByRole("button", { name: "workflows/ticket_driven_workflow" })).toHaveClass(
-      "activity-session-week",
-    );
   });
 
   it.each([
@@ -1281,37 +1267,6 @@ describe("ActivityHistoryPage", () => {
     expect(bar).not.toHaveClass("activity-session-status-incomplete");
     expect(bar.querySelector(".activity-session-alert-icon")).toBe(null);
   });
-
-  it("drops the current-time line in week view but keeps it in day view", async () => {
-    const user = userEvent.setup();
-    const { container } = renderActivity();
-
-    await screen.findByRole("button", { name: "workflows/ticket_driven_workflow" });
-    expect(container.querySelectorAll(".activity-now-line").length).toBeGreaterThan(0);
-
-    await user.click(screen.getByText("1 week"));
-
-    expect(container.querySelector(".activity-now-line")).toBe(null);
-  });
-
-  it("hides a member's event pins in week view but keeps the shared ones", async () => {
-    // A member row spends the week view stacking session chips in day columns,
-    // and a pin positioned over them lands on top. The shared row holds no
-    // sessions, and for events with no member of their own it is the only row
-    // there is -- hiding those made a week's worth reachable from nowhere.
-    const user = userEvent.setup();
-    renderActivity();
-
-    expect(
-      await screen.findByRole("button", { name: "Improve activity history event context" }),
-    ).toBeInTheDocument();
-    await user.click(screen.getByText("1 week"));
-
-    expect(screen.queryByRole("button", { name: "Improve activity history event context" })).toBe(
-      null,
-    );
-    expect(screen.getByRole("button", { name: "PR #7 Merged" })).toBeInTheDocument();
-  });
 });
 
 describe("formatCompactReset", () => {
@@ -1379,10 +1334,11 @@ describe("usageWindowElapsedPercent", () => {
   });
 });
 
-describe("activityRange", () => {
+describe("activitySyncRange", () => {
   it("returns a Monday-starting week range", () => {
-    const range = activityRange(new Date(2026, 6, 1), "week");
+    const range = activitySyncRange(new Date(2026, 6, 1));
 
+    expect(range.start).toEqual(new Date(2026, 5, 29));
     expect(range.start.getDay()).toBe(1);
     expect(range.end.getTime() - range.start.getTime()).toBe(7 * 24 * 60 * 60 * 1000);
   });
@@ -1712,30 +1668,6 @@ describe("buildActivityBlocks", () => {
     expect(blocks).toHaveLength(1);
     expect(blocks[0].mode).toBe("workflow");
     expect(blockModes(blocks[0].sessions)).toEqual(["workflow"]);
-  });
-});
-
-describe("blockHoverCardPosition", () => {
-  it("opens week-view cards to the already-scanned left side", () => {
-    expect(blockHoverCardPosition("week")).toBe("left-start");
-  });
-
-  it("keeps day-view cards below the bar", () => {
-    expect(blockHoverCardPosition("day")).toBe("bottom");
-  });
-});
-
-describe("weekRowMinHeight", () => {
-  it("keeps the base minimum height for empty or sparse rows", () => {
-    expect(weekRowMinHeight(0)).toBe(86);
-    expect(weekRowMinHeight(1)).toBe(86);
-    expect(weekRowMinHeight(2)).toBe(86);
-  });
-
-  it("fits the stacked bars exactly once they exceed the base height", () => {
-    // Mirrors .activity-week-day geometry: 24px bars, 4px gaps, 6px padding.
-    expect(weekRowMinHeight(3)).toBe(3 * 24 + 2 * 4 + 2 * 6); // 92
-    expect(weekRowMinHeight(4)).toBe(4 * 24 + 3 * 4 + 2 * 6); // 120
   });
 });
 

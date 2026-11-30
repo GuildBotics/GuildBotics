@@ -1,4 +1,4 @@
-// Moving between the days (or weeks) a time chart shows.
+// Moving between the days a time chart shows.
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
