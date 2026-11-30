@@ -304,7 +304,7 @@ commands = ['''
 set -eu
 export CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER= CARGO_INCREMENTAL=0
 find crates -exec touch -c {} +
-python3 .cargo/ci-cache.py run cargo rustc --locked -p guildbotics --bin guildbotics --no-default-features --target x86_64-pc-windows-gnu --release -- -C strip=symbols
+CARGO_PROFILE_RELEASE_OPT_LEVEL=s python3 .cargo/ci-cache.py run cargo rustc --locked -p guildbotics --bin guildbotics --no-default-features --target x86_64-pc-windows-gnu --release -- -C strip=symbols
 size=$(wc -c < target/x86_64-pc-windows-gnu/release/guildbotics.exe)
 echo "Windows client size: $size bytes (limit: 67108864)"
 test "$size" -le 67108864
