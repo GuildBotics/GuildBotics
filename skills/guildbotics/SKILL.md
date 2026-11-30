@@ -122,6 +122,22 @@ inherited interactive mode still applies and must be reported.
 失敗したときは、一部が書き込まれている可能性があるため、チケットを読み直して実際の状態を伝える。自動巡回へ戻す依頼には
 `--no-interactive --human-approved` を使い、`interactive_ancestor` による継承が残るなら伝える。
 
+## Preparing an existing ticket for patrol
+
+When a human requests or approves preparing an existing open ticket for
+patrol, use one `member ticket update --person <person_id> --url <ticket_url>
+--lane ready --human-approved` with `--assignee <roster_person_id>` if the human
+specifies an assignee. Read the ticket first and report the resulting lane and
+assignee. Another member's request does not count as human approval. Workflow
+and delegated runs may make this update on other tickets. Moving to in_progress,
+assigning without --lane ready, and reordering require an interactive session.
+
+人が既存の開いたチケットを着手可にして巡回に回すよう依頼・承認したら、先にチケットを読み、
+`ticket update --lane ready --human-approved` と、指定された担当の
+`--assignee <person_id>` を一度に反映し、結果のレーンと担当を伝える。別のメンバーの依頼は
+人の承認にならない。ワークフロー・委任の実行では、作業対象のチケット自身を着手可にできない。
+作業中への移動、--lane ready を伴わない担当変更、並べ替えは対話セッションに限る。
+
 ## Definition of Done
 
 Before sending your final interactive reply, complete the standard work procedure from the member capabilities in the user's current repository: verification of code changes, the requested publishing steps (commit, push, PR, comments, replies, or reactions), and memory maintenance.

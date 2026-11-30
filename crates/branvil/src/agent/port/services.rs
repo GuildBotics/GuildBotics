@@ -145,6 +145,8 @@ impl TicketPlacement {
 pub struct UpdateTicket {
     pub assignee: Option<ActorName>,
     pub lane: Option<MoveLane>,
+    /// The invoking run's ticket, which cannot be moved to Ready by that run.
+    pub current_ticket: Option<String>,
     /// Reorder within the current tracker and lane. Unsupported providers must reject
     /// the whole update before writing any other fields.
     pub placement: Option<TicketPlacement>,

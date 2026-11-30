@@ -32,6 +32,7 @@ pub struct Session<'a> {
     pub person_type: &'a str,
     pub delegated_to: Option<&'a str>,
     pub workflow: bool,
+    pub current_ticket: Option<&'a str>,
     pub repository: Repository<'a>,
     pub chat: Option<Chat<'a>>,
     pub memory: Option<Memory<'a>>,
@@ -187,8 +188,11 @@ impl Session<'_> {
                 .await?
             }
             "ticket update" => {
+                let lane = p.optional("lane").map(|v| decoded(&v)).transpose()?;
+                let assignee = p.optional("assignee").map(ActorName);
                 if (self.workflow || self.delegated_to.is_some())
-                    && (p.optional("assignee").is_some() || p.optional("lane").is_some())
+                    && lane != Some(MoveLane::Ready)
+                    && (assignee.is_some() || lane.is_some())
                 {
                     return Err(invalid("cli.member.ticket_update_interactive_only"));
                 }
@@ -206,8 +210,9 @@ impl Session<'_> {
                 r.ticket_update(
                     p.text("url"),
                     UpdateTicket {
-                        assignee: p.optional("assignee").map(ActorName),
-                        lane: p.optional("lane").map(|v| decoded(&v)).transpose()?,
+                        assignee,
+                        lane,
+                        current_ticket: self.current_ticket.map(str::to_owned),
                         placement: p
                             .optional("before")
                             .map(TicketPlacement::Before)
