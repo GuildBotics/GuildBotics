@@ -226,6 +226,40 @@ fn digest_merges_device_recency_without_relying_on_audit_retention() {
     assert_eq!(m.context().unwrap()["digest"][0]["doc_id"], a["doc_id"]);
     assert_eq!(m.context().unwrap()["digest"][1]["doc_id"], b["doc_id"]);
 }
+
+#[test]
+fn digest_follows_use_order_after_clock_rollback() {
+    let d = tempfile::tempdir().unwrap();
+    let writes = SharedWrites::new(d.path().into(), None);
+    let redactor = Redactor::default();
+    let m = memory(&writes, d.path(), &redactor);
+    let first = m.record(Scope::Team, edit("First", "body"), false).unwrap();
+    let second = m
+        .record(Scope::Team, edit("Second", "body"), false)
+        .unwrap();
+    let first_id = first["doc_id"].as_str().unwrap();
+    let second_id = second["doc_id"].as_str().unwrap();
+    let recency = d
+        .path()
+        .join(".guildbotics/state/documents/recency/device-one.json");
+    let mut record: Value = serde_json::from_slice(&fs::read(&recency).unwrap()).unwrap();
+    record["members"]["aiko"][first_id] = json!("2099-01-01T00:00:00.000000Z");
+    fs::write(recency, serde_json::to_vec(&record).unwrap()).unwrap();
+    assert_eq!(m.context().unwrap()["digest"][0]["doc_id"], first_id);
+
+    m.touch(second_id, None).unwrap();
+    assert_eq!(m.context().unwrap()["digest"][0]["doc_id"], second_id);
+
+    let other = Memory {
+        device_id: "device-two".into(),
+        ..memory(&writes, d.path(), &redactor)
+    };
+    other
+        .update(first_id, None, edit("Updated", "body"), false)
+        .unwrap();
+    assert_eq!(m.context().unwrap()["digest"][0]["doc_id"], first_id);
+}
+
 #[test]
 fn audit_failure_does_not_undo_committed_documents_or_updates() {
     let d = tempfile::tempdir().unwrap();
