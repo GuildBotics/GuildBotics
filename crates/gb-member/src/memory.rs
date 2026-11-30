@@ -1,6 +1,7 @@
 //! Documents and recency use one shared-write transaction per mutation.
 //! Audit writes are best effort after the document has committed.
 use anyhow::{Result, ensure};
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use gb_base::{
     files::SHARED_RECORD_SCHEMA_VERSION,
     shared_writes::{SharedWrites, Writer},
@@ -8,6 +9,7 @@ use gb_base::{
 use gb_observability::redaction::Redactor;
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -180,6 +182,9 @@ impl<'a> Memory<'a> {
         self.touch_in(writer, &doc.id)
     }
     fn touch_in(&self, writer: &mut Writer<'_>, id: &str) -> Result<()> {
+        // Advance past every use visible in this transaction, including synced devices.
+        let latest = self.latest_uses()?;
+        let stamp = next_recency(Utc::now(), latest.values().map(String::as_str).max())?;
         let path = self
             .root()
             .join("recency")
@@ -191,10 +196,7 @@ impl<'a> Memory<'a> {
             if record["members"].get(self.person_id).is_none() {
                 record["members"][self.person_id] = json!({});
             }
-            record["members"][self.person_id][id] = chrono::Utc::now()
-                .format("%Y-%m-%dT%H:%M:%S%.6fZ")
-                .to_string()
-                .into();
+            record["members"][self.person_id][id] = stamp.into();
             while gb_base::files::dump_shared_json(&record).len() > MAX_MEMORY_FILE_BYTES {
                 let oldest = record["members"]
                     .as_object()
@@ -462,8 +464,8 @@ impl<'a> Memory<'a> {
         );
         Ok(json!({"results":results}))
     }
-    pub fn context(&self) -> Result<Value> {
-        let mut latest = std::collections::BTreeMap::<String, String>::new();
+    fn latest_uses(&self) -> Result<BTreeMap<String, String>> {
+        let mut latest = BTreeMap::<String, String>::new();
         for path in entries(&self.root().join("recency"))? {
             if path.extension().is_none_or(|e| e != "json") {
                 continue;
@@ -481,7 +483,10 @@ impl<'a> Memory<'a> {
                 }
             }
         }
-        let mut uses: Vec<_> = latest.into_iter().collect();
+        Ok(latest)
+    }
+    pub fn context(&self) -> Result<Value> {
+        let mut uses: Vec<_> = self.latest_uses()?.into_iter().collect();
         uses.sort_by(|a, b| (&b.1, &b.0).cmp(&(&a.1, &a.0)));
         let docs = self.documents()?;
         let limit = docs
@@ -574,6 +579,18 @@ impl<'a> Memory<'a> {
         .record(row);
     }
 }
+
+fn next_recency(now: DateTime<Utc>, latest: Option<&str>) -> Result<String> {
+    // Wall time helps order independent uses that have not synced yet.
+    let stamp = now.to_rfc3339_opts(SecondsFormat::Micros, true);
+    if let Some(latest) = latest.filter(|latest| *latest >= stamp.as_str()) {
+        let next =
+            DateTime::parse_from_rfc3339(latest)?.with_timezone(&Utc) + TimeDelta::microseconds(1);
+        return Ok(next.to_rfc3339_opts(SecondsFormat::Micros, true));
+    }
+    Ok(stamp)
+}
+
 fn entries(path: &Path) -> Result<Vec<PathBuf>> {
     let read = match fs::read_dir(path) {
         Ok(read) => read,
@@ -593,4 +610,18 @@ pub fn baseline() -> Value {
 /// A logical path has the same spelling on every writing device.
 pub fn document_path(relative: &str) -> String {
     format!("documents/{}", relative.replace('\\', "/"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recency_advances_when_wall_time_rounds_to_the_latest_use() {
+        let now = "2026-11-30T12:00:00.999999500Z".parse().unwrap();
+        assert_eq!(
+            next_recency(now, Some("2026-11-30T12:00:00.999999Z")).unwrap(),
+            "2026-11-30T12:00:01.000000Z"
+        );
+    }
 }
