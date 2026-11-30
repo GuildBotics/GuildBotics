@@ -140,6 +140,22 @@ impl TicketAgent {
             })
         })
     }
+    pub async fn upload_attachment(
+        &self,
+        repository: &str,
+        name: Option<String>,
+        bytes: Vec<u8>,
+    ) -> Result<crate::api::attachments::AttachmentView, ServiceError> {
+        self.fault("attachment_upload", repository).await?;
+        self.repository(repository)?;
+        self.writable(repository)?;
+        self.member()
+            .await?
+            .attachments_upload(repository, name, bytes)
+            .await
+            .map_err(|e| error(e, "attachments_upload"))
+    }
+
     pub fn comment<'a>(
         &'a self,
         url: &'a str,

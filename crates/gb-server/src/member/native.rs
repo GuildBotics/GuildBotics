@@ -472,7 +472,26 @@ impl Native {
             control: &control,
             git_root: &git_root,
         };
-        let executed = session.execute(&request.arguments, &request.stdin).await;
+        let attachment = if parsed.command == "ticket attachment upload" {
+            let read_error = || MemberError::Capability("cli.member.attachment_upload_read");
+            let (name, bytes) = if let Some(source) = incoming {
+                let name = request.data.get("attachment_name").and_then(Value::as_str).map(str::to_owned);
+                let bytes = tokio::fs::read(source).await.map_err(|_| read_error())?;
+                (name, bytes)
+            } else {
+                let invocation = invocation.ok_or_else(read_error)?;
+                let channel = self.guest.as_ref().ok_or_else(read_error)?;
+                let cwd = gb_environment::guest_path(&invocation.cwd).map_err(|_| read_error())?;
+                let path = parsed.text("file");
+                let bytes = read_guest_attachment(path, cwd, |process| channel.execute_until(process, deadline)).await?;
+                let name = Path::new(path).file_name().and_then(|name| name.to_str()).map(str::to_owned);
+                (name, bytes)
+            };
+            Some((name, bytes))
+        } else {
+            None
+        };
+        let executed = session.execute_with_attachment(&request.arguments, &request.stdin, attachment).await;
         let mut answer = executed?;
         // The work target is the trace's and the run evidence's, not the output's.
         if let Some(payload) = answer.payload.as_object_mut() {
@@ -782,6 +801,36 @@ impl<'a> Lifecycle<'a> {
 impl Drop for Lifecycle<'_> {
     fn drop(&mut self) {
         self.finish("failed", BTreeMap::new());
+    }
+}
+
+async fn read_guest_attachment(
+    path: &str,
+    cwd: String,
+    execute: impl AsyncFnOnce(
+        gb_environment::guest_process::Process,
+    )
+        -> Result<gb_environment::guest_process::Output, gb_environment::Failure>,
+) -> gb_member::Result<Vec<u8>> {
+    let limit = super::MAX_ATTACHMENT;
+    let mut argv: Vec<_> = gb_environment::python_module("guildbotics.guest.attachment_upload")
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    argv.extend([path.into(), limit.to_string()]);
+    let output = execute(gb_environment::guest_process::Process {
+        argv,
+        cwd,
+        env: vec![],
+        stdin: vec![],
+        limit,
+    })
+    .await
+    .map_err(|_| MemberError::Capability("cli.member.attachment_upload_read"))?;
+    match output.code {
+        0 => Ok(output.stdout),
+        2 => Err(MemberError::Capability("cli.member.attachment_upload_size")),
+        _ => Err(MemberError::Capability("cli.member.attachment_upload_read")),
     }
 }
 
@@ -6005,6 +6054,211 @@ pub(crate) mod tests {
         assert!(failed.stderr.starts_with("Error:"));
         assert!(!failed.stderr.contains("panicked"));
     }
+    #[tokio::test]
+    async fn ticket_attachment_upload_can_be_used_in_create_update_and_comment() {
+        let temp = tempfile::tempdir().unwrap();
+        let native = fixture(temp.path());
+        let incoming = temp.path().join("upload");
+        let outgoing = temp.path().join("out");
+        let image = b"\x89PNG\r\n\x1a\nraw\0\xff";
+        std::fs::write(&incoming, image).unwrap();
+        let mut request = request(
+            &[
+                "ticket",
+                "attachment",
+                "upload",
+                "--person",
+                "aiko",
+                "--repo",
+                "acme/demo",
+                "--file",
+                "C:\\screens\\report [1].png",
+            ],
+            "",
+        );
+        request
+            .data
+            .insert("attachment_name".into(), "report [1].png".into());
+        let reply = native
+            .execute(request.clone(), false, Some(&incoming), &outgoing)
+            .await;
+        assert_eq!(reply.exit_code, 0, "{}", reply.stderr);
+        let uploaded: Value = serde_json::from_str(&reply.stdout).unwrap();
+        let markdown = uploaded["markdown"].as_str().unwrap();
+        assert_eq!(
+            markdown,
+            format!(
+                "![report \\[1\\].png]({})",
+                uploaded["url"].as_str().unwrap()
+            )
+        );
+        let owner = &native.fixture.as_ref().unwrap().owner;
+        let id = uploaded["id"].as_str().unwrap();
+        let (media_type, bytes) = owner.attachments_get("acme/demo", id).await.unwrap();
+        assert_eq!(media_type, "image/png");
+        assert_eq!(bytes, image);
+
+        let created = command(
+            &native,
+            &[
+                "ticket",
+                "create",
+                "--person",
+                "aiko",
+                "--tracker",
+                "acme/demo",
+                "--title",
+                "Screenshot",
+                "--human-approved",
+                "--content-stdin",
+            ],
+            markdown,
+        )
+        .await;
+        assert_eq!(created["body"], markdown);
+        let ticket_url = created["url"].as_str().unwrap();
+        let updated_body = format!("Updated\n\n{markdown}");
+        let updated = command(
+            &native,
+            &[
+                "ticket",
+                "update",
+                "--person",
+                "aiko",
+                "--url",
+                ticket_url,
+                "--content-stdin",
+            ],
+            &updated_body,
+        )
+        .await;
+        assert_eq!(updated["body"], updated_body);
+        let comment = command(
+            &native,
+            &[
+                "ticket",
+                "comment",
+                "--person",
+                "aiko",
+                "--url",
+                ticket_url,
+                "--content-stdin",
+            ],
+            markdown,
+        )
+        .await;
+        let listed = command(
+            &native,
+            &[
+                "ticket",
+                "read",
+                "--person",
+                "aiko",
+                "--resource",
+                "ticket_attachments",
+                "--subject",
+                ticket_url,
+            ],
+            "",
+        )
+        .await;
+        assert_eq!(listed["items"][0]["id"], id);
+        assert_eq!(
+            listed["items"][0]["referenced_by"],
+            json!(["body", comment["id"]])
+        );
+
+        std::fs::write(&incoming, "not an image").unwrap();
+        let invalid = native
+            .execute(request, false, Some(&incoming), &outgoing)
+            .await;
+        assert_ne!(invalid.exit_code, 0);
+        assert!(
+            invalid.stderr.contains("PNG, JPEG, GIF, or WebP"),
+            "{}",
+            invalid.stderr
+        );
+    }
+
+    #[tokio::test]
+    async fn ticket_attachment_upload_reads_the_file_through_the_workflow_guest() {
+        use gb_environment::{
+            broker::Invocation,
+            guest_process::{Channel, Output},
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let native = fixture(temp.path());
+        let invocation = Invocation {
+            chat_subject: None,
+            repair: false,
+            person_id: "aiko".into(),
+            run_id: String::new(),
+            trace_id: String::new(),
+            work_kind: "ticket".into(),
+            work_identity: "fixture".into(),
+            cwd: native.workspace.clone(),
+            access: gb_wire::CommandAccess {
+                read_only: false,
+                inspects: vec![],
+            },
+        };
+        let guest = Channel::new();
+        let mut jobs = guest.take().await.unwrap();
+        let image = b"GIF89a\0\xff";
+        let handler = native.broker(invocation.clone(), guest).unwrap();
+        let args = [
+            "ticket",
+            "attachment",
+            "upload",
+            "--person",
+            "aiko",
+            "--repo",
+            "acme/demo",
+            "--file",
+            "screens/画面.gif",
+            "--format",
+            "markdown",
+        ];
+        let call = handler(args.map(str::to_owned).into(), String::new(), invocation);
+        let relay = async {
+            let job = jobs.recv().await.unwrap();
+            let mut expected = gb_environment::ENTRY[..3].to_vec();
+            expected.extend([
+                "guildbotics.guest.attachment_upload",
+                "screens/画面.gif",
+                "10485760",
+            ]);
+            assert_eq!(job.process.argv, expected);
+            assert_eq!(
+                job.process.cwd,
+                gb_environment::guest_path(&native.workspace).unwrap()
+            );
+            assert!(job.process.stdin.is_empty());
+            assert_eq!(job.process.limit, super::super::MAX_ATTACHMENT);
+            job.reply
+                .send(Ok(Output {
+                    code: 0,
+                    stdout: image.to_vec(),
+                    stderr: vec![],
+                }))
+                .ok()
+                .unwrap();
+        };
+        let (reply, ()) = tokio::join!(call, relay);
+        assert_eq!(reply.exit_code, 0, "{}", reply.stderr);
+        let id = reply
+            .stdout
+            .strip_prefix("![画面.gif](/api/v1/repos/acme%2Fdemo/attachments/")
+            .unwrap()
+            .strip_suffix(")\n")
+            .unwrap();
+        let owner = &native.fixture.as_ref().unwrap().owner;
+        assert_eq!(
+            owner.attachments_get("acme/demo", id).await.unwrap(),
+            ("image/gif".to_owned(), image.to_vec())
+        );
+    }
+
     #[tokio::test]
     async fn readonly_show_and_download_never_open_a_callers_destination_and_help_matches_the_plan()
     {

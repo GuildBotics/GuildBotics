@@ -94,6 +94,19 @@ impl Repository<'_> {
             .attachment(url, id, 10 * 1024 * 1024)
             .await?)
     }
+    pub async fn upload_attachment(
+        &self,
+        repository: &str,
+        name: Option<String>,
+        bytes: Vec<u8>,
+    ) -> Result<branvil::api::attachments::AttachmentView> {
+        self.guard.ensure_current()?;
+        Ok(self
+            .services
+            .tickets()?
+            .upload_attachment(repository, name, bytes)
+            .await?)
+    }
     pub async fn read(
         &self,
         resource: Resource,

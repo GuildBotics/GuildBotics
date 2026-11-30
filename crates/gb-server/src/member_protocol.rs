@@ -4,6 +4,8 @@ use serde_json::Value;
 
 /// The largest bundle either side of the member transport accepts.
 pub const MAX_BUNDLE: usize = 1 << 30;
+/// The largest ticket image the member transports accept.
+pub const MAX_ATTACHMENT: usize = 10 << 20;
 
 /// A full Git object name, as both sides of a bundle exchange spell it.
 pub fn object(value: &str) -> gb_member::Result<&str> {

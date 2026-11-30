@@ -38,7 +38,7 @@ impl OptionSpec {
     pub fn description(&self) -> &str {
         match self.spelling.as_str() {
             "--person" => "Person ID or name of the member.",
-            "--format" => "Output format.",
+            "--format" => self.help.as_deref().unwrap_or("Output format."),
             "--content-stdin" => "Read the command's entire free-form content from standard input.",
             "--content-file" => "Read the command's entire free-form content from a UTF-8 file.",
             _ => self.help.as_deref().unwrap_or_default(),
@@ -81,7 +81,7 @@ fn description(command: &str) -> &str {
         "repo-info" => "Read information about the repository as a whole.",
         "task" => "Completion records of runs other than a chat event's.",
         "ticket" => {
-            "Read, create, update, and comment on tickets, react to their comments, and download their attachments."
+            "Read, create, update, and comment on tickets, react to their comments, and transfer their attachments."
         }
         "ticket attachment" => "Attachment operations.",
         "ticket reaction" => "Reactions to ticket comments.",
@@ -250,7 +250,7 @@ impl Parsed {
         } else {
             Value::Null
         };
-        json!({"arguments":self.rewritten,"output_format":self.text("format"),"download":matches!(self.command.as_str(),"pr artifact download"|"ticket attachment download"),"content_file":file,"file_source":self.file_source,"stdin":file.is_some()||self.flag("content-stdin"),"memory":self.command.starts_with("memory "),"git":git})
+        json!({"arguments":self.rewritten,"output_format":self.text("format"),"download":matches!(self.command.as_str(),"pr artifact download"|"ticket attachment download"),"attachment_file":self.optional("file").filter(|_| self.command == "ticket attachment upload"),"content_file":file,"file_source":self.file_source,"stdin":file.is_some()||self.flag("content-stdin"),"memory":self.command.starts_with("memory "),"git":git})
     }
 }
 pub fn parse(arguments: &[String]) -> Result<Parsed> {
@@ -614,7 +614,8 @@ mod tests {
                 (("git push", "repo-path"), "git"),
                 (("git publish", "repo-path"), "git"),
                 (("pr artifact download", "dest"), "download"),
-                (("ticket attachment download", "dest"), "download")
+                (("ticket attachment download", "dest"), "download"),
+                (("ticket attachment upload", "file"), "upload")
             ]
             .into()
         );

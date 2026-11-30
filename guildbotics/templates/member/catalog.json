@@ -37,6 +37,7 @@
     "--drop-issue-links",
     "--event",
     "--exclude-runner",
+    "--file",
     "--format",
     "--head",
     "--help",

@@ -12,8 +12,8 @@ pub mod session;
 use crate::api::{ApiError, Shared};
 use axum::{
     body::Body,
-    extract::{Request, State},
-    http::{HeaderMap, StatusCode},
+    extract::{FromRequest, Request, State},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
 pub use gb_member::command::{grammar, usage};
@@ -121,7 +121,7 @@ impl Agents {
 }
 
 const MAX_METADATA: usize = 4 << 20;
-pub use crate::member_protocol::{MAX_BUNDLE, MemberRequest, Phase, Result};
+pub use crate::member_protocol::{MAX_ATTACHMENT, MAX_BUNDLE, MemberRequest, Phase, Result};
 pub type Execution<'a> = Pin<Box<dyn Future<Output = Result> + Send + 'a>>;
 /// The application supplies the member command grammar and service assembly.
 /// Transport metadata can never assign a run, guest, lease, or identity.
@@ -195,12 +195,18 @@ impl MemberRequest {
     }
 }
 #[tracing::instrument(target = "member_timing", name = "run", skip_all)]
-pub(crate) async fn execute(
-    State(api): State<Shared>,
-    headers: HeaderMap,
-    crate::api::Body(body): crate::api::Body<MemberRequest>,
-) -> Response {
-    start(api, headers, body, false, None).await
+pub(crate) async fn execute(State(api): State<Shared>, request: Request) -> Response {
+    let headers = request.headers().clone();
+    if headers
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|value| value == "application/octet-stream")
+    {
+        return binary_exchange(api, headers, request.into_body(), true).await;
+    }
+    match crate::api::Body::<MemberRequest>::from_request(request, &api).await {
+        Ok(crate::api::Body(body)) => start(api, headers, body, false, None).await,
+        Err(error) => error.into_response(),
+    }
 }
 #[tracing::instrument(target = "member_timing", name = "plan", skip_all)]
 pub(crate) async fn describe(
@@ -216,19 +222,40 @@ struct Exchange {
 }
 pub(crate) async fn exchange(State(api): State<Shared>, request: Request) -> Response {
     let headers = request.headers().clone();
-    match receive(request.into_body()).await {
+    binary_exchange(api, headers, request.into_body(), false).await
+}
+async fn binary_exchange(
+    api: Shared,
+    headers: HeaderMap,
+    body: Body,
+    attachment: bool,
+) -> Response {
+    match receive(body, attachment).await {
         Ok((body, exchange)) => start(api, headers, body, false, Some(exchange)).await,
         Err((status, key)) => ApiError::new(status, key, &headers).into_response(),
     }
 }
+fn is_attachment_upload(body: &MemberRequest) -> bool {
+    body.arguments
+        .iter()
+        .take(3)
+        .map(String::as_str)
+        .eq(["ticket", "attachment", "upload"])
+}
 async fn receive(
     body: Body,
+    attachment: bool,
 ) -> std::result::Result<(MemberRequest, Exchange), (StatusCode, &'static str)> {
     use futures_util::StreamExt;
     let invalid = || (StatusCode::UNPROCESSABLE_ENTITY, "member_invalid_request");
     let too_large = || (StatusCode::PAYLOAD_TOO_LARGE, "member_request_too_large");
+    let limit = if attachment {
+        MAX_ATTACHMENT
+    } else {
+        MAX_BUNDLE
+    };
     let temporary = tempfile::tempdir().map_err(|_| invalid())?;
-    let incoming = temporary.path().join("in.bundle");
+    let incoming = temporary.path().join("incoming");
     let mut output = tokio::fs::File::create(&incoming)
         .await
         .map_err(|_| invalid())?;
@@ -244,9 +271,14 @@ async fn receive(
                     return Err(too_large());
                 }
                 metadata.extend_from_slice(&chunk[..newline]);
-                parsed = Some(
-                    serde_json::from_slice::<MemberRequest>(&metadata).map_err(|_| invalid())?,
-                );
+                let request: MemberRequest =
+                    serde_json::from_slice(&metadata).map_err(|_| invalid())?;
+                if is_attachment_upload(&request) != attachment
+                    || (attachment && request.phase.is_some())
+                {
+                    return Err(invalid());
+                }
+                parsed = Some(request);
                 &chunk[newline + 1..]
             } else {
                 if metadata.len() + chunk.len() > MAX_METADATA {
@@ -259,8 +291,13 @@ async fn receive(
             &chunk[..]
         };
         size = size.checked_add(tail.len()).ok_or_else(too_large)?;
-        if size > MAX_BUNDLE {
-            return Err(too_large());
+        if size > limit {
+            let key = if attachment {
+                "member_attachment_too_large"
+            } else {
+                "member_request_too_large"
+            };
+            return Err((StatusCode::PAYLOAD_TOO_LARGE, key));
         }
         output.write_all(tail).await.map_err(|_| invalid())?;
     }
@@ -269,7 +306,7 @@ async fn receive(
         parsed.ok_or_else(invalid)?,
         Exchange {
             temporary,
-            incoming: if size > 0 { Some(incoming) } else { None },
+            incoming: (size > 0 || attachment).then_some(incoming),
         },
     ))
 }
@@ -635,6 +672,53 @@ mod tests {
         let metadata: Value = serde_json::from_slice(&response[..newline]).unwrap();
         assert_eq!(metadata["size"], 11);
         assert_eq!(&response[newline + 1..], b"raw\0bundle\xff");
+    }
+
+    #[tokio::test]
+    async fn attachment_exchange_has_its_own_command_and_size_limit() {
+        let mut input = body();
+        input["arguments"] = json!(["ticket", "attachment", "upload"]);
+        let mut wire = serde_json::to_vec(&input).unwrap();
+        wire.push(b'\n');
+        wire.extend(b"\x89PNG\r\n\x1a\n\0\xff");
+        assert!(receive(Body::from(wire.clone()), false).await.is_err());
+        let (_, exchange) = receive(Body::from(wire.clone()), true).await.unwrap();
+        assert_eq!(
+            std::fs::read(exchange.incoming.unwrap()).unwrap(),
+            b"\x89PNG\r\n\x1a\n\0\xff"
+        );
+
+        let temp = tempfile::tempdir().unwrap();
+        let (api, calls) = api(temp.path(), false);
+        let send = |wire| {
+            crate::api::router(api.clone()).oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/-/guildbotics/api/member/run")
+                    .header("host", "127.0.0.1:8765")
+                    .header("content-type", "application/octet-stream")
+                    .header(
+                        "authorization",
+                        format!(
+                            "Bearer {}",
+                            std::fs::read_to_string(api.auth.owner_token_path())
+                                .unwrap()
+                                .trim()
+                        ),
+                    )
+                    .body(Body::from(wire))
+                    .unwrap(),
+            )
+        };
+        let metadata_len = wire.iter().position(|&b| b == b'\n').unwrap() + 1;
+        wire.resize(metadata_len + MAX_ATTACHMENT, 0);
+        assert_eq!(send(wire.clone()).await.unwrap().status(), StatusCode::OK);
+        wire.push(0);
+        assert_eq!(
+            send(wire).await.unwrap().status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
     #[tokio::test]
     async fn a_stopping_server_answers_members_until_its_drain_ends() {
