@@ -163,18 +163,31 @@ async def test_runner_disconnect_keeps_the_active_provider_session(
     monkeypatch.setenv("GUILDBOTICS_RUNNER_SESSION_CHECKPOINTS", "1")
     session_id = f"{tool}-session"
     seen = []
+    now = 100.0
+    checkpoints = []
+    monkeypatch.setattr(cli_agent, "time", SimpleNamespace(monotonic=lambda: now))
+    save = cli_agent.ClientConversationStore.checkpoint
+
+    async def checkpoint(store, record):
+        nonlocal now
+        checkpoints.append(now)
+        now += 12.0
+        await save(store, record)
+
+    monkeypatch.setattr(cli_agent.ClientConversationStore, "checkpoint", checkpoint)
 
     async def run_turn(prompt, context, conversation, emit):
         seen.append((prompt, conversation.provider_session_id))
+        nonlocal now
         if context.run_id == "interrupted":
             conversation.provider_session_id = session_id
-            await emit(
-                agent_models.AgentEvent(
-                    agent_models.AgentEventKind.COMMAND,
-                    "completed",
-                    provider_session_id=session_id,
-                )
+            event = agent_models.AgentEvent(
+                agent_models.AgentEventKind.COMMAND,
+                "completed",
+                provider_session_id=session_id,
             )
+            for now in (100.0, 160.0, 171.0, 172.0):
+                await emit(event)
             raise RunnerDisconnected
         return agent_models.AgentTerminalResult(
             output="continued", events=(), provider_session_id=session_id
@@ -203,6 +216,7 @@ async def test_runner_disconnect_keeps_the_active_provider_session(
     with pytest.raises(RunnerDisconnected):
         await turn("start", context)
     saved = window.conversations.load(key)
+    assert checkpoints == [100.0, 172.0]
     assert saved.provider_session_id == session_id
     assert saved.last_run_id == "interrupted"
     assert saved.turn_count == 0

@@ -62,7 +62,7 @@ from guildbotics.utils.text_utils import replace_placeholders
 #: waits at most before it goes.
 _RECORD_BATCH = 64
 _RECORD_SECONDS = 0.5
-_SESSION_CHECKPOINT_SECONDS = 5.0
+_SESSION_CHECKPOINT_SECONDS = 60.0
 
 
 #: The one effort-mapping key the core gives a name of its own for diagnostics.
@@ -600,7 +600,6 @@ class CliAgentBrain(Brain):
                     and event.provider_session_id == conversation.provider_session_id
                     and now >= checkpoint_at
                 ):
-                    checkpoint_at = now + _SESSION_CHECKPOINT_SECONDS
                     checkpoint = replace(
                         conversation,
                         provider=adapter_name,
@@ -617,6 +616,7 @@ class CliAgentBrain(Brain):
                         get_logger().warning(
                             "The host did not checkpoint the session: %s", exc
                         )
+                    checkpoint_at = time.monotonic() + _SESSION_CHECKPOINT_SECONDS
 
             try:
                 rejection = _continuation_rejection(context, conversation)

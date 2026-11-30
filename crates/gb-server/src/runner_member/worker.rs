@@ -1035,7 +1035,7 @@ mod tests {
     #[tokio::test]
     async fn stopping_or_timing_out_returns_session_files_before_acknowledging_and_cleaning_up() {
         use super::super::{
-            execution::{self, Output},
+            execution::{self, Output, RestoredFiles},
             lease::Lease,
             relay::tests::{TestRelay, paired_relays},
         };
@@ -1124,7 +1124,7 @@ mod tests {
                             session: None,
                         })
                         .collect();
-                    let reply = lease.accept_result(&packet, outputs, &hub).await.unwrap();
+                    let reply = lease.accept_result(&packet, outputs, &mut RestoredFiles::default(), &hub).await.unwrap();
                     if cancelled {
                         assert!(reply.is_err());
                     } else {

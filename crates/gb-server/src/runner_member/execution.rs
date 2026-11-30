@@ -1,5 +1,6 @@
 //! Prepare the Hub's existing command windows and bridge only their ports.
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
     time::Instant,
@@ -8,6 +9,7 @@ use std::{
 use axum::extract::ws::Message;
 use cap_fs_ext::DirExt;
 use gb_environment::{Command, Failure, Sentence, guest_process};
+use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -128,6 +130,7 @@ impl Lease {
             |bytes| Message::Binary(bytes.into()),
         );
         let run = async {
+            let mut restored = RestoredFiles::default();
             relay
                 .send_control(&offer)
                 .await
@@ -140,11 +143,14 @@ impl Lease {
                 Some(Captures {
                     lease: self,
                     outputs: &outputs,
+                    restored: &mut restored,
                     requests,
                 }),
             )
             .await?;
-            let reply = self.accept_result(&packet, outputs, &relay).await?;
+            let reply = self
+                .accept_result(&packet, outputs, &mut restored, &relay)
+                .await?;
             if cancelled.is_cancelled() {
                 return Err(DispatchFailure::Cancelled);
             }
@@ -164,6 +170,7 @@ impl Lease {
         &self,
         packet: &[u8],
         outputs: Vec<Output>,
+        restored: &mut RestoredFiles,
         relay: &Relay,
     ) -> Result<MemberReply, DispatchFailure> {
         let (reply, archive) = self.finish(packet)?;
@@ -173,7 +180,9 @@ impl Lease {
             for output in outputs {
                 let file = received.path().join(output.index.to_string());
                 if file.exists() {
-                    restore(&file, &output.path, output.baseline.as_deref()).map_err(io)?;
+                    restored
+                        .restore(&file, &output.path, output.baseline.as_deref())
+                        .map_err(io)?;
                 }
             }
         }
@@ -209,6 +218,7 @@ pub(crate) struct Checkpoint {
 pub(super) struct Captures<'a> {
     lease: &'a Lease,
     outputs: &'a [Output],
+    restored: &'a mut RestoredFiles,
     requests: mpsc::Receiver<Checkpoint>,
 }
 
@@ -224,15 +234,16 @@ impl<'a> Captures<'a> {
         })
     }
 
-    fn store(&self, output: &Output, archive: &[u8]) -> Result<(), HostError> {
+    fn store(&mut self, output: &Output, archive: &[u8]) -> Result<(), HostError> {
         let claim = self.lease.claim();
-        let restore_session = || -> std::io::Result<()> {
+        let mut restore_session = || -> std::io::Result<()> {
             let received = tempfile::tempdir()?;
             transfer::unpack(archive, received.path(), 256 << 20)?;
             if !self.lease.admitted(self.lease.runner(), &claim.lease) {
                 return Err(std::io::Error::other("member assignment expired"));
             }
-            restore(received.path(), &output.path, output.baseline.as_deref())
+            self.restored
+                .restore(received.path(), &output.path, output.baseline.as_deref())
         };
         restore_session().map_err(|error| {
             tracing::warn!("cannot store member session: {error}");
@@ -298,7 +309,7 @@ pub(super) async fn run_commands(
                         let Some(Pending::Session(output, request)) = pending.take() else {
                             return Err(io("unsolicited session capture"));
                         };
-                        let captures = captures.as_ref().expect("session capture enabled");
+                        let captures = captures.as_mut().expect("session capture enabled");
                         let result = if archive.is_empty() {
                             Ok(serde_json::Value::Null)
                         } else {
@@ -514,79 +525,119 @@ fn persisted<'a>(
     None
 }
 
-fn restore(source: &Path, target: &Path, baseline: Option<&Path>) -> std::io::Result<()> {
-    use std::io::Error;
-    let parent = target
-        .parent()
-        .ok_or_else(|| Error::other("missing state directory"))?;
-    let name = target
-        .file_name()
-        .ok_or_else(|| Error::other("missing state file"))?;
-    let directory = gb_base::host_path::open_directory(parent, true).map_err(Error::other)?;
-    restore_entry(source, &directory, Path::new(name), baseline)
-}
+/// Changes accepted in this run supersede the immutable staged baseline.
+#[derive(Default)]
+pub(super) struct RestoredFiles(BTreeMap<PathBuf, [u8; 32]>);
 
-fn restore_entry(
-    source: &Path,
-    directory: &cap_std::fs::Dir,
-    name: &Path,
-    baseline: Option<&Path>,
-) -> std::io::Result<()> {
-    use std::io::{ErrorKind, Read, Write};
-    if source.is_dir() {
-        match directory.create_dir(name) {
-            Ok(()) => {}
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
+impl RestoredFiles {
+    fn expected(&self, baseline: &Path) -> std::io::Result<Option<[u8; 32]>> {
+        if let Some(digest) = self.0.get(baseline) {
+            return Ok(Some(*digest));
         }
-        let child = directory.open_dir_nofollow(name)?;
-        for entry in std::fs::read_dir(source)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let original = baseline.map(|path| path.join(&name));
-            restore_entry(&entry.path(), &child, Path::new(&name), original.as_deref())?;
-        }
-    } else if source.is_file() {
-        if let Some(baseline) = baseline {
-            match transfer::open_regular(directory, name) {
-                Ok(mut file) => {
-                    let mut contents = Vec::new();
-                    file.read_to_end(&mut contents)?;
-                    if gb_base::files::read_if_present(baseline)?.as_ref() != Some(&contents) {
-                        return Ok(());
-                    }
-                }
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            }
-        }
-        let contents = std::fs::read(source)?;
-        let temp_name = format!(".member-{}", uuid::Uuid::new_v4().simple());
-        let mut options = cap_std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use cap_std::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut temp_file = directory.open_with(&temp_name, &options)?;
-        let result = (|| {
-            temp_file.write_all(&contents)?;
-            temp_file.sync_all()?;
-            Ok(())
-        })();
-        drop(temp_file);
-        let result = result.and_then(|()| directory.rename(&temp_name, directory, name));
-        if result.is_err() {
-            let _ = directory.remove_file(&temp_name);
-        }
-        result?;
-        if let Some(baseline) = baseline {
-            // A later checkpoint or Finish may advance this same file.
-            gb_base::files::atomic_write(baseline, &contents)?;
+        match std::fs::File::open(baseline) {
+            Ok(mut file) => file_digest(&mut file).map(Some),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
         }
     }
-    Ok(())
+
+    fn restore(
+        &mut self,
+        source: &Path,
+        target: &Path,
+        baseline: Option<&Path>,
+    ) -> std::io::Result<()> {
+        use std::io::Error;
+        let parent = target
+            .parent()
+            .ok_or_else(|| Error::other("missing state directory"))?;
+        let name = target
+            .file_name()
+            .ok_or_else(|| Error::other("missing state file"))?;
+        let directory = gb_base::host_path::open_directory(parent, true).map_err(Error::other)?;
+        self.restore_entry(source, &directory, Path::new(name), baseline)
+    }
+
+    fn restore_entry(
+        &mut self,
+        source: &Path,
+        directory: &cap_std::fs::Dir,
+        name: &Path,
+        baseline: Option<&Path>,
+    ) -> std::io::Result<()> {
+        use std::io::{self, ErrorKind, Seek};
+        if source.is_dir() {
+            match directory.create_dir(name) {
+                Ok(()) => {}
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+            let child = directory.open_dir_nofollow(name)?;
+            for entry in std::fs::read_dir(source)? {
+                let entry = entry?;
+                let name = entry.file_name();
+                let original = baseline.map(|path| path.join(&name));
+                self.restore_entry(&entry.path(), &child, Path::new(&name), original.as_deref())?;
+            }
+        } else if source.is_file() {
+            let mut source = std::fs::File::open(source)?;
+            let accepted = if let Some(baseline) = baseline {
+                let digest = file_digest(&mut source)?;
+                match transfer::open_regular(directory, name) {
+                    Ok(mut file) => {
+                        let current = file_digest(&mut file)?;
+                        if current == digest || self.expected(baseline)? != Some(current) {
+                            return Ok(());
+                        }
+                    }
+                    Err(error) if error.kind() == ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+                source.rewind()?;
+                Some((baseline, digest))
+            } else {
+                None
+            };
+            let temp_name = format!(".member-{}", uuid::Uuid::new_v4().simple());
+            let mut options = cap_std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use cap_std::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut temp_file = directory.open_with(&temp_name, &options)?;
+            let result = (|| {
+                io::copy(&mut source, &mut temp_file)?;
+                temp_file.sync_all()?;
+                Ok(())
+            })();
+            drop(temp_file);
+            let result = result.and_then(|()| directory.rename(&temp_name, directory, name));
+            if result.is_err() {
+                let _ = directory.remove_file(&temp_name);
+            }
+            result?;
+            if let Some((baseline, digest)) = accepted {
+                self.0.insert(baseline.to_owned(), digest);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn file_digest(file: &mut std::fs::File) -> std::io::Result<[u8; 32]> {
+    use std::io::{ErrorKind, Read};
+    let mut digest = Sha256::new();
+    let mut buffer = [0; 8192];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => return Ok(digest.finalize().into()),
+            Ok(count) => digest.update(&buffer[..count]),
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 fn io(error: impl std::fmt::Display) -> DispatchFailure {
@@ -953,6 +1004,7 @@ mod tests {
         let worker_jobs = guest_process::Channel::new();
         let cancelled = CancellationToken::new();
         let dirs = [(output.index, runner.to_owned())].into();
+        let mut restored = RestoredFiles::default();
         let hub = run_commands(
             &pair.hub,
             &mut pair.hub_in,
@@ -961,6 +1013,7 @@ mod tests {
             Some(Captures {
                 lease: &lease,
                 outputs: std::slice::from_ref(output),
+                restored: &mut restored,
                 requests,
             }),
         );
@@ -1009,6 +1062,27 @@ mod tests {
                         contents
                     );
                 }
+            }
+            let hub_history = output.path.join(&history[0]);
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&hub_history)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(86400))
+                .unwrap();
+            let modified = std::fs::metadata(&hub_history).unwrap().modified().unwrap();
+            save().await;
+            assert_eq!(
+                std::fs::metadata(&hub_history).unwrap().modified().unwrap(),
+                modified,
+                "an unchanged checkpoint must not replace Hub history"
+            );
+            let baseline = output.baseline.as_ref().unwrap();
+            for file in history {
+                assert!(
+                    !baseline.join(file).exists(),
+                    "the initial baseline must stay immutable"
+                );
             }
             for file in unrelated {
                 assert_eq!(
@@ -1073,12 +1147,28 @@ mod tests {
         assert!(!stage.join(other).exists());
         std::fs::write(edited.join(selected), b"after cancellation").unwrap();
         std::fs::write(edited.join(other), b"unexpected").unwrap();
-        restore(&edited, &source, Some(&stage)).unwrap();
+        let mut restored = RestoredFiles::default();
+        restored.restore(&edited, &source, Some(&stage)).unwrap();
         assert_eq!(
             std::fs::read(source.join(selected)).unwrap(),
             b"after cancellation"
         );
         assert_eq!(std::fs::read(source.join(other)).unwrap(), b"other");
+        assert_eq!(std::fs::read(stage.join(selected)).unwrap(), b"current");
+
+        // The final write-back can advance a file already saved by a checkpoint.
+        std::fs::write(edited.join(selected), b"finished").unwrap();
+        restored.restore(&edited, &source, Some(&stage)).unwrap();
+        assert_eq!(std::fs::read(source.join(selected)).unwrap(), b"finished");
+
+        std::fs::write(source.join(selected), b"written by another run").unwrap();
+        std::fs::write(edited.join(selected), b"outdated runner response").unwrap();
+        restored.restore(&edited, &source, Some(&stage)).unwrap();
+        assert_eq!(
+            std::fs::read(source.join(selected)).unwrap(),
+            b"written by another run"
+        );
+
         let grok = source.join("subfolder/grok-one");
         std::fs::create_dir_all(&grok).unwrap();
         std::fs::write(grok.join("chat_history.jsonl"), b"history").unwrap();
