@@ -155,7 +155,8 @@ test("sends a troubleshooting question through the real backend and reports the 
 });
 
 test("shows a recorded execution place on the list and detail cards", async ({ page }) => {
-  // Leave room for the diagnostics cards below the offline stack's warning banners.
+  // Earlier journeys leave system alerts whose bands push the card out of view once they load.
+  await page.route("**/api/system-alerts", (route) => route.fulfill({ json: { alerts: [] } }));
   await page.setViewportSize({ width: 1280, height: 1000 });
   const ctx = readStackContext("diagnostics");
   const traceId = "e2e-runner-placement";
