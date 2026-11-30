@@ -8,6 +8,7 @@ mod sdk;
 
 use super::resources;
 use crate::ci::queue::{AttemptResources, PhaseResources};
+use gb_base::files::FileLock;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -107,11 +108,10 @@ impl Outcome {
     }
 }
 
-/// A lock of the image cache ([`Microsandbox::lock_images`]), released when
-/// dropped (closing the file).
+/// A lock of the image cache ([`Microsandbox::lock_images`]), released when dropped.
 #[derive(Default)]
 pub struct ImageLock {
-    _file: Option<std::fs::File>,
+    _lock: Option<FileLock>,
     digest: Option<String>,
 }
 
@@ -252,7 +252,7 @@ impl Microsandbox {
     ) -> Result<ImageLock, String> {
         let fail = |e: std::io::Error| format!("cannot lock the image cache: {e}");
         std::fs::create_dir_all(&self.home).map_err(fail)?;
-        let file = std::fs::OpenOptions::new()
+        let mut file = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
@@ -260,26 +260,19 @@ impl Microsandbox {
             .map_err(fail)?;
         let mut waiting = Some(waiting);
         loop {
-            let locked = if exclusive {
-                file.try_lock()
-            } else {
-                file.try_lock_shared()
-            };
-            match locked {
-                Ok(()) => {
+            match FileLock::try_whole_file(file, !exclusive).map_err(fail)? {
+                Ok(lock) => {
                     return Ok(ImageLock {
-                        _file: Some(file),
+                        _lock: Some(lock),
                         digest: None,
                     });
                 }
-                Err(std::fs::TryLockError::WouldBlock) => {
-                    if let Some(w) = waiting.take() {
-                        w();
-                    }
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                }
-                Err(std::fs::TryLockError::Error(e)) => return Err(fail(e)),
+                Err(unlocked) => file = unlocked,
             }
+            if let Some(w) = waiting.take() {
+                w();
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
     }
 
@@ -1163,6 +1156,51 @@ async fn log_peak_memory(log: &mpsc::Sender<Vec<u8>>, peak_kib: u64) -> Option<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dropping_an_image_lock_allows_sweeping_while_a_duplicate_remains_open() {
+        let home = tempfile::tempdir().unwrap();
+        let runner = Microsandbox::runner(home.path().to_owned(), "test", None);
+        let path = home.path().join(gb_vm::IMAGE_LOCK);
+        for exclusive in [false, true] {
+            let lock = runner
+                .lock_images(exclusive, || panic!("the image lock should be free"))
+                .await
+                .unwrap();
+            // A child can keep this open file description alive until exec.
+            let duplicate = lock._lock.as_ref().unwrap().file().try_clone().unwrap();
+            assert!(FileLock::try_hold(&path).unwrap().is_none());
+            drop(lock);
+            assert!(FileLock::try_hold(&path).unwrap().is_some());
+            drop(duplicate);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_exclusive_image_lock_waits_for_shared_readers() {
+        let home = tempfile::tempdir().unwrap();
+        let runner = Microsandbox::runner(home.path().to_owned(), "test", None);
+        let read = || runner.lock_images(false, || panic!("shared readers can coexist"));
+        let first = read().await.unwrap();
+        let second = read().await.unwrap();
+        let waits = std::cell::Cell::new(0);
+        let mut writer = std::pin::pin!(runner.lock_images(true, || waits.set(waits.get() + 1)));
+        std::future::poll_fn(|cx| {
+            assert!(writer.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        drop(first);
+        assert!(
+            FileLock::try_hold(&home.path().join(gb_vm::IMAGE_LOCK))
+                .unwrap()
+                .is_none()
+        );
+        drop(second);
+        let _writer = writer.await.unwrap();
+        assert_eq!(waits.get(), 1);
+    }
 
     #[test]
     fn windows_directories_reach_git_as_plain_drive_paths() {

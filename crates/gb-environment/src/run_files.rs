@@ -52,7 +52,7 @@ fn lock(dir: &Dir, create: bool, shared: bool) -> std::io::Result<Option<FileLoc
             .create(create)
             .follow(FollowSymlinks::No),
     )?;
-    FileLock::try_whole_file(file.into_std(), shared)
+    Ok(FileLock::try_whole_file(file.into_std(), shared)?.ok())
 }
 pub fn prepare(data: &Path, id: &str) -> std::io::Result<Lease> {
     prune(data)?;

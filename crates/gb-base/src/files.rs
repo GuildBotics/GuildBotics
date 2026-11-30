@@ -65,19 +65,20 @@ impl FileLock {
             }
         }
         #[cfg(not(windows))]
-        Self::try_whole_file(file, false)
+        Ok(Self::try_whole_file(file, false)?.ok())
     }
 
     /// Lock the entire open file in shared or exclusive mode.
-    pub fn try_whole_file(file: File, shared: bool) -> std::io::Result<Option<Self>> {
+    /// On contention, return the open file so the caller can retry on it.
+    pub fn try_whole_file(file: File, shared: bool) -> std::io::Result<Result<Self, File>> {
         let result = if shared {
             file.try_lock_shared()
         } else {
             file.try_lock()
         };
         match result {
-            Ok(()) => Ok(Some(Self(file))),
-            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Ok(()) => Ok(Ok(Self(file))),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(Err(file)),
             Err(std::fs::TryLockError::Error(e)) => Err(e),
         }
     }

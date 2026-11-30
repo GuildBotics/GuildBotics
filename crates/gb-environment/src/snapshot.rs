@@ -72,20 +72,26 @@ pub fn prepared(workspace: &Path, name: &str) -> std::io::Result<PathBuf> {
 /// Only the current recipe's failure and directory affect readiness.
 /// A running build takes precedence; filesystem errors are never "missing".
 pub fn status(workspace: &Path, name: &str) -> std::io::Result<Status> {
+    status_with_lock_file(workspace, name, std::fs::File::open)
+}
+
+fn status_with_lock_file(
+    workspace: &Path,
+    name: &str,
+    open_lock: impl FnOnce(PathBuf) -> std::io::Result<std::fs::File>,
+) -> std::io::Result<Status> {
     let path = named_path(workspace, name)?;
     let directory = snapshots_dir(workspace);
-    let lock = directory.join(LOCK_FILE);
-    let _read_lock = match std::fs::File::open(lock) {
-        Ok(file) => match file.try_lock_shared() {
-            Ok(()) => Some(file),
-            Err(std::fs::TryLockError::WouldBlock) => {
+    let _read_lock = match open_lock(directory.join(LOCK_FILE)) {
+        Ok(file) => match FileLock::try_whole_file(file, true)? {
+            Ok(lock) => Some(lock),
+            Err(_) => {
                 return Ok(Status {
                     path,
                     state: State::Building,
                     next_retry_at: None,
                 });
             }
-            Err(std::fs::TryLockError::Error(error)) => return Err(error),
         },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
@@ -431,6 +437,29 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn status_releases_the_shared_lock_while_a_duplicate_remains_open() {
+        let workspace = tempfile::tempdir().unwrap();
+        let directory = snapshots_dir(workspace.path());
+        std::fs::create_dir_all(&directory).unwrap();
+        let lock_path = directory.join(LOCK_FILE);
+        std::fs::write(&lock_path, []).unwrap();
+        let file = std::fs::File::open(&lock_path).unwrap();
+        // A child can keep this open file description alive until exec.
+        let duplicate = file.try_clone().unwrap();
+        let status =
+            status_with_lock_file(workspace.path(), "guildbotics-0123456789abcdef", |path| {
+                assert_eq!(path, lock_path);
+                Ok(file)
+            })
+            .unwrap();
+        assert_eq!(status.state, State::Missing);
+        assert!(FileLock::try_hold(&lock_path).unwrap().is_some());
+        drop(duplicate);
+    }
+
     #[tokio::test]
     async fn hanging_builds_release_the_lock_on_timeout_or_caller_abort_and_allow_retry() {
         for abort in [false, true] {
