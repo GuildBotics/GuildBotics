@@ -6,7 +6,7 @@ pub const SNAPSHOT_BUILD_LOCK: &str = "build.lock";
 
 pub const IMAGE_LOCK: &str = "images.lock";
 
-pub const RUNTIME_VERSION: &str = "0.6.17";
+pub const RUNTIME_VERSION: &str = "0.7.0";
 
 pub fn digest_reference(reference: &str) -> bool {
     reference.contains("@sha256:")

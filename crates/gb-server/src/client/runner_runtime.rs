@@ -2,17 +2,17 @@
 use std::{path::Path, time::Duration};
 
 use gb_environment::runtime::{RUNTIME_VERSION, placed_files};
-const RELEASE: &str = "https://github.com/superradcompany/microsandbox/releases/download/v0.6.17";
+const RELEASES: &str = "https://github.com/superradcompany/microsandbox/releases/download";
 const WINDOWS: [(&str, &str, &str); 2] = [
     (
         "msb-windows-x86_64.exe",
         "bin/msb.exe",
-        "8ed7fedf00e468efe746934e848723560487525ae00b42ff72dbf176670ce2db",
+        "3db0b79c096f1f7831ef02619e0055b9fcce7c2da0e805db67eeffff99b941cc",
     ),
     (
         "libkrunfw-windows-x86_64.dll",
         "lib/libkrunfw.dll",
-        "c3048ec759c5bc34708442b25ec9931a05fc2109f6428f3b41b133ff45352d7e",
+        "00acdb20734a5c9793c6590c19bd388bb9c931f355ea9f2ee30d107d0b26e92a",
     ),
 ];
 
@@ -20,12 +20,12 @@ const LINUX: [(&str, &str, &str); 2] = [
     (
         "msb-linux-x86_64",
         "bin/msb",
-        "7f79c9d0996fac42b4879f4798c6f985f7981b005af0a9b4b8b1ab5e590daee4",
+        "bce88f9c017d0b01f785907da34b8126c1fa809838c79fed89b1abc2ca4f58a8",
     ),
     (
         "libkrunfw-linux-x86_64.so",
         "lib/libkrunfw.so",
-        "d395efaa21984cc6934c900519909a12c8148d9688cfc88f9da3b42132ae32c2",
+        "ce9a749e8471e89aa5e2ad88de0c1581c3384c100bcb107a75bb12739a12d590",
     ),
 ];
 
@@ -42,7 +42,13 @@ fn installed(root: &Path, files: &[(&str, &str, &str)]) -> bool {
 /// Return only a fully verified runtime; interrupted installs remain retryable.
 pub async fn prepare(root: &Path, language: &str) -> anyhow::Result<()> {
     let files = if cfg!(windows) { WINDOWS } else { LINUX };
-    prepare_from(root, language, &files, RELEASE).await
+    prepare_from(
+        root,
+        language,
+        &files,
+        &format!("{RELEASES}/v{RUNTIME_VERSION}"),
+    )
+    .await
 }
 
 async fn prepare_from(

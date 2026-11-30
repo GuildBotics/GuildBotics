@@ -1623,7 +1623,7 @@ pub async fn build_snapshot(
                     .force()
                     .create()
                     .await
-                    .map(|snapshot| snapshot.path().to_owned())
+                    .and_then(|snapshot| snapshot.path().map(Path::to_path_buf))
                     .map_err(|e| e.to_string())
             },
         )
@@ -1654,7 +1654,12 @@ mod build_tests {
     #[cfg(feature = "host")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn a_snapshot_build_can_report_a_missing_local_image_on_a_worker() {
-        let workspace = tempfile::tempdir().unwrap();
+        let workspace = if cfg!(unix) {
+            tempfile::tempdir_in("/tmp")
+        } else {
+            tempfile::tempdir()
+        }
+        .unwrap();
         let home = workspace.path().join("runtime");
         gb_vm::ensure(&home).unwrap();
         let recipe = recipe();
@@ -2172,7 +2177,8 @@ async fn create_vm(boot: &Boot<'_>, scratch_mib: u32) -> Result<OwnedVm, Failure
         "{NAME_PREFIX}{}",
         &uuid::Uuid::new_v4().simple().to_string()[..12]
     );
-    let base = Sandbox::builder(&name).from_snapshot(boot.snapshot.to_string_lossy());
+    // RestoreBuilder starts detached and does not expose DNS overrides.
+    let base = Sandbox::builder(&name).override_snapshot(boot.snapshot.to_string_lossy());
     let builder = command_builder(base, boot, &name, scratch_mib)?;
     remove_stale_disks().await;
     if let Some(copy) = boot.worktree.filter(|copy| copy.upload.is_none()) {
