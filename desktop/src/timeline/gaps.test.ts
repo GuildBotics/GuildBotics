@@ -36,7 +36,6 @@ function ticket(overrides: Partial<TicketTimelineTicket> = {}): TicketTimelineTi
     created_at: at(-60),
     closed_at: null,
     started_at: at(-60),
-    previous: null,
     work: [],
     pulls: [],
     events: [],
@@ -49,14 +48,14 @@ describe("findGaps", () => {
     const first = bar(60, 120);
     const overlapping = bar(90, 180, "yuki");
     const next = bar(300, 360);
-    const earlier = bar(-600, -540);
-    const gaps = findGaps([next, first, overlapping], { start: 0, end: 600 * MIN }, earlier, true);
+    const gaps = findGaps([next, first, overlapping], { start: 0, end: 600 * MIN }, true);
     expect(gaps.map((gap) => [gap.start / MIN, gap.end / MIN])).toEqual([
       [0, 60],
       [180, 300],
       [360, 600],
     ]);
-    expect(gaps[0]).toMatchObject({ before: earlier, after: first });
+    // The day's first wait says nothing of what ran before the day.
+    expect(gaps[0]).toMatchObject({ before: null, after: first, fromStart: false });
     // The bar that ended last bounds the gap, not the one that began first.
     expect(gaps[1]).toMatchObject({ before: overlapping, after: next, continuing: false });
     expect(gaps[2]).toMatchObject({ before: next, after: null, continuing: true });
@@ -66,7 +65,6 @@ describe("findGaps", () => {
     const gaps = findGaps(
       [bar(40, 50), { ...bar(50, 60), start: 50 * MIN + MIN_GAP_MS - 1 }, bar(70, 80)],
       { start: 40 * MIN, end: 80 * MIN },
-      null,
       false,
     );
     expect(gaps.map((gap) => [gap.start / MIN, gap.end / MIN])).toEqual([[60, 70]]);
@@ -76,7 +74,6 @@ describe("findGaps", () => {
     const gaps = findGaps(
       [bar(-120, -60), bar(-30, 100), bar(200, 300)],
       { start: 0, end: 100 * MIN },
-      null,
       true,
     );
     expect(gaps).toEqual([]);
@@ -113,21 +110,9 @@ describe("the day's first wait", () => {
     expect(gaps[0]).toMatchObject({ before: null, fromStart: true });
   });
 
-  it("follows what ran last before the day on a ticket already being worked on", () => {
-    const previous = {
-      kind: "workflow" as const,
-      person_id: "aiko",
-      outcome: "asking",
-      started_at: at(-120),
-      ended_at: at(-90),
-    };
-    const { gaps } = ticketGaps(
-      ticket({ started_at: at(-200), previous, work: [work] }),
-      day,
-      700 * MIN,
-    );
-    expect(gaps[0]).toMatchObject({ start: 0, end: 600 * MIN, fromStart: false });
-    expect(gaps[0].before).toMatchObject({ end: -90 * MIN, outcome: "asking", kind: "workflow" });
+  it("says nothing before the day's first wait on a ticket already being worked on", () => {
+    const { gaps } = ticketGaps(ticket({ started_at: at(-200), work: [work] }), day, 700 * MIN);
+    expect(gaps[0]).toMatchObject({ start: 0, end: 600 * MIN, fromStart: false, before: null });
   });
 });
 

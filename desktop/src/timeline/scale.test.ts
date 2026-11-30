@@ -15,7 +15,6 @@ function ticket(overrides: Partial<TicketTimelineTicket>): TicketTimelineTicket 
     created_at: new Date(2026, 5, 20, 8).toISOString(),
     closed_at: null,
     started_at: new Date(at(1, 9)).toISOString(),
-    previous: null,
     work: [],
     pulls: [],
     events: [],

@@ -29,10 +29,6 @@ fn clip_start(bar: &mut Value, started: DateTime<Utc>) {
     }
 }
 
-/// How far back the last thing that ran on a ticket before the window is
-/// looked for, to say what the window's first wait followed.
-const LOOKBACK_DAYS: i64 = 14;
-
 pub(crate) async fn read(
     State(api): State<Shared>,
     headers: HeaderMap,
@@ -50,9 +46,8 @@ pub(crate) async fn read(
         let config = workspace.join(".guildbotics/config");
         let team = gb_config::team::Team::load(&config, &identities)?;
         let roster = team.screen_summary(&config, &identities)?["members"].clone();
-        let since = from - chrono::Duration::days(LOOKBACK_DAYS);
-        let history = crate::activity::read(&workspace, &identities, since, to, language)?;
-        let runs = gb_observability::runs::RunStore::open(&workspace).records_between(since, to)?;
+        let history = crate::activity::read(&workspace, &identities, from, to, language)?;
+        let runs = gb_observability::runs::RunStore::open(&workspace).records_between(from, to)?;
         // What each run worked on: not every ticket it touched on the way.
         let subjects: BTreeMap<String, String> = runs
             .iter()
@@ -67,7 +62,7 @@ pub(crate) async fn read(
         // What each conversation worked on, and when.
         let touched: BTreeMap<String, Vec<Value>> =
             gb_observability::interactive::InteractiveSessions::open(&workspace)
-                .list_between(since, to)?
+                .list_between(from, to)?
                 .into_iter()
                 .filter_map(|r| {
                     Some((
@@ -274,9 +269,9 @@ impl Join<'_> {
 
     async fn tickets(&self, sessions: Vec<Value>) -> AppResult<Vec<Value>> {
         // The tickets of the window's sessions, in the order their work is
-        // first seen; sessions that ended before it are only earlier work.
+        // first seen.
         let mut order: Vec<String> = vec![];
-        let (mut worked, mut earlier) = (vec![], vec![]);
+        let mut worked = vec![];
         for session in sessions {
             let (mut tickets, pulls) = self.named(&session);
             // A run is the work of its own subject; a conversation, of every
@@ -287,12 +282,6 @@ impl Join<'_> {
                 let subject = subject.map_or("", String::as_str);
                 tickets = self.data.item_of(subject, "tickets").into_iter().collect();
                 subject_pulls = self.data.item_of(subject, "pulls").into_iter().collect();
-            }
-            if !self.running(&session)
-                && time(&session, "ended_at").is_some_and(|end| end < self.from)
-            {
-                earlier.push((session, tickets, subject_pulls));
-                continue;
             }
             for (repo, number) in &subject_pulls {
                 let Ok(number) = number.parse::<u64>() else {
@@ -323,7 +312,7 @@ impl Join<'_> {
         for key in order {
             let (repo, number) = key.split_once('#').expect("ticket keys");
             let ticket = (repo.to_owned(), number.to_owned());
-            result.extend(self.ticket(&ticket, &worked, &earlier).await?);
+            result.extend(self.ticket(&ticket, &worked).await?);
         }
         Ok(result)
     }
@@ -332,7 +321,6 @@ impl Join<'_> {
         &self,
         ticket: &(String, String),
         worked: &[(Value, Named, Named)],
-        earlier: &[(Value, Named, Named)],
     ) -> AppResult<Option<Value>> {
         let (repo, key) = ticket;
         let view = self.owner.tickets_get_ticket(repo, key).await?;
@@ -435,33 +423,6 @@ impl Join<'_> {
                 None => work.extend(bars),
             }
         }
-        // The last thing of the ticket that ran before the window since its
-        // work started: planning before the start is no work waited on.
-        let mut previous: Option<Value> = None;
-        let mut later = |bar: Value| {
-            let end = time(&bar, "ended_at");
-            if previous.as_ref().is_none_or(|p| end > time(p, "ended_at")) {
-                previous = Some(bar);
-            }
-        };
-        for (session, tickets, links) in earlier {
-            let on_pull = views
-                .iter()
-                .any(|(r, n, ..)| links.contains(&(r.clone(), n.to_string())));
-            if !tickets.contains(ticket) && !on_pull {
-                continue;
-            }
-            let session = &part(session);
-            let review = place(session, links).is_some_and(|(_, review)| review);
-            for mut bar in self.bars(session, started) {
-                bar["kind"] = if review {
-                    json!("review")
-                } else {
-                    bar["mode"].clone()
-                };
-                later(bar);
-            }
-        }
         let mut pulls = vec![];
         for ((pull_repo, number, author, pull), (work, reviews)) in views.into_iter().zip(rows) {
             let activity = self.owner.pulls_activity(&pull_repo, number).await?;
@@ -486,18 +447,11 @@ impl Join<'_> {
             let mut jobs: BTreeMap<String, Vec<Value>> = BTreeMap::new();
             for mut a in self.attempts(&pull_repo, number).await? {
                 let end = time(&a, "finished_at").unwrap_or_else(Utc::now);
-                if end < started {
+                if end < started.max(self.from) {
                     continue;
                 }
                 clip_start(&mut a, started);
-                if end < self.from {
-                    // Only a job a runner ran was something running.
-                    if a["started_at"].is_null() {
-                        continue;
-                    }
-                    later(json!({"kind":"job","job":a["job"],"runner":a["runner"],
-                        "outcome":a["conclusion"],"started_at":a["started_at"],"ended_at":a["finished_at"]}));
-                } else if time(&a, "created_at").is_some_and(|t| t <= self.to) {
+                if time(&a, "created_at").is_some_and(|t| t <= self.to) {
                     jobs.entry(text(&a, "job").to_owned()).or_default().push(a);
                 }
             }
@@ -512,7 +466,7 @@ impl Join<'_> {
         Ok(Some(
             json!({"url":view.url,"label":format!("#{}", view.key),"title":view.title,
             "state":view.state,"created_at":view.created_at,"closed_at":view.closed_at,
-            "started_at":view.started_at,"previous":previous,"work":work,"pulls":pulls,"events":events}),
+            "started_at":view.started_at,"work":work,"pulls":pulls,"events":events}),
         ))
     }
 

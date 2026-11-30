@@ -173,6 +173,7 @@ pub fn links(record: &Value) -> Vec<Value> {
     dedupe(result)
 }
 
+/// The Activity screen's answer: the sessions and the events of the records.
 /// Lifecycle objects use the display vocabulary, not a device's command boundaries.
 pub fn build(
     members: Vec<Value>,
@@ -181,12 +182,49 @@ pub fn build(
     detail: impl Fn(&str) -> bool,
     sentence: impl Fn(&str, &[(&str, &str)]) -> String,
 ) -> Value {
-    let members: Vec<_> = members
+    let members = agents(members);
+    records.sort_by_key(|r| time(r, "timestamp"));
+    let sessions = sessions_of(&members, lifecycles, &records, detail, &sentence);
+    let events = events_of(&members, &records, &sentence);
+    json!({"members":members,"sessions":sessions,"events":events,"unsupported_event_sources":[]})
+}
+
+/// Only the sessions of [`build`], for a reader that shows no events.
+pub fn sessions(
+    members: Vec<Value>,
+    lifecycles: Vec<Value>,
+    mut records: Vec<Value>,
+    detail: impl Fn(&str) -> bool,
+    sentence: impl Fn(&str, &[(&str, &str)]) -> String,
+) -> Vec<Value> {
+    records.sort_by_key(|r| time(r, "timestamp"));
+    sessions_of(&agents(members), lifecycles, &records, detail, &sentence)
+}
+
+fn agents(members: Vec<Value>) -> Vec<Value> {
+    members
         .into_iter()
         .filter(|m| m["person_type"] != "human")
-        .collect();
+        .collect()
+}
+
+/// `records` are in timestamp order.
+fn sessions_of(
+    members: &[Value],
+    lifecycles: Vec<Value>,
+    records: &[Value],
+    detail: impl Fn(&str) -> bool,
+    sentence: &impl Fn(&str, &[(&str, &str)]) -> String,
+) -> Vec<Value> {
     let admitted = |person: &str| members.iter().any(|m| text(m, "person_id") == person);
-    records.sort_by_key(|r| time(r, "timestamp"));
+    // Each lifecycle's facts, found once rather than by a scan per lifecycle.
+    let mut by_trace: std::collections::HashMap<&str, Vec<&Value>> =
+        std::collections::HashMap::new();
+    for r in records {
+        if let Some(id) = r["trace_id"].as_str() {
+            by_trace.entry(id).or_default().push(r);
+        }
+    }
     let mut sessions = vec![];
     for lifecycle in lifecycles {
         let id = text(&lifecycle, "trace_id");
@@ -199,10 +237,11 @@ pub fn build(
         let Some(start) = time(&lifecycle, "started_at") else {
             continue;
         };
-        let facts: Vec<_> = records
-            .iter()
-            .filter(|r| r["trace_id"] == id)
-            .cloned()
+        let facts: Vec<Value> = by_trace
+            .get(id)
+            .into_iter()
+            .flatten()
+            .map(|r| (*r).clone())
             .collect();
         let end = time(&lifecycle, "ended_at").unwrap_or_else(|| {
             facts
@@ -298,6 +337,16 @@ pub fn build(
         }
     }
     sessions.sort_by_key(|r| time(r, "started_at"));
+    sessions
+}
+
+/// The Activity screen's events of `records`, which are in timestamp order.
+fn events_of(
+    members: &[Value],
+    records: &[Value],
+    sentence: &impl Fn(&str, &[(&str, &str)]) -> String,
+) -> Vec<Value> {
+    let admitted = |person: &str| members.iter().any(|m| text(m, "person_id") == person);
     let mut events = vec![];
     let mut seen = std::collections::BTreeSet::new();
     for (index, r) in records.iter().enumerate() {
@@ -419,7 +468,7 @@ pub fn build(
         ]);
         events.push(json!({"id":id,"timestamp":r["timestamp"],"person_id":text(r,"person_id"),"type":kind,"title":title,"detail":detail,"url":url,"links":event_links}));
     }
-    json!({"members":members,"sessions":sessions,"events":events,"unsupported_event_sources":[]})
+    events
 }
 /// The stretches a lifecycle actually ran: a run resumed under the same
 /// record stood still from each `stopped_at` until its resumption.

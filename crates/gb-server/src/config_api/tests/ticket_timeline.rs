@@ -334,10 +334,10 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
     assert!(ci_ticket["work"].as_array().unwrap().is_empty());
     let first_ticket = by_url(&ticket);
     assert_eq!(first_ticket["label"], "#1");
-    // Its work started when it moved into progress; what ran on it before
-    // that is not what its first wait follows.
+    // Its work started when it moved into progress. What ran before the
+    // window is not read for its first wait: the focus view shows it.
     assert!(first_ticket["started_at"].is_string(), "{first_ticket}");
-    assert!(first_ticket["previous"].is_null(), "{first_ticket}");
+    assert!(first_ticket.get("previous").is_none(), "{first_ticket}");
     let work = first_ticket["work"].as_array().unwrap();
     let talk: Vec<_> = work.iter().filter(|b| b["mode"] == "interactive").collect();
     assert_eq!(talk.len(), 2, "{first_ticket}");

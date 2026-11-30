@@ -1339,16 +1339,6 @@ export type TicketTimelineTicket = {
   closed_at: string | null;
   /** When it first moved into progress: its work, and its waits, began. */
   started_at: string;
-  /** What ran last on the ticket since its start, before the day: the day's first wait follows it. */
-  previous: {
-    kind: "workflow" | "interactive" | "review" | "job";
-    person_id?: string;
-    job?: string;
-    runner?: string | null;
-    outcome: string | null;
-    started_at: string;
-    ended_at: string;
-  } | null;
   /** Work on the ticket that belongs to none of its pull requests. */
   work: TicketTimelineBar[];
   pulls: TicketTimelinePull[];
