@@ -49,25 +49,7 @@ async fn prepare_at(
         return Ok(None);
     }
     let language = owner.language;
-    let unreachable = || anyhow::anyhow!(i18n::t(language, "cli.server.unreachable", &[]));
-    let health = owner
-        .request(reqwest::Method::GET, "/health")
-        .timeout(TIMEOUT)
-        .send()
-        .await
-        .map_err(|_| unreachable())?;
-    let health: Value = response(health)
-        .await
-        .map_err(|error| {
-            if error.is::<ServerAdvice>() {
-                error
-            } else {
-                unreachable()
-            }
-        })?
-        .json()
-        .await
-        .map_err(|_| unreachable())?;
+    let health = owner.health().await?;
     let version = health["version"].as_str().ok_or_else(|| {
         anyhow::anyhow!(i18n::t(language, "cli.server.update_invalid_version", &[]))
     })?;
@@ -283,7 +265,11 @@ mod tests {
                 .unwrap_err();
             assert_eq!(
                 error.to_string(),
-                i18n::t(language, "cli.server.unreachable", &[])
+                i18n::t(
+                    language,
+                    "cli.server.health_http_error",
+                    &[("reason", "404 Not Found")]
+                )
             );
             server.abort();
         }

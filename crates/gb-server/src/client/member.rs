@@ -8,12 +8,11 @@ use gb_observability::redaction::Redactor;
 use serde_json::{Value, json};
 use tracing::{Instrument, info_span};
 
-use super::{OwnerClient, PROOF_TIMEOUT, checked};
+use super::{OwnerClient, checked};
 use crate::{
     i18n,
     member_protocol::{MAX_ATTACHMENT, MemberRequest, Result as Reply},
 };
-use std::time::Duration;
 
 mod git;
 
@@ -44,7 +43,7 @@ pub async fn run(mut arguments: Vec<String>) -> anyhow::Result<u8> {
             explicit.is_none(),
             i18n::t(language, "cli.member.client.remote_workspace", &[])
         );
-        remote_workspace_id(&owner, language).await?
+        remote_workspace_id(&owner).await?
     };
     let response = owner
         .request(reqwest::Method::GET, "/member/redaction-keys")
@@ -183,26 +182,15 @@ pub async fn run(mut arguments: Vec<String>) -> anyhow::Result<u8> {
     print(result)
 }
 
-async fn remote_workspace_id(owner: &OwnerClient, language: &str) -> anyhow::Result<String> {
-    remote_workspace_id_with_timeout(owner, language, PROOF_TIMEOUT).await
-}
-
-async fn remote_workspace_id_with_timeout(
-    owner: &OwnerClient,
-    language: &str,
-    timeout: Duration,
-) -> anyhow::Result<String> {
-    let health = owner
-        .health_with_timeout(timeout)
-        .await
-        .ok_or_else(|| anyhow::anyhow!(i18n::t(language, "cli.server.unreachable", &[])))?;
+async fn remote_workspace_id(owner: &OwnerClient) -> anyhow::Result<String> {
+    let health = owner.health().await?;
     health["workspace_id"]
         .as_str()
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
         .ok_or_else(|| {
             anyhow::anyhow!(i18n::t(
-                language,
+                owner.language,
                 "cli.member.client.remote_workspace_required",
                 &[]
             ))
@@ -597,43 +585,48 @@ mod tests {
 
     #[tokio::test]
     async fn remote_workspace_guidance_distinguishes_health_failure_from_missing_selection() {
-        for (status, body, expected) in [
-            (StatusCode::OK, r#"{"workspace_id":"hub-workspace"}"#, ""),
+        use std::time::Duration;
+
+        const WORKSPACE: &str = r#"{"workspace_id":"hub-workspace"}"#;
+        let selection = "cli.member.client.remote_workspace_required";
+        for (status, body, key, reason) in [
+            (StatusCode::OK, WORKSPACE, "", ""),
+            (StatusCode::OK, "delayed", "", ""),
+            (StatusCode::OK, r#"{"workspace_id":null}"#, selection, ""),
+            (StatusCode::OK, r#"{"workspace_id":""}"#, selection, ""),
+            (StatusCode::OK, "{}", selection, ""),
+            (StatusCode::OK, r#"{"workspace_id":42}"#, selection, ""),
             (
-                StatusCode::OK,
-                r#"{"workspace_id":null}"#,
-                "cli.member.client.remote_workspace_required",
+                StatusCode::UNAUTHORIZED,
+                r#"{"message":"Access was refused"}"#,
+                "cli.server.health_http_error",
+                "401 Unauthorized (Access was refused)",
             ),
-            (
-                StatusCode::OK,
-                r#"{"workspace_id":""}"#,
-                "cli.member.client.remote_workspace_required",
-            ),
-            (
-                StatusCode::OK,
-                "{}",
-                "cli.member.client.remote_workspace_required",
-            ),
-            (
-                StatusCode::OK,
-                r#"{"workspace_id":42}"#,
-                "cli.member.client.remote_workspace_required",
-            ),
-            (StatusCode::UNAUTHORIZED, "{}", "cli.server.unreachable"),
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "{}",
-                "cli.server.unreachable",
+                "cli.server.health_http_error",
+                "500 Internal Server Error",
             ),
-            (StatusCode::OK, "not json", "cli.server.unreachable"),
-            (StatusCode::OK, "slow", "cli.server.unreachable"),
+            (
+                StatusCode::OK,
+                "not json",
+                "cli.server.health_failed",
+                "error decoding response body",
+            ),
+            (StatusCode::OK, "timeout", "cli.server.health_timeout", ""),
         ] {
             let app = Router::new().route(
                 "/-/guildbotics/api/health",
                 get(move || async move {
-                    if body == "slow" {
-                        tokio::time::sleep(Duration::from_millis(400)).await;
-                    }
+                    let body = match body {
+                        "delayed" => {
+                            tokio::time::sleep(Duration::from_secs(3)).await;
+                            WORKSPACE
+                        }
+                        "timeout" => std::future::pending().await,
+                        _ => body,
+                    };
                     (status, body).into_response()
                 }),
             );
@@ -645,34 +638,69 @@ mod tests {
                 listener.local_addr().unwrap()
             );
             let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-            let owner = OwnerClient {
+            let mut owner = OwnerClient {
                 http: super::super::http().unwrap(),
                 base,
                 token: "fixture".into(),
                 language: "en",
             };
-            let (languages, timeout) = if body == "slow" {
-                (&["en"][..], Duration::from_millis(200))
+            let languages: &[_] = if matches!(body, "delayed" | "timeout") {
+                &["en"]
             } else {
-                (&["en", "ja"][..], PROOF_TIMEOUT)
+                &["en", "ja"]
             };
             for &language in languages {
-                let result = remote_workspace_id_with_timeout(&owner, language, timeout).await;
-                if expected.is_empty() {
+                owner.language = language;
+                let result = remote_workspace_id(&owner).await;
+                if key.is_empty() {
                     assert_eq!(result.unwrap(), "hub-workspace");
-                } else {
-                    let message = result.unwrap_err().to_string();
-                    assert_eq!(message, i18n::t(language, expected, &[]));
-                    assert!(!message.contains("--workspace"));
-                    assert!(!message.contains(expected));
+                    continue;
                 }
+                let message = result.unwrap_err().to_string();
+                let expected = i18n::t(language, key, &[("reason", "<reason>")]);
+                assert_ne!(expected, key);
+                if let Some((prefix, suffix)) = expected.split_once("<reason>") {
+                    let detail = message
+                        .strip_prefix(prefix)
+                        .and_then(|value| value.strip_suffix(suffix));
+                    assert!(
+                        detail.is_some_and(|value| value.starts_with(reason)),
+                        "{message}"
+                    );
+                } else {
+                    assert_eq!(message, expected);
+                }
+                assert!(!message.contains("--workspace"));
             }
             server.abort();
-            let error = remote_workspace_id(&owner, "en").await.unwrap_err();
-            assert_eq!(
-                error.to_string(),
-                i18n::t("en", "cli.server.unreachable", &[])
-            );
         }
+    }
+
+    #[tokio::test]
+    async fn remote_workspace_reports_health_disconnect() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let owner = OwnerClient {
+            http: super::super::http().unwrap(),
+            base: format!(
+                "http://{}/-/guildbotics/api",
+                listener.local_addr().unwrap()
+            ),
+            token: "fixture".into(),
+            language: "en",
+        };
+        let server = tokio::spawn(async move {
+            let (connection, _) = listener.accept().await.unwrap();
+            drop(connection);
+        });
+        let message = remote_workspace_id(&owner).await.unwrap_err().to_string();
+        let expected = i18n::t(
+            owner.language,
+            "cli.server.health_failed",
+            &[("reason", "error sending request")],
+        );
+        assert!(message.starts_with(&expected), "{message}");
+        server.await.unwrap();
     }
 }
