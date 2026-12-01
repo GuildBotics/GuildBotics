@@ -171,8 +171,15 @@ async fn waiting_eligibility_and_comment_changes_are_reread() {
     TicketAgent::comment(&f.service, &url, "Answered", None)
         .await
         .unwrap();
+    // The member's comment alone answers nothing; the run that wrote it does.
     assert!(
-        !TicketAgent::can_receive_work(&f.service, &url, &RunHistory::default())
+        TicketAgent::can_receive_work(&f.service, &url, &RunHistory::default())
+            .await
+            .unwrap()
+    );
+    let answered = RunHistory::new(vec![ran_now(&url, "").await]);
+    assert!(
+        !TicketAgent::can_receive_work(&f.service, &url, &answered)
             .await
             .unwrap()
     );

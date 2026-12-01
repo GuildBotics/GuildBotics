@@ -2443,3 +2443,68 @@ async fn a_failure_notice_calls_no_one_and_holds_only_its_member() {
     );
     assert!(selector.next().await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn a_hold_is_recorded_even_when_its_notice_cannot_be_posted() {
+    let mut f = Fixture::new().await;
+    for category in ["unknown", "rate_limited"] {
+        let task = f.task().await;
+        f.ticket.faults.fail("comment", ServiceError::Failed);
+        *f.runner.failure.lock().unwrap() = Some(guest(category));
+        let selector = f.selector("routine");
+        let trace = f.trace("routine");
+        let _ = selector
+            .run(&task, selector.invocation(&task).unwrap(), &trace, 5)
+            .await;
+        f.ticket.faults.clear();
+        assert!(f.comments(&task).await.is_empty());
+        // Nothing was posted, so no one is told; the hold still holds.
+        assert!(f.runner.stops.lock().unwrap().is_empty());
+        let held = f
+            .runner
+            .evidence
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| e["type"] == HELD)
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            held["payload"]["status"]["reason"],
+            if category == "unknown" {
+                "failed"
+            } else {
+                category
+            }
+        );
+        assert_eq!(
+            held["payload"]["target"]["url"],
+            task.url.as_deref().unwrap()
+        );
+        assert!(held["payload"].get("url").is_none());
+        assert!(
+            selector.candidates().await.unwrap().is_empty(),
+            "{category}"
+        );
+        f.remove_ticket(task.url.as_deref().unwrap()).await;
+        f = f.reset_case();
+    }
+    // The review limit's draft conversion fails and so does its notice.
+    let mut pull = f.pull().await;
+    pull.trigger_reason = Some(REVIEW_LIMIT.into());
+    f.code
+        .faults
+        .fail("convert_pull_request_to_draft", ServiceError::Failed);
+    f.code.faults.fail("comment", ServiceError::Failed);
+    f.selector("routine").hand_over(&pull).await;
+    f.code.faults.clear();
+    let records = f.runner.records.lock().unwrap().clone();
+    assert_eq!(records.len(), 1);
+    let held = &records[0].provider_evidence[0];
+    assert_eq!(held["type"], HELD);
+    assert_eq!(held["payload"]["status"]["reason"], "failed");
+    assert!(held["payload"].get("url").is_none());
+    let history = history("aiko", &records);
+    let run = history.of(pull.url.as_deref().unwrap()).next().unwrap();
+    assert!(run.hold(pull.url.as_deref().unwrap()).is_some());
+}

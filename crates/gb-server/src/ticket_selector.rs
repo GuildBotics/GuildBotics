@@ -472,18 +472,20 @@ impl Selector<'_> {
             retry_at,
             retry_text,
         );
-        if let Ok(url) = self.comment(task, &body, &status).await {
-            if let Err(error) = self
-                .runner
-                .evidence(trace.id(), HELD, held(task, &status, &url))
-            {
-                tracing::warn!("cannot record the failed run's hold: {error:#}");
-            }
-            if !limited && !task.repair && self.source != "manual" {
-                self.runner
-                    .notify(WorkStop::of(task, "failed", trace.id(), &url), trace)
-                    .await;
-            }
+        // The hold is the run's record whether or not the notice could be
+        // posted; only a posted notice gives it a comment to link.
+        let comment = self.comment(task, &body, &status).await;
+        let url = comment.as_deref().unwrap_or_default();
+        if let Err(error) = self
+            .runner
+            .evidence(trace.id(), HELD, held(task, &status, url))
+        {
+            tracing::warn!("cannot record the failed run's hold: {error:#}");
+        }
+        if comment.is_ok() && !limited && !task.repair && self.source != "manual" {
+            self.runner
+                .notify(WorkStop::of(task, "failed", trace.id(), url), trace)
+                .await;
         }
         if limited {
             let trace = rate_limit_attributes(retry_at, retry_text)
@@ -547,7 +549,6 @@ impl Selector<'_> {
         let comment_failed = comment.is_err();
         let comment_url = comment.map(|c| c.view.url).unwrap_or_default();
         if reason == "failed"
-            && !comment_failed
             && let Err(error) =
                 self.runner
                     .held(&trace, task, self.source, held(task, &notice, &comment_url))
@@ -612,9 +613,14 @@ impl MentionCompletions {
 /// request until someone else speaks or the limit is over.
 pub const HELD: &str = "work_held";
 
+/// `comment_url` is the notice's, empty when it could not be posted.
 fn held(task: &Task, status: &WorkflowStatus, comment_url: &str) -> Value {
-    json!({"target":{"kind":if task.pull_request_url.is_some() {"pull_request"} else {"ticket"},
-        "url":task.url},"status":status.payload(),"url":comment_url})
+    let mut held = json!({"target":{"kind":if task.pull_request_url.is_some() {"pull_request"} else {"ticket"},
+        "url":task.url},"status":status.payload()});
+    if !comment_url.is_empty() {
+        held["url"] = json!(comment_url);
+    }
+    held
 }
 
 /// What the member's run records say about each ticket and pull request:
