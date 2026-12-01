@@ -601,16 +601,14 @@ class CliAgentBrain(Brain):
                 )
 
                 session_id = event.provider_session_id
+                progressed = event.kind in _CHECKPOINT_KINDS
                 if (
                     conversation.healthy
                     and session_id
                     and session_id == conversation.provider_session_id
                     and (
                         session_id != checkpointed
-                        or (
-                            event.kind in _CHECKPOINT_KINDS
-                            and time.monotonic() >= checkpoint_at
-                        )
+                        or (progressed and time.monotonic() >= checkpoint_at)
                     )
                 ):
                     checkpoint = replace(
@@ -618,18 +616,25 @@ class CliAgentBrain(Brain):
                         provider=adapter_name,
                         provider_turn_id=event.provider_turn_id
                         or conversation.provider_turn_id,
-                        context_cursor=context.context_cursor
-                        or conversation.context_cursor,
+                        # A session only named has been fed none of the thread
+                        # yet: what it holds advances once it has taken the turn.
+                        context_cursor=(
+                            context.context_cursor or conversation.context_cursor
+                            if progressed
+                            else conversation.context_cursor
+                        ),
                         last_event_id=context.event_id,
                         last_run_id=context.run_id,
                     )
                     try:
                         await store.checkpoint(checkpoint)
-                        checkpointed = session_id
                     except HostCallError as exc:
                         get_logger().warning(
                             "The host did not checkpoint the session: %s", exc
                         )
+                    # A refused checkpoint waits for the next interval too,
+                    # rather than going again with every event.
+                    checkpointed = session_id
                     checkpoint_at = time.monotonic() + _SESSION_CHECKPOINT_SECONDS
 
             try:

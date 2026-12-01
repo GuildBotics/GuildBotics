@@ -1313,6 +1313,102 @@ mod tests {
 
     #[cfg(feature = "server")]
     #[tokio::test]
+    async fn a_forced_stop_takes_the_result_without_waiting_for_an_accepted_write() {
+        use super::super::{
+            execution,
+            relay::tests::{TestRelay, paired_relays},
+        };
+        use gb_environment::broker::{Broker, Handler, Invocation, Request};
+        use std::sync::Arc;
+
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let relay_stop = CancellationToken::new();
+            let mut drivers = tokio::task::JoinSet::new();
+            let TestRelay {
+                hub,
+                runner,
+                mut hub_in,
+                ..
+            } = paired_relays(BTreeSet::new(), &relay_stop, &mut drivers).await;
+            let started = Arc::new(tokio::sync::Notify::new());
+            // A write that never finishes on its own.
+            let handler: Handler = {
+                let started = started.clone();
+                Arc::new(move |_arguments, _stdin, _invocation| {
+                    let started = started.clone();
+                    Box::pin(async move {
+                        started.notify_one();
+                        std::future::pending().await
+                    })
+                })
+            };
+            let broker = Broker::native(
+                Invocation {
+                    chat_subject: None,
+                    repair: false,
+                    person_id: "aiko".into(),
+                    run_id: "run".into(),
+                    trace_id: "trace".into(),
+                    work_kind: "ticket".into(),
+                    work_identity: "ticket".into(),
+                    cwd: "/clones/work".into(),
+                    access: gb_wire::CommandAccess {
+                        read_only: false,
+                        inspects: vec![],
+                    },
+                },
+                handler,
+            );
+            let grant = broker.activate().await;
+            let _write = tokio::spawn({
+                let broker = broker.clone();
+                async move {
+                    broker
+                        .execute(Request {
+                            arguments: vec!["publish".into(), "--person=aiko".into()],
+                            stdin: String::new(),
+                            turn_grant: grant,
+                        })
+                        .await
+                }
+            });
+            started.notified().await;
+            let stop = runtime::Stop::default();
+            let commands = guest_process::Channel::new();
+            let hub_side =
+                execution::run_commands(&hub, &mut hub_in, &commands, &stop, Some(&broker), None);
+            let runner_side = async {
+                runner
+                    .send_control(
+                        &wire::encode(
+                            Control::Finish {
+                                reply: Err(RemoteFailure::Runtime("fixture".into())),
+                            },
+                            &[],
+                        )
+                        .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                tokio::task::yield_now().await;
+                stop.cancelled.cancel();
+            };
+            let (packet, ()) = tokio::join!(hub_side, runner_side);
+            assert!(matches!(
+                wire::decode(&packet.unwrap()).unwrap(),
+                (Control::Finish { reply: Err(_) }, [])
+            ));
+            relay_stop.cancel();
+            while let Some(result) = drivers.join_next().await {
+                result.unwrap();
+            }
+        })
+        .await
+        .expect("a forced stop must not wait for the write");
+    }
+
+    #[cfg(feature = "server")]
+    #[tokio::test]
     async fn stopping_or_timing_out_returns_session_files_before_acknowledging_and_cleaning_up() {
         use super::super::{
             execution::{self, Output, RestoredFiles},

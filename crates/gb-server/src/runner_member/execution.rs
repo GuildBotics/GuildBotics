@@ -294,6 +294,11 @@ pub(super) async fn run_commands(
     loop {
         tokio::select! {
             () = stop.cancelled.cancelled(), if stopping.is_none() => {
+                // A cancelled run waits for no write: its result is taken as
+                // it came.
+                if let Some(packet) = finished.take() {
+                    return Ok(packet);
+                }
                 relay.send_control(&wire::encode(Control::Stop, &[]).map_err(io)?)
                     .await.map_err(|_| DispatchFailure::Interrupted)?;
                 stopping = Some(Instant::now() + std::time::Duration::from_secs(60));

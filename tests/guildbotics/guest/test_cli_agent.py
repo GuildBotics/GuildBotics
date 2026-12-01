@@ -332,6 +332,81 @@ async def test_a_turn_interrupted_for_a_stop_keeps_its_session_for_the_next_run(
     ]
 
 
+@pytest.mark.asyncio
+async def test_a_named_session_keeps_the_cursor_and_a_refused_save_is_not_repeated(
+    tmp_path, monkeypatch, window
+):
+    """A session the provider has only named is saved with the cursor it had:
+    it has been fed none of the thread yet. Only progress advances the cursor.
+    A save the host refuses waits for the next interval rather than going
+    again with every event."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from guildbotics.intelligences.agent_runtime.wire import HostCallError
+
+    session_id = "chat-session"
+    saved: list[tuple[str, str]] = []
+    refuse = False
+
+    async def checkpoint(_store, record):
+        if refuse:
+            saved.append(("refused", record.context_cursor))
+            raise HostCallError("refused", "Invalid provider session ID.")
+        saved.append((record.provider_session_id, record.context_cursor))
+
+    monkeypatch.setattr(cli_agent.ClientConversationStore, "checkpoint", checkpoint)
+    monkeypatch.setattr(cli_agent, "time", SimpleNamespace(monotonic=lambda: 100.0))
+
+    def event(kind, name):
+        return agent_models.AgentEvent(kind, name, provider_session_id=session_id)
+
+    async def run_turn(prompt, context, conversation, emit):
+        nonlocal refuse
+        conversation.provider_session_id = session_id
+        await emit(event(agent_models.AgentEventKind.TURN, "session_ready"))
+        assert saved == [(session_id, "")]
+        saved.clear()
+        conversation.provider_session_id = "other-session"
+        session = "other-session"
+        refuse = True
+        for name in ("delta", "delta", "completed"):
+            await emit(
+                agent_models.AgentEvent(
+                    agent_models.AgentEventKind.ASSISTANT,
+                    name,
+                    provider_session_id=session,
+                )
+            )
+        assert saved == [("refused", "C1")]
+        return agent_models.AgentTerminalResult(
+            output="done", events=(), provider_session_id=session
+        )
+
+    monkeypatch.setattr(
+        cli_agent,
+        "create_native_adapter",
+        lambda _: SimpleNamespace(run_turn=run_turn, close=AsyncMock()),
+    )
+    brain = cli_agent.CliAgentBrain("aiko", "agent", _test_logger())
+    key = agent_models.ConversationKey("aiko", "grok", "chat", "thread")
+    context = agent_models.AgentExecutionContext(
+        person_id="aiko",
+        run_id="run",
+        cwd=tmp_path,
+        conversation_key=key,
+        context_cursor="C1",
+    )
+    result = await brain._execute_native_turn(
+        input="answer the thread",
+        configured={},
+        context=context,
+        adapter_name="grok",
+        records=cli_agent._TurnRecords(window),
+    )
+    assert result.stdout == "done"
+
+
 @pytest.mark.parametrize(
     ("mapping_value", "adapter"),
     [

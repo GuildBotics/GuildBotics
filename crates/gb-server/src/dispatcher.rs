@@ -452,7 +452,13 @@ impl Dispatcher {
         } else {
             Work::hub_only(allocation)
         };
-        let (placement, registration) = hub.reserve(branvil, request, cancelled).await?;
+        // A run still waiting for a machine when the stop interrupts it has
+        // nothing to save, and leaves its place in the queue.
+        let (placement, registration) = tokio::select! {
+            biased;
+            () = command.interrupted.cancelled() => return Err(DispatchFailure::InterruptedForStop),
+            reserved = hub.reserve(branvil, request, cancelled) => reserved?,
+        };
         Ok(Some((placement, registration)))
     }
 
@@ -874,11 +880,15 @@ mod tests {
         )).unwrap();
 
         let workflow = "workflows/ticket_driven_workflow";
-        let invocation = input(json!({
+        let invocation: gb_wire::WorkflowInvocation = input(json!({
             "command": workflow, "person_id": person, "source": "routine",
             "trigger_type": "ticket", "payload": {"ticket_url": ticket},
             "work": {"kind": "ticket", "identity": ticket},
         }));
+        let waiting = dispatcher
+            .prepare(workflow, invocation.clone(), "c".repeat(32).as_str())
+            .await
+            .unwrap();
         let command = dispatcher
             .prepare(workflow, invocation, "a".repeat(32).as_str())
             .await
@@ -893,6 +903,18 @@ mod tests {
         );
 
         let cancelled = CancellationToken::new();
+        // A patrol run still waiting for a runner when the stop interrupts it
+        // waits no longer, and leaves the queue to the run behind it.
+        let mut interrupted =
+            Box::pin(dispatcher.admit_vm(&hub, &branvil, &waiting, &device, &cancelled));
+        assert!(futures_util::poll!(interrupted.as_mut()).is_pending());
+        waiting.interrupted.cancel();
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(2), interrupted)
+                .await
+                .unwrap(),
+            Err(DispatchFailure::InterruptedForStop)
+        ));
         let mut admission =
             Box::pin(dispatcher.admit_vm(&hub, &branvil, &command, &device, &cancelled));
         assert!(

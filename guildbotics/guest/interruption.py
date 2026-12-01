@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import signal
+from contextlib import suppress
+from types import FrameType
 
 _requested = False
 
@@ -23,10 +25,19 @@ def requested() -> bool:
 def interrupt_on_request(task: asyncio.Task[object]) -> None:
     """Cancel ``task``, the command, when the host asks for an interrupt."""
 
+    loop = asyncio.get_running_loop()
+
     def interrupt() -> None:
         global _requested
         if not _requested:
             _requested = True
             task.cancel()
 
-    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, interrupt)
+    def requested_by_host(_signum: int, _frame: FrameType | None) -> None:
+        # Once the loop has ended the command is over and its reply is on its
+        # way: the request comes too late to change it, and must not end the
+        # process before the reply is written.
+        with suppress(RuntimeError):
+            loop.call_soon_threadsafe(interrupt)
+
+    signal.signal(signal.SIGTERM, requested_by_host)
