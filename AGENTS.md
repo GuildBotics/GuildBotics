@@ -111,7 +111,7 @@ Rustの入口へ向ける形で残す。サーバーには `cargo build --locked
 同じ example 内の製品クライアントを使い、実行ファイル hash の照合を保持する。
 その他の CLI 操作は `GUILDBOTICS_BLACKBOX_CLI` の製品バイナリを直接使う。サーバー単独の黒箱テストも CI で実行する。worktree の選定と guest のコピーをつなぐ検査は、マージ後の `rust-cli-blackbox` で `worktree-list` をビルドして実行する。
 desktop journey は Rust HTTP API と一時 vault で実行する。golden の本番コピー比較は
-CI に含めず、新しい本番コピーを用意し、Rust のサーバーで golden を記録してからワークフローで比較する。隔離環境を含むjourneyと画面の目視は利用者の立ち会いで行う。
+CI に含めず、新しい本番コピーを用意し、Rust のサーバーで golden を記録してからワークフローで比較する。実 microVM を起動する journey は利用者の立ち会いで行う。
 Branvilの画面E2Eは継続する。
 
 CLIを変更したら `cargo run --locked -p guildbotics -- generate-cli-reference` で [CLIリファレンス](docs/cli_reference.md) を再生成し、READMEの例も照合する。同梱コマンドの仕様を変更したらカスタムコマンドガイドの両言語を確認する。Hubのスクリプトは `sh -n scripts/hub-server.sh` と `cargo nextest run --locked -p guildbotics --test main -E 'test(/^hub_server::/)'` で検査し、LaunchAgentの実登録は承認を得て行う。Branvilの実microVMは `GUILDBOTICS_REAL_EXECUTOR=1` の任意実行。
@@ -139,7 +139,10 @@ desktop TypeScript 開発時の品質確認:
 - 純粋関数、入力変換、API payload 生成、trace / scheduler 表示ロジックなどの分岐を変更した場合は Vitest のユニットテストを追加・更新する
 - 重複コード抑止は `npm run duplicates` (`jscpd`) を使う。重複検出を避けるためだけの不自然な分割ではなく、UI とロジックの責務が自然に分かれる形へ整理する
 - 生成物を frontend 品質チェックへ巻き込まない。対象は `desktop/src` と frontend 設定ファイルを基本とする
-- 実ブラウザ + 実 backend を貫く critical user journey（setup→作成 / scheduler start-stop / command 実行+ストリーム / diagnostics / backend down→retry）を変更したら、`desktop/e2e/*.spec.ts` の該当 Playwright journey を更新する。E2E は `npm run quality` / push CI には含めず、ローカルの `npm run e2e` または専用の `Desktop E2E` workflow で実行する（command 実行+ストリームは隔離環境を持てる端末で `GUILDBOTICS_E2E_ENVIRONMENT_FROM` を指定したときだけ走る）
+- 実ブラウザ + 実 backend を貫く critical user journey（setup→作成 / scheduler start-stop / command 実行+ストリーム / diagnostics / backend down→retry）を変更したら、`desktop/e2e/*.spec.ts` の該当 Playwright journey を更新する
+- 画面での利用者の操作や見た目を変える PR では、push の前に関係する Playwright spec をメンバーの隔離環境で実行する。手順は [desktop の E2E](desktop/README.md#隔離環境での実行) に従う。全量を実行するのは、明示的な依頼または目的と費用を示したうえでの承認がある場合に限る
+- 見た目を変えたら、対象画面を撮影して自分で確認する。人に確認してもらう必要がある場合は、画像をチケットか PR に添付する
+- Windows の対話など、作業中の端末で実行できない場合は、`guildbotics run ask --cwd <リポジトリ>` で作業ツリーの写しを隔離環境に渡して検証を依頼する。実行できなかった spec と理由を PR に記録する
 - E2E に振る舞いパターンを総当たりで持ち込まない。分岐網羅は Vitest の unit / component（mock 境界）に置き、Playwright は jsdom では検証できない実ブラウザ + 実ワイヤ契約（`client.ts ↔ Rust HTTP API ↔ events`）+ 実ファイル書き込みに絞る
 
 ## テスト実装の考え方
@@ -150,7 +153,7 @@ desktop TypeScript 開発時の品質確認:
 
 - Unit test を最も厚くする。純粋関数、入力変換、validator、payload 生成、状態遷移、エラー変換、ファイル解決順はまず unit test で網羅する
 - Component / service integration test は、UI 操作、API endpoint、config 書き込み、runtime lifecycle など境界をまたぐ主要 workflow に限定して追加する
-- ブラウザ E2E（Playwright, `desktop/e2e/`）は lean-but-real。実ブラウザ engine + 実 Local API backend でしか検証できない critical user journey（setup→実ファイル書き込み、scheduler start/stop、command 実行+`/events` ストリーム、diagnostics、backend down→retry）に絞り、振る舞いパターンの総当たりはしない（分岐網羅は unit / component に委譲）。通常の push CI には含めず、ローカルの `npm run e2e` または専用の `Desktop E2E` workflow で実行する
+- ブラウザ E2E（Playwright, `desktop/e2e/`）は lean-but-real。実ブラウザ engine + 実 Local API backend でしか検証できない critical user journey（setup→実ファイル書き込み、scheduler start/stop、command 実行+`/events` ストリーム、diagnostics、backend down→retry）に絞り、振る舞いパターンの総当たりはしない（分岐網羅は unit / component に委譲）。E2E は `npm run quality` と通常の push CI の対象外で、専用の `Desktop E2E` workflow が別にある。PR の push 前の確認は「desktop TypeScript の品質確認」に従う
 - LLM、GitHub、Slack、外部 CLI などへの実通信は通常 CI のテストに入れない。既存抽象化、stub、mock、fixture を使い、送信 payload、判定結果、エラー処理を検証する
 - どのテストも既定で 120 秒で時間切れになり、止まらずに失敗する（`pyproject.toml` の `[tool.pytest.ini_options]` の `timeout`。pytest-timeout）。実機の隔離環境と provider CLI を使う任意実行のテストは、module の `pytestmark` に `pytest.mark.real_device("GUILDBOTICS_CONTRACT_PROBE")` のように opt-in 環境変数を渡す。このマーカーのテストは 30 分で時間切れになる
 - テストは決定論的かつ hermetic に保つ。時間・乱数・環境変数・cwd・HOME・I/O は `monkeypatch` / `tmp_path` で制御し、実 home ディレクトリや外部サービスに触れない

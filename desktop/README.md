@@ -102,23 +102,42 @@ npm run quality       # format:check + lint + typecheck + duplicates + test（E2
 
 jsdom では検証できない「実ブラウザ engine + 実 `client.ts ↔ Rust Local API ↔ /api/v1/events` + 実ファイル書き込み」を貫く critical user journey を検証します。browser-preview mode で実 backend に接続し、journeyごとに専用の一時ワークスペースとloopbackポートを使います。ブラウザはテストサーバーが同じポートで配る画面を開きます。
 
-前提:
+#### 隔離環境での実行
 
-- リポジトリのルートで `npm ci` を実行し、`rust-toolchain.toml` のRustを用意します。テストは `gb-server` の `browser-test-server` をビルドして、実HTTP APIと使い捨てのメモリ内キーチェーンを起動します。
-
-- 初回のみ chromium を取得する。
-
-  ```bash
-  cd desktop
-  npm run e2e:install
-  ```
-
-実行:
+画面での操作や見た目を変えた PR では、push 前にメンバーの隔離環境で関係する spec を指定して実行します。開発用イメージには Node.js、固定版の Rust、Chromium とそのシステム依存が入っています。`PLAYWRIGHT_BROWSERS_PATH` はイメージ内で `/opt/ms-playwright` に設定されています。リポジトリのルートから次のように実行します。
 
 ```bash
+npm ci
 cd desktop
-npm run e2e
+npm run e2e -- members.spec.ts navigation.spec.ts setup.spec.ts
 ```
+
+初回は npm と Cargo の未取得の依存をダウンロードし、Rust のビルド出力をリポジトリの `target/` に置きます。指定した spec に合わせてファイル名を置き換えてください。ファイル名を省略すると全量を実行するため、明示的な依頼または承認がある場合に限ります。
+
+見た目が変わった場合は、対象画面を撮影して画像を開いて確認します。次の例の保存先は、ワークフローでは run の成果物ディレクトリの絶対パスに置き換えます。`visual.spec.ts` の撮影範囲にない画面は、その画面を開く spec で撮影します。
+
+```bash
+# desktop/ で実行
+GUILDBOTICS_SCREENSHOT_PHASE=after GUILDBOTICS_SCREENSHOT_DIR=/path/to/artifacts/screenshots \
+  npm run e2e -- visual.spec.ts
+```
+
+`environment.spec.ts` は backend がさらに実 microVM を起動するため、メンバーの隔離環境では対象外です。`GUILDBOTICS_E2E_ENVIRONMENT_FROM` を設定せずに実行します。以下の一覧に実機での条件を記載しています。
+
+#### 端末での実行
+
+実行できる端末では、リポジトリのルートで `npm ci` を行い、`rust-toolchain.toml` の Rust を用意します。Linux では `libcap-ng-dev` などのビルド依存も必要です。初回に `desktop/` で `npm run e2e:install` を実行し、Playwright に合った Chromium を取得してから、上と同じ spec 指定で実行します。
+
+Windows の対話など `browser-test-server` や Chromium を使えない端末では、[組み込みコマンドの利用](../docs/custom_command_guide.ja.md#4-組み込みコマンドの利用)に沿って、作業中の端末から隔離環境に依頼します。依頼文には、実行する spec、撮影する画面と画像の受け渡し先、報告してほしい結果を書きます。PowerShell 7 では、メンバーとパスを実際の値に置き換えて次のように渡します。
+
+```powershell
+Get-Content -Raw -Encoding UTF8 "C:\Temp\e2e-request.txt" |
+  guildbotics run ask --person alice --cwd "C:\work\GuildBotics"
+```
+
+`--cwd` で渡す写しには未コミットの変更も含まれます。PR の確認欄には、実行した spec と結果、実行できなかった spec と理由を記録します。
+
+#### 起動と検証の範囲
 
 `npm run e2e` は最初に Chromium の起動と page 作成を preflight し、成功した場合だけ画面を build（`vite build` で `desktop/dist`）→ スタックごとに backend（temp workspace）を自動起動 → headless chromium で以下の journey を実行 → プロセスを停止します（preflight は `desktop/e2e/preflight.mjs`、ライフサイクルは `desktop/e2e/start-stack.mjs`、構成は `desktop/playwright.config.ts`）。画面は本番と同じく backend が配ります。各テストは `guildbotics open` と同じ入口から入ります。harness が owner token（temp HOME の `~/.guildbotics/data/server/<port>/owner.token`）で `POST /-/guildbotics/api/session/links` を呼び、返った入口リンクを Playwright が開いてセッションの cookie を得ます（`desktop/e2e/stack-context.ts` の `test`）。Chromium を起動できない sandbox では、journey を開始せず infrastructure failure として報告します。
 
