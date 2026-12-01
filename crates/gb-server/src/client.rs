@@ -103,18 +103,14 @@ impl OwnerClient {
     }
 
     pub(crate) async fn health(&self) -> anyhow::Result<Value> {
-        self.health_with_timeout(TIMEOUT).await
-    }
-
-    async fn health_with_timeout(&self, timeout: Duration) -> anyhow::Result<Value> {
         let transport_error = |error: reqwest::Error| {
             let message = if error.is_timeout() {
-                i18n::t(self.language, "cli.run.health_timeout", &[])
+                i18n::t(self.language, "cli.server.health_timeout", &[])
             } else {
                 let reason = format!("{:#}", anyhow::Error::new(error.without_url()));
                 i18n::t(
                     self.language,
-                    "cli.run.health_failed",
+                    "cli.server.health_failed",
                     &[("reason", &reason)],
                 )
             };
@@ -122,7 +118,7 @@ impl OwnerClient {
         };
         let response = self
             .request(reqwest::Method::GET, "/health")
-            .timeout(timeout)
+            .timeout(TIMEOUT)
             .send()
             .await
             .map_err(transport_error)?;
@@ -135,7 +131,7 @@ impl OwnerClient {
             };
             anyhow::bail!(i18n::t(
                 self.language,
-                "cli.run.health_http_error",
+                "cli.server.health_http_error",
                 &[("reason", &reason)]
             ));
         }

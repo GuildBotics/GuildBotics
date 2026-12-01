@@ -1004,19 +1004,19 @@ async fn run_cli_never_falls_back_when_the_peer_cannot_confirm_the_workspace() {
             "other-workspace" | "health-wrong-shape" => ("cli.run.workspace_mismatch", &[]),
             "proof-failed" | "missing-token" => ("cli.server.unreachable", &[]),
             "health-http-error" => (
-                "cli.run.health_http_error",
+                "cli.server.health_http_error",
                 &[("reason", "503 Service Unavailable (Readiness check failed)")],
             ),
             "health-http-error-without-json" => (
-                "cli.run.health_http_error",
+                "cli.server.health_http_error",
                 &[("reason", "502 Bad Gateway")],
             ),
             "health-invalid-json" => (
-                "cli.run.health_failed",
+                "cli.server.health_failed",
                 &[("reason", "error decoding response body")],
             ),
             "disconnect" => (
-                "cli.run.health_failed",
+                "cli.server.health_failed",
                 &[("reason", "error sending request")],
             ),
             _ => unreachable!(),
@@ -1025,7 +1025,7 @@ async fn run_cli_never_falls_back_when_the_peer_cannot_confirm_the_workspace() {
             stderr.contains(&gb_server::i18n::t("en", key, values)),
             "{state}: {stderr}"
         );
-        if key.starts_with("cli.run.health_") {
+        if key.starts_with("cli.server.health_") {
             assert!(!stderr.contains("guildbotics server start"), "{stderr}");
             assert!(!stderr.contains("start GuildBotics"), "{stderr}");
         }
@@ -1051,7 +1051,7 @@ async fn run_cli_reports_health_timeout_after_the_peer_proves_its_identity() {
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8(output.stderr).unwrap();
-    let key = "cli.run.health_timeout";
+    let key = "cli.server.health_timeout";
     let expected = gb_server::i18n::t("ja", key, &[]);
     assert!(stderr.contains(&expected), "{stderr}");
     assert_ne!(expected, key);
