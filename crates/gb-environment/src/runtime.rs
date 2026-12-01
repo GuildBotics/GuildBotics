@@ -432,31 +432,13 @@ pub async fn run_once(
     boot: &Boot<'_>,
     process: &Process<'_>,
 ) -> Result<gb_wire::CommandReply, Failure> {
-    run_once_with_guest(
+    run_with_capture(
         boot,
         process,
         &crate::guest_process::Channel::new(),
         &Stop::default(),
-        None,
+        async |reply| reply,
     )
-    .await
-}
-/// Runs `process` as [`run_with_capture`] does, and has the microVM go on
-/// running the member window's processes until `broker` has settled the
-/// writes it accepted before the entry ended.
-pub async fn run_once_with_guest(
-    boot: &Boot<'_>,
-    process: &Process<'_>,
-    channel: &crate::guest_process::Channel,
-    stop: &Stop,
-    broker: Option<&crate::broker::Broker>,
-) -> Result<gb_wire::CommandReply, Failure> {
-    run_with_capture(boot, process, channel, stop, async |reply| {
-        if let Some(broker) = broker {
-            broker.settle().await;
-        }
-        reply
-    })
     .await
 }
 
