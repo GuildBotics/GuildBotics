@@ -16,6 +16,24 @@ const SHELL = {
   "GET /api/v1/admin/diagnostics": json(200, {}),
 };
 
+/** The members settings, of a team whose one member is the owner's human. */
+const MEMBERS_PATH = "/workspaces/acme/setup?section=members";
+const MEMBERS = {
+  ...SHELL,
+  "GET /-/guildbotics/api/config/status": json(200, {
+    branvil_available: true,
+    project_file_exists: true,
+    workspace_name: "acme",
+  }),
+  "GET /-/guildbotics/api/team": json(200, {
+    project: { name: "Demo", language_code: "en", language_name: "English" },
+    default_person_id: "",
+    members: [
+      { person_id: "otota", name: "Otota", person_type: "human", is_active: false, roles: [] },
+    ],
+  }),
+};
+
 const REPO = {
   path: "acme/demo",
   default_branch: "main",
@@ -120,9 +138,10 @@ describe("settings", () => {
         "aria-current",
         "page",
       );
-      expect(
-        within(sections).getByRole("link", { name: "Review and authentication" }),
-      ).toHaveAttribute("href", "/workspaces/acme/settings/repositories/members");
+      expect(within(sections).getByRole("link", { name: "Members" })).toHaveAttribute(
+        "href",
+        "/workspaces/acme/setup?section=members",
+      );
       expect(within(sections).queryByRole("link", { name: "Display" })).not.toBeInTheDocument();
       // Only this workspace's repositories.
       const list = await screen.findByRole("list", { name: "Repositories" });
@@ -134,35 +153,26 @@ describe("settings", () => {
     },
   );
 
-  it("lists the owner and agents, not runners, and creates agents", async () => {
+  it("lists the code host's members outside the team apart, without runners", async () => {
     const aiko = { name: "aiko", display_name: "Aiko", kind: "agent", accounts: [], reviewers: [] };
+    const ken = { ...aiko, name: "ken", display_name: "Ken" };
     const ci = { name: "ci", display_name: "CI", kind: "runner", accounts: [], reviewers: [] };
-    const fake = fakeApi({
-      ...SHELL,
-      "GET /api/v1/members": page([ME, aiko, ci]),
-      "POST /api/v1/members": json(201, { name: "rin", display_name: "rin", kind: "agent" }),
-    });
-    const user = userEvent.setup();
-    renderApp("/settings/repositories/members");
+    fakeApi({ ...MEMBERS, "GET /api/v1/members": page([ME, aiko, ken, ci]) });
+    renderApp(MEMBERS_PATH);
 
-    const list = await screen.findByRole("list", { name: "Members" });
-    expect(
+    const rows = (list: HTMLElement) =>
       within(list)
         .getAllByRole("listitem")
-        .map((li) => li.textContent),
-    ).toEqual([expect.stringContaining("Owner (owner)"), expect.stringContaining("Aiko (aiko)")]);
-    await user.click(screen.getByRole("button", { name: "Create member" }));
-    const form = await screen.findByRole("form", { name: "Create member" });
-    await fill(user, within(form).getByRole("textbox", { name: "Name" }), "rin");
-    // Only agents are created here: there is one owner, and runners join from their machines.
-    expect(within(form).queryByRole("combobox", { name: "Kind" })).not.toBeInTheDocument();
-    await user.click(within(form).getByRole("button", { name: "Add" }));
-    await waitFor(() => expect(fake.calls("POST", "/api/v1/members")).toHaveLength(1));
-    expect(fake.calls("POST", "/api/v1/members")[0]?.body).toEqual({
-      name: "rin",
-      display_name: "",
-      kind: "agent",
-    });
+        .map((li) => li.textContent);
+    const others = await screen.findByRole("list", { name: "Members outside this workspace" });
+    expect(rows(others)).toEqual([
+      expect.stringContaining("Aiko (aiko)"),
+      expect.stringContaining("Ken (ken)"),
+    ]);
+    // The owner is the team's human.
+    expect(rows(screen.getByRole("list", { name: "Members" }))).toEqual([
+      expect.stringContaining("Otota (otota)"),
+    ]);
   });
 
   it("creates a workspace from the sidebar's switcher and shows its task flow", async () => {
@@ -513,16 +523,15 @@ describe("settings", () => {
       ],
     };
     const fake = fakeApi({
-      ...SHELL,
+      ...MEMBERS,
       "GET /api/v1/members": [page([ME, aiko]), page([ME, withAccount])],
       "PUT /api/v1/members/aiko/accounts/github": json(200, withAccount),
       "GET /api/v1/members/aiko/tokens": page([]),
     });
     const user = userEvent.setup();
-    renderApp("/settings/repositories/members");
+    renderApp(MEMBERS_PATH);
     const row = (await screen.findByText("Aiko (aiko)")).closest("[role=listitem]") as HTMLElement;
     await user.click(within(row).getByRole("button", { name: "Edit" }));
-    await user.click(within(row).getByRole("tab", { name: "Accounts on code hosts" }));
     await fill(user, within(row).getByLabelText("GitHub token"), "gh-secret");
     await user.click(within(row).getByRole("button", { name: "Save account" }));
     await waitFor(() =>
@@ -537,62 +546,13 @@ describe("settings", () => {
     expect(screen.queryByDisplayValue("gh-secret")).not.toBeInTheDocument();
   });
 
-  it("sets a member's picture from a file, shows it wherever the member appears, and removes it", async () => {
-    const aiko = {
-      name: "aiko",
-      display_name: "Aiko",
-      kind: "agent",
-      accounts: [],
-      reviewers: [],
-      avatar_url: null,
-    };
-    const pictured = { ...aiko, avatar_url: "/api/v1/members/aiko/avatar?v=1234" };
-    const fake = fakeApi({
-      ...SHELL,
-      "GET /api/v1/members": [page([ME, aiko]), page([ME, pictured]), page([ME, aiko])],
-      "PUT /api/v1/members/aiko/avatar": json(200, pictured),
-      "DELETE /api/v1/members/aiko/avatar": json(200, aiko),
-      "GET /api/v1/members/aiko/tokens": page([]),
-    });
-    const user = userEvent.setup();
-    renderApp("/settings/repositories/members");
-    const row = (await screen.findByText("Aiko (aiko)")).closest("[role=listitem]") as HTMLElement;
-    expect(within(row).queryByRole("img")).not.toBeInTheDocument();
-    await user.click(within(row).getByRole("button", { name: "Edit" }));
-    expect(
-      within(row).queryByRole("button", { name: "Remove the picture" }),
-    ).not.toBeInTheDocument();
-    const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "aiko.png", {
-      type: "image/png",
-    });
-    await user.upload(row.querySelector("input[type=file]") as HTMLInputElement, file);
-    await waitFor(() => expect(fake.calls("PUT", "/api/v1/members/aiko/avatar")).toHaveLength(1));
-    const sent = fake.calls("PUT", "/api/v1/members/aiko/avatar")[0];
-    expect(sent?.body).toBe(file);
-    expect(sent?.headers["Content-Type"]).toBe("image/png");
-    // Every avatar of the member (the row's and the editor's) shows the picture.
-    await waitFor(() =>
-      expect(
-        within(row)
-          .getAllByRole("img")
-          .map((i) => i.getAttribute("src")),
-      ).toEqual([pictured.avatar_url, pictured.avatar_url]),
-    );
-
-    await user.click(within(row).getByRole("button", { name: "Remove the picture" }));
-    await waitFor(() =>
-      expect(fake.calls("DELETE", "/api/v1/members/aiko/avatar")).toHaveLength(1),
-    );
-    await waitFor(() => expect(within(row).queryByRole("img")).not.toBeInTheDocument());
-  });
-
   it("chooses who is asked to review every pull request a member opens, one at a time", async () => {
     const aiko = { name: "aiko", display_name: "Aiko", kind: "agent", accounts: [], reviewers: [] };
     const ken = { name: "ken", display_name: "Ken", kind: "agent", accounts: [], reviewers: [] };
     const ci = { name: "ci", display_name: "CI", kind: "runner", accounts: [], reviewers: [] };
     const asked = { ...aiko, reviewers: ["ken"] };
     const fake = fakeApi({
-      ...SHELL,
+      ...MEMBERS,
       "GET /api/v1/members": [
         page([ME, aiko, ken, ci]),
         page([ME, asked, ken, ci]),
@@ -604,10 +564,9 @@ describe("settings", () => {
       "GET /api/v1/members/ci/tokens": page([]),
     });
     const user = userEvent.setup();
-    renderApp("/settings/repositories/members");
+    renderApp(MEMBERS_PATH);
     const row = (await screen.findByText("Aiko (aiko)")).closest("[role=listitem]") as HTMLElement;
     await user.click(within(row).getByRole("button", { name: "Edit" }));
-    await user.click(within(row).getByRole("tab", { name: "Reviewers" }));
     expect(within(row).getByText("No one is asked yet.")).toBeInTheDocument();
     await user.click(
       within(row).getByRole("button", {
@@ -665,16 +624,15 @@ describe("settings", () => {
       ],
     };
     const fake = fakeApi({
-      ...SHELL,
+      ...MEMBERS,
       "GET /api/v1/members": [page([ME, aiko]), page([ME, asApp])],
       "PUT /api/v1/members/aiko/accounts/github": json(200, asApp),
       "GET /api/v1/members/aiko/tokens": page([]),
     });
     const user = userEvent.setup();
-    renderApp("/settings/repositories/members");
+    renderApp(MEMBERS_PATH);
     const row = (await screen.findByText("Aiko (aiko)")).closest("[role=listitem]") as HTMLElement;
     await user.click(within(row).getByRole("button", { name: "Edit" }));
-    await user.click(within(row).getByRole("tab", { name: "Accounts on code hosts" }));
     // The account's kind is shown and the form starts on it.
     expect(within(row).getAllByText("Token").length).toBeGreaterThan(0);
     expect(within(row).getByRole("radio", { name: "Token" })).toBeChecked();

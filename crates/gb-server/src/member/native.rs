@@ -862,6 +862,43 @@ pub(crate) async fn ensure_branvil_agents(api: &crate::api::Shared, workspace: &
     }
 }
 
+/// Has the code host show the member as its identity does: its name, and its
+/// picture when it has one. Humans act as one owner, which only a team's sole
+/// human names.
+pub(crate) async fn show_in_branvil(api: &crate::api::Shared, workspace: &Path, id: &str) {
+    let Some(data) = api.branvil.get() else {
+        return;
+    };
+    let shown = async {
+        let team = gb_config::team::Team::load(
+            &workspace.join(".guildbotics/config"),
+            &api.identity_root,
+        )?;
+        let Some(member) = team.members.iter().find(|m| m.person_id == id) else {
+            return Ok(());
+        };
+        let humans = team.members.iter().filter(|m| m.person_type == "human");
+        let account = match member.person_type.as_str() {
+            "agent" => member.person_id.clone(),
+            "human" if humans.count() == 1 => data.owner_name()?,
+            _ => return Ok(()),
+        };
+        let owner = data.owner();
+        let patch = branvil::api::members::MemberPatch {
+            display_name: member.name.clone(),
+        };
+        owner.members_update(account.clone(), patch).await?;
+        if let Some(picture) = gb_setup::avatar_in(&api.identity_root, id) {
+            let picture = tokio::fs::read(picture).await?;
+            owner.members_set_avatar(account, Some(picture)).await?;
+        }
+        anyhow::Ok(())
+    };
+    if let Err(error) = shown.await {
+        tracing::warn!("cannot show {id} in the code host as its identity does: {error:#}");
+    }
+}
+
 /// The member as the roster shows it. Agents act in Branvil by their
 /// person_id, and the human acts as Branvil's owner.
 pub(crate) fn public(member: &Value, branvil: Option<&branvil::api::DataApi>) -> PublicMember {

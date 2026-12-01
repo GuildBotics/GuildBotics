@@ -38,7 +38,7 @@ Slack への投稿・返信・リアクションと完了記録は、すべて�
 
 AI エージェントとして振る舞う Slack App（送信 + 受信）を Slack 上で作成します。画面からの半自動登録が既定の手順で、必要な scope・Socket Mode・イベント購読は GuildBotics が生成する App Manifest で設定済みになります。
 
-**設定 → 連携** の **チャット** で Slack を選んで保存します。**設定 → メンバー・巡回** でメンバーを編集し、**Slack** タブの **新規に App を登録** を選びます。
+**設定 → 連携** の **チャット** で Slack を選んで保存します。**設定 → メンバー** でメンバーを編集し、**Slack** タブの **新規に App を登録** を選びます。
 
 1. **App 名** を入力し（既定はメンバー ID）、**Slack で App を作成** を押す
    - 外部ブラウザで、manifest を適用した Slack のアプリ作成画面が開きます
@@ -106,7 +106,7 @@ Slack の OAuth リダイレクトは `http://localhost` を許可せず、ト�
 
 ## 画面での設定
 
-**設定 → メンバー・巡回** でメンバーを編集し、**Slack** タブを開きます。
+**設定 → メンバー** でメンバーを編集し、**Slack** タブを開きます。
 
 - **Slack Bot トークン**（`xoxb-...`）と **Slack App トークン**（`xapp-...`）: Slack App の設定手順で控えたトークンを入力します。保存済みのメンバーでは、空欄のままにすると保存済みのトークンが維持されます
 - **App を検証**: 保存したときに有効になる構成を Slack に問い合わせます。トークンの有効性、Bot に付与された権限、設定したチャンネルを Bot が読み取れるか（＝招待済みか）をまとめて確認します。空欄のトークンは保存済みのものが検証され、結果には「保存済みの Bot トークン」のようにどちらを検証したかが表示されます
@@ -151,7 +151,7 @@ uv run --no-sync python scripts/evaluate-chat-decision.py /path/to/evaluation.js
 
 決まった時刻の投稿は、`workflows/chat_post_command` を定期実行することで行います（投稿本文は GuildBotics カスタムコマンドの出力）。
 
-**設定 → メンバー・巡回** でメンバーを編集し、**巡回** タブの **定期実行を追加** を押します。コマンド欄を **直接入力** に切り替えて、以下のようなコマンドラインを指定します。実行時刻は 毎時 / 毎日 / 毎週 のプリセットか **詳細 cron** で指定します。
+**設定 → メンバー** でメンバーを編集し、**巡回** タブの **定期実行を追加** を押します。コマンド欄を **直接入力** に切り替えて、以下のようなコマンドラインを指定します。実行時刻は 毎時 / 毎日 / 毎週 のプリセットか **詳細 cron** で指定します。
 
 ```text
 workflows/chat_post_command channel_name=dev-chat command='examples/reports/ai_news_digest query="OpenAI OR Anthropic OR Gemini" language=ja country=JP limit=10 max_age_hours=24'

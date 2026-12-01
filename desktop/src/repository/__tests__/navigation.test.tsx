@@ -46,7 +46,7 @@ describe("workspace navigation", () => {
           ? "/workspaces"
           : entry === "switch"
             ? "/workspaces/acme/task-flow"
-            : "/settings/repositories/members",
+            : "/settings/repositories/notifications",
       );
 
       if (entry === "switch") {
@@ -83,8 +83,8 @@ describe("workspace navigation", () => {
     ],
     [
       "settings",
-      "/settings/repositories/members",
-      "/workspaces/beta/settings/repositories/members",
+      "/settings/repositories/notifications",
+      "/workspaces/beta/settings/repositories/notifications",
       "Settings",
       "Settings",
     ],
@@ -195,10 +195,10 @@ it("switches workspaces within settings even when storage cannot save the select
     throw new Error("Storage disabled");
   });
   try {
-    renderApp("/settings/repositories/members");
+    renderApp("/settings/repositories/notifications");
     await choose(userEvent.setup(), "Workspace", "beta");
     await waitFor(() =>
-      expect(window.location.pathname).toBe("/workspaces/beta/settings/repositories/members"),
+      expect(window.location.pathname).toBe("/workspaces/beta/settings/repositories/notifications"),
     );
     expect(screen.getByRole("combobox", { name: "Workspace" })).toHaveValue("beta");
   } finally {
@@ -226,7 +226,7 @@ describe("shared navigation", () => {
     ["/commands", "/commands"],
     ["/diagnostics", "/diagnostics"],
     ["/setup?section=members&tab=patrol#focus", "/setup?section=members&tab=patrol#focus"],
-    ["/settings/repositories/members", "/settings/repositories/members"],
+    ["/settings/repositories/notifications", "/settings/repositories/notifications"],
   ])("opens %s in the remembered workspace after the list loads", async (entry, target) => {
     let release!: (value: ReturnType<typeof json>) => void;
     const list = new Promise<ReturnType<typeof json>>((resolve) => {

@@ -48,7 +48,7 @@ test("follows the README's initial setup, saves the workspace, and opens Service
   });
 
   await test.step("4. Add an active member", async () => {
-    await page.getByRole("link", { name: "Members and patrol", exact: true }).click();
+    await page.getByRole("link", { name: "Members", exact: true }).click();
     await page.getByLabel("Member ID").fill("local-agent");
     await page.getByLabel("Display name").fill("Local Agent");
     await page.getByRole("combobox", { name: "Roles", exact: true }).click();
@@ -94,7 +94,7 @@ test("follows the README's initial setup, saves the workspace, and opens Service
   });
 
   const memberFile = join(ctx.configDir, "team", "members", "local-agent", "member.yml");
-  await page.getByRole("link", { name: "Members and patrol", exact: true }).click();
+  await page.getByRole("link", { name: "Members", exact: true }).click();
   const editMember = page
     .getByRole("list", { name: "Members" })
     .getByRole("button", { name: "Edit", exact: true });

@@ -85,8 +85,7 @@ test("opens the repository list and editor in the same settings layout", async (
     "LLM / AI CLI tools",
     "Agent execution environment",
     "Integrations",
-    "Members and patrol",
-    "Review and authentication",
+    "Members",
     "CI",
     "Notifications",
     "This machine",
@@ -116,11 +115,8 @@ test("opens each member screen directly and manages CI images with the agent env
   const menu = page.getByRole("navigation", { name: "Settings sections" });
   const section = (name: string) => menu.getByRole("link", { name, exact: true });
 
-  await section("Members and patrol").click();
+  await section("Members").click();
   await expect(page.getByRole("list", { name: "Members" })).toBeVisible();
-  await section("Review and authentication").click();
-  await expect(section("Review and authentication")).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("heading", { name: "Review and authentication" })).toBeVisible();
 
   await section("CI").click();
   await expect(page.getByRole("region", { name: "Network" })).toContainText("acme/demo");

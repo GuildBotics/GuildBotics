@@ -683,7 +683,8 @@ pub(crate) async fn save_member(
     member_written(&api, workspace, id, form, expected, &headers).await
 }
 
-/// Saves a member, then has the code host know the team's agents.
+/// Saves a member, then has the code host know the team's agents and show the
+/// member as saved.
 async fn member_written(
     api: &Shared,
     workspace: PathBuf,
@@ -692,12 +693,14 @@ async fn member_written(
     expected: Revisions,
     headers: &HeaderMap,
 ) -> Response {
+    let saved_id = id.clone();
     let saved = with_setup(api, workspace.clone(), move |setup| {
-        wait(setup.save_member(&id, form, &expected))
+        wait(setup.save_member(&saved_id, form, &expected))
     })
     .await;
     if saved.is_ok() {
         crate::member::native::ensure_branvil_agents(api, &workspace).await;
+        crate::member::native::show_in_branvil(api, &workspace, &id).await;
     }
     written(saved, headers)
 }
@@ -814,12 +817,16 @@ pub(crate) async fn upload_avatar(
         Ok(workspace) => workspace,
         Err(refused) => return *refused,
     };
-    let changed = with_setup(&api, workspace, move |setup| {
-        wait(setup.change_avatar(&id, &bytes, &name))
+    let changed_id = id.clone();
+    let changed = with_setup(&api, workspace.clone(), move |setup| {
+        wait(setup.change_avatar(&changed_id, &bytes, &name))
     })
     .await;
     match changed {
-        Ok(timestamp) => Json(json!({"avatar_timestamp": timestamp})).into_response(),
+        Ok(timestamp) => {
+            crate::member::native::show_in_branvil(&api, &workspace, &id).await;
+            Json(json!({"avatar_timestamp": timestamp})).into_response()
+        }
         Err(error)
             if error.is::<SetupError>()
                 || error.is::<SharedWriteBusyError>()

@@ -46,6 +46,7 @@ import {
 } from "../api/client";
 import { type AgentEnvironmentStatusResponse } from "../api/client";
 import i18n from "../i18n";
+import { fakeApi, json, ME, SESSION } from "../repository/test/fakeApi";
 import { fill } from "../test/fill";
 import {
   configStatus as baseConfigStatus,
@@ -1286,11 +1287,16 @@ async function openWorkspace(user: ReturnType<typeof userEvent.setup>, path: str
   await user.type(field, `${path}{Enter}`);
 }
 
-function renderSetupPage(path: string, strict = false, repositoriesAvailable = false) {
+function renderSetupPage(
+  path: string,
+  strict = false,
+  repositoriesAvailable = false,
+  workspace?: string,
+) {
   return renderWithProviders(
     <>
       <Notifications />
-      <SetupPage repositoriesAvailable={repositoriesAvailable} />
+      <SetupPage repositoriesAvailable={repositoriesAvailable} workspace={workspace} />
     </>,
     { router: "memory", initialPath: path, strict },
   );
@@ -2115,6 +2121,73 @@ describe("MembersSection", () => {
     await user.click(screen.getByRole("tab", { name: t("setup.members.tabs.intelligence") }));
     expect(within(footer).queryByRole("note")).not.toBeInTheDocument();
     expect(save).toBeEnabled();
+  });
+
+  it("sets what the code host keeps of a member in the member's own editor", async () => {
+    const user = userEvent.setup();
+    const alice = {
+      name: "alice",
+      display_name: "Alice",
+      kind: "agent",
+      accounts: [{ provider: "github", login: "alice-bot", kind: "token", set_at: "" }],
+      reviewers: ["owner"],
+    };
+    const bob = { ...alice, name: "bob", display_name: "Bob", accounts: [] };
+    const items = (found: unknown[]) => json(200, { items: found, next_cursor: null });
+    fakeApi({
+      "GET /api/v1/session": json(200, SESSION),
+      "GET /api/v1/members": items([ME, alice, bob]),
+      "GET /api/v1/members/alice/tokens": items([]),
+    });
+    vi.mocked(getMemberConfig).mockResolvedValue(memberConfigDetail());
+    renderSetupPage("/setup?section=members", false, true, "demo");
+
+    const members = await screen.findByRole("list", { name: t("setup.members.title") });
+    expect(await within(members).findByText("GitHub alice-bot")).toBeInTheDocument();
+    const outside = () => screen.queryByRole("list", { name: "Members outside this workspace" });
+    expect(outside()).toHaveTextContent("Bob (bob)");
+
+    await user.click(within(members).getByRole("button", { name: t("setup.members.editButton") }));
+    expect(outside()).not.toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Review and authentication" }));
+    expect(
+      await screen.findByRole("button", {
+        name: "Reviewers of alice's pull requests: owner — click to change",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Accounts on code hosts" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Tokens" })).toBeInTheDocument();
+
+    // Each change is saved by itself, so nothing looks like it saves the rest.
+    const save = { name: t("setup.members.saveButton") };
+    expect(screen.queryByRole("button", save)).not.toBeInTheDocument();
+    // A token typed here outlives a look at another tab.
+    await fill(user, screen.getByLabelText("Replace the GitHub token"), "gh-secret");
+    await user.click(screen.getByRole("tab", { name: t("setup.members.tabs.basic") }));
+    expect(screen.getByRole("button", save)).toBeEnabled();
+    await user.click(screen.getByRole("tab", { name: "Review and authentication" }));
+    expect(screen.getByLabelText("Replace the GitHub token")).toHaveValue("gh-secret");
+
+    // A member being added has nothing on the code host yet.
+    await user.click(screen.getByRole("button", { name: t("setup.members.newButton") }));
+    await user.click(screen.getByRole("tab", { name: "Review and authentication" }));
+    expect(screen.getByText(/Save the member first/)).toBeInTheDocument();
+  });
+
+  it("offers nothing of the code host to a viewer other than its owner", async () => {
+    const fake = fakeApi({
+      "GET /api/v1/session": json(200, { ...SESSION, me: { ...ME, name: "a", kind: "agent" } }),
+    });
+    renderSetupPage("/setup?section=members", false, true, "demo");
+    await screen.findByRole("list", { name: t("setup.members.title") });
+    await waitFor(() => expect(fake.calls("GET", "/api/v1/session")).toHaveLength(1));
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: t("setup.members.editButton") }));
+    expect(
+      screen.queryByRole("tab", { name: "Review and authentication" }),
+    ).not.toBeInTheDocument();
+    expect(fake.calls("GET", "/api/v1/members")).toHaveLength(0);
   });
 
   describe("member form busy state", () => {
@@ -3276,7 +3349,7 @@ describe("MembersSection", () => {
 
     await user.click(screen.getByRole("link", { name: "Workspace" }));
     expect(screen.queryByText("Carol (carol)")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("link", { name: "Members and patrol" }));
+    await user.click(screen.getByRole("link", { name: "Members" }));
 
     expect(await screen.findByText("Carol (carol)")).toBeInTheDocument();
   });

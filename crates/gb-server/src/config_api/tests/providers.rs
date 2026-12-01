@@ -101,6 +101,50 @@ async fn a_saved_agent_is_known_to_the_code_host_before_it_acts() {
     );
     running.stop().await.unwrap();
 }
+#[tokio::test]
+async fn the_code_host_shows_a_members_name_and_picture_as_they_are_saved() {
+    let f = fixture();
+    f.init().await;
+    let running = branvil(&f).await;
+    let owner = running.data.owner();
+    let shown = async |name: &str| {
+        let member = owner.members_get(name.into()).await.unwrap();
+        (member.display_name, member.avatar_url)
+    };
+    f.add(agent("agent1")).await;
+    let mut human = agent("person1");
+    human["person_type"] = "human".into();
+    human["person_name"] = "Person".into();
+    f.add(human.clone()).await;
+    // The team's one human is the code host's owner, under the owner's name.
+    assert_eq!(shown("owner1").await, ("Person".into(), None));
+
+    let mut renamed = agent("agent1");
+    renamed["person_name"] = "Renamed".into();
+    renamed["expected_revisions"] = f.get("/config/members/agent1").await["revisions"].clone();
+    let (status, body) = f.save("PUT", "/config/members/agent1", renamed).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(shown("agent1").await, ("Renamed".into(), None));
+
+    for (id, account) in [("agent1", "agent1"), ("person1", "owner1")] {
+        let (status, body) = f.upload(id, "me.png", SLACK_PICTURE).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(shown(account).await.1.is_some());
+    }
+    let pictured = shown("agent1").await.1;
+    // A save without a new picture keeps the one shown, and a picture the code
+    // host cannot show keeps the last one it could.
+    let (status, _) = f.upload("agent1", "me.png", b"not a picture").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(shown("agent1").await, ("Renamed".into(), pictured));
+
+    // With two humans in the team, neither one's name is the owner's.
+    human["person_id"] = "person2".into();
+    human["person_name"] = "Another".into();
+    f.add(human).await;
+    assert_eq!(shown("owner1").await.0, "Person");
+    running.stop().await.unwrap();
+}
 type Calls = Arc<Mutex<Vec<(String, String, BTreeMap<String, String>)>>>;
 pub(super) struct SlackDouble {
     pub(super) base: String,
