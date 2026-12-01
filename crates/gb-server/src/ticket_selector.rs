@@ -93,46 +93,28 @@ pub trait Runner: Send + Sync {
     ) -> Pending<'a, ()>;
 }
 
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct PullRequestLoad {
-    pub count: usize,
-    pub limit: u8,
-    pub deferred: bool,
-}
-
 pub struct PullRequestQuota {
-    limit: u8,
-    last: std::sync::Mutex<Option<PullRequestLoad>>,
+    pub(crate) limit: u8,
 }
 impl PullRequestQuota {
     pub fn new(limit: u8) -> Self {
-        Self {
-            limit,
-            last: std::sync::Mutex::new(None),
-        }
+        Self { limit }
     }
-    pub fn snapshot(&self) -> Option<PullRequestLoad> {
-        self.last.lock().unwrap().clone()
+    pub(crate) async fn measure(&self, code: &CodeAgent) -> Result<(usize, bool), ServiceError> {
+        let count = code.authored_open_pull_requests().await?.len();
+        Ok((count, count >= usize::from(self.limit)))
     }
-    async fn observe(&self, code: &CodeAgent) -> bool {
-        let count = match code.authored_open_pull_requests().await {
-            Ok(pulls) => pulls.len(),
+    pub(crate) async fn observe(&self, code: &CodeAgent) -> bool {
+        match self.measure(code).await {
+            Ok((_, deferred)) => deferred,
             Err(error) => {
-                *self.last.lock().unwrap() = None;
                 tracing::warn!(
                     ?error,
                     "Could not count authored open PRs; deferring new ready work"
                 );
-                return true;
+                true
             }
-        };
-        let deferred = count >= usize::from(self.limit);
-        *self.last.lock().unwrap() = Some(PullRequestLoad {
-            count,
-            limit: self.limit,
-            deferred,
-        });
-        deferred
+        }
     }
 }
 
@@ -162,9 +144,6 @@ impl Selector<'_> {
         Ok(None)
     }
     pub async fn candidates(&self) -> Result<Vec<Task>, ServiceError> {
-        if let (Some(quota), Some(code)) = (self.quota, self.code) {
-            quota.observe(code).await;
-        }
         let records = self.records()?;
         let history = history(self.person, &records);
         let mut candidates = Vec::new();

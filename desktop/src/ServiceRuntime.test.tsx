@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import {
   getConfigStatus,
+  getMemberPullRequests,
   getSchedulerStatus,
   getServiceSettings,
   getTeam,
@@ -40,6 +41,7 @@ vi.mock("./api/client", async (importOriginal) => {
     request: vi.fn(actual.request),
     getTeam: vi.fn(),
     getSchedulerStatus: vi.fn(),
+    getMemberPullRequests: vi.fn(),
     getServiceSettings: vi.fn(),
     updateServiceSettings: vi.fn(),
     getCommandOptions: vi.fn(async () => ({ options: [] })),
@@ -52,6 +54,7 @@ vi.mock("./api/client", async (importOriginal) => {
 
 const getConfigStatusMock = vi.mocked(getConfigStatus);
 const getTeamMock = vi.mocked(getTeam);
+const getMemberPullRequestsMock = vi.mocked(getMemberPullRequests);
 const getSchedulerStatusMock = vi.mocked(getSchedulerStatus);
 const startSchedulerMock = vi.mocked(startScheduler);
 const stopSchedulerMock = vi.mocked(stopScheduler);
@@ -80,6 +83,7 @@ beforeEach(() => {
     members: [{ person_id: "alice", name: "Alice", is_active: true, roles: ["developer"] }],
     default_person_id: "alice",
   });
+  getMemberPullRequestsMock.mockReset().mockResolvedValue({});
   getSchedulerStatusMock.mockReset().mockResolvedValue(runtimeStatus());
   startSchedulerMock.mockReset().mockResolvedValue(runtimeStatus());
   stopSchedulerMock.mockReset().mockResolvedValue(runtimeStatus());
@@ -594,7 +598,6 @@ describe("Service Runtime screen", () => {
           events_auth_failed_persons: ["yuki"],
           events_chat_provider: "slack",
           member_routines: [],
-          member_pull_requests: {},
         }),
       }),
     );
@@ -617,7 +620,6 @@ describe("Service Runtime screen", () => {
           events_missing_credential_persons: ["yuki"],
           events_chat_provider: "slack",
           member_routines: [],
-          member_pull_requests: {},
         }),
       }),
     );
@@ -843,24 +845,27 @@ function runtimeStatus(overrides: Partial<RuntimeStatus> = {}): RuntimeStatus {
 it("shows each member's counted PRs only while running and saves the shared limit", async () => {
   getSchedulerStatusMock.mockResolvedValue(
     runtimeStatus({
-      scheduler: runtimeUnit("scheduler", {
-        state: "running",
-        running: true,
-        member_pull_requests: {
-          alice: { count: 2, limit: 2, deferred: true },
-          bob: { count: 1, limit: 2, deferred: false },
-        },
-      }),
+      scheduler: runtimeUnit("scheduler", { state: "running", running: true }),
     }),
   );
+  getMemberPullRequestsMock.mockResolvedValue({
+    alice: { count: 2, limit: 2, deferred: true },
+    bob: { count: 1, limit: 2, deferred: false },
+    carol: { error: "No connection was made to the service." },
+  });
   const user = userEvent.setup();
   renderApp("/service");
-  expect(await screen.findByText(/Alice: 2 \/ 2 open PRs/)).toHaveTextContent(
+  await screen.findByText(t("overview.workerCard.title"));
+  const card = within(panelFor(t("overview.workerCard.title")));
+  expect(await card.findByText(/Alice: 2 \/ 2 open PRs/)).toHaveTextContent(
     t("service.pullRequestDeferred"),
   );
-  expect(screen.getByText(/bob: 1 \/ 2 open PRs/)).toHaveTextContent(
+  expect(card.getByText(/bob: 1 \/ 2 open PRs/)).toHaveTextContent(
     t("service.pullRequestAvailable"),
   );
+  expect(
+    card.getByText("carol — Could not count open PRs. No connection was made to the service."),
+  ).toBeInTheDocument();
   const input = screen.getByRole("textbox", { name: t("service.openPullRequestLimit") });
   expect(
     screen.getByText(t("overview.workerCard.title")).closest(".service-unit-panel"),
@@ -870,15 +875,19 @@ it("shows each member's counted PRs only while running and saves the shared limi
   await user.type(input, "4");
   await waitFor(() => expect(saved.max_open_pull_requests).toBe(4));
 });
-it("hides counted PRs when the service is stopped", async () => {
-  getSchedulerStatusMock.mockResolvedValue(
-    runtimeStatus({
-      scheduler: runtimeUnit("scheduler", {
-        member_pull_requests: { alice: { count: 2, limit: 2, deferred: true } },
-      }),
-    }),
-  );
+it("does not fetch PR counts while the service is stopped", async () => {
   renderApp("/service");
   await screen.findByRole("textbox", { name: t("service.openPullRequestLimit") });
-  expect(screen.queryByText(/Alice: 2 \/ 2 open PRs/)).not.toBeInTheDocument();
+  expect(getMemberPullRequestsMock).not.toHaveBeenCalled();
+});
+
+it("does not fetch PR counts on other pages while the service is running", async () => {
+  getSchedulerStatusMock.mockResolvedValue(
+    runtimeStatus({
+      scheduler: runtimeUnit("scheduler", { state: "running", running: true }),
+    }),
+  );
+  renderApp("/setup");
+  await screen.findByRole("status", { name: t("app.navStatus.service.running") });
+  expect(getMemberPullRequestsMock).not.toHaveBeenCalled();
 });

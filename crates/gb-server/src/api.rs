@@ -26,6 +26,15 @@ use crate::i18n;
 /// Asks for the language of the sentences in an answer.
 const LANGUAGE_HEADER: &str = "x-guildbotics-language";
 
+pub(crate) fn request_language(headers: &HeaderMap) -> &'static str {
+    i18n::language(
+        headers
+            .get(LANGUAGE_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or(""),
+    )
+}
+
 /// The screens' policy: scripts only from the server itself.
 use loopback_auth::CSP;
 
@@ -234,15 +243,11 @@ impl ApiError {
         headers: &HeaderMap,
     ) -> ApiError {
         let code = code.into();
-        let asked = headers
-            .get(LANGUAGE_HEADER)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
         ApiError {
             status,
             sentence: Sentence::Key(format!("app_api.errors.{code}"), vec![]),
             code,
-            language: i18n::language(asked),
+            language: request_language(headers),
             context: Box::new(json!({})),
         }
     }
@@ -446,6 +451,12 @@ routes!(
         get,
         "/scheduler/status",
         crate::service_runtime::status
+    ),
+    (
+        OwnerSession,
+        get,
+        "/service/member-pull-requests",
+        crate::service_runtime::member_pull_requests
     ),
     (
         OwnerSession,

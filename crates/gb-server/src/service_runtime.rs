@@ -2,7 +2,10 @@
 use crate::{
     service::{Outcome, Pending, Worker},
     service_settings::Settings,
+    ticket_selector::PullRequestQuota,
 };
+use branvil::agent::CodeAgent;
+use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::OnceCell;
 
@@ -209,19 +212,6 @@ impl Controller {
                 .map(|worker| worker.scheduler.heartbeats())
                 .unwrap_or_default()
         );
-        scheduler["member_pull_requests"] = serde_json::json!(
-            worker
-                .as_ref()
-                .filter(|_| status.running)
-                .map(|worker| worker
-                    .quotas
-                    .iter()
-                    .filter_map(|(person, quota)| quota
-                        .snapshot()
-                        .map(|load| (person.clone(), load)))
-                    .collect::<BTreeMap<_, _>>())
-                .unwrap_or_default()
-        );
         let events = self.service.events_status().await;
         serde_json::json!({"scheduler":scheduler,"events":events,
             "active_works":self.execution.generation().snapshot(),"has_active_work":status.running || status.state == "stopping" || !self.execution.generation().work.is_empty()})
@@ -232,6 +222,44 @@ pub(crate) async fn status(
     axum::extract::State(api): axum::extract::State<crate::api::Shared>,
 ) -> axum::Json<serde_json::Value> {
     axum::Json(api.selected().service.view().await)
+}
+pub(crate) async fn member_pull_requests(
+    axum::extract::State(api): axum::extract::State<crate::api::Shared>,
+    headers: axum::http::HeaderMap,
+) -> impl axum::response::IntoResponse {
+    let selection = api.selected();
+    let controller = &selection.service;
+    let language = crate::api::request_language(&headers);
+    let worker = {
+        let worker = controller.worker.read().await;
+        if controller.service.status().await.state == "running" {
+            worker.clone()
+        } else {
+            None
+        }
+    };
+    let mut rows = BTreeMap::<String, Value>::new();
+    if let Some(worker) = worker {
+        for (person, code) in &worker.member_code {
+            let row = if let Some(code) = code {
+                match worker.quota.measure(code).await {
+                    Ok((count, deferred)) => {
+                        json!({"count": count, "limit": worker.quota.limit, "deferred": deferred})
+                    }
+                    Err(error) => {
+                        json!({"error": crate::dispatcher::service_reason(&error, language)})
+                    }
+                }
+            } else {
+                json!({"error": crate::i18n::t(language, "app_api.errors.code_host_not_configured", &[])})
+            };
+            rows.insert(person.clone(), row);
+        }
+    }
+    (
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        axum::Json(rows),
+    )
 }
 pub(crate) async fn start(
     axum::extract::State(api): axum::extract::State<crate::api::Shared>,
@@ -348,7 +376,8 @@ pub struct NativeWorker {
     service: std::sync::OnceLock<crate::service::Service>,
     service_instance_id: String,
     scheduler: crate::scheduler::Scheduler,
-    quotas: BTreeMap<String, Arc<crate::ticket_selector::PullRequestQuota>>,
+    quota: Arc<PullRequestQuota>,
+    member_code: BTreeMap<String, Option<Arc<CodeAgent>>>,
     groups: Vec<Arc<crate::chat_receiver::Group>>,
     branvil_events: std::sync::Mutex<Option<BranvilEvents>>,
     branvil: Option<branvil::api::DataApi>,
@@ -383,7 +412,8 @@ impl NativeWorker {
         let mut listeners = BTreeMap::<String, crate::chat_receiver::Connection>::new();
         let mut groups = BTreeMap::<String, Vec<Arc<crate::chat_receiver::Receiver>>>::new();
         let mut members = vec![];
-        let mut quotas = BTreeMap::new();
+        let quota = Arc::new(PullRequestQuota::new(settings.max_open_pull_requests));
+        let mut member_code = BTreeMap::new();
         let mut missing_credentials = vec![];
         let mut chat_provider = String::new();
         for member in team
@@ -400,11 +430,8 @@ impl NativeWorker {
                 cancelled.clone(),
                 settings.event_queue.then_some(&mut listeners),
             )?;
-            let quota = Arc::new(crate::ticket_selector::PullRequestQuota::new(
-                settings.max_open_pull_requests,
-            ));
             runtime.quota = Some(quota.clone());
-            quotas.insert(member.person_id.clone(), quota);
+            member_code.insert(member.person_id.clone(), runtime.code.clone());
             runtime.generation = Some(generation.clone());
             runtime.service_run_id = Some(service_instance_id.clone());
             chat_provider.clone_from(&runtime.chat_provider);
@@ -486,7 +513,8 @@ impl NativeWorker {
                 service_instance_id,
                 scheduler,
                 branvil: native.branvil.clone(),
-                quotas,
+                quota,
+                member_code,
                 groups,
                 branvil_events: std::sync::Mutex::new(
                     native
@@ -701,6 +729,186 @@ fn wakes_patrol(notice: &branvil::events::Notice) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn http_counts_current_scoped_pull_requests_with_the_running_workers_limit() {
+        use axum::{
+            body::Body,
+            http::{Request, StatusCode},
+        };
+        use branvil::agent::port::{CreatePullRequest, TicketLink};
+        use branvil::test_support::input;
+        use gb_base::service::ServiceError;
+        use tower::ServiceExt as _;
+
+        const PATH: &str = "/service/member-pull-requests";
+        const REPO: &str = "acme/demo";
+        const OUTSIDE: &str = "elsewhere/demo";
+        let root = tempfile::tempdir().unwrap();
+        let mut native = crate::member::native::tests::fixture(root.path());
+        let branvil = branvil::test_support::Fixture::new("owner").await;
+        for (workspace, repo) in [("acme", REPO), ("elsewhere", OUTSIDE)] {
+            branvil.workspace(workspace).await;
+            branvil.repository(repo).await;
+        }
+        branvil
+            .owner
+            .assign_execution_root("acme".into(), native.workspace.clone())
+            .await
+            .unwrap();
+        native.branvil = Some(branvil.data());
+        let settings = Settings {
+            routine: false,
+            event_queue: false,
+            ..Default::default()
+        };
+        settings.write(&native.workspace).unwrap();
+        let host = Arc::new(gb_environment::Host {
+            data: native.data.clone(),
+            home: root.path().join("home"),
+            package: native.package.clone(),
+            identity_root: native.identity_root.clone(),
+        });
+        let api = Arc::new(crate::api::Api::for_test_with(
+            root.path(),
+            crate::api::Selected {
+                workspace: Some(native.workspace.clone()),
+                service: Controller::new(native.clone(), host),
+                ..Default::default()
+            },
+            &native.data,
+            8765,
+            "fixture",
+        ));
+        let token = std::fs::read_to_string(api.auth.owner_token_path()).unwrap();
+        let app = crate::api::router(api.clone());
+        let request = |method, path, language, authorized| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(format!("/-/guildbotics/api{path}"))
+                .header("host", "127.0.0.1:8765")
+                .header("x-guildbotics-language", language);
+            if authorized {
+                request = request.header("authorization", format!("Bearer {}", token.trim()));
+            }
+            app.clone().oneshot(request.body(Body::empty()).unwrap())
+        };
+        let get = |path, language| async move {
+            let response = request("GET", path, language, true).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 65536)
+                .await
+                .unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        };
+        assert_eq!(
+            request("GET", PATH, "en", false).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(get(PATH, "en").await, json!({}));
+        assert_eq!(
+            request("POST", "/scheduler/start", "en", true)
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+
+        let worker = api.selected().service.worker.read().await.clone().unwrap();
+        let code = worker.member_code["aiko"].as_ref().unwrap();
+        let outside_code = CodeAgent::new(
+            branvil.data(),
+            "elsewhere".into(),
+            "aiko".into(),
+            "Aiko".into(),
+        );
+        let interactive = branvil
+            .owner
+            .tickets_create_ticket(
+                REPO,
+                input(json!({"title":"Interactive", "interactive":true})),
+            )
+            .await
+            .unwrap();
+        let base = branvil.commit(REPO, "main", None, "README.md", "base");
+        let outside_base = branvil.commit(OUTSIDE, "main", None, "README.md", "outside");
+        let open = |repo: &str, branch: &str, parent: &str, draft, tickets| {
+            branvil.commit(repo, branch, Some(parent), &format!("{branch}.txt"), branch);
+            CreatePullRequest {
+                repository: repo.into(),
+                head: branch.into(),
+                base: "main".into(),
+                title: branch.into(),
+                body: String::new(),
+                draft,
+                tickets,
+            }
+        };
+        code.create_pull_request(open(REPO, "first", &base, false, vec![]))
+            .await
+            .unwrap();
+        outside_code
+            .create_pull_request(open(OUTSIDE, "outside", &outside_base, false, vec![]))
+            .await
+            .unwrap();
+        code.create_pull_request(open(
+            REPO,
+            "interactive",
+            &base,
+            false,
+            vec![TicketLink {
+                url: interactive.url,
+                closes: false,
+            }],
+        ))
+        .await
+        .unwrap();
+        assert!(!worker.quota.observe(code).await);
+        assert_eq!(
+            get(PATH, "en").await,
+            json!({"aiko":{"count":1,"limit":2,"deferred":false}})
+        );
+
+        code.create_pull_request(open(REPO, "second", &base, true, vec![]))
+            .await
+            .unwrap();
+        Settings {
+            max_open_pull_requests: 4,
+            ..settings
+        }
+        .write(&native.workspace)
+        .unwrap();
+        assert_eq!(
+            get(PATH, "en").await,
+            json!({"aiko":{"count":2,"limit":2,"deferred":true}})
+        );
+
+        let calls = code.faults.calls();
+        let status = get("/scheduler/status", "en").await;
+        assert!(status["scheduler"].get("member_pull_requests").is_none());
+        assert_eq!(code.faults.calls(), calls);
+
+        code.faults
+            .fail("authored_open_pull_requests", ServiceError::Unavailable);
+        assert_eq!(
+            get(PATH, "en").await,
+            json!({"aiko":{"error":"No connection was made to the service."}})
+        );
+        assert_eq!(
+            get(PATH, "ja").await,
+            json!({"aiko":{"error":"サービスへ接続できませんでした。"}})
+        );
+
+        assert_eq!(
+            request("POST", "/scheduler/stop", "en", true)
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        assert_eq!(get(PATH, "en").await, json!({}));
+        branvil.stop().await;
+    }
 
     #[tokio::test]
     async fn disabled_runners_defer_scheduler_cycles_without_recording_failures() {
@@ -1131,7 +1339,10 @@ mod tests {
             service: Default::default(),
             service_instance_id: generation.id.clone(),
             scheduler: Default::default(),
-            quotas: Default::default(),
+            quota: Arc::new(PullRequestQuota::new(
+                Settings::default().max_open_pull_requests,
+            )),
+            member_code: Default::default(),
             groups: vec![],
             branvil_events: Default::default(),
             branvil: None,

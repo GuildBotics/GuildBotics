@@ -97,7 +97,6 @@ export function runtimeUnit(
     events_missing_credential_persons: [],
     events_chat_provider: "",
     member_routines: [],
-    member_pull_requests: {},
     ...overrides,
   };
 }

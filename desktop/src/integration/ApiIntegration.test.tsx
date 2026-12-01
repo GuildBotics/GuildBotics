@@ -230,6 +230,7 @@ function serviceServer(): MockServer {
     .json("GET", "/config/status", configStatus())
     .json("GET", "/team", team())
     .json("GET", "/scheduler/status", runtimeStatus())
+    .json("GET", "/service/member-pull-requests", {})
     .json("GET", "/config/project", projectConfig())
     .json("GET", "/commands/options", { options: [] })
     .json("GET", "/commands/routine-options", { options: [] })

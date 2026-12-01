@@ -29,6 +29,7 @@ import {
   getAgentEnvironmentStatus,
   getMemoryEvents,
   getMemberConfig,
+  getMemberPullRequests,
   getProviders,
   importAvatarFromProvider,
   providerOperation,
@@ -442,6 +443,31 @@ describe("GET query parameter encoding", () => {
     expect(calls[2].url).toBe("/-/guildbotics/api/scheduler/start");
     expect(calls[2].init.method).toBe("POST");
     expect(calls[2].init.body).toBeUndefined();
+  });
+
+  it("gets live PR counts for the service worker card", async () => {
+    const counts = { alice: { count: 2, limit: 2, deferred: true } };
+    const { calls } = captureFetch(jsonResponse(counts));
+
+    expect(await getMemberPullRequests()).toEqual(counts);
+    expect(calls[0].url).toBe("/-/guildbotics/api/service/member-pull-requests");
+    expect(calls[0].init.method).toBe("GET");
+    expect(calls[0].init.body).toBeUndefined();
+  });
+
+  it("preserves a non-success response when getting live PR counts", async () => {
+    captureFetch(
+      jsonResponse(
+        { code: "forbidden", message: "Owner access required" },
+        { ok: false, status: 403 },
+      ),
+    );
+
+    await expect(getMemberPullRequests()).rejects.toMatchObject({
+      status: 403,
+      code: "forbidden",
+      message: "Owner access required",
+    });
   });
 
   it("encodes person_id for runScenarioDiagnostics", async () => {
