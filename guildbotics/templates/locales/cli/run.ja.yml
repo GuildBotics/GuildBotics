@@ -2,7 +2,9 @@ ja:
   empty_command: "コマンド名を指定してください。"
   invalid_output: "GuildBotics サーバーから返されたコマンドの結果が無効です。"
 
-  backend_required: "guildbotics run には稼働中の GuildBotics サーバーが必要です。guildbotics server start で起動してください。"
+  health_timeout: "GuildBotics サーバーが本人確認に応答した後、状態の取得が時間切れになりました。混雑している可能性があります。しばらくしてから再試行してください。"
+  health_http_error: "GuildBotics サーバーの状態 (/health) を取得できませんでした。HTTP %{reason}"
+  health_failed: "GuildBotics サーバーの状態取得 (/health) に失敗しました（%{reason}）。"
   receipt: "実行 ID: %{id}。guildbotics run --resume %{id} で結果を取り直せます。"
   workspace_mismatch: "サーバーは別のワークスペースを選んでいます。実行中の作業を終え、guildbotics server stop、guildbotics workspace use <パス>、guildbotics server start の順に切り替えてください。"
   invalid_id: "実行 ID の形式が正しくありません。"

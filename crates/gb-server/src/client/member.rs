@@ -195,7 +195,7 @@ async fn remote_workspace_id_with_timeout(
     let health = owner
         .health_with_timeout(timeout)
         .await
-        .ok_or_else(|| anyhow::anyhow!(i18n::t(language, "cli.server.unreachable", &[])))?;
+        .map_err(|_| anyhow::anyhow!(i18n::t(language, "cli.server.unreachable", &[])))?;
     health["workspace_id"]
         .as_str()
         .filter(|id| !id.is_empty())

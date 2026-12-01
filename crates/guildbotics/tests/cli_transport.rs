@@ -948,8 +948,10 @@ async fn run_cli_never_falls_back_when_the_peer_cannot_confirm_the_workspace() {
     let port = peer.listener.local_addr().unwrap().port();
     for state in [
         "other-workspace",
-        "health-error",
-        "malformed",
+        "health-http-error",
+        "health-http-error-without-json",
+        "health-invalid-json",
+        "health-wrong-shape",
         "disconnect",
         "proof-failed",
         "missing-token",
@@ -974,8 +976,19 @@ async fn run_cli_never_falls_back_when_the_peer_cannot_confirm_the_workspace() {
                 "other-workspace" => {
                     CliPeer::respond(socket, "200 OK", r#"{"workspace":"other"}"#).await
                 }
-                "health-error" => CliPeer::respond(socket, "401 Unauthorized", "{}").await,
-                "malformed" => CliPeer::respond(socket, "200 OK", "[]").await,
+                "health-http-error" => {
+                    CliPeer::respond(
+                        socket,
+                        "503 Service Unavailable",
+                        r#"{"message":"Readiness check failed"}"#,
+                    )
+                    .await
+                }
+                "health-http-error-without-json" => {
+                    CliPeer::respond(socket, "502 Bad Gateway", "Bad Gateway").await
+                }
+                "health-invalid-json" => CliPeer::respond(socket, "200 OK", "{").await,
+                "health-wrong-shape" => CliPeer::respond(socket, "200 OK", "[]").await,
                 "disconnect" => drop(socket),
                 _ => unreachable!(),
             }
@@ -987,17 +1000,118 @@ async fn run_cli_never_falls_back_when_the_peer_cannot_confirm_the_workspace() {
         assert_eq!(output.status.code(), Some(1));
         assert!(output.stdout.is_empty());
         let stderr = String::from_utf8(output.stderr).unwrap();
-        let key = match state {
-            "other-workspace" | "malformed" => "cli.run.workspace_mismatch",
-            "proof-failed" | "missing-token" => "cli.server.unreachable",
-            _ => "cli.run.backend_required",
+        let (key, values): (_, &[(&str, &str)]) = match state {
+            "other-workspace" | "health-wrong-shape" => ("cli.run.workspace_mismatch", &[]),
+            "proof-failed" | "missing-token" => ("cli.server.unreachable", &[]),
+            "health-http-error" => (
+                "cli.run.health_http_error",
+                &[("reason", "503 Service Unavailable (Readiness check failed)")],
+            ),
+            "health-http-error-without-json" => (
+                "cli.run.health_http_error",
+                &[("reason", "502 Bad Gateway")],
+            ),
+            "health-invalid-json" => (
+                "cli.run.health_failed",
+                &[("reason", "error decoding response body")],
+            ),
+            "disconnect" => (
+                "cli.run.health_failed",
+                &[("reason", "error sending request")],
+            ),
+            _ => unreachable!(),
         };
         assert!(
-            stderr.contains(&gb_server::i18n::t("en", key, &[])),
+            stderr.contains(&gb_server::i18n::t("en", key, values)),
             "{state}: {stderr}"
         );
+        if key.starts_with("cli.run.health_") {
+            assert!(!stderr.contains("guildbotics server start"), "{stderr}");
+            assert!(!stderr.contains("start GuildBotics"), "{stderr}");
+        }
         peer.expect_no_retry().await;
     }
+}
+
+#[tokio::test]
+async fn run_cli_reports_health_timeout_after_the_peer_proves_its_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = gb_base::host_path::normalize(dir.path()).unwrap();
+    let workspace = peer_workspace(&root);
+    let peer = CliPeer::bind(&root).await;
+    let mut cli = peer_cli(&root, &["run", "ask"]);
+    cli.env("GUILDBOTICS_WORKSPACE_ROOT", &workspace);
+    let running = tokio::spawn(async move { cli.output().await.unwrap() });
+    peer.prove().await;
+    let (_socket, _) = peer.authorized("GET", "health").await;
+    let output = tokio::time::timeout(Duration::from_secs(20), running)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let key = "cli.run.health_timeout";
+    let expected = gb_server::i18n::t("ja", key, &[]);
+    assert!(stderr.contains(&expected), "{stderr}");
+    assert_ne!(expected, key);
+    assert_ne!(expected, gb_server::i18n::t("en", key, &[]));
+    assert!(!stderr.contains("guildbotics server start"), "{stderr}");
+    assert!(!stderr.contains("起動してください"), "{stderr}");
+    peer.expect_no_retry().await;
+}
+
+#[tokio::test]
+async fn run_cli_continues_when_health_takes_longer_than_the_proof_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = gb_base::host_path::normalize(dir.path()).unwrap();
+    let workspace = peer_workspace(&root);
+    let caller = root.join("caller");
+    std::fs::create_dir(&caller).unwrap();
+    let peer = CliPeer::bind(&root).await;
+    let mut cli = peer_cli(&root, &["run", "ask"]);
+    cli.current_dir(&caller)
+        .env("GUILDBOTICS_WORKSPACE_ROOT", &workspace);
+    let mut running = tokio::spawn(async move { cli.output().await.unwrap() });
+    peer.prove().await;
+    let (socket, _) = peer.authorized("GET", "health").await;
+    assert!(
+        tokio::time::timeout(Duration::from_secs(3), &mut running)
+            .await
+            .is_err(),
+        "the CLI exited before the authenticated peer returned health"
+    );
+    CliPeer::respond(
+        socket,
+        "200 OK",
+        r#"{"workspace_id":"019691c2-8dc0-7654-8000-000000000042","service_instance_id":"fixture","command_time":100000}"#,
+    )
+    .await;
+    let (socket, preflight) = peer.authorized("POST", "commands/run").await;
+    assert_eq!(preflight["preflight"], true);
+    CliPeer::respond(
+        socket,
+        "200 OK",
+        &json!({"output": r#"{"read_only":true,"person":"alice","remotes":[]}"#}).to_string(),
+    )
+    .await;
+    let (socket, request) = peer.authorized("POST", "commands/run").await;
+    assert_eq!(request["preflight"], false);
+    let id = request["request_id"].as_str().unwrap();
+    CliPeer::respond(socket, "200 OK", r#"{"state":"running"}"#).await;
+    let (socket, _) = peer.authorized("GET", &format!("commands/runs/{id}")).await;
+    CliPeer::respond(
+        socket,
+        "200 OK",
+        r#"{"state":"finished","status":200,"result":{"output":"run finished"}}"#,
+    )
+    .await;
+    let output = tokio::time::timeout(Duration::from_secs(10), running)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"run finished\n");
 }
 
 #[tokio::test]

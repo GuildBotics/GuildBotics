@@ -102,21 +102,44 @@ impl OwnerClient {
             .header("x-guildbotics-language", self.language)
     }
 
-    pub(crate) async fn health(&self) -> Option<Value> {
-        self.health_with_timeout(PROOF_TIMEOUT).await
+    pub(crate) async fn health(&self) -> anyhow::Result<Value> {
+        self.health_with_timeout(TIMEOUT).await
     }
 
-    async fn health_with_timeout(&self, timeout: Duration) -> Option<Value> {
-        self.request(reqwest::Method::GET, "/health")
+    async fn health_with_timeout(&self, timeout: Duration) -> anyhow::Result<Value> {
+        let transport_error = |error: reqwest::Error| {
+            let message = if error.is_timeout() {
+                i18n::t(self.language, "cli.run.health_timeout", &[])
+            } else {
+                let reason = format!("{:#}", anyhow::Error::new(error.without_url()));
+                i18n::t(
+                    self.language,
+                    "cli.run.health_failed",
+                    &[("reason", &reason)],
+                )
+            };
+            anyhow::Error::msg(message)
+        };
+        let response = self
+            .request(reqwest::Method::GET, "/health")
             .timeout(timeout)
             .send()
             .await
-            .ok()?
-            .error_for_status()
-            .ok()?
-            .json()
-            .await
-            .ok()
+            .map_err(transport_error)?;
+        let status = response.status();
+        if !status.is_success() {
+            let answer = response.json().await.unwrap_or_default();
+            let reason = match response_message(&answer) {
+                Some(message) => format!("{status} ({message})"),
+                None => status.to_string(),
+            };
+            anyhow::bail!(i18n::t(
+                self.language,
+                "cli.run.health_http_error",
+                &[("reason", &reason)]
+            ));
+        }
+        response.json().await.map_err(transport_error)
     }
 
     /// Both initial submission and explicit full-history retry may prepare history before admission.
@@ -166,11 +189,15 @@ pub async fn checked(response: reqwest::Response) -> anyhow::Result<reqwest::Res
 }
 
 pub(crate) fn response_error(status: reqwest::StatusCode, answer: &Value) -> String {
+    response_message(answer)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("HTTP {status}"))
+}
+
+fn response_message(answer: &Value) -> Option<&str> {
     answer["message"]
         .as_str()
         .filter(|text| !text.trim().is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("HTTP {status}"))
 }
 
 pub(crate) fn command_output(answer: Value, language: &str) -> anyhow::Result<String> {
@@ -230,10 +257,7 @@ async fn run_at(
         home,
     } = server;
     let language = owner.language;
-    let health = owner
-        .health()
-        .await
-        .ok_or_else(|| anyhow::anyhow!(i18n::t(language, "cli.run.backend_required", &[])))?;
+    let health = owner.health().await?;
     let workspace = if local {
         let workspace = crate::workspace::resolve(&data, None, language)?;
         anyhow::ensure!(
