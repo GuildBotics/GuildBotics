@@ -311,7 +311,7 @@ impl Selector<'_> {
                         "checks_resumed",
                         json!({"target":{"kind":"pull_request","url":task.url}}),
                     )
-                    .map_err(|_| DispatchFailure::Journal)?;
+                    .map_err(|error| DispatchFailure::Journal(format!("{error:#}")))?;
             }
             if task.trigger_reason.as_deref() == Some("pull_request_feedback")
                 && let (Some(code), Some(url)) = (self.code, task.pull_request_url.as_deref())

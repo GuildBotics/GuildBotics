@@ -1045,7 +1045,7 @@ describe("CI settings", () => {
     renderApp("/settings/repositories/ci");
     const sections = await screen.findByRole("navigation", { name: "Settings sections" });
     await within(sections).findByRole("link", {
-      name: "Review and authentication",
+      name: "Repositories",
       current: "page",
     });
     expect(within(sections).queryByRole("link", { name: "CI" })).not.toBeInTheDocument();

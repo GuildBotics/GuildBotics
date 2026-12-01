@@ -1,61 +1,24 @@
 use super::*;
 
-#[derive(Default)]
-struct Input {
-    chunks: std::sync::Mutex<Vec<Vec<u8>>>,
-    fail_at: Option<usize>,
-}
-impl ChunkInput for Input {
-    async fn write_chunk<'a>(&'a self, bytes: &'a [u8]) -> Result<(), String> {
-        let mut chunks = self.chunks.lock().unwrap();
-        if self.fail_at == Some(chunks.len()) {
-            return Err("synthetic write failure".into());
-        }
-        assert!(bytes.len() < 4 * 1024 * 1024);
-        chunks.push(bytes.to_vec());
-        Ok(())
+#[test]
+fn a_process_whose_input_is_known_leaves_it_to_the_sdk() {
+    use microsandbox::sandbox::exec::StdinMode;
+    for bytes in [vec![], vec![7; 5 * 1024 * 1024 + 73]] {
+        let options = batch(
+            Default::default(),
+            &["-c".to_owned(), "true".to_owned()],
+            "/work",
+            [("KEY".to_owned(), "value".to_owned())],
+            bytes.as_slice(),
+        )
+        .build()
+        .unwrap();
+        assert_eq!(options.args, ["-c", "true"]);
+        assert_eq!(options.cwd.as_deref(), Some("/work"));
+        assert_eq!(options.env[0].key, "KEY");
+        assert_eq!(options.env[0].value, "value");
+        assert!(matches!(options.stdin, StdinMode::Bytes(sent) if sent == bytes));
     }
-}
-
-#[tokio::test]
-async fn stdin_preserves_every_byte_in_bounded_ordered_writes() {
-    for size in [
-        0,
-        1,
-        STDIN_CHUNK_BYTES - 1,
-        STDIN_CHUNK_BYTES,
-        STDIN_CHUNK_BYTES + 1,
-        5 * 1024 * 1024 + 73,
-    ] {
-        let bytes: Vec<u8> = (0..size)
-            .map(|i| ((i * 31 + i / 251) % 256) as u8)
-            .collect();
-        let input = Input::default();
-        write_stdin(&input, &bytes).await.unwrap();
-        let chunks = input.chunks.lock().unwrap();
-        assert_eq!(chunks.len(), size.div_ceil(STDIN_CHUNK_BYTES));
-        assert!(
-            chunks
-                .iter()
-                .all(|c| !c.is_empty() && c.len() <= STDIN_CHUNK_BYTES)
-        );
-        assert_eq!(chunks.concat(), bytes);
-    }
-}
-
-#[tokio::test]
-async fn stdin_stops_at_the_first_write_failure() {
-    let input = Input {
-        fail_at: Some(1),
-        ..Default::default()
-    };
-    assert_eq!(
-        write_stdin(&input, &vec![42; 3 * STDIN_CHUNK_BYTES])
-            .await
-            .unwrap_err(),
-        "synthetic write failure"
-    );
-    assert_eq!(input.chunks.lock().unwrap().len(), 1);
 }
 
 struct Events(std::collections::VecDeque<ExecEvent>);

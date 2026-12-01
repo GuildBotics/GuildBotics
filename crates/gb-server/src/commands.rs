@@ -876,27 +876,13 @@ async fn manual_ticket(
                 .into_response());
         }
         Err(Refused::Dispatch(DispatchFailure::Guest(failure))) => failed_in_environment(*failure),
-        Err(Refused::Dispatch(DispatchFailure::RunnerCapacity(reason))) => failed(
-            Failure::Command(Sentence::Text(reason.render(language))),
+        Err(Refused::Dispatch(DispatchFailure::Environment(failure))) => failed(failure, language),
+        Err(Refused::Dispatch(
+            failure @ (DispatchFailure::RunnerCapacity(_) | DispatchFailure::Service(_)),
+        )) => failed(
+            Failure::Command(Sentence::Text(failure.reason(language).unwrap_or_default())),
             language,
         ),
-        Err(Refused::Dispatch(DispatchFailure::Environment(failure))) => failed(failure, language),
-        Err(Refused::Dispatch(DispatchFailure::Service(problem))) => {
-            let arguments = problem.translation_args();
-            let arguments = arguments
-                .iter()
-                .map(|(key, value)| (key.as_str(), value.as_str()))
-                .collect::<Vec<_>>();
-            Ended {
-                error_type: "CommandError".into(),
-                code: "",
-                answer: Ok(crate::i18n::t(
-                    language,
-                    problem.translation_key(),
-                    &arguments,
-                )),
-            }
-        }
         Err(_) => {
             return Err(error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error").into_response());
         }

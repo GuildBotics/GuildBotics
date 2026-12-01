@@ -193,7 +193,8 @@ impl Hub {
                     }
                     branvil.member_run_capacity().await
                 } => {
-                    let (capacity, _admission) = capacity.map_err(|_| DispatchFailure::Journal)?;
+                    let (capacity, _admission) = capacity
+                        .map_err(|error| DispatchFailure::Journal(error.to_string()))?;
                     self.fill_local_capacity(&capacity);
                 }
             }

@@ -33,7 +33,7 @@ import { keys } from "../../query/keys";
 import { Link } from "../../router/Router";
 import { href, workspacePath } from "../../router/routes";
 import { IMAGE_SECTION_ID } from "../../../setup/EnvironmentImages";
-import { Tokens } from "./MembersSettings";
+import { Tokens } from "./MemberAccount";
 
 const CONNECTION_TONE: Record<CiRunner["connection"], Tone> = {
   online: "success",

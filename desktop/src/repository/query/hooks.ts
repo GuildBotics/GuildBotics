@@ -71,8 +71,8 @@ export const useRepo = (repo: string) =>
 export const useRepoPulls = (repo: string, state: "open" | "closed" | "all") =>
   useQuery({ queryKey: keys.repoPulls(repo, state), queryFn: () => api.repos.pulls(repo, state) });
 
-export const useMembers = () =>
-  useQuery({ queryKey: keys.members(), queryFn: () => api.members.list() });
+export const useMembers = (enabled = true) =>
+  useQuery({ queryKey: keys.members(), queryFn: () => api.members.list(), enabled });
 
 /** Those pickers offer (an assignee, reviewers): everyone but runners; empty while loading or on failure. */
 export function usePeople(): { name: string; kind: MemberKind }[] {
