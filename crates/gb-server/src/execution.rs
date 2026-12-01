@@ -186,7 +186,7 @@ impl Execution {
                     let store = RunStore::open(&admission.workspace);
                     if admission.record.source != "manual"
                         && store
-                            .records_of(&admission.record.member_id, &admission.record.work_identity)?
+                            .records_of(writer, &admission.record.member_id, &admission.record.work_identity)?
                             .iter()
                             .any(|record| !record.left_work_undone())
                     {

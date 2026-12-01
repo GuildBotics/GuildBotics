@@ -26,6 +26,11 @@ fn record(id: &str, url: &str, started: &str) -> RunRecord {
     )
     .unwrap()
 }
+/// The admission's read, under the workspace's lock as admission holds it.
+fn records_of(root: &Path, member: &str, url: &str) -> anyhow::Result<Vec<RunRecord>> {
+    SharedWrites::new(root.into(), None)
+        .transaction(|w| RunStore::open(root).records_of(w, member, &work(url)))
+}
 fn at(value: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(value).unwrap().to_utc()
 }
@@ -56,7 +61,7 @@ fn indexed() -> (tempfile::TempDir, RunStore, SharedWrites) {
     let store = RunStore::open(root.path());
     let writes = SharedWrites::new(root.path().into(), None);
     // The first read builds the index; the saves after it keep it.
-    assert!(store.records_of("alice", &work("t/1")).unwrap().is_empty());
+    assert!(records_of(root.path(), "alice", "t/1").unwrap().is_empty());
     writes
         .transaction(|w| {
             store.start(
@@ -102,7 +107,7 @@ fn reads_open_only_the_records_the_index_names_for_their_question() {
     .unwrap();
     assert_eq!(ids(store.records_between(start, end).unwrap()), ["new"]);
     assert_eq!(
-        ids(store.records_of("alice", &work("t/2")).unwrap()),
+        ids(records_of(root.path(), "alice", "t/2").unwrap()),
         ["new"]
     );
     // A broken record outside the window and the work keeps every read
@@ -110,13 +115,13 @@ fn reads_open_only_the_records_the_index_names_for_their_question() {
     std::fs::write(file(root.path(), "old"), "broken").unwrap();
     assert_eq!(ids(store.records_between(start, end).unwrap()), ["new"]);
     assert_eq!(
-        ids(store.records_of("alice", &work("t/2")).unwrap()),
+        ids(records_of(root.path(), "alice", "t/2").unwrap()),
         ["new"]
     );
     let (start, end) = day("2026-11-01");
     assert!(store.records_between(start, end).unwrap().is_empty());
-    assert!(store.records_of("alice", &work("t/1")).is_err());
-    assert!(store.records_of("bob", &work("t/1")).unwrap().is_empty());
+    assert!(records_of(root.path(), "alice", "t/1").is_err());
+    assert!(records_of(root.path(), "bob", "t/1").unwrap().is_empty());
 }
 
 #[test]
@@ -153,7 +158,7 @@ fn a_missing_broken_or_other_version_index_is_rebuilt_from_the_records() {
             "{damage:?}"
         );
         assert_eq!(
-            ids(store.records_of("alice", &work("t/2")).unwrap()),
+            ids(records_of(root.path(), "alice", "t/2").unwrap()),
             ["new"],
             "{damage:?}"
         );
@@ -162,7 +167,7 @@ fn a_missing_broken_or_other_version_index_is_rebuilt_from_the_records() {
     // every question: work that may be its own is never taken for absent.
     std::fs::write(file(root.path(), "old"), "broken").unwrap();
     std::fs::remove_file(journal(root.path())).unwrap();
-    assert!(store.records_of("alice", &work("t/2")).is_err());
+    assert!(records_of(root.path(), "alice", "t/2").is_err());
     let (start, end) = day("2026-11-10");
     assert_eq!(ids(store.records_between(start, end).unwrap()), ["new"]);
 }
@@ -190,7 +195,7 @@ fn a_save_stopped_between_its_record_and_its_index_line_misses_no_candidate() {
         ["new", "old"]
     );
     assert_eq!(
-        ids(store.records_of("alice", &work("t/3")).unwrap()),
+        ids(records_of(root.path(), "alice", "t/3").unwrap()),
         ["old"]
     );
     // The next save starts its lines on a line of their own.
@@ -227,7 +232,7 @@ fn a_run_written_without_the_store_is_opened_for_every_question() {
         ["new", "other"]
     );
     assert_eq!(
-        ids(store.records_of("alice", &work("t/4")).unwrap()),
+        ids(records_of(root.path(), "alice", "t/4").unwrap()),
         ["other"]
     );
 }
@@ -292,7 +297,7 @@ fn an_index_that_cannot_be_read_or_rebuilt_leaves_every_run_a_candidate() {
     let (start, end) = day("2026-11-01");
     assert_eq!(ids(store.records_between(start, end).unwrap()), ["old"]);
     assert_eq!(
-        ids(store.records_of("alice", &work("t/2")).unwrap()),
+        ids(records_of(root.path(), "alice", "t/2").unwrap()),
         ["new"]
     );
 }
@@ -320,11 +325,19 @@ fn a_cache_that_cannot_be_used_leaves_the_saves_and_reads_working() {
     let cache = fresh.path().join(".guildbotics/local/cache/task-runs");
     std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
     std::fs::write(&cache, "blocked").unwrap();
-    let (indexed, ..) = indexed();
-    let cache = indexed.path().join(".guildbotics/local/cache/task-runs");
+    let (blocked, ..) = indexed();
+    let cache = blocked.path().join(".guildbotics/local/cache/task-runs");
     std::fs::remove_dir_all(&cache).unwrap();
     std::fs::write(&cache, "blocked").unwrap();
-    for root in [fresh.path(), indexed.path()] {
+    // The index keeps no lock of its own whose place could be blocked.
+    let (locked, ..) = indexed();
+    std::fs::create_dir_all(
+        locked
+            .path()
+            .join(".guildbotics/local/cache/task-runs/index.lock"),
+    )
+    .unwrap();
+    for root in [fresh.path(), blocked.path(), locked.path()] {
         let store = RunStore::open(root);
         SharedWrites::new(root.into(), None)
             .transaction(|w| {
@@ -338,15 +351,24 @@ fn a_cache_that_cannot_be_used_leaves_the_saves_and_reads_working() {
             .unwrap();
         let (start, end) = day("2026-11-10");
         assert!(ids(store.records_between(start, end).unwrap()).contains(&"late".to_owned()));
-        assert_eq!(
-            ids(store.records_of("alice", &work("t/5")).unwrap()),
-            ["late"]
-        );
+        assert_eq!(ids(records_of(root, "alice", "t/5").unwrap()), ["late"]);
     }
+    // Reads do not take the lock the saves wait for, to rebuild into a cache
+    // that cannot hold a journal: here they would wait for this transaction.
+    let started = std::time::Instant::now();
+    SharedWrites::new(fresh.path().into(), None)
+        .transaction(|_| {
+            let (start, end) = day("2026-11-10");
+            let found = RunStore::open(fresh.path()).records_between(start, end)?;
+            assert_eq!(ids(found), ["late"]);
+            Ok(())
+        })
+        .unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
     // Once the cache can be used again, the index is rebuilt from the records.
     std::fs::remove_file(&cache).unwrap();
-    let store = RunStore::open(indexed.path());
+    let store = RunStore::open(blocked.path());
     let (start, end) = day("2026-11-11");
     assert_eq!(ids(store.records_between(start, end).unwrap()), ["new"]);
-    assert!(journal(indexed.path()).is_file());
+    assert!(journal(blocked.path()).is_file());
 }

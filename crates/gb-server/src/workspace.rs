@@ -240,10 +240,10 @@ impl Migration {
             let writes =
                 gb_base::shared_writes::SharedWrites::new(identity.into(), Some(root.clone()));
             writes.transaction(|writer| {
-                // This device's index keeps the keys the rewrite changes: it is
-                // dropped before (a stop midway leaves none) and after (one
-                // rebuilt meanwhile read some records before their rewrite).
-                gb_observability::runs::RunStore::discard_index(&root)?;
+                // This device's index keeps the keys the rewrite changes. It is
+                // dropped first, so a stop midway leaves none, and no rebuild
+                // runs while the lock is held.
+                gb_observability::runs::RunStore::open(&root).discard_index(writer)?;
                 for entry in entries {
                     let entry = entry?;
                     if !entry.file_type()?.is_dir() {
@@ -257,7 +257,7 @@ impl Migration {
                         }
                     }
                 }
-                gb_observability::runs::RunStore::discard_index(&root)
+                Ok(())
             })?;
         }
         Ok(())
@@ -415,12 +415,22 @@ mod tests {
             "work_identity":{"ticket_url":old}}))
         .unwrap();
         let store = RunStore::open(root.path());
+        let writes = gb_base::shared_writes::SharedWrites::new(
+            identity.path().into(),
+            Some(root.path().into()),
+        );
+        let found = |url: &str| {
+            writes
+                .transaction(|w| store.records_of(w, "alice", &work(url)))
+                .unwrap()
+                .len()
+        };
         // The index is built, then the record is saved through it.
-        assert!(store.records_of("alice", &work(old)).unwrap().is_empty());
-        gb_base::shared_writes::SharedWrites::new(identity.path().into(), Some(root.path().into()))
+        assert_eq!(found(old), 0);
+        writes
             .transaction(|w| store.start(w, record, &Redactor::default()))
             .unwrap();
-        assert_eq!(store.records_of("alice", &work(old)).unwrap().len(), 1);
+        assert_eq!(found(old), 1);
         Migration {
             roots: Default::default(),
             projects: vec![],
@@ -428,8 +438,7 @@ mod tests {
         }
         .apply(identity.path())
         .unwrap();
-        assert_eq!(store.records_of("alice", &work(new)).unwrap().len(), 1);
-        assert!(store.records_of("alice", &work(old)).unwrap().is_empty());
+        assert_eq!((found(new), found(old)), (1, 0));
     }
 
     #[test]

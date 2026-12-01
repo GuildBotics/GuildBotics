@@ -2,26 +2,26 @@
 //! records a read opens: every decision is still made from the records.
 //!
 //! The index is a journal under `local/cache`, rebuilt from the records when
-//! it is missing, unreadable or of another version. A save appends to it
+//! it is missing, unreadable or of another version. It is written only under
+//! the workspace's shared-write lock, which every save of a record already
+//! holds: a rebuild cannot interleave with a save, and the cache adds no lock
+//! of its own that could stop a save. A save appends to it
 //! rather than rewriting it: before the record is written, a line saying the
 //! run must be opened for every question; after, the run's new keys. A save
 //! that stops between the two leaves the first, so a candidate is never
 //! missed, only added. A run directory the index does not name (one written
 //! by a writer that does not keep the index) is opened for every question.
 use crate::runs::{RunRecord, RunState};
-use gb_base::files::FileLock;
+use gb_base::shared_writes::{SharedWrites, Writer};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 /// The version of the journal's lines; another version is rebuilt.
 const VERSION: u64 = 1;
-/// A rebuild reads every record, so a save may wait for one to end.
-const LOCK_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// What the reads ask of a run, copied from its record.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -87,6 +87,7 @@ struct Line {
 }
 
 pub(crate) struct RunIndex {
+    workspace: PathBuf,
     /// The records' directory, `state/task-runs`.
     records: PathBuf,
     /// The journal's directory, `local/cache/task-runs`.
@@ -102,6 +103,7 @@ struct Journal {
 impl RunIndex {
     pub(crate) fn open(workspace: &Path) -> Self {
         Self {
+            workspace: workspace.to_owned(),
             records: workspace.join(".guildbotics/state/task-runs"),
             dir: workspace.join(".guildbotics/local/cache/task-runs"),
         }
@@ -111,17 +113,30 @@ impl RunIndex {
         self.dir.join("index.jsonl")
     }
 
-    fn lock(&self) -> anyhow::Result<FileLock> {
-        Ok(FileLock::hold(&self.dir.join("index.lock"), LOCK_TIMEOUT)?)
-    }
-
     /// The ids of the runs whose record may answer `question`. A run
-    /// directory the index does not know is always one of them.
-    pub(crate) fn candidates(&self, question: &Question<'_>) -> anyhow::Result<Vec<String>> {
+    /// directory the index does not know is always one of them. A caller
+    /// holding the workspace's shared-write lock passes its `writer`; any
+    /// other takes the lock to rebuild the journal.
+    pub(crate) fn candidates(
+        &self,
+        question: &Question<'_>,
+        writer: Option<&Writer<'_>>,
+    ) -> anyhow::Result<Vec<String>> {
         let journal = match self.read() {
             Some(journal) if journal.lines <= 2 * journal.runs.len() + 1024 => journal,
-            // Too many superseded lines: write each run's last one only.
-            Some(_) | None => self.rebuild().unwrap_or_else(|e| {
+            // Too many superseded lines: write each run's last one only. A
+            // cache that cannot hold a journal is not rebuilt into on every
+            // read, under the lock the saves wait for.
+            _ => if self.usable() {
+                match writer {
+                    Some(writer) => self.rebuild(writer),
+                    None => SharedWrites::new(self.workspace.clone(), None)
+                        .transaction(|writer| self.rebuild(writer)),
+                }
+            } else {
+                Err(anyhow::anyhow!("the cache cannot hold a journal"))
+            }
+            .unwrap_or_else(|e| {
                 // Without an index every run is a candidate, as in a full scan.
                 tracing::warn!("cannot rebuild the index of the task runs: {e:#}");
                 Journal {
@@ -149,6 +164,11 @@ impl RunIndex {
         Ok(ids)
     }
 
+    /// Whether the cache can hold a journal at all.
+    fn usable(&self) -> bool {
+        std::fs::create_dir_all(&self.dir).is_ok() && !self.journal().is_dir()
+    }
+
     /// The journal as it is, or None when it must be rebuilt: missing,
     /// unreadable, damaged or of another version.
     fn read(&self) -> Option<Journal> {
@@ -156,9 +176,9 @@ impl RunIndex {
     }
 
     /// Writes the journal anew from the records, or from the journal itself
-    /// when it is still readable and only long.
-    fn rebuild(&self) -> anyhow::Result<Journal> {
-        let _lock = self.lock()?;
+    /// when it is still readable and only long, under the lock `writer` holds.
+    fn rebuild(&self, writer: &Writer<'_>) -> anyhow::Result<Journal> {
+        writer.check(&self.records)?;
         let runs = match self.read() {
             Some(journal) => journal.runs,
             None => {
@@ -196,7 +216,9 @@ impl RunIndex {
     }
 
     /// Runs `write`, the save of run `id`'s record, which leaves it with
-    /// `keys`. A journal not there yet is left to be rebuilt from the records.
+    /// `keys`. The caller holds the workspace's shared-write lock, as the
+    /// writer of the record. A journal not there yet (or a cache that cannot
+    /// hold one) is left to be rebuilt from the records.
     pub(crate) fn save(
         &self,
         id: &str,
@@ -204,15 +226,6 @@ impl RunIndex {
         write: impl FnOnce() -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let path = self.journal();
-        let _lock = match self.lock() {
-            Ok(lock) => lock,
-            // Where the cache cannot be a directory, no journal can be kept
-            // or rebuilt: the record is saved without the index.
-            Err(_) if !self.dir.is_dir() => return write(),
-            // Another holder may be rebuilding: its journal could be written
-            // after the record, so nothing is saved.
-            Err(e) => return Err(e),
-        };
         if !path.is_file() {
             return write();
         }
@@ -265,26 +278,20 @@ impl RunIndex {
         Ok(())
     }
 
-    /// Forgets the journal after the records were changed without it.
-    pub(crate) fn discard(workspace: &Path) -> anyhow::Result<()> {
-        let index = Self::open(workspace);
-        // Without the directory no journal is kept, nor one being rebuilt:
-        // a rebuild creates it before reading a record.
-        if !index.dir.is_dir() {
-            return Ok(());
-        }
-        // Waits for a rebuild that may have read records before they changed.
-        let _lock = index.lock()?;
-        match std::fs::remove_file(index.journal()) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+    /// Forgets the journal after the records were changed without it,
+    /// under the lock `writer` holds: no rebuild runs meanwhile.
+    pub(crate) fn discard(&self, writer: &Writer<'_>) -> anyhow::Result<()> {
+        writer.check(&self.records)?;
+        let journal = self.journal();
+        match std::fs::remove_file(&journal) {
+            Err(e) if journal.is_file() => Err(e.into()),
             _ => Ok(()),
         }
     }
 }
 
-/// Drops the journal at `path` that could not learn of a save, under the
-/// lock. A save fails only when the journal can neither learn of it nor be
-/// dropped.
+/// Drops the journal at `path` that could not learn of a save. A save fails
+/// only when the journal can neither learn of it nor be dropped.
 fn forget(path: &Path, cause: &anyhow::Error) -> anyhow::Result<()> {
     tracing::warn!("cannot keep the index of the task runs: {cause:#}");
     match std::fs::remove_file(path) {
@@ -337,13 +344,23 @@ mod tests {
         let path = index.records.join("r/result.json");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
-        assert!(index.candidates(&Question::Running).unwrap().is_empty());
+        assert!(
+            index
+                .candidates(&Question::Running, None)
+                .unwrap()
+                .is_empty()
+        );
         let mut running = record.clone();
         running.status = RunState::Running;
         let stopped = index.save("r", Keys::of(&running), || anyhow::bail!("stopped"));
         assert!(stopped.is_err());
-        assert_eq!(index.candidates(&Question::Running).unwrap(), ["r"]);
+        assert_eq!(index.candidates(&Question::Running, None).unwrap(), ["r"]);
         index.save("r", Keys::of(&record), || Ok(())).unwrap();
-        assert!(index.candidates(&Question::Running).unwrap().is_empty());
+        assert!(
+            index
+                .candidates(&Question::Running, None)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

@@ -770,7 +770,9 @@ timeline, and the running ones for recovery. The index narrows; the records deci
 appends to it, marking the run a candidate of every read before its record is written, so a
 stop midway adds candidates and misses none. A missing, damaged or other-version index is
 rebuilt from the records, and a record that cannot be read stays a candidate of every read.
-Writers that change records without the store discard the index.
+The index is written only under the workspace's shared-write lock that every save already
+holds, so it adds no lock of its own: a cache that cannot be used leaves saves working and
+every run a candidate. Writers that change records without the store discard the index.
 
 An autonomous operation that could not connect to its service ends as `deferred`, through
 the port's `ServiceUnavailable` type. This terminal state releases its input for a later

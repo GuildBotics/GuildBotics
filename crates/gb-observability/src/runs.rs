@@ -165,7 +165,7 @@ impl RunStore {
         events: &crate::activity::ActivityEvents,
     ) -> anyhow::Result<()> {
         let running: Vec<_> = self
-            .readable(&Question::Running)?
+            .readable(&Question::Running, Some(writer))?
             .into_iter()
             .filter(|r| r.status == RunState::Running)
             .collect();
@@ -201,9 +201,10 @@ impl RunStore {
     }
 
     /// Forgets this device's index of the workspace's records, after they
-    /// were changed without the store (a rewrite of their URLs).
-    pub fn discard_index(workspace: &Path) -> anyhow::Result<()> {
-        RunIndex::discard(workspace)
+    /// were changed without the store (a rewrite of their URLs), under the
+    /// workspace's lock `writer` holds.
+    pub fn discard_index(&self, writer: &Writer<'_>) -> anyhow::Result<()> {
+        self.index.discard(writer)
     }
 
     pub fn open(workspace: &Path) -> Self {
@@ -393,14 +394,19 @@ impl RunStore {
     }
     /// The member's runs of the work, as strictly as [`RunStore::records`]:
     /// only the records the index cannot set aside are opened, and a
-    /// malformed one among them fails the read.
+    /// malformed one among them fails the read. Read under the workspace's
+    /// lock `writer` holds, to decide what to save.
     pub fn records_of(
         &self,
+        writer: &Writer<'_>,
         member: &str,
         work: &Option<BTreeMap<String, String>>,
     ) -> anyhow::Result<Vec<RunRecord>> {
         let mut records = Vec::new();
-        for id in self.index.candidates(&Question::Work(member, work))? {
+        for id in self
+            .index
+            .candidates(&Question::Work(member, work), Some(writer))?
+        {
             let path = self.root.join(id).join("result.json");
             if !path.is_file() {
                 continue;
@@ -419,7 +425,7 @@ impl RunStore {
         end: DateTime<Utc>,
     ) -> anyhow::Result<Vec<RunRecord>> {
         let mut matched = Vec::new();
-        for record in self.readable(&Question::Between(start, end))? {
+        for record in self.readable(&Question::Between(start, end), None)? {
             let value = serde_json::to_value(&record)?;
             if timestamp(&value, "started_at").is_some_and(|t| t <= end)
                 && timestamp(&value, "finished_at").is_none_or(|t| t >= start)
@@ -431,8 +437,12 @@ impl RunStore {
     }
 
     /// The readable records the index cannot set aside for `question`.
-    fn readable(&self, question: &Question<'_>) -> anyhow::Result<Vec<RunRecord>> {
-        let ids = self.index.candidates(question)?;
+    fn readable(
+        &self,
+        question: &Question<'_>,
+        writer: Option<&Writer<'_>>,
+    ) -> anyhow::Result<Vec<RunRecord>> {
+        let ids = self.index.candidates(question, writer)?;
         Ok(ids
             .iter()
             .filter_map(|id| self.readable_record(&self.root.join(id)))
