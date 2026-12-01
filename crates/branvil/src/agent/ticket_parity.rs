@@ -118,13 +118,20 @@ fn ran(url: &str, at: Option<&str>, reason: &str) -> RecordedRun {
         },
     }
 }
+// Compare at the same millisecond precision as stored ticket timestamps.
+async fn wait_for_clock_after(timestamp: &str) {
+    while crate::util::now().as_str() <= timestamp {
+        tokio::task::yield_now().await;
+    }
+}
+
 /// agent1's run on `url` that recorded `reason`, started between the
 /// comments before and after it.
 async fn ran_now(url: &str, reason: &str) -> RecordedRun {
-    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    let at = chrono::Utc::now().to_rfc3339();
-    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    ran(url, Some(&at), reason)
+    wait_for_clock_after(&crate::util::now()).await;
+    let at = chrono::Utc::now();
+    wait_for_clock_after(&crate::util::format_time(at)).await;
+    ran(url, Some(&at.to_rfc3339()), reason)
 }
 
 #[tokio::test]
@@ -1137,7 +1144,8 @@ async fn assignment_timing_is_shared_by_candidate_and_refresh_reads() {
                 let url = f.create().await;
                 let key = url.rsplit('/').next().unwrap();
                 if before {
-                    f.owner
+                    let comment = f
+                        .owner
                         .tickets_add_comment(
                             "test/repo",
                             key,
@@ -1145,6 +1153,7 @@ async fn assignment_timing_is_shared_by_candidate_and_refresh_reads() {
                         )
                         .await
                         .unwrap();
+                    wait_for_clock_after(&comment.created_at).await;
                 }
                 if let Some(merged) = linked {
                     f.linked(Some(&url), false, merged).await;
