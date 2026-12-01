@@ -42,7 +42,7 @@ pub trait Failure {
         ""
     }
 
-    /// What the run's caller is told of the failure, when it is told.
+    /// Why it failed, when the record says more than its type and code.
     fn message(&self) -> Option<String> {
         None
     }
