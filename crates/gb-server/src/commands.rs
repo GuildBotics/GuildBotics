@@ -619,18 +619,12 @@ async fn start(
                     return Err(failed(Failure::Command(refusal), language));
                 }
                 let _reservation = if let Some((hub, data)) = member_runs {
-                    let work = crate::runner_member::hub::Work {
-                        id: command.run_id.clone(),
-                        key: command.run_id.clone(),
-                        repository: String::new(),
-                        subject: None,
-                        snapshot: None,
-                        allocation: gb_runner::ci::api::Usage {
+                    let work =
+                        crate::runner_member::hub::Work::hub_only(gb_runner::ci::api::Usage {
                             slots: 1,
                             cpus: device.resources.cpus.into(),
                             memory_mib: device.resources.memory_mib.into(),
-                        },
-                    };
+                        });
                     let (placement, reservation) = hub
                         .reserve(&data, work, &cancelled)
                         .await

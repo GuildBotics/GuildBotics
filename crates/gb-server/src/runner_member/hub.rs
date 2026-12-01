@@ -28,12 +28,39 @@ const RELOCATE_AFTER: Duration = Duration::from_secs(600);
 pub(crate) const HUB: &str = "hub-runner";
 
 pub struct Work {
-    pub id: String,
+    id: String,
+    checkout: Option<Checkout>,
+    allocation: Usage,
+}
+
+pub struct Checkout {
     pub key: String,
     pub repository: String,
-    pub subject: Option<String>,
-    pub snapshot: Option<Snapshot>,
-    pub allocation: Usage,
+    pub subject: String,
+    pub snapshot: Snapshot,
+}
+
+impl Work {
+    pub fn with_checkout(id: String, checkout: Checkout, allocation: Usage) -> Self {
+        Self {
+            id,
+            checkout: Some(checkout),
+            allocation,
+        }
+    }
+
+    pub fn hub_only(allocation: Usage) -> Self {
+        // A helper can share its parent's run ID, but needs its own reservation.
+        let id = format!(
+            "hub-{}",
+            loopback_auth::hex(&loopback_auth::random_bytes::<16>())
+        );
+        Self {
+            id,
+            checkout: None,
+            allocation,
+        }
+    }
 }
 
 pub enum Snapshot {
@@ -150,6 +177,18 @@ pub struct Registration {
     id: String,
 }
 
+impl Registration {
+    pub fn lost_checkout(&self) -> bool {
+        let state = self.hub.state.lock().unwrap();
+        state
+            .active
+            .get(&self.id)
+            .and_then(|(work, _)| work.checkout.as_ref())
+            .and_then(|checkout| state.locations.get(&checkout.key))
+            .is_some_and(|location| location.lost_checkout)
+    }
+}
+
 impl Drop for Registration {
     fn drop(&mut self) {
         let mut state = self.hub.state.lock().unwrap();
@@ -158,7 +197,9 @@ impl Drop for Registration {
             if let Placement::Remote(lease) = place {
                 lease.revoke();
             }
-            if let Some(location) = state.locations.get_mut(&work.key) {
+            if let Some(checkout) = &work.checkout
+                && let Some(location) = state.locations.get_mut(&checkout.key)
+            {
                 location.running = false;
             }
         }
@@ -455,12 +496,16 @@ impl Hub {
         // and a declaration captured before the workspace was edited.
         let state = self.state.lock().unwrap();
         for (work, _) in &state.waiting {
-            if let Some(Snapshot::Custom { image, .. }) = &work.snapshot {
+            if let Some(Snapshot::Custom { image, .. }) =
+                work.checkout.as_ref().map(|checkout| &checkout.snapshot)
+            {
                 add(image);
             }
         }
         for (work, _) in state.active.values() {
-            if let Some(Snapshot::Custom { image, .. }) = &work.snapshot {
+            if let Some(Snapshot::Custom { image, .. }) =
+                work.checkout.as_ref().map(|checkout| &checkout.snapshot)
+            {
                 add(image);
             }
         }
@@ -585,7 +630,9 @@ impl Hub {
         let (tx, placement) = oneshot::channel();
         let id = work.id.clone();
         let mut state = self.state.lock().unwrap();
-        if let Some(place) = state.locations.get_mut(&work.key) {
+        if let Some(checkout) = &work.checkout
+            && let Some(place) = state.locations.get_mut(&checkout.key)
+        {
             place.waiting_since = Some(Instant::now());
         }
         state.waiting.push_back((Arc::new(work), tx));
@@ -637,15 +684,6 @@ impl Hub {
         State::usage(&self.state.lock().unwrap(), runner)
     }
 
-    pub fn lost_checkout(&self, id: &str) -> bool {
-        let state = self.state.lock().unwrap();
-        state
-            .active
-            .get(id)
-            .and_then(|(work, _)| state.locations.get(&work.key))
-            .is_some_and(|location| location.lost_checkout)
-    }
-
     #[cfg(test)]
     fn claim_hub(&self, machine: &Machine, limits: JobLimits, ci: Usage) {
         let capacity = MemberRunCapacity {
@@ -671,64 +709,19 @@ impl Hub {
     ) -> Option<Placement> {
         let (index, snapshot) = state.next_assignment(runner, hub, capacity)?;
         let (work, reply) = state.waiting.remove(index)?;
-        let previous = state.locations.get(&work.key);
-        let lost_checkout = previous.is_some_and(|place| {
-            place.runner != HUB
-                && place.runner != runner
-                && state.runner_seen.get(&place.runner).is_none_or(|seen| {
-                    seen.elapsed() >= Duration::from_secs(gb_runner::member_run::LEASE_SECS)
-                })
-        });
-        let reusable = state
-            .locations
-            .iter()
-            .find(|(_, place)| {
-                place.closed
-                    && !place.running
-                    && place.runner == runner
-                    && place.repository == work.repository
-            })
-            .map(|(key, place)| (key.clone(), place.slot.clone()));
-        let (slot, reused) = match (previous, reusable) {
-            (Some(place), _) if place.runner == runner => (place.slot.clone(), None),
-            (_, Some((key, slot))) if runner != HUB => (slot, Some(key)),
-            (Some(_), _) => {
-                use sha2::{Digest, Sha256};
-                let slot = loopback_auth::hex(&Sha256::digest(work.id.as_bytes()));
-                (slot, None)
-            }
-            _ => (work.key.clone(), None),
-        };
-        let place = if runner == HUB {
-            Placement::Hub {
-                checkout: (slot != work.key).then(|| slot.clone()),
-            }
+        let (place, updated_location) = if let Some(checkout) = &work.checkout {
+            let (placement, location, reused) =
+                state.place_checkout(&work.id, checkout, runner, snapshot);
+            (placement, Some((&checkout.key, location, reused)))
         } else {
-            Placement::Remote(Arc::new(Lease::new(
-                work.id.clone(),
-                runner.into(),
-                slot.clone(),
-                snapshot.expect("remote snapshot was matched"),
-            )))
+            (Placement::Hub { checkout: None }, None)
         };
         reply.send(Ok(place.clone())).ok()?;
-        if let Some(reused) = reused {
-            state.locations.remove(&reused);
-        }
-        if work.subject.is_some() {
-            state.locations.insert(
-                work.key.clone(),
-                Location {
-                    runner: runner.into(),
-                    slot,
-                    repository: work.repository.clone(),
-                    subject: work.subject.clone(),
-                    closed: false,
-                    waiting_since: None,
-                    running: true,
-                    lost_checkout,
-                },
-            );
+        if let Some((key, location, reused)) = updated_location {
+            if let Some(reused) = reused {
+                state.locations.remove(&reused);
+            }
+            state.locations.insert(key.clone(), location);
             self.save(state);
         }
         state.active.insert(work.id.clone(), (work, place.clone()));
@@ -739,7 +732,7 @@ impl Hub {
 
 impl Candidate<'_> {
     fn snapshot<'w>(&self, work: &'w Work) -> Option<&'w str> {
-        work.snapshot.as_ref()?.on(self.report?)
+        work.checkout.as_ref()?.snapshot.on(self.report?)
     }
 
     fn rank(&self, work: &Work, state: &State, now: Instant) -> Option<Rank> {
@@ -748,7 +741,10 @@ impl Candidate<'_> {
         {
             return None;
         }
-        if let Some(location) = state.locations.get(&work.key) {
+        let Some(checkout) = &work.checkout else {
+            return (self.name == HUB).then_some(Rank::Hub);
+        };
+        if let Some(location) = state.locations.get(&checkout.key) {
             if location.running {
                 return None;
             }
@@ -763,7 +759,10 @@ impl Candidate<'_> {
             }
         }
         Some(
-            if self.idle_repositories.contains(work.repository.as_str()) {
+            if self
+                .idle_repositories
+                .contains(checkout.repository.as_str())
+            {
                 Rank::Idle
             } else if self.name == HUB {
                 Rank::Hub
@@ -792,6 +791,66 @@ impl Candidate<'_> {
 }
 
 impl State {
+    fn place_checkout(
+        &self,
+        id: &str,
+        checkout: &Checkout,
+        runner: &str,
+        snapshot: Option<String>,
+    ) -> (Placement, Location, Option<String>) {
+        let previous = self.locations.get(&checkout.key);
+        let lost_checkout = previous.is_some_and(|place| {
+            place.runner != HUB
+                && place.runner != runner
+                && self.runner_seen.get(&place.runner).is_none_or(|seen| {
+                    seen.elapsed() >= Duration::from_secs(gb_runner::member_run::LEASE_SECS)
+                })
+        });
+        let reusable = self
+            .locations
+            .iter()
+            .find(|(_, place)| {
+                place.closed
+                    && !place.running
+                    && place.runner == runner
+                    && place.repository == checkout.repository
+            })
+            .map(|(key, place)| (key.clone(), place.slot.clone()));
+        let (slot, reused) = match (previous, reusable) {
+            (Some(place), _) if place.runner == runner => (place.slot.clone(), None),
+            (_, Some((key, slot))) if runner != HUB => (slot, Some(key)),
+            (Some(_), _) => {
+                use sha2::{Digest, Sha256};
+                let slot = loopback_auth::hex(&Sha256::digest(id.as_bytes()));
+                (slot, None)
+            }
+            _ => (checkout.key.clone(), None),
+        };
+        let place = if runner == HUB {
+            Placement::Hub {
+                checkout: (slot != checkout.key).then(|| slot.clone()),
+            }
+        } else {
+            Placement::Remote(Arc::new(Lease::new(
+                id.to_owned(),
+                runner.into(),
+                slot.clone(),
+                snapshot.expect("remote snapshot was matched"),
+            )))
+        };
+        let location = Location {
+            runner: runner.into(),
+            slot,
+            repository: checkout.repository.clone(),
+            subject: Some(checkout.subject.clone()),
+            closed: false,
+            waiting_since: None,
+            running: true,
+            lost_checkout,
+        };
+        (place, location, reused)
+    }
+
     fn idle_repositories(&self, runner: &str, inventory: Option<&Inventory>) -> BTreeSet<&str> {
         self.locations
             .values()
@@ -901,8 +960,13 @@ impl State {
             }
             candidate.usage = candidate.usage.plus(work.allocation);
             candidate.planned_memory_mib += work.allocation.memory_mib;
-            if rank == Rank::Idle || (rank == Rank::Existing && self.locations[&work.key].closed) {
-                candidate.idle_repositories.remove(work.repository.as_str());
+            if let Some(checkout) = &work.checkout
+                && (rank == Rank::Idle
+                    || (rank == Rank::Existing && self.locations[&checkout.key].closed))
+            {
+                candidate
+                    .idle_repositories
+                    .remove(checkout.repository.as_str());
             }
         }
         None
@@ -919,7 +983,7 @@ impl State {
                 let eligible = || {
                     places
                         .iter()
-                        .filter(|(name, _)| *name == HUB || work.snapshot.is_some())
+                        .filter(|(name, _)| *name == HUB || work.checkout.is_some())
                 };
                 if eligible()
                     .any(|(_, total)| total.is_none_or(|total| work.allocation.within(total)))
@@ -975,19 +1039,23 @@ impl State {
 pub(crate) mod tests {
     use super::*;
 
+    const ALLOCATION: Usage = Usage {
+        slots: 1,
+        cpus: 2,
+        memory_mib: 4000,
+    };
+
     fn work(id: &str, key: &str) -> Work {
-        Work {
-            id: id.into(),
-            key: key.into(),
-            repository: "example".into(),
-            subject: Some(key.into()),
-            snapshot: Some(Snapshot::Default("recipe".into())),
-            allocation: Usage {
-                slots: 1,
-                cpus: 2,
-                memory_mib: 4000,
+        Work::with_checkout(
+            id.into(),
+            Checkout {
+                key: key.into(),
+                repository: "example".into(),
+                subject: key.into(),
+                snapshot: Snapshot::Default("recipe".into()),
             },
-        }
+            ALLOCATION,
+        )
     }
 
     fn machine() -> Machine {
@@ -1105,10 +1173,7 @@ pub(crate) mod tests {
 
         let mut first = hub.enqueue(work("first", "first"));
         let mut overflow = hub.enqueue(work("overflow", "overflow"));
-        let mut manual = work("manual", "manual");
-        manual.snapshot = None;
-        manual.subject = None;
-        let mut manual = hub.enqueue(manual);
+        let mut manual = hub.enqueue(Work::hub_only(ALLOCATION));
 
         hub.hub_with(&candidates);
         assert!(first.placement.try_recv().is_err());
@@ -1124,6 +1189,65 @@ pub(crate) mod tests {
             first.placement.try_recv().unwrap().unwrap().runner(),
             "runner"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hub_only_work_does_not_wait_for_or_change_a_checkout() {
+        let limits = JobLimits {
+            max_jobs: 2,
+            ..JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default())
+        };
+        for runner in ["runner", HUB] {
+            for running in [false, true] {
+                let hub = Arc::new(Hub::default());
+                let mut original = Some(hub.enqueue(work("original", "work")));
+                if runner == HUB {
+                    hub.claim_hub(&machine(), limits, Usage::default());
+                } else {
+                    hub.claim(runner, Some("recipe"), &machine(), limits, Usage::default())
+                        .unwrap();
+                }
+                if !running {
+                    drop(original.take());
+                }
+
+                {
+                    let mut state = hub.state.lock().unwrap();
+                    let location = state.locations.get_mut("work").unwrap();
+                    location.slot = "reused-slot".into();
+                    location.lost_checkout = true;
+                }
+                let check_location = || {
+                    let state = hub.state.lock().unwrap();
+                    let location = &state.locations["work"];
+                    assert_eq!(state.locations.len(), 1);
+                    assert_eq!(location.runner, runner);
+                    assert_eq!(location.slot, "reused-slot");
+                    assert_eq!(location.running, running);
+                    assert_eq!(location.waiting_since, None);
+                    assert!(location.lost_checkout);
+                };
+                let hub_slots = hub.usage(HUB).slots;
+                let mut diagnostic = hub.enqueue(Work::hub_only(ALLOCATION));
+
+                hub.claim_hub(&machine(), limits, Usage::default());
+                assert!(
+                    matches!(
+                        diagnostic.placement.try_recv(),
+                        Ok(Ok(Placement::Hub { checkout: None }))
+                    ),
+                    "Hub-only work must start beside the checkout on {runner} (running={running})"
+                );
+                assert!(!diagnostic.registration.lost_checkout());
+                assert_eq!(hub.usage(HUB).slots, hub_slots + 1);
+                check_location();
+
+                drop(diagnostic.registration);
+                assert_eq!(hub.usage(HUB).slots, hub_slots);
+                assert_eq!(hub.lease("original").is_some(), runner != HUB && running);
+                check_location();
+            }
+        }
     }
 
     #[test]
@@ -1346,7 +1470,7 @@ pub(crate) mod tests {
             digests: [("arm64".into(), arm.clone()), ("amd64".into(), amd.clone())].into(),
         };
         let mut custom = work("custom", "custom");
-        custom.snapshot = Some(Snapshot::custom(image.clone(), &recipe));
+        custom.checkout.as_mut().unwrap().snapshot = Snapshot::custom(image.clone(), &recipe);
         let mut waiting = hub.enqueue(custom);
         assert_eq!(hub.preparation_images(Path::new(".")).len(), 2);
         let mut report = report(limits);
@@ -1476,9 +1600,7 @@ pub(crate) mod tests {
     #[test]
     fn manual_read_only_work_uses_only_the_hub_limit() {
         let hub = Arc::new(Hub::default());
-        let mut manual = work("manual", "manual");
-        manual.subject = None;
-        manual.snapshot = None;
+        let manual = Work::hub_only(ALLOCATION);
         let need = manual.allocation;
         let mut manual = hub.enqueue(manual);
         let hub_total = Usage {
@@ -1615,7 +1737,7 @@ pub(crate) mod tests {
         assert_eq!(hub.keep(HUB).len(), 2);
 
         let mut first = work("first", "first");
-        first.repository = "no-idle-checkout".into();
+        first.checkout.as_mut().unwrap().repository = "no-idle-checkout".into();
         let mut first = hub.enqueue(first);
         let mut preferred = hub.enqueue(work("preferred", "preferred"));
         let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());

@@ -326,12 +326,14 @@ impl Dispatcher {
         } else {
             None
         };
-        if let Some((placement, _)) = &registration {
-            let lost_checkout = self
-                .remote
-                .as_ref()
-                .is_some_and(|(hub, _)| hub.lost_checkout(&command.run_id));
-            self.record_runner(&command.run_id, placement.runner(), lost_checkout);
+        if let Some((placement, reservation)) = &registration {
+            if command.invocation.is_some() {
+                self.record_runner(
+                    &command.run_id,
+                    placement.runner(),
+                    reservation.lost_checkout(),
+                );
+            }
             if let crate::runner_member::hub::Placement::Remote(lease) = placement {
                 return lease
                     .execute(self, &command, &device, lease.slot().to_owned(), cancelled)
@@ -387,39 +389,42 @@ impl Dispatcher {
         device: &gb_environment::device::Device,
         cancelled: &CancellationToken,
     ) -> Result<Option<VmAdmission>, DispatchFailure> {
-        use crate::runner_member::hub::Work;
+        use crate::runner_member::hub::{Checkout, Work};
         use sha2::{Digest, Sha256};
-        let snapshot = self.remote_snapshot(command, device)?;
-        let repository = if snapshot.is_some() {
-            ["tickets", "pulls"]
+        let allocation = gb_runner::ci::api::Usage {
+            slots: 1,
+            cpus: device.resources.cpus.into(),
+            memory_mib: device.resources.memory_mib.into(),
+        };
+        let request = if let Some(snapshot) = self.remote_snapshot(command, device)? {
+            let key = loopback_auth::hex(&Sha256::digest(
+                serde_json::to_vec(&(
+                    &self.workspace,
+                    &command.person_id,
+                    &command.work_kind,
+                    &command.work_identity,
+                ))
+                .map_err(|error| DispatchFailure::Journal(error.to_string()))?,
+            ));
+            let repository = ["tickets", "pulls"]
                 .into_iter()
                 .find_map(|kind| branvil.item_of(&command.work_identity, kind))
-                .map(|(repo, _)| repo)
+                .map(|(repo, _)| {
+                    format!("{}:{}:{repo}", self.workspace.display(), command.person_id)
+                })
+                .unwrap_or_else(|| key.clone());
+            Work::with_checkout(
+                command.run_id.clone(),
+                Checkout {
+                    key,
+                    repository,
+                    subject: command.work_identity.clone(),
+                    snapshot,
+                },
+                allocation,
+            )
         } else {
-            None
-        };
-        let key = loopback_auth::hex(&Sha256::digest(
-            serde_json::to_vec(&(
-                &self.workspace,
-                &command.person_id,
-                &command.work_kind,
-                &command.work_identity,
-            ))
-            .map_err(|error| DispatchFailure::Journal(error.to_string()))?,
-        ));
-        let request = Work {
-            id: command.run_id.clone(),
-            key: key.clone(),
-            repository: repository
-                .map(|repo| format!("{}:{}:{repo}", self.workspace.display(), command.person_id))
-                .unwrap_or_else(|| key.clone()),
-            subject: snapshot.as_ref().map(|_| command.work_identity.clone()),
-            snapshot,
-            allocation: gb_runner::ci::api::Usage {
-                slots: 1,
-                cpus: device.resources.cpus.into(),
-                memory_mib: device.resources.memory_mib.into(),
-            },
+            Work::hub_only(allocation)
         };
         let (placement, registration) = hub.reserve(branvil, request, cancelled).await?;
         Ok(Some((placement, registration)))
