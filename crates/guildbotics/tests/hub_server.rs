@@ -2716,6 +2716,7 @@ fn maintenance_reason_reaches_the_old_build_without_new_stop_arguments() {
     assert!(metadata["tag"].is_null());
     hub.run("restart", None, true);
     assert_eq!(hub.lines("stop-reasons"), "restart\n");
+    assert_eq!(hub.lines("stop-interrupts"), "unset\n");
     hub.auto_candidate();
     let tag = "release/2026-11-27-1";
     hub.git(&["tag", "-a", tag, "-m", "Published release", "origin/main"]);
@@ -2725,6 +2726,8 @@ fn maintenance_reason_reaches_the_old_build_without_new_stop_arguments() {
     hub.run("auto-once", None, true);
     assert_eq!(hub.auto_state()["result"], "success");
     assert_eq!(hub.lines("stop-reasons"), "restart\nupdate\n");
+    // Only an update interrupts the work the patrol starts again.
+    assert_eq!(hub.lines("stop-interrupts"), "unset\n1\n");
     let actions = hub.lines("actions");
     assert!(actions.contains("old|server|stop\n"));
     assert!(actions.contains("server|hub-phase|--phase|preparing|--commit|"));

@@ -141,6 +141,7 @@ fn peer_cli(root: &Path, arguments: &[&str]) -> tokio::process::Command {
         .env_remove("GUILDBOTICS_CONFIG_DIR")
         .env_remove("GUILDBOTICS_HUB_SERVICE_STATE")
         .env_remove("GUILDBOTICS_HUB_STOP_REASON")
+        .env_remove("GUILDBOTICS_HUB_STOP_INTERRUPT")
         .stdin(Stdio::null());
     cli
 }
@@ -822,16 +823,27 @@ async fn server_stop_waits_for_the_lock_and_authenticates_before_requesting_forc
         peer.expect_no_retry().await;
     }
 
-    for (force, interrupt) in [(false, false), (true, false), (false, true)] {
+    // (forced, interrupting, as the Hub's update script asks for an interrupt)
+    for (force, interrupt, requested) in [
+        (false, false, None),
+        (true, false, None),
+        (false, true, None),
+        (false, true, Some("1")),
+        (false, false, Some("")),
+        (true, false, Some("1")),
+    ] {
         let peer = CliPeer::bind(root).await;
         let mut args = vec!["server", "stop"];
         if force {
             args.push("--force");
         }
-        if interrupt {
+        if interrupt && requested.is_none() {
             args.push("--interrupt");
         }
         let mut cli = peer_cli(root, &args);
+        if let Some(requested) = requested {
+            cli.env("GUILDBOTICS_HUB_STOP_INTERRUPT", requested);
+        }
         cli.env("LANGUAGE", "en");
         let mut stop = cli
             .stdout(Stdio::piped())

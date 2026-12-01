@@ -175,7 +175,7 @@ stop_agent() {
             fail "A GuildBotics server outside this LaunchAgent is running (PID $holder)."
         # This script is newer than the build it stops: a request goes in the
         # environment, which a build without it ignores, never as an option.
-        env -u GUILDBOTICS_HUB_STOP_REASON -u GUILDBOTICS_HUB_SERVICE_STATE ${1:+"GUILDBOTICS_HUB_SERVICE_STATE=$1"} "GUILDBOTICS_HUB_STOP_REASON=${2:-stop}" "$current" server stop || return
+        env -u GUILDBOTICS_HUB_STOP_REASON -u GUILDBOTICS_HUB_SERVICE_STATE -u GUILDBOTICS_HUB_STOP_INTERRUPT ${1:+"GUILDBOTICS_HUB_SERVICE_STATE=$1"} "GUILDBOTICS_HUB_STOP_REASON=${2:-stop}" ${3:+"GUILDBOTICS_HUB_STOP_INTERRUPT=$3"} "$current" server stop || return
     fi
     unload
 }
@@ -499,7 +499,7 @@ case "$action" in
         cp "$current" "$lock/update-from"
         backup_and_rehearse
         stage="stopping the previous build"
-        stop_agent "$hub/service-before" update
+        stop_agent "$hub/service-before" update 1
         assert_stopped "$current"
         cp "$candidate" "$builds/update-to"
         mv -f "$lock/update-from" "$pending"
