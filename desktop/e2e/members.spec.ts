@@ -36,7 +36,7 @@ test("adds a second member through the UI and persists it to the backend", async
 
   // The seeded member is already listed. Scope rows to the list: both the
   // default-executor select and the add-form preview repeat member labels.
-  const memberList = page.getByRole("list", { name: "Members" });
+  const memberList = page.getByRole("list", { name: "Members", exact: true });
   const memberRow = (label: string) => memberList.getByRole("listitem").filter({ hasText: label });
 
   await expect(memberRow("Local Agent (local-agent)")).toBeVisible({ timeout: 30_000 });

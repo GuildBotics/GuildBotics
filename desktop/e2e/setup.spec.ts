@@ -48,13 +48,13 @@ test("follows the README's initial setup, saves the workspace, and opens Service
   });
 
   await test.step("4. Add an active member", async () => {
-    await page.getByRole("link", { name: "Members and patrol", exact: true }).click();
+    await page.getByRole("link", { name: "Members", exact: true }).click();
     await page.getByLabel("Member ID").fill("local-agent");
     await page.getByLabel("Display name").fill("Local Agent");
     await page.getByRole("combobox", { name: "Roles", exact: true }).click();
     await page.getByRole("option", { name: "product" }).click();
     await page.getByRole("button", { name: "Add member" }).click();
-    const members = page.getByRole("list", { name: "Members" });
+    const members = page.getByRole("list", { name: "Members", exact: true });
     await expect(members.getByText("Local Agent (local-agent)", { exact: true })).toBeVisible();
   });
 
@@ -94,9 +94,9 @@ test("follows the README's initial setup, saves the workspace, and opens Service
   });
 
   const memberFile = join(ctx.configDir, "team", "members", "local-agent", "member.yml");
-  await page.getByRole("link", { name: "Members and patrol", exact: true }).click();
+  await page.getByRole("link", { name: "Members", exact: true }).click();
   const editMember = page
-    .getByRole("list", { name: "Members" })
+    .getByRole("list", { name: "Members", exact: true })
     .getByRole("button", { name: "Edit", exact: true });
   const slackTab = page.getByRole("tab", { name: "Slack", exact: true });
   await editMember.click();

@@ -31,7 +31,6 @@ import type {
   Lane,
   ListedPull,
   Member,
-  MemberKind,
   Page,
   PullCommit,
   PullRequest,
@@ -72,13 +71,8 @@ export const session = {
 
 export const members = {
   list: () => getAll<Member>("/members"),
-  create: (body: { name: string; display_name: string; kind: Exclude<MemberKind, "owner"> }) =>
-    create<Member>("/members", body),
   update: (name: string, body: { display_name: string }) =>
     request<Member>("PATCH", `/members/${enc(name)}`, { body }),
-  setAvatar: (name: string, image: Blob) =>
-    request<Member>("PUT", `/members/${enc(name)}/avatar`, { body: image }),
-  removeAvatar: (name: string) => request<Member>("DELETE", `/members/${enc(name)}/avatar`),
   setReviewer: (name: string, reviewer: string, on: boolean) =>
     request<Member>(on ? "PUT" : "DELETE", `/members/${enc(name)}/reviewers/${enc(reviewer)}`),
   tokens: (name: string) => getAll<TokenInfo>(`/members/${enc(name)}/tokens`),

@@ -3,17 +3,14 @@ import {
   Card,
   FileButton,
   Group,
-  Modal,
   PasswordInput,
   SegmentedControl,
   Stack,
-  Tabs,
   Text,
   Textarea,
   TextInput,
 } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
 import { useState } from "react";
 import * as api from "../../api/endpoints";
 import { PROVIDERS, type AccountCredential, type IssuedToken, type Member } from "../../api/types";
@@ -27,250 +24,99 @@ import {
   Time,
 } from "../../components/common";
 import { Header } from "../../../ui/Header";
-import { PeopleToggle, type Person } from "../../components/PeoplePicker";
+import { PeopleToggle } from "../../components/PeoplePicker";
 import { useT } from "../../i18n";
-import { useMemberTokens, useMembers, usePeople } from "../../query/hooks";
+import { useMemberTokens, usePeople } from "../../query/hooks";
 import { keys } from "../../query/keys";
 
-/** The owner and agents (their kind decides what they may do), as GuildBotics lists its members. CI runners are named and given tokens in Settings → CI. */
-export function MembersSettings() {
+/** What the code host keeps of a member, each change saved as it is made. */
+export function MemberAccount({ member }: { member: Member }) {
   const t = useT();
-  const members = useMembers();
-  const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState<string | null>(null);
-  const people = usePeople();
   return (
-    <Card p="lg">
-      <Header
-        order={3}
-        title={t("settings.reviewSettings")}
-        description={t("settings.membersHelp")}
-        action={
-          <Button
-            variant="default"
-            leftSection={<Plus size={16} />}
-            onClick={() => setAdding(true)}
-          >
-            {t("member.create")}
-          </Button>
-        }
-      />
-      {members.isPending ? (
-        <Loading />
-      ) : members.isError ? (
-        <ErrorMessage error={members.error} />
-      ) : (
-        <Stack gap={6} role="list" aria-label={t("settings.members")}>
-          {members.data.items
-            .filter((m) => m.kind !== "runner")
-            .map((m) => (
-              <div key={m.name} role="listitem">
-                <div className="setting-row">
-                  <MemberAvatar name={m.name} kind={m.kind} size={26} />
-                  <Text span size="sm" className="setting-row-name">
-                    {m.display_name ? `${m.display_name} (${m.name})` : m.name}
-                  </Text>
-                  <StateBadge>{t(`member.kind.${m.kind}`)}</StateBadge>
-                  {PROVIDERS.map((p) => {
-                    const a = m.accounts.find((x) => x.provider === p.name);
-                    return a ? (
-                      <StateBadge key={p.name} tone="success">
-                        {p.label} {a.login}
-                      </StateBadge>
-                    ) : (
-                      <StateBadge key={p.name}>{t("account.noneOn", { host: p.label })}</StateBadge>
-                    );
-                  })}
-                  <Button
-                    size="xs"
-                    variant="default"
-                    onClick={() => setEditing(editing === m.name ? null : m.name)}
-                    aria-expanded={editing === m.name}
-                  >
-                    {t("common.edit")}
-                  </Button>
-                </div>
-                {editing === m.name && <MemberEditor member={m} people={people} />}
-              </div>
-            ))}
-        </Stack>
-      )}
-      <NewMemberModal opened={adding} onClose={() => setAdding(false)} />
-    </Card>
-  );
-}
-
-function NewMemberModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
-  const t = useT();
-  const client = useQueryClient();
-  // Only agents are created here: there is one owner, and runners join from their machines.
-  const [form, setForm] = useState({ name: "", display_name: "" });
-  const create = useMutation({
-    mutationFn: () =>
-      api.members.create({
-        name: form.name.trim(),
-        display_name: form.display_name.trim(),
-        kind: "agent",
-      }),
-    onSuccess: () => close(),
-    onSettled: () => void client.invalidateQueries({ queryKey: keys.members() }),
-  });
-  function close() {
-    setForm({ name: "", display_name: "" });
-    create.reset();
-    onClose();
-  }
-  return (
-    <Modal
-      opened={opened}
-      onClose={close}
-      title={t("member.create")}
-      closeButtonProps={{ "aria-label": t("common.close") }}
-      centered
-    >
-      <form
-        aria-label={t("member.create")}
-        onSubmit={(e) => {
-          e.preventDefault();
-          create.mutate();
-        }}
-      >
+    <Stack gap="lg">
+      <Text size="sm" c="var(--color-text-subtle)">
+        {t("member.savedAtOnce")}
+      </Text>
+      <div>
+        <Header order={4} title={t("member.reviewers")} />
+        <Reviewers member={member} />
+      </div>
+      <div>
+        <Header
+          order={4}
+          title={t("account.title")}
+          description={t(member.kind === "owner" ? "account.explainOwner" : "account.explainAgent")}
+        />
         <Stack gap="md">
-          <TextInput
-            label={t("member.name")}
-            value={form.name}
-            onChange={(e) => setForm({ ...form, name: e.currentTarget.value })}
-            required
-            data-autofocus
-          />
-          <TextInput
-            label={t("member.displayName")}
-            value={form.display_name}
-            onChange={(e) => setForm({ ...form, display_name: e.currentTarget.value })}
-          />
-          {create.isError && <ErrorMessage error={create.error} />}
-          <Group justify="flex-end">
-            <Button variant="default" onClick={close}>
-              {t("common.cancel")}
-            </Button>
-            <Button type="submit" disabled={create.isPending || !form.name.trim()}>
-              {t("member.createSubmit")}
-            </Button>
-          </Group>
+          {PROVIDERS.map((p) => (
+            <AccountRow key={p.name} member={member} provider={p.name} label={p.label} />
+          ))}
         </Stack>
-      </form>
-    </Modal>
-  );
-}
-
-function MemberEditor({ member, people }: { member: Member; people: Person[] }) {
-  const t = useT();
-  const client = useQueryClient();
-  const [displayName, setDisplayName] = useState(member.display_name);
-  const update = useMutation({
-    mutationFn: () => api.members.update(member.name, { display_name: displayName }),
-    onSettled: () => void client.invalidateQueries({ queryKey: keys.members() }),
-  });
-  return (
-    <Card p="md" mt="sm" mb="sm" withBorder>
-      <Tabs defaultValue="basic">
-        <Tabs.List>
-          <Tabs.Tab value="basic">{t("settings.tabBasic")}</Tabs.Tab>
-          <Tabs.Tab value="reviewers">{t("member.reviewers")}</Tabs.Tab>
-          <Tabs.Tab value="accounts">{t("account.title")}</Tabs.Tab>
-          <Tabs.Tab value="tokens">{t("token.title")}</Tabs.Tab>
-        </Tabs.List>
-        <Tabs.Panel value="basic" pt="md">
-          <Picture member={member} />
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              update.mutate();
-            }}
-          >
-            <Group align="flex-end" gap="sm">
-              <TextInput
-                label={t("member.displayName")}
-                value={displayName}
-                onChange={(e) => setDisplayName(e.currentTarget.value)}
-                style={{ flex: 1 }}
-              />
-              <Button type="submit" disabled={update.isPending}>
-                {t("common.save")}
-              </Button>
-            </Group>
-            {update.isError && <ErrorMessage error={update.error} />}
-          </form>
-        </Tabs.Panel>
-        <Tabs.Panel value="reviewers" pt="md">
-          <Reviewers member={member} people={people} />
-        </Tabs.Panel>
-        <Tabs.Panel value="accounts" pt="md">
-          <Stack gap="md">
-            <Text size="sm" c="var(--color-text-subtle)">
-              {t(member.kind === "owner" ? "account.explainOwner" : "account.explainAgent")}
-            </Text>
-            {PROVIDERS.map((p) => (
-              <AccountRow key={p.name} member={member} provider={p.name} label={p.label} />
-            ))}
-          </Stack>
-        </Tabs.Panel>
-        <Tabs.Panel value="tokens" pt="md">
-          <Tokens name={member.name} />
-        </Tabs.Panel>
-      </Tabs>
-    </Card>
-  );
-}
-
-/** The member's picture: a PNG, JPEG, GIF, or WebP image of up to 4 MiB. */
-function Picture({ member }: { member: Member }) {
-  const t = useT();
-  const client = useQueryClient();
-  const settle = () => void client.invalidateQueries({ queryKey: keys.members() });
-  const set = useMutation({
-    mutationFn: (image: File) => api.members.setAvatar(member.name, image),
-    onSettled: settle,
-  });
-  const remove = useMutation({
-    mutationFn: () => api.members.removeAvatar(member.name),
-    onSettled: settle,
-  });
-  const failed = set.error ?? remove.error;
-  return (
-    <Stack gap="xs" mb="md">
-      <Group gap="sm">
-        <MemberAvatar name={member.name} kind={member.kind} size={48} />
-        <FileButton
-          onChange={(f) => f && set.mutate(f)}
-          accept="image/png,image/jpeg,image/gif,image/webp"
-        >
-          {(props) => (
-            <Button {...props} size="xs" variant="default" loading={set.isPending}>
-              {t("member.avatarChoose")}
-            </Button>
-          )}
-        </FileButton>
-        {member.avatar_url && (
-          <Button
-            size="xs"
-            variant="subtle"
-            color="gray"
-            loading={remove.isPending}
-            onClick={() => remove.mutate()}
-          >
-            {t("member.avatarRemove")}
-          </Button>
-        )}
-      </Group>
-      {failed && <ErrorMessage error={failed} />}
+      </div>
+      <div>
+        <Header order={4} title={t("token.title")} />
+        <Tokens name={member.name} />
+      </div>
     </Stack>
   );
 }
 
-/** Who is asked to review every pull request the member opens: one at a time, as on a pull request. */
-function Reviewers({ member, people }: { member: Member; people: Person[] }) {
+/** A member's accounts on upstream hosts, as a list row shows them. */
+export function AccountBadges({ member }: { member?: Member }) {
+  return PROVIDERS.map((p) => {
+    const account = member?.accounts.find((a) => a.provider === p.name);
+    return (
+      account && (
+        <StateBadge key={p.name} tone="success">
+          {p.label} {account.login}
+        </StateBadge>
+      )
+    );
+  });
+}
+
+/** The code host's members the workspace's team does not have. */
+export function OtherAccounts({ members }: { members: Member[] }) {
   const t = useT();
+  const [editing, setEditing] = useState<string | null>(null);
+  return (
+    <div>
+      <Header order={4} title={t("member.others")} description={t("member.othersHelp")} />
+      <Stack gap={6} role="list" aria-label={t("member.others")}>
+        {members.map((m) => (
+          <div key={m.name} role="listitem">
+            <div className="setting-row">
+              <MemberAvatar name={m.name} kind={m.kind} size={26} />
+              <Text span size="sm" className="setting-row-name">
+                {m.display_name ? `${m.display_name} (${m.name})` : m.name}
+              </Text>
+              <AccountBadges member={m} />
+              <StateBadge>{t(`member.kind.${m.kind}`)}</StateBadge>
+              <Button
+                size="xs"
+                variant="default"
+                onClick={() => setEditing(editing === m.name ? null : m.name)}
+                aria-expanded={editing === m.name}
+              >
+                {t("common.edit")}
+              </Button>
+            </div>
+            {editing === m.name && (
+              <Card p="md" mt="sm" mb="sm" withBorder>
+                <MemberAccount member={m} />
+              </Card>
+            )}
+          </div>
+        ))}
+      </Stack>
+    </div>
+  );
+}
+
+/** Who is asked to review every pull request the member opens: one at a time, as on a pull request. */
+function Reviewers({ member }: { member: Member }) {
+  const t = useT();
+  const people = usePeople();
   const client = useQueryClient();
   const toggle = useMutation({
     mutationFn: ({ name, on }: { name: string; on: boolean }) =>

@@ -521,10 +521,16 @@ pub(crate) async fn avatar(
         }
         let workspace = workspace.clone().ok_or_else(avatar_error)?;
         let name = format!("avatar.{suffix}");
-        let timestamp = crate::config_api::with_setup(&api, workspace, move |setup| {
-            tokio::runtime::Handle::current().block_on(setup.change_avatar(&id, &bytes, &name))
+        let changed_id = id.clone();
+        let timestamp = crate::config_api::with_setup(&api, workspace.clone(), move |setup| {
+            tokio::runtime::Handle::current().block_on(setup.change_avatar(
+                &changed_id,
+                &bytes,
+                &name,
+            ))
         })
         .await?;
+        crate::member::native::show_in_branvil(&api, &workspace, &id).await;
         Ok::<_, anyhow::Error>(timestamp)
     };
     match action.await {

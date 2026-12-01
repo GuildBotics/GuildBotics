@@ -1,5 +1,13 @@
 import { href as repositoryHref, workspacePath, type Route } from "../repository/router/routes";
 import { useT } from "../repository/i18n";
+import { ErrorMessage, Loading } from "../repository/components/common";
+import { useMembers } from "../repository/query/hooks";
+import { keys as hostKeys } from "../repository/query/keys";
+import {
+  AccountBadges,
+  MemberAccount,
+  OtherAccounts,
+} from "../repository/views/settings/MemberAccount";
 import {
   RepositorySettingsPanel,
   useRepositorySettings,
@@ -66,7 +74,6 @@ import {
   Plug,
   Plus,
   Save,
-  ShieldCheck,
   Trash2,
   TriangleAlert,
   Users,
@@ -272,6 +279,7 @@ const MEMBER_EDITOR_TABS = new Set<MemberEditorTab>([
   "basic",
   "intelligence",
   "patrol",
+  "review",
   "diagnostics",
 ]);
 type CronPreset = "hourly" | "daily" | "weekly" | "custom";
@@ -830,6 +838,7 @@ export function SetupPage({
                 key={membersGeneration}
                 activeMemberCount={activeMemberCount}
                 members={teamSummary?.members ?? []}
+                teamPending={team.isPending}
                 defaultPersonId={teamSummary?.default_person_id ?? ""}
                 config={config.data}
                 // What a member's save works with is the saved project, not
@@ -841,6 +850,7 @@ export function SetupPage({
                 initialTab={focusMemberTab}
                 initialMemberId={focusMemberId}
                 initialSlot={focusSlot}
+                codeHost={repository.owner}
               />
             ) : null}
           </Stack>
@@ -1013,8 +1023,7 @@ function SetupSectionNav({
       workspace ?? undefined,
     ),
     selected: repositorySection === section,
-    visible:
-      repositoriesAvailable && (section === "repositories" || section === "members" || owner),
+    visible: repositoriesAvailable && (section === "repositories" || owner),
     ready: undefined,
     icon,
   });
@@ -1025,7 +1034,6 @@ function SetupSectionNav({
     core("environment", Cpu),
     core("integrations", Plug),
     core("members", Users),
-    repo("members", repoT("settings.reviewSettings"), ShieldCheck),
     repo("ci", repoT("ci.settings.title"), CheckCircle2),
     repo("notifications", repoT("settings.notifications"), Bell),
     core("device", Monitor),
@@ -2895,6 +2903,7 @@ function IntelligenceEditor({
 function MembersSection({
   activeMemberCount,
   members,
+  teamPending,
   defaultPersonId,
   config,
   services,
@@ -2904,6 +2913,7 @@ function MembersSection({
   initialTab,
   initialMemberId,
   initialSlot,
+  codeHost,
 }: {
   activeMemberCount: number;
   members: Array<{
@@ -2913,6 +2923,8 @@ function MembersSection({
     is_active: boolean;
     roles: string[];
   }>;
+  /** Whether `members` is still to be read. */
+  teamPending: boolean;
   defaultPersonId: string;
   config: ConfigStatus | undefined;
   /** The kinds of service the project uses, as the project form holds them. */
@@ -2924,8 +2936,11 @@ function MembersSection({
   initialMemberId?: string;
   /** An AI CLI slot to open in that member's intelligence tab. */
   initialSlot?: string;
+  /** Whether the viewer may set what the code host keeps of its members. */
+  codeHost: boolean;
 }) {
   const { t, i18n } = useTranslation();
+  const repoT = useT();
   const machine = useServerMachineLabel();
   const queryClient = useQueryClient();
   const hasActiveMember = activeMemberCount > 0;
@@ -3013,6 +3028,8 @@ function MembersSection({
         title: t("setup.members.avatar.uploadSuccessTitle", "Success"),
         message: t("setup.members.avatar.uploadSuccess", "Avatar uploaded successfully."),
       });
+      // The code host shows the same picture.
+      void queryClient.invalidateQueries({ queryKey: hostKeys.members(), exact: true });
       await queryClient.invalidateQueries({ queryKey: ["team"] });
     } catch (err) {
       setAvatarError(getAvatarErrorMessage(err, "Failed to upload avatar"));
@@ -3033,6 +3050,8 @@ function MembersSection({
         title: t("setup.members.avatar.importSuccessTitle", "Success"),
         message: t("setup.members.avatar.importSuccess", { provider: provider.title }),
       });
+      // The code host shows the same picture.
+      void queryClient.invalidateQueries({ queryKey: hostKeys.members(), exact: true });
       await queryClient.invalidateQueries({ queryKey: ["team"] });
     } catch (err) {
       setAvatarError(getAvatarErrorMessage(err, "Failed to import avatar"));
@@ -3122,6 +3141,22 @@ function MembersSection({
   );
   const formVisible = mode !== "idle" || displayedMembers.length === 0;
   const formMode = mode === "edit" ? "edit" : "add";
+  // The code host's member each team member acts as, as `member::native::public`
+  // maps them: an agent by its ID, a human as the owner.
+  const hostMembers = useMembers(codeHost);
+  const hostMemberOf = (member?: { person_id: string; person_type?: string }) =>
+    hostMembers.data?.items.find((host) =>
+      member?.person_type === "human"
+        ? host.kind === "owner"
+        : host.kind === "agent" && host.name.toLowerCase() === member?.person_id.toLowerCase(),
+    );
+  const teamHostMembers = new Set(displayedMembers.map(hostMemberOf));
+  const otherHostMembers = (hostMembers.data?.items ?? []).filter(
+    (host) => host.kind !== "runner" && !teamHostMembers.has(host),
+  );
+  const editedHostMember = hostMemberOf(
+    members.find((member) => formMode === "edit" && member.person_id === editingPersonId),
+  );
   // The member form is reused across members, so the app registration panels
   // would carry one member's edited name and started registration over to the
   // next. They reset their own state whenever this edit-session identity
@@ -3330,6 +3365,7 @@ function MembersSection({
   const addMemberMutation = useMutation({
     mutationFn: addMemberConfig,
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: hostKeys.members(), exact: true });
       queryClient.invalidateQueries({ queryKey: ["team"] });
       queryClient.invalidateQueries({ queryKey: ["identities"] });
       setJoiningPersonId(null);
@@ -3357,6 +3393,7 @@ function MembersSection({
       queryClient.setQueryData<MemberConfig>(memberConfigKey(editingPersonId), (current) =>
         current ? { ...current, revisions: written.revisions } : current,
       );
+      queryClient.invalidateQueries({ queryKey: hostKeys.members(), exact: true });
       queryClient.invalidateQueries({ queryKey: ["team"] });
       queryClient.invalidateQueries({ queryKey: ["command-options"] });
       queryClient.invalidateQueries({ queryKey: ["scheduler"] });
@@ -3860,8 +3897,8 @@ function MembersSection({
         {displayedMembers.length > 0 ? (
           <Stack gap={6} role="list" aria-label={t("setup.members.title")}>
             {displayedMembers.map((member) => (
-              <Group key={member.person_id} role="listitem" justify="space-between" wrap="nowrap">
-                <Group gap="xs" align="center" wrap="nowrap" style={{ minWidth: 0 }}>
+              <Group key={member.person_id} role="listitem" justify="space-between" gap="xs">
+                <Group gap="xs" align="center">
                   <Avatar
                     src={memberAvatarUrl(member.person_id, avatarTimestamp)}
                     size="sm"
@@ -3872,6 +3909,7 @@ function MembersSection({
                   <Text size="sm" truncate>
                     {member.name} ({member.person_id})
                   </Text>
+                  <AccountBadges member={hostMemberOf(member)} />
                   {member.person_type !== "human" ? (
                     <MemberEnvironmentBadge
                       personId={member.person_id}
@@ -3879,7 +3917,7 @@ function MembersSection({
                     />
                   ) : null}
                 </Group>
-                <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
+                <Group gap="xs" wrap="nowrap" ml="auto">
                   <Group w={72} justify="flex-end" gap="xs" wrap="nowrap">
                     {member.person_id === defaultPersonId ? (
                       <Badge color="success" variant="light" style={{ flexShrink: 0 }}>
@@ -4004,10 +4042,12 @@ function MembersSection({
             ) : null}
             {/* Only the shown panel is mounted, except the ones whose editors
                 keep unsaved state of their own (AI settings, the providers'
-                accounts with their app registrations), which stay mounted once opened. They are hidden
-                with display:none rather than Mantine's default <Activity>: a
-                hidden Activity runs effect cleanups, and the AI settings editor
-                would withdraw the save it registers with the Save button below. */}
+                accounts with their app registrations, the code host's account with
+                a token shown once), which stay mounted once opened. They are
+                hidden with display:none rather than Mantine's default
+                <Activity>: a hidden Activity runs effect cleanups, and the AI
+                settings editor would withdraw the save it registers with the
+                Save button below. */}
             <Tabs
               value={activeTab}
               onChange={showTab}
@@ -4066,6 +4106,7 @@ function MembersSection({
                     {provider.title}
                   </Tabs.Tab>
                 ))}
+                {codeHost ? <Tabs.Tab value="review">{repoT("member.tab")}</Tabs.Tab> : null}
                 {!isHumanMember ? (
                   <Tabs.Tab value="diagnostics">{t("setup.members.tabs.diagnostics")}</Tabs.Tab>
                 ) : null}
@@ -4489,6 +4530,21 @@ function MembersSection({
                   </Tabs.Panel>
                 );
               })}
+              {codeHost ? (
+                <Tabs.Panel value="review" pt="md" keepMounted>
+                  {!openedTabs.has("review") ? null : editedHostMember ? (
+                    <MemberAccount key={editedHostMember.name} member={editedHostMember} />
+                  ) : formMode === "edit" && hostMembers.isPending ? (
+                    <Loading />
+                  ) : formMode === "edit" && hostMembers.isError ? (
+                    <ErrorMessage error={hostMembers.error} />
+                  ) : (
+                    <Text size="sm" c="dimmed">
+                      {repoT("member.noAccount")}
+                    </Text>
+                  )}
+                </Tabs.Panel>
+              ) : null}
               {!isHumanMember ? (
                 <Tabs.Panel value="diagnostics" pt="md">
                   <MemberDiagnosticsPanel
@@ -4506,69 +4562,73 @@ function MembersSection({
                 </Tabs.Panel>
               ) : null}
             </Tabs>
-            <Group justify="space-between" className="form-footer">
-              <Box>
-                {formMode === "edit" ? (
-                  <Group gap="xs">
-                    <Button
-                      variant="default"
-                      loading={deleteMemberMutation.isPending && deleteConfirm === "remove"}
-                      disabled={memberFormBusy}
-                      onClick={() => setDeleteConfirm("remove")}
-                    >
-                      {t("setup.members.removeButton")}
-                    </Button>
-                    <Button
+            {/* The review tab saves each change by itself, so a save button there
+                would look like it saves what is typed above it. */}
+            {activeTab === "review" && editedHostMember ? null : (
+              <Group justify="space-between" className="form-footer">
+                <Box>
+                  {formMode === "edit" ? (
+                    <Group gap="xs">
+                      <Button
+                        variant="default"
+                        loading={deleteMemberMutation.isPending && deleteConfirm === "remove"}
+                        disabled={memberFormBusy}
+                        onClick={() => setDeleteConfirm("remove")}
+                      >
+                        {t("setup.members.removeButton")}
+                      </Button>
+                      <Button
+                        color="danger"
+                        variant="default"
+                        loading={deleteMemberMutation.isPending && deleteConfirm === "identity"}
+                        disabled={memberFormBusy}
+                        onClick={() => setDeleteConfirm("identity")}
+                      >
+                        {t("setup.members.deleteButton")}
+                      </Button>
+                    </Group>
+                  ) : null}
+                </Box>
+                <Stack gap="xs" align="flex-end">
+                  {validationGroups.length > 0 ? (
+                    <Alert
+                      id={validationSummaryId}
+                      role="note"
                       color="danger"
-                      variant="default"
-                      loading={deleteMemberMutation.isPending && deleteConfirm === "identity"}
-                      disabled={memberFormBusy}
-                      onClick={() => setDeleteConfirm("identity")}
+                      title={t("setup.members.validationSummary")}
                     >
-                      {t("setup.members.deleteButton")}
-                    </Button>
-                  </Group>
-                ) : null}
-              </Box>
-              <Stack gap="xs" align="flex-end">
-                {validationGroups.length > 0 ? (
-                  <Alert
-                    id={validationSummaryId}
-                    role="note"
-                    color="danger"
-                    title={t("setup.members.validationSummary")}
+                      {validationGroups.map((group, index) => (
+                        <Text key={index} size="sm">
+                          {group.tab}: {group.messages.join(" ")}
+                        </Text>
+                      ))}
+                    </Alert>
+                  ) : null}
+                  {memberChanged ? (
+                    <Text id={changedSaveHintId} size="sm" c="dimmed">
+                      {t("setup.members.changedSaveHint")}
+                    </Text>
+                  ) : null}
+                  <Button
+                    loading={
+                      savingMember || addMemberMutation.isPending || updateMemberMutation.isPending
+                    }
+                    disabled={!canSubmit || memberChanged || memberLoading}
+                    aria-describedby={
+                      [
+                        ...(memberChanged ? [changedSaveHintId] : []),
+                        ...(validationGroups.length > 0 ? [validationSummaryId] : []),
+                      ].join(" ") || undefined
+                    }
+                    onClick={() => void handleSaveMember()}
                   >
-                    {validationGroups.map((group, index) => (
-                      <Text key={index} size="sm">
-                        {group.tab}: {group.messages.join(" ")}
-                      </Text>
-                    ))}
-                  </Alert>
-                ) : null}
-                {memberChanged ? (
-                  <Text id={changedSaveHintId} size="sm" c="dimmed">
-                    {t("setup.members.changedSaveHint")}
-                  </Text>
-                ) : null}
-                <Button
-                  loading={
-                    savingMember || addMemberMutation.isPending || updateMemberMutation.isPending
-                  }
-                  disabled={!canSubmit || memberChanged || memberLoading}
-                  aria-describedby={
-                    [
-                      ...(memberChanged ? [changedSaveHintId] : []),
-                      ...(validationGroups.length > 0 ? [validationSummaryId] : []),
-                    ].join(" ") || undefined
-                  }
-                  onClick={() => void handleSaveMember()}
-                >
-                  {formMode === "edit"
-                    ? t("setup.members.saveButton")
-                    : t("setup.members.addButton")}
-                </Button>
-              </Stack>
-            </Group>
+                    {formMode === "edit"
+                      ? t("setup.members.saveButton")
+                      : t("setup.members.addButton")}
+                  </Button>
+                </Stack>
+              </Group>
+            )}
           </>
         ) : null}
         {memberConfigMutation.error || currentMember.error ? (
@@ -4595,6 +4655,13 @@ function MembersSection({
           <Alert color="danger" title={t("setup.members.defaultPersonError")}>
             {defaultPersonMutation.error.message}
           </Alert>
+        ) : null}
+        {hostMembers.isError ? <ErrorMessage error={hostMembers.error} /> : null}
+        {!teamPending && otherHostMembers.length > 0 ? (
+          <>
+            <Divider />
+            <OtherAccounts members={otherHostMembers} />
+          </>
         ) : null}
       </Stack>
     </Card>
