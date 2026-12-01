@@ -21,6 +21,7 @@ en:
   runner_joined: "This machine joined as a CI runner."
   runner_join_required: "Run guildbotics runner join first."
   runner_version_changed: "The Hub version changed. Restarting the runner after draining its attempts."
+  command_line_unreadable: "The command line names no command, has an unclosed quote, or ends with a backslash."
   member_runners_disabled: "Member runs are disabled on every eligible machine. Enable them under Settings → CI."
   member_runner_capacity: "The member run exceeds the capacity of every eligible machine. It requires %{cpus} vCPU and %{memory} MiB of memory.\n\nLimits by machine\n%{limits}\n\nReduce resources in agent_environment.yml or review the machine limits in Settings → CI."
   member_runner_capacity_limit: "- `%{name}` (%{cpus} vCPU, %{memory} MiB of memory)"

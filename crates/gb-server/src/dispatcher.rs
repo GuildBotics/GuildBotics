@@ -211,10 +211,15 @@ impl Dispatcher {
                 "trace_id: {trace_id:?}"
             )));
         }
+        // The line's arguments stay out of the reason, which the diagnostics keep.
         let mut words = shlex::split(line).unwrap_or_default().into_iter();
-        let name = words
-            .next()
-            .ok_or_else(|| invalid(CommandProblem::InvalidName(line.into())))?;
+        let name = words.next().ok_or_else(|| {
+            DispatchFailure::InvalidCommand(crate::i18n::t(
+                "en",
+                "cli.server.command_line_unreadable",
+                &[],
+            ))
+        })?;
         let roots = CommandRoots {
             config: config.path(),
             templates: self.host.package.join("templates"),

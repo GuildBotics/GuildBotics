@@ -306,8 +306,17 @@ impl Runtime {
         slot: BTreeMap<String, String>,
     ) -> Result<CommandReply, Refused> {
         let words = shlex::split(line).unwrap_or_default();
-        let name = words.first().cloned().unwrap_or_else(|| line.to_owned());
-        if name == ticket_selector::COMMAND {
+        // Of a line that cannot be read, only its first word is recorded.
+        let name = words
+            .first()
+            .map(String::as_str)
+            .or_else(|| line.split_whitespace().next())
+            .unwrap_or(line)
+            .to_owned();
+        if words
+            .first()
+            .is_some_and(|word| word == ticket_selector::COMMAND)
+        {
             let diagnostics = self.diagnostics();
             let selector = Selector {
                 roster: &self.roster,
@@ -565,7 +574,8 @@ impl Runner for Runtime {
                 .remove("command_arguments")
                 .map(serde_json::from_value::<Vec<String>>)
                 .transpose()
-                .map_err(|error| DispatchFailure::InvalidCommand(error.to_string()))?
+                // serde's error would quote the argument it could not read.
+                .map_err(|_| DispatchFailure::InvalidCommand("command_arguments".into()))?
                 .unwrap_or_default();
             let mut command = match &self.config {
                 Some(config) => {

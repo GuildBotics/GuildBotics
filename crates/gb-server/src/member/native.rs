@@ -3329,7 +3329,13 @@ pub(crate) mod tests {
         let cleanup = tokio_util::task::TaskTracker::new();
         let (runtime, driver) = workflow_fixture(&native, root.path(), &cleanup, false);
         for source in ["scheduled", "routine"] {
-            for line in ["functions/talk_as '", "   ", "missing"] {
+            for line in [
+                "functions/talk_as 'dummy-argument",
+                "workflows/ticket_driven_workflow 'dummy-argument",
+                "# functions/talk_as dummy-argument",
+                "   ",
+                "missing dummy-argument",
+            ] {
                 let slot = crate::scheduler::slot(
                     source,
                     "aiko",
@@ -3346,7 +3352,7 @@ pub(crate) mod tests {
         }
         assert!(driver.calls.lock().unwrap().is_empty());
         let records = RunStore::open(&native.workspace).records().unwrap();
-        assert_eq!(records.len(), 6);
+        assert_eq!(records.len(), 10);
         let events = std::fs::read_to_string(
             native
                 .workspace
@@ -3356,7 +3362,7 @@ pub(crate) mod tests {
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
         .collect::<Vec<_>>();
-        let mut messages = vec![];
+        let mut refusals = vec![];
         for record in records {
             assert_eq!(record.status, gb_observability::runs::RunState::Failed);
             assert!(record.finished_at.is_some());
@@ -3372,25 +3378,36 @@ pub(crate) mod tests {
             assert_eq!(boundary.len(), 2);
             assert_eq!(boundary[0]["type"], "command.started");
             assert_eq!(boundary[1]["type"], "command.failed");
-            messages.push(
-                boundary[1]["payload"]["message"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned(),
-            );
+            let failed = &boundary[1];
+            assert_eq!(failed["payload"]["command"], failed["command"]);
+            refusals.push((
+                failed["command"].as_str().unwrap().to_owned(),
+                failed["payload"]["message"].as_str().unwrap().to_owned(),
+            ));
         }
-        messages.sort();
+        refusals.sort();
+        refusals.dedup();
+        let unreadable = crate::i18n::t("en", "cli.server.command_line_unreadable", &[]);
         assert_eq!(
-            messages,
+            refusals,
             [
-                "'   ' is not a command's name.",
-                "'   ' is not a command's name.",
-                "'functions/talk_as '' is not a command's name.",
-                "'functions/talk_as '' is not a command's name.",
-                "Unable to locate command 'missing'.",
-                "Unable to locate command 'missing'.",
+                ("   ", unreadable.as_str()),
+                ("#", unreadable.as_str()),
+                ("functions/talk_as", unreadable.as_str()),
+                ("missing", "Unable to locate command 'missing'."),
+                ("workflows/ticket_driven_workflow", unreadable.as_str()),
             ]
+            .map(|(command, reason)| (command.to_owned(), reason.to_owned()))
         );
+        let recorded = native.workspace.join(".guildbotics/local/run");
+        let sessions = std::fs::read_dir(recorded.join("sessions")).unwrap();
+        for path in sessions
+            .map(|entry| entry.unwrap().path())
+            .chain([recorded.join("diagnostics.jsonl")])
+        {
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(!text.contains("dummy-argument"), "{}", path.display());
+        }
         cleanup.close();
         cleanup.wait().await;
     }
