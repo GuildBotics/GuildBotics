@@ -46,3 +46,6 @@ uuid = { version = "1", features = ["v4"] }
 [[test]]
 name = "main"
 path = "tests/main.rs"
+
+[dev-dependencies]
+tokio = { version = "1.53.3", features = ["test-util"] }

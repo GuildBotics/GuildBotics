@@ -84,7 +84,7 @@ Run `guildbotics open` on the Hub. For a workspace without initial settings, the
 1. Under **Workspace**, confirm the folder and enter a **Project description**. The **Agent default language** is used for command and role definitions and prompts to the LLM. Keep the workspace outside the working repository and any explicit grant. For example, use `~/repos/myproject` for the repository and `~/teams/myproject` for the workspace.
 2. Under **LLM / AI CLI tools**, choose the default LLM and AI CLI tool and enter the LLM API key. With the OpenAI and Codex defaults, click **Configure OpenAI API key** and enter the key.
 3. Under **Integrations**, you can leave **Chat** set to **Not used**. You can enable Slack after initial setup.
-4. Under **Members and patrol**, enter a **Member ID**, **Display name**, and **Roles**, then click **Add member**. Add at least one active member.
+4. Under **Members**, enter a **Member ID**, **Display name**, and **Roles**, then click **Add member**. Add at least one active member.
 5. Click **Create initial settings**. **Initial settings created** confirms the save. Open **Service** in the main menu to view the service status.
 
 Initial setup configures the Hub's built-in code host and ticket service. Use the workspace selector at the top of the main sidebar to select a workspace, and **Settings → Repositories** to manage its repositories. [Code Host and CI Guide](docs/code_host.en.md)
@@ -103,8 +103,8 @@ API keys and account tokens are kept in an encrypted local store, and only their
 After saving initial settings, use **Settings** for any further configuration you need.
 
 - Under **Agent execution environment**, click **Build** to create the environment for this machine, then use the displayed command to log in to the selected AI CLI tool. This page also manages the images shared with CI.
-- To use Slack, set **Chat** to **Slack** under **Integrations** and save. Prepare a Socket Mode Slack App and its bot and app tokens, then configure them on the member's **Slack** tab under **Members and patrol**. [Ask for Work in Slack](#ask-for-work-in-slack)
-- Under **Members and patrol**, add or edit team members. A member's ID cannot be changed once saved. **Add an existing member** adds a member another workspace already has. **Remove from this workspace** takes the member out of this workspace only (its identity, credentials, and service tokens stay). **Delete** removes the member from this workspace and deletes its identity and credentials. Another workspace that still has the member leaves it out until it is removed there too.
+- To use Slack, set **Chat** to **Slack** under **Integrations** and save. Prepare a Socket Mode Slack App and its bot and app tokens, then configure them on the member's **Slack** tab under **Members**. [Ask for Work in Slack](#ask-for-work-in-slack)
+- Under **Members**, add or edit team members. A member's ID cannot be changed once saved. **Add an existing member** adds a member another workspace already has. **Remove from this workspace** takes the member out of this workspace only (its identity, credentials, and service tokens stay). **Delete** removes the member from this workspace and deletes its identity and credentials. Another workspace that still has the member leaves it out until it is removed there too.
 - Under **Verification**, click **Validate settings** to run read-only checks of the LLM, AI CLI tool, integrated services, and Git.
 
 ### Quick Start
@@ -179,7 +179,7 @@ Open the **Service** screen and press **Run**. A worker starts for each active m
 
 The screen has three execution sources, each toggled individually with **Include in service run**; at least one stays included. The choices, the patrol interval, and the failure limit are saved on this machine's server, so every start runs with them: from any screen, from `guildbotics service start`, or by the server as it starts. A change made while the service runs applies from its next start.
 
-- **Patrol commands**: the ticket-driven workflow wakes on changes and works through all candidates. The **Patrol interval (minutes)** (default 3 minutes) is the interval for rechecking work that those changes do not cover. Other patrol commands run in round-robin order at this interval. When the project uses a ticket service, a new member gets the ticket-driven workflow as its default; otherwise it starts with no patrol commands, so edit the member under **Settings → Members and patrol** and pick the commands on the **Patrol** tab
+- **Patrol commands**: the ticket-driven workflow wakes on changes and works through all candidates. The **Patrol interval (minutes)** (default 3 minutes) is the interval for rechecking work that those changes do not cover. Other patrol commands run in round-robin order at this interval. When the project uses a ticket service, a new member gets the ticket-driven workflow as its default; otherwise it starts with no patrol commands, so edit the member under **Settings → Members** and pick the commands on the **Patrol** tab
 - **Scheduled commands**: runs the scheduled commands defined in member settings at the times you specify
 - **Event triggers**: receives events such as Slack messages and routes them to the chat workflow
 
@@ -238,7 +238,7 @@ Two things need to be configured:
 
 Choose Slack under **Settings → Integrations → Chat** and save. The Slack tab then appears in the member editor.
 
-1. **Create a Slack App**: under **Settings → Members and patrol**, edit the member. On the **Slack** tab, choose **Register a new app** and press **Create the app on Slack**. The browser opens with the required scopes, Socket Mode and event subscriptions already configured, so you pick a workspace and create the app. Then press **Reinstall to Workspace** under **OAuth & Permissions** and copy the two tokens (`xoxb-...` / `xapp-...`) — the first bot token Slack issues does not carry the scopes, so the reinstall is required
+1. **Create a Slack App**: under **Settings → Members**, edit the member. On the **Slack** tab, choose **Register a new app** and press **Create the app on Slack**. The browser opens with the required scopes, Socket Mode and event subscriptions already configured, so you pick a workspace and create the app. Then press **Reinstall to Workspace** under **OAuth & Permissions** and copy the two tokens (`xoxb-...` / `xapp-...`) — the first bot token Slack issues does not carry the scopes, so the reinstall is required
 2. **Register it with the member**: on the same Slack tab, configure the following
    - Paste the **Slack Bot token** (`xoxb-...`) and **Slack App token** (`xapp-...`), then press **Verify app** to confirm the bot name, workspace, granted scopes, and channel membership
    - **Channel**: add the channel names or IDs to watch
@@ -256,7 +256,7 @@ For the manual Slack App setup steps (including the list of required scopes), sh
 
 ## Automate Recurring Work
 
-To configure the two kinds of automated execution, edit the member under **Settings → Members and patrol** and open the **Patrol** tab. Both are run by the service you start on the **Service** screen.
+To configure the two kinds of automated execution, edit the member under **Settings → Members** and open the **Patrol** tab. Both are run by the service you start on the **Service** screen.
 
 - **Patrol commands**: turn on "Configure patrol commands for this member" and choose the saved commands. Members with it turned off do not run patrol work. The ticket-driven workflow (`workflows/ticket_driven_workflow`) wakes on changes and continues without waiting for the patrol interval while candidates remain. Other commands run one at a time in round-robin order at each interval. With the default shortened to 3 minutes, members configured with those other commands run them more often
 - **Scheduled commands**: use **Add schedule** to choose a command and its execution time (for example, periodic reports or cleanup). The time can be an Hourly / Daily / Weekly preset, or a **Detailed schedule** (five-field cron notation)
@@ -345,7 +345,7 @@ Return only the translated text.
 **How to run a command**:
 
 - **Run** on the **Edit Command** screen (you can supply input text and additional args)
-- Patrol / scheduled execution on the member editor's **Patrol** tab under **Settings → Members and patrol** (→ [Automate Recurring Work](#automate-recurring-work))
+- Patrol / scheduled execution on the member editor's **Patrol** tab under **Settings → Members** (→ [Automate Recurring Work](#automate-recurring-work))
 - Scheduled Slack posts (configured as a scheduled command combined with `workflows/chat_post_command`)
 - The CLI: `guildbotics run <command_name> [args...]` (→ [Run on a Server](#run-on-a-server))
 

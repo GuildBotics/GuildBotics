@@ -3,11 +3,10 @@ import { Loading } from "../components/common";
 import { useT } from "../i18n";
 import { useSession } from "../query/hooks";
 import { CiSettings } from "./settings/CiSettings";
-import { MembersSettings } from "./settings/MembersSettings";
 import { NotificationsSettings } from "./settings/NotificationsSettings";
 import { WorkspaceSettings } from "./settings/WorkspaceSettings";
 
-export type RepositorySection = "repositories" | "members" | "ci" | "notifications";
+export type RepositorySection = "repositories" | "ci" | "notifications";
 
 export function useRepositorySettings(
   section: string | null,
@@ -17,13 +16,7 @@ export function useRepositorySettings(
   const session = useSession(enabled);
   const owner = session.data?.me.kind === "owner";
   const current: RepositorySection =
-    section === "ci" || section === "notifications"
-      ? owner
-        ? section
-        : "members"
-      : section === "members"
-        ? "members"
-        : "repositories";
+    owner && (section === "ci" || section === "notifications") ? section : "repositories";
   return {
     current,
     owner,
@@ -47,8 +40,6 @@ export function RepositorySettingsPanel({
       return <CiSettings workspace={settings.workspace} />;
     case "notifications":
       return <NotificationsSettings />;
-    case "members":
-      return <MembersSettings />;
     case "repositories":
       return settings.workspace ? (
         <WorkspaceSettings

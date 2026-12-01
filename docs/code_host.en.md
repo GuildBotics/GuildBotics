@@ -208,6 +208,8 @@ An AI member needs nothing done on the code host after it is added.
   whose name equals the member's ID is used as it is. When the member of that name is not
   an agent, the operation is refused.
 - The human member is the owner (created at the server's first start).
+- Saving a member or changing its picture also sets the name and picture the code host shows. The
+  owner takes those of the workspace's human member when there is exactly one.
 - For a run in which a member pushes or fetches with git, the server issues that member a
   token (labelled `guildbotics-git`) and hands it to git with the member's ID. It is revoked
   when the run ends and releases the service. The token is kept in no store.
@@ -239,8 +241,9 @@ On its first request, the helper asks the running GuildBotics server to issue th
 for the requesting machine. A valid cached token is checked directly at its own origin and reused without asking
 the GuildBotics API; issuance requires the server to be running. The token is labelled `git:<device name> (<last 8 characters of the device ID>)`
 and kept in the machine's OS keychain only. It is never written to a URL, a git configuration,
-your shell history, or a workspace file. You can revoke it under **Settings → Review and authentication →
-owner → Tokens**. Once the code host no longer accepts the token, the next request issues a new one in
+your shell history, or a workspace file. You can revoke it under **Settings → Members**: edit the human
+member (or, without one, the owner in **Members outside this workspace**) and open **Tokens** in
+**Review and authentication**. Once the code host no longer accepts the token, the next request issues a new one in
 its place and revokes the machine's other `git:` tokens.
 
 The token is a full owner token, with the owner's permissions. Revoking it does not lock the
@@ -300,8 +303,8 @@ place of record: its protected default branch, people's approvals and merges, it
 members try things: many pushes, review rounds, and CI runs, locally and without cost. The Hub
 never pushes GitHub's default branch; it follows it.
 
-1. Give every agent a GitHub account: under **Settings → Review and authentication**, edit the
-   member and open **Accounts on code hosts**. The account is checked with GitHub and publishes
+1. Give every agent a GitHub account: under **Settings → Members**, edit the
+   member and use **Accounts on code hosts** on its **Review and authentication** tab. The account is checked with GitHub and publishes
    the pull requests that member authors. It is a GitHub App (its app ID, the ID of its
    installation on the account that owns the repositories, and its private key; it acts as
    `<app>[bot]`, and its short-lived tokens are made automatically) or a token of a bot account.

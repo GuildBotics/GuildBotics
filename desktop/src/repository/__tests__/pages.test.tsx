@@ -961,7 +961,7 @@ describe("pages", () => {
       }),
     });
     const user = userEvent.setup();
-    renderApp("/settings/repositories/members");
+    renderApp("/workspaces/acme/settings/repositories/notifications");
     const warnings = await screen.findByRole("region", { name: "Warnings" });
     expect(await within(warnings).findByText(/No CI runner is connected/)).toBeInTheDocument();
     expect(
@@ -971,7 +971,7 @@ describe("pages", () => {
     ).toBeInTheDocument();
     expect(
       within(warnings).getByRole("link", { name: "Open the repository settings" }),
-    ).toHaveAttribute("href", "/settings/repositories");
+    ).toHaveAttribute("href", "/workspaces/acme/settings/repositories");
     await user.click(
       within(warnings).getAllByRole("button", { name: "Dismiss" })[0] as HTMLElement,
     );
@@ -988,7 +988,7 @@ describe("pages", () => {
         upstream: { state: "following", problems: [] },
       }),
     });
-    renderApp("/settings/repositories/members");
+    renderApp("/settings/repositories/notifications");
     const warnings = await screen.findByRole("region", { name: "Warnings" });
     expect(
       await within(warnings).findByText(
@@ -1007,7 +1007,7 @@ describe("pages", () => {
       });
     });
     fakeApi({ ...SHELL, "GET /api/v1/admin/diagnostics": diagnostics });
-    renderApp("/settings/repositories/members");
+    renderApp("/settings/repositories/notifications");
     await waitFor(() => expect(diagnostics).toHaveBeenCalled());
     await act(() => vi.advanceTimersByTimeAsync(1_100));
     const warnings = await screen.findByRole("region", { name: "Warnings" });
@@ -1027,8 +1027,8 @@ describe("pages", () => {
         upstream: { state: "following", problems: [] },
       }),
     });
-    renderApp("/settings/repositories/members");
-    await screen.findByRole("list", { name: "Members" });
+    renderApp("/settings/repositories/notifications");
+    await screen.findByRole("heading", { name: "Notifications" });
     expect(screen.queryByRole("region", { name: "Warnings" })).not.toBeInTheDocument();
   });
   it("says nothing while the page is connected, and warns once the connection has been lost for a while", async () => {
@@ -1049,8 +1049,8 @@ describe("pages", () => {
         upstream: { state: "following", problems: [] },
       }),
     });
-    renderApp("/settings/repositories/members");
-    await screen.findByRole("list", { name: "Members" });
+    renderApp("/settings/repositories/notifications");
+    await screen.findByRole("heading", { name: "Notifications" });
     const stream = FakeEventSource.last as FakeEventSource;
     stream.open();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();

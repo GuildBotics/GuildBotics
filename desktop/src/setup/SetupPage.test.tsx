@@ -46,6 +46,7 @@ import {
 } from "../api/client";
 import { type AgentEnvironmentStatusResponse } from "../api/client";
 import i18n from "../i18n";
+import { apiError, fakeApi, json, ME, SESSION } from "../repository/test/fakeApi";
 import { fill } from "../test/fill";
 import {
   configStatus as baseConfigStatus,
@@ -1286,11 +1287,16 @@ async function openWorkspace(user: ReturnType<typeof userEvent.setup>, path: str
   await user.type(field, `${path}{Enter}`);
 }
 
-function renderSetupPage(path: string, strict = false, repositoriesAvailable = false) {
+function renderSetupPage(
+  path: string,
+  strict = false,
+  repositoriesAvailable = false,
+  workspace?: string,
+) {
   return renderWithProviders(
     <>
       <Notifications />
-      <SetupPage repositoriesAvailable={repositoriesAvailable} />
+      <SetupPage repositoriesAvailable={repositoriesAvailable} workspace={workspace} />
     </>,
     { router: "memory", initialPath: path, strict },
   );
@@ -2115,6 +2121,144 @@ describe("MembersSection", () => {
     await user.click(screen.getByRole("tab", { name: t("setup.members.tabs.intelligence") }));
     expect(within(footer).queryByRole("note")).not.toBeInTheDocument();
     expect(save).toBeEnabled();
+  });
+
+  it("sets what the code host keeps of a member in the member's own editor", async () => {
+    const user = userEvent.setup();
+    const alice = {
+      name: "alice",
+      display_name: "Alice",
+      kind: "agent",
+      accounts: [{ provider: "github", login: "alice-bot", kind: "token", set_at: "" }],
+      reviewers: ["owner"],
+    };
+    const bob = { ...alice, name: "bob", display_name: "Bob", accounts: [] };
+    const items = (found: unknown[]) => json(200, { items: found, next_cursor: null });
+    fakeApi({
+      "GET /api/v1/session": json(200, SESSION),
+      "GET /api/v1/members": items([ME, alice, bob]),
+      "GET /api/v1/members/alice/tokens": items([]),
+    });
+    vi.mocked(getMemberConfig).mockResolvedValue(memberConfigDetail());
+    renderSetupPage("/setup?section=members", false, true, "demo");
+
+    const members = await screen.findByRole("list", { name: t("setup.members.title") });
+    expect(await within(members).findByText("GitHub alice-bot")).toBeInTheDocument();
+    const outside = () => screen.queryByRole("list", { name: "Members outside this workspace" });
+    expect(outside()).toHaveTextContent("Bob (bob)");
+
+    await user.click(within(members).getByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(screen.getByRole("tab", { name: "Review and authentication" }));
+    expect(
+      await screen.findByRole("button", {
+        name: "Reviewers of alice's pull requests: owner — click to change",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Accounts on code hosts" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Tokens" })).toBeInTheDocument();
+
+    // Each change is saved by itself, so nothing looks like it saves the rest.
+    const save = { name: t("setup.members.saveButton") };
+    expect(screen.queryByRole("button", save)).not.toBeInTheDocument();
+    // A token typed here outlives a look at another tab.
+    await fill(user, screen.getByLabelText("Replace the GitHub token"), "gh-secret");
+    await user.click(screen.getByRole("tab", { name: t("setup.members.tabs.basic") }));
+    expect(screen.getByRole("button", save)).toBeEnabled();
+    await user.click(screen.getByRole("tab", { name: "Review and authentication" }));
+    expect(screen.getByLabelText("Replace the GitHub token")).toHaveValue("gh-secret");
+
+    // The others stay at hand: an open form has no way back to the list alone.
+    expect(outside()).toHaveTextContent("Bob (bob)");
+
+    // A member being added has nothing on the code host yet.
+    await user.click(screen.getByRole("button", { name: t("setup.members.newButton") }));
+    await user.click(screen.getByRole("tab", { name: "Review and authentication" }));
+    expect(screen.getByText(/Save the member first/)).toBeInTheDocument();
+  });
+
+  it("says that the code host cannot be read, not that a saved member is to be saved", async () => {
+    const user = userEvent.setup();
+    let answer!: (reply: ReturnType<typeof apiError>) => void;
+    fakeApi({
+      "GET /api/v1/session": json(200, SESSION),
+      "GET /api/v1/members": () => new Promise((resolve) => (answer = resolve)),
+    });
+    vi.mocked(getMemberConfig).mockResolvedValue(memberConfigDetail());
+    renderSetupPage("/setup?section=members", false, true, "demo");
+    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(await screen.findByRole("tab", { name: "Review and authentication" }));
+    expect(screen.queryByText(/Save the member first/)).not.toBeInTheDocument();
+    await waitFor(() => expect(answer).toBeDefined());
+    answer(apiError(403, "forbidden", "Not readable."));
+    const panel = screen.getByRole("tabpanel", { name: "Review and authentication" });
+    expect(await within(panel).findByText(/Not readable/)).toBeInTheDocument();
+    expect(screen.queryByText(/Save the member first/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["the team is empty", { members: [] }],
+    ["the team cannot be read", null],
+  ])("lets the owner revoke what members left on the code host when %s", async (_, team) => {
+    const user = userEvent.setup();
+    const items = (found: unknown[]) => json(200, { items: found, next_cursor: null });
+    const fake = fakeApi({
+      "GET /api/v1/session": json(200, SESSION),
+      "GET /api/v1/members": items([
+        ME,
+        { ...ME, name: "bob", display_name: "Bob", kind: "agent" },
+      ]),
+      "GET /api/v1/members/bob/tokens": items([
+        { id: "tok1", label: "left", created_at: "2026-11-01T00:00:00Z", last_used_at: null },
+      ]),
+      "DELETE /api/v1/members/bob/tokens/tok1": json(204, null),
+    });
+    if (team) {
+      const read = await getTeam();
+      vi.mocked(getTeam).mockResolvedValue({ ...read, ...team });
+    } else {
+      vi.mocked(getTeam).mockRejectedValue(new Error("unreadable"));
+    }
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderSetupPage("/setup?section=members", false, true, "demo");
+
+    const others = await screen.findByRole("list", { name: "Members outside this workspace" });
+    const [owner, bob] = within(others).getAllByRole("listitem");
+    expect(owner).toHaveTextContent("Owner (owner)");
+    await user.click(within(bob).getByRole("button", { name: "Edit" }));
+    await user.click(await within(bob).findByRole("button", { name: "Revoke" }));
+    await waitFor(() =>
+      expect(fake.calls("DELETE", "/api/v1/members/bob/tokens/tok1")).toHaveLength(1),
+    );
+  });
+
+  it("does not take the team for members outside the workspace before it is read", async () => {
+    const fake = fakeApi({
+      "GET /api/v1/session": json(200, SESSION),
+      "GET /api/v1/members": json(200, { items: [ME], next_cursor: null }),
+    });
+    vi.mocked(getTeam).mockReturnValue(new Promise(() => {}));
+    renderSetupPage("/setup?section=members", false, true, "demo");
+    await waitFor(() => expect(fake.calls("GET", "/api/v1/members")).toHaveLength(1));
+    await screen.findByRole("tab", { name: "Review and authentication" });
+    expect(
+      screen.queryByRole("list", { name: "Members outside this workspace" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers nothing of the code host to a viewer other than its owner", async () => {
+    const fake = fakeApi({
+      "GET /api/v1/session": json(200, { ...SESSION, me: { ...ME, name: "a", kind: "agent" } }),
+    });
+    renderSetupPage("/setup?section=members", false, true, "demo");
+    await screen.findByRole("list", { name: t("setup.members.title") });
+    await waitFor(() => expect(fake.calls("GET", "/api/v1/session")).toHaveLength(1));
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: t("setup.members.editButton") }));
+    expect(
+      screen.queryByRole("tab", { name: "Review and authentication" }),
+    ).not.toBeInTheDocument();
+    expect(fake.calls("GET", "/api/v1/members")).toHaveLength(0);
   });
 
   describe("member form busy state", () => {
@@ -3276,7 +3420,7 @@ describe("MembersSection", () => {
 
     await user.click(screen.getByRole("link", { name: "Workspace" }));
     expect(screen.queryByText("Carol (carol)")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("link", { name: "Members and patrol" }));
+    await user.click(screen.getByRole("link", { name: "Members" }));
 
     expect(await screen.findByText("Carol (carol)")).toBeInTheDocument();
   });

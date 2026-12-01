@@ -134,6 +134,12 @@ async fn real_device_large_stdin_reaches_all_guest_process_entries() {
         "import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())".into(),
     ];
     let result = tokio::time::timeout(Duration::from_secs(120), async {
+        // A process that ends before its input does is not a failure.
+        for input in [&[][..], &bytes] {
+            for _ in 0..100 {
+                capture(&vm, &["true".into()], input, &[], 1024).await?;
+            }
+        }
         let process = Process {
             argv: &argv,
             cwd: "/",
@@ -156,7 +162,7 @@ async fn real_device_large_stdin_reaches_all_guest_process_entries() {
         };
         let output = execute_guest_process(
             &vm,
-            &guest,
+            guest,
             &[],
             std::time::Instant::now() + Duration::from_secs(30),
             &tokio_util::sync::CancellationToken::new(),

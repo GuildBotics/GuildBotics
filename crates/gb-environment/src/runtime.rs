@@ -11,6 +11,7 @@ use gb_vm::sdk as microsandbox;
 use gb_vm::{IMAGE_LOCK, OwnedVm, STOP_TIMEOUT, owned_boot};
 pub use gb_vm::{RUNTIME_VERSION, drain_vms, home, placed_files};
 use microsandbox::sandbox::MountBuilder;
+use microsandbox::sandbox::exec::ExecOptionsBuilder;
 use microsandbox::{ExecEvent, Sandbox};
 
 use crate::{Failure, Sentence};
@@ -455,7 +456,7 @@ pub async fn run_with_capture<T>(
             };
             let Some(job) = job else { break };
             let result =
-                execute_guest_process(&sandbox, &job.process, process.env, job.deadline, cancelled)
+                execute_guest_process(&sandbox, job.process, process.env, job.deadline, cancelled)
                     .await;
             let _ = job.reply.send(result);
         }
@@ -656,25 +657,21 @@ mod guest_environment_tests {
     }
 }
 
-/// Leave room for the protocol envelope below microsandbox's 4 MiB frame limit.
-const STDIN_CHUNK_BYTES: usize = 1024 * 1024;
-
-trait ChunkInput: Send + Sync {
-    fn write_chunk<'a>(
-        &'a self,
-        bytes: &'a [u8],
-    ) -> impl Future<Output = Result<(), String>> + Send + 'a;
-}
-impl ChunkInput for microsandbox::sandbox::exec::ExecSink {
-    async fn write_chunk<'a>(&'a self, bytes: &'a [u8]) -> Result<(), String> {
-        self.write(bytes).await.map_err(|error| error.to_string())
-    }
-}
-async fn write_stdin(input: &impl ChunkInput, bytes: &[u8]) -> Result<(), String> {
-    for chunk in bytes.chunks(STDIN_CHUNK_BYTES) {
-        input.write_chunk(chunk).await?;
-    }
-    Ok(())
+/// How to run a process whose whole input is known. The SDK feeds and closes
+/// it: closing a pipe here fails at random once a short process has exited,
+/// and only the exit says how the process ended.
+fn batch(
+    options: ExecOptionsBuilder,
+    args: &[String],
+    cwd: &str,
+    env: impl IntoIterator<Item = (String, String)>,
+    stdin: impl Into<Vec<u8>>,
+) -> ExecOptionsBuilder {
+    options
+        .args(args.iter().cloned())
+        .cwd(cwd)
+        .envs(env)
+        .stdin_bytes(stdin)
 }
 
 fn guest_process_failure(key: &'static str, reason: String) -> Failure {
@@ -684,7 +681,7 @@ fn guest_process_failure(key: &'static str, reason: String) -> Failure {
 
 async fn execute_guest_process(
     vm: &Sandbox,
-    process: &crate::guest_process::Process,
+    process: crate::guest_process::Process,
     base_env: &[(String, String)],
     deadline: std::time::Instant,
     cancelled: &tokio_util::sync::CancellationToken,
@@ -693,10 +690,13 @@ async fn execute_guest_process(
     let fail = guest_process_failure;
     let deadline = tokio::time::Instant::from_std(deadline);
     let start = vm.exec_stream_with(program, |e| {
-        e.args(args.iter().cloned())
-            .cwd(&process.cwd)
-            .envs(guest_process_environment(base_env, &process.env))
-            .stdin_pipe()
+        batch(
+            e,
+            args,
+            &process.cwd,
+            guest_process_environment(base_env, &process.env),
+            process.stdin,
+        )
     });
     let timed_out = || Failure::Command(Sentence::key("capabilities.member_git.guest_timeout"));
     let closed = || Failure::Command(Sentence::key("capabilities.member_git.guest_closed"));
@@ -707,23 +707,12 @@ async fn execute_guest_process(
             .map_err(|_| timed_out())?
             .map_err(|error| fail("capabilities.member_git.guest_start_failed", error.to_string()))?,
     };
-    let input = handle.take_stdin().expect("piped stdin");
-    let sending = async {
-        write_stdin(&input, &process.stdin)
-            .await
-            .map_err(|e| fail("capabilities.member_git.guest_stdin_failed", e))?;
-        input
-            .close()
-            .await
-            .map_err(|e| fail("capabilities.member_git.guest_stdin_failed", e.to_string()))
-    };
     let reading = read_guest_output(&mut handle, process.limit);
     let result = tokio::select! {
         () = cancelled.cancelled() => Err(closed()),
-        result = tokio::time::timeout_at(deadline, async {
-            let ((), output) = tokio::try_join!(sending, reading)?;
-            Ok::<_, Failure>(output)
-        }) => result.unwrap_or_else(|_| Err(timed_out())),
+        result = tokio::time::timeout_at(deadline, reading) => {
+            result.unwrap_or_else(|_| Err(timed_out()))
+        }
     };
     match result {
         Ok(output) => Ok(output),
@@ -885,28 +874,20 @@ async fn execute(
     };
     let mut handle = sandbox
         .exec_stream_with(program, |e| {
-            e.args(args.iter().cloned())
-                .cwd(process.cwd)
-                .envs(process.env.iter().cloned())
-                .stdin_pipe()
+            batch(
+                e,
+                args,
+                process.cwd,
+                process.env.iter().cloned(),
+                process.stdin,
+            )
         })
         .await
         .map_err(|e| exec_failed(e.to_string()))?;
-    let task = async {
-        let stdin = handle.take_stdin().expect("a piped standard input");
-        write_stdin(&stdin, process.stdin)
-            .await
-            .map_err(|e| exec_failed(e.to_string()))?;
-        stdin
-            .close()
-            .await
-            .map_err(|e| exec_failed(e.to_string()))?;
-        read_command_reply(&mut handle, exec_failed).await
-    };
     tokio::select! {
         biased;
         () = cancelled.cancelled() => {},
-        result = task => return result,
+        result = read_command_reply(&mut handle, exec_failed) => return result,
     }
     let _ = handle.kill().await;
     let _ = tokio::time::timeout(STOP_TIMEOUT, async {
@@ -2127,17 +2108,9 @@ async fn capture(
     let fail = |e: String| Failure::Command(Sentence::Text(e));
     let (program, args) = argv.split_first().expect("program");
     let mut handle = vm
-        .exec_stream_with(program, |e| {
-            e.args(args.iter().cloned())
-                .cwd("/")
-                .envs(env.iter().cloned())
-                .stdin_pipe()
-        })
+        .exec_stream_with(program, |e| batch(e, args, "/", env.iter().cloned(), input))
         .await
         .map_err(|e| fail(e.to_string()))?;
-    let stdin = handle.take_stdin().expect("piped stdin");
-    write_stdin(&stdin, input).await.map_err(fail)?;
-    stdin.close().await.map_err(|e| fail(e.to_string()))?;
     capture_events(&mut handle, program, limit).await
 }
 async fn capture_events(
@@ -2539,20 +2512,16 @@ async fn execute_private_io(
 }
 
 trait PrivateInput: Send + Sync {
-    fn send<'a>(
-        &'a self,
-        bytes: Option<&'a [u8]>,
-    ) -> impl Future<Output = Result<(), Failure>> + Send + 'a;
+    /// Sends `bytes`, or the end of the input, and says whether it was sent.
+    fn send<'a>(&'a self, bytes: Option<&'a [u8]>) -> impl Future<Output = bool> + Send + 'a;
 }
 impl PrivateInput for microsandbox::sandbox::exec::ExecSink {
-    async fn send<'a>(&'a self, bytes: Option<&'a [u8]>) -> Result<(), Failure> {
-        let result = match bytes {
-            Some(bytes) => write_stdin(self, bytes).await,
-            None => self.close().await.map_err(|error| error.to_string()),
-        };
-        result.map_err(|_| {
-            Failure::Runtime(Sentence::Text("The private provider process failed".into()))
-        })
+    async fn send<'a>(&'a self, bytes: Option<&'a [u8]>) -> bool {
+        match bytes {
+            Some(bytes) => self.write(bytes).await,
+            None => self.close().await,
+        }
+        .is_ok()
     }
 }
 async fn private_dialogue(
@@ -2563,28 +2532,40 @@ async fn private_dialogue(
     on_output: impl Fn(&[u8]) + Send + Sync,
 ) -> Result<Ended, Failure> {
     let failed = || Failure::Runtime(Sentence::Text("The private provider process failed".into()));
-    stdin.send(Some(initial)).await?;
-    if input.is_none() {
-        stdin.send(None).await?;
+    let mut sent = stdin.send(Some(initial)).await;
+    if sent && input.is_none() {
+        sent = stdin.send(None).await;
     }
+    // Sending fails at random once the process has exited, and then its exit
+    // says how it ended. A process still waiting for the input has failed.
+    let refused = tokio::time::sleep(STOP_TIMEOUT);
+    tokio::pin!(refused);
     let mut reply = Vec::new();
     let mut code = -1;
     loop {
-        let event = if let Some(receiver) = &mut input {
-            tokio::select! {
-                event=next.next()=>event,
-                bytes=receiver.recv()=>{
-                    match bytes {
-                        Some(bytes)=>stdin.send(Some(&bytes)).await?,
-                        None=>{stdin.send(None).await?;input=None;},
-                    }
-                    continue;
+        let event = tokio::select! {
+            event = next.next() => event,
+            bytes = async { input.as_mut().expect("open input").recv().await },
+                if sent && input.is_some() =>
+            {
+                sent = stdin.send(bytes.as_deref()).await;
+                if bytes.is_none() {
+                    input = None;
                 }
+                if !sent {
+                    let limit = tokio::time::Instant::now() + STOP_TIMEOUT;
+                    refused.as_mut().reset(limit);
+                }
+                continue;
             }
-        } else {
-            next.next().await
+            () = &mut refused, if !sent => return Err(failed()),
         };
-        let Some(event) = event else { break };
+        let Some(event) = event else {
+            if !sent {
+                return Err(failed());
+            }
+            break;
+        };
         match event {
             ExecEvent::Stdout(data) => {
                 on_output(&data);
@@ -2611,9 +2592,11 @@ mod dialogue_tests {
     struct Input {
         sent: std::sync::Mutex<Vec<Option<Vec<u8>>>>,
         output: tokio::sync::mpsc::UnboundedSender<ExecEvent>,
+        fail_at: Option<usize>,
     }
     impl PrivateInput for Input {
-        async fn send<'a>(&'a self, bytes: Option<&'a [u8]>) -> Result<(), Failure> {
+        async fn send<'a>(&'a self, bytes: Option<&'a [u8]>) -> bool {
+            let count = self.sent.lock().unwrap().len();
             self.sent.lock().unwrap().push(bytes.map(<[u8]>::to_vec));
             if bytes == Some(b"verification code\n".as_slice()) {
                 self.output
@@ -2621,9 +2604,89 @@ mod dialogue_tests {
                     .unwrap();
                 self.output.send(ExecEvent::Exited { code: 0 }).unwrap();
             }
-            Ok(())
+            self.fail_at != Some(count)
         }
     }
+
+    /// Runs a dialogue whose line is typed, whose process exits with 3, and
+    /// whose `fail_at`th send fails, counting the initial bytes as 0.
+    async fn dialogue(
+        fail_at: Option<usize>,
+        typed: Option<Duration>,
+        exit: Option<Duration>,
+    ) -> Result<Ended, Failure> {
+        let (output, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let process = output.clone();
+        let stdin = Input {
+            sent: Default::default(),
+            output,
+            fail_at,
+        };
+        let (line, mut input) = tokio::sync::mpsc::channel(1);
+        tokio::spawn(async move {
+            tokio::time::sleep(typed.unwrap_or_default()).await;
+            let _ = line.send(b"code".to_vec()).await;
+        });
+        if let Some(after) = exit {
+            tokio::spawn(async move {
+                tokio::time::sleep(after).await;
+                let _ = process.send(ExecEvent::Exited { code: 3 });
+            });
+        }
+        private_dialogue(
+            &mut events,
+            &stdin,
+            b"",
+            typed.is_some().then_some(&mut input),
+            |_| {},
+        )
+        .await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_an_exit_outweighs_input_that_could_not_be_sent() {
+        const EARLY: Duration = Duration::from_millis(1);
+        for typed in [Duration::ZERO, STOP_TIMEOUT * 3] {
+            for fail_at in [0, 1, 2] {
+                let refused = if fail_at == 0 { Duration::ZERO } else { typed };
+                let limit = refused + STOP_TIMEOUT;
+                let case = format!("typed={typed:?} fail_at={fail_at}");
+                let ended = dialogue(Some(fail_at), Some(typed), Some(limit - EARLY)).await;
+                assert_eq!(ended.expect(&case).code, 3, "{case}");
+                for exit in [Some(limit + EARLY), None] {
+                    let started = tokio::time::Instant::now();
+                    let ended = dialogue(Some(fail_at), Some(typed), exit).await;
+                    assert!(ended.is_err(), "{case} exit={exit:?}");
+                    assert!(started.elapsed() <= limit + EARLY, "{case} exit={exit:?}");
+                }
+            }
+        }
+        for fail_at in [0, 1] {
+            assert!(dialogue(Some(fail_at), None, None).await.is_err());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dialogue_whose_input_is_sent_waits_for_the_exit() {
+        for typed in [None, Some(Duration::ZERO), Some(STOP_TIMEOUT * 3)] {
+            let ended = dialogue(None, typed, Some(STOP_TIMEOUT * 6)).await;
+            assert_eq!(ended.unwrap().code, 3, "{typed:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_ends_after_a_refused_send_is_a_failure() {
+        let (output, mut events) = tokio::sync::mpsc::unbounded_channel();
+        events.close();
+        let stdin = Input {
+            sent: Default::default(),
+            output,
+            fail_at: Some(0),
+        };
+        let ended = private_dialogue(&mut events, &stdin, b"", None, |_| {}).await;
+        assert!(ended.is_err());
+    }
+
     #[tokio::test]
     async fn interactive_dialogue_relays_input_and_both_output_streams_without_logging_secrets() {
         let (output, mut events) = tokio::sync::mpsc::unbounded_channel();
@@ -2633,6 +2696,7 @@ mod dialogue_tests {
         let stdin = Input {
             sent: Default::default(),
             output,
+            fail_at: None,
         };
         let (typed, mut input) = tokio::sync::mpsc::channel(1);
         typed.send(b"verification code\n".to_vec()).await.unwrap();
