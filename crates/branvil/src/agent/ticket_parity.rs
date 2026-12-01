@@ -80,6 +80,7 @@ impl Fixture {
         url
     }
 }
+const CARD: &str = "http://unused/workspaces/test/repos/repo/tickets/1";
 fn card() -> Value {
     json!({"url":"http://unused/workspaces/test/repos/repo/tickets/1","key":"1","title":"Work","body":"","repository":"test/repo","state":"open","lane":"in_progress","assignee":{"name":"agent1","assigned_at":"2026-01-02T00:00:00Z"},"interactive_ancestor":null,"comments":[],"mentions":[]})
 }
@@ -87,11 +88,43 @@ fn comment(author: &str, body: &str) -> Value {
     json!({"author":author,"body":body,"created_at":"2026-01-03T00:00:00Z","mentions":[]})
 }
 async fn reason(service: &TicketAgent, card: &Value) -> Option<String> {
+    reason_after(service, card, &RunHistory::default()).await
+}
+async fn reason_after(service: &TicketAgent, card: &Value, history: &RunHistory) -> Option<String> {
     service
-        .select_card(&typed_card(card), false)
+        .select_card(&typed_card(card), false, history)
         .await
         .unwrap()
         .and_then(|t| t.trigger_reason)
+}
+/// agent1's run on `url`, started at `at`, which recorded `reason`: a ticket
+/// work outcome, a hold (`failed`, `rate_limited`), or a plain result (`""`).
+fn ran(url: &str, at: Option<&str>, reason: &str) -> RecordedRun {
+    let held = matches!(reason, "failed" | "rate_limited");
+    RecordedRun {
+        run_id: format!("{reason}-run"),
+        url: url.into(),
+        started_at: at.map(|at| at.parse().unwrap()),
+        completed: !held,
+        states: if reason.is_empty() {
+            vec![]
+        } else {
+            vec![(
+                url.into(),
+                decode(json!({"reason":reason,"person_id":"agent1","run_id":format!("{reason}-run"),
+                    "work_kind":"ticket","work_identity":url,"retry_after_at":"2100-01-01T00:00:00Z"}))
+                .unwrap(),
+            )]
+        },
+    }
+}
+/// agent1's run on `url` that recorded `reason`, started between the
+/// comments before and after it.
+async fn ran_now(url: &str, reason: &str) -> RecordedRun {
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let at = chrono::Utc::now().to_rfc3339();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    ran(url, Some(&at), reason)
 }
 
 #[tokio::test]
@@ -110,13 +143,17 @@ async fn waiting_eligibility_and_comment_changes_are_reread() {
             .await
             .unwrap();
         assert_eq!(
-            TicketAgent::can_receive_work(&f.service, &url)
+            TicketAgent::can_receive_work(&f.service, &url, &RunHistory::default())
                 .await
                 .unwrap(),
             !interactive
         );
         assert_eq!(
-            !f.service.candidates().await.unwrap().is_empty(),
+            !f.service
+                .candidates(&RunHistory::default())
+                .await
+                .unwrap()
+                .is_empty(),
             !interactive
         );
         assert_eq!(f.read(&url).await["lane"], "in_progress");
@@ -135,7 +172,7 @@ async fn waiting_eligibility_and_comment_changes_are_reread() {
         .await
         .unwrap();
     assert!(
-        !TicketAgent::can_receive_work(&f.service, &url)
+        !TicketAgent::can_receive_work(&f.service, &url, &RunHistory::default())
             .await
             .unwrap()
     );
@@ -155,20 +192,26 @@ async fn ready_and_working_triggers_observe_member_words_and_assignment() {
         reason(&f.service, &c).await.as_deref(),
         Some("issue_mention")
     );
+    // The member's own comment is no answer; its recorded run is.
     c["comments"] = json!([comment("agent1", "On it")]);
-    assert_eq!(reason(&f.service, &c).await, None);
+    assert_eq!(
+        reason(&f.service, &c).await.as_deref(),
+        Some("issue_mention")
+    );
+    let answered = RunHistory::new(vec![ran(CARD, Some("2026-01-02T12:00:00Z"), "")]);
+    assert_eq!(reason_after(&f.service, &c, &answered).await, None);
     c["comments"]
         .as_array_mut()
         .unwrap()
         .push(comment("human", "Any news?"));
     assert_eq!(
-        reason(&f.service, &c).await.as_deref(),
+        reason_after(&f.service, &c, &answered).await.as_deref(),
         Some("issue_comment")
     );
     c["lane"] = json!("ready");
     let task = f
         .service
-        .select_card(&typed_card(&c), false)
+        .select_card(&typed_card(&c), false, &answered)
         .await
         .unwrap()
         .unwrap();
@@ -182,9 +225,13 @@ async fn ready_and_working_triggers_observe_member_words_and_assignment() {
         ("#1", "branvil", Some("agent1"))
     );
     c["comments"] = json!([comment("agent1", "Already answered")]);
-    assert_eq!(reason(&f.service, &c).await, None);
-    c["comments"][0]["created_at"] = json!("2026-01-01T00:00:00Z");
-    assert_eq!(reason(&f.service, &c).await.as_deref(), Some("ready_lane"));
+    assert_eq!(reason_after(&f.service, &c, &answered).await, None);
+    // A run before the assignment answers nothing of this assignment.
+    let before = RunHistory::new(vec![ran(CARD, Some("2026-01-01T00:00:00Z"), "")]);
+    assert_eq!(
+        reason_after(&f.service, &c, &before).await.as_deref(),
+        Some("ready_lane")
+    );
     f.running.stop().await;
 }
 
@@ -271,26 +318,40 @@ async fn resolved_mentions_and_retained_status_determine_selection() {
         assert_eq!(reason(&f.service, &c).await.as_deref(), Some(expected));
     }
     for held in ["failed", "rate_limited"] {
-        for timestamp in [Value::Null, json!("not-a-time")] {
+        for started in [None, Some("2026-01-03T00:00:00Z")] {
             let mut c = card();
-            let mut last = comment("agent1", "Held");
-            last["created_at"] = timestamp;
-            last["meta"] = json!({"kind":"workflow_error","reason":held,"person_id":"aiko","run_id":"r","retry_after_at":"2100-01-01T00:00:00Z"});
+            // The notice stays on the ticket but holds nothing: the run does.
+            let mut notice = comment("agent1", "Held");
+            notice["meta"] = json!({"kind":"workflow_error","reason":held,"person_id":"agent1","run_id":"r","retry_after_at":"2100-01-01T00:00:00Z"});
             let mut earlier = comment("human", "Before assignment");
             earlier["created_at"] = json!("2026-01-01T00:00:00Z");
-            c["comments"] = json!([last, earlier]);
+            c["comments"] = json!([notice, earlier]);
             c["pull_requests"] = json!([{"merged":true}]);
-            assert_eq!(reason(&f.service, &c).await, None);
-            c["comments"]
-                .as_array_mut()
-                .unwrap()
-                .push(comment("human", "Try again"));
+            let history = RunHistory::new(vec![ran(CARD, started, held)]);
+            assert_eq!(reason_after(&f.service, &c, &history).await, None);
             assert_eq!(
-                reason(&f.service, &c).await.as_deref(),
+                reason(&f.service, &c).await,
+                None,
+                "a merged PR without a recorded outcome waits"
+            );
+            let mut again = comment("human", "Try again");
+            again["created_at"] = json!("2026-01-04T00:00:00Z");
+            c["comments"].as_array_mut().unwrap().push(again);
+            assert_eq!(
+                reason_after(&f.service, &c, &history).await.as_deref(),
                 Some("issue_comment")
             );
         }
     }
+    // Another member's notice is neither input nor a mention.
+    let mut c = card();
+    let mut notice = comment("aiko", "@agent1 The run failed.");
+    notice["mentions"] = json!(["agent1"]);
+    notice["meta"] =
+        json!({"kind":"workflow_error","reason":"failed","person_id":"aiko","run_id":"r"});
+    c["comments"] = json!([notice]);
+    let answered = RunHistory::new(vec![ran(CARD, Some("2026-01-02T12:00:00Z"), "")]);
+    assert_eq!(reason_after(&f.service, &c, &answered).await, None);
     f.running.stop().await;
 }
 
@@ -313,7 +374,11 @@ async fn assignment_filters_mentions_without_dropping_visible_comments() {
             if !pull.is_null() {
                 c["pull_requests"] = json!([pull]);
             }
-            let task = f.service.select_card(&typed_card(&c), false).await.unwrap();
+            let task = f
+                .service
+                .select_card(&typed_card(&c), false, &RunHistory::default())
+                .await
+                .unwrap();
             let expected = if !before {
                 Some("issue_comment")
             } else if pull.is_null() {
@@ -395,7 +460,8 @@ async fn creation_assignees_labels_status_and_parent_preserve_contract() {
     let comments = TicketAgent::read(&f.service, Resource::TicketComments, &authored, None, "")
         .await
         .unwrap();
-    assert_eq!(comments.items()[0]["body"], "@owner1\n\nIt failed");
+    // A status notice calls no one, not even a human author.
+    assert_eq!(comments.items()[0]["body"], "It failed");
     let page = f
         .owner
         .page("parity-status".into(), Some(100), None)
@@ -406,6 +472,7 @@ async fn creation_assignees_labels_status_and_parent_preserve_contract() {
         .await
         .unwrap();
     assert_eq!(raw.items[0].meta.as_ref(), Some(&status.payload()));
+    assert!(raw.items[0].mentions.as_ref().is_none_or(Vec::is_empty));
     assert_eq!(comments.items()[1]["body"], "Plain");
     assert!(raw.items[1].meta.is_none());
     let child = f.create().await;
@@ -454,7 +521,7 @@ async fn blocked_ready_work_and_cross_workspace_mutations_are_refused() {
             .await
             .unwrap();
     }
-    let tasks = f.service.candidates().await.unwrap();
+    let tasks = f.service.candidates(&RunHistory::default()).await.unwrap();
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].url.as_deref(), Some(working.as_str()));
     assert_eq!(tasks[0].trigger_reason.as_deref(), Some("working_lane"));
@@ -462,7 +529,13 @@ async fn blocked_ready_work_and_cross_workspace_mutations_are_refused() {
         url: Some(ready.clone()),
         ..Default::default()
     };
-    assert!(f.service.refresh(&task).await.unwrap().is_none());
+    assert!(
+        f.service
+            .refresh(&task, &RunHistory::default())
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert!(
         f.service
             .move_ticket(&task, MoveLane::InProgress)
@@ -481,7 +554,7 @@ async fn blocked_ready_work_and_cross_workspace_mutations_are_refused() {
         .url;
     assert!(
         !f.service
-            .candidates()
+            .candidates(&RunHistory::default())
             .await
             .unwrap()
             .iter()
@@ -489,10 +562,13 @@ async fn blocked_ready_work_and_cross_workspace_mutations_are_refused() {
     );
     assert!(
         f.service
-            .refresh(&Task {
-                url: Some(foreign.clone()),
-                ..Default::default()
-            })
+            .refresh(
+                &Task {
+                    url: Some(foreign.clone()),
+                    ..Default::default()
+                },
+                &RunHistory::default()
+            )
             .await
             .unwrap()
             .is_none()
@@ -553,7 +629,12 @@ async fn edited_and_deleted_comments_are_reread_before_dispatch() {
         )
         .await
         .unwrap();
-    let task = f.service.candidates().await.unwrap().remove(0);
+    let task = f
+        .service
+        .candidates(&RunHistory::default())
+        .await
+        .unwrap()
+        .remove(0);
     assert_eq!(task.comments[0].content, "Original");
     f.owner
         .tickets_change_comment("test/repo", key, &original.id, Some("Edited".into()))
@@ -566,7 +647,13 @@ async fn edited_and_deleted_comments_are_reread_before_dispatch() {
     assert_eq!(page.items()[0]["body"], "Edited");
     assert_eq!(page.items()[0]["created_at"], original.created_at);
     assert_eq!(
-        f.service.refresh(&task).await.unwrap().unwrap().comments[0].content,
+        f.service
+            .refresh(&task, &RunHistory::default())
+            .await
+            .unwrap()
+            .unwrap()
+            .comments[0]
+            .content,
         "Edited"
     );
     let held: WorkflowStatus =
@@ -574,13 +661,34 @@ async fn edited_and_deleted_comments_are_reread_before_dispatch() {
     let failed = TicketAgent::comment(&f.service, &url, "Failed", Some(&held))
         .await
         .unwrap();
-    assert!(f.service.refresh(&task).await.unwrap().is_none());
+    // The notice is no one's input; the hold is the failed run's record.
+    assert!(
+        f.service
+            .refresh(&task, &RunHistory::default())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let history = RunHistory::new(vec![RecordedRun {
+        run_id: "r".into(),
+        url: url.clone(),
+        started_at: Some(chrono::Utc::now()),
+        completed: false,
+        states: vec![(url.clone(), held.clone())],
+    }]);
+    assert!(f.service.refresh(&task, &history).await.unwrap().is_none());
     f.owner
         .tickets_change_comment("test/repo", key, &failed.view.id, None)
         .await
         .unwrap();
     assert_eq!(
-        f.service.refresh(&task).await.unwrap().unwrap().comments[0].content,
+        f.service
+            .refresh(&task, &RunHistory::default())
+            .await
+            .unwrap()
+            .unwrap()
+            .comments[0]
+            .content,
         "Edited"
     );
     f.owner
@@ -596,14 +704,18 @@ async fn edited_and_deleted_comments_are_reread_before_dispatch() {
     );
     assert!(
         f.service
-            .refresh(&task)
+            .refresh(&task, &RunHistory::default())
             .await
             .unwrap()
             .unwrap()
             .comments
             .is_empty()
     );
-    assert!(f.service.candidates().await.unwrap()[0].comments.is_empty());
+    assert!(
+        f.service.candidates(&RunHistory::default()).await.unwrap()[0]
+            .comments
+            .is_empty()
+    );
     f.running.stop().await;
 }
 
@@ -628,13 +740,18 @@ async fn other_assignee_mentions_preserve_human_assignment_and_lane() {
         for _ in 0..count {
             f.create().await;
         }
-        let tasks = f.service.candidates().await.unwrap();
+        let tasks = f.service.candidates(&RunHistory::default()).await.unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].url.as_deref(), Some(url.as_str()));
         assert_eq!(tasks[0].assignee, None);
         assert_eq!(tasks[0].trigger_reason.as_deref(), Some("issue_mention"));
     }
-    let task = f.service.candidates().await.unwrap().remove(0);
+    let task = f
+        .service
+        .candidates(&RunHistory::default())
+        .await
+        .unwrap()
+        .remove(0);
     TicketAgent::comment(&f.service, &url, "Context provided", None)
         .await
         .unwrap();
@@ -642,8 +759,19 @@ async fn other_assignee_mentions_preserve_human_assignment_and_lane() {
         .tickets_add_comment("test/repo", key, decode(json!({"body":"Thanks"})).unwrap())
         .await
         .unwrap();
-    assert!(f.service.refresh(&task).await.unwrap().is_some());
-    assert!(!f.service.can_receive_work(&url).await.unwrap());
+    assert!(
+        f.service
+            .refresh(&task, &RunHistory::default())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        !f.service
+            .can_receive_work(&url, &RunHistory::default())
+            .await
+            .unwrap()
+    );
     let read = f.owner.tickets_get_ticket("test/repo", key).await.unwrap();
     assert_eq!(read.assignee.unwrap().name, "owner1");
     assert_eq!(read.lane, "new");
@@ -744,7 +872,7 @@ async fn interactive_ancestors_block_candidates_and_refresh_for_every_trigger() 
             }
             let task = f
                 .service
-                .candidates()
+                .candidates(&RunHistory::default())
                 .await
                 .unwrap()
                 .into_iter()
@@ -763,13 +891,19 @@ async fn interactive_ancestors_block_candidates_and_refresh_for_every_trigger() 
                 .unwrap();
             assert!(
                 !f.service
-                    .candidates()
+                    .candidates(&RunHistory::default())
                     .await
                     .unwrap()
                     .iter()
                     .any(|t| t.url.as_deref() == Some(&url))
             );
-            assert!(f.service.refresh(&task).await.unwrap().is_none());
+            assert!(
+                f.service
+                    .refresh(&task, &RunHistory::default())
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
             assert_eq!(f.read(&url).await["lane"], lane);
             f.service
                 .update_ticket(
@@ -783,7 +917,7 @@ async fn interactive_ancestors_block_candidates_and_refresh_for_every_trigger() 
                 .unwrap();
             assert_eq!(
                 f.service
-                    .refresh(&task)
+                    .refresh(&task, &RunHistory::default())
                     .await
                     .unwrap()
                     .unwrap()
@@ -793,7 +927,7 @@ async fn interactive_ancestors_block_candidates_and_refresh_for_every_trigger() 
             );
             assert!(
                 f.service
-                    .candidates()
+                    .candidates(&RunHistory::default())
                     .await
                     .unwrap()
                     .iter()
@@ -921,10 +1055,15 @@ async fn linked_pulls_yield_to_conversations_and_finish_only_after_answer() {
                     .unwrap();
             }
             f.linked(Some(&url), false, merged).await;
-            let task = f.service.candidates().await.unwrap().remove(0);
+            let task = f
+                .service
+                .candidates(&RunHistory::default())
+                .await
+                .unwrap()
+                .remove(0);
             assert_eq!(
                 f.service
-                    .refresh(&task)
+                    .refresh(&task, &RunHistory::default())
                     .await
                     .unwrap()
                     .unwrap()
@@ -937,15 +1076,8 @@ async fn linked_pulls_yield_to_conversations_and_finish_only_after_answer() {
                 })
             );
             assert_eq!(f.read(&url).await["lane"], "in_progress");
-            let completed: WorkflowStatus = decode(json!({
-                "reason":"completed", "person_id":"agent1", "run_id":"done",
-                "work_kind":"ticket", "work_identity":url
-            }))
-            .unwrap();
-            TicketAgent::comment(&f.service, &url, "Done", Some(&completed))
-                .await
-                .unwrap();
-            assert!(f.service.refresh(&task).await.unwrap().is_none());
+            let history = RunHistory::new(vec![ran_now(&url, "completed").await]);
+            assert!(f.service.refresh(&task, &history).await.unwrap().is_none());
             assert_eq!(
                 f.read(&url).await["lane"],
                 if merged { "done" } else { "in_progress" }
@@ -965,16 +1097,9 @@ async fn linked_pulls_yield_to_conversations_and_finish_only_after_answer() {
     for closes in [false, true] {
         for merged in [false, true] {
             let url = f.assigned("in_progress").await;
-            let completed: WorkflowStatus = decode(json!({
-                "reason":"completed", "person_id":"agent1", "run_id":"done",
-                "work_kind":"ticket", "work_identity":url
-            }))
-            .unwrap();
-            TicketAgent::comment(&f.service, &url, "Done", Some(&completed))
-                .await
-                .unwrap();
+            let history = RunHistory::new(vec![ran_now(&url, "completed").await]);
             f.linked(Some(&url), closes, merged).await;
-            assert!(f.service.candidates().await.unwrap().is_empty());
+            assert!(f.service.candidates(&history).await.unwrap().is_empty());
             let read = f.read(&url).await;
             assert_eq!(read["lane"], if merged { "done" } else { "in_progress" });
             assert_eq!(
@@ -1041,16 +1166,19 @@ async fn assignment_timing_is_shared_by_candidate_and_refresh_reads() {
                 }
                 let tasks = if refresh {
                     f.service
-                        .refresh(&Task {
-                            url: Some(url.clone()),
-                            ..Default::default()
-                        })
+                        .refresh(
+                            &Task {
+                                url: Some(url.clone()),
+                                ..Default::default()
+                            },
+                            &RunHistory::default(),
+                        )
                         .await
                         .unwrap()
                         .into_iter()
                         .collect::<Vec<_>>()
                 } else {
-                    f.service.candidates().await.unwrap()
+                    f.service.candidates(&RunHistory::default()).await.unwrap()
                 };
                 let expected = if !before {
                     Some("issue_comment")
@@ -1152,7 +1280,7 @@ async fn ready_candidates_precede_working_and_sort_by_creation() {
     expected.push(working);
     let urls: Vec<_> = f
         .service
-        .candidates()
+        .candidates(&RunHistory::default())
         .await
         .unwrap()
         .into_iter()
@@ -1160,20 +1288,6 @@ async fn ready_candidates_precede_working_and_sort_by_creation() {
         .collect();
     assert_eq!(urls, expected);
     f.running.stop().await;
-}
-
-#[test]
-fn ticket_mentions_are_words_with_frozen_name_boundaries() {
-    for body in ["cc @AIKO.", "@aiko, see this"] {
-        assert!(mentions(body, "aiko"));
-    }
-    for body in [
-        "cc @aiko-bot",
-        "cc @aiko.bot",
-        "mail aiko@example.com @aikox",
-    ] {
-        assert!(!mentions(body, "aiko"));
-    }
 }
 
 #[tokio::test]
@@ -1196,14 +1310,23 @@ async fn only_member_open_board_work_is_selected_on_both_reads() {
         .await
         .unwrap();
     let new = f.assigned("new").await;
-    assert!(f.service.candidates().await.unwrap().is_empty());
+    assert!(
+        f.service
+            .candidates(&RunHistory::default())
+            .await
+            .unwrap()
+            .is_empty()
+    );
     for url in [theirs, new, closed] {
         assert!(
             f.service
-                .refresh(&Task {
-                    url: Some(url),
-                    ..Default::default()
-                })
+                .refresh(
+                    &Task {
+                        url: Some(url),
+                        ..Default::default()
+                    },
+                    &RunHistory::default()
+                )
                 .await
                 .unwrap()
                 .is_none()
@@ -1400,7 +1523,7 @@ async fn ticket_task_comments_use_roster_names_and_role_fallbacks() {
         {"author":"","body":"anonymous"}
     ]});
     let task = service
-        .select_card(&typed_card(&card), false)
+        .select_card(&typed_card(&card), false, &RunHistory::default())
         .await
         .unwrap()
         .unwrap();
@@ -1650,6 +1773,7 @@ async fn recorded_remainder_survives_merge_and_plain_comments_until_completed() 
     let f = Fixture::new().await;
     let url = f.assigned("in_progress").await;
     f.linked(Some(&url), false, true).await;
+    let mut runs = vec![];
     for outcome in [
         "work_remaining",
         "asking",
@@ -1667,19 +1791,12 @@ async fn recorded_remainder_survives_merge_and_plain_comments_until_completed() 
                 .await
                 .unwrap();
         }
-        let status: WorkflowStatus = decode(json!({
-            "reason": outcome, "person_id": "agent1", "run_id": outcome,
-            "work_kind": "ticket", "work_identity": url,
-            "head": "", "subject": ""
-        }))
-        .unwrap();
-        TicketAgent::comment(&f.service, &url, "Outcome", Some(&status))
-            .await
-            .unwrap();
+        runs.push(ran_now(&url, outcome).await);
+        let history = RunHistory::new(runs.clone());
         TicketAgent::comment(&f.service, &url, "Additional detail", None)
             .await
             .unwrap();
-        let tasks = f.service.candidates().await.unwrap();
+        let tasks = f.service.candidates(&history).await.unwrap();
         assert_eq!(
             tasks.iter().any(|t| t.url.as_deref() == Some(&url)),
             outcome == "work_remaining"
@@ -1700,6 +1817,7 @@ async fn recorded_remainder_survives_merge_and_plain_comments_until_completed() 
                         .iter()
                         .find(|t| t.url.as_deref() == Some(&url))
                         .unwrap(),
+                    &history,
                 )
                 .await
                 .unwrap()
@@ -1713,56 +1831,30 @@ async fn recorded_remainder_survives_merge_and_plain_comments_until_completed() 
 #[tokio::test]
 async fn ticket_outcomes_require_current_assignee_and_assignment_history() {
     let f = Fixture::new().await;
-    for (author, person, identity, timestamp, expected) in [
-        (
-            "agent1",
-            "agent1",
-            "http://unused/workspaces/test/repos/repo/tickets/1",
-            "2026-01-03T00:00:00Z",
-            Some("working_lane"),
-        ),
-        (
-            "other",
-            "agent1",
-            "http://unused/workspaces/test/repos/repo/tickets/1",
-            "2026-01-03T00:00:00Z",
-            None,
-        ),
-        (
-            "agent1",
-            "other",
-            "http://unused/workspaces/test/repos/repo/tickets/1",
-            "2026-01-03T00:00:00Z",
-            None,
-        ),
-        (
-            "agent1",
-            "agent1",
-            "other-ticket",
-            "2026-01-03T00:00:00Z",
-            None,
-        ),
-        (
-            "agent1",
-            "agent1",
-            "http://unused/workspaces/test/repos/repo/tickets/1",
-            "2026-01-01T00:00:00Z",
-            None,
-        ),
+    for (person, identity, timestamp, expected) in [
+        ("agent1", CARD, "2026-01-03T00:00:00Z", Some("working_lane")),
+        ("other", CARD, "2026-01-03T00:00:00Z", None),
+        ("agent1", "other-ticket", "2026-01-03T00:00:00Z", None),
+        ("agent1", CARD, "2026-01-01T00:00:00Z", None),
     ] {
         let mut c = card();
-        let mut outcome = comment(author, "Remainder");
-        outcome["created_at"] = json!(timestamp);
-        outcome["meta"] = json!({
-            "kind":"workflow_error", "reason":"work_remaining", "person_id":person,
-            "work_kind":"ticket", "work_identity":identity
-        });
-        c["comments"] = json!([outcome, comment("agent1", "Plain detail")]);
+        c["comments"] = json!([comment("agent1", "Plain detail")]);
         c["pull_requests"] = json!([{"merged":true}]);
+        let mut run = ran(CARD, Some(timestamp), "work_remaining");
+        run.states = vec![(
+            CARD.into(),
+            decode(
+                json!({"reason":"work_remaining","person_id":person,"run_id":"r",
+                "work_kind":"ticket","work_identity":identity}),
+            )
+            .unwrap(),
+        )];
         assert_eq!(
-            reason(&f.service, &c).await.as_deref(),
+            reason_after(&f.service, &c, &RunHistory::new(vec![run]))
+                .await
+                .as_deref(),
             expected,
-            "{author}/{person}/{identity}/{timestamp}"
+            "{person}/{identity}/{timestamp}"
         );
     }
     f.running.stop().await;
@@ -1774,19 +1866,14 @@ async fn remaining_scope_survives_run_waits_until_completed() {
     for wait in ["asking", "blocked", "awaiting_checks"] {
         let url = f.assigned("in_progress").await;
         f.linked(Some(&url), false, true).await;
+        let mut runs = vec![];
         for outcome in ["work_remaining", wait, "completed"] {
-            let status: WorkflowStatus = decode(json!({
-                "reason":outcome,"person_id":"agent1","run_id":outcome,
-                "work_kind":"ticket","work_identity":url
-            }))
-            .unwrap();
-            TicketAgent::comment(&f.service, &url, "Outcome", Some(&status))
-                .await
-                .unwrap();
+            runs.push(ran_now(&url, outcome).await);
+            let history = RunHistory::new(runs.clone());
             TicketAgent::comment(&f.service, &url, "Detail", None)
                 .await
                 .unwrap();
-            let tasks = f.service.candidates().await.unwrap();
+            let tasks = f.service.candidates(&history).await.unwrap();
             assert_eq!(
                 tasks.iter().any(|t| t.url.as_deref() == Some(&url)),
                 outcome == "work_remaining"
@@ -1804,7 +1891,7 @@ async fn remaining_scope_survives_run_waits_until_completed() {
                     url: Some(url.clone()),
                     ..Default::default()
                 };
-                assert!(f.service.refresh(&task).await.unwrap().is_none());
+                assert!(f.service.refresh(&task, &history).await.unwrap().is_none());
                 f.owner
                     .tickets_add_comment(
                         "test/repo",
@@ -1815,7 +1902,7 @@ async fn remaining_scope_survives_run_waits_until_completed() {
                     .unwrap();
                 assert_eq!(
                     f.service
-                        .refresh(&task)
+                        .refresh(&task, &history)
                         .await
                         .unwrap()
                         .unwrap()

@@ -491,43 +491,6 @@ pub async fn completion_readiness(
     ensure_ready(&results)?;
     Ok(results.into_iter().map(|(_, r)| r).collect())
 }
-pub struct AwaitWork<'a> {
-    pub person_id: &'a str,
-    pub run_id: &'a str,
-    pub work_kind: &'a str,
-    pub work_identity: &'a str,
-    pub subject: &'a str,
-}
-impl Repository<'_> {
-    /// Return successful notices for the invocation owner to persist as run
-    /// evidence. The status retains the original work for patrol resumption.
-    pub async fn await_checks(
-        &self,
-        results: &[(Value, Readiness)],
-        work: AwaitWork<'_>,
-        render: impl Fn(&Readiness) -> String,
-        mut record: impl FnMut(&Value) -> Result<()>,
-    ) -> Result<Vec<Value>> {
-        let awaited = ensure_awaitable(results)?;
-        self.guard.ensure_current()?;
-        let mut notices = Vec::new();
-        for readiness in awaited {
-            let status:WorkflowStatus=serde_json::from_value(serde_json::json!({"reason":"awaiting_checks","person_id":work.person_id,
-                "run_id":work.run_id,"work_kind":work.work_kind,"work_identity":work.work_identity,"subject":work.subject,"head":readiness.report.head_sha}))
-                .map_err(|_|ServiceError::InvalidParameters)?;
-            let notice = self
-                .services
-                .code()?
-                .comment(&readiness.target.url, &render(readiness), Some(&status))
-                .await?;
-            let notice = payload(notice)?;
-            record(&notice)?;
-            notices.push(notice);
-        }
-        Ok(notices)
-    }
-}
-
 /// Author feedback shares a ticket conversation only when ownership is unambiguous.
 pub async fn author_ticket(
     code: &CodeAgent,

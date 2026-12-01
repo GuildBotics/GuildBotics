@@ -1,4 +1,3 @@
-use super::mentions;
 use super::*;
 use crate::api::MemberApi;
 use crate::test_support::{Running, initialize};
@@ -203,29 +202,6 @@ async fn member_identity_scope_and_resource_boundaries() {
     running.stop().await.unwrap();
 }
 
-#[test]
-fn mentions_match_the_frozen_ascii_name_boundaries() {
-    for text in [
-        "@agent.one",
-        "hello @AGENT.ONE.",
-        "(@agent.one)",
-        "@agent.one: please",
-    ] {
-        assert!(mentions(text, "agent.one"), "{text}");
-    }
-    for text in [
-        "email@agent.one",
-        "a.@agent.one",
-        "@@agent.one",
-        "-@agent.one",
-        "@agent.one.two",
-        "@agent.one-extra",
-        "@agent.one_other",
-    ] {
-        assert!(!mentions(text, "agent.one"), "{text}");
-    }
-}
-
 #[tokio::test]
 async fn interactive_links_are_read_only_after_pull_patrol_selects_work() {
     let fixture = crate::test_support::Fixture::new("owner1").await;
@@ -262,7 +238,7 @@ async fn interactive_links_are_read_only_after_pull_patrol_selects_work() {
             .extend(patch.as_object().unwrap().clone());
         assert!(
             service
-                .pull_work(&inactive, &json!({}))
+                .pull_work(&inactive, &json!({}), &RunHistory::default())
                 .await
                 .unwrap()
                 .is_none()
@@ -271,14 +247,14 @@ async fn interactive_links_are_read_only_after_pull_patrol_selects_work() {
     pull["unanswered"] = json!([{"kind":"comment","id":"c"}]);
     let activity = json!({"comments":[{"author":"human","created_at":"2026-01-01T00:00:00Z"}]});
     assert!(matches!(
-        service.pull_work(&pull, &activity).await,
+        service.pull_work(&pull, &activity, &RunHistory::default()).await,
         Err(ref error) if error.is_not_found()
     ));
     pull["author"] = json!("human");
     pull["reviewers"] = json!(["aiko"]);
     assert!(
         service
-            .pull_work(&pull, &json!({}))
+            .pull_work(&pull, &json!({}), &RunHistory::default())
             .await
             .unwrap()
             .is_some()
@@ -295,7 +271,13 @@ async fn interactive_links_are_read_only_after_pull_patrol_selects_work() {
     fixture.commit("test/repo", "feature", Some(&base), "a", "head");
     let url = fixture.pull(&owner, "test/repo", json!({"head":"feature","base":"main","title":"Work","body":"","tickets":[{"url":ticket.url,"closes":false}]})).await;
     pull["url"] = json!(url);
-    assert!(service.pull_work(&pull, &activity).await.unwrap().is_none());
+    assert!(
+        service
+            .pull_work(&pull, &activity, &RunHistory::default())
+            .await
+            .unwrap()
+            .is_none()
+    );
     fixture.stop().await;
 }
 

@@ -36,6 +36,8 @@ struct Fixture<'a> {
     base: String,
     owner_token: &'a str,
     next: usize,
+    /// The member's recorded runs the patrol reads.
+    history: Vec<RecordedRun>,
 }
 struct Pull {
     url: String,
@@ -69,6 +71,7 @@ impl<'a> Fixture<'a> {
             base,
             owner_token: owner_token.trim(),
             next: 0,
+            history: vec![],
         }
     }
     async fn ticket(&self, title: &str, interactive: bool, parent: Option<String>) -> String {
@@ -124,7 +127,8 @@ impl<'a> Fixture<'a> {
         }
     }
     async fn expected(&self, pull: &Pull, reason: Option<&str>, eligible: bool) -> Option<Task> {
-        let tasks = self.code.pull_request_candidates().await.unwrap();
+        let history = RunHistory::new(self.history.clone());
+        let tasks = self.code.pull_request_candidates(&history).await.unwrap();
         let task = tasks
             .into_iter()
             .find(|t| t.pull_request_url.as_deref() == Some(&pull.url));
@@ -138,13 +142,33 @@ impl<'a> Fixture<'a> {
             pull_request_url: Some(pull.url.clone()),
             ..Default::default()
         };
-        let refreshed = self.code.refresh_pull_request(&probe).await.unwrap();
+        let refreshed = self
+            .code
+            .refresh_pull_request(&probe, &history)
+            .await
+            .unwrap();
         assert_eq!(refreshed, task);
         assert_eq!(
-            self.code.can_receive_work(&pull.url).await.unwrap(),
+            self.code
+                .can_receive_work(&pull.url, &history)
+                .await
+                .unwrap(),
             eligible
         );
         task
+    }
+    /// The member's run on `pull`, started between the comments before and
+    /// after it, which recorded `state` there.
+    async fn ran(&mut self, pull: &Pull, state: WorkflowStatus) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        self.history.push(RecordedRun {
+            run_id: "r".into(),
+            url: pull.url.clone(),
+            started_at: Some(chrono::Utc::now()),
+            completed: false,
+            states: vec![(pull.url.clone(), state)],
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     async fn human(&self, pull: &Pull, body: &str) {
         self.owner
@@ -207,13 +231,13 @@ async fn author_feedback_reactions_and_holds() {
         .comment(&p.url, "Failed", Some(&failed))
         .await
         .unwrap();
+    // The notice is no answer and holds nothing; the failed run holds.
+    f.expected(&p, Some("pull_request_feedback"), true).await;
+    f.ran(&p, failed.clone()).await;
     f.expected(&p, None, false).await;
     f.human(&p, "Continue").await;
     f.expected(&p, Some("pull_request_feedback"), true).await;
-    f.code
-        .comment(&p.url, "Failed again", Some(&failed))
-        .await
-        .unwrap();
+    f.ran(&p, failed.clone()).await;
     f.expected(&p, None, false).await;
     let draft = f.owner.pulls_get(REPOSITORY, p.number).await.unwrap();
     f.owner
@@ -560,10 +584,8 @@ async fn interactive_authors_reviewers_and_ancestors() {
                 f.human(&p, "Please fix").await;
             } else {
                 let status=WorkflowStatus::from_payload(&json!({"kind":"workflow_error","reason":"awaiting_checks","person_id":"aiko","run_id":"r","subject":child,"head":p.head,"work_kind":"ticket","work_identity":child})).unwrap();
-                f.code
-                    .comment(&p.url, "Waiting", Some(&status))
-                    .await
-                    .unwrap();
+                f.ran(&p, status).await;
+                f.history.last_mut().unwrap().completed = true;
             }
             f.expected(&p, Some(role), role != "pull_request_checks")
                 .await;
@@ -1124,7 +1146,7 @@ async fn collecting_branch_failure_runs_repair_and_holds_only_its_children() {
 
     let repair = tokio::time::timeout(std::time::Duration::from_secs(15), async {
         loop {
-            let tasks = t.candidates().await.unwrap();
+            let tasks = t.candidates(&RunHistory::default()).await.unwrap();
             if let Some(first) = tasks.first().filter(|task| task.repair) {
                 assert_eq!(first.assignee.as_deref(), Some("aiko"));
                 assert_eq!(first.status, "ready");

@@ -309,9 +309,6 @@ impl Native {
                 })
                 .map_err(|_|MemberError::Capability("capabilities.task_runs.store_failed"))
         };
-        let render_wait = |_: &Readiness| {
-            crate::i18n::t(&team.language, "integrations.pull_request_patrol.awaiting_checks", &[])
-        };
         let subject_id=self.chat_subject.as_ref().map(|s|s.id()).unwrap_or_else(||work_identity.into());
         let control = RunControl {
             chat:Some(&guard),
@@ -336,7 +333,6 @@ impl Native {
             recipients: &peer,
             redactor: &masks,
             observe: &observer,
-            render_wait: &render_wait,
             render_notice: &chat_render,
         };
         let memory = if parsed.command=="context" || parsed.command.starts_with("memory "){Some(gb_member::memory::Memory::open(
@@ -1096,9 +1092,13 @@ impl Recipients for Peers<'_> {
                 person,
                 self.roster,
             );
+            let records = RunStore::open(self.workspace)
+                .member_records(&person.person_id)
+                .map_err(|_| MemberError::Capability("capabilities.task_runs.store_failed"))?;
+            let history = crate::ticket_selector::history(&person.person_id, &records);
             let result = match agents.code() {
                 Ok(code) => {
-                    let result = code.can_receive_work(subject).await;
+                    let result = code.can_receive_work(subject, &history).await;
                     code.aclose().await?;
                     result
                 }
@@ -1108,14 +1108,12 @@ impl Recipients for Peers<'_> {
             match result {
                 Ok(value) => Ok(value),
                 Err(error) if error.is_not_found() => {
-                    let task = match agents.tickets()?.receive_candidate(subject).await {
+                    let task = match agents.tickets()?.receive_candidate(subject, &history).await {
                         Err(error) if error.is_not_found() => None,
                         result => result?,
                     };
                     let completions =
-                        MentionCompletions::read(task.as_slice(), &person.person_id, || {
-                            RunStore::open(self.workspace).records()
-                        })?;
+                        MentionCompletions::read(task.as_slice(), &person.person_id, &records);
                     Ok(task.is_some_and(|task| !completions.is_processed(&task)))
                 }
                 Err(error) => Err(error.into()),
@@ -2129,29 +2127,30 @@ pub(crate) mod tests {
                     .any(|comment| comment["body"] == "Handled.")
             );
             let comments = page.items();
-            assert_eq!(comments.len(), if !mention && linked { 4 } else { 2 });
+            // The outcome is the run's record: no comment follows the member's.
+            assert_eq!(
+                comments.len(),
+                match (mention, linked) {
+                    (true, _) => 2,
+                    (false, true) => 3,
+                    (false, false) => 1,
+                }
+            );
+            assert_eq!(comments.last().unwrap()["body"], "Handled.");
+            assert!(comments.iter().all(|comment| comment["meta"].is_null()));
+            let outcome = record
+                .provider_evidence
+                .iter()
+                .find(|e| e["type"] == "ticket_work")
+                .map(|e| &e["payload"]["status"]);
             if mention {
-                assert_eq!(comments.last().unwrap()["body"], "Handled.");
-                assert!(
-                    comments
-                        .iter()
-                        .all(|comment| comment["meta"]["reason"] != "completed")
-                );
+                assert!(outcome.is_none());
             } else {
-                assert_eq!(comments[comments.len() - 2]["body"], "Handled.");
-                let outcome = comments.last().unwrap();
-                assert_eq!(
-                    outcome["body"],
-                    if language == "ja" {
-                        "チケットの作業を完了と記録しました。つながった PR がマージされると、巡回がチケットを完了へ移動します。"
-                    } else {
-                        "Ticket work is recorded as complete. Patrol will move the ticket to done when its linked PR merges."
-                    }
-                );
-                assert_eq!(outcome["meta"]["reason"], "completed");
-                assert_eq!(outcome["meta"]["run_id"], run_id);
-                assert_eq!(outcome["meta"]["person_id"], "aiko");
-                assert_eq!(outcome["meta"]["work_identity"], task.target.url);
+                let outcome = outcome.unwrap();
+                assert_eq!(outcome["reason"], "completed");
+                assert_eq!(outcome["run_id"], run_id);
+                assert_eq!(outcome["person_id"], "aiko");
+                assert_eq!(outcome["work_identity"], task.target.url);
             }
             if linked {
                 let linked = runtime
@@ -2742,13 +2741,6 @@ pub(crate) mod tests {
                 .unwrap();
             let expected = source != "manual" && (failed || status != "done");
             assert_eq!(notice.is_some(), expected);
-            if let Some(notice) = notice {
-                let payload = &notice["payload"];
-                assert_eq!(payload["reason"], if failed { "failed" } else { status });
-                assert_eq!(payload["url"], ticket.target.url);
-                assert_eq!(payload["run_id"], run_id);
-                assert_eq!(payload["delivered"], false);
-            }
             let comments = runtime
                 .tickets
                 .as_ref()
@@ -2761,11 +2753,20 @@ pub(crate) mod tests {
                 )
                 .await
                 .unwrap();
+            if let Some(notice) = notice {
+                let payload = &notice["payload"];
+                assert_eq!(payload["reason"], if failed { "failed" } else { status });
+                assert_eq!(payload["url"], ticket.target.url);
+                assert_eq!(payload["run_id"], run_id);
+                assert_eq!(payload["delivered"], false);
+                if !failed {
+                    // A question or block links the member's own comment.
+                    assert_eq!(payload["comment_url"], comments.items()[0]["url"]);
+                }
+            }
             let completed = phase != "before";
-            assert_eq!(
-                comments.items().len(),
-                1 + usize::from(completed) + usize::from(fails_later)
-            );
+            // The outcome adds no comment; only a failure leaves a notice.
+            assert_eq!(comments.items().len(), 1 + usize::from(fails_later));
             if completed {
                 let records = RunStore::open(&native.workspace).records().unwrap();
                 let marker = records[0]
@@ -2782,17 +2783,6 @@ pub(crate) mod tests {
                     }
                 );
                 assert_eq!(comments.items()[0]["body"], "Handled.");
-                let outcome = &comments.items()[1];
-                let reason = marker["payload"]["status"]["reason"].as_str().unwrap();
-                assert_eq!(outcome["meta"], marker["payload"]["status"]);
-                assert_eq!(
-                    outcome["body"],
-                    crate::i18n::t(
-                        "en",
-                        &format!("capabilities.task_runs.ticket_{reason}"),
-                        &[]
-                    )
-                );
             }
             if failed {
                 assert_ne!(comments.items().last().unwrap()["body"], "Handled.");

@@ -176,7 +176,7 @@ impl TicketAgent {
                     &r,
                     &k,
                     tickets::NewComment {
-                        body: self.comment_body(body, status, &t.author),
+                        body: body.trim_end().into(),
                         meta: status.map(WorkflowStatus::payload),
                     },
                 )

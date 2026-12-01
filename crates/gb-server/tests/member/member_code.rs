@@ -187,7 +187,7 @@ async fn agents_supply_roster_names_to_task_comments() {
     )
     .tickets()
     .unwrap()
-    .candidates()
+    .candidates(&branvil::agent::port::RunHistory::default())
     .await
     .unwrap();
     assert_eq!(tasks.len(), 1);

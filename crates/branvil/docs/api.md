@@ -567,7 +567,9 @@ The comment shape:
 
 `meta` is an opaque JSON object (at most 4 KiB serialized) a client stores with
 the comment and gets back; it is `null` when none was sent. The GUI shows a
-comment with `meta.routing == "suppress"` as a status notice.
+comment with `meta.routing == "suppress"` as a status notice. GuildBotics posts
+one only for a failure, a rate limit or the review limit, without mentions;
+older notices (a wait for checks, a completion, a question) stay as history.
 `mentions` follows the same rules as ticket bodies and is recalculated on
 comment edits. These fields describe conversation comments, not inline threads.
 

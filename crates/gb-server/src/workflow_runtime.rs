@@ -626,7 +626,41 @@ impl Runner for Runtime {
         RunStore::open(&self.dispatcher.workspace).read(run_id)
     }
     fn records(&self) -> anyhow::Result<Vec<RunRecord>> {
-        RunStore::open(&self.dispatcher.workspace).records()
+        RunStore::open(&self.dispatcher.workspace).member_records(&self.person.person_id)
+    }
+    fn held(&self, trace: &Trace, task: &Task, source: &str, payload: Value) -> anyhow::Result<()> {
+        let now = chrono::Utc::now().to_rfc3339();
+        let url = task.url.clone().unwrap_or_default();
+        let record: RunRecord = serde_json::from_value(json!({"run_id":trace.id(),
+            "work_kind":ticket_selector::REVIEW_LIMIT,
+            "work_identity":{"ticket_url":url,"trigger_reason":ticket_selector::REVIEW_LIMIT},
+            "attributes":self.attributes(ticket_selector::task_attributes(task)),
+            "execution_mode":if source == "manual" {"user_initiated"} else {"autonomous"},
+            "member_id":self.person.person_id,"device_id":self.device_id,"source":source,
+            "started_at":now}))?;
+        self.writes.transaction(|writer| {
+            let store = RunStore::open(&self.dispatcher.workspace);
+            let record = store.start(writer, record, &self.redactor)?;
+            store.append(
+                writer,
+                record,
+                &json!({"kind":"evidence","evidence_type":ticket_selector::HELD,"payload":payload}),
+                &now,
+                &self.redactor,
+            )?;
+            store.finish(
+                writer,
+                trace.id(),
+                gb_observability::runs::RunFinish {
+                    state: RunState::Failed,
+                    summary: "",
+                    attributes: BTreeMap::new(),
+                    now: &now,
+                },
+                &self.redactor,
+            )?;
+            Ok(())
+        })
     }
     fn activity(&self, trace: &Trace, kind: &str, payload: Value) {
         let attributes = if kind == "workflow.rate_limited" {

@@ -1,6 +1,7 @@
 //! Ports of frozen test_ticket_selection.py and test_pull_request_patrol.py.
 use super::*;
 use chrono::Utc;
+use gb_base::service::WorkflowStatusReason;
 use serde_json::json;
 
 #[test]
@@ -14,19 +15,16 @@ fn working_conversation_precedes_linked_pr_and_holds_win() {
             ("failed", None),
         ] {
             let since = match conversation {
-                "mine" | "failed" => vec![TaskMessage {
-                    author_type: "Assistant".into(),
-                    ..Default::default()
-                }],
-                "other" => vec![TaskMessage::default()],
-                _ => vec![],
+                "mine" | "failed" => Conversation::Answered,
+                "other" => Conversation::Unanswered,
+                _ => Conversation::Silent,
             };
             let held = WorkflowStatus::from_payload(
                 &json!({"kind":"workflow_error","reason":"failed","person_id":"aiko"}),
             );
             let decision = select_ticket(
                 "in_progress",
-                &since,
+                since,
                 if conversation == "failed" {
                     held.as_ref()
                 } else {
@@ -120,13 +118,9 @@ fn repair_failures_resume_but_rate_limits_still_hold() {
         for repair in [false, true] {
             for reason in ["failed", "rate_limited"] {
                 let state = WorkflowStatus::from_payload(&json!({"kind":"workflow_error","reason":reason,"person_id":"aiko","retry_after_at":(now+chrono::Duration::hours(1)).to_rfc3339()})).unwrap();
-                let mine = vec![TaskMessage {
-                    author_type: "Assistant".into(),
-                    ..Default::default()
-                }];
                 let d = select_ticket(
                     lane,
-                    &mine,
+                    Conversation::Answered,
                     Some(&state),
                     false,
                     Some("merged"),
@@ -152,7 +146,7 @@ fn repair_failures_resume_but_rate_limits_still_hold() {
 fn a_merged_repair_pr_does_not_finish_a_ticket_before_main_verification() {
     let d = select_ticket(
         "in_progress",
-        &[],
+        Conversation::Silent,
         None,
         false,
         Some("merged"),
@@ -170,10 +164,6 @@ fn a_merged_repair_pr_does_not_finish_a_ticket_before_main_verification() {
 #[test]
 fn recorded_ticket_work_controls_merge_completion_and_resume() {
     use gb_base::service::WorkflowStatusReason::*;
-    let mine = [TaskMessage {
-        author_type: "Assistant".into(),
-        ..Default::default()
-    }];
     for (state, remaining) in [Completed, WorkRemaining, Asking, Blocked, AwaitingChecks]
         .into_iter()
         .flat_map(|s| [false, true].map(|r| (s, r)))
@@ -181,7 +171,7 @@ fn recorded_ticket_work_controls_merge_completion_and_resume() {
         for pull in [None, Some("open"), Some("merged"), Some("closed")] {
             let d = select_ticket(
                 "in_progress",
-                &mine,
+                Conversation::Answered,
                 None,
                 false,
                 pull,
@@ -201,4 +191,93 @@ fn recorded_ticket_work_controls_merge_completion_and_resume() {
             );
         }
     }
+}
+
+fn run(at: &str, completed: bool, hold: Option<&str>) -> RecordedRun {
+    RecordedRun {
+        run_id: at.into(),
+        url: "T".into(),
+        started_at: parse_timestamp(at),
+        completed,
+        states: hold
+            .map(|reason| {
+                vec![(
+                    "T".to_owned(),
+                    WorkflowStatus::from_payload(
+                        &json!({"kind":"workflow_error","reason":reason,"person_id":"aiko"}),
+                    )
+                    .unwrap(),
+                )]
+            })
+            .unwrap_or_default(),
+    }
+}
+fn said(at: &str, mine: bool) -> TaskMessage {
+    TaskMessage {
+        timestamp: at.into(),
+        author_type: if mine { "Assistant" } else { "User" }.into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_recorded_run_answers_the_comments_before_its_start() {
+    let history = RunHistory::new(vec![
+        run("2026-01-03T00:00:00Z", true, None),
+        run("2026-01-01T00:00:00Z", false, None),
+    ]);
+    let runs = settled_since(&history, "T", "");
+    // A run that recorded nothing is no answer.
+    assert_eq!(runs.len(), 1);
+    let comments = [
+        said("2026-01-02T00:00:00Z", false),
+        said("2026-01-03T00:00:00Z", false),
+        said("2026-01-04T00:00:00Z", true),
+    ];
+    // Only someone else's comment after the run started is unanswered; the
+    // member's own comment and a comment at the start are not.
+    assert!(unanswered(&comments, &runs).is_empty());
+    assert_eq!(conversation(&runs, &[]), Conversation::Answered);
+    let later = [said("2026-01-03T00:00:01Z", false)];
+    let fresh = unanswered(&later, &runs);
+    assert_eq!(fresh.len(), 1);
+    assert_eq!(conversation(&runs, &fresh), Conversation::Unanswered);
+    assert_eq!(conversation(&[], &[]), Conversation::Silent);
+    assert_eq!(unanswered(&comments, &[]).len(), 2);
+    // Runs before the assignment are someone else's work.
+    assert!(settled_since(&history, "T", "2026-01-04T00:00:00Z").is_empty());
+    assert!(settled_since(&history, "other", "").is_empty());
+}
+
+#[test]
+fn a_failed_or_rate_limited_run_is_settled_and_holds() {
+    let history = RunHistory::new(vec![
+        run("2026-01-01T00:00:00Z", true, None),
+        run("2026-01-02T00:00:00Z", false, Some("failed")),
+    ]);
+    let runs = settled_since(&history, "T", "");
+    assert_eq!(runs.len(), 2);
+    let hold = runs.last().unwrap().hold("T");
+    assert_eq!(hold.map(|s| s.reason()), Some(WorkflowStatusReason::Failed));
+    let d = select_ticket(
+        "in_progress",
+        conversation(&runs, &[]),
+        hold,
+        false,
+        None,
+        TicketPolicy::default(),
+        Utc::now(),
+    );
+    assert_eq!(d.reason, None);
+    let later = [said("2026-01-02T00:00:01Z", false)];
+    let d = select_ticket(
+        "in_progress",
+        conversation(&runs, &unanswered(&later, &runs)),
+        hold,
+        false,
+        None,
+        TicketPolicy::default(),
+        Utc::now(),
+    );
+    assert_eq!(d.reason, Some("issue_comment"));
 }

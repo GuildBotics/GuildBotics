@@ -255,20 +255,28 @@ trigger, run ID and work identity. Selection happens before dispatch.
   and runs the workflow through `TicketSelector.run`, which owns what surrounds the
   AI CLI turn: moving the ticket to the working lane, the run id and completion
   budget (`GUILDBOTICS_TICKET_MAX_ATTEMPTS`), the trace attributes that name the
-  ticket, and the status comment of a failed or rate-limited run. The patrol selects
+  ticket, and the status comment of a failed or rate-limited run with its `work_held`
+  evidence. The patrol reads the state of each ticket and PR from the member's run
+  records (`ticket_selector::history`, passed to the code host's selection as `RunHistory`):
+  a run's result answers the comments before its start, its `ticket_work`, `checks_awaited`
+  and `work_held` evidence give the outcome, the wait and the hold, and a status comment
+  is never anyone's input. The patrol selects
   outside any trace and dispatches each candidate in turn; a scheduled or manual run,
   or a routine that names the workflow with arguments, takes the ticket the patrol
   would take next. The workflow only runs the turn. No run waits for CI in its turn,
   whatever its work (a ticket, a chat thread, a command): when pending checks are all
   that blocks its own PRs, the member ends the run with `member checks await`, which
-  leaves an `awaiting_checks` status on each such PR naming the run and its work
-  (`Work`'s kind and identity, from the run's grant), and records the run's completion.
+  records a `checks_awaited` evidence for each such PR in the run's record, with an
+  `awaiting_checks` status naming the run, its work (`Work`'s kind and identity, from
+  the run's grant) and the head, and records the run's completion. Nothing is posted on
+  the PR.
   The patrol starts a `pull_request_checks` run once the checks settle or the head
   moves; while the wait lasts, any task the PR asks for (feedback that arrives
   meanwhile too) runs in the work the status names (`Task.resumes`), so the run
   continues that work's conversation and reports where the work came from, with the
-  awaiting run's summary as far as this device has it. `TicketSelector.run` ends the
-  wait with a `checks_settled` status unless the resumed run awaits the checks again.
+  awaiting run's summary as far as this device has it. The resumed run's own record ends
+  the wait unless it awaits the checks again: the patrol reads the latest of the member's
+  runs on the PR that recorded a result or a hold.
   Behavior that belongs to a run answering a chat event keys on that event, not on
   the work's kind, since a resumed run in a chat thread's work answers none.
 - **Manual runs**: a command a person starts runs inside one boundary, whether the

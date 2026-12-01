@@ -1,6 +1,6 @@
 //! Ticket selection and settlement, shared by patrol and one-off commands.
 use crate::{dispatcher::DispatchFailure, service::Pending, work_stops::WorkStop};
-use branvil::agent::port::{MoveLane, Task};
+use branvil::agent::port::{MoveLane, RecordedRun, RunHistory, Task};
 use branvil::agent::{CodeAgent, TicketAgent};
 use chrono::{DateTime, Utc};
 use gb_base::service::{ServiceError, WorkflowStatus, parse_timestamp};
@@ -78,7 +78,11 @@ pub trait Runner: Send + Sync {
     ) -> Pending<'a, Option<String>>;
     fn evidence(&self, run_id: &str, kind: &str, payload: Value) -> anyhow::Result<()>;
     fn record(&self, run_id: &str) -> anyhow::Result<Option<RunRecord>>;
+    /// The member's runs.
     fn records(&self) -> anyhow::Result<Vec<RunRecord>>;
+    /// Record a hold no run of the member left: the review limit could not
+    /// draft the pull request outside any run. `payload` is its evidence.
+    fn held(&self, trace: &Trace, task: &Task, source: &str, payload: Value) -> anyhow::Result<()>;
     fn activity(&self, trace: &Trace, kind: &str, payload: Value);
     fn notify<'a>(&'a self, stop: WorkStop, trace: &'a Trace) -> Pending<'a, ()>;
     fn completed<'a>(
@@ -161,9 +165,11 @@ impl Selector<'_> {
         if let (Some(quota), Some(code)) = (self.quota, self.code) {
             quota.observe(code).await;
         }
+        let records = self.records()?;
+        let history = history(self.person, &records);
         let mut candidates = Vec::new();
         if let Some(code) = self.code {
-            for task in code.pull_request_candidates().await? {
+            for task in code.pull_request_candidates(&history).await? {
                 if task.trigger_reason.as_deref() == Some(REVIEW_LIMIT) {
                     self.hand_over(&task).await;
                 } else {
@@ -171,28 +177,27 @@ impl Selector<'_> {
                 }
             }
         }
-        candidates.extend(self.ticket.candidates().await?);
-        let completions =
-            MentionCompletions::read(&candidates, self.person, || self.runner.records())?;
+        candidates.extend(self.ticket.candidates(&history).await?);
+        let completions = MentionCompletions::read(&candidates, self.person, &records);
         candidates.retain(|task| !completions.is_processed(task));
         candidates.sort_by_key(|task| !task.repair);
         Ok(candidates)
     }
 
     pub async fn refresh(&self, task: &Task) -> Result<Option<WorkflowInvocation>, ServiceError> {
+        let records = self.records()?;
+        let history = history(self.person, &records);
         let task = if task.pull_request_url.is_some() {
             self.code
                 .ok_or(ServiceError::Unsupported)?
-                .refresh_pull_request(task)
+                .refresh_pull_request(task, &history)
                 .await?
         } else {
-            self.ticket.refresh(task).await?
+            self.ticket.refresh(task, &history).await?
         };
         let Some(task) = task else { return Ok(None) };
         let completions =
-            MentionCompletions::read(std::slice::from_ref(&task), self.person, || {
-                self.runner.records()
-            })?;
+            MentionCompletions::read(std::slice::from_ref(&task), self.person, &records);
         if completions.is_processed(&task) {
             return Ok(None);
         }
@@ -222,6 +227,15 @@ impl Selector<'_> {
             }
         }
         Ok(Some(invocation))
+    }
+
+    /// Patrol decides on the member's runs; a record it cannot read is never
+    /// taken for the absence of one.
+    fn records(&self) -> Result<Vec<RunRecord>, ServiceError> {
+        self.runner.records().map_err(|error| {
+            tracing::warn!(?error, "Could not read the member's run records");
+            ServiceError::Failed
+        })
     }
 
     async fn defer_ready(&self, task: &Task) -> bool {
@@ -351,7 +365,6 @@ impl Selector<'_> {
         }
         match result {
             Ok(reply) => {
-                self.settle_checks(task, trace).await;
                 if self.source != "manual" {
                     self.runner.completed(task, trace.id(), trace).await;
                 }
@@ -459,14 +472,18 @@ impl Selector<'_> {
             retry_at,
             retry_text,
         );
-        if let Ok(url) = self.comment(task, &body, &status).await
-            && !limited
-            && !task.repair
-            && self.source != "manual"
-        {
-            self.runner
-                .notify(WorkStop::of(task, "failed", trace.id(), &url), trace)
-                .await;
+        if let Ok(url) = self.comment(task, &body, &status).await {
+            if let Err(error) = self
+                .runner
+                .evidence(trace.id(), HELD, held(task, &status, &url))
+            {
+                tracing::warn!("cannot record the failed run's hold: {error:#}");
+            }
+            if !limited && !task.repair && self.source != "manual" {
+                self.runner
+                    .notify(WorkStop::of(task, "failed", trace.id(), &url), trace)
+                    .await;
+            }
         }
         if limited {
             let trace = rate_limit_attributes(retry_at, retry_text)
@@ -478,43 +495,6 @@ impl Selector<'_> {
             trace.event("workflow.rate_limited", serde_json::from_value(json!({"category":"rate_limited","retry_after_at":retry_at,"retry_after_text":retry_text,"run_id":trace.id(),"subject_id":task.url,"source_event_id":""})).unwrap());
         }
         limited.then_some(body)
-    }
-
-    async fn settle_checks(&self, task: &Task, trace: &Trace) {
-        if task.resumes.is_none() {
-            return;
-        }
-        let (Some(url), Some(code)) = (&task.pull_request_url, self.code) else {
-            return;
-        };
-        let Ok(record) = self.runner.record(trace.id()) else {
-            return;
-        };
-        if record
-            .as_ref()
-            .is_some_and(|r| awaits(&r.provider_evidence, url))
-        {
-            return;
-        }
-        let body = crate::i18n::t(
-            self.language,
-            "integrations.pull_request_patrol.checks_settled",
-            &[],
-        );
-        let _ = code
-            .comment(
-                url,
-                &body,
-                Some(&status(
-                    "checks_settled",
-                    self.person,
-                    trace.id(),
-                    url,
-                    "",
-                    "",
-                )),
-            )
-            .await;
     }
 
     async fn hand_over(&self, task: &Task) {
@@ -562,15 +542,18 @@ impl Selector<'_> {
             );
         }
         let body = crate::i18n::t(self.language, key, &[("count", &count.to_string())]);
-        let comment = code
-            .comment(
-                url,
-                &body,
-                Some(&status(reason, self.person, trace.id(), url, "", "")),
-            )
-            .await;
+        let notice = status(reason, self.person, trace.id(), url, "", "");
+        let comment = code.comment(url, &body, Some(&notice)).await;
         let comment_failed = comment.is_err();
         let comment_url = comment.map(|c| c.view.url).unwrap_or_default();
+        if reason == "failed"
+            && !comment_failed
+            && let Err(error) =
+                self.runner
+                    .held(&trace, task, self.source, held(task, &notice, &comment_url))
+        {
+            tracing::warn!("cannot record the review limit's hold: {error:#}");
+        }
         if reason == "review_limit" {
             settlement.drafted(
                 &comment_url,
@@ -592,32 +575,26 @@ impl Selector<'_> {
 pub(crate) struct MentionCompletions(BTreeMap<String, DateTime<Utc>>);
 
 impl MentionCompletions {
-    pub(crate) fn read(
-        tasks: &[Task],
-        person: &str,
-        records: impl FnOnce() -> anyhow::Result<Vec<RunRecord>>,
-    ) -> Result<Self, ServiceError> {
+    pub(crate) fn read(tasks: &[Task], person: &str, records: &[RunRecord]) -> Self {
         let mut latest = BTreeMap::new();
         if !tasks.iter().any(|task| task.mention_at.is_some()) {
-            return Ok(Self(latest));
+            return Self(latest);
         }
-        let records = records().map_err(|error| {
-            tracing::warn!(?error, "Could not read ticket mention run history");
-            ServiceError::Failed
-        })?;
         for record in records {
             if record.member_id == person
                 && record.work_kind == "ticket_mention"
                 && record.result.is_some()
-                && let Some(mut identity) = record.work_identity
-                && let Some(url) = identity.remove("ticket_url")
+                && let Some(url) = record
+                    .work_identity
+                    .as_ref()
+                    .and_then(|identity| identity.get("ticket_url"))
                 && let Some(started_at) = parse_timestamp(&record.started_at)
             {
-                let previous = latest.entry(url).or_insert(started_at);
+                let previous = latest.entry(url.clone()).or_insert(started_at);
                 *previous = started_at.max(*previous);
             }
         }
-        Ok(Self(latest))
+        Self(latest)
     }
 
     pub(crate) fn is_processed(&self, task: &Task) -> bool {
@@ -629,6 +606,57 @@ impl MentionCompletions {
                     .is_some_and(|started_at| *started_at >= mentioned_at)
             })
     }
+}
+
+/// The evidence of a failure or rate limit that holds the ticket or pull
+/// request until someone else speaks or the limit is over.
+pub const HELD: &str = "work_held";
+
+fn held(task: &Task, status: &WorkflowStatus, comment_url: &str) -> Value {
+    json!({"target":{"kind":if task.pull_request_url.is_some() {"pull_request"} else {"ticket"},
+        "url":task.url},"status":status.payload(),"url":comment_url})
+}
+
+/// What the member's run records say about each ticket and pull request:
+/// the results, `ticket_work` outcomes, `checks_awaited` waits and holds.
+pub fn history(person: &str, records: &[RunRecord]) -> RunHistory {
+    let status = |payload: &Value| WorkflowStatus::from_payload(payload);
+    RunHistory::new(
+        records
+            .iter()
+            .filter(|record| record.member_id == person)
+            .map(|record| RecordedRun {
+                run_id: record.run_id.clone(),
+                url: record
+                    .work_identity
+                    .as_ref()
+                    .and_then(|identity| identity.get("ticket_url"))
+                    .cloned()
+                    .unwrap_or_default(),
+                started_at: parse_timestamp(&record.started_at),
+                completed: record.result.is_some(),
+                states: record
+                    .provider_evidence
+                    .iter()
+                    .filter_map(|item| {
+                        let payload = &item["payload"];
+                        let (url, state) = match item["type"].as_str()? {
+                            "ticket_work" => (
+                                &payload["status"]["work_identity"],
+                                status(&payload["status"]),
+                            ),
+                            "checks_awaited" => {
+                                (&payload["target"]["url"], status(&payload["meta"]))
+                            }
+                            HELD => (&payload["target"]["url"], status(&payload["status"])),
+                            _ => return None,
+                        };
+                        Some((url.as_str()?.to_owned(), state?))
+                    })
+                    .collect(),
+            })
+            .collect(),
+    )
 }
 
 pub fn task_attributes(task: &Task) -> serde_json::Map<String, Value> {
@@ -666,12 +694,6 @@ fn status(
     retry_text: &str,
 ) -> WorkflowStatus {
     serde_json::from_value(json!({"reason":reason,"person_id":person,"run_id":run,"subject":url,"retry_after_at":retry_at,"retry_after_text":retry_text})).expect("known status")
-}
-
-fn awaits(evidence: &[Value], url: &str) -> bool {
-    evidence
-        .iter()
-        .any(|item| item["type"] == "checks_awaited" && item["payload"]["target"]["url"] == url)
 }
 
 pub fn rate_limit_notice(language: &str, retry_at: &str, retry_text: &str, chat: bool) -> String {

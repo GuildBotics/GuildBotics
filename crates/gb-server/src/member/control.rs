@@ -1,7 +1,7 @@
 //! Run completion is authorized here, before persistence in RunStore. The
 //! invocation owns every identifier and the evidence checked at completion.
 use super::{
-    repository::{self, AwaitWork, Repository},
+    repository::{self, Repository},
     session::Control,
 };
 use gb_base::shared_writes::SharedWrites;
@@ -37,7 +37,6 @@ pub struct RunControl<'a> {
     pub redactor: &'a Redactor,
     pub observe: &'a (dyn Fn(&str, bool, &Value) -> Result<()> + Send + Sync),
     pub render_notice: &'a (dyn Fn(&str) -> String + Send + Sync),
-    pub render_wait: &'a (dyn Fn(&branvil::agent::port::Readiness) -> String + Send + Sync),
 }
 fn failed(error: anyhow::Error) -> MemberError {
     error
@@ -392,20 +391,23 @@ impl RunControl<'_> {
                 &snapshot.provider_evidence,
             )
             .await?;
-            self.repository
-                .await_checks(
-                    &results,
-                    AwaitWork {
-                        person_id: self.identity.person_id,
-                        run_id: self.identity.run_id,
-                        work_kind: self.identity.work_kind,
-                        work_identity: self.identity.work_identity,
-                        subject: self.identity.subject_id,
-                    },
-                    self.render_wait,
-                    |notice| self.append("checks_awaited", notice),
-                )
-                .await?;
+            // The wait is the run's record: the patrol resumes the work from
+            // it, and nothing is announced on the pull request.
+            let awaited = repository::ensure_awaitable(&results)?;
+            self.repository.guard.ensure_current()?;
+            for awaited in awaited {
+                let wait: gb_base::service::WorkflowStatus = serde_json::from_value(json!({
+                    "reason": "awaiting_checks", "person_id": self.identity.person_id,
+                    "run_id": self.identity.run_id, "work_kind": self.identity.work_kind,
+                    "work_identity": self.identity.work_identity,
+                    "subject": self.identity.subject_id, "head": awaited.report.head_sha,
+                }))
+                .map_err(|_| MemberError::Capability("capabilities.task_runs.store_failed"))?;
+                self.append(
+                    "checks_awaited",
+                    &json!({"target": awaited.target, "meta": wait.payload()}),
+                )?;
+            }
             readiness = results.into_iter().map(|(_, r)| r).collect();
             snapshot = self.snapshot()?;
         }
@@ -436,17 +438,8 @@ impl RunControl<'_> {
                 "work_identity": self.identity.work_identity,
             }))
             .map_err(|_| MemberError::Capability("capabilities.task_runs.store_failed"))?;
-            let body = (self.render_notice)(&format!("capabilities.task_runs.ticket_{reason}"));
-            let written = self
-                .repository
-                .services
-                .tickets()?
-                .comment(self.identity.work_identity, &body, Some(&marker))
-                .await?;
-            self.append(
-                "ticket_work",
-                &json!({"url": written.view.url, "status": marker.payload()}),
-            )?;
+            // The outcome is the run's record; the ticket gets no notice.
+            self.append("ticket_work", &json!({"status": marker.payload()}))?;
             snapshot = self.snapshot()?;
         }
         let store = RunStore::open(self.workspace);

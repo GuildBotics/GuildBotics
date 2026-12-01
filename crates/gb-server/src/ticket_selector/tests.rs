@@ -387,6 +387,18 @@ impl Runner for FakeRunner {
             if let Some(faults) = &self.observed {
                 self.seen.lock().unwrap().push(faults.calls());
             }
+            // The execution boundary records the run's start before its turn.
+            let mut records = self.records.lock().unwrap();
+            if !records.iter().any(|r| r.run_id == invocation.run_id) {
+                records.push(
+                    serde_json::from_value(json!({"run_id":invocation.run_id,"work_kind":"ticket",
+                        "work_identity":{"ticket_url":invocation.payload["ticket_url"]},
+                        "execution_mode":"autonomous","member_id":"aiko","device_id":"device",
+                        "started_at":chrono::Utc::now().to_rfc3339()}))
+                    .unwrap(),
+                );
+            }
+            drop(records);
             self.calls.lock().unwrap().push(invocation);
             match self.failure.lock().unwrap().take() {
                 Some(error) => Err(error),
@@ -405,11 +417,18 @@ impl Runner for FakeRunner {
             self.voice.lock().unwrap().clone()
         })
     }
-    fn evidence(&self, _: &str, kind: &str, payload: Value) -> anyhow::Result<()> {
-        self.evidence
+    fn evidence(&self, id: &str, kind: &str, payload: Value) -> anyhow::Result<()> {
+        let item = json!({"type":kind,"payload":payload});
+        if let Some(record) = self
+            .records
             .lock()
             .unwrap()
-            .push(json!({"type":kind,"payload":payload}));
+            .iter_mut()
+            .find(|r| r.run_id == id)
+        {
+            record.provider_evidence.push(item.clone());
+        }
+        self.evidence.lock().unwrap().push(item);
         if self.fail_evidence && kind.starts_with("checks_yield") {
             anyhow::bail!("journal unavailable");
         }
@@ -426,6 +445,17 @@ impl Runner for FakeRunner {
     }
     fn records(&self) -> anyhow::Result<Vec<RunRecord>> {
         Ok(self.records.lock().unwrap().clone())
+    }
+    fn held(&self, trace: &Trace, task: &Task, source: &str, payload: Value) -> anyhow::Result<()> {
+        self.records.lock().unwrap().push(
+            serde_json::from_value(json!({"run_id":trace.id(),"work_kind":REVIEW_LIMIT,
+                "work_identity":{"ticket_url":task.url},"execution_mode":"autonomous",
+                "member_id":"aiko","device_id":"device","source":source,
+                "started_at":chrono::Utc::now().to_rfc3339(),"status":"failed",
+                "provider_evidence":[{"type":HELD,"payload":payload}]}))
+            .unwrap(),
+        );
+        Ok(())
     }
     fn activity(&self, trace: &Trace, kind: &str, payload: Value) {
         self.activity
@@ -540,7 +570,7 @@ impl Fixture {
             .await
             .unwrap();
         self.ticket
-            .candidates()
+            .candidates(&RunHistory::default())
             .await
             .unwrap()
             .into_iter()
@@ -616,7 +646,7 @@ impl Fixture {
             .await
             .unwrap();
         self.code
-            .pull_request_candidates()
+            .pull_request_candidates(&RunHistory::default())
             .await
             .unwrap()
             .into_iter()
@@ -863,7 +893,12 @@ async fn ready_ticket_moves_once_and_turn_receives_trace_identity_and_completion
         task.url.as_deref().unwrap()
     );
     assert_eq!(
-        f.ticket.refresh(&task).await.unwrap().unwrap().status,
+        f.ticket
+            .refresh(&task, &RunHistory::default())
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
         "in_progress"
     );
     assert_eq!(*f.runner.completed.lock().unwrap(), 1);
@@ -927,7 +962,7 @@ async fn mention_preserves_lane_and_assignee_and_uses_a_distinct_conversation_ki
             .unwrap();
         assert!(
             !f.ticket
-                .can_receive_work(task.url.as_deref().unwrap())
+                .can_receive_work(task.url.as_deref().unwrap(), &RunHistory::default())
                 .await
                 .unwrap()
         );
@@ -974,7 +1009,12 @@ async fn workflow_status_does_not_trigger_or_consume_an_unassigned_mention() {
     let selector = f.selector("routine");
     assert!(selector.next().await.unwrap().is_none());
     assert!(selector.refresh(&task).await.unwrap().is_none());
-    assert!(!f.ticket.can_receive_work(url).await.unwrap());
+    assert!(
+        !f.ticket
+            .can_receive_work(url, &RunHistory::default())
+            .await
+            .unwrap()
+    );
     assert!(f.runner.calls.lock().unwrap().is_empty());
     assert!(
         !f.root
@@ -995,14 +1035,19 @@ async fn workflow_status_does_not_trigger_or_consume_an_unassigned_mention() {
     yuki.comment(url, "@aiko Waiting for an answer.", Some(&status))
         .await
         .unwrap();
-    // The notice still addresses the human author of the ticket.
+    // The notice calls no one, not even the human author of the ticket.
     let notice = f.comments(&task).await.pop().unwrap();
-    assert!(notice["body"].as_str().unwrap().starts_with("@owner\n"));
+    assert_eq!(notice["body"], "@aiko Waiting for an answer.");
     f.ticket
         .comment(url, "Run interrupted.", Some(&status))
         .await
         .unwrap();
-    assert!(f.ticket.can_receive_work(url).await.unwrap());
+    assert!(
+        f.ticket
+            .can_receive_work(url, &RunHistory::default())
+            .await
+            .unwrap()
+    );
     let (selected, invocation) = selector.next().await.unwrap().unwrap();
     assert_eq!(selected.url, task.url);
     assert_eq!(invocation.work.unwrap().kind, "ticket_mention");
@@ -1237,6 +1282,33 @@ async fn rate_limit_settles_without_worker_failure_or_work_stop_and_preserves_re
         stored["comments"][0]["meta"]["retry_after_at"],
         "2027-01-01T00:00:00Z"
     );
+    // The hold, with its reset, is the run's record; the notice has no
+    // mention and the hold keeps the ticket until the reset.
+    assert!(
+        stored["comments"][0]["mentions"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let held = f
+        .runner
+        .evidence
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|e| e["type"] == HELD)
+        .cloned()
+        .unwrap();
+    assert_eq!(held["payload"]["status"]["reason"], "rate_limited");
+    assert_eq!(
+        held["payload"]["status"]["retry_after_at"],
+        "2027-01-01T00:00:00Z"
+    );
+    assert_eq!(
+        held["payload"]["target"]["url"],
+        task.url.as_deref().unwrap()
+    );
+    assert!(selector.candidates().await.unwrap().is_empty());
 }
 
 #[test]
@@ -1261,22 +1333,6 @@ fn attempts_and_rate_limit_displays_preserve_default_clamp_reset_and_hint_rules(
     }
 }
 
-#[test]
-fn checks_wait_detection_uses_evidence_type_and_exact_target_url() {
-    let url = "local://code/acme/repo/pulls/1";
-    assert!(awaits(
-        &[json!({"type":"checks_awaited","payload":{"target":{"url":url}}})],
-        url
-    ));
-    for item in [
-        json!({"type":"pr_comment","payload":{"target":{"url":url}}}),
-        json!({"type":"checks_awaited","payload":{"text":url}}),
-        json!({"type":"checks_awaited","payload":{"target":{"url":format!("{url}0")}}}),
-    ] {
-        assert!(!awaits(&[item], url));
-    }
-}
-
 #[tokio::test]
 async fn next_takes_only_the_first_refreshed_item_and_idle_selection_creates_no_run_or_trace() {
     let f = Fixture::new().await;
@@ -1295,7 +1351,7 @@ async fn next_takes_only_the_first_refreshed_item_and_idle_selection_creates_no_
     assert!(invocation.run_id.is_empty());
     let trace = f.trace("manual");
     selector.run(&task, invocation, &trace, 5).await.unwrap();
-    let candidates = f.ticket.candidates().await.unwrap();
+    let candidates = f.ticket.candidates(&RunHistory::default()).await.unwrap();
     assert_eq!(candidates.len(), 2);
     assert_eq!(
         candidates
@@ -1360,17 +1416,17 @@ async fn failed_pull_request_runs_report_to_code_host_and_leave_the_ticket_untou
 }
 
 #[tokio::test]
-async fn resumed_checks_restore_work_summary_and_settle_only_when_not_awaited_again() {
+async fn resumed_checks_restore_work_summary_and_post_no_settled_notice() {
     let mut f = Fixture::new().await;
     let mut next_pull = 0;
-    for (trigger, resumes, completion, awaits, settled) in [
-        ("pull_request_checks", true, "done", 0, true),
-        ("pull_request_checks", true, "asking", 0, true),
-        ("pull_request_checks", true, "awaiting_checks", 1, false),
-        ("pull_request_checks", true, "awaiting_checks", 2, false),
-        ("pull_request_checks", true, "awaiting_checks", 3, true),
-        ("pull_request_feedback", true, "done", 0, true),
-        ("pull_request_feedback", false, "done", 0, false),
+    for (trigger, resumes, completion, awaits) in [
+        ("pull_request_checks", true, "done", 0),
+        ("pull_request_checks", true, "asking", 0),
+        ("pull_request_checks", true, "awaiting_checks", 1),
+        ("pull_request_checks", true, "awaiting_checks", 2),
+        ("pull_request_checks", true, "awaiting_checks", 3),
+        ("pull_request_feedback", true, "done", 0),
+        ("pull_request_feedback", false, "done", 0),
     ] {
         next_pull += 1;
         let mut pull = f.pull_branch(&format!("case-{next_pull}"), false).await;
@@ -1423,14 +1479,10 @@ async fn resumed_checks_restore_work_summary_and_settle_only_when_not_awaited_ag
                 pull.url.as_deref().unwrap()
             );
         }
+        // The run's record ends or keeps the wait; the pull request gets no
+        // notice either way.
         let stored = f.stored_pull(pull_number(&pull)).await;
-        assert_eq!(
-            stored["comments"].as_array().unwrap().len(),
-            if settled { 2 } else { 1 }
-        );
-        if settled {
-            assert_eq!(stored["comments"][1]["meta"]["reason"], "checks_settled");
-        }
+        assert_eq!(stored["comments"].as_array().unwrap().len(), 1);
         f.close_pull(&pull).await;
         f = f.reset_case();
     }
@@ -1463,6 +1515,7 @@ async fn review_limit_conversion_elects_one_notice_in_its_own_trace_without_an_a
             .unwrap()
             .is_empty()
     );
+    assert!(f.runner.records.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -1517,10 +1570,27 @@ async fn review_limit_conversion_failures_notify_but_unavailability_defers_and_r
             f.code.faults.clear();
             f.selector("manual").hand_over(&pull).await;
             assert_eq!(f.runner.stops.lock().unwrap()[0].reason, "review_limit");
+            assert!(f.runner.records.lock().unwrap().is_empty());
         } else {
             assert_eq!(stored["comments"].as_array().unwrap().len(), 2);
             assert_eq!(stored["comments"][1]["meta"]["reason"], "failed");
             assert_eq!(f.runner.stops.lock().unwrap()[0].reason, "failed");
+            // The failure holds the pull request through a run record, and
+            // the reviewer is not selected again until someone speaks.
+            let records = f.runner.records.lock().unwrap().clone();
+            assert_eq!(records.len(), 1);
+            let held = &records[0].provider_evidence[0];
+            assert_eq!(held["type"], HELD);
+            assert_eq!(held["payload"]["status"]["reason"], "failed");
+            assert_eq!(
+                held["payload"]["target"]["url"],
+                pull.url.as_deref().unwrap()
+            );
+            assert_eq!(held["payload"]["url"], stored["comments"][1]["url"]);
+            let run = &history("aiko", &records)
+                .of(pull.url.as_deref().unwrap())
+                .count();
+            assert_eq!(*run, 1);
         }
         f.close_pull(&pull).await;
         f = f.reset_case();
@@ -2134,7 +2204,13 @@ async fn check_yields(triggers: &[&str], resume_values: &[bool]) {
                 }
                 if feedback {
                     f.close_pull(&task).await;
-                    assert!(f.code.pull_request_candidates().await.unwrap().is_empty());
+                    assert!(
+                        f.code
+                            .pull_request_candidates(&RunHistory::default())
+                            .await
+                            .unwrap()
+                            .is_empty()
+                    );
                 }
                 f = f.reset_case();
             }
@@ -2190,4 +2266,180 @@ async fn ready_repairs_bypass_the_quota_during_refresh_and_run() {
     assert_eq!(f.runner.calls.lock().unwrap().len(), 1);
     task.repair = false;
     assert!(selector.defer_ready(&task).await);
+}
+
+#[test]
+fn history_reads_the_states_runs_recorded_with_and_without_notices() {
+    let ticket = "local://tickets/acme/repo/1";
+    let pull = "local://code/acme/repo/pulls/1";
+    let wait = json!({"kind":"workflow_error","routing":"suppress","reason":"awaiting_checks",
+        "person_id":"aiko","run_id":"r","work_kind":"ticket","work_identity":ticket,"head":"h1"});
+    let outcome = json!({"kind":"workflow_error","routing":"suppress","reason":"completed",
+        "person_id":"aiko","run_id":"r","work_kind":"ticket","work_identity":ticket});
+    let held = json!({"kind":"workflow_error","routing":"suppress","reason":"rate_limited",
+        "person_id":"aiko","run_id":"r","retry_after_at":"2999-01-01T00:00:00Z"});
+    let record = |member: &str, evidence: Value| -> RunRecord {
+        serde_json::from_value(json!({"run_id":"r","work_kind":"ticket","member_id":member,
+            "work_identity":{"ticket_url":ticket},"device_id":"d","execution_mode":"autonomous",
+            "started_at":"2026-11-01T00:00:00Z","provider_evidence":evidence,
+            "result":{"subject_type":"ticket","subject_id":ticket,"status":"awaiting_checks"}}))
+        .unwrap()
+    };
+    // Runs that ended before the update posted the states as comments and
+    // recorded each comment; runs after it record the states alone.
+    let before = json!([
+        {"type":"checks_awaited","payload":{"id":"c1","author":"aiko","body":"Waiting",
+            "meta":wait,"created_at":"2026-11-01T00:01:00.000Z","reactions":[],"url":"p#c1",
+            "target":{"kind":"pull_request","url":pull,"title":"","label":""}}},
+        {"type":"ticket_work","payload":{"url":"t#c2","status":outcome}},
+    ]);
+    let after = json!([
+        {"type":"checks_awaited","payload":{"target":{"kind":"pull_request","url":pull},"meta":wait}},
+        {"type":"ticket_work","payload":{"status":outcome}},
+        {"type":"pr_comment","payload":{"target":{"kind":"pull_request","url":pull}}},
+        {"type":HELD,"payload":{"target":{"kind":"ticket","url":ticket},"status":held,"url":"t#c3"}},
+    ]);
+    for evidence in [before, after.clone()] {
+        let history = history("aiko", &[record("aiko", evidence)]);
+        let run = history.of(pull).next().unwrap();
+        assert!(run.completed);
+        assert_eq!(run.url, ticket);
+        let awaited = run
+            .state(pull, &[WorkflowStatusReason::AwaitingChecks])
+            .unwrap();
+        assert_eq!(awaited.payload(), wait);
+        assert_eq!(
+            run.state(ticket, &[WorkflowStatusReason::Completed])
+                .unwrap()
+                .payload(),
+            outcome
+        );
+    }
+    let history = history("aiko", &[record("aiko", after.clone())]);
+    let run = history.of(ticket).next().unwrap();
+    assert_eq!(run.hold(ticket).unwrap().payload(), held);
+    assert!(run.hold(pull).is_none());
+    // Another member's runs are not this member's history.
+    assert!(
+        super::history("aiko", &[record("yuki", after)])
+            .of(ticket)
+            .next()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn a_completed_run_answers_the_comments_before_it_whatever_it_wrote() {
+    let f = Fixture::new().await;
+    let task = f.task().await;
+    f.embedded
+        .owner
+        .tickets_put_on_board(
+            "acme/repo",
+            ticket_key(&task),
+            branvil::test_support::input(json!({"lane":"in_progress"})),
+        )
+        .await
+        .unwrap();
+    let comment = || {
+        f.embedded.owner.tickets_add_comment(
+            "acme/repo",
+            ticket_key(&task),
+            branvil::test_support::input(json!({"body":"Any news?"})),
+        )
+    };
+    comment().await.unwrap();
+    let selector = f.selector("routine");
+    let candidates = selector.candidates().await.unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(
+        candidates[0].trigger_reason.as_deref(),
+        Some("issue_comment")
+    );
+    // The run answers with a reaction only and records its result.
+    let trace = f.trace("routine");
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    selector
+        .run(
+            &candidates[0],
+            selector.invocation(&candidates[0]).unwrap(),
+            &trace,
+            5,
+        )
+        .await
+        .unwrap();
+    f.runner
+        .records
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .find(|r| r.run_id == trace.id())
+        .unwrap()
+        .result = Some(
+        serde_json::from_value(
+            json!({"subject_type":"ticket","subject_id":task.url,"status":"done"}),
+        )
+        .unwrap(),
+    );
+    assert!(selector.candidates().await.unwrap().is_empty());
+    assert!(selector.refresh(&candidates[0]).await.unwrap().is_none());
+    // Neither the outcome nor the run added a comment.
+    assert_eq!(f.comments(&task).await.len(), 1);
+    // A comment after the run started is new input.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    comment().await.unwrap();
+    let candidates = selector.candidates().await.unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(
+        candidates[0].trigger_reason.as_deref(),
+        Some("issue_comment")
+    );
+}
+
+#[tokio::test]
+async fn a_failure_notice_calls_no_one_and_holds_only_its_member() {
+    let f = Fixture::new().await;
+    // Another member wrote the ticket the assignee fails on.
+    let yuki = TicketAgent::new(
+        f.embedded.data(),
+        "acme".into(),
+        "yuki".into(),
+        "Yuki".into(),
+    );
+    let url = yuki
+        .create_ticket(CreateTicket {
+            tracker: "acme/repo".into(),
+            title: "Fix login".into(),
+            body: String::new(),
+            labels: vec![],
+            interactive: false,
+            assignee: Some(ActorName("aiko".into())),
+            lane: Some(CreateLane::Ready),
+            parent: None,
+            blocked_by: vec![],
+        })
+        .await
+        .unwrap()
+        .view
+        .url;
+    let selector = f.selector("routine");
+    let (task, invocation) = selector.next().await.unwrap().unwrap();
+    assert_eq!(task.url.as_deref(), Some(url.as_str()));
+    *f.runner.failure.lock().unwrap() = Some(guest("unknown"));
+    let trace = f.trace("routine");
+    assert!(selector.run(&task, invocation, &trace, 5).await.is_err());
+    let comments = f.comments(&task).await;
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0]["meta"]["reason"], "failed");
+    assert!(!comments[0]["body"].as_str().unwrap().contains("@yuki"));
+    assert!(comments[0]["mentions"].as_array().unwrap().is_empty());
+    assert_eq!(f.runner.stops.lock().unwrap().len(), 1);
+    // The author is not called, and the assignee is held by its run.
+    assert!(
+        yuki.candidates(&RunHistory::default())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(selector.next().await.unwrap().is_none());
 }

@@ -1,17 +1,17 @@
 //! Ticket selection from observed conversation; no provider writes here.
-use crate::agent::port::TaskMessage;
+use crate::agent::port::{RecordedRun, RunHistory, TaskMessage};
 use chrono::{DateTime, Utc};
 use gb_base::service::WorkflowStatus;
 
 pub use gb_base::service::parse_timestamp;
 
 pub fn since_assignment<'a>(
-    comments: &'a [TaskMessage],
+    comments: impl IntoIterator<Item = &'a TaskMessage>,
     assigned_at: &str,
 ) -> Vec<&'a TaskMessage> {
     let since = parse_timestamp(assigned_at);
     comments
-        .iter()
+        .into_iter()
         .filter(|m| {
             since.is_none() || parse_timestamp(&m.timestamp).is_none_or(|t| Some(t) >= since)
         })
@@ -37,6 +37,53 @@ pub fn linked_pull_state<'a>(
         .reduce(|first, next| if next.1 > first.1 { next } else { first })
         .map(|(s, _)| s)
 }
+/// Where a ticket's conversation stands for its assignee since assignment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Conversation {
+    /// No recorded run of the assignee and no one else's comment.
+    Silent,
+    /// The assignee's latest recorded run started after everyone else's
+    /// comments.
+    Answered,
+    /// Someone else commented after the assignee's latest recorded run
+    /// started, or before any.
+    Unanswered,
+}
+/// The runs of `history` on `url` that recorded what came of them (a result
+/// or a hold), started since `assigned_at`, the earliest start first.
+pub fn settled_since<'a>(
+    history: &'a RunHistory,
+    url: &'a str,
+    assigned_at: &str,
+) -> Vec<&'a RecordedRun> {
+    let since = parse_timestamp(assigned_at);
+    history
+        .of(url)
+        .filter(|r| since.is_none() || r.started_at.is_none_or(|t| Some(t) >= since))
+        .filter(|r| r.settled(url))
+        .collect()
+}
+/// Someone else's comments after the latest of `runs` started.
+pub fn unanswered<'a>(
+    comments: impl IntoIterator<Item = &'a TaskMessage>,
+    runs: &[&RecordedRun],
+) -> Vec<&'a TaskMessage> {
+    let answered = runs.last().and_then(|r| r.started_at);
+    comments
+        .into_iter()
+        .filter(|m| m.author_type != "Assistant")
+        .filter(|m| answered.is_none_or(|a| parse_timestamp(&m.timestamp).is_none_or(|t| t > a)))
+        .collect()
+}
+pub fn conversation(runs: &[&RecordedRun], unanswered: &[&TaskMessage]) -> Conversation {
+    if !unanswered.is_empty() {
+        Conversation::Unanswered
+    } else if runs.is_empty() {
+        Conversation::Silent
+    } else {
+        Conversation::Answered
+    }
+}
 #[derive(Debug, PartialEq, Eq)]
 pub struct TicketDecision {
     pub reason: Option<&'static str>,
@@ -50,10 +97,11 @@ pub struct TicketPolicy {
     pub work_status: Option<gb_base::service::WorkflowStatusReason>,
 }
 
+/// `hold` is the failure or rate limit the latest recorded run left.
 pub fn select_ticket(
     status: &str,
-    since: &[TaskMessage],
-    latest_status: Option<&WorkflowStatus>,
+    conversation: Conversation,
+    hold: Option<&WorkflowStatus>,
     pending: bool,
     linked_pull: Option<&str>,
     policy: TicketPolicy,
@@ -65,18 +113,17 @@ pub fn select_ticket(
         work_status,
         work_remaining,
     } = policy;
-    let mine = since.last().is_some_and(|m| m.author_type == "Assistant");
+    let mine = conversation == Conversation::Answered;
     if repair
         && mine
-        && latest_status
-            .is_some_and(|s| s.reason() == gb_base::service::WorkflowStatusReason::Failed)
+        && hold.is_some_and(|s| s.reason() == gb_base::service::WorkflowStatusReason::Failed)
     {
         return TicketDecision {
             reason: Some("working_lane"),
             finish: false,
         };
     }
-    let held = mine && latest_status.is_some_and(|s| s.holds_selection(now));
+    let held = mine && hold.is_some_and(|s| s.holds_selection(now));
     let reason = if status == "ready" {
         if held || (mine && !pending) {
             None
@@ -85,16 +132,16 @@ pub fn select_ticket(
         }
     } else if held {
         None
-    } else if !since.is_empty() && !mine {
+    } else if conversation == Conversation::Unanswered {
         Some("issue_comment")
     } else if pending {
         Some("issue_mention")
-    } else if (repair && since.is_empty())
+    } else if (repair && conversation == Conversation::Silent)
         || (work_status == Some(gb_base::service::WorkflowStatusReason::WorkRemaining)
             && matches!(linked_pull, Some("merged" | "closed")))
     {
         Some("working_lane")
-    } else if linked_pull.is_some() || !since.is_empty() {
+    } else if linked_pull.is_some() || conversation != Conversation::Silent {
         None
     } else {
         Some("working_lane")
@@ -104,7 +151,7 @@ pub fn select_ticket(
         finish: !repair
             && status != "ready"
             && !held
-            && (since.is_empty() || mine)
+            && conversation != Conversation::Unanswered
             && !pending
             && linked_pull == Some("merged")
             && finish_merged

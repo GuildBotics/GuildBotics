@@ -64,7 +64,6 @@ fn control<'a>(
         redactor,
         observe: &|_, _, _| Ok(()),
         render_notice: &|key| key.into(),
-        render_wait: &|_| "wait".into(),
     }
 }
 #[tokio::test]
@@ -655,8 +654,42 @@ async fn awaiting_checks_returns_pending_and_ready_prs_and_retains_the_chat_gate
     assert_eq!(result["pr_readiness"][0]["required_checks"], "running");
     assert_eq!(result["pr_readiness"][1]["head_sha"], ready_head);
     assert_eq!(result["pr_readiness"][1]["required_checks"], "passed");
-    assert_eq!(services.notices(&pending).await.len(), 1);
+    // The wait is the run's record of each pull request still running, with
+    // the work it resumes and the head it awaits; neither is announced.
+    assert!(services.notices(&pending).await.is_empty());
     assert!(services.notices(&ready).await.is_empty());
+    let record = gb_observability::runs::RunStore::open(&workspace)
+        .read("run")
+        .unwrap()
+        .unwrap();
+    // The record keeps its shape and generation.
+    assert_eq!(
+        record.schema_version,
+        gb_base::files::SHARED_RECORD_SCHEMA_VERSION
+    );
+    let waits: Vec<_> = record
+        .provider_evidence
+        .iter()
+        .filter(|e| e["type"] == "checks_awaited")
+        .map(|e| &e["payload"])
+        .collect();
+    assert_eq!(waits.len(), 1);
+    assert_eq!(waits[0]["target"]["url"], pending.as_str());
+    assert_eq!(
+        waits[0]["meta"],
+        json!({"kind":"workflow_error","routing":"suppress","reason":"awaiting_checks",
+            "person_id":"aiko","run_id":"run","subject":"command-identity","head":pending_head,
+            "work_kind":"command","work_identity":"command-identity"})
+    );
+    let history = gb_server::ticket_selector::history("aiko", &[record]);
+    let run = history.of(&pending).next().unwrap();
+    assert_eq!(
+        run.state(&pending, &[WorkflowStatusReason::AwaitingChecks])
+            .unwrap()
+            .payload()["head"],
+        pending_head
+    );
+    assert!(history.of(&ready).next().is_none());
     services.stop().await;
 }
 
@@ -941,11 +974,20 @@ async fn ticket_completion_records_work_outcome_with_run_identity() {
         }
         let result = result.unwrap();
         assert_eq!(result["status"], "done");
-        let notices =
+        // The outcome is the run's record; the ticket gets no comment.
+        assert!(
             TicketAgent::read(&services.code, Resource::TicketComments, &ticket, None, "")
                 .await
-                .unwrap();
-        let status = &notices.items()[0]["meta"];
+                .unwrap()
+                .items()
+                .is_empty()
+        );
+        let record = RunStore::open(&workspace).read("run").unwrap().unwrap();
+        let status = &record
+            .provider_evidence
+            .iter()
+            .find(|e| e["type"] == "ticket_work")
+            .unwrap()["payload"]["status"];
         assert_eq!(
             status["reason"],
             if remains {
@@ -955,14 +997,8 @@ async fn ticket_completion_records_work_outcome_with_run_identity() {
             }
         );
         assert_eq!(status["person_id"], "aiko");
+        assert_eq!(status["work_kind"], "ticket");
         assert_eq!(status["work_identity"], ticket);
-        let record = RunStore::open(&workspace).read("run").unwrap().unwrap();
-        assert!(
-            record
-                .provider_evidence
-                .iter()
-                .any(|e| e["type"] == "ticket_work" && e["payload"]["status"] == *status)
-        );
     }
     services.stop().await;
 }
