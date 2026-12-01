@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { readStackContext, test } from "./stack-context";
@@ -165,6 +166,18 @@ test("starts the events target, reaches running via real events, then stops", as
   });
   // The disabled patrol target never reaches a running state.
   await expect(patrolPanel.locator(".service-unit-title").getByText("Running")).toHaveCount(0);
+
+  const workerPanel = panel(page, "Member workers");
+  await expect(workerPanel.getByText(/Local Agent: 0 \/ 2 open PRs/)).toContainText(
+    "New tickets allowed",
+  );
+  const screenshotDir = process.env.GUILDBOTICS_SCREENSHOT_DIR;
+  if (screenshotDir) {
+    await workerPanel.screenshot({
+      path: resolve(screenshotDir, "service-member-workers.png"),
+      animations: "disabled",
+    });
+  }
 
   // Stop and observe the runtime return to a stopped state driven by the backend.
   await stop.click();

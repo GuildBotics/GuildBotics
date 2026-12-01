@@ -160,8 +160,12 @@ export type RuntimeUnitStatus = {
   /** The provider of the listened chat, whose credentials failed. */
   events_chat_provider: string;
   member_routines: RuntimeMemberRoutine[];
-  member_pull_requests: Record<string, { count: number; limit: number; deferred: boolean }>;
 };
+
+export type MemberPullRequests = Record<
+  string,
+  { count: number; limit: number; deferred: boolean } | { error: string }
+>;
 
 export type RuntimeActiveWork = {
   id: string;
@@ -1142,6 +1146,10 @@ export async function getTeam(): Promise<TeamSummary> {
 
 export async function getSchedulerStatus(): Promise<RuntimeStatus> {
   return request("/scheduler/status");
+}
+
+export async function getMemberPullRequests(): Promise<MemberPullRequests> {
+  return request("/service/member-pull-requests");
 }
 
 export async function getRoleOptions(language: "en" | "ja"): Promise<RoleOptionsResponse> {

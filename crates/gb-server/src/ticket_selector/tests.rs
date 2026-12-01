@@ -1532,7 +1532,6 @@ async fn review_limit_conversion_elects_one_notice_in_its_own_trace_without_an_a
     assert_eq!(stored["comments"][1]["meta"]["reason"], "review_limit");
     let quota = PullRequestQuota::new(1);
     assert!(quota.observe(&f.code).await);
-    assert_eq!(quota.snapshot().unwrap().count, 1);
     assert!(f.runner.calls.lock().unwrap().is_empty());
     let stops = f.runner.stops.lock().unwrap();
     assert_eq!(stops.len(), 1);
@@ -1920,8 +1919,6 @@ async fn collecting_draft_leaves_room_to_start_ready_work_until_marked_ready() {
         .await
         .unwrap();
     assert_eq!(f.runner.calls.lock().unwrap().len(), 1);
-    let load = quota.snapshot().unwrap();
-    assert_eq!((load.count, load.limit, load.deferred), (1, 2, false));
 
     f.embedded
         .owner
@@ -1934,8 +1931,6 @@ async fn collecting_draft_leaves_room_to_start_ready_work_until_marked_ready() {
         .unwrap();
     let next = f.task().await;
     assert!(selector.refresh(&next).await.unwrap().is_none());
-    let load = quota.snapshot().unwrap();
-    assert_eq!((load.count, load.limit, load.deferred), (2, 2, true));
 }
 
 #[tokio::test]
@@ -1949,7 +1944,6 @@ async fn open_pr_limit_is_rechecked_before_moving_ready_work_and_does_not_stop_o
         let second = f.task().await;
         let third = f.task().await;
         let candidates = selector.candidates().await.unwrap();
-        assert_eq!(quota.snapshot().unwrap().count, 0);
         assert!(candidates.iter().any(|t| t.url == third.url));
         f.pull_branch("one", false).await;
         f.pull_branch("two", false).await;
@@ -1995,7 +1989,6 @@ async fn open_pr_limit_is_rechecked_before_moving_ready_work_and_does_not_stop_o
             }
         );
         if source != "manual" {
-            assert!(quota.snapshot().unwrap().deferred);
             for reason in [
                 "working_lane",
                 "issue_comment",
@@ -2033,18 +2026,17 @@ async fn open_pr_limit_is_rechecked_before_moving_ready_work_and_does_not_stop_o
                 .await
                 .unwrap();
             assert_eq!(f.runner.calls.lock().unwrap().len(), 7);
-            assert_eq!(quota.snapshot().unwrap().count, 1);
         }
     }
 }
 
-async_cases! { quota_read_errors_defer_only_new_ready_work_and_clear_the_display_cases, quota_read_errors_defer_only_new_ready_work_and_clear_the_display;
+async_cases! { quota_read_errors_defer_only_new_ready_work_cases, quota_read_errors_defer_only_new_ready_work;
     routine("routine");
     scheduled("scheduled");
     manual("manual");
 }
 
-async fn quota_read_errors_defer_only_new_ready_work_and_clear_the_display(source: &str) {
+async fn quota_read_errors_defer_only_new_ready_work(source: &str) {
     for error in [
         ServiceError::NotFound,
         ServiceError::Failed,
@@ -2056,13 +2048,9 @@ async fn quota_read_errors_defer_only_new_ready_work_and_clear_the_display(sourc
         let quota = PullRequestQuota::new(2);
         let mut selector = f.selector(source);
         selector.quota = Some(&quota);
-        selector.candidates().await.unwrap();
-        assert!(quota.snapshot().is_some());
-        f.code
-            .faults
-            .fail("authored_open_pull_requests", error.clone());
+        assert!(selector.refresh(&ready).await.unwrap().is_some());
+        f.code.faults.fail("authored_open_pull_requests", error);
         assert!(!selector.candidates().await.unwrap().is_empty());
-        assert!(quota.snapshot().is_none());
         assert_eq!(selector.next().await.unwrap().unwrap().0.url, pull.url);
         assert_eq!(
             selector.refresh(&ready).await.unwrap().is_none(),
@@ -2121,8 +2109,8 @@ async fn quota_read_errors_defer_only_new_ready_work_and_clear_the_display(sourc
             assert_eq!(selector.next().await.unwrap().unwrap().0.url, working.url);
         }
         f.code.faults.clear();
-        selector.candidates().await.unwrap();
-        assert!(quota.snapshot().is_some());
+        let next_ready = f.task().await;
+        assert!(selector.refresh(&next_ready).await.unwrap().is_some());
     }
 }
 

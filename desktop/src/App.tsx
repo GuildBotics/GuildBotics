@@ -84,6 +84,7 @@ import { requestNavigation } from "./navigationGuard";
 import {
   getConfigStatus,
   getGlobalRecords,
+  getMemberPullRequests,
   getMemoryEvents,
   getRuntimeDebug,
   getSchedulerStatus,
@@ -740,7 +741,7 @@ function useServiceSettings() {
 }
 
 function ServicePage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const { settings, loadError, save, saving, saveError } = useServiceSettings();
   // At least one source runs: the last one left on cannot be switched off.
@@ -752,6 +753,13 @@ function ServicePage() {
   const scheduler = useQuery({
     queryKey: ["scheduler"],
     queryFn: getSchedulerStatus,
+    refetchInterval: 5000,
+  });
+  const schedulerStatus = scheduler.data?.scheduler;
+  const memberPullRequests = useQuery({
+    queryKey: ["memberPullRequests", schedulerStatus?.started_at, i18n.language],
+    queryFn: getMemberPullRequests,
+    enabled: schedulerStatus?.state === "running",
     refetchInterval: 5000,
   });
   const hasProjectConfig = Boolean(config.data?.project_file_exists);
@@ -1031,25 +1039,31 @@ function ServicePage() {
                   if (typeof value === "number") save({ max_open_pull_requests: value });
                 }}
               />
-              {scheduler.data?.scheduler.running &&
-                Object.entries(scheduler.data.scheduler.member_pull_requests ?? {}).map(
-                  ([person, load]) => (
-                    <Text key={person}>
-                      {t("service.pullRequestLoad", {
-                        person:
-                          activeMembers.find((member) => member.person_id === person)?.name ??
-                          person,
-                        ...load,
-                      })}
-                      {" — "}
-                      {t(
-                        load.deferred
-                          ? "service.pullRequestDeferred"
-                          : "service.pullRequestAvailable",
-                      )}
-                    </Text>
-                  ),
-                )}
+              {schedulerStatus?.state === "running" &&
+                (memberPullRequests.isError ? (
+                  <Text c="danger">
+                    {t("service.pullRequestsLoadError", {
+                      reason: memberPullRequests.error.message,
+                    })}
+                  </Text>
+                ) : (
+                  Object.entries(memberPullRequests.data ?? {}).map(([personId, load]) => {
+                    const person =
+                      activeMembers.find((member) => member.person_id === personId)?.name ??
+                      personId;
+                    return (
+                      <Text key={personId}>
+                        {"error" in load
+                          ? t("service.pullRequestCountError", { person, reason: load.error })
+                          : `${t("service.pullRequestLoad", { person, ...load })} — ${t(
+                              load.deferred
+                                ? "service.pullRequestDeferred"
+                                : "service.pullRequestAvailable",
+                            )}`}
+                      </Text>
+                    );
+                  })
+                ))}
             </ServiceRuntimeSection>
           </div>
           <ServiceSwitchSetting
