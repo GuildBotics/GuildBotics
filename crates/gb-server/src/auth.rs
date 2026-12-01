@@ -457,13 +457,13 @@ impl branvil::host::Host for ServerAuth {
         &self,
         runner: &str,
         report: &gb_runner::ci::api::RunnerReport,
-        limits: gb_runner::ci::config::JobLimits,
-        ci: gb_runner::ci::api::Usage,
-        enabled: bool,
-        can_start: bool,
+        capacity: Option<&branvil::api::MemberRunCapacity>,
     ) -> Option<gb_runner::member_run::ClaimedWork> {
-        self.member_runs
-            .remote_claim(runner, report, limits, ci, enabled, can_start)
+        self.member_runs.remote_claim(runner, report, capacity)
+    }
+
+    fn member_work_waiting(&self) -> bool {
+        self.member_runs.waiting()
     }
 
     fn member_usage(&self, runner: &str) -> gb_runner::ci::api::Usage {

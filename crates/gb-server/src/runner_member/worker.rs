@@ -40,19 +40,16 @@ struct State {
     next_check: Option<Instant>,
     snapshots: BTreeSet<String>,
     prune_due: bool,
+    checkout_caches_removed: bool,
     preparation: Option<PreparationState>,
 }
 
 impl State {
-    fn finish(&mut self, preparation: Option<PreparationState>) {
+    fn finish(&mut self, preparation: Option<PreparationState>, snapshots: BTreeSet<String>) {
         self.preparation = preparation;
+        self.snapshots = snapshots;
         self.updating = false;
         self.next_check = Some(Instant::now() + Duration::from_secs(20));
-    }
-
-    fn advertise(&mut self, name: String, built: bool) {
-        self.snapshots.insert(name);
-        self.prune_due |= built;
     }
 }
 
@@ -80,7 +77,6 @@ impl MemberRuns for Worker {
                 }
             }
             state.updating = true;
-            state.snapshots.clear();
             let (state, api, root, home, active) = (
                 self.state.clone(),
                 api.clone(),
@@ -90,13 +86,22 @@ impl MemberRuns for Worker {
             );
             tokio::spawn(async move {
                 let mut stage = PreparationFailure::Check;
-                let result = prepare(&api, &root, &home, &state, &active, &mut stage)
-                    .await
-                    .unwrap_or_else(|error| {
-                        tracing::warn!(?stage, "cannot prepare member VM: {error:#}");
-                        Some(PreparationState::Failed { reason: stage })
-                    });
-                state.lock().unwrap().finish(result);
+                let mut snapshots = BTreeSet::new();
+                let result = prepare(
+                    &api,
+                    &root,
+                    &home,
+                    &state,
+                    &active,
+                    &mut stage,
+                    &mut snapshots,
+                )
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!(?stage, "cannot prepare member VM: {error:#}");
+                    Some(PreparationState::Failed { reason: stage })
+                });
+                state.lock().unwrap().finish(result, snapshots);
             });
         }
         Inventory {
@@ -107,7 +112,9 @@ impl MemberRuns for Worker {
     }
 
     fn retain(&self, keys: Vec<String>) {
-        retain(&self.root.join("work"), &keys);
+        retain(&self.root.join("work"), |key| {
+            keys.iter().any(|keep| keep == key)
+        });
     }
 
     fn run<'a>(
@@ -136,14 +143,27 @@ fn slots(root: &Path) -> Vec<String> {
         .collect()
 }
 
-fn retain(root: &Path, keep: &[String]) {
+fn retain(root: &Path, keep: impl Fn(&str) -> bool) {
     for key in slots(root) {
-        if !keep.contains(&key)
-            && let Err(error) = std::fs::remove_dir_all(root.join(key))
-        {
-            tracing::warn!("cannot remove unused member checkout: {error}");
+        if !keep(&key) {
+            remove_storage(&root.join(key));
         }
     }
+}
+
+fn remove_storage(path: &Path) -> bool {
+    if let Err(error) = std::fs::remove_dir_all(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!("cannot remove unused member storage: {error}");
+        return false;
+    }
+    true
+}
+
+fn build_cache(root: &Path, key: &str) -> anyhow::Result<PathBuf> {
+    anyhow::ensure!(valid_key(key), "invalid member build cache key");
+    Ok(root.join("build-cache").join(key).join("sccache"))
 }
 
 fn valid_key(key: &str) -> bool {
@@ -164,7 +184,10 @@ async fn prepare(
     state: &Arc<Mutex<State>>,
     active: &RwLock<()>,
     stage: &mut PreparationFailure,
+    snapshots: &mut BTreeSet<String>,
 ) -> anyhow::Result<Option<PreparationState>> {
+    let caches = root.join("build-cache");
+    let existing: BTreeSet<_> = slots(&caches).into_iter().collect();
     let status: Preparation = checked(api.member_request(reqwest::Method::GET, "preparation"))
         .await?
         .json()
@@ -173,6 +196,20 @@ async fn prepare(
         status.version == gb_base::BUILD_VERSION,
         "member VM package version differs from runner"
     );
+    if let Ok(_idle) = active.try_write() {
+        if let Some(keep) = &status.build_caches {
+            retain(&caches, |key| keep.contains(key) || !existing.contains(key));
+        }
+        let checkout_caches_removed = state.lock().unwrap().checkout_caches_removed;
+        if !checkout_caches_removed {
+            let work = root.join("work");
+            let mut removed = true;
+            for key in slots(&work) {
+                removed &= remove_storage(&work.join(key).join("sccache"));
+            }
+            state.lock().unwrap().checkout_caches_removed = removed;
+        }
+    }
     if !status.enabled {
         return Ok(None);
     }
@@ -209,8 +246,12 @@ async fn prepare(
         "member snapshot recipe differs from Hub"
     );
     let mut failure = None;
+    let mut built = false;
     match prepare_snapshot(home, state, &recipe, &name, &recipe.image, None).await {
-        Ok(created) => state.lock().unwrap().advertise(name.clone(), created),
+        Ok(created) => {
+            snapshots.insert(name.clone());
+            built |= created;
+        }
         Err(error) => {
             tracing::warn!("cannot prepare the default member snapshot: {error:#}");
             failure = Some(PreparationFailure::Snapshot);
@@ -240,7 +281,8 @@ async fn prepare(
                 .await
                 {
                     Ok(created) => {
-                        state.lock().unwrap().advertise(snapshot, created);
+                        snapshots.insert(snapshot);
+                        built |= created;
                         Ok(())
                     }
                     Err(error) => {
@@ -273,7 +315,15 @@ async fn prepare(
     }) {
         failure.get_or_insert(PreparationFailure::ImageArchitecture);
     }
-    let prune_due = state.lock().unwrap().prune_due;
+    let (prune_due, deferred) = {
+        let mut state = state.lock().unwrap();
+        state.prune_due |= built;
+        // Keep the snapshots still being advertised until this refresh publishes
+        // its results. They can be pruned on the next refresh.
+        let deferred = state.snapshots.iter().any(|name| !keep.contains(name));
+        keep.extend(state.snapshots.iter().cloned());
+        (state.prune_due, deferred)
+    };
     if prune_due
         && let Ok(_idle) = active.try_write()
         && snapshot::ready(home, &name).is_ok()
@@ -286,7 +336,7 @@ async fn prepare(
         )
         .await
         {
-            Ok(_) => state.lock().unwrap().prune_due = false,
+            Ok(_) => state.lock().unwrap().prune_due = deferred,
             Err(error) => {
                 tracing::warn!("cannot prune member snapshots: {error}");
                 failure.get_or_insert(PreparationFailure::Snapshot);
@@ -494,7 +544,7 @@ impl Worker {
             let (path, readonly) = match mount.source {
                 Source::Code => (package_at(&self.root), true),
                 Source::Checkout => (persistent.join("clones"), false),
-                Source::BuildCache => (persistent.join("sccache"), false),
+                Source::BuildCache => (build_cache(&self.root, &plan.build_cache)?, false),
                 Source::Artifacts | Source::SessionDir | Source::SessionFile => {
                     if src.exists() {
                         std::fs::rename(src, &capture)?;
@@ -909,6 +959,7 @@ mod tests {
             enabled: true,
             snapshot: Some(snapshot.clone()),
             images: Vec::new(),
+            build_caches: None,
         };
         let packed = transfer::pack(package.path()).unwrap();
 
@@ -928,6 +979,11 @@ mod tests {
         );
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let worker = Worker::new(root.path().into(), home);
+        let old_caches = ["1".repeat(64), "2".repeat(64)]
+            .map(|slot| root.path().join("work").join(slot).join("sccache"));
+        for old in &old_caches {
+            std::fs::create_dir_all(old).unwrap();
+        }
         let check_again = || worker.state.lock().unwrap().next_check = Some(Instant::now());
         async fn settled(worker: &Worker, api: &Api) -> Inventory {
             while worker.state.lock().unwrap().updating {
@@ -978,25 +1034,52 @@ mod tests {
             assert_eq!(report.preparation, Some(PreparationState::Ready));
             assert_eq!(report.snapshots, BTreeSet::from([snapshot.clone()]));
 
+            let kept_key = "a".repeat(64);
+            let removed_key = "b".repeat(64);
+            let kept = build_cache(root.path(), &kept_key).unwrap();
+            let removed = build_cache(root.path(), &removed_key).unwrap();
+            assert!(kept.starts_with(root.path().join("build-cache")));
+            assert_ne!(kept, removed);
+            for old in &old_caches {
+                assert!(!old.exists());
+                assert!(old.parent().unwrap().is_dir());
+            }
+            std::fs::create_dir_all(&kept).unwrap();
+            std::fs::create_dir_all(&removed).unwrap();
+
             check_again();
-            assert_eq!(
-                worker.inventory(&api).preparation,
-                Some(PreparationState::Ready)
-            );
+            let report = worker.inventory(&api);
+            assert_eq!(report.preparation, Some(PreparationState::Ready));
+            assert_eq!(report.snapshots, BTreeSet::from([snapshot.clone()]));
             let (kind, reply) = incoming.recv().await.unwrap();
             assert_eq!(kind, "preparation");
-            assert_eq!(
-                worker.inventory(&api).preparation,
-                Some(PreparationState::Ready)
-            );
-            assert!(reply.send(Json(&preparation).into_response()).is_ok());
+            let report = worker.inventory(&api);
+            assert_eq!(report.preparation, Some(PreparationState::Ready));
+            assert_eq!(report.snapshots, BTreeSet::from([snapshot.clone()]));
+            let keep = Preparation {
+                build_caches: Some(BTreeSet::from([kept_key])),
+                ..preparation.clone()
+            };
+            assert!(reply.send(Json(keep).into_response()).is_ok());
             assert_eq!(
                 settled(&worker, &api).await.preparation,
                 Some(PreparationState::Ready)
             );
+            assert!(kept.is_dir());
+            assert!(!removed.exists());
 
+            let obsolete = "previous-custom-snapshot".to_owned();
+            worker
+                .state
+                .lock()
+                .unwrap()
+                .snapshots
+                .insert(obsolete.clone());
             check_again();
-            worker.inventory(&api);
+            assert_eq!(
+                worker.inventory(&api).snapshots,
+                BTreeSet::from([snapshot.clone(), obsolete])
+            );
             let (kind, reply) = incoming.recv().await.unwrap();
             assert_eq!(kind, "preparation");
             let declares_custom = Preparation {

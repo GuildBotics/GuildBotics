@@ -16,6 +16,10 @@ pub trait Host: Send + Sync {
         gb_runner::ci::api::Usage::default()
     }
 
+    fn member_work_waiting(&self) -> bool {
+        false
+    }
+
     fn member_subjects(&self, _runner: &str) -> Vec<String> {
         Vec::new()
     }
@@ -28,10 +32,7 @@ pub trait Host: Send + Sync {
         &self,
         _runner: &str,
         _report: &gb_runner::ci::api::RunnerReport,
-        _limits: gb_runner::ci::config::JobLimits,
-        _ci: gb_runner::ci::api::Usage,
-        _enabled: bool,
-        _can_start: bool,
+        _capacity: Option<&crate::api::MemberRunCapacity>,
     ) -> Option<gb_runner::member_run::ClaimedWork> {
         None
     }

@@ -59,6 +59,14 @@ describe("i18n", () => {
     expect(dictionaries.en["settings.responderAuto"]).toBe("Automatic");
   });
 
+  it("describes runner preference and Hub overflow in both languages", () => {
+    const key = "ci.settings.memberRunsSwitchHelp";
+    expect(i18n.getFixedT("ja", "repository")(key)).toMatch(/ランナーが先に.*Hub で動きます/);
+    expect(i18n.getFixedT("en", "repository")(key)).toMatch(
+      /runners.*come first.*Hub takes overflow/,
+    );
+  });
+
   it("names every lane in Japanese", () => {
     expect(LANES.map((lane) => dictionaries.ja[`lane.${lane}`])).toEqual([
       "新規",

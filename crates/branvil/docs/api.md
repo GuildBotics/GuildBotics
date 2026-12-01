@@ -1242,7 +1242,9 @@ checkout slots to `keep`. An idle response can also give a `keep` list.
   `snapshot` name or `null`, and `images`, the custom image declarations as
   `{reference, architecture, digest}` entries. The digest identifies the OCI
   image configuration. Runners prepare the entries for their own CPU using the
-  shared local SDK store. The response contains no workspace paths.
+  shared local SDK store. `build_caches` contains the opaque cache keys to
+  keep, or `null` when the Hub cannot verify cache ownership. The response
+  contains no workspace paths.
 - `GET /member-runs/package` returns the Hub version's guest Python package
   as gzip-compressed tar.
 - `GET /member-runs/{id}/stream` upgrades to one WebSocket for the lease

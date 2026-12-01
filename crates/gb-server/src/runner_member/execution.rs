@@ -99,6 +99,8 @@ impl Lease {
         env.push(("GUILDBOTICS_RUNNER_SESSION_CHECKPOINTS".into(), "1".into()));
         let plan = Plan {
             key,
+            build_cache: wire::build_cache_key(&dispatcher.workspace, &command.person_id)
+                .map_err(io)?,
             snapshot: self.snapshot().into(),
             memory_mib: device.resources.memory_mib,
             cpus: device.resources.cpus,

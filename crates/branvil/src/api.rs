@@ -27,11 +27,22 @@ pub struct DataApi {
 
 pub struct MemberRunCapacity {
     pub hub_enabled: bool,
-    /// Enabled remote runners. Missing totals mean capacity is unknown.
-    pub remote: Vec<(String, Option<gb_runner::ci::api::Usage>)>,
+    pub remote: Vec<RemoteMemberCapacity>,
     pub limits: gb_runner::ci::config::JobLimits,
     pub ci: gb_runner::ci::api::Usage,
-    _held: tokio::sync::OwnedMutexGuard<()>,
+}
+
+pub struct RemoteMemberCapacity {
+    pub name: String,
+    /// Enabled runners with no machine report still have unknown capacity.
+    pub total: Option<gb_runner::ci::api::Usage>,
+    pub ready: Option<RemoteMemberReady>,
+}
+
+pub struct RemoteMemberReady {
+    pub report: gb_runner::ci::api::RunnerReport,
+    pub limits: gb_runner::ci::config::JobLimits,
+    pub ci: gb_runner::ci::api::Usage,
 }
 
 impl DataApi {
@@ -67,10 +78,16 @@ impl DataApi {
         self.app.ci.diagnostics().await["queue"]["in_progress"].as_u64()
     }
 
-    pub async fn member_run_capacity(&self) -> AppResult<MemberRunCapacity> {
+    pub async fn member_run_capacity(
+        &self,
+    ) -> AppResult<(MemberRunCapacity, tokio::sync::OwnedMutexGuard<()>)> {
+        let held = self.app.ci.machine_admission().await;
+        Ok((self.member_run_capacity_locked().await?, held))
+    }
+
+    pub(crate) async fn member_run_capacity_locked(&self) -> AppResult<MemberRunCapacity> {
         use crate::ci::HUB_RUNNER as AUTO_RUNNER;
         let settings = self.app.ci.settings();
-        let held = self.app.ci.machine_admission().await;
         let ci_service = self.app.ci.clone();
         let (ci, remote) = self
             .app
@@ -88,7 +105,6 @@ impl DataApi {
             remote,
             limits: settings.runner_limits(AUTO_RUNNER).0,
             ci,
-            _held: held,
         })
     }
     pub(crate) fn new(app: Shared) -> Self {

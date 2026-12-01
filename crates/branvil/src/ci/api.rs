@@ -697,15 +697,7 @@ async fn claim(State(app): State<Shared>, c: Caller, body: axum::body::Bytes) ->
         .ci
         .report_runner(c.name(), &c.member.display_name, report);
     let Some(held) = held.filter(|_| app.ci.settings().ci_enabled(c.name())) else {
-        return member_claim(
-            &app,
-            c.name(),
-            member_report.as_ref(),
-            limits,
-            accept,
-            false,
-        )
-        .await;
+        return member_claim(&app, c.name(), member_report.as_ref(), accept).await;
     };
     let images = super::images::current(&app.layout.root, held).map_err(AppError::internal)?;
     let (runner, lease_secs, now) = (
@@ -764,31 +756,17 @@ async fn claim(State(app): State<Shared>, c: Caller, body: axum::body::Bytes) ->
             AppResult::Ok(selection)
         })
         .await?;
-    let reserve_ci_head = waiting.is_some();
     app.ci.report_resource_wait(c.name(), reported_at, waiting);
     let Some(cl) = claimed else {
-        return member_claim(
-            &app,
-            c.name(),
-            member_report.as_ref(),
-            limits,
-            accept,
-            reserve_ci_head,
-        )
-        .await;
+        return member_claim(&app, c.name(), member_report.as_ref(), accept).await;
     };
     let a = &cl.attempt;
     let member_keep = member_report
         .as_ref()
         .and_then(|report| {
-            app.host.get()?.member_runs_for_runner(
-                c.name(),
-                report,
-                limits,
-                Default::default(),
-                app.ci.settings().member_runs_enabled(c.name()),
-                false,
-            )
+            app.host
+                .get()?
+                .member_runs_for_runner(c.name(), report, None)
         })
         .and_then(|work| match work {
             gb_runner::member_run::ClaimedWork::Idle { keep } => Some(keep),
@@ -827,9 +805,7 @@ async fn member_claim(
     app: &Shared,
     runner: &str,
     report: Option<&gb_runner::ci::api::RunnerReport>,
-    limits: gb_runner::ci::config::JobLimits,
     can_start: bool,
-    reserve_ci_head: bool,
 ) -> R {
     let Some(report) = report else {
         return Ok(StatusCode::NO_CONTENT.into_response());
@@ -843,29 +819,17 @@ async fn member_claim(
             host.member_subject_closed(&subject);
         }
     }
-    let name = runner.to_string();
-    let images = reserve_ci_head.then(|| report.images.clone());
-    let ci = app
-        .store
-        .read(move |r| {
-            let active = queue::usage_by_runner(r, &name)?;
-            let reserve = if let Some(images) = images {
-                queue::reserve_for_members(r, &name, limits, &images)?
-            } else {
-                Default::default()
-            };
-            Ok(active.plus(reserve))
-        })
-        .await?;
+    let capacity = if can_start
+        && app.ci.settings().member_runs_enabled(runner)
+        && !app.ci.stopping()
+        && host.member_work_waiting()
+    {
+        Some(data.member_run_capacity_locked().await?)
+    } else {
+        None
+    };
     Ok(host
-        .member_runs_for_runner(
-            runner,
-            report,
-            limits,
-            ci,
-            app.ci.settings().member_runs_enabled(runner),
-            can_start && !app.ci.stopping(),
-        )
+        .member_runs_for_runner(runner, report, capacity.as_ref())
         .map_or_else(|| StatusCode::NO_CONTENT.into_response(), ok))
 }
 
@@ -1405,17 +1369,20 @@ mod tests {
             *self.usage.lock().unwrap()
         }
 
+        fn member_work_waiting(&self) -> bool {
+            true
+        }
+
         fn member_runs_for_runner(
             &self,
             _: &str,
             _: &gb_runner::ci::api::RunnerReport,
-            _: JobLimits,
-            ci: gb_runner::ci::api::Usage,
-            enabled: bool,
-            can_start: bool,
+            capacity: Option<&crate::api::MemberRunCapacity>,
         ) -> Option<gb_runner::member_run::ClaimedWork> {
-            assert!(enabled);
-            *self.claim.lock().unwrap() = Some((ci, can_start));
+            *self.claim.lock().unwrap() = Some((
+                capacity.map_or_else(Default::default, |capacity| capacity.ci),
+                capacity.is_some(),
+            ));
             Some(gb_runner::member_run::ClaimedWork::Idle { keep: vec![] })
         }
     }
@@ -1551,13 +1518,13 @@ mod tests {
             "idle"
         );
         assert!(!host.claim.lock().unwrap().take().unwrap().1);
-        let capacity = crate::api::DataApi::new(app.clone())
+        let (capacity, admission) = crate::api::DataApi::new(app.clone())
             .member_run_capacity()
             .await
             .unwrap();
         assert_eq!(capacity.ci.slots, 1);
         assert_eq!(capacity.ci.cpus, u64::from(limits.max_cpus));
-        drop(capacity);
+        drop(admission);
 
         *host.usage.lock().unwrap() = Usage {
             slots: 1,

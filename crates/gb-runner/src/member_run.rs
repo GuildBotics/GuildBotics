@@ -48,6 +48,8 @@ pub struct Preparation {
     pub enabled: bool,
     pub snapshot: Option<String>,
     pub images: Vec<Image>,
+    /// Present when the Hub could read the workspace and member registry.
+    pub build_caches: Option<BTreeSet<String>>,
 }
 
 #[derive(Deserialize, Serialize)]
