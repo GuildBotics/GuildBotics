@@ -143,14 +143,28 @@ describe("relations graph", () => {
     });
   });
 
-  it("does not retain nonmatching children of a matching parent, or unrelated new tickets", () => {
-    const g = buildGraph(board({ P: {}, Q: { parent: "P" }, A: {} }), {
-      includeClosed: false,
-      open: new Set(["acme/demo#P"]),
-      filter: textFilter("Title of P"),
+  it("opens text matches to show their immediate children within the closed-ticket scope", () => {
+    const cards = board({
+      P: {},
+      Q: { parent: "P" },
+      R: { parent: "P" },
+      S: { parent: "Q" },
+      X: { parent: "P", closed: true },
+      A: {},
     });
-    expect(layout(g.level)).toBe("P");
-    expect(at(g.level, 0, 0)).toMatchObject({ hasChildren: false, inner: null });
+    cards.find((c) => c.key === "R")!.title = "Title of P too";
+    const options = {
+      includeClosed: false,
+      open: new Set<string>(),
+      filter: textFilter("Title of P"),
+    };
+    const g = buildGraph(cards, options);
+    expect(layout(g.level)).toBe("P[Q R]");
+    expect([...g.faint].map(short)).toEqual(["Q"]);
+
+    const withClosed = buildGraph(cards, { ...options, includeClosed: true });
+    expect(layout(withClosed.level)).toBe("P[Q R X]");
+    expect([...withClosed.faint].map(short)).toEqual(["Q", "X"]);
   });
 
   it.each([
