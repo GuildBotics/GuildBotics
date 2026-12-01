@@ -309,6 +309,77 @@ async fn tagged_and_snapshot_images_stay_and_unused_versions_go() {
     assert!(layer(&home, &v3));
 }
 
+/// What a capture leaves: the artifact in a group directory of the SDK's, of
+/// the capture directory, indexed there.
+async fn captured(workspace: &Path, manifest: &str) -> PathBuf {
+    let group = snapshots_dir(workspace).join(".capture/guildbotics-build-fixture");
+    std::fs::create_dir_all(&group).unwrap();
+    std::fs::write(
+        group.join("group.json"),
+        r#"{"schema":"microsandbox.snapshot-group/1","head":null}"#,
+    )
+    .unwrap();
+    std::fs::write(group.join(".group.lock"), "").unwrap();
+    let artifact = group.join("snap_fixture");
+    std::fs::rename(snapshot(workspace, "fixture", manifest), &artifact).unwrap();
+    microsandbox::Snapshot::reindex(group.parent().unwrap())
+        .await
+        .unwrap();
+    artifact
+}
+
+#[tokio::test]
+async fn a_capture_becomes_the_recipes_snapshot_and_replaces_the_one_there() {
+    let root = tempfile::Builder::new()
+        .prefix("gb")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let home = root.path().join("msb");
+    let workspace = root.path().join("workspace");
+    let directory = snapshots_dir(&workspace);
+    let indexed = [directory.clone()];
+    let layer_of = archive(&root.path().join("v1.tar"), TAG, "one\n");
+    let first = load(&home, &root.path().join("v1.tar")).await;
+    archive(&root.path().join("v2.tar"), TAG, "two\n");
+    let second = load(&home, &root.path().join("v2.tar")).await;
+
+    for manifest in [&first, &second] {
+        let artifact = captured(&workspace, manifest).await;
+        assert_eq!(rows().await.len(), 1 + usize::from(manifest == &second));
+        let path = runtime::place_snapshot(&directory, CURRENT, &artifact)
+            .await
+            .unwrap();
+        assert_eq!(path, directory.join(CURRENT));
+        assert_eq!(
+            gb_environment::snapshot::ready(&workspace, CURRENT).unwrap(),
+            path
+        );
+        assert!(!directory.join(".capture").exists());
+        // The index names the snapshot, and no longer the capture.
+        assert_eq!(rows().await, vec![path.canonicalize().unwrap()]);
+        assert_eq!(
+            microsandbox::Snapshot::open(path.to_string_lossy())
+                .await
+                .unwrap()
+                .manifest()
+                .image
+                .manifest_digest,
+            *manifest
+        );
+        // An image only the snapshot names stays while it is there.
+        runtime::sweep_images(&home, &indexed).await.unwrap();
+        assert_eq!(layer(&home, &layer_of), manifest == &first);
+        if manifest == &first {
+            // One the runtime cannot read is replaced all the same.
+            std::fs::remove_file(path.join("snapshot.json")).unwrap();
+        }
+    }
+    runtime::remove_snapshot(directory.join(CURRENT))
+        .await
+        .unwrap();
+    assert!(rows().await.is_empty());
+}
+
 async fn rows() -> Vec<PathBuf> {
     microsandbox::Snapshot::list()
         .await

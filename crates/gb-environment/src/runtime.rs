@@ -1736,16 +1736,7 @@ pub async fn build_snapshot(
                     .await
                     .map_err(|e| e.to_string())
             },
-            || async {
-                microsandbox::Snapshot::builder(name)
-                    .from_sandbox(&vm_name)
-                    .dest_dir(directory)
-                    .force()
-                    .create()
-                    .await
-                    .and_then(|snapshot| snapshot.path().map(Path::to_path_buf))
-                    .map_err(|e| e.to_string())
-            },
+            || capture_snapshot(directory, &name, &vm_name),
         )
         .await
     };
@@ -2142,6 +2133,60 @@ mod build_tests {
             }
         }
     }
+}
+
+/// Where a capture stays until it is whole. The SDK files a capture under a
+/// group of its own, a directory nothing but the SDK may read as a snapshot.
+const CAPTURE_DIR: &str = ".capture";
+
+/// Capture the stopped VM as `directory`'s snapshot `name`. The caller holds
+/// the directory's build lock.
+async fn capture_snapshot(directory: &Path, name: &str, vm_name: &str) -> Result<PathBuf, String> {
+    let captures = directory.join(CAPTURE_DIR);
+    if captures.try_exists().map_err(|e| e.to_string())? {
+        // An interrupted build left it: listing settles the capture it was
+        // publishing, which the index cannot once the capture is gone.
+        microsandbox::Snapshot::list()
+            .await
+            .map_err(|e| e.to_string())?;
+        std::fs::remove_dir_all(&captures).map_err(|e| e.to_string())?;
+    }
+    let captured = microsandbox::Snapshot::builder(name)
+        .from_sandbox(vm_name)
+        .dest_dir(&captures)
+        .group("build")
+        .create()
+        .await
+        .and_then(|snapshot| snapshot.path().map(Path::to_path_buf))
+        .map_err(|e| e.to_string())?;
+    place_snapshot(directory, name, &captured).await
+}
+
+/// Move a whole capture to `directory`'s snapshot `name`, in place of the one
+/// there, and have the index of snapshots, which keeps its image, follow.
+pub async fn place_snapshot(
+    directory: &Path,
+    name: &str,
+    captured: &Path,
+) -> Result<PathBuf, String> {
+    let captures = directory.join(CAPTURE_DIR);
+    let path = directory.join(name);
+    // As the index names it, which only an existing path tells.
+    let captured = captured.canonicalize().map_err(|e| e.to_string())?;
+    if path.try_exists().map_err(|e| e.to_string())? {
+        std::fs::rename(&path, captures.join("replaced")).map_err(|e| e.to_string())?;
+    }
+    std::fs::rename(&captured, &path).map_err(|e| e.to_string())?;
+    // The snapshot is there; the next sweep of images settles what stays.
+    let settled = async {
+        std::fs::remove_dir_all(&captures)?;
+        microsandbox::Snapshot::reindex(directory).await?;
+        microsandbox::Snapshot::remove(&captured.to_string_lossy(), true).await
+    };
+    if let Err(error) = settled.await {
+        tracing::warn!("Settling the index after a snapshot build failed: {error}");
+    }
+    Ok(path)
 }
 
 /// Delete the runtime's snapshot registration together with its files.

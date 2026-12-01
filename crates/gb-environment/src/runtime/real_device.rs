@@ -37,13 +37,12 @@ async fn isolated_command_uses_the_ci_image_store() {
     .await
     .unwrap();
     vm.stop_with_timeout(STOP_TIMEOUT).await.unwrap();
-    let snapshot = microsandbox::Snapshot::builder("guildbotics-shared-store-test")
-        .from_sandbox(vm.name())
-        .dest_dir(dir.path())
-        .create()
-        .await
-        .unwrap();
-    let path = snapshot.path().unwrap();
+    // A build captures this way, also in place of an earlier snapshot.
+    let name = "guildbotics-shared-store-test";
+    for _ in 0..2 {
+        capture_snapshot(dir.path(), name, vm.name()).await.unwrap();
+    }
+    let path = &dir.path().join(name);
     vm.close().await;
     sweep_images(&home, &[dir.path().to_owned()]).await.unwrap();
     assert_eq!(
