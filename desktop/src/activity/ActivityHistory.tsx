@@ -8,13 +8,11 @@ import {
   Group,
   HoverCard,
   Loader,
-  SegmentedControl,
   Stack,
   Text,
   TextInput,
   Title,
   Tooltip,
-  type FloatingPosition,
 } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -95,7 +93,6 @@ function strongestStatusAlert(sessions: ActivityHistorySession[]): StatusAlert |
   );
 }
 
-export type ActivityView = "day" | "week";
 export type ActivitySessionMode = ActivityHistorySession["mode"];
 export type ActivityBlockMode = ActivitySessionMode | "mixed";
 const SESSION_MODE_ORDER: ActivitySessionMode[] = ["workflow", "interactive"];
@@ -106,15 +103,6 @@ const EVENT_STACK_WINDOW_MS = 60 * 1000;
 const EVENT_STACK_GAP_PX = 18;
 /** How often the member status line re-reads the trace of work that is still running. */
 const ACTIVE_WORK_POLL_MS = 1000;
-
-// Week-view row height mirrors the stacked-bar geometry of `.activity-week-day`
-// in styles.css: each bar is WEEK_BLOCK_HEIGHT_PX tall, bars are separated by
-// WEEK_BLOCK_GAP_PX, and the column adds WEEK_COLUMN_PADDING_PX top and bottom.
-// Keep these in sync with that CSS so the row has no trailing empty space.
-const WEEK_BLOCK_HEIGHT_PX = 24;
-const WEEK_BLOCK_GAP_PX = 4;
-const WEEK_COLUMN_PADDING_PX = 6;
-const WEEK_ROW_MIN_HEIGHT_PX = 86;
 
 export type ActivityHistoryMatchState = {
   active: boolean;
@@ -139,12 +127,11 @@ type ActivityBlock = {
 
 export function ActivityHistoryPage() {
   const { t, i18n } = useTranslation();
-  const [view, setView] = useState<ActivityView>("day");
   const [baseDate, setBaseDate] = useState(() => startOfLocalDay(new Date()));
   const [query, setQuery] = useState("");
   const forceRefresh = useRef(true);
-  const range = useMemo(() => activityRange(baseDate, view), [baseDate, view]);
-  const syncRange = useMemo(() => activityRange(baseDate, "week"), [baseDate]);
+  const range = useMemo(() => activityRange(baseDate), [baseDate]);
+  const syncRange = useMemo(() => activitySyncRange(baseDate), [baseDate]);
   const history = useQuery({
     queryKey: ["activity-history", range.start.toISOString(), range.end.toISOString()],
     queryFn: async () => {
@@ -168,10 +155,6 @@ export function ActivityHistoryPage() {
   const showNowLine = now >= range.start && now < range.end;
   const locale = i18n.resolvedLanguage === "ja" ? "ja-JP" : "en-US";
 
-  const shiftRange = (direction: -1 | 1) => {
-    setBaseDate((current) => addDays(current, direction * (view === "day" ? 1 : 7)));
-  };
-
   return (
     <Stack className="activity-page" gap="lg">
       <Group justify="space-between" align="flex-start">
@@ -190,18 +173,15 @@ export function ActivityHistoryPage() {
             onChange={(event) => setQuery(event.currentTarget.value)}
           />
           <DateNav
-            label={formatRangeLabel(range.start, range.end, view, locale)}
+            label={range.start.toLocaleDateString(locale, {
+              year: "numeric",
+              month: "short",
+              day: "numeric",
+              weekday: "short",
+            })}
             value={baseDate}
-            onShift={shiftRange}
+            onShift={(direction) => setBaseDate((current) => addDays(current, direction))}
             onSelect={(day) => setBaseDate(startOfLocalDay(day))}
-          />
-          <SegmentedControl
-            value={view}
-            onChange={(value) => setView(value as ActivityView)}
-            data={[
-              { value: "day", label: t("activity.day") },
-              { value: "week", label: t("activity.week") },
-            ]}
           />
         </div>
         {history.error ? (
@@ -213,10 +193,8 @@ export function ActivityHistoryPage() {
           data={data}
           matches={matches}
           range={range}
-          view={view}
           now={showNowLine ? now : null}
           loading={history.isLoading}
-          locale={locale}
         />
       </Card>
     </Stack>
@@ -226,18 +204,14 @@ export function ActivityHistoryPage() {
 function ActivityChart({
   data,
   range,
-  view,
   now,
   loading,
-  locale,
   matches,
 }: {
   data: ActivityHistoryResponse;
   range: { start: Date; end: Date };
-  view: ActivityView;
   now: Date | null;
   loading: boolean;
-  locale: string;
   matches: ActivityHistoryMatchState;
 }) {
   const { t } = useTranslation();
@@ -272,38 +246,25 @@ function ActivityChart({
     <div className="activity-chart">
       <div className="activity-row activity-row-head">
         <div className="activity-member-cell">{t("activity.memberColumn")}</div>
-        <div
-          className={
-            view === "day"
-              ? "activity-timeline-head activity-timeline-head-day"
-              : "activity-timeline-head activity-timeline-head-week"
-          }
-        >
-          {view === "day"
-            ? HOURS.map((hour) => (
-                <span
-                  className="activity-time-tick"
-                  key={hour}
-                  style={{ left: `${(Number(hour.slice(0, 2)) * 100) / 24}%` }}
-                >
-                  {hour}
-                </span>
-              ))
-            : Array.from({ length: 7 }).map((_, index) => (
-                <span key={index}>{formatWeekday(addDays(range.start, index), locale)}</span>
-              ))}
+        <div className="activity-timeline-head activity-timeline-head-day">
+          {HOURS.map((hour) => (
+            <span
+              className="activity-time-tick"
+              key={hour}
+              style={{ left: `${(Number(hour.slice(0, 2)) * 100) / 24}%` }}
+            >
+              {hour}
+            </span>
+          ))}
         </div>
       </div>
-      {/* Events with no member of their own get a row like anyone else.
-          Drawing it only in the day view meant a week's worth of them was
-          reachable from nowhere. */}
+      {/* Events with no member of their own get a row like anyone else. */}
       <ActivityTimelineRow
         label={t("activity.events")}
         avatar={<RotateCcwClock size={15} />}
         sessions={[]}
         events={sharedEvents}
         range={range}
-        view={view}
         now={now}
         matches={matches}
         team
@@ -318,7 +279,6 @@ function ActivityChart({
           activeWork={activeWorkByMember.get(member.person_id) ?? null}
           routine={routineByMember.get(member.person_id) ?? null}
           range={range}
-          view={view}
           now={now}
           matches={matches}
           member={member}
@@ -336,7 +296,6 @@ function ActivityTimelineRow({
   sessions,
   events,
   range,
-  view,
   now,
   matches,
   member,
@@ -349,7 +308,6 @@ function ActivityTimelineRow({
   sessions: ActivityHistorySession[];
   events: ActivityHistoryEvent[];
   range: { start: Date; end: Date };
-  view: ActivityView;
   now: Date | null;
   matches: ActivityHistoryMatchState;
   member?: ActivityHistoryMember;
@@ -359,23 +317,13 @@ function ActivityTimelineRow({
 }) {
   const { t } = useTranslation();
   const blocks = buildActivityBlocks(sessions);
-  const weekSessionCount = view === "week" ? maxWeekSessionCount(sessions, range) : 0;
-  const eventTop = team ? 10 : view === "week" ? Math.max(48, weekSessionCount * 30 + 16) : 48;
-  // Week view drops event pins because a member row spends it stacking session
-  // chips in day columns, and a pin positioned over them lands on top. The
-  // shared row has no sessions at all, so there is nothing for its pins to
-  // collide with -- and it is the only home the events without a member have.
-  const visibleEvents = view === "week" && !team ? [] : events;
-  const eventTops = stackedEventTops(visibleEvents, eventTop);
+  const eventTop = team ? 10 : 48;
+  const eventTops = stackedEventTops(events, eventTop);
   const eventRows = Math.max(
     1,
     ...Array.from(eventTops.values(), (top) => (top - eventTop) / EVENT_STACK_GAP_PX + 1),
   );
-  const rowMinHeight = team
-    ? Math.max(38, eventTop + eventRows * EVENT_STACK_GAP_PX + 8)
-    : view === "week"
-      ? weekRowMinHeight(weekSessionCount)
-      : Math.max(86, eventTop + eventRows * EVENT_STACK_GAP_PX + 8);
+  const rowMinHeight = Math.max(team ? 38 : 86, eventTop + eventRows * EVENT_STACK_GAP_PX + 8);
   const usage = useMemberCliAgentUsage(
     member?.person_id ?? "",
     Boolean(member && member.person_type !== "human" && !team),
@@ -430,22 +378,21 @@ function ActivityTimelineRow({
         </div>
       </div>
       <div className="activity-timeline-cell" style={{ minHeight: rowMinHeight }}>
-        <TimelineGrid view={view} range={range} />
-        {view === "week" ? (
-          <WeekSessionColumns sessions={sessions} range={range} matches={matches} />
-        ) : (
-          blocks.map((block) => (
-            <ActivityBlockBar
-              key={block.id}
-              block={block}
-              range={range}
-              view={view}
-              matched={block.sessions.some((session) => matches.sessionIds.has(session.trace_id))}
-              searchActive={matches.active}
-            />
-          ))
-        )}
-        {visibleEvents.map((event) => (
+        <div className="activity-grid activity-grid-day">
+          {Array.from({ length: 24 }, (_, hour) => (
+            <span key={hour} />
+          ))}
+        </div>
+        {blocks.map((block) => (
+          <ActivityBlockBar
+            key={block.id}
+            block={block}
+            range={range}
+            matched={block.sessions.some((session) => matches.sessionIds.has(session.trace_id))}
+            searchActive={matches.active}
+          />
+        ))}
+        {events.map((event) => (
           <EventPin
             key={event.id}
             event={event}
@@ -455,7 +402,7 @@ function ActivityTimelineRow({
             top={eventTops.get(event.id) ?? eventTop}
           />
         ))}
-        {view === "day" && now ? (
+        {now ? (
           <div className="activity-now-line" style={{ left: `${positionInRange(now, range)}%` }} />
         ) : null}
       </div>
@@ -550,77 +497,14 @@ function MemberRoutineStatus({ routine }: { routine: RuntimeMemberRoutine }) {
   );
 }
 
-function TimelineGrid({ view, range }: { view: ActivityView; range: { start: Date; end: Date } }) {
-  const columns = view === "day" ? 24 : 7;
-  const today = startOfLocalDay(new Date()).getTime();
-  return (
-    <div
-      className={
-        view === "day" ? "activity-grid activity-grid-day" : "activity-grid activity-grid-week"
-      }
-    >
-      {Array.from({ length: columns }).map((_, index) => {
-        const day = view === "week" ? addDays(range.start, index).getTime() : 0;
-        return (
-          <span
-            className={view === "week" && day === today ? "activity-grid-today" : ""}
-            key={index}
-          />
-        );
-      })}
-    </div>
-  );
-}
-
-function WeekSessionColumns({
-  sessions,
-  range,
-  matches,
-}: {
-  sessions: ActivityHistorySession[];
-  range: { start: Date; end: Date };
-  matches: ActivityHistoryMatchState;
-}) {
-  const today = startOfLocalDay(new Date()).getTime();
-  const columns = weekActivityBlockSegments(sessions, range);
-  return (
-    <div className="activity-week-columns">
-      {Array.from({ length: 7 }).map((_, index) => {
-        const day = addDays(range.start, index).getTime();
-        return (
-          <div
-            className={
-              day === today ? "activity-week-day activity-week-today" : "activity-week-day"
-            }
-            key={index}
-          >
-            {columns[index].map((block) => (
-              <ActivityBlockBar
-                key={`${block.id}:${index}`}
-                block={block}
-                range={{ start: addDays(range.start, index), end: addDays(range.start, index + 1) }}
-                view="week"
-                matched={block.sessions.some((session) => matches.sessionIds.has(session.trace_id))}
-                searchActive={matches.active}
-              />
-            ))}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 function ActivityBlockBar({
   block,
   range,
-  view,
   matched,
   searchActive,
 }: {
   block: ActivityBlock;
   range: { start: Date; end: Date };
-  view: ActivityView;
   matched: boolean;
   searchActive: boolean;
 }) {
@@ -652,17 +536,13 @@ function ActivityBlockBar({
       ? `${t(`activity.status.${block.status_alert}`)}: ${block.title}`
       : block.title;
   return (
-    <HoverCard openDelay={150} closeDelay={80} withinPortal position={blockHoverCardPosition(view)}>
+    <HoverCard openDelay={150} closeDelay={80} withinPortal>
       <HoverCard.Target>
         <button
           type="button"
           aria-label={ariaLabel}
-          className={`${stateClass} activity-session activity-session-${block.mode} ${alertClass} ${
-            view === "week" ? "activity-session-week" : ""
-          }`}
-          style={{
-            ...(view === "day" ? { left: `${left}%`, top: "10px", width: `${width}%` } : {}),
-          }}
+          className={`${stateClass} activity-session activity-session-${block.mode} ${alertClass}`}
+          style={{ left: `${left}%`, top: "10px", width: `${width}%` }}
         >
           {block.rate_limit || block.status_alert ? (
             <StatusIcon className="activity-session-alert-icon" size={13} aria-hidden="true" />
@@ -962,9 +842,16 @@ function detailTraceIds(sessions: ActivityHistorySession[]): string[] {
   );
 }
 
-export function activityRange(baseDate: Date, view: ActivityView): { start: Date; end: Date } {
-  const start = view === "day" ? startOfLocalDay(baseDate) : startOfWeek(baseDate);
-  return { start, end: addDays(start, view === "day" ? 1 : 7) };
+function activityRange(baseDate: Date): { start: Date; end: Date } {
+  const start = startOfLocalDay(baseDate);
+  return { start, end: addDays(start, 1) };
+}
+
+// External services are synced for the Monday-starting week around the shown day.
+export function activitySyncRange(baseDate: Date): { start: Date; end: Date } {
+  const day = startOfLocalDay(baseDate);
+  const start = addDays(day, day.getDay() === 0 ? -6 : 1 - day.getDay());
+  return { start, end: addDays(start, 7) };
 }
 
 export function matchActivityHistory(
@@ -1454,33 +1341,10 @@ function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
   return grouped;
 }
 
-function startOfWeek(date: Date): Date {
-  const start = startOfLocalDay(date);
-  const offset = start.getDay() === 0 ? -6 : 1 - start.getDay();
-  return addDays(start, offset);
-}
-
 function addMinutes(date: Date, minutes: number): Date {
   const next = new Date(date);
   next.setMinutes(next.getMinutes() + minutes);
   return next;
-}
-
-function formatRangeLabel(start: Date, end: Date, view: ActivityView, locale: string): string {
-  if (view === "day") {
-    return start.toLocaleDateString(locale, {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      weekday: "short",
-    });
-  }
-  const last = addDays(end, -1);
-  return `${start.toLocaleDateString(locale, { month: "short", day: "numeric" })} - ${last.toLocaleDateString(locale, { month: "short", day: "numeric" })}`;
-}
-
-function formatWeekday(date: Date, locale: string): string {
-  return date.toLocaleDateString(locale, { weekday: "short" });
 }
 
 function positionInRange(value: Date, range: { start: Date; end: Date }): number {
@@ -1548,64 +1412,6 @@ function searchStateClass(active: boolean, matched: boolean): string {
     return "";
   }
   return matched ? "activity-highlighted" : "activity-filtered-out";
-}
-
-function weekSessionSegments(
-  sessions: ActivityHistorySession[],
-  range: { start: Date; end: Date },
-): ActivityHistorySession[][] {
-  const columns = Array.from({ length: 7 }, () => [] as ActivityHistorySession[]);
-  for (const session of sessions) {
-    const start = new Date(session.started_at);
-    const end = new Date(session.ended_at);
-    for (let index = 0; index < 7; index += 1) {
-      const dayStart = addDays(range.start, index);
-      const dayEnd = addDays(dayStart, 1);
-      if (start < dayEnd && end > dayStart) {
-        columns[index].push(session);
-      }
-    }
-  }
-  for (const column of columns) {
-    column.sort(
-      (left, right) => timestampMillis(left.started_at) - timestampMillis(right.started_at),
-    );
-  }
-  return columns;
-}
-
-function weekActivityBlockSegments(
-  sessions: ActivityHistorySession[],
-  range: { start: Date; end: Date },
-): ActivityBlock[][] {
-  return weekSessionSegments(sessions, range).map((column) => buildActivityBlocks(column));
-}
-
-function maxWeekSessionCount(
-  sessions: ActivityHistorySession[],
-  range: { start: Date; end: Date },
-): number {
-  return Math.max(0, ...weekActivityBlockSegments(sessions, range).map((column) => column.length));
-}
-
-// Week-view columns are read top-to-bottom then left-to-right, so open the
-// hover card on the already-scanned left side: it never covers the bars still
-// below in the same column nor the next day column to the right. The leftmost
-// (Monday) column has no room and floating-ui flips it right, which is
-// accepted. Day view keeps the default below-the-bar placement.
-export function blockHoverCardPosition(view: ActivityView): FloatingPosition {
-  return view === "week" ? "left-start" : "bottom";
-}
-
-export function weekRowMinHeight(sessionCount: number): number {
-  if (sessionCount <= 0) {
-    return WEEK_ROW_MIN_HEIGHT_PX;
-  }
-  const stackHeight =
-    sessionCount * WEEK_BLOCK_HEIGHT_PX +
-    (sessionCount - 1) * WEEK_BLOCK_GAP_PX +
-    WEEK_COLUMN_PADDING_PX * 2;
-  return Math.max(WEEK_ROW_MIN_HEIGHT_PX, stackHeight);
 }
 
 function minIso(left: string, right: string): string {

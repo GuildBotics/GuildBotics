@@ -185,11 +185,10 @@ impl Execution {
                     if draining.is_cancelled() {return Err(Rejected::Draining.into());}
                     let store = RunStore::open(&admission.workspace);
                     if admission.record.source != "manual"
-                        && store.records()?.iter().any(|record| {
-                            record.member_id == admission.record.member_id
-                                && record.work_identity == admission.record.work_identity
-                                && !record.left_work_undone()
-                        })
+                        && store
+                            .records_of(writer, &admission.record.member_id, &admission.record.work_identity)?
+                            .iter()
+                            .any(|record| !record.left_work_undone())
                     {
                         return Ok(false);
                     }

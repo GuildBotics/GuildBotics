@@ -21,7 +21,7 @@ export type TimedBar = Span & {
 };
 
 export type Gap = Span & {
-  /** The bar that ended where the gap begins, on an earlier day for the day's first wait. */
+  /** The bar that ended where the gap begins; none for the day's first wait. */
   before: TimedBar | null;
   /** The gap begins when the ticket's work started (it moved into progress). */
   fromStart: boolean;
@@ -130,18 +130,12 @@ export function openSpan(ticket: TicketTimelineTicket, day: Span, now: number): 
 /**
  * The gaps of `bars` within `open`: the stretches no bar covers, each with
  * the bar before and after it. Bars overlapping each other count as one.
- * `earlier` is what ran last before `open`.
+ * What ran before `open` is left to the focus view.
  */
-export function findGaps(
-  bars: TimedBar[],
-  open: Span,
-  earlier: TimedBar | null,
-  stillOpen: boolean,
-  started = NaN,
-): Gap[] {
+export function findGaps(bars: TimedBar[], open: Span, stillOpen: boolean, started = NaN): Gap[] {
   const gaps: Gap[] = [];
   let cursor = open.start;
-  let before = earlier;
+  let before: TimedBar | null = null;
   const sorted = [...bars].sort((a, b) => a.start - b.start || a.end - b.end);
   const push = (end: number, after: TimedBar | null) => {
     if (end - cursor < MIN_GAP_MS) return;
@@ -168,24 +162,6 @@ export function findGaps(
   return gaps;
 }
 
-/** What ran last on the ticket before the day, as a bar. */
-export function previousBar(ticket: TicketTimelineTicket): TimedBar | null {
-  const previous = ticket.previous;
-  if (!previous) return null;
-  const start = Date.parse(previous.started_at);
-  const end = Date.parse(previous.ended_at);
-  if (Number.isNaN(start) || Number.isNaN(end)) return null;
-  return {
-    start,
-    end,
-    kind: previous.kind,
-    person_id: previous.person_id ?? "",
-    outcome: previous.outcome,
-    job: previous.job,
-    runner: previous.runner,
-  };
-}
-
 export function ticketGaps(
   ticket: TicketTimelineTicket,
   day: Span,
@@ -197,7 +173,7 @@ export function ticketGaps(
   // Open past the gap's end: it went on after the day (or until now).
   const stillOpen = !ticket.closed_at || Date.parse(ticket.closed_at) > open.end;
   const started = Date.parse(ticket.started_at);
-  return { bars, gaps: findGaps(bars, open, previousBar(ticket), stillOpen, started) };
+  return { bars, gaps: findGaps(bars, open, stillOpen, started) };
 }
 
 /** The gap containing `time`, if any. */

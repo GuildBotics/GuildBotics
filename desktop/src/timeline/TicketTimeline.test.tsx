@@ -48,14 +48,6 @@ const TIMELINE: TicketTimelineResponse = {
       created_at: new Date(2026, 5, 30).toISOString(),
       closed_at: null,
       started_at: new Date(2026, 5, 30, 17).toISOString(),
-      // It asked the evening before: the day began waiting for the answer.
-      previous: {
-        kind: "workflow",
-        person_id: "aiko",
-        outcome: "asking",
-        started_at: new Date(2026, 5, 30, 18).toISOString(),
-        ended_at: new Date(2026, 5, 30, 18, 40).toISOString(),
-      },
       work: [],
       events: [
         { kind: "comment", at: at(12, 10), person_id: "otota", url: `${HUB}/tickets/445#c1` },
@@ -135,7 +127,6 @@ const TIMELINE: TicketTimelineResponse = {
       closed_at: at(16),
       // Created at 8:00 but only moved into progress at 10:30.
       started_at: at(10, 30),
-      previous: null,
       work: [
         {
           trace_id: "other",
@@ -158,7 +149,6 @@ const TIMELINE: TicketTimelineResponse = {
       created_at: at(8),
       closed_at: null,
       started_at: at(13),
-      previous: null,
       // A conversation goes on alongside other work.
       work: [
         {
@@ -235,9 +225,8 @@ describe("TicketTimelinePage", () => {
     await user.tab({ shift: true });
     await user.tab({ shift: true });
     expect(detail()).toHaveTextContent("#445 待ち 9 時間 0 分（00:00〜09:00）");
-    expect(detail()).toHaveTextContent(
-      "前：Aiko のワークフロー（6/30 18:00〜6/30 18:40、質問で終了）",
-    );
+    // The day's first wait says nothing of what ran before the day.
+    expect(detail()).not.toHaveTextContent("前：");
     // Its waits begin when the other ticket moved into progress, not when it was created.
     const other = screen.getByTestId(`track-${HUB}/tickets/446`);
     expect(

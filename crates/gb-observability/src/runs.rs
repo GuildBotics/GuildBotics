@@ -3,6 +3,7 @@
 use crate::{
     activity::{children, readable_children, timestamp},
     redaction::Redactor,
+    run_index::{Keys, Question, RunIndex},
 };
 use chrono::{DateTime, Utc};
 use gb_base::{files::SHARED_RECORD_SCHEMA_VERSION, shared_writes::Writer};
@@ -116,6 +117,7 @@ impl RunRecord {
 pub struct RunStore {
     root: PathBuf,
     events: crate::activity::ActivityEvents,
+    index: RunIndex,
 }
 
 /// The fact that a run which left work undone started again under the same
@@ -144,6 +146,7 @@ impl RunStore {
     ) -> anyhow::Result<()> {
         writer.check(&self.path(id)?)?;
         if let Some(mut record) = self.read(id)? {
+            let before = Keys::of(&record);
             record.attributes.insert("runner".into(), runner.into());
             record.attributes.remove(RUNNER_FROM_PREVIOUS_ATTEMPT);
             if lost_checkout {
@@ -151,7 +154,7 @@ impl RunStore {
                     .attributes
                     .insert("runner_lost_checkout".into(), "true".into());
             }
-            self.save(writer, record)?;
+            self.save(writer, Some(before), record)?;
         }
         Ok(())
     }
@@ -162,7 +165,7 @@ impl RunStore {
         events: &crate::activity::ActivityEvents,
     ) -> anyhow::Result<()> {
         let running: Vec<_> = self
-            .readable_records()?
+            .readable(&Question::Running, Some(writer))?
             .into_iter()
             .filter(|r| r.status == RunState::Running)
             .collect();
@@ -197,10 +200,18 @@ impl RunStore {
         Ok(())
     }
 
+    /// Forgets this device's index of the workspace's records, after they
+    /// were changed without the store (a rewrite of their URLs), under the
+    /// workspace's lock `writer` holds.
+    pub fn discard_index(&self, writer: &Writer<'_>) -> anyhow::Result<()> {
+        self.index.discard(writer)
+    }
+
     pub fn open(workspace: &Path) -> Self {
         Self {
             root: workspace.join(".guildbotics/state/task-runs"),
             events: crate::activity::ActivityEvents::open(workspace),
+            index: RunIndex::open(workspace),
         }
     }
     fn path(&self, run_id: &str) -> anyhow::Result<PathBuf> {
@@ -212,9 +223,25 @@ impl RunStore {
             .map(|bytes| serde_json::from_slice(&bytes).map_err(Into::into))
             .transpose()
     }
-    fn save(&self, writer: &mut Writer<'_>, mut record: RunRecord) -> anyhow::Result<RunRecord> {
+    /// Writes `record`, whose keys were `before` (None for a new record).
+    /// The index learns of a change of keys around the write.
+    fn save(
+        &self,
+        writer: &mut Writer<'_>,
+        before: Option<Keys>,
+        mut record: RunRecord,
+    ) -> anyhow::Result<RunRecord> {
         record.schema_version = generation();
-        writer.write_json(&self.path(&record.run_id)?, &record)?;
+        let path = self.path(&record.run_id)?;
+        let keys = Keys::of(&record);
+        if before.as_ref() == Some(&keys) {
+            writer.write_json(&path, &record)?;
+        } else {
+            // Keyed by its directory's name, as a rebuild names it.
+            self.index.save(record.run_id.trim(), keys, || {
+                writer.write_json(&path, &record)
+            })?;
+        }
         Ok(record)
     }
     /// Read and write through the same held capability. Caller supplies the
@@ -230,10 +257,11 @@ impl RunStore {
         let Some(mut record) = current else {
             let attributes = std::mem::take(&mut incoming.attributes);
             first_seen(&mut incoming.attributes, attributes, redactor);
-            return self.save(writer, incoming);
+            return self.save(writer, None, incoming);
         };
+        let before = Some(Keys::of(&record));
         if record.finished_at.is_some() && !record.left_work_undone() {
-            return self.save(writer, record);
+            return self.save(writer, before, record);
         }
         if let Some(stopped_at) = &record.finished_at {
             let fact = json!({"type": RESUMED_EVENT, "trace_id": record.run_id,
@@ -257,7 +285,7 @@ impl RunStore {
         first_seen(&mut record.attributes, incoming.attributes, redactor);
         record.status = RunState::Running;
         record.finished_at = None;
-        self.save(writer, record)
+        self.save(writer, before, record)
     }
     pub fn append(
         &self,
@@ -270,7 +298,9 @@ impl RunStore {
         writer.check(&self.path(&seed.run_id)?)?;
         let attributes = std::mem::take(&mut seed.attributes);
         first_seen(&mut seed.attributes, attributes, redactor);
-        let mut record = self.read(&seed.run_id)?.unwrap_or(seed);
+        let current = self.read(&seed.run_id)?;
+        let before = current.as_ref().map(Keys::of);
+        let mut record = current.unwrap_or(seed);
         for key in ["work_kind", "member_id", "device_id"] {
             if let Some(value) = item[key].as_str().filter(|s| !s.is_empty()) {
                 match key {
@@ -292,7 +322,7 @@ impl RunStore {
             record.safe_summary = redactor.text(message);
         }
         // Stamp after the incoming mapping, including a foreign generation.
-        self.save(writer, record)
+        self.save(writer, before, record)
     }
     pub fn finish(
         &self,
@@ -312,13 +342,14 @@ impl RunStore {
         let Some(mut record) = self.read(id)? else {
             return Ok(None);
         };
+        let before = Some(Keys::of(&record));
         first_seen(&mut record.attributes, attributes, redactor);
         if record.finished_at.is_none() {
             record.finished_at = Some(now.into());
             record.status = state;
             record.safe_summary = redactor.text(summary);
         }
-        self.save(writer, record).map(Some)
+        self.save(writer, before, record).map(Some)
     }
     /// Persist a completion after the host's capability has checked its
     /// evidence and PR readiness, using the same held transaction.
@@ -333,6 +364,7 @@ impl RunStore {
         let mut record = self
             .read(id)?
             .ok_or_else(|| anyhow::anyhow!("task run has not started"))?;
+        let before = Some(Keys::of(&record));
         record.status = match completion.result.status {
             Completion::Done | Completion::AwaitingChecks => RunState::Succeeded,
             Completion::Asking | Completion::Blocked => RunState::Failed,
@@ -344,7 +376,7 @@ impl RunStore {
         record.member_id = completion.member_id.into();
         record.safe_summary = redactor.text(completion.summary);
         record.finished_at = Some(completion.now.into());
-        self.save(writer, record)
+        self.save(writer, before, record)
     }
 
     /// Strict iteration is for workflow decisions; a malformed record must
@@ -360,6 +392,32 @@ impl RunStore {
         }
         Ok(records)
     }
+    /// The member's runs of the work, as strictly as [`RunStore::records`]:
+    /// only the records the index cannot set aside are opened, and a
+    /// malformed one among them fails the read. Read under the workspace's
+    /// lock `writer` holds, to decide what to save.
+    pub fn records_of(
+        &self,
+        writer: &Writer<'_>,
+        member: &str,
+        work: &Option<BTreeMap<String, String>>,
+    ) -> anyhow::Result<Vec<RunRecord>> {
+        let mut records = Vec::new();
+        for id in self
+            .index
+            .candidates(&Question::Work(member, work), Some(writer))?
+        {
+            let path = self.root.join(id).join("result.json");
+            if !path.is_file() {
+                continue;
+            }
+            let record: RunRecord = serde_json::from_slice(&std::fs::read(path)?)?;
+            if record.member_id == member && record.work_identity == *work {
+                records.push(record);
+            }
+        }
+        Ok(records)
+    }
     /// Timeline reads skip corrupt records, like the Python screen reader.
     pub fn records_between(
         &self,
@@ -367,7 +425,7 @@ impl RunStore {
         end: DateTime<Utc>,
     ) -> anyhow::Result<Vec<RunRecord>> {
         let mut matched = Vec::new();
-        for record in self.readable_records()? {
+        for record in self.readable(&Question::Between(start, end), None)? {
             let value = serde_json::to_value(&record)?;
             if timestamp(&value, "started_at").is_some_and(|t| t <= end)
                 && timestamp(&value, "finished_at").is_none_or(|t| t >= start)
@@ -378,24 +436,33 @@ impl RunStore {
         Ok(matched)
     }
 
+    /// The readable records the index cannot set aside for `question`.
+    fn readable(
+        &self,
+        question: &Question<'_>,
+        writer: Option<&Writer<'_>>,
+    ) -> anyhow::Result<Vec<RunRecord>> {
+        let ids = self.index.candidates(question, writer)?;
+        Ok(ids
+            .iter()
+            .filter_map(|id| self.readable_record(&self.root.join(id)))
+            .collect())
+    }
+
     fn readable_records(&self) -> anyhow::Result<Vec<RunRecord>> {
-        let mut records = Vec::new();
-        for dir in readable_children(&self.root) {
-            let Ok(bytes) = std::fs::read(dir.join("result.json")) else {
-                continue;
-            };
-            let Ok(record) = serde_json::from_slice::<RunRecord>(&bytes) else {
-                continue;
-            };
-            if checked_id(&record.run_id).is_err()
-                || record.run_id.trim() != record.run_id
-                || dir.file_name().and_then(|n| n.to_str()) != Some(record.run_id.as_str())
-            {
-                continue;
-            }
-            records.push(record);
-        }
-        Ok(records)
+        Ok(readable_children(&self.root)
+            .iter()
+            .filter_map(|dir| self.readable_record(dir))
+            .collect())
+    }
+
+    fn readable_record(&self, dir: &Path) -> Option<RunRecord> {
+        let bytes = std::fs::read(dir.join("result.json")).ok()?;
+        let record = serde_json::from_slice::<RunRecord>(&bytes).ok()?;
+        (checked_id(&record.run_id).is_ok()
+            && record.run_id.trim() == record.run_id
+            && dir.file_name().and_then(|n| n.to_str()) == Some(record.run_id.as_str()))
+        .then_some(record)
     }
 
     pub fn summaries_by_subject(&self) -> anyhow::Result<BTreeMap<(String, String), String>> {

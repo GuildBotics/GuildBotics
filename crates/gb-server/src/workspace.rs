@@ -237,8 +237,13 @@ impl Migration {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error.into()),
             };
-            let writes = gb_base::shared_writes::SharedWrites::new(identity.into(), Some(root));
+            let writes =
+                gb_base::shared_writes::SharedWrites::new(identity.into(), Some(root.clone()));
             writes.transaction(|writer| {
+                // This device's index keeps the keys the rewrite changes. It is
+                // dropped first, so a stop midway leaves none, and no rebuild
+                // runs while the lock is held.
+                gb_observability::runs::RunStore::open(&root).discard_index(writer)?;
                 for entry in entries {
                     let entry = entry?;
                     if !entry.file_type()?.is_dir() {
@@ -393,6 +398,47 @@ mod tests {
         assert_eq!(for_request(&api, &headers).await.unwrap(), Some(viewed));
         assert_eq!(api.selected().workspace, Some(active));
         running.stop().await.unwrap();
+    }
+
+    #[test]
+    fn rewriting_the_run_urls_leaves_no_index_of_the_old_ones() {
+        use gb_observability::{
+            redaction::Redactor,
+            runs::{RunRecord, RunStore},
+        };
+        let old = "http://localhost:7878/acme/demo/-/tickets/1";
+        let new = "http://localhost:7878/workspaces/acme/repos/demo/tickets/1";
+        let (identity, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let work = |url: &str| Some([("ticket_url".to_owned(), url.to_owned())].into());
+        let record: RunRecord = serde_json::from_value(json!({"run_id":"r1","work_kind":"ticket",
+            "execution_mode":"autonomous","member_id":"alice","device_id":"d","started_at":"2026-01-01T00:00:00Z",
+            "work_identity":{"ticket_url":old}}))
+        .unwrap();
+        let store = RunStore::open(root.path());
+        let writes = gb_base::shared_writes::SharedWrites::new(
+            identity.path().into(),
+            Some(root.path().into()),
+        );
+        let found = |url: &str| {
+            writes
+                .transaction(|w| store.records_of(w, "alice", &work(url)))
+                .unwrap()
+                .len()
+        };
+        // The index is built, then the record is saved through it.
+        assert_eq!(found(old), 0);
+        writes
+            .transaction(|w| store.start(w, record, &Redactor::default()))
+            .unwrap();
+        assert_eq!(found(old), 1);
+        Migration {
+            roots: Default::default(),
+            projects: vec![],
+            run_roots: vec![root.path().into()],
+        }
+        .apply(identity.path())
+        .unwrap();
+        assert_eq!((found(new), found(old)), (1, 0));
     }
 
     #[test]

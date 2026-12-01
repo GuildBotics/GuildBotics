@@ -7,5 +7,6 @@ mod health;
 mod record_reads_golden;
 mod resolution;
 mod routing;
+mod run_index;
 mod screens;
 mod shared_records;

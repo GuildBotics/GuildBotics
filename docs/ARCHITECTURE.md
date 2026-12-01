@@ -763,6 +763,17 @@ same run id, keeping the evidence earlier attempts recorded. A run whose outcome
 be observed (`result_unknown`) keeps its input, because the work may already have taken
 effect; only the user starts it again.
 
+Reads of the task runs open only the records a device-local index names
+(`gb-observability/src/run_index.rs`, `local/cache/task-runs/index.jsonl`): the runs of a
+member's work for accepting an input, those overlapping a window for Activity and the ticket
+timeline, and the running ones for recovery. The index narrows; the records decide. A save
+appends to it, marking the run a candidate of every read before its record is written, so a
+stop midway adds candidates and misses none. A missing, damaged or other-version index is
+rebuilt from the records, and a record that cannot be read stays a candidate of every read.
+The index is written only under the workspace's shared-write lock that every save already
+holds, so it adds no lock of its own: a cache that cannot be used leaves saves working and
+every run a candidate. Writers that change records without the store discard the index.
+
 An autonomous operation that could not connect to its service ends as `deferred`, through
 the port's `ServiceUnavailable` type. This terminal state releases its input for a later
 attempt and appears as information in Activity. Its command boundary records

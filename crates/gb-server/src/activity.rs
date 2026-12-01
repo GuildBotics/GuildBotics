@@ -9,7 +9,10 @@ use axum::{
 use chrono::{DateTime, FixedOffset, Utc};
 use gb_observability::timeline::{iso_timestamp, parse_timestamp};
 use gb_observability::{
-    Diagnostics, activity::ActivityEvents, interactive::InteractiveSessions, runs::RunStore,
+    Diagnostics,
+    activity::ActivityEvents,
+    interactive::InteractiveSessions,
+    runs::{RunRecord, RunStore},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -265,6 +268,30 @@ pub(crate) async fn history(
         .into_response(),
     }
 }
+/// The team's members as the screens list them.
+pub(crate) fn members(workspace: &Path, identities: &Path) -> anyhow::Result<Vec<Value>> {
+    let config = workspace.join(".guildbotics/config");
+    let team = gb_config::team::Team::load(&config, identities)?;
+    let summary = team.screen_summary(&config, identities)?;
+    Ok(summary["members"].as_array().unwrap_or(&vec![]).iter().map(|m|json!({"person_id":m["person_id"],"name":m["name"],"person_type":m["person_type"],"roles":m["roles"]})).collect())
+}
+/// The runs and conversations of a window, read once for a request.
+pub(crate) struct Lifecycles {
+    pub(crate) runs: Vec<RunRecord>,
+    pub(crate) conversations: Vec<Value>,
+}
+impl Lifecycles {
+    pub(crate) fn read(
+        workspace: &Path,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> anyhow::Result<Self> {
+        Ok(Self {
+            runs: RunStore::open(workspace).records_between(start, end)?,
+            conversations: InteractiveSessions::open(workspace).list_between(start, end)?,
+        })
+    }
+}
 pub(crate) fn read(
     workspace: &Path,
     identities: &Path,
@@ -272,21 +299,66 @@ pub(crate) fn read(
     end: DateTime<Utc>,
     language: &str,
 ) -> anyhow::Result<Value> {
-    let config = workspace.join(".guildbotics/config");
-    let team = gb_config::team::Team::load(&config, identities)?;
-    let summary = team.screen_summary(&config, identities)?;
-    let members=summary["members"].as_array().unwrap_or(&vec![]).iter().map(|m|json!({"person_id":m["person_id"],"name":m["name"],"person_type":m["person_type"],"roles":m["roles"]})).collect();
+    let members = members(workspace, identities)?;
+    let read = Lifecycles::read(workspace, start, end)?;
+    let (lifecycles, mut records) = facts(workspace, &read, start, end)?;
+    records.extend(crate::diagnostics::memory_records(workspace));
     let store = Diagnostics::open(workspace);
+    let mut result = gb_observability::timeline::build(
+        members,
+        lifecycles,
+        within(records, start, end),
+        |id| store.transcript_exists(id),
+        |key, params| crate::i18n::t(language, key, params),
+    );
+    if let Some(sessions) = result["sessions"].as_array_mut() {
+        sessions.retain(|s| {
+            parsed(text(s, "started_at")).is_some_and(|t| t <= end)
+                && parsed(text(s, "ended_at")).is_some_and(|t| t >= start)
+        });
+    }
+    Ok(result)
+}
+/// The sessions of [`read`] for the ticket timeline, built from what it has
+/// read already, before the window leaves any out. The memory audit is not
+/// read: a session's title is then decided without the titles of the memory
+/// documents it wrote.
+pub(crate) fn sessions(
+    workspace: &Path,
+    members: Vec<Value>,
+    read: &Lifecycles,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    language: &str,
+) -> anyhow::Result<Vec<Value>> {
+    let (lifecycles, records) = facts(workspace, read, start, end)?;
+    let store = Diagnostics::open(workspace);
+    Ok(gb_observability::timeline::sessions(
+        members,
+        lifecycles,
+        within(records, start, end),
+        |id| store.transcript_exists(id),
+        |key, params| crate::i18n::t(language, key, params),
+    ))
+}
+/// The lifecycles of the runs and conversations read, and the facts of the
+/// window's activity they are built with.
+fn facts(
+    workspace: &Path,
+    read: &Lifecycles,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> anyhow::Result<(Vec<Value>, Vec<Value>)> {
     let mut lifecycles = Vec::new();
-    for r in RunStore::open(workspace).records_between(start, end)? {
-        let mut lifecycle = gb_observability::timeline::lifecycle_from_run(&r);
+    for r in &read.runs {
+        let mut lifecycle = gb_observability::timeline::lifecycle_from_run(r);
         if let Some(result) = &r.result {
             lifecycle["outcome"] = json!(result.status);
         }
         lifecycles.push(lifecycle);
     }
-    for r in InteractiveSessions::open(workspace).list_between(start, end)? {
-        lifecycles.push(gb_observability::timeline::lifecycle_from_session(&r));
+    for r in &read.conversations {
+        lifecycles.push(gb_observability::timeline::lifecycle_from_session(r));
     }
 
     // A lifecycle's resumptions are its facts, even outside the window; one
@@ -299,30 +371,20 @@ pub(crate) fn read(
     });
     let mut records:Vec<_>=ActivityEvents::open(workspace).list_between(from,to)?.into_iter().map(|r|json!({"kind":"event","type":r["kind"],"timestamp":r["occurred_at"],"trace_id":r["local_trace_id"],"person_id":r["member_id"],"source":r["source"],"command":r["command"],"workflow":r["workflow"],"payload":r["payload"],"attributes":r["attributes"]})).collect();
     records.extend(
-        store
+        Diagnostics::open(workspace)
             .activity_targets()?
             .into_iter()
             .filter(|r| parsed(text(r, "timestamp")).is_some_and(|t| t >= start && t < end)),
     );
-    records.extend(crate::diagnostics::memory_records(workspace));
+    Ok((lifecycles, records))
+}
+/// The window's facts, with every resumption kept.
+fn within(mut records: Vec<Value>, start: DateTime<Utc>, end: DateTime<Utc>) -> Vec<Value> {
     records.retain(|r| {
         r["type"] == gb_observability::runs::RESUMED_EVENT
             || parsed(text(r, "timestamp")).is_some_and(|t| t >= start && t <= end)
     });
-    let mut result = gb_observability::timeline::build(
-        members,
-        lifecycles,
-        records,
-        |id| store.transcript_exists(id),
-        |key, params| crate::i18n::t(language, key, params),
-    );
-    if let Some(sessions) = result["sessions"].as_array_mut() {
-        sessions.retain(|s| {
-            parsed(text(s, "started_at")).is_some_and(|t| t <= end)
-                && parsed(text(s, "ended_at")).is_some_and(|t| t >= start)
-        });
-    }
-    Ok(result)
+    records
 }
 fn completed(workspace: &Path) -> Vec<Value> {
     std::fs::read(workspace.join(".guildbotics/local/run/activity_sync_weeks.json"))

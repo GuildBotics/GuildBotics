@@ -33,6 +33,7 @@ pub mod interactive;
 mod presentations;
 mod reader;
 pub mod redaction;
+mod run_index;
 pub mod runs;
 mod status;
 mod streams;
