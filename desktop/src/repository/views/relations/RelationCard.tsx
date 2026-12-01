@@ -60,7 +60,7 @@ export const RelationCard = memo(function RelationCard({
   loadChecks: Set<string>;
   /** Whether its children are shown; undefined for a card without children in the figure. */
   open: boolean | undefined;
-  /** Kept as context for the tickets the filter matches: an ancestor of one, or before or after one. */
+  /** Shown as context during filtering. */
   dim: boolean;
   /** Its lane is being changed. */
   busy: boolean;

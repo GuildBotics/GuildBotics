@@ -624,6 +624,25 @@ describe("relations", () => {
     expect(edge("4", "1")).toHaveClass("dashed");
   });
 
+  it("opens a text-matched parent and shows its nonmatching children faintly", async () => {
+    const user = userEvent.setup();
+    fakeApi(routes());
+    await shown();
+    const input = screen.getByRole("textbox", { name: "Text" });
+    await fill(user, input, "Title of 1");
+    expect(screen.getAllByRole("article")).toEqual([article("1"), article("2"), article("3")]);
+    expect(article("1")).not.toHaveClass("dim");
+    expect(article("2")).toHaveClass("dim");
+    expect(article("3")).toHaveClass("dim");
+
+    await user.click(within(article("1")).getByRole("button", { name: "Close child tickets" }));
+    expect(screen.getAllByRole("article")).toEqual([article("1")]);
+    await user.click(within(article("1")).getByRole("button", { name: "Open child tickets" }));
+    expect(article("2")).toHaveClass("dim");
+    await user.clear(input);
+    expect(within(article("1")).getByRole("button", { expanded: false })).toBeInTheDocument();
+  });
+
   it.each([false, true])(
     "reveals a matching grandchild, permits folding, and restores saved expansion (%s)",
     async (savedOpen) => {

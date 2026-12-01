@@ -93,22 +93,21 @@ export function buildGraph(
   const filtering = filter !== undefined && hasFilter(filter);
   const matches = eligible.filter((c) => !filtering || matchesFilter(c, filter));
   const matched = new Set(matches.map(ticketRef));
-  // Beside the matches stay, as context, the tickets they wait for and that wait for them (closed
-  // too, as a selected ticket's relations), and the selected ticket's relations, matching or not.
-  const neighbours = new Set(
-    matches.flatMap((c) => [...c.blocked_by, ...c.blocks]).map((r) => ticketRef(r)),
-  );
-  const context = filtering
-    ? cards.filter(
-        (c) =>
-          !matched.has(ticketRef(c)) &&
-          (neighbours.has(ticketRef(c)) || !!options.related?.has(ticketRef(c))),
-      )
-    : [];
-  // Only these survive the filter. A ticket shown is drawn in the frames of its
-  // ancestors, closed or not, so it stands where it belongs; while filtering,
-  // those frames open automatically, so none of them can hide it.
-  const members = filtering ? [...matches, ...context] : eligible;
+  // Dependencies of matches and relations of the selected ticket can be shown even when closed.
+  const context = new Set(options.related);
+  for (const c of matches) {
+    for (const r of [...c.blocked_by, ...c.blocks]) context.add(ticketRef(r));
+  }
+  // A text match also reveals its immediate children within the current closed-ticket scope.
+  if (filter?.text.trim()) {
+    for (const c of eligible) {
+      if (c.parent && matched.has(ticketRef(c.parent))) context.add(ticketRef(c));
+    }
+  }
+  const members = filtering
+    ? cards.filter((c) => matched.has(ticketRef(c)) || context.has(ticketRef(c)))
+    : eligible;
+  // A ticket shown is drawn in its ancestors' frames, which open automatically while filtering.
   const framing = ancestorsOf(members);
   const ancestors = filtering ? framing : new Set<string>();
   const survivors = new Set([...members.map(ticketRef), ...framing]);
