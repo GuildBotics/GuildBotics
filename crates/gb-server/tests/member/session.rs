@@ -88,7 +88,7 @@ async fn ticket_ready_assigns_and_enqueues_in_all_sessions() {
         assert!(
             services
                 .code
-                .receive_candidate(&url)
+                .receive_candidate(&url, &RunHistory::default())
                 .await
                 .unwrap()
                 .is_none()
@@ -157,7 +157,7 @@ async fn ticket_ready_assigns_and_enqueues_in_all_sessions() {
         assert!(
             services
                 .code
-                .candidates()
+                .candidates(&RunHistory::default())
                 .await
                 .unwrap()
                 .iter()

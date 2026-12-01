@@ -216,7 +216,7 @@ impl CodeAgent {
                     &r,
                     number(&k)?,
                     tickets::NewComment {
-                        body: self.comment_body(body, status, text(&t, "author")),
+                        body: body.trim_end().into(),
                         meta: status.map(WorkflowStatus::payload),
                     },
                 )

@@ -20,7 +20,7 @@ pub(super) fn status(v: &Value) -> Option<WorkflowStatus> {
     WorkflowStatus::from_payload(&v["meta"])
 }
 impl CodeAgent {
-    fn snapshot(&self, p: &Value, a: &Value) -> PatrolPullRequest {
+    fn snapshot(&self, p: &Value, a: &Value, history: &RunHistory) -> PatrolPullRequest {
         let mut reviews: Vec<_> = array(a, "reviews")
             .iter()
             .map(|r| PatrolReview {
@@ -88,6 +88,7 @@ impl CodeAgent {
             reviews,
             comments,
             threads,
+            runs: history.of(text(p, "url")).cloned().collect(),
         }
     }
     pub(super) async fn pull_interactive(&self, p: &Value) -> Result<bool, ServiceError> {
@@ -123,6 +124,7 @@ impl CodeAgent {
         &self,
         p: &Value,
         a: &Value,
+        history: &RunHistory,
     ) -> Result<Option<Task>, ServiceError> {
         if text(p, "head_sha").is_empty()
             || self.write_scope().authorize(text(p, "repository")).is_err()
@@ -130,7 +132,7 @@ impl CodeAgent {
             return Ok(None);
         }
         let me = fold(self.person_id());
-        let snapshot = self.snapshot(p, a);
+        let snapshot = self.snapshot(p, a, history);
         let task = super::pr_patrol::patrol(
             self,
             &snapshot,
@@ -146,7 +148,11 @@ impl CodeAgent {
         }
         Ok(task)
     }
-    pub async fn pull_request_candidates(&self) -> Result<Vec<Task>, ServiceError> {
+    /// `history` is the member's recorded runs, which the host reads.
+    pub async fn pull_request_candidates(
+        &self,
+        history: &RunHistory,
+    ) -> Result<Vec<Task>, ServiceError> {
         self.fault("pull_request_candidates", "").await?;
         let m = self.member().await?;
         let mut out = vec![];
@@ -168,7 +174,7 @@ impl CodeAgent {
                 .map_err(|e| error(e, "pulls_patrol"))?;
             for p in page.items {
                 let v = value(p)?;
-                if let Some(t) = self.pull_work(&v, &v["activity"]).await? {
+                if let Some(t) = self.pull_work(&v, &v["activity"], history).await? {
                     out.push(t)
                 }
             }
@@ -179,7 +185,11 @@ impl CodeAgent {
         }
         Ok(out)
     }
-    pub async fn refresh_pull_request(&self, task: &Task) -> Result<Option<Task>, ServiceError> {
+    pub async fn refresh_pull_request(
+        &self,
+        task: &Task,
+        history: &RunHistory,
+    ) -> Result<Option<Task>, ServiceError> {
         self.fault("refresh_pull_request", task.url.as_deref().unwrap_or(""))
             .await?;
         let url = task
@@ -196,10 +206,15 @@ impl CodeAgent {
                     .await
                     .map_err(|e| error(e, "pulls_activity"))?,
             )?,
+            history,
         )
         .await
     }
-    pub async fn can_receive_work(&self, url: &str) -> Result<bool, ServiceError> {
+    pub async fn can_receive_work(
+        &self,
+        url: &str,
+        history: &RunHistory,
+    ) -> Result<bool, ServiceError> {
         self.fault("can_receive_work", url).await?;
         let (r, k) = self.item(url, "pulls")?;
         if self.write_scope().authorize(&r).is_err() {
@@ -221,7 +236,7 @@ impl CodeAgent {
         )?;
         Ok(matches!(
             super::pr_patrol::pull_request_work(
-                &self.snapshot(&p, &a),
+                &self.snapshot(&p, &a, history),
                 &me,
                 Utc::now(),
                 self.review_rounds(&r).await?

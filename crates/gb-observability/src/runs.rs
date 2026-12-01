@@ -402,17 +402,32 @@ impl RunStore {
         member: &str,
         work: &Option<BTreeMap<String, String>>,
     ) -> anyhow::Result<Vec<RunRecord>> {
+        self.strict(&Question::Work(member, work), Some(writer), |record| {
+            record.member_id == member && record.work_identity == *work
+        })
+    }
+    /// The member's runs, as strictly as [`RunStore::records`]: only the
+    /// records the index cannot set aside are opened, and a malformed one
+    /// among them fails the read. Patrol decides a member's work from them.
+    pub fn member_records(&self, member: &str) -> anyhow::Result<Vec<RunRecord>> {
+        self.strict(&Question::Member(member), None, |record| {
+            record.member_id == member
+        })
+    }
+    fn strict(
+        &self,
+        question: &Question<'_>,
+        writer: Option<&Writer<'_>>,
+        keep: impl Fn(&RunRecord) -> bool,
+    ) -> anyhow::Result<Vec<RunRecord>> {
         let mut records = Vec::new();
-        for id in self
-            .index
-            .candidates(&Question::Work(member, work), Some(writer))?
-        {
+        for id in self.index.candidates(question, writer)? {
             let path = self.root.join(id).join("result.json");
             if !path.is_file() {
                 continue;
             }
             let record: RunRecord = serde_json::from_slice(&std::fs::read(path)?)?;
-            if record.member_id == member && record.work_identity == *work {
+            if keep(&record) {
                 records.push(record);
             }
         }

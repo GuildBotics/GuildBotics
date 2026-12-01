@@ -357,14 +357,28 @@ pub async fn code_contract(service: &CodeAgent, repository: &str, head_branch: &
             .items()[0]["draft"],
         true
     );
-    service.pull_request_candidates().await.unwrap();
-    assert!(!service.can_receive_work(url).await.unwrap());
+    service
+        .pull_request_candidates(&RunHistory::default())
+        .await
+        .unwrap();
+    assert!(
+        !service
+            .can_receive_work(url, &RunHistory::default())
+            .await
+            .unwrap()
+    );
     let task = Task {
         pull_request_url: Some(url.clone()),
         url: Some(url.clone()),
         ..Default::default()
     };
-    assert!(service.refresh_pull_request(&task).await.unwrap().is_none());
+    assert!(
+        service
+            .refresh_pull_request(&task, &RunHistory::default())
+            .await
+            .unwrap()
+            .is_none()
+    );
     service.aclose().await.unwrap();
 }
 

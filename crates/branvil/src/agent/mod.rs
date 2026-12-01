@@ -194,20 +194,6 @@ impl TicketAgent {
             .rsplit_once('/')
             .is_some_and(|(w, _)| w.eq_ignore_ascii_case(&self.workspace))
     }
-    pub fn comment_body(
-        &self,
-        body: &str,
-        status: Option<&WorkflowStatus>,
-        author: &str,
-    ) -> String {
-        let body = body.trim_end();
-        let addressed = mentions(body, author);
-        if status.is_some() && self.author_type(author) == "User" && !addressed {
-            format!("@{author}\n\n{body}")
-        } else {
-            body.into()
-        }
-    }
     pub fn author_type(&self, author: &str) -> &'static str {
         if author.is_empty() {
             ""
@@ -241,30 +227,6 @@ impl TicketAgent {
             .await
             .map_err(|e| error(e, "tickets_get_ticket"))
     }
-}
-pub fn mentions(body: &str, name: &str) -> bool {
-    if name.is_empty() {
-        return false;
-    }
-    let bytes = body.as_bytes();
-    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    bytes.iter().enumerate().any(|(at, b)| {
-        if *b != b'@' || at > 0 && (word(bytes[at - 1]) || b".@-".contains(&bytes[at - 1])) {
-            return false;
-        }
-        let end = at + 1 + name.len();
-        if !bytes
-            .get(at + 1..end)
-            .is_some_and(|v| v.eq_ignore_ascii_case(name.as_bytes()))
-        {
-            return false;
-        }
-        !bytes.get(end).is_some_and(|b| {
-            word(*b)
-                || *b == b'-'
-                || *b == b'.' && bytes.get(end + 1).is_some_and(|n| word(*n) || *n == b'-')
-        })
-    })
 }
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or("")

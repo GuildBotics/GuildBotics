@@ -285,11 +285,15 @@ The ticket workflow and pull request patrol read the workspace's board and conve
   before the count restarted. Explicit review requests remain outside the limit.
   Mark it ready for review to go on; every reviewer's count starts over.
 - A member does not wait for CI inside its run: when only unfinished checks are left, it
-  ends the run with a waiting notice on the pull request, and the patrol resumes it once
-  the checks finish or new commits land.
+  ends the run with the wait in its run record (nothing is posted on the pull request), and
+  the patrol resumes it once the checks finish or new commits land.
 - Draft pull requests are left alone. Only the owner makes a draft ready for review.
 - A run that fails or is rate-limited leaves a status notice on the ticket or the pull
-  request; the screens show it as a notice, and it holds the item until someone acts on it.
+  request, without mentioning anyone; the screens show it as a notice. The run's record holds
+  the item until someone else comments or reviews, or the rate limit is over. Completion,
+  remaining work, questions, blocks and waits for checks leave no notice: the patrol reads
+  them from the run records, and a question or a block reaches people through the member's
+  own comment and the owner's webhook.
 
 ## Repositories with an upstream on GitHub
 

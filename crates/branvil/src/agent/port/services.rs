@@ -80,6 +80,61 @@ pub struct AwaitedRun {
     pub work_kind: String,
     pub work_identity: String,
 }
+/// One of a member's runs as the host's run record tells it. Patrol reads
+/// the state of a ticket's or pull request's work from these, not from
+/// comments.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RecordedRun {
+    pub run_id: String,
+    /// The ticket or pull request the run was started for.
+    pub url: String,
+    pub started_at: Option<DateTime<Utc>>,
+    /// The run recorded a result (`task complete` or `checks await`).
+    pub completed: bool,
+    /// The states the run recorded, each with the ticket or pull request
+    /// it is about, in the order recorded.
+    pub states: Vec<(String, WorkflowStatus)>,
+}
+impl RecordedRun {
+    pub fn touches(&self, url: &str) -> bool {
+        self.url == url || self.states.iter().any(|(of, _)| of == url)
+    }
+    /// The latest state about `url` with one of `reasons`.
+    pub fn state(&self, url: &str, reasons: &[WorkflowStatusReason]) -> Option<&WorkflowStatus> {
+        self.states
+            .iter()
+            .rev()
+            .find(|(of, s)| of == url && reasons.contains(&s.reason()))
+            .map(|(_, s)| s)
+    }
+    /// The failure or rate limit the run left `url` in.
+    pub fn hold(&self, url: &str) -> Option<&WorkflowStatus> {
+        self.state(
+            url,
+            &[
+                WorkflowStatusReason::Failed,
+                WorkflowStatusReason::RateLimited,
+            ],
+        )
+    }
+    /// The run recorded what came of it for `url`: a result or a hold.
+    pub fn settled(&self, url: &str) -> bool {
+        self.completed || self.hold(url).is_some()
+    }
+}
+/// A member's recorded runs, the earliest start first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RunHistory(Vec<RecordedRun>);
+impl RunHistory {
+    pub fn new(mut runs: Vec<RecordedRun>) -> Self {
+        runs.sort_by_key(|r| r.started_at);
+        Self(runs)
+    }
+    /// The runs that worked on `url`, the earliest start first.
+    pub fn of<'a>(&'a self, url: &'a str) -> impl DoubleEndedIterator<Item = &'a RecordedRun> {
+        self.0.iter().filter(move |r| r.touches(url))
+    }
+}
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CreateLane {

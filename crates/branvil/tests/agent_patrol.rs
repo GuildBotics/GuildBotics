@@ -39,7 +39,7 @@ async fn patrol_can_start_the_next_ticket_after_a_child_merge() {
             "ready",
         )
         .await;
-    let candidates = patrol.candidates().await.unwrap();
+    let candidates = patrol.candidates(&RunHistory::default()).await.unwrap();
     assert!(
         !candidates
             .iter()
@@ -90,7 +90,7 @@ async fn patrol_can_start_the_next_ticket_after_a_child_merge() {
         .unwrap();
 
     let next = patrol
-        .candidates()
+        .candidates(&RunHistory::default())
         .await
         .unwrap()
         .into_iter()
@@ -108,6 +108,34 @@ async fn patrol_can_start_the_next_ticket_after_a_child_merge() {
 
 fn now() -> DateTime<Utc> {
     "2026-11-05T00:00:00Z".parse().unwrap()
+}
+/// A test's short clock code ("05", "035" = 3:30, "05a" = 5:30) as a
+/// timestamp of the day before `now`, in the order of the codes.
+fn at(code: &str) -> String {
+    if code.len() > 4 {
+        return code.into();
+    }
+    let half = code.ends_with('a') || code.len() == 3;
+    let minutes: u32 = code[..2].parse().unwrap();
+    format!(
+        "2026-11-04T00:{minutes:02}:{}Z",
+        if half { "30" } else { "00" }
+    )
+}
+/// My run on `own()`'s pull request started at `code`, which left it in
+/// `reason` (a hold) or completed (`""`).
+fn ran(code: &str, reason: &str, extra: Value) -> RecordedRun {
+    RecordedRun {
+        run_id: "run-1".into(),
+        url: own().url,
+        started_at: Some(at(code).parse().unwrap()),
+        completed: reason.is_empty(),
+        states: if reason.is_empty() {
+            vec![]
+        } else {
+            vec![(own().url, status(reason, extra))]
+        },
+    }
 }
 fn own() -> PatrolPullRequest {
     PatrolPullRequest {
@@ -134,14 +162,14 @@ fn review(author: &str, head: &str, at: &str, body: &str) -> PatrolReview {
         author: author.into(),
         body: body.into(),
         commit_oid: head.into(),
-        submitted_at: at.into(),
+        submitted_at: self::at(at),
         ..Default::default()
     }
 }
 fn comment(author: &str, at: &str) -> PatrolComment {
     PatrolComment {
         author: author.into(),
-        created_at: at.into(),
+        created_at: self::at(at),
         ..Default::default()
     }
 }
@@ -149,7 +177,7 @@ fn thread(authors: &[&str], at: &str) -> PatrolThread {
     PatrolThread {
         participants: authors.iter().map(|v| v.to_string()).collect(),
         last_author: authors.last().unwrap().to_string(),
-        last_created_at: at.into(),
+        last_created_at: self::at(at),
         ..Default::default()
     }
 }
@@ -207,7 +235,7 @@ fn holds_lift_for_thread_review_comment_or_ready_but_not_other_notices() {
     for kind in ["thread", "review", "comment"] {
         let mut p = own();
         statement(&mut p, kind, "02", &[]);
-        p.comments.push(notice(ME, "03", "failed"));
+        p.runs.push(ran("03", "failed", json!({})));
         p.comments.push(notice(ME, "035", "notice"));
         assert_eq!(work(&p), None);
         statement(&mut p, kind, "04", &[]);
@@ -215,14 +243,22 @@ fn holds_lift_for_thread_review_comment_or_ready_but_not_other_notices() {
     }
     let mut p = theirs();
     p.reviews = rounds(3);
-    p.comments = vec![notice(ME, "05", "failed"), notice("bob", "06", "failed")];
+    p.runs.push(ran("05", "failed", json!({})));
+    p.comments = vec![notice("bob", "06", "failed")];
     assert_eq!(work(&p), None);
     p.comments.push(comment(OTHER, "07"));
     assert_eq!(work(&p), LIMIT);
     let mut p = theirs();
-    p.comments.push(notice(ME, "03", "failed"));
+    p.runs.push(ran("03", "failed", json!({})));
     p.threads.push(thread(&[ME, OTHER], "04"));
     assert_eq!(work(&p), REVIEW);
+    // A later run that completed ends the hold of an earlier failure.
+    let mut p = own();
+    statement(&mut p, "comment", "02", &[]);
+    p.runs.push(ran("03", "failed", json!({})));
+    assert_eq!(work(&p), None);
+    p.runs.push(ran("04", "", json!({})));
+    assert_eq!(work(&p), FEEDBACK);
 }
 #[test]
 fn reviewer_requests_heads_and_thread_participation() {
@@ -273,7 +309,11 @@ fn review_limit_round_counts_restart_only_count_new_heads() {
             review(ME, "after-6", "06a", ""),
         ]);
         assert_eq!(review_rounds(&p, ME).len(), 6);
+        // The limit's notice is a record for people, not where the count
+        // starts over: marking the draft ready is.
         p.comments.push(notice(author, "05", "review_limit"));
+        assert_eq!(review_rounds(&p, ME).len(), 6);
+        p.ready_at = at("05");
         assert_eq!(
             review_rounds(&p, ME),
             BTreeSet::from(["after-5", "after-6"])
@@ -293,6 +333,8 @@ fn review_limit_round_counts_restart_only_count_new_heads() {
         p.is_draft = true;
         assert_eq!(work(&p), None);
         p.is_draft = false;
+        assert_eq!(work(&p), LIMIT);
+        p.ready_at = at("05");
         assert_eq!(work(&p), REVIEW);
     }
     for head in ["round-3", "round-4"] {
@@ -314,38 +356,32 @@ fn marking_ready_restarts_holds_and_rounds_in_both_handover_orders() {
             }
             p.threads.push(thread(&["reviewer"], "04"));
             p.unanswered = true;
-            p.comments = if failed_first {
-                vec![
-                    notice(ME, "05", "failed"),
-                    notice("bob", "06", "review_limit"),
-                ]
+            let (failed, limit) = if failed_first {
+                ("05", "06")
             } else {
-                vec![
-                    notice("bob", "05", "review_limit"),
-                    notice(ME, "06", "failed"),
-                ]
+                ("06", "05")
             };
+            p.runs.push(ran(failed, "failed", json!({})));
+            p.comments = vec![notice("bob", limit, "review_limit")];
             assert_eq!(work(&p), None);
             p.is_draft = true;
             assert_eq!(work(&p), None);
             p.is_draft = false;
-            p.ready_at = "07".into();
+            p.ready_at = at("07");
             assert_eq!(work(&p), if author == ME { FEEDBACK } else { REVIEW });
         }
     }
     let mut p = theirs();
     p.reviews = rounds(3);
-    p.ready_at = "05".into();
-    p.comments = vec![
-        notice("bob", "04", "review_limit"),
-        notice(ME, "06", "failed"),
-    ];
+    p.ready_at = at("05");
+    p.comments = vec![notice("bob", "04", "review_limit")];
+    p.runs.push(ran("06", "failed", json!({})));
     assert_eq!(work(&p), None);
     let mut p = theirs();
     p.reviews = rounds(3);
-    p.comments.push(notice(ME, "05", "failed"));
+    p.runs.push(ran("05", "failed", json!({})));
     assert_eq!(work(&p), None);
-    p.ready_at = "06".into();
+    p.ready_at = at("06");
     assert!(review_rounds(&p, ME).is_empty());
     assert_eq!(work(&p), REVIEW);
 }
@@ -388,7 +424,7 @@ fn reviewer_statements_use_full_history_and_ignore_empty_approvals() {
     p.reviews
         .extend((5..=7).map(|i| review(ME, &format!("after-{i}"), &format!("{i:02}a"), "")));
     p.head_oid = "round-1".into();
-    p.ready_at = "04".into();
+    p.ready_at = at("04");
     p.comments.push(comment(OTHER, "08"));
     assert_eq!(review_rounds(&p, ME).len(), 3);
     assert_eq!(work(&p), REVIEW);
@@ -400,6 +436,8 @@ struct AwaitedFixture {
     url: String,
     head: String,
     base: String,
+    /// My recorded runs: the first awaits this pull request's checks.
+    runs: std::sync::Mutex<Vec<RecordedRun>>,
 }
 impl AwaitedFixture {
     async fn new() -> Self {
@@ -447,15 +485,21 @@ impl AwaitedFixture {
             "awaiting_checks",
             json!({"head":head,"work_kind":"ticket","work_identity":"local://tickets/acme/team/T-1","subject":"local://tickets/acme/team/T-1"}),
         );
-        code.comment(&url, "Waiting for CI", Some(&wait))
-            .await
-            .unwrap();
+        // A ticket's run awaited the checks; it is recorded, not announced.
+        let runs = std::sync::Mutex::new(vec![RecordedRun {
+            run_id: "run-1".into(),
+            url: "local://tickets/acme/team/T-1".into(),
+            started_at: Some(Utc::now() - chrono::Duration::minutes(1)),
+            completed: true,
+            states: vec![(url.clone(), wait)],
+        }]);
         Self {
             code,
             fixture,
             url,
             head,
             base,
+            runs,
         }
     }
     async fn conclude(&self, value: &str) {
@@ -474,21 +518,38 @@ impl AwaitedFixture {
             .await
             .unwrap();
     }
+    fn history(&self) -> RunHistory {
+        RunHistory::new(self.runs.lock().unwrap().clone())
+    }
     async fn woken(&self) -> Vec<Task> {
-        let tasks = self.code.pull_request_candidates().await.unwrap();
+        let history = self.history();
+        let tasks = self.code.pull_request_candidates(&history).await.unwrap();
         for task in &tasks {
             assert_eq!(
-                self.code.refresh_pull_request(task).await.unwrap().as_ref(),
+                self.code
+                    .refresh_pull_request(task, &history)
+                    .await
+                    .unwrap()
+                    .as_ref(),
                 Some(task)
             );
         }
         tasks
     }
-    async fn notice(&self, reason: &str, extra: Value) {
-        self.code
-            .comment(&self.url, "Notice", Some(&status(reason, extra)))
-            .await
-            .unwrap();
+    /// A later run of mine on the pull request: `completed`, and left in
+    /// `reason` unless it is empty.
+    fn ran(&self, completed: bool, reason: &str, extra: Value) {
+        self.runs.lock().unwrap().push(RecordedRun {
+            run_id: "run-2".into(),
+            url: self.url.clone(),
+            started_at: Some(Utc::now()),
+            completed,
+            states: if reason.is_empty() {
+                vec![]
+            } else {
+                vec![(self.url.clone(), status(reason, extra))]
+            },
+        });
     }
     fn assert_resumes(&self, task: &Task, reason: &str) {
         assert_eq!(task.url.as_deref(), Some(self.url.as_str()));
@@ -609,7 +670,7 @@ async fn draft_pauses_check_resumption_until_ready() {
         assert!(f.woken().await.is_empty(), "{event}");
         assert!(
             f.code
-                .refresh_pull_request(&before[0])
+                .refresh_pull_request(&before[0], &f.history())
                 .await
                 .unwrap()
                 .is_none()
@@ -630,14 +691,27 @@ async fn draft_pauses_check_resumption_until_ready() {
     }
 }
 #[tokio::test]
-async fn only_next_notice_ends_wait_and_ordinary_comments_do_not() {
+async fn only_a_later_completed_run_ends_the_wait() {
     let f = AwaitedFixture::new().await;
     f.conclude("success").await;
     f.code.comment(&f.url, "CI passed", None).await.unwrap();
-    f.notice("notice", json!({})).await;
+    // A runner notice, and a run that recorded nothing (interrupted).
+    let notice = status("notice", json!({}));
+    f.code
+        .comment(&f.url, "Notice", Some(&notice))
+        .await
+        .unwrap();
+    f.ran(false, "", json!({}));
     assert_eq!(f.woken().await.len(), 1);
-    f.notice("checks_settled", json!({})).await;
+    f.ran(true, "", json!({}));
     assert!(f.woken().await.is_empty());
+    // The resumed run awaiting the checks again keeps the work waiting.
+    f.ran(
+        true,
+        "awaiting_checks",
+        json!({"head":"other","work_kind":"ticket","work_identity":"local://tickets/acme/team/T-1"}),
+    );
+    assert_eq!(f.woken().await.len(), 1);
 }
 #[tokio::test]
 async fn someone_elses_wait_does_not_resume_my_work() {
@@ -709,8 +783,7 @@ async fn resumed_rate_limited_run_waits_for_reset() {
     ] {
         let f = AwaitedFixture::new().await;
         f.conclude("success").await;
-        f.notice("rate_limited", json!({"retry_after_at":retry}))
-            .await;
+        f.ran(false, "rate_limited", json!({"retry_after_at":retry}));
         let tasks = f.woken().await;
         assert_eq!(tasks.len(), usize::from(resumed));
         if resumed {
@@ -797,18 +870,14 @@ fn repairs_resume_failed_feedback_and_have_unlimited_review_rounds() {
         let mut pr = own();
         pr.repair = repair;
         pr.unanswered = true;
-        pr.comments = vec![
-            comment(OTHER, "2026-01-02T00:00:00Z"),
-            PatrolComment {
-                status: Some(status("failed", json!({}))),
-                ..comment(ME, "2026-01-03T00:00:00Z")
-            },
-        ];
+        pr.comments = vec![comment(OTHER, "2026-01-02T00:00:00Z")];
+        pr.runs = vec![ran("2026-01-03T00:00:00Z", "failed", json!({}))];
         assert_eq!(work(&pr), repair.then_some("pull_request_feedback"));
-        pr.comments.last_mut().unwrap().status = Some(status(
+        pr.runs = vec![ran(
+            "2026-01-03T00:00:00Z",
             "rate_limited",
             json!({"retry_after_at":"2027-01-01T00:00:00Z"}),
-        ));
+        )];
         assert_eq!(work(&pr), None);
         let mut pr = theirs();
         pr.repair = repair;

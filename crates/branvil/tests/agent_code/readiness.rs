@@ -525,13 +525,17 @@ pub(super) async fn retry_main_verification(
     assert!(repair.body.contains(TEST_QUERY), "{}", repair.body);
     assert!(repair.body.contains("retry-runner"));
     assert_eq!(repair.assignee.as_ref().unwrap().name, "aiko");
-    let tasks = tickets.candidates().await.unwrap();
+    let tasks = tickets.candidates(&RunHistory::default()).await.unwrap();
     let task = tasks
         .iter()
         .find(|task| task.url.as_deref() == Some(&repair.url))
         .unwrap();
     assert!(
-        tickets.refresh(task).await.unwrap().is_some(),
+        tickets
+            .refresh(task, &RunHistory::default())
+            .await
+            .unwrap()
+            .is_some(),
         "a repair is assigned to an active agent at creation"
     );
 

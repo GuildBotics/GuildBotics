@@ -18,11 +18,30 @@ async fn ticket_create(t: &TicketAgent, tracker: &str, title: &str) -> String {
 }
 use crate::test_support::ticket_items as tracker_items;
 async fn task_for(t: &TicketAgent, url: &str) -> Option<Task> {
-    t.candidates()
+    task_after(t, url, &RunHistory::default()).await
+}
+async fn task_after(t: &TicketAgent, url: &str, history: &RunHistory) -> Option<Task> {
+    t.candidates(history)
         .await
         .unwrap()
         .into_iter()
         .find(|task| task.url.as_deref() == Some(url))
+}
+/// The member's run on `url`, started between the comments before and after
+/// it, which completed or, with `hold`, failed.
+async fn ran(url: &str, hold: Option<&WorkflowStatus>) -> RunHistory {
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let started_at = Some(chrono::Utc::now());
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    RunHistory::new(vec![RecordedRun {
+        run_id: "run".into(),
+        url: url.into(),
+        started_at,
+        completed: hold.is_none(),
+        states: hold
+            .map(|s| vec![(url.into(), s.clone())])
+            .unwrap_or_default(),
+    }])
 }
 async fn finish_task(t: &TicketAgent, url: &str) {
     let task = Task {
@@ -363,7 +382,7 @@ pub async fn ticket_board_order_contract(
         urls.push(url);
     }
     async fn order(t: &TicketAgent, urls: &[String]) -> Vec<String> {
-        t.candidates()
+        t.candidates(&RunHistory::default())
             .await
             .unwrap()
             .into_iter()
@@ -713,10 +732,13 @@ pub async fn ticket_patrol_contract(
             let child = t.create_ticket(child).await.unwrap();
             assert!(task_for(t, &child.target.url).await.is_none());
             assert!(
-                t.refresh(&Task {
-                    url: Some(child.target.url.clone()),
-                    ..Default::default()
-                })
+                t.refresh(
+                    &Task {
+                        url: Some(child.target.url.clone()),
+                        ..Default::default()
+                    },
+                    &RunHistory::default()
+                )
                 .await
                 .unwrap()
                 .is_none()
@@ -768,8 +790,17 @@ pub async fn ticket_patrol_contract(
     assert!(enabled.view.interactive);
     assert!(enabled.view.interactive_ancestor.is_none());
     assert!(task_for(t, &child).await.is_none());
-    assert!(t.refresh(&task).await.unwrap().is_none());
-    assert!(!t.can_receive_work(&child).await.unwrap());
+    assert!(
+        t.refresh(&task, &RunHistory::default())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        !t.can_receive_work(&child, &RunHistory::default())
+            .await
+            .unwrap()
+    );
     assert!(
         t.update_ticket(&child, UpdateTicket::default())
             .await
@@ -790,8 +821,17 @@ pub async fn ticket_patrol_contract(
     assert!(!disabled.view.interactive);
     assert!(disabled.view.interactive_ancestor.is_none());
     assert!(task_for(t, &child).await.is_some());
-    assert!(t.refresh(&task).await.unwrap().is_some());
-    assert!(t.can_receive_work(&child).await.unwrap());
+    assert!(
+        t.refresh(&task, &RunHistory::default())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        t.can_receive_work(&child, &RunHistory::default())
+            .await
+            .unwrap()
+    );
     t.update_ticket(
         &root,
         UpdateTicket {
@@ -824,8 +864,17 @@ pub async fn ticket_patrol_contract(
         root
     );
     assert!(task_for(t, &child).await.is_none());
-    assert!(t.refresh(&task).await.unwrap().is_none());
-    assert!(!t.can_receive_work(&child).await.unwrap());
+    assert!(
+        t.refresh(&task, &RunHistory::default())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        !t.can_receive_work(&child, &RunHistory::default())
+            .await
+            .unwrap()
+    );
     t.update_ticket(
         &parent,
         UpdateTicket {
@@ -924,11 +973,23 @@ pub async fn ticket_patrol_contract(
     assert_eq!(task.trigger_reason.as_deref(), Some("ready_lane"));
     assert!(t.move_ticket(&task, MoveLane::InProgress).await.unwrap());
     assert_eq!(ticket_detail(t, &url).await["lane"], "in_progress");
-    let refreshed = t.refresh(&task).await.unwrap().unwrap();
+    let refreshed = t
+        .refresh(&task, &RunHistory::default())
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(refreshed.status, "in_progress");
     assert_eq!(refreshed.trigger_reason.as_deref(), Some("working_lane"));
     t.comment(&url, "On it.", None).await.unwrap();
-    assert!(t.refresh(&task).await.unwrap().is_none());
+    // The member's comment alone answers nothing; the run that wrote it does.
+    assert!(
+        t.refresh(&task, &RunHistory::default())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let answered = ran(&url, None).await;
+    assert!(t.refresh(&task, &answered).await.unwrap().is_none());
     finish_task(t, &url).await;
     // Ready work waits for open blockers, while working work can continue.
     let blocker = ticket_create(t, tracker, "Open blocker").await;
@@ -972,7 +1033,7 @@ pub async fn ticket_patrol_contract(
         assert!(task.assignee.is_none());
         assert_eq!(task.trigger_reason.as_deref(), Some("issue_mention"));
         assert_eq!(
-            t.refresh(&task)
+            t.refresh(&task, &RunHistory::default())
                 .await
                 .unwrap()
                 .unwrap()
@@ -983,8 +1044,17 @@ pub async fn ticket_patrol_contract(
         assert_eq!(ticket_detail(t, &url).await, before);
         t.comment(&url, "Here is the context.", None).await.unwrap();
         driver.human_comment(&url, "Thanks.").await.unwrap();
-        assert!(t.refresh(&task).await.unwrap().is_some());
-        assert!(!t.can_receive_work(&url).await.unwrap());
+        assert!(
+            t.refresh(&task, &RunHistory::default())
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            !t.can_receive_work(&url, &RunHistory::default())
+                .await
+                .unwrap()
+        );
         let after = ticket_detail(t, &url).await;
         assert_eq!(after["lane"], before["lane"]);
         assert_eq!(after["assignee"], before["assignee"]);
@@ -999,14 +1069,15 @@ pub async fn ticket_patrol_contract(
         t.comment(&url, "Please ask for context.", None)
             .await
             .unwrap();
+        let answered = ran(&url, None).await;
         driver.human_comment(&url, &elsewhere).await.unwrap();
-        assert!(task_for(t, &url).await.is_none());
-        assert!(t.refresh(&task).await.unwrap().is_none());
+        assert!(task_after(t, &url, &answered).await.is_none());
+        assert!(t.refresh(&task, &answered).await.unwrap().is_none());
         driver
             .human_comment(&url, &format!("{mention} Here is the context."))
             .await
             .unwrap();
-        let selected = task_for(t, &url).await.unwrap();
+        let selected = task_after(t, &url, &answered).await.unwrap();
         assert!(selected.assignee.is_some());
         assert_eq!(
             selected.trigger_reason.as_deref(),
@@ -1016,7 +1087,7 @@ pub async fn ticket_patrol_contract(
                 "ready_lane"
             })
         );
-        assert!(t.refresh(&selected).await.unwrap().is_some());
+        assert!(t.refresh(&selected, &answered).await.unwrap().is_some());
         finish_task(t, &url).await;
         let url = ticket_create(t, tracker, "Pending mention survives recipients").await;
         driver.assign(&url, &actor).await.unwrap();
@@ -1038,7 +1109,12 @@ pub async fn ticket_patrol_contract(
                 "ready_lane"
             })
         );
-        assert!(t.refresh(&selected).await.unwrap().is_some());
+        assert!(
+            t.refresh(&selected, &RunHistory::default())
+                .await
+                .unwrap()
+                .is_some()
+        );
         finish_task(t, &url).await;
         let url = ticket_create(t, tracker, "Held status survives recipients").await;
         driver.assign(&url, &actor).await.unwrap();
@@ -1050,9 +1126,10 @@ pub async fn ticket_patrol_contract(
         t.comment(&url, "The run failed.", Some(&status))
             .await
             .unwrap();
+        let held = ran(&url, Some(&status)).await;
         driver.human_comment(&url, &elsewhere).await.unwrap();
-        assert!(task_for(t, &url).await.is_none());
-        assert!(t.refresh(&task).await.unwrap().is_none());
+        assert!(task_after(t, &url, &held).await.is_none());
+        assert!(t.refresh(&task, &held).await.unwrap().is_none());
         finish_task(t, &url).await;
     }
     let url = ticket_create(t, tracker, "New assignment ignores other recipient").await;
@@ -1061,7 +1138,7 @@ pub async fn ticket_patrol_contract(
     let task = task_for(t, &url).await.unwrap();
     assert_eq!(task.trigger_reason.as_deref(), Some("ready_lane"));
     assert_eq!(
-        t.refresh(&task)
+        t.refresh(&task, &RunHistory::default())
             .await
             .unwrap()
             .unwrap()
@@ -1080,11 +1157,15 @@ pub async fn ticket_patrol_contract(
     driver.assign(&url, &actor).await.unwrap();
     let assigned = task_for(t, &url).await.unwrap();
     assert_eq!(assigned.trigger_reason.as_deref(), Some("ready_lane"));
-    let refreshed = t.refresh(&mention_task).await.unwrap().unwrap();
+    let refreshed = t
+        .refresh(&mention_task, &RunHistory::default())
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(refreshed.assignee, assigned.assignee);
     assert_eq!(refreshed.trigger_reason.as_deref(), Some("ready_lane"));
     assert_eq!(
-        t.candidates()
+        t.candidates(&RunHistory::default())
             .await
             .unwrap()
             .iter()
@@ -1102,9 +1183,10 @@ pub async fn ticket_patrol_contract(
     t.comment(&url, "The run failed.", Some(&status))
         .await
         .unwrap();
+    let held = ran(&url, Some(&status)).await;
     driver.human_comment(&url, &elsewhere).await.unwrap();
-    assert!(task_for(t, &url).await.is_none());
-    assert!(t.refresh(&task).await.unwrap().is_none());
+    assert!(task_after(t, &url, &held).await.is_none());
+    assert!(t.refresh(&task, &held).await.unwrap().is_none());
     assert_eq!(ticket_detail(t, &url).await["lane"], "in_progress");
     finish_task(t, &url).await;
 }

@@ -51,6 +51,8 @@ pub(crate) enum Question<'a> {
     Between(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>),
     /// It is this member's run of this work.
     Work(&'a str, &'a Option<BTreeMap<String, String>>),
+    /// It is this member's run.
+    Member(&'a str),
     /// It is still running.
     Running,
 }
@@ -68,6 +70,7 @@ impl Question<'_> {
                         .is_none_or(|t| t >= *start)
             }
             Self::Work(member, identity) => keys.member == *member && keys.identity == **identity,
+            Self::Member(member) => keys.member == *member,
             Self::Running => keys.running,
         }
     }
@@ -148,7 +151,7 @@ impl RunIndex {
         // Deciding on work fails when the records cannot be listed, as the
         // full scan of `RunStore::records` did; the screens' reads skip them.
         let dirs = match question {
-            Question::Work(..) => crate::activity::children(&self.records)?,
+            Question::Work(..) | Question::Member(..) => crate::activity::children(&self.records)?,
             _ => crate::activity::readable_children(&self.records),
         };
         let mut ids = vec![];

@@ -46,6 +46,19 @@ pub struct PatrolPullRequest {
     pub reviews: Vec<PatrolReview>,
     pub comments: Vec<PatrolComment>,
     pub threads: Vec<PatrolThread>,
+    /// The member's recorded runs on the pull request, the earliest start
+    /// first.
+    pub runs: Vec<RecordedRun>,
+}
+impl PatrolPullRequest {
+    /// The member's latest run whose outcome still stands on the pull
+    /// request: a result, a failure, or a rate limit not yet over.
+    fn standing(&self, now: DateTime<Utc>) -> Option<&RecordedRun> {
+        self.runs
+            .iter()
+            .rev()
+            .find(|r| r.completed || r.hold(&self.url).is_some_and(|s| s.holds_selection(now)))
+    }
 }
 fn last_spoken<'a>(pr: &'a PatrolPullRequest, me: &str) -> &'a str {
     pr.comments
@@ -95,20 +108,10 @@ fn reviewed_heads<'a>(pr: &'a PatrolPullRequest, me: &str, since: &str) -> BTree
         .map(|r| r.commit_oid.as_str())
         .collect()
 }
+/// The heads `me` reviewed since the pull request last became ready for
+/// review: marking it ready after the limit drafted it starts the count over.
 pub fn review_rounds<'a>(pr: &'a PatrolPullRequest, me: &str) -> BTreeSet<&'a str> {
-    let restart = pr
-        .comments
-        .iter()
-        .filter(|c| {
-            c.status
-                .as_ref()
-                .is_some_and(|s| s.reason() == WorkflowStatusReason::ReviewLimit)
-        })
-        .map(|c| c.created_at.as_str())
-        .chain([pr.ready_at.as_str()])
-        .max()
-        .unwrap_or("");
-    reviewed_heads(pr, me, restart)
+    reviewed_heads(pr, me, &pr.ready_at)
 }
 /// `limit` is the heads `me` reviews before automatic re-review stops (the
 /// repository's `review_rounds`).
@@ -121,14 +124,11 @@ pub fn pull_request_work(
     if !pr.open || pr.is_draft {
         return None;
     }
-    if let Some(latest) = pr.comments.iter().rev().find(|c| {
-        c.author == me
-            && c.status
-                .as_ref()
-                .is_none_or(|s| s.reason() != WorkflowStatusReason::Notice)
-    }) && latest.status.as_ref().is_some_and(|s| {
-        s.holds_selection(now) && !(pr.repair && s.reason() == WorkflowStatusReason::Failed)
-    }) {
+    if let Some(latest) = pr.standing(now)
+        && latest.hold(&pr.url).is_some_and(|s| {
+            s.holds_selection(now) && !(pr.repair && s.reason() == WorkflowStatusReason::Failed)
+        })
+    {
         let lifted = pr
             .comments
             .iter()
@@ -147,9 +147,12 @@ pub fn pull_request_work(
                     .map(|t| t.last_created_at.as_str()),
             )
             .chain([pr.ready_at.as_str()])
-            .max()
-            .unwrap_or("");
-        if lifted <= latest.created_at.as_str() {
+            .filter_map(gb_base::service::parse_timestamp)
+            .max();
+        if latest
+            .started_at
+            .is_none_or(|started| lifted.is_none_or(|lifted| lifted <= started))
+        {
             return None;
         }
     }
@@ -188,22 +191,9 @@ pub async fn patrol(
     limit: u32,
 ) -> Option<Task> {
     let awaited = pr
-        .comments
-        .iter()
-        .filter(|c| c.author == me)
-        .filter_map(|c| c.status.as_ref())
-        .rfind(|s| match s.reason() {
-            WorkflowStatusReason::Notice => false,
-            WorkflowStatusReason::RateLimited => s.holds_selection(now),
-            _ => true,
-        })
-        .filter(|s| {
-            s.reason() == WorkflowStatusReason::AwaitingChecks
-                && pr.author == me
-                && pr.open
-                && !pr.is_draft
-                && !pr.head_oid.is_empty()
-        });
+        .standing(now)
+        .and_then(|r| r.state(&pr.url, &[WorkflowStatusReason::AwaitingChecks]))
+        .filter(|_| pr.author == me && pr.open && !pr.is_draft && !pr.head_oid.is_empty());
     let mut work = pull_request_work(pr, me, now, limit);
     if work.is_none() {
         let status = awaited?;
