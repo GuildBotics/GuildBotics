@@ -6,6 +6,7 @@ en:
   member_version_mismatch: "CLI and server versions differ. Restart the server after updating its checkout, and use the CLI of the same checkout."
   member_workspace_argument: "Pass a workspace ID; --workspace is resolved by the client."
   member_request_too_large: "The member transport request exceeds its size limit or has no metadata."
+  member_attachment_too_large: "A ticket image may be at most 10 MiB."
   cli_agent_usage_failed: "Could not retrieve %{label} usage. The cause has not been identified. Check again or open the error details in the tool's settings."
   command_workspace_changing: "The server's workspace is being switched. Try again after it finishes."
   command_cancelled: "The run was cancelled because the service or the server stopped. Its record shows how far it got."

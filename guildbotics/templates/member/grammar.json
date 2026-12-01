@@ -1539,6 +1539,37 @@
     "content_required": false,
     "help": "Download a size-limited file the ticket refers to, by the id its ticket_attachments read gave it, as a file of the destination named as it was attached; remove repository files after reading."
   },
+  "ticket attachment upload": {
+    "options": [
+      {
+        "spelling": "--person",
+        "required": true
+      },
+      {
+        "spelling": "--repo",
+        "required": true,
+        "help": "Ticket repository path, for example acme/demo."
+      },
+      {
+        "spelling": "--file",
+        "required": true,
+        "path": "upload",
+        "help": "Local PNG, JPEG, GIF, or WebP image of at most 10 MiB. In a workflow, use a path in the isolated environment."
+      },
+      {
+        "spelling": "--format",
+        "default": "json",
+        "choices": [
+          "json",
+          "markdown"
+        ],
+        "help": "JSON includes the image URL and Markdown. Markdown prints only the snippet. Paste the snippet into the content of ticket create, ticket update, or ticket comment."
+      }
+    ],
+    "read_only": false,
+    "content_required": false,
+    "help": "Upload an image to the ticket repository and return Markdown for a ticket body or comment."
+  },
   "ticket reaction add": {
     "options": [
       {

@@ -11,7 +11,7 @@ use tracing::{Instrument, info_span};
 use super::{OwnerClient, PROOF_TIMEOUT, checked};
 use crate::{
     i18n,
-    member_protocol::{MemberRequest, Result as Reply},
+    member_protocol::{MAX_ATTACHMENT, MemberRequest, Result as Reply},
 };
 use std::time::Duration;
 
@@ -119,10 +119,16 @@ pub async fn run(mut arguments: Vec<String>) -> anyhow::Result<u8> {
     if download {
         request.arguments.extend(["--format".into(), "json".into()]);
     }
-    let response = client
-        .post("/member/run", &request)
-        .instrument(info_span!(target: "member_timing", "run_headers"))
-        .await?;
+    let response = if let Some(path) = plan["attachment_file"].as_str() {
+        client
+            .upload_attachment(&mut request, Path::new(path))
+            .await?
+    } else {
+        client
+            .post("/member/run", &request)
+            .instrument(info_span!(target: "member_timing", "run_headers"))
+            .await?
+    };
     let (mut result, mut response) = client
         .header(response)
         .instrument(info_span!(target: "member_timing", "run_result"))
@@ -421,6 +427,48 @@ impl Client {
         .await
     }
 
+    async fn upload_attachment(
+        &self,
+        request: &mut MemberRequest,
+        path: &Path,
+    ) -> anyhow::Result<reqwest::Response> {
+        let read_error = || {
+            anyhow::anyhow!(i18n::t(
+                self.language,
+                "cli.member.attachment_upload_read",
+                &[]
+            ))
+        };
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(read_error)?;
+        anyhow::ensure!(
+            path.metadata().is_ok_and(|metadata| metadata.is_file()),
+            read_error()
+        );
+        request.data.insert("attachment_name".into(), name.into());
+        let mut body = serde_json::to_vec(request)?;
+        body.push(b'\n');
+        let header_len = body.len();
+        std::fs::File::open(path)
+            .and_then(|file| file.take(MAX_ATTACHMENT as u64 + 1).read_to_end(&mut body))
+            .map_err(|_| read_error())?;
+        anyhow::ensure!(
+            body.len() - header_len <= MAX_ATTACHMENT,
+            i18n::t(self.language, "cli.member.attachment_upload_size", &[])
+        );
+        checked(
+            self.owner
+                .request(reqwest::Method::POST, "/member/run")
+                .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                .body(body)
+                .send()
+                .await?,
+        )
+        .await
+    }
+
     async fn header(&self, mut response: reqwest::Response) -> anyhow::Result<(Reply, Stream)> {
         let mut metadata = Vec::new();
         while let Some(bytes) = response.chunk().await? {
@@ -486,6 +534,66 @@ struct Stream {
 mod tests {
     use super::*;
     use axum::{Router, http::StatusCode, response::IntoResponse, routing::get};
+
+    #[tokio::test]
+    async fn attachment_upload_sends_the_local_basename_and_binary_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("画面 [1].png");
+        let mut image = vec![0; MAX_ATTACHMENT];
+        image[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        std::fs::write(&path, &image).unwrap();
+        let app = Router::new().route(
+            "/-/guildbotics/api/member/run",
+            axum::routing::post(async |request: axum::extract::Request| {
+                assert_eq!(
+                    request.headers()["content-type"],
+                    "application/octet-stream"
+                );
+                let body = axum::body::to_bytes(request.into_body(), MAX_ATTACHMENT + 1024)
+                    .await
+                    .unwrap();
+                let split = body.iter().position(|&b| b == b'\n').unwrap();
+                let request: MemberRequest = serde_json::from_slice(&body[..split]).unwrap();
+                assert_eq!(request.data["attachment_name"], "画面 [1].png");
+                assert_eq!(body.len() - split - 1, MAX_ATTACHMENT);
+                assert_eq!(&body[split + 1..split + 9], b"\x89PNG\r\n\x1a\n");
+                "{}\n"
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let base = format!(
+            "http://{}/-/guildbotics/api",
+            listener.local_addr().unwrap()
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = Client {
+            owner: OwnerClient {
+                http: super::super::http().unwrap(),
+                base,
+                token: "fixture".into(),
+                language: "en",
+            },
+            language: "en",
+        };
+        let mut request: MemberRequest = serde_json::from_value(json!({
+            "version": "fixture",
+            "workspace_id": "workspace",
+            "arguments": ["ticket", "attachment", "upload"]
+        }))
+        .unwrap();
+        client.upload_attachment(&mut request, &path).await.unwrap();
+        server.abort();
+
+        image.push(0);
+        std::fs::write(&path, image).unwrap();
+        let error = client
+            .upload_attachment(&mut request, &path)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("10 MiB"));
+    }
 
     #[tokio::test]
     async fn remote_workspace_guidance_distinguishes_health_failure_from_missing_selection() {

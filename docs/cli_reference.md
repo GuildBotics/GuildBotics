@@ -86,6 +86,7 @@ For workspace setup and examples, see the [README](../README.md).
 - [`guildbotics member ticket`](#guildbotics-member-ticket)
 - [`guildbotics member ticket attachment`](#guildbotics-member-ticket-attachment)
 - [`guildbotics member ticket attachment download`](#guildbotics-member-ticket-attachment-download)
+- [`guildbotics member ticket attachment upload`](#guildbotics-member-ticket-attachment-upload)
 - [`guildbotics member ticket comment`](#guildbotics-member-ticket-comment)
 - [`guildbotics member ticket create`](#guildbotics-member-ticket-create)
 - [`guildbotics member ticket reaction`](#guildbotics-member-ticket-reaction)
@@ -525,7 +526,7 @@ Usage: guildbotics member [OPTIONS]
   pr  Read, open, update, comment on, and review pull requests, react to their comments and reviews, and download their CI artifacts.
   repo-info  Read information about the repository as a whole.
   task  Completion records of runs other than a chat event's.
-  ticket  Read, create, update, and comment on tickets, react to their comments, and download their attachments.
+  ticket  Read, create, update, and comment on tickets, react to their comments, and transfer their attachments.
   --workspace <PATH>  Require the server to have this workspace selected
   --help  Print help
 ```
@@ -1241,7 +1242,7 @@ Usage: guildbotics member task status [OPTIONS]
 ### guildbotics member ticket
 
 ```text
-Read, create, update, and comment on tickets, react to their comments, and download their attachments.
+Read, create, update, and comment on tickets, react to their comments, and transfer their attachments.
 
 Usage: guildbotics member ticket [OPTIONS]
   attachment  Attachment operations.
@@ -1260,6 +1261,7 @@ Attachment operations.
 
 Usage: guildbotics member ticket attachment [OPTIONS]
   download  Download a size-limited file the ticket refers to, by the id its ticket_attachments read gave it, as a file of the destination named as it was attached; remove repository files after reading.
+  upload  Upload an image to the ticket repository and return Markdown for a ticket body or comment.
   --help  Print help
 ```
 
@@ -1274,6 +1276,19 @@ Usage: guildbotics member ticket attachment download [OPTIONS]
   --id <VALUE>  The id the ticket's ticket_attachments read gave the attachment. [required]
   --dest <VALUE> [default: .]  Directory to write the file into. Defaults to the current directory. Remove downloaded files after reading when this is inside a repository.
   --format <json|markdown> [default: json]  Output format.
+  --help  Print help
+```
+
+### guildbotics member ticket attachment upload
+
+```text
+Upload an image to the ticket repository and return Markdown for a ticket body or comment.
+
+Usage: guildbotics member ticket attachment upload [OPTIONS]
+  --person <VALUE>  Person ID or name of the member. [required]
+  --repo <VALUE>  Ticket repository path, for example acme/demo. [required]
+  --file <VALUE>  Local PNG, JPEG, GIF, or WebP image of at most 10 MiB. In a workflow, use a path in the isolated environment. [required]
+  --format <json|markdown> [default: json]  JSON includes the image URL and Markdown. Markdown prints only the snippet. Paste the snippet into the content of ticket create, ticket update, or ticket comment.
   --help  Print help
 ```
 

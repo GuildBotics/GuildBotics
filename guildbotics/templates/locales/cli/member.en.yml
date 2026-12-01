@@ -49,6 +49,8 @@ en:
   artifact_symlink: "Artifact contains an unsupported symlink. %{path}"
   artifact_too_large: "Expanded artifact exceeds the 100 MiB byte limit. %{size} / %{limit}"
   attachment_name: "Attachment has no safe file name."
+  attachment_upload_read: "Could not read the image. Pass a readable file with --file."
+  attachment_upload_size: "A ticket image may be at most 10 MiB."
   catalog_command_missing: "No entry in the member capability catalog for this command."
   chat_channel_missing: "Chat channel was not found. %{name}"
   chat_channel_required: "Either channel_id or channel_name is required."

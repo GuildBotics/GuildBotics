@@ -88,6 +88,15 @@ fn iso_time(value: &str) -> anyhow::Result<chrono::DateTime<chrono::Utc>> {
 
 impl Session<'_> {
     pub async fn execute(&self, arguments: &[String], stdin: &str) -> anyhow::Result<Answer> {
+        self.execute_with_attachment(arguments, stdin, None).await
+    }
+
+    pub(super) async fn execute_with_attachment(
+        &self,
+        arguments: &[String],
+        stdin: &str,
+        attachment: Option<(Option<String>, Vec<u8>)>,
+    ) -> anyhow::Result<Answer> {
         let p = command::parse(arguments)?;
         if p.help || p.command == "help" {
             return Ok(Answer {
@@ -327,6 +336,23 @@ impl Session<'_> {
                 );
                 answer.download = Some(download.content);
                 value(download.metadata)?
+            }
+            "ticket attachment upload" => {
+                let (name, bytes) =
+                    attachment.ok_or_else(|| invalid("cli.member.attachment_upload_read"))?;
+                let image = r.upload_attachment(p.text("repo"), name, bytes).await?;
+                let alt = image
+                    .name
+                    .replace('\\', "\\\\")
+                    .replace('[', "\\[")
+                    .replace(']', "\\]");
+                let markdown = format!("![{alt}]({})", image.url);
+                if answer.format == "markdown" {
+                    answer.text = Some(markdown.clone());
+                }
+                let mut result = value(image)?;
+                result["markdown"] = markdown.into();
+                result
             }
             command if command.starts_with("memory ") => {
                 let memory = self
