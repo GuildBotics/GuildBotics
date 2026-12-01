@@ -1312,6 +1312,70 @@ mod tests {
     }
 
     #[cfg(feature = "server")]
+    #[tokio::test(start_paused = true)]
+    async fn an_interrupted_runner_that_returns_nothing_is_stopped_after_the_grace() {
+        use super::super::{
+            execution,
+            relay::tests::{TestRelay, paired_relays},
+        };
+
+        let relay_stop = CancellationToken::new();
+        let mut drivers = tokio::task::JoinSet::new();
+        let TestRelay {
+            hub,
+            mut hub_in,
+            mut runner_in,
+            ..
+        } = paired_relays(BTreeSet::new(), &relay_stop, &mut drivers).await;
+        let stop = runtime::Stop::default();
+        let commands = guest_process::Channel::new();
+        stop.interrupted.cancel();
+        let started = tokio::time::Instant::now();
+        let hub_side = execution::run_commands(&hub, &mut hub_in, &commands, &stop, None, None);
+        // The runner reads what the Hub asks and never answers.
+        let runner_side = async {
+            let mut seen = vec![];
+            while seen.len() < 2 {
+                let packet = runner_in.recv().await.unwrap();
+                seen.push(match wire::decode(&packet).unwrap() {
+                    (Control::Interrupt, []) => ("interrupt", started.elapsed()),
+                    (Control::Stop, []) => ("stop", started.elapsed()),
+                    _ => panic!("unexpected control"),
+                });
+            }
+            seen
+        };
+        let (result, seen) = tokio::join!(hub_side, runner_side);
+        let grace = runtime::INTERRUPT_GRACE + Duration::from_secs(60);
+        // The deadlines are wall-clock instants, so they land within a
+        // moment of the paused clock.
+        let near = |at: Duration, expected: Duration| {
+            at >= expected && at < expected + Duration::from_secs(1)
+        };
+        assert_eq!(
+            seen.iter().map(|(control, _)| *control).collect::<Vec<_>>(),
+            ["interrupt", "stop"]
+        );
+        assert!(near(seen[0].1, Duration::ZERO), "{seen:?}");
+        assert!(near(seen[1].1, grace), "{seen:?}");
+        // The Hub gives up as it does on a stop; the run, which no forced
+        // stop cancelled, is said to be interrupted for the stop by
+        // `dispatch_prepared`.
+        assert!(matches!(
+            result,
+            Err(crate::dispatcher::DispatchFailure::Cancelled)
+        ));
+        // It gave up only after the stop (how long it then waits is
+        // wall-clock time, which the paused clock does not follow).
+        assert!(started.elapsed() >= grace);
+        assert!(!stop.cancelled.is_cancelled());
+        relay_stop.cancel();
+        while let Some(result) = drivers.join_next().await {
+            result.unwrap();
+        }
+    }
+
+    #[cfg(feature = "server")]
     #[tokio::test]
     async fn a_forced_stop_takes_the_result_without_waiting_for_an_accepted_write() {
         use super::super::{

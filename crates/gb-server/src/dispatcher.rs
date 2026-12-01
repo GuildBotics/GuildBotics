@@ -325,11 +325,15 @@ impl Dispatcher {
             }
         });
         // However the interrupted run ended short of its work -- its entry
-        // replied after saving the turn, or was killed after the grace -- it
-        // is no failure of the work, which its next run resumes.
+        // replied after saving the turn, was killed after the grace, or its
+        // runner was stopped when it returned nothing -- it is no failure of
+        // the work, which its next run resumes. Only a forced stop, which
+        // cancelled it, says it was cancelled.
         match result {
             Err(error)
-                if interrupted.is_cancelled() && !matches!(error, DispatchFailure::Cancelled) =>
+                if interrupted.is_cancelled()
+                    && !(cancelled.is_cancelled()
+                        && matches!(error, DispatchFailure::Cancelled)) =>
             {
                 Err(DispatchFailure::InterruptedForStop)
             }
@@ -626,6 +630,7 @@ mod tests {
         struct Run {
             ends: Mutex<Option<Result<CommandReply, DispatchFailure>>>,
             interrupt: bool,
+            force: bool,
             started: Mutex<bool>,
         }
         impl Driver for Run {
@@ -633,12 +638,15 @@ mod tests {
                 &'a self,
                 _: &'a Dispatcher,
                 command: Command,
-                _: &'a CancellationToken,
+                cancelled: &'a CancellationToken,
             ) -> crate::service::Pending<'a, Result<CommandReply, DispatchFailure>> {
                 Box::pin(async move {
                     *self.started.lock().unwrap() = true;
                     if self.interrupt {
                         command.interrupted.cancel();
+                    }
+                    if self.force {
+                        cancelled.cancel();
                     }
                     self.ends.lock().unwrap().take().unwrap()
                 })
@@ -678,7 +686,16 @@ mod tests {
             ),
             // The work was done before the interrupt reached it.
             (false, true, replied(), None),
-            // A forced stop is still a cancellation.
+            // Its runner returned nothing and was stopped when the grace ran
+            // out: the run ends cancelled, but no forced stop cancelled it.
+            (
+                false,
+                true,
+                Err(DispatchFailure::Cancelled),
+                Some("InterruptedForStop"),
+            ),
+            // A forced stop, which cancelled it, is still a cancellation (the
+            // only case below that forces).
             (
                 false,
                 true,
@@ -693,6 +710,7 @@ mod tests {
             let run = Arc::new(Run {
                 ends: Mutex::new(Some(ends)),
                 interrupt: during,
+                force: expected == Some("Cancelled"),
                 started: Mutex::new(false),
             });
             let dispatcher = Dispatcher {
