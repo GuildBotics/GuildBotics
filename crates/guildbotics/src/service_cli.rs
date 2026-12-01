@@ -111,7 +111,7 @@ pub async fn hub_probe(ready: bool) -> anyhow::Result<u8> {
 /// service state the server reported on accepting the stop is written there.
 /// The Hub's update script is newer than the build it stops, so it passes the
 /// request where a build without it ignores it, not as an argument.
-pub async fn stop(force: bool) -> anyhow::Result<()> {
+pub async fn stop(force: bool, interrupt: bool) -> anyhow::Result<()> {
     let service_state =
         std::env::var_os("GUILDBOTICS_HUB_SERVICE_STATE").filter(|path| !path.is_empty());
     let language = client::language().await;
@@ -124,17 +124,16 @@ pub async fn stop(force: bool) -> anyhow::Result<()> {
     let still_running =
         || gb_server::running(&data, language).map(|owner| owner.as_ref() == Some(&running));
     let reason = std::env::var("GUILDBOTICS_HUB_STOP_REASON").unwrap_or_else(|_| "stop".into());
+    let mut body = json!({"force": force, "reason": reason});
+    if interrupt {
+        // Only asked when used, so the other stops read as any build reads them.
+        body["interrupt"] = true.into();
+    }
     let request = async {
         let owner = OwnerClient::connect(&data, running.port, language)
             .await?
             .ok_or_else(|| anyhow::anyhow!(text("runtime.service_lock.api_unavailable")))?;
-        owner
-            .post(
-                "/shutdown",
-                Some(&json!({"force": force, "reason": reason})),
-                None,
-            )
-            .await
+        owner.post("/shutdown", Some(&body), None).await
     }
     .await;
     if let Some(path) = service_state {

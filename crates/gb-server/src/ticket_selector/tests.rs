@@ -1252,6 +1252,34 @@ async fn cancellation_and_unavailable_autonomous_work_leave_no_failure_comment()
 }
 
 #[tokio::test]
+async fn work_interrupted_for_a_stop_leaves_no_comment_hold_notice_or_completion() {
+    // The work's next run resumes it, so nothing on the ticket answers it.
+    let f = Fixture::new().await;
+    let task = f.task().await;
+    *f.runner.failure.lock().unwrap() = Some(DispatchFailure::InterruptedForStop);
+    let selector = f.selector("routine");
+    let trace = f.trace("routine");
+    assert!(matches!(
+        selector
+            .run(&task, selector.invocation(&task).unwrap(), &trace, 5)
+            .await,
+        Err(DispatchFailure::InterruptedForStop)
+    ));
+    assert!(f.comments(&task).await.is_empty());
+    assert!(f.runner.stops.lock().unwrap().is_empty());
+    assert!(f.runner.said.lock().unwrap().is_empty());
+    assert_eq!(*f.runner.completed.lock().unwrap(), 0);
+    assert!(
+        f.runner
+            .evidence
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|e| e["type"] != HELD)
+    );
+}
+
+#[tokio::test]
 async fn rate_limit_settles_without_worker_failure_or_work_stop_and_preserves_reset() {
     let f = Fixture::new().await;
     let task = f.task().await;

@@ -101,6 +101,9 @@ impl Shutdown {
 #[derive(Default)]
 pub(crate) struct ShutdownRequest {
     force: bool,
+    /// Interrupt the agent turns of the work the patrol starts again, rather
+    /// than wait for them; everything else, CI included, is still waited for.
+    interrupt: bool,
     reason: Option<crate::hub_status::Kind>,
 }
 
@@ -121,7 +124,11 @@ pub(crate) async fn shutdown(
             "starting" | "running"
         )
     } else {
-        selected.service.resume_on_shutdown().await
+        let running = selected.service.resume_on_shutdown().await;
+        if body.interrupt {
+            selected.service.execution.interrupt();
+        }
+        running
     };
     api.shutdown.request(body.force);
     (
@@ -710,6 +717,37 @@ mod tests {
         assert!(api.shutdown.cancel.is_cancelled());
         assert!(generation.cancelled.is_cancelled());
         drop(gate);
+    }
+
+    #[tokio::test]
+    async fn only_an_interrupting_shutdown_interrupts_patrol_work_and_none_cancels_ci() {
+        for (force, interrupt) in [(false, false), (false, true), (true, false)] {
+            let root = tempfile::tempdir().unwrap();
+            let api = Arc::new(api::Api::for_test_with(
+                root.path(),
+                api::Selected::default(),
+                root.path(),
+                7878,
+                "fixture",
+            ));
+            let generation = api.selected().service.execution.generation();
+            let (status, _) = shutdown(
+                axum::extract::State(api.clone()),
+                api::Body(ShutdownRequest {
+                    force,
+                    interrupt,
+                    ..Default::default()
+                }),
+            )
+            .await;
+            assert_eq!(status, axum::http::StatusCode::ACCEPTED);
+            assert!(api.shutdown.stop.is_cancelled());
+            assert_eq!(generation.interrupted.is_cancelled(), interrupt);
+            // Interrupting turns waits for everything else, CI included, as
+            // a graceful stop does; only a forced stop cancels.
+            assert_eq!(api.shutdown.cancel.is_cancelled(), force);
+            assert_eq!(generation.cancelled.is_cancelled(), force);
+        }
     }
 
     #[tokio::test]

@@ -58,6 +58,9 @@ pub enum DispatchFailure {
     InvalidCommand(String),
     Cancelled,
     Interrupted,
+    /// The host interrupted the run for the server to stop; the work's next
+    /// run resumes its conversation.
+    InterruptedForStop,
     RunnersDisabled,
     RunnerCapacity(CapacityRefusal),
     Service(gb_base::service::ServiceError),
@@ -87,14 +90,20 @@ impl DispatchFailure {
             | Self::ContextUnavailable(reason) => Some(reason.clone()),
             Self::RunnerCapacity(reason) => Some(reason.render(language)),
             Self::Service(error) => Some(service_reason(error, language)),
-            Self::Guest(_) | Self::Cancelled | Self::Interrupted | Self::RunnersDisabled => None,
+            Self::Guest(_)
+            | Self::Cancelled
+            | Self::Interrupted
+            | Self::InterruptedForStop
+            | Self::RunnersDisabled => None,
         }
     }
 
     pub fn deferred(&self, source: &str) -> bool {
         source != "manual"
-            && (matches!(self, Self::RunnersDisabled | Self::Interrupted)
-                || matches!(self, Self::Service(error) if error.is_unavailable()))
+            && (matches!(
+                self,
+                Self::RunnersDisabled | Self::Interrupted | Self::InterruptedForStop
+            ) || matches!(self, Self::Service(error) if error.is_unavailable()))
     }
 }
 impl gb_observability::Failure for DispatchFailure {
@@ -108,6 +117,7 @@ impl gb_observability::Failure for DispatchFailure {
             Self::ContextUnavailable(_) => "ThreadContextUnavailableError".into(),
             Self::Cancelled => "CancelledError".into(),
             Self::Interrupted => "InterruptedError".into(),
+            Self::InterruptedForStop => "InterruptedForStopError".into(),
             Self::Service(error) => if error.is_unavailable() {
                 "ServiceUnavailable"
             } else if error.is_not_found() {
@@ -125,6 +135,7 @@ impl gb_observability::Failure for DispatchFailure {
         match self {
             Self::Cancelled => "cancelled",
             Self::Interrupted => "member_runner_interrupted",
+            Self::InterruptedForStop => "interrupted_for_stop",
             Self::RunnersDisabled => "member_runners_disabled",
             Self::RunnerCapacity(_) => "member_runner_capacity",
             Self::Guest(failure)
@@ -273,6 +284,7 @@ impl Dispatcher {
             args: words.collect(),
             cwd,
             pipe: String::new(),
+            interrupted: Default::default(),
             invocation: Some(invocation),
         })
     }
@@ -299,16 +311,34 @@ impl Dispatcher {
         let awake = tokio::select! {
             biased;
             () = cancelled.cancelled() => return Err(DispatchFailure::Cancelled),
+            () = command.interrupted.cancelled() => return Err(DispatchFailure::InterruptedForStop),
             awake = crate::keep_awake::CommandHold::acquire(&self.workspace) => awake,
         };
+        let interrupted = command.interrupted.clone();
         let result = self.driver.execute(self, command, cancelled).await;
         awake.finish().await;
-        let mut reply = result?;
-        trace.command_output(&name, &person, &reply.text_output);
-        if let Some(failure) = reply.failure.take() {
-            return Err(DispatchFailure::Guest(Box::new(failure)));
+        let result = result.and_then(|mut reply| {
+            trace.command_output(&name, &person, &reply.text_output);
+            match reply.failure.take() {
+                Some(failure) => Err(DispatchFailure::Guest(Box::new(failure))),
+                None => Ok(reply),
+            }
+        });
+        // However the interrupted run ended short of its work -- its entry
+        // replied after saving the turn, was killed after the grace, or its
+        // runner was stopped when it returned nothing -- it is no failure of
+        // the work, which its next run resumes. Only a forced stop, which
+        // cancelled it, says it was cancelled.
+        match result {
+            Err(error)
+                if interrupted.is_cancelled()
+                    && !(cancelled.is_cancelled()
+                        && matches!(error, DispatchFailure::Cancelled)) =>
+            {
+                Err(DispatchFailure::InterruptedForStop)
+            }
+            result => result,
         }
-        Ok(reply)
     }
 
     async fn dispatch_native(
@@ -426,7 +456,13 @@ impl Dispatcher {
         } else {
             Work::hub_only(allocation)
         };
-        let (placement, registration) = hub.reserve(branvil, request, cancelled).await?;
+        // A run still waiting for a machine when the stop interrupts it has
+        // nothing to save, and leaves its place in the queue.
+        let (placement, registration) = tokio::select! {
+            biased;
+            () = command.interrupted.cancelled() => return Err(DispatchFailure::InterruptedForStop),
+            reserved = hub.reserve(branvil, request, cancelled) => reserved?,
+        };
         Ok(Some((placement, registration)))
     }
 
@@ -587,6 +623,142 @@ mod tests {
             crate::keep_awake::wait_released(&count).await;
         }
     }
+    #[tokio::test]
+    async fn a_run_interrupted_for_a_stop_is_no_failure_of_its_work() {
+        use std::sync::Mutex;
+        /// Ends as `ends` says, after the stop interrupted the run (or not).
+        struct Run {
+            ends: Mutex<Option<Result<CommandReply, DispatchFailure>>>,
+            interrupt: bool,
+            force: bool,
+            started: Mutex<bool>,
+        }
+        impl Driver for Run {
+            fn execute<'a>(
+                &'a self,
+                _: &'a Dispatcher,
+                command: Command,
+                cancelled: &'a CancellationToken,
+            ) -> crate::service::Pending<'a, Result<CommandReply, DispatchFailure>> {
+                Box::pin(async move {
+                    *self.started.lock().unwrap() = true;
+                    if self.interrupt {
+                        command.interrupted.cancel();
+                    }
+                    if self.force {
+                        cancelled.cancel();
+                    }
+                    self.ends.lock().unwrap().take().unwrap()
+                })
+            }
+        }
+        let guest = |kind: &str| {
+            Err(DispatchFailure::Guest(Box::new(
+                serde_json::from_value(json!({"command":false,"type":kind,"message":"ended"}))
+                    .unwrap(),
+            )))
+        };
+        let replied = || Ok(serde_json::from_value(json!({"text_output":"done"})).unwrap());
+        let killed = || {
+            Err(DispatchFailure::Environment(Failure::Command(
+                Sentence::key("cli.server.member_runner_interrupted"),
+            )))
+        };
+        let root = tempfile::tempdir().unwrap();
+        let native = crate::member::native::tests::fixture(root.path());
+        // (interrupted before the run, by the stop during it, how it ended) ->
+        // what the run is said to have ended with.
+        for (before, during, ends, expected) in [
+            // Its entry replied after saving the turn, or was killed after
+            // the grace: the work is left to its next run either way.
+            (
+                false,
+                true,
+                guest("InterruptedForStop"),
+                Some("InterruptedForStop"),
+            ),
+            (false, true, killed(), Some("InterruptedForStop")),
+            (
+                false,
+                true,
+                guest("CommandError"),
+                Some("InterruptedForStop"),
+            ),
+            // The work was done before the interrupt reached it.
+            (false, true, replied(), None),
+            // Its runner returned nothing and was stopped when the grace ran
+            // out: the run ends cancelled, but no forced stop cancelled it.
+            (
+                false,
+                true,
+                Err(DispatchFailure::Cancelled),
+                Some("InterruptedForStop"),
+            ),
+            // A forced stop, which cancelled it, is still a cancellation (the
+            // only case below that forces).
+            (
+                false,
+                true,
+                Err(DispatchFailure::Cancelled),
+                Some("Cancelled"),
+            ),
+            // A run the stop did not interrupt fails as it did.
+            (false, false, guest("CommandError"), Some("Guest")),
+            // A run the patrol starts after the stop asked never runs.
+            (true, false, replied(), Some("InterruptedForStop")),
+        ] {
+            let run = Arc::new(Run {
+                ends: Mutex::new(Some(ends)),
+                interrupt: during,
+                force: expected == Some("Cancelled"),
+                started: Mutex::new(false),
+            });
+            let dispatcher = Dispatcher {
+                keychain: native.keychain.clone(),
+                driver: run.clone(),
+                host: Arc::new(Host {
+                    data: native.data.clone(),
+                    home: root.path().join("home"),
+                    package: native.package.clone(),
+                    identity_root: native.identity_root.clone(),
+                }),
+                workspace: native.workspace.clone(),
+                member: None,
+                remote: None,
+            };
+            let trace = Trace::open(
+                &gb_observability::Diagnostics::open(&native.workspace),
+                "routine",
+            );
+            let invocation = serde_json::from_value(json!({"command":"workflows/ticket_driven_workflow","person_id":"aiko","source":"routine","trigger_type":"ticket","payload":{},"work":{"kind":"ticket","identity":"T1"}})).unwrap();
+            let command = dispatcher
+                .prepare("workflows/ticket_driven_workflow", invocation, trace.id())
+                .await
+                .unwrap();
+            if before {
+                command.interrupted.cancel();
+            }
+            let result = dispatcher
+                .dispatch_prepared(command, &trace, &CancellationToken::new())
+                .await;
+            let said = match &result {
+                Ok(_) => None,
+                Err(DispatchFailure::InterruptedForStop) => Some("InterruptedForStop"),
+                Err(DispatchFailure::Cancelled) => Some("Cancelled"),
+                Err(DispatchFailure::Guest(_)) => Some("Guest"),
+                Err(other) => panic!("unexpected end: {other:?}"),
+            };
+            assert_eq!(said, expected);
+            assert_eq!(*run.started.lock().unwrap(), !before);
+            if let Err(error) = &result {
+                // No failure: the patrol defers it, and alerts nobody.
+                assert_eq!(
+                    error.deferred("routine"),
+                    matches!(error, DispatchFailure::InterruptedForStop)
+                );
+            }
+        }
+    }
     #[test]
     fn wrapped_cli_authentication_and_explicit_cancellation_keep_their_alert_codes() {
         use gb_observability::Failure;
@@ -726,11 +898,15 @@ mod tests {
         )).unwrap();
 
         let workflow = "workflows/ticket_driven_workflow";
-        let invocation = input(json!({
+        let invocation: gb_wire::WorkflowInvocation = input(json!({
             "command": workflow, "person_id": person, "source": "routine",
             "trigger_type": "ticket", "payload": {"ticket_url": ticket},
             "work": {"kind": "ticket", "identity": ticket},
         }));
+        let waiting = dispatcher
+            .prepare(workflow, invocation.clone(), "c".repeat(32).as_str())
+            .await
+            .unwrap();
         let command = dispatcher
             .prepare(workflow, invocation, "a".repeat(32).as_str())
             .await
@@ -745,6 +921,18 @@ mod tests {
         );
 
         let cancelled = CancellationToken::new();
+        // A patrol run still waiting for a runner when the stop interrupts it
+        // waits no longer, and leaves the queue to the run behind it.
+        let mut interrupted =
+            Box::pin(dispatcher.admit_vm(&hub, &branvil, &waiting, &device, &cancelled));
+        assert!(futures_util::poll!(interrupted.as_mut()).is_pending());
+        waiting.interrupted.cancel();
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(2), interrupted)
+                .await
+                .unwrap(),
+            Err(DispatchFailure::InterruptedForStop)
+        ));
         let mut admission =
             Box::pin(dispatcher.admit_vm(&hub, &branvil, &command, &device, &cancelled));
         assert!(

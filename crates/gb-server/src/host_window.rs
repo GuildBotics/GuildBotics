@@ -614,6 +614,7 @@ pub(crate) mod tests {
             args: vec![],
             cwd: workspace.clone(),
             pipe: String::new(),
+            interrupted: Default::default(),
         };
         let preflight = gb_environment::device::read(&host, &workspace).await;
         let test = CommandTestServices {
@@ -755,6 +756,7 @@ pub(crate) mod tests {
             args: vec![],
             cwd: workspace.clone(),
             pipe: String::new(),
+            interrupted: Default::default(),
         };
         let preflight = gb_environment::device::read(&host, &workspace).await;
         let error = match prepare_command(
@@ -2244,7 +2246,8 @@ pub(crate) async fn prepare_command(
             member_program(&host.data, std::env::var_os("GUILDBOTICS_MEMBER_CLI")),
             invocation.clone(),
         ),
-    };
+    }
+    .closed_on(&command.interrupted);
     let tools = configured_tools(&resolved);
     let redactor = command_redactor(host, workspace, keychain.as_ref())?;
     let inference_redactor = recording_redactor(host, workspace, keychain.as_ref(), true, 1).ok();
@@ -2563,6 +2566,7 @@ pub(crate) async fn prepare_command(
     resolved["inference_keys"] = keys.into();
     let session = gb_environment::Session {
         guest_process,
+        broker: Some(window.broker.clone()),
         window_url: window.guest_url(),
         window_token: window.token.clone(),
         resolved,

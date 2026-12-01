@@ -95,8 +95,7 @@ impl Lease {
         let (mounts, outputs) =
             stage(&launch, session, dispatcher, command, staged.path()).map_err(io)?;
         let network = launch.network;
-        let mut env = launch.shape.env;
-        env.push(("GUILDBOTICS_RUNNER_SESSION_CHECKPOINTS".into(), "1".into()));
+        let env = launch.shape.env;
         let plan = Plan {
             key,
             build_cache: wire::build_cache_key(&dispatcher.workspace, &command.person_id)
@@ -141,7 +140,11 @@ impl Lease {
                 &relay,
                 &mut incoming,
                 &session.guest_process,
-                cancelled,
+                &gb_environment::runtime::Stop {
+                    cancelled: cancelled.clone(),
+                    interrupted: command.interrupted.clone(),
+                },
+                session.broker.as_ref(),
                 Some(Captures {
                     lease: self,
                     outputs: &outputs,
@@ -263,22 +266,62 @@ enum Pending<'a> {
     Session(&'a Output, Checkpoint),
 }
 
+/// Relays the run's member processes and session captures to the runner
+/// until it returns the run's result (`Finish`), and on until `broker` has
+/// settled the writes it accepted: the runner's microVM runs their
+/// processes until the Hub acknowledges the result.
 pub(super) async fn run_commands(
     relay: &Arc<Relay>,
     incoming: &mut mpsc::Receiver<Vec<u8>>,
     jobs: &guest_process::Channel,
-    cancelled: &CancellationToken,
+    stop: &gb_environment::runtime::Stop,
+    broker: Option<&gb_environment::broker::Broker>,
     mut captures: Option<Captures<'_>>,
 ) -> Result<Vec<u8>, DispatchFailure> {
     let mut jobs = jobs.take().await.map_err(DispatchFailure::Environment)?;
     let mut pending = None;
     let mut stopping = None;
+    // When an interrupted runner, which kills its entry after the grace,
+    // must have returned the result before it is stopped.
+    let mut interrupting = None;
+    let mut finished = None;
+    let settled = async {
+        if let Some(broker) = broker {
+            broker.settle().await;
+        }
+    };
+    tokio::pin!(settled);
     loop {
         tokio::select! {
-            () = cancelled.cancelled(), if stopping.is_none() => {
+            () = stop.cancelled.cancelled(), if stopping.is_none() => {
+                // A cancelled run waits for no write: its result is taken as
+                // it came.
+                if let Some(packet) = finished.take() {
+                    return Ok(packet);
+                }
                 relay.send_control(&wire::encode(Control::Stop, &[]).map_err(io)?)
                     .await.map_err(|_| DispatchFailure::Interrupted)?;
                 stopping = Some(Instant::now() + std::time::Duration::from_secs(60));
+            }
+            () = stop.interrupted.cancelled(),
+                if interrupting.is_none() && stopping.is_none() && finished.is_none() =>
+            {
+                relay.send_control(&wire::encode(Control::Interrupt, &[]).map_err(io)?)
+                    .await.map_err(|_| DispatchFailure::Interrupted)?;
+                interrupting = Some(
+                    Instant::now() + gb_environment::runtime::INTERRUPT_GRACE
+                        + std::time::Duration::from_secs(60),
+                );
+            }
+            () = wait_until(interrupting),
+                if interrupting.is_some() && stopping.is_none() && finished.is_none() =>
+            {
+                relay.send_control(&wire::encode(Control::Stop, &[]).map_err(io)?)
+                    .await.map_err(|_| DispatchFailure::Interrupted)?;
+                stopping = Some(Instant::now() + std::time::Duration::from_secs(60));
+            }
+            () = &mut settled, if finished.is_some() => {
+                return Ok(finished.take().expect("finished result"));
             }
             Some(job) = jobs.recv(), if pending.is_none() && stopping.is_none() => {
                 let process = &job.process;
@@ -290,7 +333,7 @@ pub(super) async fn run_commands(
                 pending = Some(Pending::Process(job));
             }
             Some(request) = async { captures.as_mut()?.next().await },
-                if pending.is_none() && stopping.is_none() =>
+                if pending.is_none() && stopping.is_none() && finished.is_none() =>
             {
                 let Some((output, patterns)) = captures.as_ref().and_then(|capture| capture.output(&request.tool)) else {
                     let _ = request.reply.send(Err(HostError::refused("The runner has no session mount for this tool.")));
@@ -306,7 +349,7 @@ pub(super) async fn run_commands(
             packet = incoming.recv() => {
                 let packet = packet.ok_or(DispatchFailure::Interrupted)?;
                 match wire::decode(&packet).map_err(io)? {
-                    (Control::Finish { .. }, _) => return Ok(packet),
+                    (Control::Finish { .. }, _) if finished.is_none() => finished = Some(packet),
                     (Control::SessionCaptured, archive) => {
                         let Some(Pending::Session(output, request)) = pending.take() else {
                             return Err(io("unsolicited session capture"));
@@ -704,6 +747,7 @@ mod tests {
             args: vec![],
             cwd,
             pipe: String::new(),
+            interrupted: Default::default(),
         };
         (dispatcher, command)
     }
@@ -711,6 +755,7 @@ mod tests {
     fn staging_session(mounts: Vec<Mount>) -> Session {
         Session {
             guest_process: Default::default(),
+            broker: None,
             window_url: "http://host.microsandbox.internal:12345".into(),
             window_token: "fixture-window-grant".into(),
             resolved: json!({"fixture":"resolved"}),
@@ -1004,14 +1049,18 @@ mod tests {
         let (send, requests) = mpsc::channel(1);
         let jobs = guest_process::Channel::new();
         let worker_jobs = guest_process::Channel::new();
-        let cancelled = CancellationToken::new();
+        let command_stop = gb_environment::runtime::Stop {
+            cancelled: stop.clone(),
+            interrupted: CancellationToken::new(),
+        };
         let dirs = [(output.index, runner.to_owned())].into();
         let mut restored = RestoredFiles::default();
         let hub = run_commands(
             &pair.hub,
             &mut pair.hub_in,
             &jobs,
-            &cancelled,
+            &command_stop,
+            None,
             Some(Captures {
                 lease: &lease,
                 outputs: std::slice::from_ref(output),
@@ -1023,7 +1072,7 @@ mod tests {
             &worker_jobs,
             &pair.runner,
             &mut pair.runner_in,
-            &cancelled,
+            &command_stop,
             "en",
             &dirs,
         );

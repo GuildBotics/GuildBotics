@@ -26,6 +26,9 @@ pub struct Generation {
     pub id: String,
     pub draining: CancellationToken,
     pub cancelled: CancellationToken,
+    /// Asks the runs the patrol starts again to interrupt their work for the
+    /// server to stop (`Coordinator::interrupt`).
+    pub interrupted: CancellationToken,
     pub work: TaskTracker,
     pub wakes: Arc<crate::scheduler::Wakes>,
     active: std::sync::Mutex<std::collections::BTreeMap<String, serde_json::Value>>,
@@ -36,6 +39,7 @@ impl Default for Generation {
             id: uuid::Uuid::new_v4().simple().to_string(),
             draining: CancellationToken::new(),
             cancelled: CancellationToken::new(),
+            interrupted: CancellationToken::new(),
             work: TaskTracker::new(),
             wakes: Arc::default(),
             active: Default::default(),
@@ -79,6 +83,11 @@ impl Coordinator {
         }
         generation.work.close();
         generation.clone()
+    }
+    /// Interrupts the generation's patrol runs, which their work's next runs
+    /// resume; the drain still waits for everything else.
+    pub fn interrupt(&self) {
+        self.0.lock().unwrap().interrupted.cancel();
     }
     pub async fn wait(&self, generation: Arc<Generation>) {
         generation.work.wait().await;
@@ -246,6 +255,23 @@ impl Execution {
     }
 }
 
+/// The run attribute that says why the host interrupted a run.
+pub const INTERRUPTED_FOR: &str = "interrupted_for";
+
+impl Execution {
+    /// Records that the host interrupted the run for the server to stop, so
+    /// that the work's next run resumes it.
+    pub fn interrupted_for_stop(mut self) -> Self {
+        if let Some(admission) = &mut self.admission {
+            admission
+                .record
+                .attributes
+                .insert(INTERRUPTED_FOR.into(), "server_stop".into());
+        }
+        self
+    }
+}
+
 impl Drop for Execution {
     fn drop(&mut self) {
         if let Some(admission) = self.admission.take() {
@@ -273,6 +299,11 @@ fn settle(admission: Admission, lease: Option<FileLock>, state: RunState) -> any
                 summary: match state {
                     RunState::Succeeded => "Execution completed.",
                     RunState::Deferred => "Waiting for an unavailable service.",
+                    RunState::Interrupted
+                        if admission.record.attributes.contains_key(INTERRUPTED_FOR) =>
+                    {
+                        "Interrupted for the server to stop; the next run resumes the work."
+                    }
                     _ => "Execution was cancelled or failed.",
                 },
                 attributes: admission.record.attributes,

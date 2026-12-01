@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from datetime import timedelta
 
@@ -153,6 +154,9 @@ async def test_a_new_run_resumes_the_session_saved_by_its_timed_out_first_turn(
 async def test_runner_disconnect_keeps_the_active_provider_session(
     tmp_path, monkeypatch, window, tool
 ):
+    """A turn lost with its microVM -- a runner disconnecting, or one killed
+    after the stop's grace, on a runner or the Hub alike -- leaves the session
+    the host was last given."""
     from dataclasses import replace
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -160,7 +164,6 @@ async def test_runner_disconnect_keeps_the_active_provider_session(
     class RunnerDisconnected(BaseException):
         pass
 
-    monkeypatch.setenv("GUILDBOTICS_RUNNER_SESSION_CHECKPOINTS", "1")
     session_id = f"{tool}-session"
     seen = []
     now = 100.0
@@ -225,6 +228,183 @@ async def test_runner_disconnect_keeps_the_active_provider_session(
     assert result.stdout == "continued"
     assert seen == [("start", ""), ("continue the ticket", session_id)]
     assert window.conversations.load(key).turn_count == 1
+
+
+def _resumable_brain(monkeypatch, tool: str, session_id: str):
+    """A brain whose first run's turn names ``session_id`` and then works
+    until it is cancelled, and whose later runs answer at once; and what each
+    turn was given."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    seen: list[tuple[str, str]] = []
+    named = asyncio.Event()
+
+    async def run_turn(prompt, context, conversation, emit):
+        seen.append((context.run_id, conversation.provider_session_id))
+        if context.run_id != "interrupted":
+            return agent_models.AgentTerminalResult(
+                output="continued", events=(), provider_session_id=session_id
+            )
+        # The first turn of a new conversation: the provider names its
+        # session, and nothing of the work has come back yet.
+        conversation.provider_session_id = session_id
+        await emit(
+            agent_models.AgentEvent(
+                agent_models.AgentEventKind.TURN,
+                "session_ready",
+                provider_session_id=session_id,
+            )
+        )
+        named.set()
+        await asyncio.Event().wait()
+        raise AssertionError("only a cancellation ends the first turn")
+
+    monkeypatch.setattr(
+        cli_agent,
+        "create_native_adapter",
+        lambda _: SimpleNamespace(run_turn=run_turn, close=AsyncMock()),
+    )
+    return seen, named
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["codex", "claude", "grok"])
+@pytest.mark.parametrize("for_stop", [True, False])
+async def test_a_turn_interrupted_for_a_stop_keeps_its_session_for_the_next_run(
+    tmp_path, monkeypatch, window, tool, for_stop
+):
+    """The host holds a new session's id as soon as the provider names it.
+    A turn then interrupted for the server to stop keeps that session, as a
+    timed-out turn does, and the work's next run resumes it; a turn cancelled
+    for any other reason still leaves its session for a fresh one."""
+    from dataclasses import replace
+
+    from guildbotics.guest import interruption
+
+    session_id = f"{tool}-session"
+    seen, named = _resumable_brain(monkeypatch, tool, session_id)
+    brain = cli_agent.CliAgentBrain("aiko", "agent", _test_logger())
+    key = agent_models.ConversationKey("aiko", tool, "ticket", "T1")
+    context = agent_models.AgentExecutionContext(
+        person_id="aiko", run_id="interrupted", cwd=tmp_path, conversation_key=key
+    )
+
+    records = cli_agent._TurnRecords(window)
+
+    def turn(active_context):
+        return brain._execute_native_turn(
+            input="work on the ticket",
+            configured={},
+            context=active_context,
+            adapter_name=tool,
+            records=records,
+        )
+
+    task = asyncio.create_task(turn(context))
+    await named.wait()
+    # Saved before any of the work came back: a microVM killed now still
+    # leaves the next run the session.
+    assert window.conversations.load(key).provider_session_id == session_id
+    monkeypatch.setattr(interruption, "_requested", for_stop)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    await records.flush()
+    saved = window.conversations.load(key)
+    assert saved.healthy is for_stop
+    assert saved.last_run_id == ("interrupted" if for_stop else "")
+    interrupted = [
+        event
+        for event in window.events()
+        if event.kind is agent_models.AgentEventKind.TURN
+        and event.name == "interrupted"
+    ]
+    assert len(interrupted) == int(for_stop)
+
+    monkeypatch.setattr(interruption, "_requested", False)
+    result = await turn(replace(context, run_id="resumed"))
+    assert result.stdout == "continued"
+    assert seen == [
+        ("interrupted", ""),
+        ("resumed", session_id if for_stop else ""),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_named_session_keeps_the_cursor_and_a_refused_save_is_not_repeated(
+    tmp_path, monkeypatch, window
+):
+    """A session the provider has only named is saved with the cursor it had:
+    it has been fed none of the thread yet. Only progress advances the cursor.
+    A save the host refuses waits for the next interval rather than going
+    again with every event."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from guildbotics.intelligences.agent_runtime.wire import HostCallError
+
+    session_id = "chat-session"
+    saved: list[tuple[str, str]] = []
+    refuse = False
+
+    async def checkpoint(_store, record):
+        if refuse:
+            saved.append(("refused", record.context_cursor))
+            raise HostCallError("refused", "Invalid provider session ID.")
+        saved.append((record.provider_session_id, record.context_cursor))
+
+    monkeypatch.setattr(cli_agent.ClientConversationStore, "checkpoint", checkpoint)
+    monkeypatch.setattr(cli_agent, "time", SimpleNamespace(monotonic=lambda: 100.0))
+
+    def event(kind, name):
+        return agent_models.AgentEvent(kind, name, provider_session_id=session_id)
+
+    async def run_turn(prompt, context, conversation, emit):
+        nonlocal refuse
+        conversation.provider_session_id = session_id
+        await emit(event(agent_models.AgentEventKind.TURN, "session_ready"))
+        assert saved == [(session_id, "")]
+        saved.clear()
+        conversation.provider_session_id = "other-session"
+        session = "other-session"
+        refuse = True
+        for name in ("delta", "delta", "completed"):
+            await emit(
+                agent_models.AgentEvent(
+                    agent_models.AgentEventKind.ASSISTANT,
+                    name,
+                    provider_session_id=session,
+                )
+            )
+        assert saved == [("refused", "C1")]
+        return agent_models.AgentTerminalResult(
+            output="done", events=(), provider_session_id=session
+        )
+
+    monkeypatch.setattr(
+        cli_agent,
+        "create_native_adapter",
+        lambda _: SimpleNamespace(run_turn=run_turn, close=AsyncMock()),
+    )
+    brain = cli_agent.CliAgentBrain("aiko", "agent", _test_logger())
+    key = agent_models.ConversationKey("aiko", "grok", "chat", "thread")
+    context = agent_models.AgentExecutionContext(
+        person_id="aiko",
+        run_id="run",
+        cwd=tmp_path,
+        conversation_key=key,
+        context_cursor="C1",
+    )
+    result = await brain._execute_native_turn(
+        input="answer the thread",
+        configured={},
+        context=context,
+        adapter_name="grok",
+        records=cli_agent._TurnRecords(window),
+    )
+    assert result.stdout == "done"
 
 
 @pytest.mark.parametrize(

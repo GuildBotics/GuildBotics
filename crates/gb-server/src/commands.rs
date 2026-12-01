@@ -579,6 +579,7 @@ async fn start(
         args: request.args,
         cwd,
         pipe: request.message,
+        interrupted: Default::default(),
     };
     // The run is the server's work, not the request's: it runs to its end
     // when the caller goes away, and a stop waits for it unless it cancels

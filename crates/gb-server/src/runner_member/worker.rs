@@ -614,10 +614,13 @@ impl Worker {
         };
         let language = run_language(process.env);
         let commands = guest_process::Channel::new();
-        let cancel_command = stop.child_token();
+        let command_stop = runtime::Stop {
+            cancelled: stop.child_token(),
+            interrupted: CancellationToken::new(),
+        };
         let (acknowledge, acknowledgement) = tokio::sync::oneshot::channel();
         let vm =
-            runtime::run_with_capture(&boot, &process, &commands, &cancel_command, async |reply| {
+            runtime::run_with_capture(&boot, &process, &commands, &command_stop, async |reply| {
                 let result = files
                     .send_result(generated, reply, language, relay, acknowledgement, stop)
                     .await;
@@ -631,7 +634,7 @@ impl Worker {
             &commands,
             relay,
             incoming,
-            &cancel_command,
+            &command_stop,
             language,
             acknowledge,
             &session_dirs,
@@ -713,18 +716,18 @@ async fn serve_until_finished(
     commands: &guest_process::Channel,
     relay: &Relay,
     incoming: &mut mpsc::Receiver<Vec<u8>>,
-    cancel: &CancellationToken,
+    stop: &runtime::Stop,
     language: &'static str,
     acknowledge: tokio::sync::oneshot::Sender<()>,
     session_dirs: &BTreeMap<usize, PathBuf>,
 ) {
-    if serve_commands(commands, relay, incoming, cancel, language, session_dirs)
+    if serve_commands(commands, relay, incoming, stop, language, session_dirs)
         .await
         .is_ok()
     {
         let _ = acknowledge.send(());
     } else {
-        cancel.cancel();
+        stop.cancelled.cancel();
     }
 }
 
@@ -732,10 +735,11 @@ pub(super) async fn serve_commands(
     commands: &guest_process::Channel,
     relay: &Relay,
     incoming: &mut mpsc::Receiver<Vec<u8>>,
-    cancel_command: &CancellationToken,
+    stop: &runtime::Stop,
     language: &'static str,
     session_dirs: &BTreeMap<usize, PathBuf>,
 ) -> anyhow::Result<()> {
+    let cancel_command = &stop.cancelled;
     let mut requests = tokio::task::JoinSet::<anyhow::Result<Vec<u8>>>::new();
     loop {
         let packet = tokio::select! {
@@ -749,6 +753,10 @@ pub(super) async fn serve_commands(
         match wire::decode(&packet)? {
             (Control::Finished, []) => return Ok(()),
             (Control::Stop, []) => cancel_command.cancel(),
+            // The entry interrupts its turn; the microVM goes on serving the
+            // host's processes and session captures until the Hub has the
+            // result.
+            (Control::Interrupt, []) => stop.interrupted.cancel(),
             (
                 Control::CaptureSession {
                     index,
@@ -1116,6 +1124,355 @@ mod tests {
 
     #[cfg(feature = "server")]
     #[tokio::test]
+    async fn an_interrupted_run_finishes_its_accepted_write_in_the_vm_before_the_hub_acknowledges()
+    {
+        use super::super::{
+            execution,
+            relay::tests::{TestRelay, paired_relays},
+        };
+        use gb_environment::broker::{Broker, Handler, Invocation, Request};
+        use std::sync::{Arc, Mutex};
+
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let relay_stop = CancellationToken::new();
+            let mut drivers = tokio::task::JoinSet::new();
+            let TestRelay {
+                hub,
+                runner,
+                mut hub_in,
+                mut runner_in,
+            } = paired_relays(BTreeSet::new(), &relay_stop, &mut drivers).await;
+            let hub_stop = runtime::Stop::default();
+            let runner_stop = runtime::Stop::default();
+            let hub_commands = guest_process::Channel::new();
+            let vm_commands = guest_process::Channel::new();
+            let seen = Arc::new(Mutex::new(Vec::<&str>::new()));
+            let started = Arc::new(tokio::sync::Notify::new());
+            let release = Arc::new(tokio::sync::Notify::new());
+            // The member window's write: accepted, then it runs git in the
+            // command's microVM.
+            let handler: Handler = {
+                let (channel, started, release) =
+                    (hub_commands.clone(), started.clone(), release.clone());
+                Arc::new(move |_arguments, _stdin, _invocation| {
+                    let (channel, started, release) =
+                        (channel.clone(), started.clone(), release.clone());
+                    Box::pin(async move {
+                        started.notify_one();
+                        release.notified().await;
+                        let pushed = channel
+                            .execute(guest_process::Process {
+                                argv: vec!["git".into(), "push".into()],
+                                cwd: "/clones/work".into(),
+                                env: vec![],
+                                stdin: vec![],
+                                limit: 1024,
+                            })
+                            .await;
+                        match pushed {
+                            Ok(output) => gb_environment::broker::Result {
+                                exit_code: output.code,
+                                stdout: String::from_utf8_lossy(&output.stdout).into(),
+                                stderr: String::new(),
+                            },
+                            Err(_) => gb_environment::broker::Result {
+                                exit_code: 1,
+                                stdout: String::new(),
+                                stderr: "the microVM was gone".into(),
+                            },
+                        }
+                    })
+                })
+            };
+            let broker = Broker::native(
+                Invocation {
+                    chat_subject: None,
+                    repair: false,
+                    person_id: "aiko".into(),
+                    run_id: "run".into(),
+                    trace_id: "trace".into(),
+                    work_kind: "ticket".into(),
+                    work_identity: "ticket".into(),
+                    cwd: "/clones/work".into(),
+                    access: gb_wire::CommandAccess {
+                        read_only: false,
+                        inspects: vec![],
+                    },
+                },
+                handler,
+            )
+            .closed_on(&hub_stop.interrupted);
+            let grant = broker.activate().await;
+            let request = |command: &str| Request {
+                arguments: vec![command.into(), "--person=aiko".into()],
+                stdin: String::new(),
+                turn_grant: grant.clone(),
+            };
+            let write = tokio::spawn({
+                let (broker, request) = (broker.clone(), request("publish"));
+                async move { broker.execute(request).await }
+            });
+            started.notified().await;
+
+            // The runner's microVM: it runs what the Hub sends until it stops.
+            let vm_stopped = CancellationToken::new();
+            let mut vm_jobs = vm_commands.take().await.unwrap();
+            let vm = async {
+                loop {
+                    let job = tokio::select! {
+                        job = vm_jobs.recv() => job.unwrap(),
+                        () = vm_stopped.cancelled() => break,
+                    };
+                    assert_eq!(job.process.argv, ["git", "push"]);
+                    seen.lock().unwrap().push("git push");
+                    let _ = job.reply.send(Ok(guest_process::Output {
+                        code: 0,
+                        stdout: b"pushed".to_vec(),
+                        stderr: vec![],
+                    }));
+                }
+            };
+            let (acknowledge, acknowledged) = tokio::sync::oneshot::channel();
+            // The entry: asked to interrupt, it replies, and waits for the Hub.
+            let entry = async {
+                runner_stop.interrupted.cancelled().await;
+                seen.lock().unwrap().push("interrupted");
+                let reply: gb_wire::CommandReply = serde_json::from_value(serde_json::json!({
+                    "failure": {"command":false,"type":"InterruptedForStop","message":"interrupted"}
+                }))
+                .unwrap();
+                runner
+                    .send_control(
+                        &wire::encode(
+                            Control::Finish {
+                                reply: Ok(Box::new(reply)),
+                            },
+                            &[],
+                        )
+                        .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                seen.lock().unwrap().push("replied");
+                release.notify_one();
+                acknowledged.await.unwrap();
+                vm_stopped.cancel();
+            };
+            let host = async {
+                hub_stop.interrupted.cancel();
+                // Refused from the interrupt, while the accepted write goes on.
+                let later = broker.execute(request("comment"));
+                let packet = execution::run_commands(
+                    &hub,
+                    &mut hub_in,
+                    &hub_commands,
+                    &hub_stop,
+                    Some(&broker),
+                    None,
+                )
+                .await
+                .unwrap();
+                assert!(matches!(
+                    wire::decode(&packet).unwrap(),
+                    (Control::Finish { reply: Ok(_) }, [])
+                ));
+                assert_eq!(later.await.exit_code, 2);
+                hub.send_control(&wire::encode(Control::Finished, &[]).unwrap())
+                    .await
+                    .unwrap();
+            };
+            let session_dirs = BTreeMap::new();
+            let bridge = serve_until_finished(
+                &vm_commands,
+                &runner,
+                &mut runner_in,
+                &runner_stop,
+                "en",
+                acknowledge,
+                &session_dirs,
+            );
+            tokio::join!(vm, entry, host, bridge);
+            let pushed = write.await.unwrap();
+            assert_eq!((pushed.exit_code, pushed.stdout.as_str()), (0, "pushed"));
+            assert_eq!(
+                *seen.lock().unwrap(),
+                ["interrupted", "replied", "git push"]
+            );
+            assert!(
+                !runner_stop.cancelled.is_cancelled(),
+                "the runner was never stopped"
+            );
+            relay_stop.cancel();
+            while let Some(result) = drivers.join_next().await {
+                result.unwrap();
+            }
+        })
+        .await
+        .expect("interrupted member run timed out");
+    }
+
+    #[cfg(feature = "server")]
+    #[tokio::test(start_paused = true)]
+    async fn an_interrupted_runner_that_returns_nothing_is_stopped_after_the_grace() {
+        use super::super::{
+            execution,
+            relay::tests::{TestRelay, paired_relays},
+        };
+
+        let relay_stop = CancellationToken::new();
+        let mut drivers = tokio::task::JoinSet::new();
+        let TestRelay {
+            hub,
+            mut hub_in,
+            mut runner_in,
+            ..
+        } = paired_relays(BTreeSet::new(), &relay_stop, &mut drivers).await;
+        let stop = runtime::Stop::default();
+        let commands = guest_process::Channel::new();
+        stop.interrupted.cancel();
+        let started = tokio::time::Instant::now();
+        let hub_side = execution::run_commands(&hub, &mut hub_in, &commands, &stop, None, None);
+        // The runner reads what the Hub asks and never answers.
+        let runner_side = async {
+            let mut seen = vec![];
+            while seen.len() < 2 {
+                let packet = runner_in.recv().await.unwrap();
+                seen.push(match wire::decode(&packet).unwrap() {
+                    (Control::Interrupt, []) => ("interrupt", started.elapsed()),
+                    (Control::Stop, []) => ("stop", started.elapsed()),
+                    _ => panic!("unexpected control"),
+                });
+            }
+            seen
+        };
+        let (result, seen) = tokio::join!(hub_side, runner_side);
+        let grace = runtime::INTERRUPT_GRACE + Duration::from_secs(60);
+        // The deadlines are wall-clock instants, so they land within a
+        // moment of the paused clock.
+        let near = |at: Duration, expected: Duration| {
+            at >= expected && at < expected + Duration::from_secs(1)
+        };
+        assert_eq!(
+            seen.iter().map(|(control, _)| *control).collect::<Vec<_>>(),
+            ["interrupt", "stop"]
+        );
+        assert!(near(seen[0].1, Duration::ZERO), "{seen:?}");
+        assert!(near(seen[1].1, grace), "{seen:?}");
+        // The Hub gives up as it does on a stop; the run, which no forced
+        // stop cancelled, is said to be interrupted for the stop by
+        // `dispatch_prepared`.
+        assert!(matches!(
+            result,
+            Err(crate::dispatcher::DispatchFailure::Cancelled)
+        ));
+        // It gave up only after the stop (how long it then waits is
+        // wall-clock time, which the paused clock does not follow).
+        assert!(started.elapsed() >= grace);
+        assert!(!stop.cancelled.is_cancelled());
+        relay_stop.cancel();
+        while let Some(result) = drivers.join_next().await {
+            result.unwrap();
+        }
+    }
+
+    #[cfg(feature = "server")]
+    #[tokio::test]
+    async fn a_forced_stop_takes_the_result_without_waiting_for_an_accepted_write() {
+        use super::super::{
+            execution,
+            relay::tests::{TestRelay, paired_relays},
+        };
+        use gb_environment::broker::{Broker, Handler, Invocation, Request};
+        use std::sync::Arc;
+
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let relay_stop = CancellationToken::new();
+            let mut drivers = tokio::task::JoinSet::new();
+            let TestRelay {
+                hub,
+                runner,
+                mut hub_in,
+                ..
+            } = paired_relays(BTreeSet::new(), &relay_stop, &mut drivers).await;
+            let started = Arc::new(tokio::sync::Notify::new());
+            // A write that never finishes on its own.
+            let handler: Handler = {
+                let started = started.clone();
+                Arc::new(move |_arguments, _stdin, _invocation| {
+                    let started = started.clone();
+                    Box::pin(async move {
+                        started.notify_one();
+                        std::future::pending().await
+                    })
+                })
+            };
+            let broker = Broker::native(
+                Invocation {
+                    chat_subject: None,
+                    repair: false,
+                    person_id: "aiko".into(),
+                    run_id: "run".into(),
+                    trace_id: "trace".into(),
+                    work_kind: "ticket".into(),
+                    work_identity: "ticket".into(),
+                    cwd: "/clones/work".into(),
+                    access: gb_wire::CommandAccess {
+                        read_only: false,
+                        inspects: vec![],
+                    },
+                },
+                handler,
+            );
+            let grant = broker.activate().await;
+            let _write = tokio::spawn({
+                let broker = broker.clone();
+                async move {
+                    broker
+                        .execute(Request {
+                            arguments: vec!["publish".into(), "--person=aiko".into()],
+                            stdin: String::new(),
+                            turn_grant: grant,
+                        })
+                        .await
+                }
+            });
+            started.notified().await;
+            let stop = runtime::Stop::default();
+            let commands = guest_process::Channel::new();
+            let hub_side =
+                execution::run_commands(&hub, &mut hub_in, &commands, &stop, Some(&broker), None);
+            let runner_side = async {
+                runner
+                    .send_control(
+                        &wire::encode(
+                            Control::Finish {
+                                reply: Err(RemoteFailure::Runtime("fixture".into())),
+                            },
+                            &[],
+                        )
+                        .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                tokio::task::yield_now().await;
+                stop.cancelled.cancel();
+            };
+            let (packet, ()) = tokio::join!(hub_side, runner_side);
+            assert!(matches!(
+                wire::decode(&packet.unwrap()).unwrap(),
+                (Control::Finish { reply: Err(_) }, [])
+            ));
+            relay_stop.cancel();
+            while let Some(result) = drivers.join_next().await {
+                result.unwrap();
+            }
+        })
+        .await
+        .expect("a forced stop must not wait for the write");
+    }
+
+    #[cfg(feature = "server")]
+    #[tokio::test]
     async fn stopping_or_timing_out_returns_session_files_before_acknowledging_and_cleaning_up() {
         use super::super::{
             execution::{self, Output, RestoredFiles},
@@ -1129,6 +1486,10 @@ mod tests {
                 let stop = CancellationToken::new();
                 let hub_cancel = CancellationToken::new();
                 let runner_cancel = stop.child_token();
+                let runner_stop = runtime::Stop {
+                    cancelled: runner_cancel.clone(),
+                    interrupted: CancellationToken::new(),
+                };
                 let mut drivers = tokio::task::JoinSet::new();
                 let TestRelay {
                     hub,
@@ -1190,9 +1551,19 @@ mod tests {
                         hub_cancel.cancel();
                     }
                     let packet =
-                        execution::run_commands(&hub, &mut hub_in, &hub_commands, &hub_cancel, None)
-                            .await
-                            .unwrap();
+                        execution::run_commands(
+                            &hub,
+                            &mut hub_in,
+                            &hub_commands,
+                            &runtime::Stop {
+                                cancelled: hub_cancel.clone(),
+                                interrupted: CancellationToken::new(),
+                            },
+                            None,
+                            None,
+                        )
+                        .await
+                        .unwrap();
                     assert!(
                         directory.is_dir(),
                         "runner cleaned up before Hub acknowledged"
@@ -1219,7 +1590,7 @@ mod tests {
                     &worker_commands,
                     &runner,
                     &mut runner_in,
-                    &runner_cancel,
+                    &runner_stop,
                     "en",
                     ack,
                     &session_dirs,

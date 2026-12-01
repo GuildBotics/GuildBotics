@@ -822,11 +822,14 @@ async fn server_stop_waits_for_the_lock_and_authenticates_before_requesting_forc
         peer.expect_no_retry().await;
     }
 
-    for force in [false, true] {
+    for (force, interrupt) in [(false, false), (true, false), (false, true)] {
         let peer = CliPeer::bind(root).await;
         let mut args = vec!["server", "stop"];
         if force {
             args.push("--force");
+        }
+        if interrupt {
+            args.push("--interrupt");
         }
         let mut cli = peer_cli(root, &args);
         cli.env("LANGUAGE", "en");
@@ -839,7 +842,13 @@ async fn server_stop_waits_for_the_lock_and_authenticates_before_requesting_forc
         let mut stdout = String::new();
         peer.prove().await;
         let (socket, body) = peer.authorized("POST", "shutdown").await;
-        assert_eq!(body, json!({"force":force,"reason":"stop"}));
+        let mut expected = json!({"force":force,"reason":"stop"});
+        if interrupt {
+            // Interrupting turns is the only stop that names it, and it waits
+            // for the rest of the work as a graceful stop does.
+            expected["interrupt"] = true.into();
+        }
+        assert_eq!(body, expected);
         CliPeer::respond(socket, "200 OK", "{}").await;
         if force {
             assert!(

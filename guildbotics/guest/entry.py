@@ -11,7 +11,9 @@ what the environment holds: the workspace's configuration, and the command's
 window to the host for everything else -- the member's services, the
 external inference calls, the run record. It writes how the command ended to
 standard output (a ``CommandReply``) and logs to standard error, which the
-host logs as its own; it records nothing itself.
+host logs as its own; it records nothing itself. The host may ask it with
+``SIGTERM`` to interrupt the command for the server to stop
+(:mod:`~guildbotics.guest.interruption`).
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from pydantic_core import to_jsonable_python
 from guildbotics.commands.discovery import resolve_named_command
 from guildbotics.commands.errors import CommandError
 from guildbotics.commands.runner import CommandRunner
+from guildbotics.guest import interruption
 from guildbotics.guest.host_client import (
     ClientRunLedger,
     HostClient,
@@ -127,6 +130,34 @@ async def run(
     )
 
 
+async def serve(
+    request: CommandRequest, facts: CommandFacts, client: HostClient
+) -> CommandReply:
+    """Run the main command as :func:`run` does, interrupting it when the host
+    asks (:mod:`~guildbotics.guest.interruption`): the reply then says that
+    the command was interrupted, and the host leaves the work to its next run.
+    """
+    task = asyncio.current_task()
+    assert task is not None
+    interruption.interrupt_on_request(task)
+    try:
+        return await run(request, facts, client)
+    except asyncio.CancelledError:
+        if not interruption.requested():
+            raise
+        task.uncancel()
+        logging.getLogger("guildbotics").info(
+            "The command was interrupted for the server to stop."
+        )
+        return CommandReply(
+            failure=CommandFailure(
+                command=False,
+                type="InterruptedForStop",
+                message="The command was interrupted for the server to stop.",
+            )
+        )
+
+
 def _failure(exc: Exception) -> CommandFailure:
     """``exc`` as the host rebuilds it: whether it was a command's own
     failure, and the AI CLI tool's failure it came from, whole, so the host
@@ -199,7 +230,7 @@ def main() -> None:
     request = CommandRequest.model_validate_json(sys.stdin.buffer.read())
     client = command_window()
     assert client is not None
-    reply = asyncio.run(run(request, CommandFacts.read(os.environ), client))
+    reply = asyncio.run(serve(request, CommandFacts.read(os.environ), client))
     with replies:
         replies.write(reply.model_dump_json() + "\n")
 

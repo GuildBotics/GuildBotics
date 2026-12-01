@@ -29,6 +29,23 @@ const REPLY_LIMIT: usize = 10 * 1024 * 1024;
 /// How long the entry's log is read after its reply: a process the command
 /// left running holds it open, and ends with the microVM.
 const LOG_DRAIN: Duration = Duration::from_secs(2);
+/// How long an interrupted entry has to stop its turn, save its conversation
+/// and reply before it is killed: the longest provider interrupt (Codex's
+/// `turn/interrupt`, 30 s) and the saves after it fit.
+pub const INTERRUPT_GRACE: Duration = Duration::from_secs(60);
+/// The signal the entry takes as a request to interrupt its work (SIGTERM in
+/// the Linux guest, whatever the host's own numbering).
+const INTERRUPT_SIGNAL: i32 = 15;
+
+/// How the host ends a running command before it replies.
+#[derive(Clone, Default)]
+pub struct Stop {
+    /// Kill the entry now.
+    pub cancelled: tokio_util::sync::CancellationToken,
+    /// Ask the entry to interrupt its work so that a later run resumes it,
+    /// and kill it when it has not replied within [`INTERRUPT_GRACE`].
+    pub interrupted: tokio_util::sync::CancellationToken,
+}
 
 /// What a microVM boots from and with.
 pub struct Boot<'a> {
@@ -415,30 +432,28 @@ pub async fn run_once(
     boot: &Boot<'_>,
     process: &Process<'_>,
 ) -> Result<gb_wire::CommandReply, Failure> {
-    run_once_with_guest(boot, process, &crate::guest_process::Channel::new()).await
-}
-pub async fn run_once_with_guest(
-    boot: &Boot<'_>,
-    process: &Process<'_>,
-    channel: &crate::guest_process::Channel,
-) -> Result<gb_wire::CommandReply, Failure> {
     run_with_capture(
         boot,
         process,
-        channel,
-        &tokio_util::sync::CancellationToken::new(),
+        &crate::guest_process::Channel::new(),
+        &Stop::default(),
         async |reply| reply,
     )
     .await
 }
 
+/// Boots a microVM, runs `process` in it, and ends it once `settle` has taken
+/// the command's reply. The microVM runs the host's processes (`channel`)
+/// until then: a write the member window accepted before the entry ended
+/// still finishes in it.
 pub async fn run_with_capture<T>(
     boot: &Boot<'_>,
     process: &Process<'_>,
     channel: &crate::guest_process::Channel,
-    cancelled: &tokio_util::sync::CancellationToken,
+    stop: &Stop,
     settle: impl AsyncFnOnce(Result<gb_wire::CommandReply, Failure>) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
+    let cancelled = &stop.cancelled;
     let mut jobs = match channel.take().await {
         Ok(jobs) => jobs,
         Err(error) => return settle(Err(error)).await,
@@ -531,7 +546,7 @@ pub async fn run_with_capture<T>(
                 }
             }
         };
-        finish_command(execute(&sandbox, process, cancelled).await, || async {
+        finish_command(execute(&sandbox, process, stop).await, || async {
             if let (Some(copy), Some(copied)) = (boot.worktree, copied) {
                 let changes = capture(
                     &sandbox,
@@ -553,23 +568,26 @@ pub async fn run_with_capture<T>(
         })
         .await
     };
+    let settled = settle_before_stopping(ran, settle, guest, &stopped).await;
+    sandbox.close().await;
+    settled
+}
+
+/// Settles the command's reply while `guest` still runs the host's
+/// processes, and only then ends `guest` (`stopped`).
+async fn settle_before_stopping<T>(
+    ran: impl Future<Output = Result<gb_wire::CommandReply, Failure>>,
+    settle: impl AsyncFnOnce(Result<gb_wire::CommandReply, Failure>) -> Result<T, Failure>,
+    guest: impl Future<Output = ()>,
+    stopped: &tokio_util::sync::CancellationToken,
+) -> Result<T, Failure> {
     let main = async {
-        let result = ran.await;
+        let result = settle(ran.await).await;
         stopped.cancel();
         result
     };
-    let (ran, ()) = tokio::join!(main, guest);
-    settle_before_close(ran, settle, sandbox.close()).await
-}
-
-async fn settle_before_close<T>(
-    reply: Result<gb_wire::CommandReply, Failure>,
-    settle: impl AsyncFnOnce(Result<gb_wire::CommandReply, Failure>) -> Result<T, Failure>,
-    close: impl Future<Output = ()>,
-) -> Result<T, Failure> {
-    let result = settle(reply).await;
-    close.await;
-    result
+    let (settled, ()) = tokio::join!(main, guest);
+    settled
 }
 
 fn guest_process_environment(
@@ -860,11 +878,7 @@ mod command_tests {
     }
 }
 
-async fn execute(
-    sandbox: &Sandbox,
-    process: &Process<'_>,
-    cancelled: &tokio_util::sync::CancellationToken,
-) -> Result<Ended, Failure> {
+async fn execute(sandbox: &Sandbox, process: &Process<'_>, stop: &Stop) -> Result<Ended, Failure> {
     let (program, args) = process.argv.split_first().expect("a program");
     let exec_failed = |error: String| {
         Failure::Command(Sentence::Key(
@@ -884,10 +898,16 @@ async fn execute(
         })
         .await
         .map_err(|e| exec_failed(e.to_string()))?;
-    tokio::select! {
-        biased;
-        () = cancelled.cancelled() => {},
-        result = read_command_reply(&mut handle, exec_failed) => return result,
+    let control = handle.control();
+    let interrupt = async || {
+        if let Err(error) = control.signal(INTERRUPT_SIGNAL).await {
+            tracing::warn!("The command's entry could not be asked to interrupt: {error}");
+        }
+    };
+    if let Some(result) =
+        await_reply(&mut handle, exec_failed, stop, INTERRUPT_GRACE, interrupt).await
+    {
+        return result;
     }
     let _ = handle.kill().await;
     let _ = tokio::time::timeout(STOP_TIMEOUT, async {
@@ -901,6 +921,31 @@ async fn execute(
     Err(Failure::Command(Sentence::key(
         "cli.server.member_runner_interrupted",
     )))
+}
+
+/// Reads the entry's reply until `stop` ends the wait for it: cancellation at
+/// once, an interrupt once the entry, asked through `interrupt`, has not
+/// replied within `grace`. `None` when the wait ended without a reply.
+async fn await_reply(
+    events: &mut impl CommandEvents,
+    exec_failed: impl Fn(String) -> Failure,
+    stop: &Stop,
+    grace: Duration,
+    interrupt: impl AsyncFnOnce(),
+) -> Option<Result<Ended, Failure>> {
+    let reading = read_command_reply(events, exec_failed);
+    tokio::pin!(reading);
+    let interrupted = async {
+        stop.interrupted.cancelled().await;
+        interrupt().await;
+        tokio::time::sleep(grace).await;
+    };
+    tokio::select! {
+        biased;
+        () = stop.cancelled.cancelled() => None,
+        result = &mut reading => Some(result),
+        () = interrupted => None,
+    }
 }
 
 trait CommandEvents: Send {
@@ -1002,6 +1047,100 @@ mod stream_tests {
         assert_eq!(ended.reply, b"{\"text_output\":\"done\"}\n");
         assert_eq!(ended.code, -1);
     }
+    /// The entry's events, kept open so that only the stop ends the wait.
+    fn entry_events() -> (
+        tokio::sync::mpsc::UnboundedSender<ExecEvent>,
+        tokio::sync::mpsc::UnboundedReceiver<ExecEvent>,
+    ) {
+        tokio::sync::mpsc::unbounded_channel()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_interrupted_entry_is_signalled_and_its_reply_within_the_grace_is_kept() {
+        let (send, mut receive) = entry_events();
+        let stop = Stop::default();
+        stop.interrupted.cancel();
+        let signalled = std::sync::atomic::AtomicBool::new(false);
+        let reply = await_reply(
+            &mut receive,
+            |e| Failure::Command(Sentence::Text(e)),
+            &stop,
+            Duration::from_secs(60),
+            async || {
+                signalled.store(true, std::sync::atomic::Ordering::SeqCst);
+                // The entry stops its turn, saves it, and replies in time.
+                send.send(ExecEvent::Stdout(
+                    b"{\"text_output\":\"\"}\n".to_vec().into(),
+                ))
+                .unwrap();
+            },
+        )
+        .await;
+        assert!(signalled.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(
+            reply.unwrap().unwrap().reply,
+            b"{\"text_output\":\"\"}\n".to_vec()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_interrupted_entry_that_does_not_reply_is_given_up_after_the_grace() {
+        let (_send, mut receive) = entry_events();
+        let stop = Stop::default();
+        stop.interrupted.cancel();
+        let started = tokio::time::Instant::now();
+        let reply = await_reply(
+            &mut receive,
+            |e| Failure::Command(Sentence::Text(e)),
+            &stop,
+            Duration::from_secs(60),
+            async || {},
+        )
+        .await;
+        assert!(reply.is_none());
+        assert_eq!(started.elapsed(), Duration::from_secs(60));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancellation_ends_the_wait_at_once_without_asking_the_entry() {
+        let (_send, mut receive) = entry_events();
+        let stop = Stop::default();
+        let started = tokio::time::Instant::now();
+        let cancel = stop.cancelled.clone();
+        let reply = await_reply(
+            &mut receive,
+            |e| Failure::Command(Sentence::Text(e)),
+            &stop,
+            Duration::from_secs(60),
+            async || panic!("a cancelled entry is not asked to interrupt"),
+        );
+        let (reply, ()) = tokio::join!(reply, async move {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            cancel.cancel();
+        });
+        assert!(reply.is_none());
+        assert_eq!(started.elapsed(), Duration::from_secs(5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_entry_that_is_not_interrupted_is_waited_for() {
+        let (send, mut receive) = entry_events();
+        let stop = Stop::default();
+        let reply = await_reply(
+            &mut receive,
+            |e| Failure::Command(Sentence::Text(e)),
+            &stop,
+            Duration::from_secs(60),
+            async || panic!("nothing asked the entry to interrupt"),
+        );
+        let (reply, ()) = tokio::join!(reply, async move {
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+            send.send(ExecEvent::Stdout(b"{}\n".to_vec().into()))
+                .unwrap();
+        });
+        assert_eq!(reply.unwrap().unwrap().reply, b"{}\n".to_vec());
+    }
+
     #[tokio::test]
     async fn worktree_capture_refuses_failed_exits_and_oversized_output() {
         for (events, limit, expected) in [
@@ -2264,7 +2403,7 @@ mod volume_tests {
     }
 
     #[tokio::test]
-    async fn vm_stays_open_until_cancelled_and_timed_out_runs_have_settled() {
+    async fn vm_runs_host_processes_until_cancelled_and_timed_out_runs_have_settled() {
         use std::cell::Cell;
         let timeout = serde_json::from_value(serde_json::json!({
             "text_output": "", "failure": {"command":false,"type":"AgentRuntimeError","message":"timed out",
@@ -2281,29 +2420,40 @@ mod volume_tests {
             (Ok(timeout), false),
         ] {
             let sent = Cell::new(false);
-            let closed = Cell::new(false);
-            let result = settle_before_close(
-                reply,
+            let stopped = tokio_util::sync::CancellationToken::new();
+            // A write the member window accepted runs its processes in the
+            // microVM while the reply settles.
+            let (jobs, mut served) = tokio::sync::mpsc::unbounded_channel::<&str>();
+            let guest = async {
+                loop {
+                    tokio::select! {
+                        biased;
+                        job = served.recv() => assert_eq!(job, Some("git push")),
+                        () = stopped.cancelled() => break,
+                    }
+                }
+                assert!(served.try_recv().is_err());
+                assert!(sent.get(), "the guest ends only after the reply settled");
+            };
+            let result = settle_before_stopping(
+                async { reply },
                 async |reply| {
-                    assert!(!closed.get());
                     if cancelled {
                         assert!(reply.is_err());
                     } else {
                         assert!(reply.unwrap().failure.is_some());
                     }
+                    jobs.send("git push").unwrap();
                     tokio::task::yield_now().await;
                     sent.set(true);
                     Err::<(), _>(Failure::Runtime(Sentence::Text(
                         "fixture settlement failure".into(),
                     )))
                 },
-                async {
-                    assert!(sent.get());
-                    closed.set(true);
-                },
+                guest,
+                &stopped,
             )
             .await;
-            assert!(closed.get());
             assert!(result.is_err());
         }
     }

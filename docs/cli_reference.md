@@ -494,6 +494,9 @@ Options:
       --force
           Cancel in-flight work and force termination if teardown takes too long
 
+      --interrupt
+          Interrupt the agent turns of patrolled ticket and pull request work, which their next runs resume, instead of waiting for them; CI jobs, chat, scheduled and manual runs are still waited for
+
   -h, --help
           Print help
 ```

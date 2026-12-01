@@ -378,6 +378,58 @@ def test_the_entry_is_the_process_the_host_starts(tmp_path, config_dir):
     assert {"WARNING careful", "printed"} <= set(finished.stderr.splitlines())
 
 
+def test_the_host_interrupts_the_entry_with_sigterm(tmp_path, config_dir):
+    """The host asks the entry to interrupt its command, for the server to
+    stop, with SIGTERM: the command is cancelled, and the entry still says
+    how it ended -- interrupted, which the host leaves to the work's next run
+    rather than counting a failure."""
+    import signal
+
+    probe = config_dir / "commands" / "probe.py"
+    probe.write_text(
+        "import asyncio\n"
+        "import logging\n"
+        "async def main(context):\n"
+        "    logging.getLogger('guildbotics').warning('working')\n"
+        "    await asyncio.Event().wait()\n",
+        encoding="utf-8",
+    )
+    environment = {
+        **os.environ,
+        GUILDBOTICS_CONFIG_DIR: str(config_dir),
+        HOST_URL_ENV: "http://window.test/host",
+        HOST_TOKEN_ENV: "token",
+        COMMAND_ENV: _facts(tmp_path).dump(),
+    }
+    with subprocess.Popen(
+        [sys.executable, "-m", "guildbotics.guest.entry"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=environment,
+        cwd=tmp_path,
+    ) as process:
+        assert process.stdin and process.stderr
+        process.stdin.write(_request(probe, tmp_path).model_dump_json())
+        process.stdin.close()
+        log = []
+        while "WARNING working" not in log:
+            line = process.stderr.readline()
+            assert line, log
+            log.append(line.rstrip("\n"))
+        process.send_signal(signal.SIGTERM)
+        stdout, stderr = process.communicate(timeout=60)
+
+    assert process.returncode == 0
+    (line,) = stdout.splitlines()
+    reply = CommandReply.model_validate(json.loads(line))
+    assert reply.failure is not None
+    assert reply.failure.type == "InterruptedForStop"
+    assert reply.failure.command is False
+    assert "INFO The command was interrupted for the server to stop." in stderr
+
+
 @pytest.mark.asyncio
 async def test_resolved_entry_never_loads_the_team_from_configuration(
     config_dir, tmp_path, monkeypatch
