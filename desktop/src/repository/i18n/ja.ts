@@ -765,7 +765,7 @@ export const ja: Record<MessageKey, string> = {
     "このマシンで動く CI ジョブとメンバーの run の合計に適用する上限です。",
   "ci.settings.memberRunsSwitch": "メンバーの run",
   "ci.settings.memberRunsSwitchHelp":
-    "このマシンで新しいメンバーの run を開始します。無効にしても、実行中の run は完了まで続きます。",
+    "このマシンで新しいメンバーの run を開始します。再利用できる clone がなければ、空きのあるランナーが先に受け取り、入りきらない分は Hub で動きます。無効にしても実行中の作業は続きます。",
   "ci.settings.memberPreparation.preparing":
     "スナップショットを準備しています。準備ができると、このランナーはメンバーの run を受け付けます。",
   "ci.settings.memberPreparation.failed": "{{reason}}ランナーが自動でやり直します。",

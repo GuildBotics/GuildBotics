@@ -764,7 +764,7 @@ export const en = {
   "ci.settings.machineLimitsHelp": "Capacity shared by CI jobs and member runs on this machine.",
   "ci.settings.memberRunsSwitch": "Member runs",
   "ci.settings.memberRunsSwitchHelp":
-    "Allow this machine to start new member runs. Runs already in progress continue when this is off.",
+    "Allow new member runs on this machine. When there is no reusable checkout, runners with room come first and the Hub takes overflow. Running work continues when this is off.",
   "ci.settings.memberPreparation.preparing":
     "Preparing the snapshot. This runner will start accepting member runs once the snapshot is ready.",
   "ci.settings.memberPreparation.failed": "{{reason}} The runner will retry automatically.",

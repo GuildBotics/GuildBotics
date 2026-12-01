@@ -1,11 +1,13 @@
 //! Placement and assignment lifetimes live in the Hub.
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, BTreeSet, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
 
+use branvil::api::MemberRunCapacity;
 use gb_config::agent_environment::{self, BaseImage};
 use gb_environment::recipe::Recipe;
 use gb_runner::{
@@ -52,7 +54,8 @@ impl Snapshot {
         Self::Custom { image, names }
     }
 
-    fn on<'a>(&'a self, runner: &ReadySnapshots) -> Option<&'a str> {
+    fn on<'a>(&'a self, runner: &RunnerReport) -> Option<&'a str> {
+        let inventory = runner.member_runs.as_ref()?;
         let name = match self {
             Self::Default(name) => name,
             Self::Custom { image, names } => {
@@ -67,15 +70,8 @@ impl Snapshot {
                 names.get(&runner.architecture)?
             }
         };
-        runner.names.contains(name).then_some(name)
+        inventory.snapshots.contains(name).then_some(name)
     }
-}
-
-#[derive(Default)]
-struct ReadySnapshots {
-    architecture: String,
-    images: Vec<Image>,
-    names: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -90,7 +86,7 @@ struct State {
     waiting: VecDeque<(Arc<Work>, oneshot::Sender<Admission>)>,
     active: BTreeMap<String, (Arc<Work>, Placement)>,
     locations: BTreeMap<String, Location>,
-    runners: BTreeMap<String, Runner>,
+    runner_seen: BTreeMap<String, Instant>,
     locations_dirty: bool,
 }
 
@@ -109,17 +105,22 @@ struct Location {
     lost_checkout: bool,
 }
 
-struct Runner {
-    checkouts: BTreeSet<String>,
-    seen: Instant,
-    capacity: Option<RunnerCapacity>,
+struct Candidate<'a> {
+    name: &'a str,
+    report: Option<&'a RunnerReport>,
+    machine: &'a Machine,
+    limits: JobLimits,
+    usage: Usage,
+    planned_memory_mib: u64,
+    idle_repositories: BTreeSet<&'a str>,
 }
 
-struct RunnerCapacity {
-    snapshots: Arc<ReadySnapshots>,
-    machine: Machine,
-    limits: JobLimits,
-    ci: Usage,
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    Existing,
+    Idle,
+    Runner,
+    Hub,
 }
 
 #[derive(Clone)]
@@ -192,14 +193,14 @@ impl Hub {
                     }
                     branvil.member_run_capacity().await
                 } => {
-                    let capacity = capacity.map_err(|_| DispatchFailure::Journal)?;
+                    let (capacity, _admission) = capacity.map_err(|_| DispatchFailure::Journal)?;
                     self.fill_local_capacity(&capacity);
                 }
             }
         }
     }
 
-    fn fill_local_capacity(&self, capacity: &branvil::api::MemberRunCapacity) {
+    fn fill_local_capacity(&self, capacity: &MemberRunCapacity) {
         let machine = capacity
             .hub_enabled
             .then(gb_runner::runner::sample_machine)
@@ -215,14 +216,10 @@ impl Hub {
         let remote = capacity
             .remote
             .iter()
-            .map(|(name, total)| (name.as_str(), *total));
-        self.state
-            .lock()
-            .unwrap()
-            .reject_unplaceable(hub.into_iter().chain(remote));
-        if let Some(machine) = machine {
-            self.claim_hub(&machine, capacity.limits, capacity.ci);
-        }
+            .map(|runner| (runner.name.as_str(), runner.total));
+        let mut state = self.state.lock().unwrap();
+        state.reject_unplaceable(hub.into_iter().chain(remote));
+        self.assign(&mut state, HUB, machine.as_ref(), capacity);
     }
 
     pub fn open(file: PathBuf) -> anyhow::Result<Self> {
@@ -239,7 +236,7 @@ impl Hub {
             changed: Default::default(),
         };
         let mut state = hub.state.lock().unwrap();
-        if state.compact_hub() {
+        if State::compact(&mut state.locations, |runner| runner == HUB) {
             hub.save(&mut state);
         }
         drop(state);
@@ -275,7 +272,14 @@ impl Hub {
             }
         }
         if changed {
-            state.compact_hub();
+            let State {
+                locations,
+                runner_seen,
+                ..
+            } = &mut *state;
+            State::compact(locations, |runner| {
+                runner == HUB || runner_seen.contains_key(runner)
+            });
             self.save(&mut state);
         }
     }
@@ -365,7 +369,7 @@ impl Hub {
         state
             .locations
             .retain(|_, place| place.runner == HUB || place.running || registered(&place.runner));
-        state.runners.retain(|runner, _| registered(runner));
+        state.runner_seen.retain(|runner, _| registered(runner));
         if state.locations.len() != count {
             state.locations_dirty = true;
         }
@@ -399,38 +403,21 @@ impl Hub {
         &self,
         name: &str,
         report: &RunnerReport,
-        limits: JobLimits,
-        ci: Usage,
-        enabled: bool,
-        can_start: bool,
+        capacity: Option<&MemberRunCapacity>,
     ) -> Option<ClaimedWork> {
         let inventory = report.member_runs.as_ref()?;
-        let machine = report
-            .machine
-            .as_ref()
-            .filter(|_| enabled && can_start && !inventory.snapshots.is_empty());
-        let snapshots = Arc::new(ReadySnapshots {
-            architecture: report.architecture.clone(),
-            images: report.images.clone(),
-            names: inventory.snapshots.clone(),
-        });
-        self.observe(
-            name,
-            inventory,
-            machine.map(|machine| RunnerCapacity {
-                snapshots: snapshots.clone(),
-                machine: machine.clone(),
-                limits,
-                ci,
-            }),
-        );
-        let claim = machine.and_then(|machine| {
-            match self.assign(name, Some(&snapshots), machine, limits, ci, false)? {
+        let machine = capacity
+            .filter(|capacity| capacity.hub_enabled)
+            .and_then(|_| gb_runner::runner::sample_machine());
+        let mut state = self.state.lock().unwrap();
+        self.observe(&mut state, name, inventory);
+        let claim = capacity.and_then(|capacity| {
+            match self.assign(&mut state, name, machine.as_ref(), capacity)? {
                 Placement::Remote(lease) => Some(lease.claim()),
                 Placement::Hub { .. } => None,
             }
         });
-        let keep = self.keep(name);
+        let keep = state.keep(name);
         Some(match claim {
             Some(claim) => ClaimedWork::Member { claim, keep },
             None => ClaimedWork::Idle { keep },
@@ -479,6 +466,28 @@ impl Hub {
         images.into_iter().collect()
     }
 
+    fn preparation_build_caches(&self) -> Option<BTreeSet<String>> {
+        let data = self.file.as_deref()?.parent()?;
+        let read = || Self::build_caches(data, &gb_base::home::identity_root()?);
+        read()
+            .inspect_err(|error| {
+                tracing::warn!("cannot read member build cache owners: {error}");
+            })
+            .ok()
+    }
+
+    fn build_caches(data: &Path, identity: &Path) -> anyhow::Result<BTreeSet<String>> {
+        let mut keep = BTreeSet::new();
+        for workspace in gb_environment::registered_workspaces(data).map_err(anyhow::Error::msg)? {
+            let config = workspace.join(".guildbotics/config");
+            let team = gb_config::team::Team::load(&config, identity)?;
+            for member in team.members {
+                keep.insert(super::wire::build_cache_key(&workspace, &member.person_id)?);
+            }
+        }
+        Ok(keep)
+    }
+
     pub async fn request(
         &self,
         runner: String,
@@ -516,6 +525,7 @@ impl Hub {
                     version: gb_base::BUILD_VERSION.into(),
                     enabled,
                     snapshot,
+                    build_caches: self.preparation_build_caches(),
                     images: if enabled {
                         self.preparation_images(&templates)
                     } else {
@@ -588,42 +598,21 @@ impl Hub {
         }
     }
 
-    fn observe(&self, name: &str, inventory: &Inventory, capacity: Option<RunnerCapacity>) {
-        let mut state = self.state.lock().unwrap();
-        let checkouts = inventory.checkouts.iter().cloned().collect::<BTreeSet<_>>();
-        let expired = state.runners.get(name).is_none_or(|runner| {
-            runner.seen.elapsed() >= Duration::from_secs(gb_runner::member_run::LEASE_SECS)
-        });
+    fn observe(&self, state: &mut State, name: &str, inventory: &Inventory) {
         let count = state.locations.len();
+        let checkouts: BTreeSet<_> = inventory.checkouts.iter().collect();
         state.locations.retain(|_, place| {
             place.runner != name
                 || !place.closed
                 || place.running
-                || (!expired && checkouts.contains(&place.slot))
+                || checkouts.contains(&place.slot)
         });
+        State::compact(&mut state.locations, |runner| runner == name);
         if state.locations.len() != count {
-            self.save(&mut state);
+            self.save(state);
         }
-        state.runners.insert(
-            name.into(),
-            Runner {
-                checkouts,
-                seen: Instant::now(),
-                capacity,
-            },
-        );
+        state.runner_seen.insert(name.into(), Instant::now());
         self.changed.notify_waiters();
-    }
-
-    pub fn keep(&self, name: &str) -> Vec<String> {
-        self.state
-            .lock()
-            .unwrap()
-            .locations
-            .values()
-            .filter(|place| place.runner == name)
-            .map(|place| place.slot.clone())
-            .collect()
     }
 
     pub fn lease(&self, id: &str) -> Option<Arc<Lease>> {
@@ -632,6 +621,15 @@ impl Hub {
             return None;
         };
         Some(lease.clone())
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .waiting
+            .iter()
+            .any(|(_, reply)| !reply.is_closed())
     }
 
     pub fn usage(&self, runner: &str) -> Usage {
@@ -648,122 +646,36 @@ impl Hub {
     }
 
     #[cfg(test)]
-    fn claim(
-        &self,
-        runner: &str,
-        snapshot: Option<&str>,
-        machine: &Machine,
-        limits: JobLimits,
-        ci: Usage,
-        hub_available: bool,
-    ) -> Option<gb_runner::member_run::Claim> {
-        let snapshots = ReadySnapshots {
-            names: snapshot.into_iter().map(str::to_owned).collect(),
-            ..Default::default()
+    fn claim_hub(&self, machine: &Machine, limits: JobLimits, ci: Usage) {
+        let capacity = MemberRunCapacity {
+            hub_enabled: true,
+            remote: vec![],
+            limits,
+            ci,
         };
-        match self.assign(runner, Some(&snapshots), machine, limits, ci, hub_available)? {
-            Placement::Remote(lease) => Some(lease.claim()),
-            Placement::Hub { .. } => None,
-        }
-    }
-
-    pub fn claim_hub(&self, machine: &Machine, limits: JobLimits, ci: Usage) {
-        self.assign(HUB, None, machine, limits, ci, true);
+        self.assign(
+            &mut self.state.lock().unwrap(),
+            HUB,
+            Some(machine),
+            &capacity,
+        );
     }
 
     fn assign(
         &self,
+        state: &mut State,
         runner: &str,
-        snapshots: Option<&ReadySnapshots>,
-        machine: &Machine,
-        limits: JobLimits,
-        ci: Usage,
-        hub_available: bool,
+        hub: Option<&Machine>,
+        capacity: &MemberRunCapacity,
     ) -> Option<Placement> {
-        let now = Instant::now();
-        let mut state = self.state.lock().unwrap();
-        let total = Usage::capacity(machine, limits);
-        let usage = ci.plus(state.usage(runner));
-        if usage.slots >= limits.max_jobs as usize {
-            return None;
-        }
-        let mut best = None;
-        for (index, (work, tx)) in state.waiting.iter().enumerate() {
-            let snapshot = snapshots.and_then(|ready| work.snapshot.as_ref()?.on(ready));
-            if tx.is_closed()
-                || (runner != HUB && snapshot.is_none())
-                || !work.allocation.within(total)
-            {
-                continue;
-            }
-            let location = state.locations.get(&work.key);
-            let other_idle = state.locations.values().any(|place| {
-                place.runner != runner
-                    && place.closed
-                    && !place.running
-                    && place.repository == work.repository
-                    && state.runners.get(&place.runner).is_some_and(|r| {
-                        r.checkouts.contains(&place.slot)
-                            && now.duration_since(r.seen)
-                                < Duration::from_secs(gb_runner::member_run::LEASE_SECS)
-                            && r.capacity.as_ref().is_some_and(|capacity| {
-                                work.snapshot
-                                    .as_ref()
-                                    .and_then(|snapshot| snapshot.on(&capacity.snapshots))
-                                    .is_some()
-                                    && fits(
-                                        &capacity.machine,
-                                        capacity.limits,
-                                        capacity.ci.plus(state.usage(&place.runner)),
-                                        work.allocation,
-                                    )
-                            })
-                    })
-            });
-            let rank = match location {
-                Some(location) if location.running => continue,
-                Some(location) if location.runner == runner => 0,
-                Some(location)
-                    if location
-                        .waiting_since
-                        .is_some_and(|since| now.duration_since(since) < RELOCATE_AFTER) =>
-                {
-                    continue;
-                }
-                _ if state.locations.values().any(|place| {
-                    place.closed
-                        && !place.running
-                        && place.runner == runner
-                        && place.repository == work.repository
-                }) =>
-                {
-                    1
-                }
-                _ if other_idle => continue,
-                _ if runner == HUB => 2,
-                _ if hub_available => continue,
-                _ => 3,
-            };
-            if best
-                .as_ref()
-                .is_none_or(|(_, best_rank, _)| rank < *best_rank)
-            {
-                best = Some((index, rank, snapshot.map(str::to_owned)));
-            }
-        }
-        let (index, _, snapshot) = best?;
-        let allocation = state.waiting[index].0.allocation;
-        if !fits(machine, limits, usage, allocation) {
-            return None;
-        }
+        let (index, snapshot) = state.next_assignment(runner, hub, capacity)?;
         let (work, reply) = state.waiting.remove(index)?;
         let previous = state.locations.get(&work.key);
         let lost_checkout = previous.is_some_and(|place| {
             place.runner != HUB
                 && place.runner != runner
-                && state.runners.get(&place.runner).is_none_or(|previous| {
-                    previous.seen.elapsed()
-                        >= Duration::from_secs(gb_runner::member_run::LEASE_SECS)
+                && state.runner_seen.get(&place.runner).is_none_or(|seen| {
+                    seen.elapsed() >= Duration::from_secs(gb_runner::member_run::LEASE_SECS)
                 })
         });
         let reusable = state
@@ -816,7 +728,7 @@ impl Hub {
                     lost_checkout,
                 },
             );
-            self.save(&mut state);
+            self.save(state);
         }
         state.active.insert(work.id.clone(), (work, place.clone()));
         self.changed.notify_waiters();
@@ -824,16 +736,177 @@ impl Hub {
     }
 }
 
-fn fits(machine: &Machine, limits: JobLimits, usage: Usage, allocation: Usage) -> bool {
-    let reserve = limits.memory_reserve_mib(machine.total_memory_mib);
-    allocation.memory_mib <= machine.available_memory_mib.saturating_sub(reserve)
-        && usage.plus(allocation).fits(machine, limits)
-        && machine.commit.as_ref().is_none_or(|commit| {
-            allocation.memory_mib <= commit.available_mib.saturating_sub(usage.memory_mib)
-        })
+impl Candidate<'_> {
+    fn snapshot<'w>(&self, work: &'w Work) -> Option<&'w str> {
+        work.snapshot.as_ref()?.on(self.report?)
+    }
+
+    fn rank(&self, work: &Work, state: &State, now: Instant) -> Option<Rank> {
+        if (self.report.is_some() && self.snapshot(work).is_none())
+            || !work.allocation.fits(self.machine, self.limits)
+        {
+            return None;
+        }
+        if let Some(location) = state.locations.get(&work.key) {
+            if location.running {
+                return None;
+            }
+            if location.runner == self.name {
+                return Some(Rank::Existing);
+            }
+            if location
+                .waiting_since
+                .is_some_and(|since| now.duration_since(since) < RELOCATE_AFTER)
+            {
+                return None;
+            }
+        }
+        Some(
+            if self.idle_repositories.contains(work.repository.as_str()) {
+                Rank::Idle
+            } else if self.name == HUB {
+                Rank::Hub
+            } else {
+                Rank::Runner
+            },
+        )
+    }
+
+    fn fits(&self, allocation: Usage) -> bool {
+        let reserve = self
+            .limits
+            .memory_reserve_mib(self.machine.total_memory_mib);
+        self.planned_memory_mib
+            .saturating_add(allocation.memory_mib)
+            <= self.machine.available_memory_mib.saturating_sub(reserve)
+            && self.usage.plus(allocation).fits(self.machine, self.limits)
+            && self.machine.commit.as_ref().is_none_or(|commit| {
+                allocation.memory_mib <= commit.available_mib.saturating_sub(self.usage.memory_mib)
+            })
+    }
+
+    fn remaining(&self) -> usize {
+        (self.limits.max_jobs as usize).saturating_sub(self.usage.slots)
+    }
 }
 
 impl State {
+    fn idle_repositories(&self, runner: &str, inventory: Option<&Inventory>) -> BTreeSet<&str> {
+        self.locations
+            .values()
+            .filter(|place| {
+                place.runner == runner
+                    && place.closed
+                    && !place.running
+                    && inventory.is_none_or(|inventory| inventory.checkouts.contains(&place.slot))
+            })
+            .map(|place| place.repository.as_str())
+            .collect()
+    }
+
+    fn next_assignment(
+        &self,
+        requesting: &str,
+        hub: Option<&Machine>,
+        capacity: &MemberRunCapacity,
+    ) -> Option<(usize, Option<String>)> {
+        let remote = capacity.remote.iter().filter_map(|runner| {
+            let ready = runner.ready.as_ref()?;
+            let machine = ready.report.machine.as_ref()?;
+            let mut usage = ready.ci.plus(self.usage(&runner.name));
+            usage.slots = usage.slots.max(ready.report.running_jobs);
+            Some(Candidate {
+                name: &runner.name,
+                report: Some(&ready.report),
+                machine,
+                usage,
+                limits: ready.limits,
+                planned_memory_mib: 0,
+                idle_repositories: self
+                    .idle_repositories(&runner.name, ready.report.member_runs.as_ref()),
+            })
+        });
+        let mut candidates = hub
+            .into_iter()
+            .map(|machine| Candidate {
+                name: HUB,
+                report: None,
+                machine,
+                limits: capacity.limits,
+                usage: capacity.ci.plus(self.usage(HUB)),
+                planned_memory_mib: 0,
+                idle_repositories: self.idle_repositories(HUB, None),
+            })
+            .chain(remote)
+            .collect::<Vec<_>>();
+        if !candidates
+            .iter()
+            .any(|candidate| candidate.name == requesting)
+        {
+            return None;
+        }
+
+        let now = Instant::now();
+        let mut waiting = self
+            .waiting
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (work, reply))| {
+                if reply.is_closed() {
+                    return None;
+                }
+                let rank = candidates
+                    .iter()
+                    .filter_map(|candidate| {
+                        let rank = candidate.rank(work, self, now)?;
+                        (candidate.name == HUB || candidate.fits(work.allocation)).then_some(rank)
+                    })
+                    .min()?;
+                Some((rank, index, work))
+            })
+            .collect::<Vec<_>>();
+        waiting.sort_unstable_by_key(|&(rank, index, _)| (rank, index));
+
+        // Account for earlier waiters without granting a remote lease before
+        // its runner polls. The Hub can take overflow in the same pass.
+        let mut hub_blocked = false;
+        for (_, index, work) in waiting {
+            let mut hub_eligible = false;
+            let selected = candidates
+                .iter_mut()
+                .filter_map(|candidate| {
+                    let rank = candidate.rank(work, self, now)?;
+                    let is_hub = candidate.name == HUB;
+                    hub_eligible |= is_hub;
+                    if (is_hub && hub_blocked) || !candidate.fits(work.allocation) {
+                        return None;
+                    }
+                    let score = (
+                        rank,
+                        is_hub,
+                        Reverse(candidate.remaining()),
+                        candidate.name != requesting,
+                    );
+                    Some((score, candidate))
+                })
+                .min_by_key(|(score, _)| *score);
+            let Some(((rank, _, _, _), candidate)) = selected else {
+                // Preserve the Hub's head-of-queue resource reservation.
+                hub_blocked |= hub_eligible;
+                continue;
+            };
+            if candidate.name == requesting {
+                return Some((index, candidate.snapshot(work).map(str::to_owned)));
+            }
+            candidate.usage = candidate.usage.plus(work.allocation);
+            candidate.planned_memory_mib += work.allocation.memory_mib;
+            if rank == Rank::Idle || (rank == Rank::Existing && self.locations[&work.key].closed) {
+                candidate.idle_repositories.remove(work.repository.as_str());
+            }
+        }
+        None
+    }
+
     fn reject_unplaceable<'a>(&mut self, places: impl Iterator<Item = (&'a str, Option<Usage>)>) {
         let places = places.collect::<Vec<_>>();
         self.waiting = std::mem::take(&mut self.waiting)
@@ -869,16 +942,24 @@ impl State {
             .collect();
     }
 
-    fn compact_hub(&mut self) -> bool {
-        let count = self.locations.len();
+    fn compact(locations: &mut BTreeMap<String, Location>, collect: impl Fn(&str) -> bool) -> bool {
+        let count = locations.len();
         let mut repositories = BTreeSet::new();
-        self.locations.retain(|_, place| {
-            place.runner != HUB
+        locations.retain(|_, place| {
+            !collect(&place.runner)
                 || !place.closed
                 || place.running
-                || repositories.insert(place.repository.clone())
+                || repositories.insert((place.runner.clone(), place.repository.clone()))
         });
-        self.locations.len() != count
+        locations.len() != count
+    }
+
+    fn keep(&self, name: &str) -> Vec<String> {
+        self.locations
+            .values()
+            .filter(|place| place.runner == name)
+            .map(|place| place.slot.clone())
+            .collect()
     }
 
     fn usage(&self, runner: &str) -> Usage {
@@ -890,7 +971,7 @@ impl State {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn work(id: &str, key: &str) -> Work {
@@ -939,6 +1020,316 @@ mod tests {
         }
     }
 
+    pub(crate) fn capacity(
+        limits: JobLimits,
+        hub_enabled: bool,
+        remote: &[(&str, &RunnerReport, Usage)],
+    ) -> MemberRunCapacity {
+        use branvil::api::{RemoteMemberCapacity, RemoteMemberReady};
+        let remote = remote
+            .iter()
+            .map(|(name, report, ci)| RemoteMemberCapacity {
+                name: (*name).into(),
+                total: report
+                    .machine
+                    .as_ref()
+                    .map(|machine| Usage::capacity(machine, limits)),
+                ready: Some(RemoteMemberReady {
+                    report: (*report).clone(),
+                    limits,
+                    ci: *ci,
+                }),
+            })
+            .collect();
+        MemberRunCapacity {
+            hub_enabled,
+            remote,
+            limits,
+            ci: Usage::default(),
+        }
+    }
+
+    impl Hub {
+        fn keep(&self, name: &str) -> Vec<String> {
+            self.state.lock().unwrap().keep(name)
+        }
+
+        fn claim(
+            &self,
+            runner: &str,
+            snapshot: Option<&str>,
+            machine: &Machine,
+            limits: JobLimits,
+            ci: Usage,
+        ) -> Option<gb_runner::member_run::Claim> {
+            let mut report = report(limits);
+            report.machine = Some(machine.clone());
+            report.member_runs.as_mut().unwrap().snapshots =
+                snapshot.into_iter().map(str::to_owned).collect();
+            match self.remote_claim(
+                runner,
+                &report,
+                Some(&capacity(limits, false, &[(runner, &report, ci)])),
+            )? {
+                ClaimedWork::Member { claim, .. } => Some(claim),
+                ClaimedWork::Idle { .. } => None,
+            }
+        }
+
+        fn hub_with(&self, capacity: &MemberRunCapacity) {
+            self.assign(
+                &mut self.state.lock().unwrap(),
+                HUB,
+                Some(&machine()),
+                capacity,
+            );
+        }
+    }
+
+    #[test]
+    fn hub_takes_only_overflow_and_hub_only_work_when_it_polls_first() {
+        let hub = Arc::new(Hub::default());
+        let defaults = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
+        let remote_limits = JobLimits {
+            max_jobs: 1,
+            ..defaults
+        };
+        let report = report(remote_limits);
+        let mut candidates = capacity(
+            remote_limits,
+            true,
+            &[("runner", &report, Usage::default())],
+        );
+        candidates.limits.max_jobs = 2;
+
+        let mut first = hub.enqueue(work("first", "first"));
+        let mut overflow = hub.enqueue(work("overflow", "overflow"));
+        let mut manual = work("manual", "manual");
+        manual.snapshot = None;
+        manual.subject = None;
+        let mut manual = hub.enqueue(manual);
+
+        hub.hub_with(&candidates);
+        assert!(first.placement.try_recv().is_err());
+        assert_eq!(
+            overflow.placement.try_recv().unwrap().unwrap().runner(),
+            HUB
+        );
+        hub.hub_with(&candidates);
+        assert_eq!(manual.placement.try_recv().unwrap().unwrap().runner(), HUB);
+        hub.remote_claim("runner", &report, Some(&candidates))
+            .unwrap();
+        assert_eq!(
+            first.placement.try_recv().unwrap().unwrap().runner(),
+            "runner"
+        );
+    }
+
+    #[test]
+    fn an_idle_checkout_outranks_a_cold_runner_and_the_runner_wins_an_idle_tie() {
+        let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
+        for (hub_idle, remote_idle, expected) in [
+            (false, false, "runner"),
+            (false, true, "runner"),
+            (true, false, HUB),
+            (true, true, "runner"),
+        ] {
+            let hub = Arc::new(Hub::default());
+            let mut report = report(limits);
+            if hub_idle {
+                let run = hub.enqueue(work("hub-old", "hub-old"));
+                hub.claim_hub(&machine(), limits, Usage::default());
+                drop(run);
+                hub.close_subject("hub-old");
+            }
+            if remote_idle {
+                let old = hub.enqueue(work("runner-old", "runner-old"));
+                hub.claim(
+                    "runner",
+                    Some("recipe"),
+                    &machine(),
+                    limits,
+                    Usage::default(),
+                )
+                .unwrap();
+                drop(old);
+                hub.close_subject("runner-old");
+                report
+                    .member_runs
+                    .as_mut()
+                    .unwrap()
+                    .checkouts
+                    .push("runner-old".into());
+            }
+            let candidates = capacity(limits, true, &[("runner", &report, Usage::default())]);
+            let mut next = hub.enqueue(work("next", "next"));
+            let claim = |place| {
+                hub.assign(
+                    &mut hub.state.lock().unwrap(),
+                    place,
+                    Some(&machine()),
+                    &candidates,
+                )
+            };
+            assert!(claim(if expected == HUB { "runner" } else { HUB }).is_none());
+            let assigned = claim(expected).unwrap();
+            assert_eq!(
+                next.placement.try_recv().unwrap().unwrap().runner(),
+                expected
+            );
+            if remote_idle {
+                let Placement::Remote(lease) = assigned else {
+                    panic!("expected runner")
+                };
+                assert_eq!(lease.slot(), "runner-old");
+            }
+        }
+    }
+
+    #[test]
+    fn remote_ties_prefer_the_most_free_slots_then_the_first_poll() {
+        let base = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
+        let limits = JobLimits {
+            max_jobs: 2,
+            ..base
+        };
+        let ci = Usage {
+            slots: 1,
+            ..Usage::default()
+        };
+        for (left, right, winner) in [
+            (ci, Usage::default(), "second"),
+            (Usage::default(), Usage::default(), "first"),
+        ] {
+            let hub = Arc::new(Hub::default());
+            let report = report(limits);
+            let candidates = capacity(
+                limits,
+                false,
+                &[("second", &report, right), ("first", &report, left)],
+            );
+            let mut run = hub.enqueue(work("job", "job"));
+            let claim = |runner| {
+                hub.remote_claim(runner, &report, Some(&candidates))
+                    .unwrap()
+            };
+            let first = claim("first");
+            if winner == "second" {
+                assert!(matches!(first, ClaimedWork::Idle { .. }));
+                assert!(matches!(claim("second"), ClaimedWork::Member { .. }));
+            } else {
+                assert!(matches!(first, ClaimedWork::Member { .. }));
+            }
+            assert_eq!(run.placement.try_recv().unwrap().unwrap().runner(), winner);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn disconnected_and_restarted_runners_reuse_a_reported_closed_checkout() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("placements.json");
+        let hub = Arc::new(Hub::open(file.clone()).unwrap());
+        let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
+        let mut report = report(limits);
+        {
+            let mut locations = hub.state.lock().unwrap();
+            for (key, repository) in [
+                ("missing", "example"),
+                ("one", "example"),
+                ("two", "example"),
+                ("other", "other"),
+            ] {
+                locations.locations.insert(
+                    key.into(),
+                    Location {
+                        runner: "runner".into(),
+                        slot: key.into(),
+                        repository: repository.into(),
+                        subject: Some(key.into()),
+                        closed: true,
+                        waiting_since: None,
+                        running: false,
+                        lost_checkout: false,
+                    },
+                );
+            }
+            locations
+                .runner_seen
+                .insert("runner".into(), Instant::now());
+            hub.save(&mut locations);
+        }
+
+        tokio::time::advance(Duration::from_secs(gb_runner::member_run::LEASE_SECS + 1)).await;
+        report.member_runs.as_mut().unwrap().checkouts =
+            ["one", "two", "other"].map(str::to_owned).into();
+        let observe = |hub: &Hub| {
+            let Some(ClaimedWork::Idle { keep }) = hub.remote_claim("runner", &report, None) else {
+                panic!("expected an idle report");
+            };
+            assert_eq!(keep, ["one", "other"]);
+        };
+        observe(&hub);
+        drop(hub);
+
+        let hub = Arc::new(Hub::open(file).unwrap());
+        observe(&hub);
+        let mut next = hub.enqueue(work("next", "next"));
+        let candidates = capacity(limits, false, &[("runner", &report, Usage::default())]);
+        hub.remote_claim("runner", &report, Some(&candidates))
+            .unwrap();
+        let Ok(Ok(Placement::Remote(lease))) = next.placement.try_recv() else {
+            panic!("the runner must reuse a checkout");
+        };
+        assert_eq!(lease.slot(), "one");
+    }
+
+    #[test]
+    fn build_cache_owners_follow_workspace_registration_and_member_participation() {
+        use crate::runner_member::wire::build_cache_key;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let identity = root.join("identity");
+        let first = root.join("first");
+        let second = root.join("second");
+        let registry = root.join("workspaces.json");
+        let register = |paths: &[&Path]| {
+            std::fs::write(&registry, serde_json::to_vec(paths).unwrap()).unwrap();
+        };
+        let write = |path: &Path, content: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        };
+        for (workspace, id) in [(&first, "alice"), (&first, "bob"), (&second, "alice")] {
+            let team = workspace.join(".guildbotics/config/team");
+            write(&team.join("project.yml"), "name: example");
+            write(
+                &team.join(format!("members/{id}/member.yml")),
+                "is_active: true",
+            );
+            let member = identity.join(format!(
+                ".guildbotics/config/team/members/{id}/identity.yml"
+            ));
+            write(&member, &format!("person_id: {id}\nname: Test member"));
+        }
+
+        register(&[&first, &second]);
+        let first_alice = build_cache_key(&first, "alice").unwrap();
+        let first_bob = build_cache_key(&first, "bob").unwrap();
+        let second_alice = build_cache_key(&second, "alice").unwrap();
+        let keep = || Hub::build_caches(root, &identity).unwrap();
+        assert_eq!(keep().len(), 3);
+        assert_eq!(
+            keep(),
+            BTreeSet::from([first_alice.clone(), first_bob, second_alice])
+        );
+
+        std::fs::remove_file(first.join(".guildbotics/config/team/members/bob/member.yml"))
+            .unwrap();
+        register(&[&first]);
+        assert_eq!(keep(), BTreeSet::from([first_alice]));
+    }
+
     #[test]
     fn custom_work_requires_the_claiming_cpus_snapshot_and_current_image() {
         let hub = Arc::new(Hub::default());
@@ -960,7 +1351,15 @@ mod tests {
         let mut report = report(limits);
         report.architecture = "amd64".into();
         let claim = |report: &RunnerReport| {
-            hub.remote_claim("remote", report, limits, Usage::default(), true, true)
+            hub.remote_claim(
+                "remote",
+                report,
+                Some(&capacity(
+                    limits,
+                    false,
+                    &[("remote", report, Usage::default())],
+                )),
+            )
         };
 
         // An arm64 artifact plus the correct amd64 image cannot run the job.
@@ -1248,15 +1647,8 @@ mod tests {
         let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
         let start = |runner, id, key| {
             let run = hub.enqueue(work(id, key));
-            hub.claim(
-                runner,
-                Some("recipe"),
-                &machine(),
-                limits,
-                Usage::default(),
-                false,
-            )
-            .unwrap();
+            hub.claim(runner, Some("recipe"), &machine(), limits, Usage::default())
+                .unwrap();
             run.registration
         };
         for (runner, key) in [
@@ -1275,27 +1667,20 @@ mod tests {
         let next = hub.enqueue(work("resumed", "moving"));
         tokio::time::advance(RELOCATE_AFTER).await;
         let claim = hub
-            .claim(
-                "new",
-                Some("recipe"),
-                &machine(),
-                limits,
-                Usage::default(),
-                false,
-            )
+            .claim("new", Some("recipe"), &machine(), limits, Usage::default())
             .unwrap();
         let slot = hub.lease(&claim.id).unwrap().slot().to_owned();
         let active = checkout("new", &slot);
         hub.close_subject("offline");
         hub.close_subject("ending");
         hub.observe(
+            &mut hub.state.lock().unwrap(),
             "ending",
             &Inventory {
                 snapshots: BTreeSet::from(["recipe".into()]),
                 checkouts: vec!["ending".into()],
                 preparation: None,
             },
-            None,
         );
         let workspaces = [root.path().to_owned()];
         hub.forget_runner("DELETED", &workspaces);
@@ -1305,10 +1690,11 @@ mod tests {
             |name| ["offline", "moving", "ending", "new"].contains(&name),
             std::iter::once(root.path()),
         );
-        for path in [deleted, moved, ended, orphan] {
+        for path in [deleted, moved, orphan] {
             assert!(!path.exists(), "{}", path.display());
         }
         assert!(offline.exists());
+        assert!(ended.exists());
         assert!(active.exists());
         assert!(hub.keep("deleted").is_empty());
         assert_eq!(hub.keep("offline"), ["offline"]);
@@ -1339,7 +1725,6 @@ mod tests {
             &machine(),
             limits,
             Usage::default(),
-            false,
         )
         .unwrap();
         drop(remote.registration);
@@ -1471,7 +1856,11 @@ mod tests {
             memory_mib: 4000,
         };
         assert!(matches!(
-            host.member_runs_for_runner("remote", &report, limits, ci, true, true),
+            host.member_runs_for_runner(
+                "remote",
+                &report,
+                Some(&capacity(limits, false, &[("remote", &report, ci)]))
+            ),
             Some(ClaimedWork::Idle { .. })
         ));
         assert!(matches!(
@@ -1479,7 +1868,15 @@ mod tests {
             Err(oneshot::error::TryRecvError::Empty)
         ));
         assert!(matches!(
-            host.member_runs_for_runner("remote", &report, limits, Usage::default(), true, true),
+            host.member_runs_for_runner(
+                "remote",
+                &report,
+                Some(&capacity(
+                    limits,
+                    false,
+                    &[("remote", &report, Usage::default())]
+                ))
+            ),
             Some(ClaimedWork::Member { .. })
         ));
         assert!(matches!(
@@ -1491,39 +1888,38 @@ mod tests {
     #[test]
     fn an_idle_checkout_only_takes_priority_when_its_runner_can_fit_the_run() {
         let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
-        let run = work("next", "next");
-        let mut report = report(limits);
         let hub = Arc::new(Hub::default());
-        assert!(matches!(
-            hub.remote_claim("remote", &report, limits, Usage::default(), true, true),
-            Some(ClaimedWork::Idle { .. })
-        ));
-        hub.state.lock().unwrap().locations.insert(
-            "finished".into(),
-            Location {
-                runner: "remote".into(),
-                slot: "cached".into(),
-                repository: run.repository.clone(),
-                subject: Some("finished".into()),
-                closed: true,
-                waiting_since: None,
-                running: false,
-                lost_checkout: false,
-            },
+        let mut report = report(limits);
+        report
+            .member_runs
+            .as_mut()
+            .unwrap()
+            .checkouts
+            .push("cached".into());
+        let finished = hub.enqueue(work("finished", "cached"));
+        hub.remote_claim(
+            "remote",
+            &report,
+            Some(&capacity(
+                limits,
+                false,
+                &[("remote", &report, Usage::default())],
+            )),
         );
-        let mut pending = hub.enqueue(run);
-        hub.claim_hub(&machine(), limits, Usage::default());
+        drop(finished);
+        hub.close_subject("cached");
+
+        let mut pending = hub.enqueue(work("next", "next"));
+        let candidates =
+            |report: &RunnerReport| capacity(limits, true, &[("remote", report, Usage::default())]);
+        hub.hub_with(&candidates(&report));
         assert!(matches!(
             pending.placement.try_recv(),
             Err(oneshot::error::TryRecvError::Empty)
         ));
 
         report.machine.as_mut().unwrap().available_memory_mib = 2000;
-        assert!(matches!(
-            hub.remote_claim("remote", &report, limits, Usage::default(), true, true),
-            Some(ClaimedWork::Idle { .. })
-        ));
-        hub.claim_hub(&machine(), limits, Usage::default());
+        hub.hub_with(&candidates(&report));
         assert!(matches!(
             pending.placement.try_recv(),
             Ok(Ok(Placement::Hub { .. }))
@@ -1536,19 +1932,12 @@ mod tests {
         let first = hub.enqueue(work("first", "work"));
         let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
         assert!(
-            hub.claim("old", None, &machine(), limits, Usage::default(), false)
+            hub.claim("old", None, &machine(), limits, Usage::default())
                 .is_none()
         );
         assert!(
-            hub.claim(
-                "old",
-                Some("recipe"),
-                &machine(),
-                limits,
-                Usage::default(),
-                false
-            )
-            .is_some()
+            hub.claim("old", Some("recipe"), &machine(), limits, Usage::default())
+                .is_some()
         );
         assert!(matches!(
             first.placement.await.unwrap().unwrap(),
@@ -1565,8 +1954,7 @@ mod tests {
                 Some("recipe"),
                 &machine(),
                 limits,
-                Usage::default(),
-                false
+                Usage::default()
             )
             .is_none()
         );
@@ -1577,7 +1965,7 @@ mod tests {
             memory_mib: 4000,
         };
         assert!(
-            hub.claim("other", Some("recipe"), &machine(), limits, ci, false)
+            hub.claim("other", Some("recipe"), &machine(), limits, ci)
                 .is_none()
         );
         assert!(
@@ -1586,8 +1974,7 @@ mod tests {
                 Some("recipe"),
                 &machine(),
                 limits,
-                Usage::default(),
-                false
+                Usage::default()
             )
             .is_some()
         );

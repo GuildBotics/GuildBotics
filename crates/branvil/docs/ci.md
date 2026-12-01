@@ -885,11 +885,26 @@ snapshots the job's resources. The next claim uses the current settings.
 Remote runners set their own `work_dir`.
 
 The **Member runs** switch defaults to on for the Hub and off for other
-runners. An enrolled runner builds the Hub's snapshot recipe before claiming
-member work. It claims eligible CI jobs before member work and keeps each
-member checkout on the machine that ran it. After ten minutes in which that
-machine cannot start the next run, the Hub can place the work on another
-machine and reconstruct it from the published Git branch. See the
+runners. An enrolled runner builds the Hub's snapshot recipe before taking
+member work. It keeps reporting its ready snapshots during refresh, then
+replaces that inventory with the new results.
+
+CI claims and reservations take priority. Member work prefers its existing
+checkout, then an idle checkout for the same repository (runner before Hub),
+then a runner with free capacity, then the Hub. A runner needs a report within
+60 seconds, the current Hub version, an enabled switch, a ready snapshot and
+capacity after accounting for CI. Among equally ranked runners, the one with
+more free slots wins, with the first poll breaking a tie. The Hub takes
+overflow and Hub-only runs when it has room.
+
+After ten minutes in which a checkout's machine cannot start a continuation,
+the Hub can move the work and rebuild from the published Git branch.
+A machine keeps at most one idle checkout per workspace, member and
+repository, including across runner reconnects and Hub restarts. The Hub's
+claim response tells the runner which checkout slots to keep. Runner sccache
+uses a directory per workspace and member with the same cache size and mount
+quota as the Hub. The Hub identifies caches to keep so the runner can remove
+caches for unregistered workspaces and removed members. See the
 [runner setup](../../../docs/branvil_integration.en.md).
 
 On Windows, a Windows Firewall prompt for `msb.exe` can appear when a member run

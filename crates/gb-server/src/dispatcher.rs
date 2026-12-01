@@ -605,12 +605,12 @@ mod tests {
             )
             .await;
         let branvil = fixture.data();
-        let capacity = branvil.member_run_capacity().await.unwrap();
+        let (capacity, admission) = branvil.member_run_capacity().await.unwrap();
         assert!(!capacity.hub_enabled);
         assert_eq!(capacity.remote.len(), 1);
-        assert_eq!(capacity.remote[0].0, "fixture-runner");
+        assert_eq!(capacity.remote[0].name, "fixture-runner");
         let limits = capacity.limits;
-        drop(capacity);
+        drop(admission);
 
         let root = fixture.root();
         let hub = Arc::new(Hub::default());
@@ -742,10 +742,11 @@ mod tests {
             hub.remote_claim(
                 "fixture-runner",
                 report,
-                limits,
-                Usage::default(),
-                true,
-                true,
+                Some(&crate::runner_member::hub::tests::capacity(
+                    limits,
+                    false,
+                    &[("fixture-runner", report, Usage::default())],
+                )),
             )
         };
 

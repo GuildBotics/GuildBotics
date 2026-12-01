@@ -3,9 +3,19 @@ use gb_environment::Failure;
 use gb_environment::Sentence;
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "server")]
+pub(super) fn build_cache_key(workspace: &std::path::Path, person: &str) -> anyhow::Result<String> {
+    use sha2::{Digest, Sha256};
+    let path = gb_environment::contract::sccache_dir(workspace, person);
+    Ok(loopback_auth::hex(&Sha256::digest(serde_json::to_vec(
+        &path,
+    )?)))
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Plan {
     pub key: String,
+    pub build_cache: String,
     pub snapshot: String,
     pub memory_mib: u32,
     pub cpus: u8,

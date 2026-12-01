@@ -1495,25 +1495,58 @@ impl Ci {
     pub(crate) fn remote_member_run_capacity(
         &self,
         r: &impl Rd,
-    ) -> AppResult<Vec<(String, Option<gb_runner::ci::api::Usage>)>> {
+    ) -> AppResult<Vec<crate::api::RemoteMemberCapacity>> {
+        use crate::api::{RemoteMemberCapacity, RemoteMemberReady};
         use gb_runner::ci::api::Usage;
-        let limits = self.settings().remote_member_run_limits();
-        let runners = self.inner.runners.lock().unwrap();
+        let settings = self.settings();
+        let reports = self.inner.runners.lock().unwrap().clone();
         let absent = Duration::from_secs(self.inner.config.runner_absent_secs);
+        let lease = Duration::from_secs(gb_runner::member_run::LEASE_SECS);
         let mut remote = Vec::new();
-        for (name, limits) in limits {
+        for (name, limits) in settings.remote_member_run_limits() {
             let Some(member) = r
                 .get::<Member>(store::MEMBERS, &Member::key(&name))?
                 .filter(|member| member.kind == MemberKind::Runner)
             else {
                 continue;
             };
-            let capacity = runners
-                .get(&name)
-                .filter(|runner| runner.online(absent))
+            let online = reports.get(&name).filter(|runner| runner.online(absent));
+            let total = online
                 .and_then(|runner| runner.report.machine.as_ref())
                 .map(|machine| Usage::capacity(machine, limits));
-            remote.push((member.name, capacity));
+            let ready = if let Some(seen) = online.filter(|seen| {
+                seen.online(lease)
+                    && seen.report.accept
+                    && seen.report.can_run()
+                    && seen.report.machine.is_some()
+                    && seen
+                        .report
+                        .member_runs
+                        .as_ref()
+                        .is_some_and(|inventory| !inventory.snapshots.is_empty())
+            }) {
+                let report = seen.report.clone();
+                let ci = queue::usage_by_runner(r, &member.name)?;
+                let reserve = if settings.ci_enabled(&member.name) {
+                    let held = images::current(&self.inner.layout.root, report.images.clone())
+                        .map_err(AppError::internal)?;
+                    queue::reserve_for_members(r, &member.name, limits, &held)?
+                } else {
+                    Usage::default()
+                };
+                Some(RemoteMemberReady {
+                    report,
+                    limits,
+                    ci: ci.plus(reserve),
+                })
+            } else {
+                None
+            };
+            remote.push(RemoteMemberCapacity {
+                name: member.name,
+                total,
+                ready,
+            });
         }
         Ok(remote)
     }
@@ -2285,9 +2318,9 @@ mod tests {
             ..ci.settings().limits()
         };
         ci.set_runner_limits("runner", limits).await.unwrap();
-        assert!(matches!(capacity().unwrap().as_slice(), [(_, None)]));
+        assert!(capacity().unwrap()[0].total.is_none());
         ci.report_runner("runner", "", runner_report());
-        assert!(matches!(capacity().unwrap().as_slice(), [(_, None)]));
+        assert!(capacity().unwrap()[0].total.is_none());
         let report = RunnerReport {
             accept: false,
             machine: Some(Machine {
@@ -2300,7 +2333,7 @@ mod tests {
         };
         ci.report_runner("runner", "", report);
         let candidates = capacity().unwrap();
-        let total = candidates[0].1.unwrap();
+        let total = candidates[0].total.unwrap();
         assert_eq!((total.cpus, total.memory_mib), (8, 8000));
         let limits = JobLimits {
             cpu_multiplier_percent: 50,
@@ -2308,9 +2341,41 @@ mod tests {
         };
         ci.set_runner_limits("runner", limits).await.unwrap();
         let candidates = capacity().unwrap();
-        assert_eq!(candidates[0].1.unwrap().cpus, 4);
+        assert_eq!(candidates[0].total.unwrap().cpus, 4);
+        assert!(candidates[0].ready.is_none());
+        let mut report = ci.inner.runners.lock().unwrap()["runner"].report.clone();
+        report.accept = true;
+        report.member_runs = Some(gb_runner::member_run::Inventory::default());
+        ci.report_runner("runner", "", report.clone());
+        assert!(capacity().unwrap()[0].ready.is_none());
+
+        report
+            .member_runs
+            .as_mut()
+            .unwrap()
+            .snapshots
+            .insert("ready".into());
+        report.version = "different-version".into();
+        ci.report_runner("runner", "", report.clone());
+        assert!(capacity().unwrap()[0].ready.is_none());
+
+        report.version = gb_base::BUILD_VERSION.into();
+        ci.report_runner("runner", "", report);
+        assert!(capacity().unwrap()[0].ready.is_some());
+        ci.inner
+            .runners
+            .lock()
+            .unwrap()
+            .get_mut("runner")
+            .unwrap()
+            .seen -= Duration::from_secs(gb_runner::member_run::LEASE_SECS + 1);
+        assert!(capacity().unwrap()[0].ready.is_none());
+
+        ci.set_runner_member_runs("runner", false).await.unwrap();
+        assert!(capacity().unwrap().is_empty());
+        ci.set_runner_member_runs("runner", true).await.unwrap();
         ci.runner_stopped("runner");
-        assert!(matches!(capacity().unwrap().as_slice(), [(_, None)]));
+        assert!(capacity().unwrap()[0].total.is_none());
     }
 
     #[tokio::test]
