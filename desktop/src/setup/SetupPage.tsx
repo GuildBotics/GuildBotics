@@ -1,5 +1,6 @@
 import { href as repositoryHref, workspacePath, type Route } from "../repository/router/routes";
 import { useT } from "../repository/i18n";
+import { ErrorMessage, Loading } from "../repository/components/common";
 import { useMembers } from "../repository/query/hooks";
 import { keys as hostKeys } from "../repository/query/keys";
 import {
@@ -837,6 +838,7 @@ export function SetupPage({
                 key={membersGeneration}
                 activeMemberCount={activeMemberCount}
                 members={teamSummary?.members ?? []}
+                teamPending={team.isPending}
                 defaultPersonId={teamSummary?.default_person_id ?? ""}
                 config={config.data}
                 // What a member's save works with is the saved project, not
@@ -2901,6 +2903,7 @@ function IntelligenceEditor({
 function MembersSection({
   activeMemberCount,
   members,
+  teamPending,
   defaultPersonId,
   config,
   services,
@@ -2920,6 +2923,8 @@ function MembersSection({
     is_active: boolean;
     roles: string[];
   }>;
+  /** Whether `members` is still to be read. */
+  teamPending: boolean;
   defaultPersonId: string;
   config: ConfigStatus | undefined;
   /** The kinds of service the project uses, as the project form holds them. */
@@ -4529,6 +4534,10 @@ function MembersSection({
                 <Tabs.Panel value="review" pt="md" keepMounted>
                   {!openedTabs.has("review") ? null : editedHostMember ? (
                     <MemberAccount key={editedHostMember.name} member={editedHostMember} />
+                  ) : formMode === "edit" && hostMembers.isPending ? (
+                    <Loading />
+                  ) : formMode === "edit" && hostMembers.isError ? (
+                    <ErrorMessage error={hostMembers.error} />
                   ) : (
                     <Text size="sm" c="dimmed">
                       {repoT("member.noAccount")}
@@ -4647,12 +4656,8 @@ function MembersSection({
             {defaultPersonMutation.error.message}
           </Alert>
         ) : null}
-        {hostMembers.error ? (
-          <Alert color="danger" title={repoT("member.tab")}>
-            {hostMembers.error.message}
-          </Alert>
-        ) : null}
-        {!formVisible && otherHostMembers.length > 0 ? (
+        {hostMembers.isError ? <ErrorMessage error={hostMembers.error} /> : null}
+        {!teamPending && otherHostMembers.length > 0 ? (
           <>
             <Divider />
             <OtherAccounts members={otherHostMembers} />

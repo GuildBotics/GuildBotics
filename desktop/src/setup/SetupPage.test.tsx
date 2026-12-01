@@ -46,7 +46,7 @@ import {
 } from "../api/client";
 import { type AgentEnvironmentStatusResponse } from "../api/client";
 import i18n from "../i18n";
-import { fakeApi, json, ME, SESSION } from "../repository/test/fakeApi";
+import { apiError, fakeApi, json, ME, SESSION } from "../repository/test/fakeApi";
 import { fill } from "../test/fill";
 import {
   configStatus as baseConfigStatus,
@@ -2148,7 +2148,6 @@ describe("MembersSection", () => {
     expect(outside()).toHaveTextContent("Bob (bob)");
 
     await user.click(within(members).getByRole("button", { name: t("setup.members.editButton") }));
-    expect(outside()).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Review and authentication" }));
     expect(
       await screen.findByRole("button", {
@@ -2168,10 +2167,82 @@ describe("MembersSection", () => {
     await user.click(screen.getByRole("tab", { name: "Review and authentication" }));
     expect(screen.getByLabelText("Replace the GitHub token")).toHaveValue("gh-secret");
 
+    // The others stay at hand: an open form has no way back to the list alone.
+    expect(outside()).toHaveTextContent("Bob (bob)");
+
     // A member being added has nothing on the code host yet.
     await user.click(screen.getByRole("button", { name: t("setup.members.newButton") }));
     await user.click(screen.getByRole("tab", { name: "Review and authentication" }));
     expect(screen.getByText(/Save the member first/)).toBeInTheDocument();
+  });
+
+  it("says that the code host cannot be read, not that a saved member is to be saved", async () => {
+    const user = userEvent.setup();
+    let answer!: (reply: ReturnType<typeof apiError>) => void;
+    fakeApi({
+      "GET /api/v1/session": json(200, SESSION),
+      "GET /api/v1/members": () => new Promise((resolve) => (answer = resolve)),
+    });
+    vi.mocked(getMemberConfig).mockResolvedValue(memberConfigDetail());
+    renderSetupPage("/setup?section=members", false, true, "demo");
+    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(await screen.findByRole("tab", { name: "Review and authentication" }));
+    expect(screen.queryByText(/Save the member first/)).not.toBeInTheDocument();
+    await waitFor(() => expect(answer).toBeDefined());
+    answer(apiError(403, "forbidden", "Not readable."));
+    const panel = screen.getByRole("tabpanel", { name: "Review and authentication" });
+    expect(await within(panel).findByText(/Not readable/)).toBeInTheDocument();
+    expect(screen.queryByText(/Save the member first/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["the team is empty", { members: [] }],
+    ["the team cannot be read", null],
+  ])("lets the owner revoke what members left on the code host when %s", async (_, team) => {
+    const user = userEvent.setup();
+    const items = (found: unknown[]) => json(200, { items: found, next_cursor: null });
+    const fake = fakeApi({
+      "GET /api/v1/session": json(200, SESSION),
+      "GET /api/v1/members": items([
+        ME,
+        { ...ME, name: "bob", display_name: "Bob", kind: "agent" },
+      ]),
+      "GET /api/v1/members/bob/tokens": items([
+        { id: "tok1", label: "left", created_at: "2026-11-01T00:00:00Z", last_used_at: null },
+      ]),
+      "DELETE /api/v1/members/bob/tokens/tok1": json(204, null),
+    });
+    if (team) {
+      const read = await getTeam();
+      vi.mocked(getTeam).mockResolvedValue({ ...read, ...team });
+    } else {
+      vi.mocked(getTeam).mockRejectedValue(new Error("unreadable"));
+    }
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderSetupPage("/setup?section=members", false, true, "demo");
+
+    const others = await screen.findByRole("list", { name: "Members outside this workspace" });
+    const [owner, bob] = within(others).getAllByRole("listitem");
+    expect(owner).toHaveTextContent("Owner (owner)");
+    await user.click(within(bob).getByRole("button", { name: "Edit" }));
+    await user.click(await within(bob).findByRole("button", { name: "Revoke" }));
+    await waitFor(() =>
+      expect(fake.calls("DELETE", "/api/v1/members/bob/tokens/tok1")).toHaveLength(1),
+    );
+  });
+
+  it("does not take the team for members outside the workspace before it is read", async () => {
+    const fake = fakeApi({
+      "GET /api/v1/session": json(200, SESSION),
+      "GET /api/v1/members": json(200, { items: [ME], next_cursor: null }),
+    });
+    vi.mocked(getTeam).mockReturnValue(new Promise(() => {}));
+    renderSetupPage("/setup?section=members", false, true, "demo");
+    await waitFor(() => expect(fake.calls("GET", "/api/v1/members")).toHaveLength(1));
+    await screen.findByRole("tab", { name: "Review and authentication" });
+    expect(
+      screen.queryByRole("list", { name: "Members outside this workspace" }),
+    ).not.toBeInTheDocument();
   });
 
   it("offers nothing of the code host to a viewer other than its owner", async () => {
