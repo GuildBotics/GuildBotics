@@ -17,6 +17,7 @@ from guildbotics.guest.provider_process import (
     turn_deadline,
 )
 from guildbotics.guest.turn import (
+    MEMBER_TOOL_TIMEOUT_SECONDS,
     TurnBroker,
     TurnError,
     start_turn,
@@ -241,6 +242,7 @@ def _claude_mcp_config(broker: TurnBroker) -> str:
                 broker.name: {
                     "type": "http",
                     "url": broker.url,
+                    "timeout": MEMBER_TOOL_TIMEOUT_SECONDS * 1000,
                     "headers": {
                         "Authorization": f"Bearer ${{{MEMBER_BROKER_TOKEN_ENV}}}"
                     },

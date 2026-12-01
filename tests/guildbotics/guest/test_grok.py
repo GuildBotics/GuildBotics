@@ -288,10 +288,14 @@ async def test_new_session_streams_chunks_and_reports_the_session_id(
     assert result.finish_reason == "completed"
     assert peer.methods()[:3] == ["initialize", "authenticate", "session/new"]
     assert peer.sent("session/new")["params"]["cwd"] == str(tmp_path)
-    server = peer.sent("session/new")["params"]["mcpServers"][0]
+    params = peer.sent("session/new")["params"]
+    server = params["mcpServers"][0]
     assert server["type"] == "http"
     assert server["name"].startswith("guildbotics-member-")
     assert server["url"] == "http://host.microsandbox.internal:43123/mcp"
+    assert params["_meta"] == {
+        "mcpConfig": {server["name"]: {"toolTimeoutMs": 610_000}}
+    }
     assert server["headers"][0]["name"] == "Authorization"
     assert server["headers"][0]["value"].startswith("Bearer ")
     prompt = peer.sent("session/prompt")["params"]["prompt"][0]["text"]
@@ -515,6 +519,10 @@ async def test_resumed_session_keeps_provider_settings_when_unset(
 
     result, _ = await _run(GrokAcpAdapter(), tmp_path, conversation)
 
+    method = "session/resume" if can_resume else "session/load"
+    params = peer.sent(method)["params"]
+    name = params["mcpServers"][0]["name"]
+    assert params["_meta"]["mcpConfig"][name]["toolTimeoutMs"] == 610_000
     assert not any(
         message.get("method") == "session/set_config_option"
         for message in peer.messages

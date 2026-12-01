@@ -21,6 +21,7 @@ from guildbotics.guest.provider_process import (
     turn_deadline,
 )
 from guildbotics.guest.turn import (
+    MEMBER_TOOL_TIMEOUT_SECONDS,
     Turn,
     TurnBroker,
     TurnError,
@@ -516,6 +517,8 @@ def _codex_mcp_arguments(broker: TurnBroker) -> tuple[str, ...]:
     return (
         "-c",
         f"{prefix}.url={json.dumps(broker.url)}",
+        "-c",
+        f"{prefix}.tool_timeout_sec={MEMBER_TOOL_TIMEOUT_SECONDS}",
         "-c",
         f'{prefix}.bearer_token_env_var="{MEMBER_BROKER_TOKEN_ENV}"',
         "-c",

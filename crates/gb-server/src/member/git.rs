@@ -18,6 +18,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 const MAX_OUTPUT: usize = 1 << 24;
 const PUBLIC: &str = "refs/guildbotics/published/";
+const CHECK_COMMITS: &[&str] = &["cat-file", "--batch-check=%(objecttype)"];
 pub type Pending<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 
 #[derive(Default)]
@@ -99,6 +100,53 @@ fn remaining(deadline: Instant) -> Result<Duration> {
         .checked_duration_since(Instant::now())
         .ok_or_else(|| failure("timeout"))
 }
+
+async fn existing_commits<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+    git: impl AsyncFnOnce(Vec<u8>) -> Result<Output>,
+) -> Result<BTreeSet<&'a str>> {
+    let mut input = Vec::new();
+    let mut candidates = BTreeSet::new();
+    let mut output_bound = 0;
+    for name in names {
+        let name = object(name)?;
+        if candidates.insert(name) {
+            // Git echoes the entire expression for a missing commit.
+            output_bound += name.len() + "^{commit} missing\n".len();
+            if output_bound > MAX_OUTPUT {
+                return Err(failure("bundle"));
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(candidates);
+    }
+    for name in &candidates {
+        input.extend_from_slice(name.as_bytes());
+        input.extend_from_slice(b"^{commit}\n");
+    }
+    let output = git(input).await?.checked()?;
+    let output = std::str::from_utf8(&output.stdout).map_err(io_error)?;
+    let mut lines = output
+        .strip_suffix('\n')
+        .ok_or_else(|| failure("git_failed"))?
+        .split('\n');
+    let mut present = BTreeSet::new();
+    for name in candidates {
+        match lines.next() {
+            Some("commit") => {
+                present.insert(name);
+            }
+            Some(line) if line.strip_suffix("^{commit} missing") == Some(name) => {}
+            _ => return Err(failure("git_failed")),
+        }
+    }
+    if lines.next().is_some() {
+        return Err(failure("git_failed"));
+    }
+    Ok(present)
+}
+
 /// Only the running command can implement this authority. Credentials are
 /// deliberately absent from its arguments and result.
 pub trait Guest: Send + Sync {
@@ -334,6 +382,12 @@ impl Origin {
         )
         .await?
         .checked()
+    }
+    async fn existing_commits<'a>(
+        &self,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> Result<BTreeSet<&'a str>> {
+        existing_commits(names, async |input| self.git(CHECK_COMMITS, input).await).await
     }
     pub async fn branch(&self, branch: &str) -> Result<()> {
         let result = self
@@ -1121,36 +1175,37 @@ impl Workspace<'_> {
         }
         if phase == "tracking" {
             let refs = origin.refs(&["refs/remotes/origin/"]).await?;
-            let mut known = std::collections::BTreeSet::new();
-            if let Some(names) = data.get("known") {
-                for name in names.as_array().ok_or_else(|| failure("bundle"))? {
-                    let name = object(name.as_str().ok_or_else(|| failure("bundle"))?)?;
-                    if origin
-                        .git(&["cat-file", "-e", &format!("{name}^{{commit}}")], vec![])
-                        .await
-                        .is_ok()
-                    {
-                        known.insert(name.to_owned());
-                    }
-                }
-            }
+            let names = data
+                .get("known")
+                .map(|names| {
+                    names
+                        .as_array()
+                        .ok_or_else(|| failure("bundle"))?
+                        .iter()
+                        .map(|name| name.as_str().ok_or_else(|| failure("bundle")))
+                        .collect::<Result<Vec<_>>>()
+                })
+                .transpose()?
+                .unwrap_or_default();
+            let known = origin.existing_commits(names).await?;
             let mut revisions = refs
                 .iter()
-                .filter(|(_, sha)| !known.contains(*sha))
+                .filter(|(_, sha)| !known.contains(sha.as_str()))
                 .map(|(r, _)| r.clone())
                 .collect::<Vec<_>>();
             if revisions.is_empty() {
                 return Ok((json!({"refs":refs}), vec![]));
             }
-            let mut check = vec!["rev-list", "--max-count=1"];
-            check.extend(revisions.iter().map(String::as_str));
-            check.push("--not");
-            check.extend(known.iter().map(String::as_str));
-            check.push("--");
-            if origin.git(&check, vec![]).await?.stdout.is_empty() {
+            revisions.extend(known.into_iter().map(|v| format!("^{v}")));
+            let input = (revisions.join("\n") + "\n").into_bytes();
+            if origin
+                .git(&["rev-list", "--max-count=1", "--stdin"], input.clone())
+                .await?
+                .stdout
+                .is_empty()
+            {
                 return Ok((json!({"refs":refs}), vec![]));
             }
-            revisions.extend(known.into_iter().map(|v| format!("^{v}")));
             let bundle = origin
                 .command_at(
                     &origin.directory,
@@ -1162,7 +1217,7 @@ impl Workspace<'_> {
                         "--stdin".into(),
                     ],
                     BTreeMap::new(),
-                    (revisions.join("\n") + "\n").into_bytes(),
+                    input,
                     MAX_BUNDLE,
                 )
                 .await?
@@ -1296,6 +1351,16 @@ impl Workspace<'_> {
     async fn git(&self, path: &Path, args: &[&str], input: Vec<u8>) -> Result<Output> {
         self.run(path, args, input, MAX_OUTPUT).await?.checked()
     }
+    async fn existing_commits<'a>(
+        &self,
+        path: &Path,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> Result<BTreeSet<&'a str>> {
+        existing_commits(names, async |input| {
+            self.git(path, CHECK_COMMITS, input).await
+        })
+        .await
+    }
     fn record_path(&self, slot: &str) -> PathBuf {
         self.checkout_records().join(format!("{slot}.json"))
     }
@@ -1410,37 +1475,26 @@ impl Workspace<'_> {
         path: &Path,
         refs: &BTreeMap<String, String>,
     ) -> Result<()> {
-        let mut wanted = vec![];
-        for (reference, sha) in refs {
-            if self
-                .run(
-                    path,
-                    &["cat-file", "-e", &format!("{sha}^{{commit}}")],
-                    vec![],
-                    MAX_OUTPUT,
-                )
-                .await?
-                .code
-                != 0
-            {
-                wanted.push(reference.clone());
-            }
-        }
+        let present = self
+            .existing_commits(path, refs.values().map(String::as_str))
+            .await?;
+        let wanted = refs
+            .iter()
+            .filter(|(_, sha)| !present.contains(sha.as_str()))
+            .map(|(reference, _)| reference.clone())
+            .collect::<Vec<_>>();
         if wanted.is_empty() {
             return Ok(());
         }
         let known = self.known(path).await?;
         let mut revisions = wanted.clone();
-        for sha in known {
-            object(&sha)?;
-            if origin
-                .git(&["cat-file", "-e", &format!("{sha}^{{commit}}")], vec![])
-                .await
-                .is_ok()
-            {
-                revisions.push(format!("^{sha}"));
-            }
-        }
+        revisions.extend(
+            origin
+                .existing_commits(known.iter().map(String::as_str))
+                .await?
+                .into_iter()
+                .map(|sha| format!("^{sha}")),
+        );
         for attempt in 0..2 {
             let input = (if attempt == 0 { &revisions } else { &wanted }).join("\n") + "\n";
             let bundle = origin
@@ -1848,21 +1902,12 @@ EOF"#;
         object(&head)?;
         let known = origin.refs(&[]).await?;
         let mut revisions = vec![reference.clone()];
-        for sha in known.values() {
-            if self
-                .run(
-                    path,
-                    &["cat-file", "-e", &format!("{sha}^{{commit}}")],
-                    vec![],
-                    MAX_OUTPUT,
-                )
+        revisions.extend(
+            self.existing_commits(path, known.values().map(String::as_str))
                 .await?
-                .code
-                == 0
-            {
-                revisions.push(format!("^{sha}"));
-            }
-        }
+                .into_iter()
+                .map(|sha| format!("^{sha}")),
+        );
         if origin.receive(&branch, &head, None).await? {
             // The host already holds this exact object; no bundle is needed.
         } else {
@@ -2180,6 +2225,68 @@ mod tests {
         )
         .await
         .unwrap()
+    }
+    #[tokio::test]
+    async fn commit_lookup_peels_tags_and_batches_distinct_names_in_one_git() {
+        let temp = tempfile::tempdir().unwrap();
+        let upstream = seeded(temp.path());
+        git(&upstream, &["tag", "-am", "tag message", "annotated"]);
+        let commit = git(&upstream, &["rev-parse", "HEAD"]);
+        let tag = git(&upstream, &["rev-parse", "annotated"]);
+        let blob = git(&upstream, &["rev-parse", "HEAD:readme"]);
+        let origin = origin(temp.path(), &upstream).await;
+        origin.fetch(None).await.unwrap();
+        let mut names = vec![commit.clone(), tag.clone(), blob];
+        names.extend((0..997).map(|n| format!("{n:040x}")));
+        for (count, expected) in [
+            (0, BTreeSet::new()),
+            (1, BTreeSet::from([commit.as_str()])),
+            (1000, BTreeSet::from([commit.as_str(), tag.as_str()])),
+        ] {
+            let mut calls = 0;
+            let present =
+                existing_commits(names[..count].iter().map(String::as_str), async |input| {
+                    calls += 1;
+                    assert_eq!(str::from_utf8(&input).unwrap().lines().count(), count);
+                    origin.git(CHECK_COMMITS, input).await
+                })
+                .await
+                .unwrap();
+            assert_eq!(present, expected);
+            assert_eq!(calls, usize::from(count > 0));
+        }
+    }
+
+    #[tokio::test]
+    async fn commit_lookup_rejects_git_failure_and_incomplete_or_oversized_batches() {
+        let name = "1".repeat(40);
+        for (code, stdout) in [
+            (1, "commit\n"),
+            (0, "commit"),
+            (0, ""),
+            (0, "commit\ncommit\n"),
+            (0, "unmatched^{commit} missing\n"),
+        ] {
+            assert!(
+                existing_commits([name.as_str()], async |_| Ok(Output {
+                    code,
+                    stdout: stdout.as_bytes().to_vec(),
+                    ..Default::default()
+                }))
+                .await
+                .is_err()
+            );
+        }
+        let too_many = (0..=MAX_OUTPUT / (64 + "^{commit} missing\n".len()))
+            .map(|n| format!("{n:064x}"))
+            .collect::<Vec<_>>();
+        for names in [vec!["\n"], too_many.iter().map(String::as_str).collect()] {
+            assert!(
+                existing_commits(names, async |_| panic!("invalid batch started Git"))
+                    .await
+                    .is_err()
+            );
+        }
     }
     #[tokio::test]
     async fn completed_history_keeps_stale_client_refs_and_requires_available_bases() {

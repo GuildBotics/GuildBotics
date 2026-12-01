@@ -33,6 +33,10 @@ from guildbotics.intelligences.agent_runtime.wire import (
 from guildbotics.utils.child_process import ChildProcess
 from guildbotics.utils.log_utils import get_logger
 
+# The broker allows 300 seconds per command after acquiring its serial lock.
+# Allow another command's full budget ahead of this one and time for the reply.
+MEMBER_TOOL_TIMEOUT_SECONDS = 300 + 300 + 10
+
 _MEMBER_TOOL_INSTRUCTION = """<guildbotics_member_transport>
 A trusted MCP tool named `guildbotics_member` is available. Use it for every
 command documented as `guildbotics member ...`; never run those commands in the
