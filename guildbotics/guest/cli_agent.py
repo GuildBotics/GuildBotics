@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from guildbotics.guest import interruption
 from guildbotics.guest.factory import create_native_adapter
 from guildbotics.guest.host_client import (
     ClientConversationStore,
@@ -62,7 +63,17 @@ from guildbotics.utils.text_utils import replace_placeholders
 #: waits at most before it goes.
 _RECORD_BATCH = 64
 _RECORD_SECONDS = 0.5
+#: How often a turn's resumable state goes to the host while it runs, and the
+#: events that mean the session has progressed since.
 _SESSION_CHECKPOINT_SECONDS = 60.0
+_CHECKPOINT_KINDS = frozenset(
+    {
+        AgentEventKind.ASSISTANT,
+        AgentEventKind.COMMAND,
+        AgentEventKind.FILE_CHANGE,
+        AgentEventKind.TOOL,
+    }
+)
 
 
 #: The one effort-mapping key the core gives a name of its own for diagnostics.
@@ -562,13 +573,17 @@ class CliAgentBrain(Brain):
                     error_category="session_unavailable",
                 )
 
+            # The turn's resumable state goes to the host as soon as the
+            # provider names a session the host does not hold, then as the
+            # session progresses: a turn that is stopped or lost before it
+            # ends -- the server stopping, a runner disconnecting -- leaves the
+            # next run the session to resume. A runner's host also takes the
+            # session's files back with it.
             checkpoint_at = 0.0
-            checkpoint_enabled = (
-                os.environ.get("GUILDBOTICS_RUNNER_SESSION_CHECKPOINTS") == "1"
-            )
+            checkpointed = conversation.provider_session_id
 
             async def emit(event: Any) -> None:
-                nonlocal checkpoint_at
+                nonlocal checkpoint_at, checkpointed
                 if (
                     event.kind is AgentEventKind.TURN
                     and event.name == CONTEXT_COMPACTION
@@ -585,20 +600,18 @@ class CliAgentBrain(Brain):
                     )
                 )
 
-                now = time.monotonic()
+                session_id = event.provider_session_id
                 if (
-                    checkpoint_enabled
-                    and event.kind
-                    in {
-                        AgentEventKind.ASSISTANT,
-                        AgentEventKind.COMMAND,
-                        AgentEventKind.FILE_CHANGE,
-                        AgentEventKind.TOOL,
-                    }
-                    and conversation.healthy
-                    and event.provider_session_id
-                    and event.provider_session_id == conversation.provider_session_id
-                    and now >= checkpoint_at
+                    conversation.healthy
+                    and session_id
+                    and session_id == conversation.provider_session_id
+                    and (
+                        session_id != checkpointed
+                        or (
+                            event.kind in _CHECKPOINT_KINDS
+                            and time.monotonic() >= checkpoint_at
+                        )
+                    )
                 ):
                     checkpoint = replace(
                         conversation,
@@ -612,6 +625,7 @@ class CliAgentBrain(Brain):
                     )
                     try:
                         await store.checkpoint(checkpoint)
+                        checkpointed = session_id
                     except HostCallError as exc:
                         get_logger().warning(
                             "The host did not checkpoint the session: %s", exc
@@ -662,7 +676,23 @@ class CliAgentBrain(Brain):
                 if refused := _login_refused(context, terminal.output):
                     raise refused
             except asyncio.CancelledError:
-                store.mark_unhealthy(conversation, "cancelled")
+                if not interruption.requested():
+                    store.mark_unhealthy(conversation, "cancelled")
+                    raise
+                # Interrupted for the server to stop: the adapter stopped the
+                # provider as for a turn out of time, and the session is the
+                # work's next run's to resume, as a timed-out turn's is.
+                await emit(
+                    AgentEvent(
+                        AgentEventKind.TURN,
+                        "interrupted",
+                        message="interrupted for the server to stop",
+                        provider_session_id=conversation.provider_session_id,
+                    )
+                )
+                conversation.last_run_id = context.run_id
+                conversation.last_event_id = context.event_id
+                store.save(conversation)
                 raise
             except AgentRuntimeError as exc:
                 await emit(

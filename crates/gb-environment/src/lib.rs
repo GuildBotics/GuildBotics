@@ -162,6 +162,9 @@ pub struct Command {
     pub args: Vec<String>,
     pub cwd: PathBuf,
     pub pipe: String,
+    /// Asks the command to interrupt its work so that a later run resumes it
+    /// ([`runtime::Stop::interrupted`]).
+    pub interrupted: tokio_util::sync::CancellationToken,
 }
 
 /// What a command's microVM is made of, and what its entry is given.
@@ -180,6 +183,8 @@ pub struct Shape {
 #[cfg(feature = "host")]
 pub struct Session {
     pub guest_process: guest_process::Channel,
+    /// The member window, whose accepted writes the microVM outlasts.
+    pub broker: Option<broker::Broker>,
     pub window_url: String,
     pub window_token: String,
     pub resolved: serde_json::Value,
@@ -238,6 +243,12 @@ pub async fn run(
             stdin: &stdin,
         },
         &session.guest_process,
+        // A command the host cancels ends with this call's future.
+        &runtime::Stop {
+            cancelled: Default::default(),
+            interrupted: command.interrupted.clone(),
+        },
+        session.broker.as_ref(),
     )
     .await
 }

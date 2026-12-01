@@ -110,7 +110,7 @@ pub struct Broker {
     invocation: Invocation,
     active: Arc<Mutex<Option<String>>>,
     serial: Arc<Mutex<()>>,
-    closed: Arc<std::sync::atomic::AtomicBool>,
+    closed: tokio_util::sync::CancellationToken,
 }
 pub type Handler = Arc<
     dyn Fn(
@@ -139,11 +139,17 @@ impl Broker {
             invocation,
             active: Arc::new(Mutex::new(None)),
             serial: Arc::new(Mutex::new(())),
-            closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            closed: tokio_util::sync::CancellationToken::new(),
         }
     }
+    /// Refuses new operations from when `interrupted` fires: a command
+    /// interrupted to stop starts no write it would then have to wait for.
+    pub fn closed_on(mut self, interrupted: &tokio_util::sync::CancellationToken) -> Self {
+        self.closed = interrupted.child_token();
+        self
+    }
     pub fn close(&self) {
-        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.closed.cancel();
     }
     pub async fn settle(&self) {
         self.close();
@@ -163,7 +169,7 @@ impl Broker {
     }
     async fn execute_with_timeout(&self, request: Request, timeout: Duration) -> Result {
         let serial = self.serial.clone().lock_owned().await;
-        if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
+        if self.closed.is_cancelled() {
             return Result::refused("The command broker is closed.");
         }
         if self.active.lock().await.as_deref() != Some(&request.turn_grant) {
@@ -424,6 +430,61 @@ mod external_tests {
         assert_eq!(result.exit_code, 0);
         assert!(result.stdout.starts_with("member|context|run-id|"));
         assert!(result.stdout.ends_with("literal $(false)"));
+    }
+    #[tokio::test]
+    async fn an_interrupt_refuses_new_operations_while_the_accepted_write_finishes() {
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let writes = Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+        let handler: Handler = {
+            let (started, release, writes) = (started.clone(), release.clone(), writes.clone());
+            Arc::new(move |arguments, _stdin, _invocation| {
+                let (started, release, writes) = (started.clone(), release.clone(), writes.clone());
+                Box::pin(async move {
+                    started.notify_one();
+                    release.notified().await;
+                    writes.lock().unwrap().push(arguments);
+                    Result {
+                        exit_code: 0,
+                        stdout: "published".into(),
+                        stderr: String::new(),
+                    }
+                })
+            })
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let interrupted = tokio_util::sync::CancellationToken::new();
+        let broker = Broker::native(invocation(dir.path()), handler).closed_on(&interrupted);
+        let grant = broker.activate().await;
+        let accepted = tokio::spawn({
+            let (broker, grant) = (broker.clone(), grant.clone());
+            async move { broker.execute(request(&grant, "publish")).await }
+        });
+        started.notified().await;
+        interrupted.cancel();
+        let later = tokio::spawn({
+            let (broker, grant) = (broker.clone(), grant.clone());
+            async move { broker.execute(request(&grant, "comment")).await }
+        });
+        let settled = tokio::spawn({
+            let broker = broker.clone();
+            async move { broker.settle().await }
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !settled.is_finished(),
+            "settle waits for the accepted write"
+        );
+        release.notify_one();
+        assert_eq!(accepted.await.unwrap().stdout, "published");
+        settled.await.unwrap();
+        let refused = later.await.unwrap();
+        assert_eq!(refused.exit_code, 2);
+        assert!(refused.stderr.contains("closed"));
+        assert_eq!(
+            *writes.lock().unwrap(),
+            [vec!["publish".to_owned(), "--person=aiko".to_owned()]]
+        );
     }
     fn invocation(root: &std::path::Path) -> Invocation {
         Invocation {

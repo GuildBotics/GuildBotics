@@ -119,6 +119,8 @@ class _Process:
         elif method == "thread/resume":
             self.resume_thread = message["params"]["threadId"]
             self._result(request_id, {"thread": {"thread_id": self.resume_thread}})
+        elif method == "turn/interrupt":
+            self._result(request_id, {})
         elif method == "turn/start":
             self._result(request_id, {"turn": {"id": "turn-1"}})
             if self.eof_turn:
@@ -668,6 +670,46 @@ async def test_codex_timeout_interrupts_and_keeps_the_resumable_session(
     assert interrupted is True
     assert excinfo.value.category is AgentRuntimeErrorCategory.TIMEOUT
     assert excinfo.value.rotate_session is False
+    assert conversation.provider_session_id == "thread-1"
+
+
+@pytest.mark.asyncio
+async def test_codex_turn_cancelled_for_a_stop_is_interrupted_and_keeps_its_thread(
+    monkeypatch, tmp_path
+) -> None:
+    """A turn the entry cancels, as it does when the server stops, ends as one
+    out of time does: ``turn/interrupt`` for the running turn, then the
+    provider stops, and the thread stays the conversation's."""
+    process = _Process(complete_turn=False)
+    terminated: list[Any] = []
+
+    async def create_process(*_args, **_kwargs):
+        return process
+
+    async def terminate(stopped: Any) -> None:
+        terminated.append(stopped)
+        stopped.returncode = -15
+
+    process.kill = lambda: terminate(process)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create_process)
+    adapter = CodexAppServerAdapter()
+    conversation = ConversationRecord(key=_context(tmp_path).conversation_key)
+    task = asyncio.create_task(
+        adapter.run_turn("hello", _context(tmp_path), conversation, lambda _e: None)
+    )
+    while not adapter._active_turn_id:
+        assert not task.done(), task.result()
+        await asyncio.sleep(0)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    interrupts = [m for m in process.messages if m.get("method") == "turn/interrupt"]
+    assert [m["params"] for m in interrupts] == [
+        {"threadId": "thread-1", "turnId": "turn-1"}
+    ]
+    assert terminated == [process]
     assert conversation.provider_session_id == "thread-1"
 
 

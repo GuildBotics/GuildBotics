@@ -409,7 +409,7 @@ pub(super) mod tests {
             worker,
         };
         use gb_environment::{Failure, Sentence, guest_process};
-        let cancel = CancellationToken::new();
+        let stop = gb_environment::runtime::Stop::default();
         let hub_jobs = guest_process::Channel::new();
         let vm_jobs = guest_process::Channel::new();
         let mut vm_receiver = vm_jobs.take().await.unwrap();
@@ -467,7 +467,7 @@ pub(super) mod tests {
                 .unwrap();
         };
         let host = async {
-            let packet = execution::run_commands(hub, hub_in, &hub_jobs, &cancel, None)
+            let packet = execution::run_commands(hub, hub_in, &hub_jobs, &stop, None, None)
                 .await
                 .unwrap();
             assert!(matches!(
@@ -485,7 +485,7 @@ pub(super) mod tests {
         };
         let session_dirs = BTreeMap::new();
         let worker =
-            worker::serve_commands(&vm_jobs, runner, runner_in, &cancel, "en", &session_dirs);
+            worker::serve_commands(&vm_jobs, runner, runner_in, &stop, "en", &session_dirs);
         let ((), (), (), worker) = tokio::join!(vm, caller, host, worker);
         worker.unwrap();
     }

@@ -146,7 +146,7 @@ async fn real_device_large_stdin_reaches_all_guest_process_entries() {
             env: &[],
             stdin: &bytes,
         };
-        let ended = execute(&vm, &process, &tokio_util::sync::CancellationToken::new()).await?;
+        let ended = execute(&vm, &process, &Stop::default()).await?;
         assert_eq!(ended.code, 0);
         assert_eq!(ended.reply, expected);
         assert_eq!(capture(&vm, &argv, &bytes, &[], 1024).await?, expected);

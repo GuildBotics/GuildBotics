@@ -12,6 +12,7 @@ channels it adds on top of the standard ones.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from logging import getLogger
 from typing import Any
@@ -52,6 +53,9 @@ from guildbotics.utils.process_limits import STREAM_READ_LIMIT
 
 ACP_PROTOCOL_VERSION = 1
 
+#: How long a cancelled turn's ``session/prompt`` has to end with
+#: ``stopReason: cancelled`` before the provider is stopped.
+_CANCEL_SECONDS = 10.0
 _APPROVAL_NOTIFICATION = "guildbotics/approval"
 #: Standard ACP updates GuildBotics deliberately ignores; they describe the
 #: peer's own UI affordances rather than the turn.
@@ -204,6 +208,17 @@ class AcpAdapterBase(JsonRpcAdapter):
                 session_id = await self._resolve_session(context, conversation, emit)
                 conversation.provider_session_id = session_id
                 self._active_session_id = session_id
+                # The session is named before the prompt goes, so that the
+                # host holds its id even when the turn is stopped before any
+                # update arrives.
+                await publish(
+                    emit,
+                    AgentEvent(
+                        AgentEventKind.TURN,
+                        "session_ready",
+                        provider_session_id=session_id,
+                    ),
+                )
                 events: list[AgentEvent] = []
                 chunks = _AssistantBuffer()
                 usage: dict[str, int] = {}
@@ -249,6 +264,9 @@ class AcpAdapterBase(JsonRpcAdapter):
                         )
                 except RpcError as exc:
                     raise self._agent_error_from_rpc(exc) from exc
+                except asyncio.CancelledError:
+                    await self._end_cancelled_prompt(prompt_task, session_id, record)
+                    raise
                 finally:
                     prompt_task.cancel()
                     with suppress(asyncio.CancelledError, Exception):
@@ -283,6 +301,36 @@ class AcpAdapterBase(JsonRpcAdapter):
                 )
         finally:
             self._active_session_id = ""
+
+    async def _end_cancelled_prompt(
+        self,
+        prompt_task: asyncio.Task[Any],
+        session_id: str,
+        record: Callable[[AgentEvent], Awaitable[None]],
+    ) -> None:
+        """Cancel the running turn as ACP does, with ``session/cancel`` for its
+        session, and give the ``session/prompt`` it answers the time to end,
+        which it does with ``stopReason: cancelled``; that end is recorded.
+
+        A turn that runs out of time or is interrupted for the server to stop
+        ends here, before its provider is stopped.
+        """
+        self._active_session_id = ""
+        with suppress(Exception):
+            await self._transport.notify("session/cancel", {"sessionId": session_id})
+        try:
+            response = await asyncio.wait_for(prompt_task, _CANCEL_SECONDS)
+        except Exception:  # The prompt did not end in time, or failed.
+            return
+        with suppress(Exception):
+            await record(
+                AgentEvent(
+                    AgentEventKind.TURN,
+                    "cancelled",
+                    provider_session_id=session_id,
+                    details={"stop_reason": _stop_reason(response)},
+                )
+            )
 
     async def _cancel_turn(self) -> None:
         if self._active_session_id:

@@ -1652,6 +1652,8 @@ pub(crate) mod tests {
         calls: Mutex<Vec<gb_wire::WorkflowInvocation>>,
         /// Each command run, by its file and what the file held as it ran.
         ran: Mutex<Vec<(PathBuf, String)>>,
+        /// Each workflow run's source, and what asks it to interrupt.
+        interrupts: Mutex<Vec<(String, tokio_util::sync::CancellationToken)>>,
     }
     impl crate::dispatcher::Driver for MemberTurn {
         fn execute<'a>(
@@ -1668,6 +1670,12 @@ pub(crate) mod tests {
                     command.path.clone(),
                     std::fs::read_to_string(&command.path).unwrap_or_default(),
                 ));
+                if let Some(invocation) = &command.invocation {
+                    self.interrupts
+                        .lock()
+                        .unwrap()
+                        .push((invocation.source.to_string(), command.interrupted.clone()));
+                }
                 if command.name == "functions/talk_as" && command.wants_result {
                     assert!(command.invocation.is_none());
                     assert!(command.access.read_only);
@@ -2009,6 +2017,7 @@ pub(crate) mod tests {
             native: native.clone(),
             calls: Default::default(),
             ran: Default::default(),
+            interrupts: Default::default(),
         });
         runtime.dispatcher.driver = driver.clone();
         (runtime, driver)
@@ -4638,6 +4647,104 @@ pub(crate) mod tests {
                 .filter(|event| event["type"] == "workflow.completed")
                 .count(),
             1
+        );
+    }
+    #[tokio::test]
+    async fn only_patrolled_work_is_interrupted_for_a_stop_and_its_next_patrol_resumes_it() {
+        use crate::scheduler::Engine as _;
+        use gb_observability::runs::RunState;
+        let root = tempfile::tempdir().unwrap();
+        let native = fixture(root.path());
+        let cleanup = tokio_util::task::TaskTracker::new();
+        let (runtime, driver) = workflow_fixture(&native, root.path(), &cleanup, false);
+        let ticket = ready_ticket(&native, &runtime).await;
+        let runtime = Arc::new(runtime);
+        let engine = crate::native_scheduler::Engine::new(runtime.clone(), None);
+        let slot = |at: &str| {
+            crate::scheduler::slot(
+                "routine",
+                "aiko",
+                crate::ticket_selector::COMMAND,
+                at.parse().unwrap(),
+            )
+        };
+        // The stop interrupted the patrol's run: no failure of the patrol.
+        driver
+            .failures
+            .lock()
+            .unwrap()
+            .push_back(crate::dispatcher::DispatchFailure::InterruptedForStop);
+        assert_eq!(
+            engine.patrol(slot("2026-11-05T12:00:00")).await,
+            (crate::service::Outcome::Deferred, false)
+        );
+        let records = RunStore::open(&native.workspace).records().unwrap();
+        let [interrupted] = records.as_slice() else {
+            panic!("one run: {records:?}")
+        };
+        assert_eq!(interrupted.status, RunState::Interrupted);
+        assert_eq!(
+            interrupted.attributes[crate::execution::INTERRUPTED_FOR],
+            "server_stop"
+        );
+        assert!(interrupted.result.is_none());
+        // The next patrol starts the same work again.
+        assert_eq!(
+            engine.patrol(slot("2026-11-05T12:05:00")).await,
+            (crate::service::Outcome::Succeeded, true)
+        );
+        let identities = driver
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|call| call.work.as_ref().unwrap().identity.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            identities,
+            [ticket.target.url.clone(), ticket.target.url.clone()]
+        );
+        // Work a person started, and scheduled commands, are waited for.
+        let _other = ready_ticket(&native, &runtime).await;
+        driver
+            .failures
+            .lock()
+            .unwrap()
+            .push_back(crate::dispatcher::DispatchFailure::Cancelled);
+        let _ = runtime.manual_ticket(|trace| trace).await;
+        driver
+            .failures
+            .lock()
+            .unwrap()
+            .push_back(crate::dispatcher::DispatchFailure::Cancelled);
+        let _ = engine
+            .command(
+                "functions/talk_as",
+                "scheduled",
+                crate::scheduler::slot(
+                    "scheduled",
+                    "aiko",
+                    "functions/talk_as",
+                    "2026-11-05T12:10:00".parse().unwrap(),
+                ),
+            )
+            .await;
+        runtime.generation.as_ref().unwrap().interrupted.cancel();
+        let interrupts = driver
+            .interrupts
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(source, interrupted)| (source.clone(), interrupted.is_cancelled()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            interrupts,
+            [
+                ("routine".to_owned(), true),
+                ("routine".to_owned(), true),
+                ("manual".to_owned(), false),
+                ("scheduled".to_owned(), false),
+            ]
         );
     }
     #[tokio::test]

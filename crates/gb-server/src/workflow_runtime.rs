@@ -411,9 +411,16 @@ impl Runtime {
         let state = match result {
             Ok(_) => RunState::Succeeded,
             Err(DispatchFailure::Cancelled) => RunState::Cancelled,
-            Err(DispatchFailure::Interrupted) => RunState::Interrupted,
+            Err(DispatchFailure::Interrupted | DispatchFailure::InterruptedForStop) => {
+                RunState::Interrupted
+            }
             Err(error) if error.deferred(source) => RunState::Deferred,
             Err(_) => RunState::Failed,
+        };
+        let execution = if matches!(result, Err(DispatchFailure::InterruptedForStop)) {
+            execution.interrupted_for_stop()
+        } else {
+            execution
         };
         execution.finish(state).await.map_err(|error| {
             // The trace has ended, so only the log can carry the reason.
@@ -577,6 +584,9 @@ impl Runner for Runtime {
                 // serde's error would quote the argument it could not read.
                 .map_err(|_| DispatchFailure::InvalidCommand("command_arguments".into()))?
                 .unwrap_or_default();
+            // The patrol starts its ticket and pull request work again, so a
+            // stop may interrupt it; a person waits for what they started.
+            let patrolled = invocation.source == gb_wire::Source::Routine;
             let mut command = match &self.config {
                 Some(config) => {
                     self.dispatcher
@@ -589,6 +599,9 @@ impl Runner for Runtime {
                 }
             };
             command.args = arguments;
+            if let Some(generation) = self.generation.as_ref().filter(|_| patrolled) {
+                command.interrupted = generation.interrupted.clone();
+            }
             self.dispatcher
                 .dispatch_prepared(command, trace, &self.cancelled)
                 .await

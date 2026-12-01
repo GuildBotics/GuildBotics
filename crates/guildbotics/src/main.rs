@@ -222,6 +222,11 @@ enum ServerCommand {
         /// Cancel in-flight work and force termination if teardown takes too long
         #[arg(long)]
         force: bool,
+        /// Interrupt the agent turns of patrolled ticket and pull request work,
+        /// which their next runs resume, instead of waiting for them; CI jobs,
+        /// chat, scheduled and manual runs are still waited for
+        #[arg(long, conflicts_with = "force")]
+        interrupt: bool,
     },
     /// Report the lock holder to the Hub's LaunchAgent script.
     #[command(hide = true)]
@@ -413,8 +418,8 @@ fn main() -> ExitCode {
         } => outcome(start(services)),
         #[cfg(feature = "hub")]
         Command::Server {
-            command: ServerCommand::Stop { force },
-        } => outcome(block(service_cli::stop(force)).map(|()| 0)),
+            command: ServerCommand::Stop { force, interrupt },
+        } => outcome(block(service_cli::stop(force, interrupt)).map(|()| 0)),
         #[cfg(feature = "hub")]
         Command::Server {
             command:

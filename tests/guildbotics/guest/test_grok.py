@@ -15,6 +15,7 @@ from acp_fake_peer import (
     text_chunk,
 )
 
+from guildbotics.guest import acp
 from guildbotics.guest.grok import GrokAcpAdapter
 from guildbotics.intelligences.agent_runtime.models import (
     AgentEvent,
@@ -75,8 +76,13 @@ class _Peer(AcpPeerBase):
         model_updates: list[str] | None = None,
         ignore_config: bool = False,
         initial_config: dict[str, str] | None = None,
+        honor_cancel: bool = False,
     ) -> None:
         super().__init__()
+        # ACP v1: after `session/cancel`, the pending `session/prompt` answers
+        # `stopReason: cancelled`.
+        self.honor_cancel = honor_cancel
+        self.pending_prompt: Any = None
         self.initialize = initialize if initialize is not None else _initialize()
         self.updates = updates if updates is not None else [text_chunk("hello world")]
         self.stop_reason = stop_reason
@@ -110,6 +116,15 @@ class _Peer(AcpPeerBase):
         self.messages.append(message)
         method = message.get("method")
         request_id = message.get("id")
+        if (
+            method == "session/cancel"
+            and self.honor_cancel
+            and self.pending_prompt is not None
+            and message.get("params", {}).get("sessionId") == self.SESSION_ID
+        ):
+            pending, self.pending_prompt = self.pending_prompt, None
+            self.send_result(pending, {"stopReason": "cancelled"})
+            return
         if method is None or request_id is None:
             return
         if method == "initialize":
@@ -174,6 +189,7 @@ class _Peer(AcpPeerBase):
                 )
             if self.prompt_delay:
                 # A real turn answers session/prompt only when the work is done.
+                self.pending_prompt = request_id
                 asyncio.get_running_loop().create_task(self._answer_later(request_id))
                 return
             if self.permission_request is not None:
@@ -211,6 +227,9 @@ class _Peer(AcpPeerBase):
 
     async def _answer_later(self, request_id: Any) -> None:
         await asyncio.sleep(self.prompt_delay)
+        if self.pending_prompt != request_id:
+            return
+        self.pending_prompt = None
         for update in self.updates:
             self.feed(session_update(self.SESSION_ID, update))
         self.send_result(request_id, {"stopReason": self.stop_reason})
@@ -1604,6 +1623,7 @@ async def test_other_requests_still_honour_the_request_timeout(
 @pytest.mark.asyncio
 async def test_the_turn_timeout_bounds_a_stalled_prompt(monkeypatch, tmp_path) -> None:
     """The unbounded prompt request is still bounded by the turn deadline."""
+    monkeypatch.setattr(acp, "_CANCEL_SECONDS", 0.05)
     peer = _Peer(updates=[text_chunk("too late")], prompt_delay=5.0)
     install(monkeypatch, peer)
     terminated: list[Any] = []
@@ -1625,6 +1645,95 @@ async def test_the_turn_timeout_bounds_a_stalled_prompt(monkeypatch, tmp_path) -
     # The stalled peer is stopped rather than left running.
     assert terminated == [peer]
     assert peer.sent("session/cancel")["params"]["sessionId"] == _Peer.SESSION_ID
+    assert conversation.provider_session_id == _Peer.SESSION_ID
+
+
+@pytest.mark.asyncio
+async def test_a_turn_cancelled_for_a_stop_cancels_its_session_and_awaits_the_prompt(
+    monkeypatch, tmp_path
+) -> None:
+    """A turn the entry cancels, as it does when the server stops, is
+    cancelled the ACP way: ``session/cancel`` for the session it runs, after
+    which its ``session/prompt`` ends with ``cancelled``; only then is the
+    provider stopped. The session was named before the prompt went, and
+    stays the conversation's."""
+    peer = _Peer(updates=[text_chunk("too late")], prompt_delay=30.0, honor_cancel=True)
+    install(monkeypatch, peer)
+    terminated: list[Any] = []
+
+    async def terminate(process: Any) -> None:
+        terminated.append(process)
+        process.returncode = -15
+
+    peer.kill = lambda: terminate(peer)
+    adapter = GrokAcpAdapter()
+    conversation = ConversationRecord(key=_context(tmp_path).conversation_key)
+    events: list[AgentEvent] = []
+    task = asyncio.create_task(
+        adapter.run_turn(
+            "do the thing", _context(tmp_path), conversation, events.append
+        )
+    )
+    while peer.pending_prompt is None:
+        assert not task.done(), task.result()
+        await asyncio.sleep(0)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert [m["params"] for m in peer.all_sent("session/cancel")] == [
+        {"sessionId": _Peer.SESSION_ID}
+    ]
+    turn = [
+        (event.name, event.provider_session_id, event.details)
+        for event in events
+        if event.kind is AgentEventKind.TURN
+    ]
+    assert ("session_ready", _Peer.SESSION_ID, {}) in turn
+    assert turn[-1] == ("cancelled", _Peer.SESSION_ID, {"stop_reason": "cancelled"})
+    assert terminated == [peer]
+    assert conversation.provider_session_id == _Peer.SESSION_ID
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_prompt_that_does_not_end_still_stops_the_provider(
+    monkeypatch, tmp_path
+) -> None:
+    """An agent that ignores ``session/cancel`` holds the turn only for the
+    cancel grace; its process is stopped after it."""
+    monkeypatch.setattr(acp, "_CANCEL_SECONDS", 0.05)
+    peer = _Peer(updates=[text_chunk("too late")], prompt_delay=30.0)
+    install(monkeypatch, peer)
+    terminated: list[Any] = []
+
+    async def terminate(process: Any) -> None:
+        terminated.append(process)
+        process.returncode = -15
+
+    peer.kill = lambda: terminate(peer)
+    adapter = GrokAcpAdapter()
+    conversation = ConversationRecord(key=_context(tmp_path).conversation_key)
+    events: list[AgentEvent] = []
+    task = asyncio.create_task(
+        adapter.run_turn(
+            "do the thing", _context(tmp_path), conversation, events.append
+        )
+    )
+    while peer.pending_prompt is None:
+        assert not task.done(), task.result()
+        await asyncio.sleep(0)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert peer.sent("session/cancel")["params"]["sessionId"] == _Peer.SESSION_ID
+    assert not any(
+        event.kind is AgentEventKind.TURN and event.name == "cancelled"
+        for event in events
+    )
+    assert terminated == [peer]
     assert conversation.provider_session_id == _Peer.SESSION_ID
 
 

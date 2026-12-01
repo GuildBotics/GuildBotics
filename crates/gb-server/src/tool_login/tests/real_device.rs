@@ -242,6 +242,7 @@ impl Device {
             args: vec![],
             cwd,
             pipe: pipe.to_string(),
+            interrupted: Default::default(),
         };
         let device = gb_environment::device::read(&host, &workspace).await;
         assert!(device.refusal.is_none(), "{:?}", device.refusal);

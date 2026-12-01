@@ -30,6 +30,7 @@ from guildbotics.utils.process_limits import STREAM_READ_LIMIT
 class _Input:
     def __init__(self) -> None:
         self.data = bytearray()
+        self.closed = False
 
     def write(self, data: bytes) -> None:
         self.data.extend(data)
@@ -38,7 +39,7 @@ class _Input:
         return None
 
     def close(self) -> None:
-        return None
+        self.closed = True
 
 
 class _HelpProcess:
@@ -859,6 +860,53 @@ async def test_claude_timeout_interrupts_and_keeps_the_resumable_session(
     assert interrupted is True
     assert excinfo.value.category is AgentRuntimeErrorCategory.TIMEOUT
     assert excinfo.value.rotate_session is False
+    assert conversation.provider_session_id == "unfinished"
+
+
+@pytest.mark.asyncio
+async def test_claude_turn_cancelled_for_a_stop_kills_its_process_and_keeps_the_session(
+    monkeypatch, tmp_path
+) -> None:
+    """A turn the entry cancels, as it does when the server stops, stops
+    Claude Code as one out of time does: its process is killed, with the
+    prompt already written and its input closed as for any turn, and the
+    session it named stays the conversation's."""
+    stream = _StreamProcess([])
+    stream.returncode = None
+    stream.stdout = asyncio.StreamReader()
+    stream.stderr = asyncio.StreamReader()
+    stream.stdout.feed_data(
+        b'{"type":"system","subtype":"init","session_id":"unfinished"}\n'
+    )
+    killed: list[Any] = []
+
+    async def kill() -> None:
+        killed.append(stream)
+        stream.returncode = -9
+        stream.stdout.feed_eof()
+        stream.stderr.feed_eof()
+
+    stream.kill = kill  # type: ignore[attr-defined]
+
+    async def create_process(*args, **_kwargs):
+        return _HelpProcess() if args[-1] == "--help" else stream
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create_process)
+    adapter = ClaudeStreamJsonAdapter()
+    conversation = ConversationRecord(key=_context(tmp_path).conversation_key)
+    task = asyncio.create_task(
+        adapter.run_turn("hello", _context(tmp_path), conversation, lambda _e: None)
+    )
+    while conversation.provider_session_id != "unfinished":
+        assert not task.done(), task.result()
+        await asyncio.sleep(0)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert killed and killed[0] is stream
+    assert stream.stdin.closed
     assert conversation.provider_session_id == "unfinished"
 
 

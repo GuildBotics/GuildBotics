@@ -72,6 +72,8 @@ pub enum Control {
         patterns: Vec<String>,
     },
     SessionCaptured,
+    /// Ask the entry to interrupt its work so that a later run resumes it.
+    Interrupt,
     Stop,
     Finish {
         reply: MemberReply,

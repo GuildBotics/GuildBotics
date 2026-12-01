@@ -70,6 +70,7 @@ fn command(machine: &Machine, path: PathBuf, inspects: Vec<InspectsItem>) -> Com
         args: vec!["a=1".into()],
         cwd: machine.workspace.join("somewhere"),
         pipe: "input".into(),
+        interrupted: Default::default(),
     }
 }
 
