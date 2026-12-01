@@ -208,6 +208,7 @@ async def test_claude_stream_json_resumes_exact_session_and_emits_tool_lifecycle
     server_name, server = next(iter(mcp_config["mcpServers"].items()))
     assert server_name.startswith("guildbotics-member-")
     assert server["url"] == "http://host.microsandbox.internal:43123/mcp"
+    assert server["timeout"] == 610_000
     assert server["headers"]["Authorization"] == (
         "Bearer ${GUILDBOTICS_MEMBER_BROKER_TOKEN}"
     )

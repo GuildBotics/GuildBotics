@@ -209,6 +209,56 @@ impl Fixture {
     }
 }
 #[tokio::test]
+async fn git_launches_for_prepare_reuse_and_push_do_not_scale_with_refs() {
+    let mut measured = Vec::new();
+    for count in [1, 1000] {
+        let f = Fixture::new().await;
+        let head = git(&f.remote, &["rev-parse", "refs/heads/main"]);
+        let mut update = tokio::process::Command::new("git")
+            .current_dir(&f.remote)
+            .args(["update-ref", "--stdin"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = (0..count)
+            .map(|n| format!("create refs/heads/alias/{n} {head}\n"))
+            .collect::<String>();
+        update
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .await
+            .unwrap();
+        assert!(update.wait().await.unwrap().success());
+
+        let count_git = || {
+            std::mem::take(&mut *f.guest.calls.lock().unwrap())
+                .into_iter()
+                .filter(|(_, argv, _)| argv[0] == "git")
+                .count()
+        };
+        let first = f.prepare("one", "ticket/1").await;
+        let fresh = count_git();
+        let reused = f.prepare("two", "ticket/2").await;
+        let reuse = count_git();
+        assert_eq!(first, reused);
+        f.stage(&reused, "local change\n");
+        let w = f.workspace("two");
+        w.commit(&reused, "local change").await.unwrap();
+        count_git();
+        w.push(&reused).await.unwrap();
+        let push = count_git();
+        assert_eq!(
+            git(&f.remote, &["rev-parse", "refs/heads/ticket/2"]),
+            git(&reused, &["rev-parse", "HEAD"]),
+        );
+        measured.push([fresh, reuse, push]);
+    }
+    assert_eq!(measured[0], measured[1], "fresh prepare, reuse, push");
+}
+
+#[tokio::test]
 async fn prepare_reuses_clean_cache_refreshes_remote_and_refuses_previous_owner() {
     let f = Fixture::new().await;
     let first = f.prepare("one", "ticket/1").await;
@@ -671,12 +721,16 @@ async fn interactive_exchange_retries_history_and_returns_only_missing_tracking(
         .0;
     assert_eq!(receipt["pushed"], true);
     assert_eq!(git(&f.remote, &["rev-parse", "feature"]), head);
-    metadata["known"] = json!([head]);
-    let (_, bytes) = w
-        .client_git("tracking", metadata.clone(), None)
-        .await
-        .unwrap();
-    assert!(bytes.is_empty());
+    let mut known = vec![head];
+    known.extend((0..999).map(|n| format!("{n:040x}")));
+    for count in [1, 1000] {
+        metadata["known"] = json!(known[..count]);
+        let (_, bytes) = w
+            .client_git("tracking", metadata.clone(), None)
+            .await
+            .unwrap();
+        assert!(bytes.is_empty());
+    }
     metadata["known"] = json!([]);
     let (tracking, bytes) = w
         .client_git("tracking", metadata.clone(), None)

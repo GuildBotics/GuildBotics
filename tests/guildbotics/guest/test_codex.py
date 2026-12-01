@@ -255,6 +255,7 @@ async def test_codex_app_server_protocol_resumes_exact_thread_and_streams(
             for value in config
         )
         assert not any(".env_http_headers=" in value for value in config)
+        assert any(value.endswith(".tool_timeout_sec=610") for value in config)
         assert any(value.endswith(".required=true") for value in config)
         assert any('enabled_tools=["guildbotics_member"]' in value for value in config)
         # ChatGPT and the threads' model provider are the turn's gateway.

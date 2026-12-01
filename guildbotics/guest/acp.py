@@ -369,17 +369,14 @@ class AcpAdapterBase(JsonRpcAdapter):
         conversation: ConversationRecord,
         emit: EventSink,
     ) -> str:
+        params = {
+            "cwd": str(context.cwd),
+            "mcpServers": [self._member_broker.mcp_server],
+            "_meta": self._session_metadata(),
+        }
         if not conversation.provider_session_id:
             try:
-                result = as_dict(
-                    await self._transport.request(
-                        "session/new",
-                        {
-                            "cwd": str(context.cwd),
-                            "mcpServers": [self._member_broker.mcp_server],
-                        },
-                    )
-                )
+                result = as_dict(await self._transport.request("session/new", params))
             except RpcError as exc:
                 raise self._agent_error_from_rpc(exc) from exc
             session_id = str(result.get("sessionId", "") or "")
@@ -392,18 +389,10 @@ class AcpAdapterBase(JsonRpcAdapter):
             await self._publish_session_settings(session_id, context, result, emit)
             return session_id
         session_id = conversation.provider_session_id
+        params["sessionId"] = session_id
         method = "session/resume" if self._supports_resume else "session/load"
         try:
-            result = as_dict(
-                await self._transport.request(
-                    method,
-                    {
-                        "sessionId": session_id,
-                        "cwd": str(context.cwd),
-                        "mcpServers": [self._member_broker.mcp_server],
-                    },
-                )
-            )
+            result = as_dict(await self._transport.request(method, params))
         except RpcError as exc:
             raise AgentRuntimeError(
                 AgentRuntimeErrorCategory.SESSION_UNAVAILABLE,
@@ -788,6 +777,10 @@ class AcpAdapterBase(JsonRpcAdapter):
         )
 
     # --- provider hooks ------------------------------------------------------
+
+    def _session_metadata(self) -> dict[str, Any]:
+        """Provider extensions sent when creating or reopening a session."""
+        return {}
 
     async def _prepare_turn(self, context: AgentExecutionContext) -> None:
         """Prepare provider-specific services and state for this turn."""

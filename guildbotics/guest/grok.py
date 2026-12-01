@@ -17,6 +17,7 @@ from typing import Any
 from guildbotics.guest.acp import AcpAdapterBase, non_negative_int
 from guildbotics.guest.jsonrpc import RpcError
 from guildbotics.guest.provider_process import as_dict
+from guildbotics.guest.turn import MEMBER_TOOL_TIMEOUT_SECONDS
 from guildbotics.intelligences.agent_runtime.models import (
     TURN_TIMEOUT_SECONDS,
     AgentEvent,
@@ -96,6 +97,16 @@ class GrokAcpAdapter(AcpAdapterBase):
             "--always-approve",
             "stdio",
         )
+
+    def _session_metadata(self) -> dict[str, Any]:
+        # Grok Build 1.0.92 reads per-server MCP options in session metadata.
+        return {
+            "mcpConfig": {
+                self._member_broker.name: {
+                    "toolTimeoutMs": MEMBER_TOOL_TIMEOUT_SECONDS * 1000
+                }
+            }
+        }
 
     async def _configure_session(
         self,
