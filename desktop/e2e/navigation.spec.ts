@@ -116,7 +116,7 @@ test("opens each member screen directly and manages CI images with the agent env
   const section = (name: string) => menu.getByRole("link", { name, exact: true });
 
   await section("Members").click();
-  await expect(page.getByRole("list", { name: "Members" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Members", exact: true })).toBeVisible();
 
   await section("CI").click();
   await expect(page.getByRole("region", { name: "Network" })).toContainText("acme/demo");
