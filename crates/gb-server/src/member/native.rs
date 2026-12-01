@@ -6386,7 +6386,6 @@ mod guest_failure_tests {
         for language in ["en", "ja"] {
             for key in [
                 "capabilities.member_git.guest_start_failed",
-                "capabilities.member_git.guest_stdin_failed",
                 "capabilities.member_git.guest_stdout_limit",
                 "capabilities.member_git.guest_stderr_limit",
                 "capabilities.member_git.guest_execution_failed",

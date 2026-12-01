@@ -20,7 +20,6 @@ en:
   branch_empty: "Branch '%{branch}' has no commit to push."
   push_failed: "Failed to push '%{branch}' to origin: %{reason}"
   guest_start_failed: "Could not start the guest process: %{reason}"
-  guest_stdin_failed: "Could not write guest standard input: %{reason}"
   guest_stdout_limit: "Guest standard output exceeded its byte limit (%{reason})."
   guest_stderr_limit: "Guest standard error exceeded its byte limit (%{reason})."
   guest_execution_failed: "Guest process execution failed: %{reason}"
