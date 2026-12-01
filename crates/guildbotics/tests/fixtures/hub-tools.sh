@@ -246,6 +246,7 @@ case "$name" in
                 ;;
             server:stop)
                 printf '%s\n' "${GUILDBOTICS_HUB_STOP_REASON:-}" >>"$FAKE_ROOT/stop-reasons"
+                printf '%s\n' "${GUILDBOTICS_HUB_STOP_INTERRUPT-unset}" >>"$FAKE_ROOT/stop-interrupts"
                 # Like clap, refuse an option: the build being stopped may predate any.
                 [ "$#" -eq 2 ] || exit 2
                 [ ! -f "$FAKE_ROOT/fail-stop" ] || exit 1

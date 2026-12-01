@@ -109,8 +109,10 @@ pub async fn hub_probe(ready: bool) -> anyhow::Result<u8> {
 
 /// Stops the server. When `GUILDBOTICS_HUB_SERVICE_STATE` names a file, the
 /// service state the server reported on accepting the stop is written there.
-/// The Hub's update script is newer than the build it stops, so it passes the
-/// request where a build without it ignores it, not as an argument.
+/// When `GUILDBOTICS_HUB_STOP_INTERRUPT` is set, a stop that does not force
+/// interrupts as `--interrupt` does. The Hub's update script is newer than the
+/// build it stops, so it passes these requests where a build without them
+/// ignores them, not as arguments.
 pub async fn stop(force: bool, interrupt: bool) -> anyhow::Result<()> {
     let service_state =
         std::env::var_os("GUILDBOTICS_HUB_SERVICE_STATE").filter(|path| !path.is_empty());
@@ -125,7 +127,9 @@ pub async fn stop(force: bool, interrupt: bool) -> anyhow::Result<()> {
         || gb_server::running(&data, language).map(|owner| owner.as_ref() == Some(&running));
     let reason = std::env::var("GUILDBOTICS_HUB_STOP_REASON").unwrap_or_else(|_| "stop".into());
     let mut body = json!({"force": force, "reason": reason});
-    if interrupt {
+    let requested =
+        || std::env::var_os("GUILDBOTICS_HUB_STOP_INTERRUPT").is_some_and(|v| !v.is_empty());
+    if interrupt || (!force && requested()) {
         // Only asked when used, so the other stops read as any build reads them.
         body["interrupt"] = true.into();
     }
