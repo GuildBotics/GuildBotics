@@ -360,14 +360,6 @@ fn move_lane(l: MoveLane) -> String {
     }
     .into()
 }
-fn create_lane(l: CreateLane) -> String {
-    match l {
-        CreateLane::New => "new",
-        CreateLane::Ready => "ready",
-        CreateLane::InProgress => "in_progress",
-    }
-    .into()
-}
 
 mod code;
 mod code_patrol;

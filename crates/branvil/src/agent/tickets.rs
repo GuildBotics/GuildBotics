@@ -207,7 +207,7 @@ impl TicketAgent {
                         title: r.title,
                         body: r.body,
                         labels: r.labels,
-                        lane: Some(create_lane(lane)),
+                        lane: Some(lane),
                         interactive: r.interactive,
                         assignee: r.assignee.map(|a| a.0),
                         parent: r.parent,

@@ -351,6 +351,24 @@ pub(crate) fn write_ticket(w: &Wtx, old: Option<&Ticket>, new: &Ticket) -> AppRe
     )
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CreateLane {
+    New,
+    Ready,
+    InProgress,
+}
+
+impl CreateLane {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::New => "new",
+            Self::Ready => "ready",
+            Self::InProgress => "in_progress",
+        }
+    }
+}
+
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NewTicket {
@@ -359,8 +377,8 @@ pub struct NewTicket {
     pub body: String,
     #[serde(default)]
     pub labels: Vec<String>,
-    /// The lane of its workspace's board the ticket goes to the end of.
-    pub lane: Option<String>,
+    /// The open lane of its workspace's board the ticket goes to the end of.
+    pub lane: Option<CreateLane>,
     #[serde(default)]
     pub interactive: bool,
     pub assignee: Option<String>,
@@ -403,15 +421,16 @@ pub async fn create_ticket(
     let repo = repos::visible(app, caller, repo_path).await?;
     domain::check_title(&input.title)?;
     domain::check_text("body", &input.body, domain::MAX_TEXT)?;
-    let lane = input.lane.clone().unwrap_or_else(|| {
-        if input.parent.is_some() || !input.blocked_by.is_empty() {
-            "ready"
-        } else {
-            "new"
-        }
-        .into()
-    });
-    check_lane(&lane)?;
+    let lane = input
+        .lane
+        .unwrap_or_else(|| {
+            if input.parent.is_some() || !input.blocked_by.is_empty() {
+                CreateLane::Ready
+            } else {
+                CreateLane::New
+            }
+        })
+        .as_str();
     let upstream_issue = input
         .upstream_issue
         .as_deref()
@@ -472,10 +491,10 @@ pub async fn create_ticket(
                 labels,
                 interactive: input.interactive,
                 upstream_issue,
-                rank: rank_in(w, &repo.workspace, (&repo.id, number), &lane, None, None)?,
+                rank: rank_in(w, &repo.workspace, (&repo.id, number), lane, None, None)?,
                 // Created to be worked on now, in the conversation.
                 started_at: (lane == "in_progress").then(|| now.clone()),
-                lane,
+                lane: lane.into(),
                 parent,
                 blocked_by,
                 created_at: now.clone(),

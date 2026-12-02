@@ -200,6 +200,16 @@ async fn creation_commits_assignment_mode_relations_and_lane_together() {
 async fn creation_rejects_invalid_initial_state_without_leaving_a_ticket() {
     let w = World::new().await;
     let parent = w.ticket("Parent").await;
+    let (status, answer) = w
+        .server
+        .post(
+            &tickets_path(),
+            &w.owner,
+            json!({"title": "Invalid", "lane": "done"}),
+        )
+        .await;
+    assert_eq!(status, 400, "{answer}");
+    assert_eq!(answer["error"]["code"], "invalid");
     let bad = [
         json!({"assignee": "missing"}),
         json!({"parent": "https://elsewhere/tickets/1"}),

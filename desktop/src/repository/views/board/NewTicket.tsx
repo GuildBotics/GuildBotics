@@ -2,7 +2,7 @@ import { Button, Chip, Group, Modal, Select, Stack, Text, TextInput } from "@man
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, type ReactNode } from "react";
 import * as api from "../../api/endpoints";
-import type { Lane, Repository, Ticket } from "../../api/types";
+import type { CreateLane, Lane, Repository, Ticket } from "../../api/types";
 import { ErrorMessage } from "../../components/common";
 import { hasAttachment, MarkdownField } from "../../components/MarkdownField";
 import { useT } from "../../i18n";
@@ -36,7 +36,7 @@ interface Draft {
 function useCreate(workspace: string, onCreated: (t: Ticket) => void) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ draft, lane }: { draft: Draft; lane: Lane }) =>
+    mutationFn: ({ draft, lane }: { draft: Draft; lane: CreateLane }) =>
       api.tickets.create(draft.repo, {
         title: draft.title.trim(),
         body: draft.body,
@@ -90,7 +90,7 @@ export function NewTicketModal({
   workspace: string;
   lanes: Lane[];
   /** The lane it opened with, or null while closed. */
-  initialLane: Lane | null;
+  initialLane: CreateLane | null;
   repos: Repository[];
   repo: string;
   onRepo: (repo: string) => void;
@@ -100,11 +100,12 @@ export function NewTicketModal({
   onCreated?: (ticket: Ticket) => void;
 }) {
   const t = useT();
-  const [lane, setLane] = useState<Lane | null>(null);
+  const [lane, setLane] = useState<CreateLane | null>(null);
   const [draft, setDraft] = useState<Omit<Draft, "repo"> | null>(null);
   const [uploading, setUploading] = useState(false);
   const current = draft ?? { title: "", body: "", labels: [] };
-  const chosenLane = lane ?? initialLane ?? lanes[0] ?? "new";
+  const openLanes = lanes.filter((lane) => lane !== "done");
+  const chosenLane = lane ?? initialLane ?? openLanes[0] ?? "new";
   const repository = repos.find((r) => r.path === repo);
   const create = useCreate(workspace, (ticket) => {
     onCreated?.(ticket);
@@ -149,9 +150,9 @@ export function NewTicketModal({
             )}
             <Select
               label={t("ticket.lane")}
-              data={lanes.map((l) => ({ value: l, label: t(`lane.${l}`) }))}
+              data={openLanes.map((l) => ({ value: l, label: t(`lane.${l}`) }))}
               value={chosenLane}
-              onChange={(v) => v && setLane(v as Lane)}
+              onChange={(v) => setLane(openLanes.find((option) => option === v) ?? lane)}
               allowDeselect={false}
             />
           </Group>
