@@ -115,6 +115,30 @@ describe("i18n resources", () => {
     expect(i18n.getFixedT("ja")(`diagnostics.executions.${key}`)).toBe(ja);
   });
 
+  it.each([
+    [
+      "timeline.bar.upstreamCheck",
+      { host: "GitHub", job: "clippy" },
+      "GitHub check clippy",
+      "GitHub のチェック clippy",
+    ],
+    [
+      "timeline.gap.merge",
+      { host: "GitHub", duration: "2 min", start: "08:17", end: "08:19" },
+      "Waiting for a merge on GitHub for 2 min (08:17-08:19)",
+      "GitHub でのマージ待ち 2 min（08:17〜08:19）",
+    ],
+    [
+      "timeline.gap.mergeContinuing",
+      { host: "GitHub", duration: "2 min", start: "08:17" },
+      "Waiting for a merge on GitHub for 2 min (since 08:17)",
+      "GitHub でのマージ待ち 2 min（08:17〜、続いている）",
+    ],
+  ])("formats the upstream timeline label %s in both languages", (key, values, en, ja) => {
+    expect(i18n.getFixedT("en")(key, values)).toBe(en);
+    expect(i18n.getFixedT("ja")(key, values)).toBe(ja);
+  });
+
   function collectKeys(node: unknown, prefix = ""): string[] {
     if (node && typeof node === "object" && !Array.isArray(node)) {
       return Object.entries(node as Record<string, unknown>).flatMap(([key, value]) =>

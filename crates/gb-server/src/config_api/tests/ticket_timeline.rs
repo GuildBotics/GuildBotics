@@ -520,3 +520,98 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
 fn parse(value: &Value) -> chrono::DateTime<chrono::FixedOffset> {
     chrono::DateTime::parse_from_rfc3339(value.as_str().unwrap()).unwrap()
 }
+
+#[tokio::test]
+async fn github_only_activity_shows_runs_and_the_actual_merge_wait() {
+    let f = fixture();
+    f.init().await;
+    let hub = branvil::test_support::Fixture::new("owner").await;
+    hub.workspace("acme").await;
+    hub.repository("acme/demo").await;
+    f.api.branvil.set(hub.data()).ok().unwrap();
+    hub.owner
+        .assign_execution_root("acme".into(), f.workspace())
+        .await
+        .unwrap();
+    let ticket = hub
+        .ticket(
+            "acme/demo",
+            json!({"title":"GitHub timeline"}),
+            None,
+            "in_progress",
+        )
+        .await;
+    let main = hub.commit("acme/demo", "main", None, "a.txt", "main");
+    let head = hub.commit("acme/demo", "feat", Some(&main), "a.txt", "change");
+    let alice = hub.member("alice").await;
+    hub.pull(
+        &alice,
+        "acme/demo",
+        json!({"head":"feat","title":"GitHub timeline","tickets":[{"url":ticket}]}),
+    )
+    .await;
+
+    let published =
+        chrono::DateTime::from_timestamp(chrono::Utc::now().timestamp() + 60, 0).unwrap();
+    let at = |minutes| (published + chrono::Duration::minutes(minutes)).to_rfc3339();
+    let check = |id, status, conclusion, start, end: Option<i64>| {
+        json!({
+            "id":id,"name":"clippy-macos","status":status,"conclusion":conclusion,
+            "started_at":at(start),"completed_at":end.map(at),
+        })
+    };
+    let previous = check("1", "completed", "failure", 1, Some(2));
+    let cancelled = check("2", "completed", "cancelled", 4, Some(9));
+    let success = check("3", "completed", "success", 12, Some(16));
+    let mut publication = json!({
+        "provider":"github","repository":"octo/demo","account":"alice","number":1,
+        "state":"open","pushed":head,"sent_title":"GitHub timeline","sent_body":"","sent_state":"open",
+        "checks_settled":true,"published_at":at(0),"auto":false,"checks":[cancelled],
+        "check_history":{"previous":{"1":previous}, (head.as_str()):{"2":cancelled}},
+    });
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("start", &at(0))
+        .append_pair("end", &at(30))
+        .finish();
+    let read = format!("/ticket-timeline?{query}");
+
+    hub.seed_publication("acme/demo", 1, publication.clone())
+        .await;
+    let failed = f.get(&read).await;
+    let row = &failed["tickets"][0]["pulls"][0]["upstream"];
+    assert_eq!(failed["tickets"][0]["url"], ticket);
+    assert_eq!(row["host"], "GitHub");
+    assert_eq!(row["checks"].as_array().unwrap().len(), 2);
+    assert!(row["merge_wait"].is_null());
+
+    publication["checks"] = json!([success]);
+    publication["check_history"][&head]["3"] = success;
+    hub.seed_publication("acme/demo", 1, publication.clone())
+        .await;
+    let passed = f.get(&read).await;
+    assert_eq!(
+        passed["tickets"][0]["pulls"][0]["upstream"]["merge_wait"],
+        json!({"started_at":at(16),"ended_at":null})
+    );
+
+    publication["state"] = json!("merged");
+    publication["merged_head"] = json!(head);
+    publication["merged_at"] = json!(at(21));
+    hub.seed_publication("acme/demo", 1, publication).await;
+    let merged = f.get(&read).await;
+    let pull = &merged["tickets"][0]["pulls"][0];
+    let row = &pull["upstream"];
+    let ids: std::collections::BTreeSet<_> = row["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|check| check["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["1", "2", "3"].into());
+    assert!(pull["merged_at"].is_null());
+    assert_eq!(
+        row["merge_wait"],
+        json!({"started_at":at(16),"ended_at":at(21)})
+    );
+    hub.stop().await;
+}

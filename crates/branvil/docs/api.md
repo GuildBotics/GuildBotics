@@ -1502,15 +1502,20 @@ is polled when, and how conflicts are settled: `docs/architecture.md`,
 - The `upstream` of a pull request:
 
   ```json
-  {"provider": "github", "repository": "acme/demo",
+  {"provider": "github", "host": "GitHub", "repository": "acme/demo",
    "account": "aiko", "number": 42, "url": "https://github.com/acme/demo/pull/42",
    "state": "open", "pushed": "<40 hex>", "published_at": "...",
-   "error": null, "stopped": null, "auto": false}
+   "checks": [{"id": "41", "name": "test", "status": "completed", "conclusion": "success",
+               "url": "...", "summary": null, "started_at": "...", "completed_at": "..."}],
+   "checks_passed_at": "...", "merged_at": null, "error": null, "stopped": null, "auto": false}
   ```
 
   `provider` and `repository` are where it was published. `state` is the
   host's: `none` (no pull request there yet), `open`, `closed`, or `merged`. `pushed` is what Branvil
-  last pushed. `error` is the last failure (retried at the next poll);
+  last pushed. `checks` contains the observed runs, including reruns and
+  previous heads. `checks_passed_at` is the latest completion time of the
+  current pushed head's passing checks, when known and settled. `merged_at`
+  comes from the host. `error` is the last failure (retried at the next poll);
   `stopped` says why sending the branch stopped (the host has a commit Branvil
   did not push, or refused the update). `auto` says Branvil published it by
   itself (the owner's publish makes it `false`). Notification delivery is held by `landing.notified_at`.

@@ -172,6 +172,7 @@ describe("the open span and the ticket's bars", () => {
         },
       ],
       reviews: [],
+      upstream: null,
       jobs: [{ name: "test", attempts: [attempt] }],
     };
     const { gaps } = ticketGaps(ticket({ pulls: [pull], closed_at: at(200) }), day, day.end);
@@ -185,6 +186,47 @@ describe("the open span and the ticket's bars", () => {
     expect(gaps[2].continuing).toBe(false);
     expect(gapAt(gaps, 110 * MIN)).toBe(1);
     expect(gapAt(gaps, 135 * MIN)).toBe(-1);
+  });
+  it("keeps sub-minute merge waits and treats upstream running checks as work", () => {
+    const pull = {
+      url: "http://hub.test/pulls/4",
+      label: "!4",
+      title: "checks",
+      state: "open",
+      merged: false,
+      person_id: "alice",
+      created_at: at(0),
+      merged_at: null,
+      closed_at: null,
+      work: [],
+      reviews: [],
+      jobs: [],
+      upstream: {
+        host: "GitHub",
+        checks: [
+          {
+            id: "one",
+            name: "test",
+            started_at: at(1),
+            completed_at: null,
+            status: "in_progress",
+            conclusion: null,
+          },
+        ],
+        merge_wait: null,
+      },
+    } satisfies TicketTimelineTicket["pulls"][number];
+    const now = 5 * MIN;
+    const running = ticketGaps(ticket({ pulls: [pull] }), { start: 0, end: now }, now);
+    expect(running.bars[0]).toMatchObject({ start: MIN, end: now, running: true });
+    expect(running.gaps).toHaveLength(1);
+    pull.upstream.checks.length = 0;
+    const merged = {
+      ...pull,
+      upstream: { ...pull.upstream, merge_wait: { started_at: at(1), ended_at: at(1.5) } },
+    };
+    const { gaps } = ticketGaps(ticket({ pulls: [merged] }), { start: 0, end: now }, now);
+    expect(gaps[1]).toMatchObject({ start: MIN, end: 1.5 * MIN, mergeHost: "GitHub" });
   });
 });
 

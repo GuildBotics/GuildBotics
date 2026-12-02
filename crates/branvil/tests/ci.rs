@@ -662,7 +662,6 @@ async fn previous_schema_upgrade_preserves_records() {
             .1
             .contains("guildbotics server hub-data upgrade")
     );
-    let mut attempts = records(&db, "ci_attempts");
     let (code, output) = admin("upgrade");
     assert_eq!(code, 0, "{output}");
     assert!(
@@ -672,15 +671,10 @@ async fn previous_schema_upgrade_preserves_records() {
         )),
         "{output}"
     );
-    assert!(!attempts.is_empty());
-    for attempt in &mut attempts {
-        attempt["ci_disabled_runners"] = json!([]);
-    }
-    assert_eq!(records(&db, "ci_attempts"), attempts);
     let upgraded = tables(&db);
     assert!(!upgraded["ix_ci_pull"].is_empty());
     let unchanged = |mut snapshot: Tables| {
-        snapshot.retain(|name, _| !matches!(name.as_str(), "meta" | "ci_attempts"));
+        snapshot.remove("meta");
         snapshot
     };
     let after = unchanged(upgraded.clone());

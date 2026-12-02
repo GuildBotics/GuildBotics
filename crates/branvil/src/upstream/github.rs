@@ -456,6 +456,7 @@ impl GitHub {
                 PullState::Open
             },
             head_sha: v["head"]["sha"].as_str().map(str::to_string),
+            merged_at: v["merged_at"].as_str().map(str::to_owned),
             merge_sha: merged
                 .then(|| v["merge_commit_sha"].as_str().map(str::to_string))
                 .flatten(),
@@ -682,19 +683,7 @@ impl GitHub {
             .pages(who, &format!("{at}/check-runs?"), "check_runs")
             .await?;
         let text = |v: &Value, k: &str| v[k].as_str().map(str::to_string);
-        let mut checks: Vec<HostCheck> = runs
-            .iter()
-            .filter_map(|c| {
-                Some(HostCheck {
-                    id: c["id"].as_u64()?.to_string(),
-                    name: text(c, "name")?,
-                    status: text(c, "status").unwrap_or_else(|| "queued".into()),
-                    conclusion: text(c, "conclusion"),
-                    url: text(c, "html_url"),
-                    summary: c["output"]["title"].as_str().map(str::to_string),
-                })
-            })
-            .collect();
+        let mut checks: Vec<HostCheck> = runs.iter().filter_map(Self::check_run).collect();
         let with_runs: Vec<&Value> = runs.iter().map(|c| &c["check_suite"]["id"]).collect();
         checks.extend(
             workflows
@@ -707,6 +696,8 @@ impl GitHub {
                     conclusion: text(w, "conclusion"),
                     url: text(w, "html_url"),
                     summary: Some("The workflow run has no job".into()),
+                    started_at: None,
+                    completed_at: None,
                 })
                 .filter(|c| c.status == "completed" && !c.succeeded()),
         );
@@ -716,6 +707,36 @@ impl GitHub {
                     || s["latest_check_runs_count"].as_u64().unwrap_or(0) == 0
             });
         Ok((checks, settled))
+    }
+
+    fn check_run(c: &Value) -> Option<HostCheck> {
+        let text = |key: &str| c[key].as_str().map(str::to_owned);
+        Some(HostCheck {
+            id: c["id"].as_u64()?.to_string(),
+            name: text("name")?,
+            status: text("status").unwrap_or_else(|| "queued".into()),
+            conclusion: text("conclusion"),
+            url: text("html_url"),
+            summary: c["output"]["title"].as_str().map(str::to_owned),
+            started_at: text("started_at"),
+            completed_at: text("completed_at"),
+        })
+    }
+
+    /// All runs belong in the history. The landing gate uses GitHub's latest runs.
+    pub async fn check_history(
+        &self,
+        who: As<'_>,
+        repository: &str,
+        sha: &str,
+    ) -> HostResult<Vec<HostCheck>> {
+        let path = format!("/repos/{repository}/commits/{sha}/check-runs?filter=all&");
+        Ok(self
+            .pages(who, &path, "check_runs")
+            .await?
+            .iter()
+            .filter_map(Self::check_run)
+            .collect())
     }
 
     /// The log of a check run that is a GitHub Actions job (their ids are the

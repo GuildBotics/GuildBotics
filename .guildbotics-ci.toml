@@ -107,7 +107,7 @@ timeout_secs = 300
 [[jobs]]
 name = "desktop-quality"
 required = true
-paths = ["desktop/**", "guildbotics/templates/locales/integrations/branvil/ci.json", "crates/branvil/tests/fixtures/**", "package.json", "package-lock.json", ".prettierrc.json", "jscpd.config.json"]
+paths = ["desktop/**", "guildbotics/templates/locales/app_api/ticket_timeline.json", "guildbotics/templates/locales/integrations/branvil/ci.json", "crates/branvil/tests/fixtures/**", "package.json", "package-lock.json", ".prettierrc.json", "jscpd.config.json"]
 image = "guildbotics/agent-environment:dev"
 commands = [
   "npm_config_cache=/work/.ci/npm npm ci",

@@ -1,0 +1,26 @@
+{
+  "en": {
+    "upstreamCheck": "{{host}} check {{job}}",
+    "merge": "Waiting for a merge on {{host}} for {{duration}} ({{start}}-{{end}})",
+    "mergeContinuing": "Waiting for a merge on {{host}} for {{duration}} (since {{start}})",
+    "outcome": {
+      "timed_out": "timed out",
+      "action_required": "action required",
+      "neutral": "neutral",
+      "skipped": "skipped"
+    },
+    "seconds": "{{seconds}} s"
+  },
+  "ja": {
+    "upstreamCheck": "{{host}} のチェック {{job}}",
+    "merge": "{{host}} でのマージ待ち {{duration}}（{{start}}〜{{end}}）",
+    "mergeContinuing": "{{host}} でのマージ待ち {{duration}}（{{start}}〜、続いている）",
+    "outcome": {
+      "timed_out": "時間切れ",
+      "action_required": "操作が必要",
+      "neutral": "中立",
+      "skipped": "対象外"
+    },
+    "seconds": "{{seconds}} 秒"
+  }
+}

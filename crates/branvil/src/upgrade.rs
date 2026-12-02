@@ -1,4 +1,4 @@
-//! 53 → 54: CI attempts record explicitly disabled runners.
+//! 54 → 55: published pull requests retain upstream check history.
 //! Every upgrade also binds the GuildBotics workspaces' execution roots.
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -6,7 +6,7 @@ use crate::config::Layout;
 use crate::error::AppError;
 use crate::store::{self, Rd, Store, Upgraded, Upgrading, Wtx};
 
-pub const FROM: u64 = 53;
+pub const FROM: u64 = 54;
 const _: () = assert!(FROM + 1 == store::SCHEMA_VERSION);
 
 pub fn upgrade(layout: &Layout) -> anyhow::Result<Option<Upgraded>> {
@@ -26,17 +26,20 @@ pub(crate) fn upgrade_with_roots(
     };
     db.finish(|w| {
         execution_roots(w, roots)?;
-        for key in w.prefix_keys(store::CI_ATTEMPTS, &[])? {
-            let mut attempt: serde_json::Value = w
-                .get(store::CI_ATTEMPTS, &key)?
-                .ok_or_else(|| AppError::internal("CI attempt disappeared during upgrade"))?;
-            attempt
-                .as_object_mut()
-                .ok_or_else(|| AppError::internal("invalid CI attempt"))?
-                .insert("ci_disabled_runners".into(), serde_json::json!([]));
-            w.put(store::CI_ATTEMPTS, &key, &attempt)?;
+        for key in w.prefix_keys(store::PULLS, &[])? {
+            let mut pull: serde_json::Value = w
+                .get(store::PULLS, &key)?
+                .ok_or_else(|| AppError::internal("pull disappeared during upgrade"))?;
+            if let Some(upstream) = pull
+                .get_mut("upstream")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                // Version 54 has no observed times. Keep the latest checks for landing.
+                upstream.insert("check_history".into(), serde_json::json!({}));
+                w.put(store::PULLS, &key, &pull)?;
+            }
         }
-        Ok("initialized disabled runner names on existing CI attempts".into())
+        Ok("initialized upstream check history on published pulls".into())
     })
     .map(Some)
 }
@@ -89,16 +92,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn upgrade_initializes_disabled_runner_names_and_binds_roots() {
+    fn upgrade_initializes_upstream_check_history_and_binds_roots() {
         use crate::model::Workspace;
         let temporary = tempfile::tempdir().unwrap();
         let layout = Layout::new(temporary.path());
         let db = Store::open(&layout.db(), 1 << 20, 1).unwrap();
-        let attempt = serde_json::json!({"id": "att_old", "details": "Executor unavailable"});
+        let pull = serde_json::json!({"number": 1, "upstream": {"checks": [{
+            "id": "41", "name": "test", "status": "completed", "conclusion": "success",
+        }]}});
+        let local = serde_json::json!({"number": 2, "upstream": null});
         let workspace = db
             .write_sync(|w| {
                 let workspace = crate::domain::repos::insert_workspace(w, "acme".into(), None)?;
-                w.put(store::CI_ATTEMPTS, b"attempt", &attempt)?;
+                w.put(store::PULLS, b"published", &pull)?;
+                w.put(store::PULLS, b"local", &local)?;
                 w.put(
                     store::META,
                     &store::Key::new().s("schema_version").bytes(),
@@ -117,12 +124,17 @@ mod tests {
         assert!(upgrade(&layout).unwrap().is_none());
         let db = Store::open(&layout.db(), 1 << 20, 1).unwrap();
         let upgraded: serde_json::Value = db
-            .read_sync(|r| r.get(store::CI_ATTEMPTS, b"attempt"))
+            .read_sync(|r| r.get(store::PULLS, b"published"))
             .unwrap()
             .unwrap();
-        let mut expected = attempt;
-        expected["ci_disabled_runners"] = serde_json::json!([]);
+        let mut expected = pull;
+        expected["upstream"]["check_history"] = serde_json::json!({});
         assert_eq!(upgraded, expected);
+        let unchanged: serde_json::Value = db
+            .read_sync(|r| r.get(store::PULLS, b"local"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(unchanged, local);
         let record: Workspace = db
             .read_sync(|r| r.get(store::WORKSPACES, &Workspace::key(&workspace)))
             .unwrap()

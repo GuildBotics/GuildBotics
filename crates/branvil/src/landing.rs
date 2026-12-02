@@ -718,7 +718,7 @@ mod tests {
         serde_json::from_value(json!({
             "provider":"test-host", "repository":"remote/demo", "account":"test-agent", "number":2,
             "url":"https://host.test/pulls/2", "state":"open", "pushed":"head", "sent_title":"Feature", "sent_body":"",
-            "sent_state":"open", "checks":[], "checks_registered_by":null, "checks_settled":true, "published_at":"now", "error":null, "stopped":null, "auto":true
+            "sent_state":"open", "checks":[], "check_history":{}, "checks_registered_by":null, "checks_settled":true, "published_at":"now", "error":null, "stopped":null, "auto":true
         })).unwrap()
     }
 

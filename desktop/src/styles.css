@@ -2054,6 +2054,30 @@ pre {
     background: var(--mantine-color-gray-filled);
   }
 
+  .timeline-bar-upstream[data-outcome="success"] {
+    background: var(--mantine-color-green-filled);
+  }
+
+  .timeline-bar-upstream:is(
+    [data-outcome="failure"],
+    [data-outcome="timed_out"],
+    [data-outcome="action_required"]
+  ) {
+    background: var(--mantine-color-red-filled);
+  }
+
+  .timeline-bar-upstream[data-outcome="cancelled"] {
+    background: repeating-linear-gradient(
+      135deg,
+      var(--mantine-color-gray-8) 0 5px,
+      var(--mantine-color-gray-7) 5px 10px
+    );
+  }
+
+  .timeline-bar-upstream[data-outcome="in_progress"] {
+    background: var(--mantine-color-blue-filled);
+  }
+
   /* A moment without length, such as a merge: a diamond on its time. */
   .timeline-milestone {
     background: var(--color-success);
@@ -2096,6 +2120,15 @@ pre {
   .timeline-gap-band-strong {
     box-shadow: inset 0 0 0 1px var(--color-warning);
     opacity: 1;
+  }
+
+  .timeline-gap-merge {
+    background: var(--color-info-bg);
+    border-block: 1px dashed var(--color-info);
+  }
+
+  .timeline-gap-band-strong.timeline-gap-merge {
+    box-shadow: inset 0 0 0 1px var(--color-info);
   }
 
   /* Kept in view at the bottom: a day of many tickets is longer than the screen. */

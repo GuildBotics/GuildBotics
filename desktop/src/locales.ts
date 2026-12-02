@@ -1,3 +1,5 @@
+import timelineMessages from "../../guildbotics/templates/locales/app_api/ticket_timeline.json";
+
 export const resources = {
   en: {
     desktop: {
@@ -147,6 +149,7 @@ export const resources = {
           interactive: "{{name}}'s interactive session",
           review: "{{name}}'s review",
           job: "CI job {{job}}",
+          upstreamCheck: timelineMessages.en.upstreamCheck,
           ended: "ended: {{outcome}}",
           running: "still running",
           queued: "waiting since {{time}}",
@@ -179,6 +182,8 @@ export const resources = {
           started: "moved into progress ({{time}})",
           between: "Meanwhile: {{items}}",
           region: "Selected wait",
+          merge: timelineMessages.en.merge,
+          mergeContinuing: timelineMessages.en.mergeContinuing,
         },
         events: {
           comment: "{{name}}'s comment",
@@ -205,6 +210,7 @@ export const resources = {
           running: "running",
           success: "success",
           failure: "failure",
+          ...timelineMessages.en.outcome,
           queued: "queued",
           in_progress: "in progress",
           completed: "completed",
@@ -212,6 +218,7 @@ export const resources = {
         duration: {
           hours: "{{hours}} h {{minutes}} min",
           minutes: "{{minutes}} min",
+          seconds: timelineMessages.en.seconds,
         },
       },
       activity: {
@@ -1675,6 +1682,7 @@ export const resources = {
           interactive: "{{name}} の対話",
           review: "{{name}} のレビュー",
           job: "CI のジョブ {{job}}",
+          upstreamCheck: timelineMessages.ja.upstreamCheck,
           ended: "{{outcome}}で終了",
           running: "実行中",
           queued: "{{time}} から待ち",
@@ -1707,6 +1715,8 @@ export const resources = {
           started: "作業中に移動（{{time}}）",
           between: "あいだ：{{items}}",
           region: "選んだ待ち",
+          merge: timelineMessages.ja.merge,
+          mergeContinuing: timelineMessages.ja.mergeContinuing,
         },
         events: {
           comment: "{{name}} のコメント",
@@ -1733,6 +1743,7 @@ export const resources = {
           running: "実行中",
           success: "成功",
           failure: "失敗",
+          ...timelineMessages.ja.outcome,
           queued: "待ち",
           in_progress: "実行中",
           completed: "完了",
@@ -1740,6 +1751,7 @@ export const resources = {
         duration: {
           hours: "{{hours}} 時間 {{minutes}} 分",
           minutes: "{{minutes}} 分",
+          seconds: timelineMessages.ja.seconds,
         },
       },
       activity: {

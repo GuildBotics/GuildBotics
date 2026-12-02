@@ -76,6 +76,7 @@ const TIMELINE: TicketTimelineResponse = {
               outcome: "done",
             },
           ],
+          upstream: null,
           jobs: [
             {
               name: "test",
@@ -245,6 +246,65 @@ describe("TicketTimelinePage", () => {
     expect(detail()).toHaveTextContent("前：Yuki のレビュー（13:30〜13:40、完了で終了）");
     await user.keyboard("{Escape}");
     expect(detail()).toBeEmptyDOMElement();
+  });
+
+  it("shows cancelled and retried GitHub checks and distinguishes the merge wait", async () => {
+    const data = structuredClone(TIMELINE);
+    const ticket = data.tickets[0];
+    const pull = ticket.pulls[0];
+    pull.upstream = {
+      host: "GitHub",
+      checks: [
+        {
+          id: "41",
+          name: "clippy-macos",
+          started_at: at(14),
+          completed_at: at(14, 10),
+          status: "completed",
+          conclusion: "cancelled",
+        },
+        {
+          id: "42",
+          name: "clippy-macos",
+          started_at: at(14, 15),
+          completed_at: at(14, 25),
+          status: "completed",
+          conclusion: "success",
+        },
+        {
+          id: "43",
+          name: "lint",
+          started_at: at(14, 12),
+          completed_at: at(14, 12),
+          status: "completed",
+          conclusion: "skipped",
+        },
+      ],
+      merge_wait: { started_at: at(14, 25), ended_at: at(14, 35) },
+    };
+    vi.mocked(getTicketTimeline).mockResolvedValue(data);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderWithProviders(<TicketTimelinePage />, { router: "memory" });
+
+    await user.click(await screen.findByRole("button", { name: "#445 Timeline を開く" }));
+    await user.click(screen.getByRole("button", { name: "!7 Draw the timeline を開く" }));
+    const host = within(screen.getByTestId(`track-${pull.url}:upstream`));
+    expect(screen.getByText("GitHub", { selector: ".timeline-label-text" })).toBeInTheDocument();
+    expect(host.getByRole("img", { name: /clippy-macos.*取り消し/ })).toHaveTextContent(
+      "clippy-macos",
+    );
+    expect(host.getByRole("img", { name: /clippy-macos.*成功/ })).toHaveTextContent("clippy-macos");
+
+    await user.click(screen.getByRole("button", { name: /^待ち 5 分（14:10〜14:15）/ }));
+    expect(detail()).toHaveTextContent("前：GitHub のチェック clippy-macos");
+    expect(detail()).toHaveTextContent("後：GitHub のチェック clippy-macos");
+    expect(detail()).toHaveTextContent("あいだ：14:12 GitHub のチェック lint");
+    const wait = screen.getByRole("button", { name: /^GitHub でのマージ待ち/ });
+    await user.click(wait);
+    expect(detail()).toHaveTextContent("GitHub でのマージ待ち 10 分（14:25〜14:35）");
+    expect(
+      screen.getByRole("button", { name: /^待ち .*（14:35〜、続いている）/ }),
+    ).toBeInTheDocument();
   });
 
   it("opens a ticket down to its jobs and highlights the ticket's gap from any of its rows", async () => {

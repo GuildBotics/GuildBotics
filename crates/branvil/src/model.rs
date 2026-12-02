@@ -6,6 +6,8 @@
 //! written and when `server hub-data check` / `reindex` rebuilds the indexes, so
 //! the two cannot disagree.
 
+use std::collections::BTreeMap;
+
 use redb::TableHandle;
 use serde::{Deserialize, Serialize};
 
@@ -489,6 +491,10 @@ pub struct Published {
     pub sent_state: String,
     /// The host's check runs of `pushed`.
     pub checks: Vec<HostCheck>,
+    /// Observed check runs, by pushed head and host run ID, including reruns.
+    pub check_history: BTreeMap<String, BTreeMap<String, HostCheck>>,
+    pub merged_at: Option<String>,
+    pub merged_head: Option<String>,
     /// Until when the host may still register checks of `pushed` (after a
     /// push or the pull request's creation there). Cleared by the first read
     /// after that time: the checks that read finds are all there are.
@@ -516,6 +522,8 @@ pub struct HostCheck {
     pub conclusion: Option<String>,
     pub url: Option<String>,
     pub summary: Option<String>,
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
 }
 
 impl HostCheck {
@@ -560,8 +568,19 @@ impl Published {
         {
             self.checks_registered_by = None;
         }
+        if let Some(head) = self.pushed.clone() {
+            self.remember_checks(&head, checks.iter().cloned());
+        }
         self.checks = checks;
         self.checks_settled = settled;
+    }
+
+    pub fn remember_checks(&mut self, head: &str, checks: impl IntoIterator<Item = HostCheck>) {
+        let mut checks = checks.into_iter().peekable();
+        if checks.peek().is_some() {
+            let runs = self.check_history.entry(head.to_owned()).or_default();
+            runs.extend(checks.map(|check| (check.id.clone(), check)));
+        }
     }
 
     /// Whether the host may still add checks of `pushed`: it may still
