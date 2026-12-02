@@ -84,16 +84,9 @@ pub fn conversation(runs: &[&RecordedRun], unanswered: &[&TaskMessage]) -> Conve
         Conversation::Answered
     }
 }
-#[derive(Debug, PartialEq, Eq)]
-pub struct TicketDecision {
-    pub reason: Option<&'static str>,
-    pub finish: bool,
-}
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TicketPolicy {
-    pub finish_merged: bool,
     pub repair: bool,
-    pub work_remaining: bool,
     pub work_status: Option<gb_base::service::WorkflowStatusReason>,
 }
 
@@ -106,25 +99,20 @@ pub fn select_ticket(
     linked_pull: Option<&str>,
     policy: TicketPolicy,
     now: DateTime<Utc>,
-) -> TicketDecision {
+) -> Option<&'static str> {
     let TicketPolicy {
         repair,
-        finish_merged,
         work_status,
-        work_remaining,
     } = policy;
     let mine = conversation == Conversation::Answered;
     if repair
         && mine
         && hold.is_some_and(|s| s.reason() == gb_base::service::WorkflowStatusReason::Failed)
     {
-        return TicketDecision {
-            reason: Some("working_lane"),
-            finish: false,
-        };
+        return Some("working_lane");
     }
     let held = mine && hold.is_some_and(|s| s.holds_selection(now));
-    let reason = if status == "ready" {
+    if status == "ready" {
         if held || (mine && !pending) {
             None
         } else {
@@ -145,17 +133,6 @@ pub fn select_ticket(
         None
     } else {
         Some("working_lane")
-    };
-    TicketDecision {
-        reason,
-        finish: !repair
-            && status != "ready"
-            && !held
-            && conversation != Conversation::Unanswered
-            && !pending
-            && linked_pull == Some("merged")
-            && finish_merged
-            && !work_remaining,
     }
 }
 

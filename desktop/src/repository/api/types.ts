@@ -113,6 +113,7 @@ export interface PullCommit {
 
 export const LANES = ["new", "ready", "in_progress", "done"] as const;
 export type Lane = (typeof LANES)[number];
+export type CreateLane = Exclude<Lane, "done">;
 
 export type Reaction = "ack" | "agree" | "celebrate" | "support";
 export const REACTIONS: Reaction[] = ["ack", "agree", "celebrate", "support"];

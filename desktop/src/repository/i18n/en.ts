@@ -591,7 +591,6 @@ export const en = {
   "pickup.stuck": "Won't start: {{reason}}",
   "pickup.why.new": "{{ticket}} is in New",
   "pickup.why.unassigned": "{{ticket}} has no assignee",
-  "pickup.why.done_open": "{{ticket}} is in Done but still open",
   "pickup.waitHint":
     "Will not start until all of these tickets are closed: {{tickets}}; ready tickets further down can start first in the meantime",
   "pickup.waits": "Waiting: {{blockers}}",

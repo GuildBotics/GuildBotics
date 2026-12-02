@@ -457,11 +457,11 @@ the other ticket's title and state:
 - **Parent and children.** A ticket has at most one `parent` and any number of
   `children`. A parent is not closed as `completed` while one of its children
   is open (a child closed as `not_planned` is closed): `PATCH` to `closed` /
-  `completed` (also from `not_planned`) and the owner's move into `done` are
-  refused with `409 children_open`. A merge whose pull request closes such a
-  parent leaves it as it is; a merge that closes the children too closes the
-  parent after them, whatever the order of the links. Closing as
-  `not_planned` and an agent's move into `done` are not refused.
+  `completed` (also from `not_planned`) and any board move that would complete
+  the parent are refused with `409 children_open`. A merge whose pull request
+  closes such a parent leaves it open. A merge that closes the children too
+  closes the parent after them, whatever the order of the links. Closing as
+  `not_planned` is permitted when children are open.
 - **Blockers.** A ticket is `blocked_by` any number of tickets (and `blocks`
   the tickets that name it). It is not started while one of them is open: a
   move into `in_progress` from another lane is refused
@@ -474,7 +474,7 @@ its own ancestor or blocker, a child blocked by its ancestor, a cycle of
 blockers, …) is refused with `400 invalid`, as is one to a ticket of another
 workspace.
 
-- `POST /api/v1/repos/{repo}/tickets` `{"title","body","labels","lane"?,"interactive"?,"assignee"?,"parent"?,"blocked_by"?,"upstream_issue"?}` → `201` ticket with the repository's next number, at the end of `lane` of the workspace's board (when `lane` is omitted: `ready` with a parent or blockers, `new` otherwise) in the same transaction. Optional `interactive` (default false), `assignee` (member name, including the owner), `parent` (ticket URL), and `blocked_by` (ticket URLs) are committed with the new ticket and its indexes before any event is published. Relations must name tickets of the same workspace and must not create a wait cycle. `in_progress` is refused while a blocker is open (`409 blocked`), as when moving an existing ticket. Invalid assignment or relations roll back the entire creation, including its number. Labels must be defined by the repository (`400 label_undefined`).
+- `POST /api/v1/repos/{repo}/tickets` `{"title","body","labels","lane"?,"interactive"?,"assignee"?,"parent"?,"blocked_by"?,"upstream_issue"?}` → `201` ticket with the repository's next number, at the end of an open lane of the workspace's board (`new`, `ready`, or `in_progress`; when `lane` is omitted: `ready` with a parent or blockers, `new` otherwise) in the same transaction. Optional `interactive` (default false), `assignee` (member name, including the owner), `parent` (ticket URL), and `blocked_by` (ticket URLs) are committed with the new ticket and its indexes before any event is published. Relations must name tickets of the same workspace and must not create a wait cycle. `in_progress` is refused while a blocker is open (`409 blocked`), as when moving an existing ticket. Invalid assignment or relations roll back the entire creation, including its number. A creation request with `lane: "done"` returns `400 invalid`. Labels must be defined by the repository (`400 label_undefined`).
 - `GET /api/v1/repos/{repo}/tickets?state=open|closed|all&lane=...&assignee=...&label=...&q=...` (in process only) → items in number order
   (`state` defaults to `open`; `assignee=me` is the requesting member).
   `q` splits on whitespace and requires every word to occur in the title or
@@ -498,8 +498,8 @@ workspace.
   does not carry changes nothing. `revision` is optional and, when given, makes
   the whole update conditional (`409 conflict`). Closing without a
   `state_reason` records `completed`; reopening clears `state_reason` and
-  `closed_at`. Closing a ticket that is in another lane of the board moves it
-  to `done` (reopening leaves it there). The response is
+  `closed_at`. Closing moves the ticket to `done`. Reopening puts it in
+  `in_progress` if assigned or `new` if unassigned. The response is
   `{"ticket": {...}, "state_changed": true}`.
 - `GET /api/v1/repos/{repo}/tickets/{number}/pulls` → items of
   `{"url", "label", "title", "state", "merged", "closes", "updated_at"}`: the pull
@@ -515,12 +515,12 @@ workspace.
   named by its repository path and number (`acme/demo#2`; `404` when that is
   not a card of that lane; both together must name adjacent cards); without
   them it goes last. The response is the ticket. `lane` is required: a ticket
-  does not leave the board (`{"lane": null}` is `400 invalid`). The owner's move also sets
-  the state: into `done` closes an open ticket as `completed`, into another
-  lane reopens a closed one. An agent's move leaves the state alone (closing a
-  ticket is a person's decision). A move into `in_progress` of a blocked
-  ticket (`409 blocked`) and the owner's move into `done` of a parent with an
-  open child (`409 children_open`) are refused, as under "Ticket shape".
+  does not leave the board (`{"lane": null}` is `400 invalid`). Moving into
+  `done` closes an open ticket as `completed`. Moving a closed ticket out
+  of `done` reopens it in the requested lane. A move into `in_progress` of
+  a blocked ticket (`409 blocked`) and a move into `done` that would complete
+  a parent with an open child (`409 children_open`) are refused, as under
+  "Ticket shape".
 - `PUT /api/v1/repos/{repo}/tickets/{number}/repository` `{"repository", "revision"?}`
   moves the ticket to another repository of the same workspace, with that
   repository's next number, in one transaction. The response is

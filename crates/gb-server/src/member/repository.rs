@@ -331,9 +331,34 @@ pub async fn has_open_linked_pull_with_page_size(
     ticket: &str,
     page_size: Option<usize>,
 ) -> Result<bool> {
+    Ok(!open_linked_pulls(code, ticket, page_size).await?.is_empty())
+}
+
+/// Require closing links only on this member's open PRs linked to the ticket.
+pub(super) async fn require_closing_links(code: &CodeAgent, ticket: &str) -> Result<()> {
+    for link in open_linked_pulls(code, ticket, None).await? {
+        if link["closes"] == true {
+            continue;
+        }
+        let url = link["url"].as_str().ok_or(ServiceError::InvalidResult)?;
+        let pull = code.pull_view(url).await?;
+        if pull.state == "open" && code.author_type(&pull.author) == "Assistant" {
+            return Err(MemberError::Capability(
+                "capabilities.task_runs.closing_link_required",
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn open_linked_pulls(
+    code: &CodeAgent,
+    ticket: &str,
+    page_size: Option<usize>,
+) -> Result<Vec<Value>> {
     let parameters = page_size.map(|size| serde_json::json!({"page_size":size}));
     let mut continuation = String::new();
-    let mut open = false;
+    let mut open = Vec::new();
     loop {
         let page = code
             .read(
@@ -343,7 +368,12 @@ pub async fn has_open_linked_pull_with_page_size(
                 &continuation,
             )
             .await?;
-        open |= page.items().iter().any(|pr| pr["state"] == "open");
+        open.extend(
+            page.items()
+                .iter()
+                .filter(|pr| pr["state"] == "open")
+                .cloned(),
+        );
         match page.continuation().filter(|s| !s.is_empty()) {
             Some(next) => continuation = next.into(),
             None => return Ok(open),

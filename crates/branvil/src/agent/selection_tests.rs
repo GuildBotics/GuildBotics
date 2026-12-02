@@ -32,26 +32,17 @@ fn working_conversation_precedes_linked_pr_and_holds_win() {
                 },
                 conversation == "mention" || conversation == "failed",
                 pull,
-                TicketPolicy {
-                    finish_merged: true,
-                    repair: false,
-                    work_status: None,
-                    work_remaining: false,
-                },
+                TicketPolicy::default(),
                 Utc::now(),
             );
             assert_eq!(
-                decision.reason,
+                decision,
                 if conversation == "silent" && pull.is_some() {
                     None
                 } else {
                     expected
                 },
                 "{conversation}/{pull:?}"
-            );
-            assert_eq!(
-                decision.finish,
-                (conversation == "mine" || conversation == "silent") && pull == Some("merged")
             );
         }
     }
@@ -125,49 +116,21 @@ fn repair_failures_resume_but_rate_limits_still_hold() {
                     false,
                     Some("merged"),
                     TicketPolicy {
-                        finish_merged: true,
                         repair,
                         work_status: None,
-                        work_remaining: false,
                     },
                     now,
                 );
-                assert_eq!(
-                    d.reason,
-                    (repair && reason == "failed").then_some("working_lane")
-                );
-                assert!(!d.finish);
+                assert_eq!(d, (repair && reason == "failed").then_some("working_lane"));
             }
         }
     }
 }
 
 #[test]
-fn a_merged_repair_pr_does_not_finish_a_ticket_before_main_verification() {
-    let d = select_ticket(
-        "in_progress",
-        Conversation::Silent,
-        None,
-        false,
-        Some("merged"),
-        TicketPolicy {
-            finish_merged: true,
-            repair: true,
-            work_status: None,
-            work_remaining: false,
-        },
-        Utc::now(),
-    );
-    assert!(!d.finish);
-}
-
-#[test]
-fn recorded_ticket_work_controls_merge_completion_and_resume() {
+fn recorded_ticket_work_controls_resume_after_merge() {
     use gb_base::service::WorkflowStatusReason::*;
-    for (state, remaining) in [Completed, WorkRemaining, Asking, Blocked, AwaitingChecks]
-        .into_iter()
-        .flat_map(|s| [false, true].map(|r| (s, r)))
-    {
+    for state in [Completed, WorkRemaining, Asking, Blocked, AwaitingChecks] {
         for pull in [None, Some("open"), Some("merged"), Some("closed")] {
             let d = select_ticket(
                 "in_progress",
@@ -176,16 +139,13 @@ fn recorded_ticket_work_controls_merge_completion_and_resume() {
                 false,
                 pull,
                 TicketPolicy {
-                    finish_merged: true,
                     repair: false,
                     work_status: Some(state),
-                    work_remaining: remaining,
                 },
                 Utc::now(),
             );
-            assert_eq!(d.finish, !remaining && pull == Some("merged"));
             assert_eq!(
-                d.reason,
+                d,
                 (state == WorkRemaining && matches!(pull, Some("merged" | "closed")))
                     .then_some("working_lane")
             );
@@ -268,7 +228,7 @@ fn a_failed_or_rate_limited_run_is_settled_and_holds() {
         TicketPolicy::default(),
         Utc::now(),
     );
-    assert_eq!(d.reason, None);
+    assert_eq!(d, None);
     let later = [said("2026-01-02T00:00:01Z", false)];
     let d = select_ticket(
         "in_progress",
@@ -279,5 +239,5 @@ fn a_failed_or_rate_limited_run_is_settled_and_holds() {
         TicketPolicy::default(),
         Utc::now(),
     );
-    assert_eq!(d.reason, Some("issue_comment"));
+    assert_eq!(d, Some("issue_comment"));
 }

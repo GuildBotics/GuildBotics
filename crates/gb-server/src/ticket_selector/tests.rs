@@ -908,24 +908,17 @@ async fn ready_ticket_moves_once_and_turn_receives_trace_identity_and_completion
 #[tokio::test]
 async fn mention_preserves_lane_and_assignee_and_uses_a_distinct_conversation_kind() {
     let mut f = Fixture::new().await;
-    for lane in ["new", "ready", "in_progress", "done"] {
+    for lane in ["new", "ready", "in_progress"] {
         let original = f.task().await;
-        if lane == "done" {
-            f.ticket
-                .move_ticket(&original, MoveLane::Done)
-                .await
-                .unwrap();
-        } else {
-            f.embedded
-                .owner
-                .tickets_put_on_board(
-                    "acme/repo",
-                    ticket_key(&original),
-                    branvil::test_support::input(json!({"lane":lane})),
-                )
-                .await
-                .unwrap();
-        }
+        f.embedded
+            .owner
+            .tickets_put_on_board(
+                "acme/repo",
+                ticket_key(&original),
+                branvil::test_support::input(json!({"lane":lane})),
+            )
+            .await
+            .unwrap();
         f.embedded
             .owner
             .tickets_set_assignee("acme/repo", ticket_key(&original), Some("yuki".into()))

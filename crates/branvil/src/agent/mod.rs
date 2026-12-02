@@ -357,15 +357,6 @@ fn move_lane(l: MoveLane) -> String {
     match l {
         MoveLane::Ready => "ready",
         MoveLane::InProgress => "in_progress",
-        MoveLane::Done => "done",
-    }
-    .into()
-}
-fn create_lane(l: CreateLane) -> String {
-    match l {
-        CreateLane::New => "new",
-        CreateLane::Ready => "ready",
-        CreateLane::InProgress => "in_progress",
     }
     .into()
 }

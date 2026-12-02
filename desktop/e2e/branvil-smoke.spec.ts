@@ -55,6 +55,11 @@ test("creates a ticket, moves it with its menu, and persists the move across rel
   const title = `E2E ticket ${Date.now()}`;
   await page.getByRole("button", { name: /^(Add ticket|チケットを追加)$/ }).click();
   const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: /^(Lane|レーン)$/ }).click();
+  const newOption = page.getByRole("option", { name: /^(New|新規)$/ });
+  await expect(newOption).toBeVisible();
+  await expect(page.getByRole("option", { name: /^(Done|完了)$/ })).toHaveCount(0);
+  await newOption.click();
   await dialog.getByRole("textbox", { name: /^(Title|タイトル)$/ }).fill(title);
   await dialog.getByRole("button", { name: /^(Create ticket|チケットを作成)$/ }).click();
   const card = page.getByRole("article", { name: new RegExp(title) });

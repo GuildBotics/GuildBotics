@@ -159,7 +159,7 @@ impl DataApi {
                 .owner()
                 .tickets_get_ticket(&repo, &key)
                 .await
-                .is_ok_and(|ticket| ticket.state == "closed" || ticket.lane == "done");
+                .is_ok_and(|ticket| ticket.state == "closed");
         }
         if let Some((repo, number)) = self.item_of(url, "pulls")
             && let Ok(number) = number.parse()

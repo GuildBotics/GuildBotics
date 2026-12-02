@@ -43,12 +43,16 @@ async fn ran(url: &str, hold: Option<&WorkflowStatus>) -> RunHistory {
             .unwrap_or_default(),
     }])
 }
-async fn finish_task(t: &TicketAgent, url: &str) {
-    let task = Task {
-        url: Some(url.into()),
-        ..Default::default()
-    };
-    assert!(t.move_ticket(&task, MoveLane::Done).await.unwrap());
+async fn close_ticket(t: &TicketAgent, url: &str) {
+    t.update_ticket(
+        url,
+        UpdateTicket {
+            state: Some("closed".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
 }
 
 pub async fn ticket_contract(t: &TicketAgent, tracker: &str, label: &str, author: &str) {
@@ -584,7 +588,7 @@ pub async fn ticket_board_order_contract(
         ]
     );
     for url in &urls {
-        finish_task(t, url).await;
+        close_ticket(t, url).await;
     }
     t.comment(&urls[2], "Confirmed", None).await.unwrap();
 }
@@ -638,7 +642,7 @@ pub async fn ticket_patrol_contract(
     );
     assert!(reassigned.view.interactive);
     assert_eq!(reassigned.view.lane, "in_progress");
-    finish_task(t, &url).await;
+    close_ticket(t, &url).await;
     let mention = format!("@{}", actor.0);
     let elsewhere = format!("@{} Please provide context.", other_actor.0);
     // Every creation combination publishes complete assignment, relations and lane.
@@ -698,7 +702,7 @@ pub async fn ticket_patrol_contract(
                 task_for(t, &c.target.url).await.is_some(),
                 expected != "new"
             );
-            finish_task(t, &c.target.url).await;
+            close_ticket(t, &c.target.url).await;
         }
     }
     for assigned in [&actor, &other_actor] {
@@ -710,7 +714,7 @@ pub async fn ticket_patrol_contract(
             ticket_detail(t, &c.target.url).await["assignee"]["name"],
             assigned.0
         );
-        finish_task(t, &c.target.url).await;
+        close_ticket(t, &c.target.url).await;
     }
     for related in [false, true] {
         for lane in [None, Some(CreateLane::Ready), Some(CreateLane::InProgress)] {
@@ -743,8 +747,8 @@ pub async fn ticket_patrol_contract(
                 .unwrap()
                 .is_none()
             );
-            finish_task(t, &child.target.url).await;
-            finish_task(t, &c.target.url).await;
+            close_ticket(t, &child.target.url).await;
+            close_ticket(t, &c.target.url).await;
         }
     }
     // Own and inherited interaction settings, including same-write reparenting.
@@ -964,7 +968,7 @@ pub async fn ticket_patrol_contract(
     let v = ticket_detail(t, &child).await;
     assert_eq!(v["lane"], "ready");
     assert_eq!(v["assignee"], initial["assignee"]);
-    finish_task(t, &child).await;
+    close_ticket(t, &child).await;
     // Ready-to-working refresh and own answer suppression.
     let url = ticket_create(t, tracker, "Move and refresh").await;
     driver.assign(&url, &actor).await.unwrap();
@@ -990,7 +994,7 @@ pub async fn ticket_patrol_contract(
     );
     let answered = ran(&url, None).await;
     assert!(t.refresh(&task, &answered).await.unwrap().is_none());
-    finish_task(t, &url).await;
+    close_ticket(t, &url).await;
     // Ready work waits for open blockers, while working work can continue.
     let blocker = ticket_create(t, tracker, "Open blocker").await;
     let url = ticket_create(t, tracker, "Ready blocked").await;
@@ -1016,7 +1020,7 @@ pub async fn ticket_patrol_contract(
     .await
     .unwrap();
     assert!(task_for(t, &url).await.is_some());
-    finish_task(t, &url).await;
+    close_ticket(t, &url).await;
     for uppercase in [false, true] {
         let url = ticket_create(t, tracker, "Unassigned mention").await;
         let addressed = if uppercase {
@@ -1088,7 +1092,7 @@ pub async fn ticket_patrol_contract(
             })
         );
         assert!(t.refresh(&selected, &answered).await.unwrap().is_some());
-        finish_task(t, &url).await;
+        close_ticket(t, &url).await;
         let url = ticket_create(t, tracker, "Pending mention survives recipients").await;
         driver.assign(&url, &actor).await.unwrap();
         let task = task_for(t, &url).await.unwrap();
@@ -1115,7 +1119,7 @@ pub async fn ticket_patrol_contract(
                 .unwrap()
                 .is_some()
         );
-        finish_task(t, &url).await;
+        close_ticket(t, &url).await;
         let url = ticket_create(t, tracker, "Held status survives recipients").await;
         driver.assign(&url, &actor).await.unwrap();
         let task = task_for(t, &url).await.unwrap();
@@ -1130,7 +1134,7 @@ pub async fn ticket_patrol_contract(
         driver.human_comment(&url, &elsewhere).await.unwrap();
         assert!(task_after(t, &url, &held).await.is_none());
         assert!(t.refresh(&task, &held).await.unwrap().is_none());
-        finish_task(t, &url).await;
+        close_ticket(t, &url).await;
     }
     let url = ticket_create(t, tracker, "New assignment ignores other recipient").await;
     driver.assign(&url, &actor).await.unwrap();
@@ -1146,7 +1150,7 @@ pub async fn ticket_patrol_contract(
             .as_deref(),
         Some("ready_lane")
     );
-    finish_task(t, &url).await;
+    close_ticket(t, &url).await;
     let url = ticket_create(t, tracker, "Assignment refreshes mention").await;
     driver
         .human_comment(&url, &format!("{mention} Context?"))
@@ -1173,7 +1177,7 @@ pub async fn ticket_patrol_contract(
             .count(),
         1
     );
-    finish_task(t, &url).await;
+    close_ticket(t, &url).await;
     let url = ticket_create(t, tracker, "Held merged reference").await;
     driver.assign(&url, &actor).await.unwrap();
     let task = task_for(t, &url).await.unwrap();
@@ -1188,7 +1192,7 @@ pub async fn ticket_patrol_contract(
     assert!(task_after(t, &url, &held).await.is_none());
     assert!(t.refresh(&task, &held).await.unwrap().is_none());
     assert_eq!(ticket_detail(t, &url).await["lane"], "in_progress");
-    finish_task(t, &url).await;
+    close_ticket(t, &url).await;
 }
 
 pub async fn ticket_scope_contract(

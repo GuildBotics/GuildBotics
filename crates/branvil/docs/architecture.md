@@ -683,7 +683,7 @@ passes. Ordinary ticket creation and board ordering keep their existing behavior
 While a repair ticket is open, the sweep reports new failing jobs, linked merges
 that are ancestors of the failed commit but not of `repair.reported`, and failed
 retries of the same reported commit. It appends one system comment per pending
-failure, updates `repair.jobs` and `repair.reported`, and moves new/done tickets to
+failure, updates `repair.jobs` and `repair.reported`, and moves new tickets to
 the front of ready. Ready/in-progress tickets retain their lane. Ancestor checks
 run outside transactions; writes recheck the open ticket and reported SHA. The
 pending record is consumed atomically with the comment, preventing duplicate

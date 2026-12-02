@@ -82,7 +82,7 @@ describe("pickup order", () => {
   it("marks a ticket that will not start when what it waits for, even further on, nobody will move", () => {
     const fresh = card("N", "new", by("aiko"));
     const nobody = card("U", "in_progress");
-    const done = card("D", "done", by("aiko"));
+    const done = card("D", "done", { ...by("aiko"), state: "closed" });
     const working = card("W", "in_progress", by("kenji"));
     const waitsFresh = card("1", "ready", { ...by("aiko"), blocked_by: [ref(fresh)] });
     const cards = [
@@ -101,7 +101,7 @@ describe("pickup order", () => {
     expect(orderOf(cards)).toEqual([
       ["1", 1, "acme/demo#N:new"],
       ["2", 2, "acme/demo#U:unassigned"],
-      ["3", 3, "acme/demo#D:done_open"],
+      ["3", 3],
       ["4", 4, "acme/demo#N:new"],
       ["5", 5],
     ]);
@@ -115,7 +115,7 @@ describe("pickup order", () => {
       card("3", "ready", by("owner")),
       card("4", "ready"),
       card("5", "new", by("aiko")),
-      card("6", "ready", { ...by("aiko"), state: "closed" }),
+      card("6", "done", { ...by("aiko"), state: "closed" }),
       card("7", "ready", by("aiko")),
     ];
     const orders = pickupOrders(cards, isAgent);

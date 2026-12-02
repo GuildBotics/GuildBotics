@@ -563,7 +563,13 @@ describe("task flow cards", () => {
     await user.click(screen.getByRole("button", { name: "Add ticket" }));
     const dialog = await screen.findByRole("dialog", { name: "New ticket (New)" });
     await user.type(within(dialog).getByRole("textbox", { name: "Title" }), "Broken button");
-    await choose(user, "Lane", "In progress", dialog);
+    await user.click(within(dialog).getByRole("combobox", { name: "Lane" }));
+    expect(screen.getAllByRole("option").map((option) => option.textContent?.trim())).toEqual([
+      "New",
+      "Ready",
+      "In progress",
+    ]);
+    await user.click(screen.getByRole("option", { name: "In progress" }));
     expect(within(dialog).getByRole("checkbox", { name: "bug" })).toBeInTheDocument();
     await choose(user, "Repository", "acme/web", dialog);
     expect(within(dialog).queryByRole("checkbox", { name: "bug" })).not.toBeInTheDocument();

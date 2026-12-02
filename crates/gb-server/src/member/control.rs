@@ -378,6 +378,13 @@ impl RunControl<'_> {
         let ticket = matches!(self.identity.work_kind, "ticket" | "pull_request")
             .then_some(self.identity.work_identity);
         if status == Completion::Done {
+            if ticket_work && !remains && !self.identity.repair {
+                repository::require_closing_links(
+                    self.repository.services.code()?,
+                    self.identity.work_identity,
+                )
+                .await?;
+            }
             readiness = repository::completion_readiness(
                 self.repository.services,
                 ticket,

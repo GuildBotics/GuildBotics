@@ -592,7 +592,6 @@ export const ja: Record<MessageKey, string> = {
   "pickup.stuck": "始まらない: {{reason}}",
   "pickup.why.new": "{{ticket}} が新規のレーンにある",
   "pickup.why.unassigned": "{{ticket}} に担当がいない",
-  "pickup.why.done_open": "{{ticket}} が完了のレーンにあるのに開いている",
   "pickup.waitHint":
     "{{tickets}} が閉じるまで始まらず、その間は始められる後ろのチケットが先に始まる",
   "pickup.waits": "待ち: {{blockers}}",

@@ -22,6 +22,7 @@ import type {
   Comment,
   Commit,
   CommitChecks,
+  CreateLane,
   Diagnostics,
   FileChange,
   IssuedToken,
@@ -171,8 +172,10 @@ const ticketPath = (repo: string, key: string) => `/repos/${enc(repo)}/tickets/$
 
 export const tickets = {
   /** The ticket goes last in `lane` of its workspace's board (`new` without one). */
-  create: (repo: string, body: { title: string; body: string; labels: string[]; lane?: Lane }) =>
-    create<Ticket>(`/repos/${enc(repo)}/tickets`, body),
+  create: (
+    repo: string,
+    body: { title: string; body: string; labels: string[]; lane?: CreateLane },
+  ) => create<Ticket>(`/repos/${enc(repo)}/tickets`, body),
   get: (repo: string, key: string) => get<Ticket>(ticketPath(repo, key)),
   delete: (repo: string, key: string) => request<void>("DELETE", ticketPath(repo, key)),
   update: (repo: string, key: string, body: TicketPatch) =>

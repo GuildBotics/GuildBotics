@@ -505,7 +505,7 @@ execution leaseのもとで、そのprocessが選択中のworkspaceに対して�
 
 ### member git とメンバーの clone
 
-担当チケットと自分が作者の PR の clone は、変更がなく push 済みでも作業が終わるまで保持します。チケットは closed または完了レーン、PR は merged または closed になったとき、次の割り当て時に現在の状態を読み、Git の未完了状態がなければ再利用できます。指摘対応は、PR に結び付く開いた担当チケットがちょうど 1 枚ならそのチケットと同じ作業 ID を使い、同じ AI CLI のセッションも継続します。0 枚または複数なら PR の作業 ID を使います。CI 待ちからの再開は元の作業 ID を引き継ぎます。レビュー・メンション・チャット・手動・定期コマンドは Git の状態で再利用を決めます。空きはリポジトリごとに 1 clone を残し、ほかを削除します。作業切り替え時の Cargo 成果物は `.cargo/before-cargo.sh` の規則で片付けます。
+担当チケットと自分が作者の PR の clone は、変更がなく push 済みでも作業が終わるまで保持します。チケットは closed、PR は merged または closed になったとき、次の割り当て時に現在の状態を読み、Git の未完了状態がなければ再利用できます。指摘対応は、PR に結び付く開いた担当チケットがちょうど 1 枚ならそのチケットと同じ作業 ID を使い、同じ AI CLI のセッションも継続します。0 枚または複数なら PR の作業 ID を使います。CI 待ちからの再開は元の作業 ID を引き継ぎます。レビュー・メンション・チャット・手動・定期コマンドは Git の状態で再利用を決めます。空きはリポジトリごとに 1 clone を残し、ほかを削除します。作業切り替え時の Cargo 成果物は `.cargo/before-cargo.sh` の規則で片付けます。
 
 メンバーのclone（`<workspace>/.guildbotics/local/clones/<person_id>`）はturnが書き込み、
 repositoryはそのgitが何を実行するか（hooks、filter、`core.fsmonitor`）、どこからfetchしどこへ

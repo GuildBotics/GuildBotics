@@ -2077,7 +2077,7 @@ pub(crate) mod tests {
                         draft: false,
                         tickets: vec![branvil::agent::port::TicketLink {
                             url: task.target.url.clone(),
-                            closes: false,
+                            closes: !mention,
                         }],
                     })
                     .await

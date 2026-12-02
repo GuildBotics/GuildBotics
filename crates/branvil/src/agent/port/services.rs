@@ -1,5 +1,6 @@
 //! Provider-independent operations. Providers own no host configuration types.
 use super::*;
+pub use crate::domain::tickets::CreateLane;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -137,17 +138,9 @@ impl RunHistory {
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum CreateLane {
-    New,
-    Ready,
-    InProgress,
-}
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
 pub enum MoveLane {
     Ready,
     InProgress,
-    Done,
 }
 pub fn creation_lane(
     lane: Option<CreateLane>,

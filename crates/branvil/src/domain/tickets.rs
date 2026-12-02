@@ -351,6 +351,24 @@ pub(crate) fn write_ticket(w: &Wtx, old: Option<&Ticket>, new: &Ticket) -> AppRe
     )
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CreateLane {
+    New,
+    Ready,
+    InProgress,
+}
+
+impl CreateLane {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::New => "new",
+            Self::Ready => "ready",
+            Self::InProgress => "in_progress",
+        }
+    }
+}
+
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NewTicket {
@@ -359,8 +377,8 @@ pub struct NewTicket {
     pub body: String,
     #[serde(default)]
     pub labels: Vec<String>,
-    /// The lane of its workspace's board the ticket goes to the end of.
-    pub lane: Option<String>,
+    /// The open lane of its workspace's board the ticket goes to the end of.
+    pub lane: Option<CreateLane>,
     #[serde(default)]
     pub interactive: bool,
     pub assignee: Option<String>,
@@ -403,15 +421,16 @@ pub async fn create_ticket(
     let repo = repos::visible(app, caller, repo_path).await?;
     domain::check_title(&input.title)?;
     domain::check_text("body", &input.body, domain::MAX_TEXT)?;
-    let lane = input.lane.clone().unwrap_or_else(|| {
-        if input.parent.is_some() || !input.blocked_by.is_empty() {
-            "ready"
-        } else {
-            "new"
-        }
-        .into()
-    });
-    check_lane(&lane)?;
+    let lane = input
+        .lane
+        .unwrap_or_else(|| {
+            if input.parent.is_some() || !input.blocked_by.is_empty() {
+                CreateLane::Ready
+            } else {
+                CreateLane::New
+            }
+        })
+        .as_str();
     let upstream_issue = input
         .upstream_issue
         .as_deref()
@@ -472,10 +491,10 @@ pub async fn create_ticket(
                 labels,
                 interactive: input.interactive,
                 upstream_issue,
-                rank: rank_in(w, &repo.workspace, (&repo.id, number), &lane, None, None)?,
+                rank: rank_in(w, &repo.workspace, (&repo.id, number), lane, None, None)?,
                 // Created to be worked on now, in the conversation.
                 started_at: (lane == "in_progress").then(|| now.clone()),
-                lane,
+                lane: lane.into(),
                 parent,
                 blocked_by,
                 created_at: now.clone(),
@@ -761,8 +780,28 @@ pub struct TicketUpdated {
     pub state_changed: bool,
 }
 
-/// Applies a state change to a ticket record. Returns whether the state moved.
-pub fn set_state(t: &mut Ticket, state: &str, reason: Option<String>, at: &str) -> bool {
+/// Applies a ticket state and its board placement in the caller's transaction.
+pub fn set_state(
+    w: &Wtx,
+    t: &mut Ticket,
+    state: &str,
+    reason: Option<String>,
+    at: &str,
+) -> AppResult<bool> {
+    let lane = if state == "closed" {
+        "done"
+    } else if t.lane == "done" {
+        if t.assignee.is_some() {
+            "in_progress"
+        } else {
+            "new"
+        }
+    } else {
+        &t.lane
+    };
+    if lane != t.lane {
+        *t = place(w, t, lane, None, None)?;
+    }
     let changed = t.state != state;
     t.state = state.to_string();
     if state == "closed" {
@@ -774,7 +813,7 @@ pub fn set_state(t: &mut Ticket, state: &str, reason: Option<String>, at: &str) 
         t.state_reason = None;
         t.closed_at = None;
     }
-    changed
+    Ok(changed)
 }
 
 pub async fn update_ticket(
@@ -899,7 +938,7 @@ pub async fn update_ticket(
                     let reason = reason
                         .flatten()
                         .or_else(|| old.state_reason.clone().filter(|_| state == old.state));
-                    state_changed = set_state(&mut t, &state, reason, &now);
+                    state_changed = set_state(w, &mut t, &state, reason, &now)?;
                 }
                 (None, Some(reason)) if t.state == "closed" => {
                     t.state_reason = Some(reason.unwrap_or_else(|| "completed".into()));
@@ -941,11 +980,6 @@ pub async fn update_ticket(
                 } else if t.lane != "ready" {
                     t = place(w, &t, "ready", None, None)?;
                 }
-            }
-            // A ticket closed on the board leaves its lane for done, as one
-            // closed by a merge does.
-            if state_changed && t.state == "closed" && t.lane != "done" {
-                t = place(w, &t, "done", None, None)?;
             }
             let changed = serde_json::to_value(&t).ok() != serde_json::to_value(&old).ok();
             if changed {
@@ -1432,10 +1466,8 @@ pub fn place(
     })
 }
 
-/// Moves a ticket to a lane of its workspace's board. The owner's move
-/// decides the ticket's state too: into `done` closes it as completed, into
-/// another lane reopens it. An agent's move leaves the state alone, as closing
-/// a ticket is a person's decision.
+/// Moves a ticket on its workspace's board, closing it into done and
+/// reopening it into the requested lane when it leaves done.
 pub async fn put_on_board(
     app: &App,
     caller: &Caller,
@@ -1446,7 +1478,6 @@ pub async fn put_on_board(
     let event_actor = Some(caller.member.kind);
     let repo = repos::visible(app, caller, repo_path).await?;
     check_lane(&p.lane)?;
-    let owner = caller.is_owner();
     let key = key.to_string();
     let base_url = app.base_url.clone();
     let view = app
@@ -1466,12 +1497,12 @@ pub async fn put_on_board(
             let mut t = place(w, &old, &p.lane, p.before.as_deref(), p.after.as_deref())?;
             let now = util::now();
             match p.lane.as_str() {
-                "done" if owner && t.state == "open" => {
+                "done" if t.state == "open" => {
                     check_children_closed(w, &t)?;
-                    set_state(&mut t, "closed", Some("completed".into()), &now);
+                    set_state(w, &mut t, "closed", None, &now)?;
                 }
-                lane if owner && lane != "done" && t.state == "closed" => {
-                    set_state(&mut t, "open", None, &now);
+                lane if lane != "done" && t.state == "closed" => {
+                    set_state(w, &mut t, "open", None, &now)?;
                 }
                 _ => {}
             }
@@ -2108,12 +2139,8 @@ pub fn close_by_merge(w: &Wtx, ticket: &TicketId, at: &str) -> AppResult<bool> {
     if old.repair.is_some() || has_open_children(w, ticket)? {
         return Ok(false);
     }
-    let mut t = if old.lane == "done" {
-        old.clone()
-    } else {
-        place(w, &old, "done", None, None)?
-    };
-    set_state(&mut t, "closed", Some("completed".into()), at);
+    let mut t = old.clone();
+    set_state(w, &mut t, "closed", None, at)?;
     t.revision += 1;
     t.updated_at = at.to_string();
     write_ticket(w, Some(&old), &t)?;

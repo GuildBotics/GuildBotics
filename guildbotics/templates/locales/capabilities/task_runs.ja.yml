@@ -11,3 +11,4 @@ ja:
   repair_required: "修復の作業は asking / blocked で完了できません。done にはこの作業の修復チケットにリンクした開いた PR、またはジョブ再実行の証拠が必要です。修正するか、原因の変更を戻す PR を作成してください。範囲の外の原因が消えている場合は checks retry で失敗したジョブを流し直してください。"
   work_remains_status: "--work-remains は ticket 作業の done でのみ指定できます。"
   work_remains_open_pr: "--work-remains には、このチケットにつながった open PR が必要です。PR のない作業や、マージ後に再開した作業をこの指定で再び待機させることはできません。残作業を進めてください。人の回答・対応が必要なら asking/blocked を使ってください。"
+  closing_link_required: "このチケットへのリンクが参照のみの、自分の開いた PR があります。マージで完了する場合は member pr update --issue-url <ticket> --closes-issue を使ってください。作業が残る場合は --work-remains で run を完了してください。"
