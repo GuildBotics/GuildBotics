@@ -322,7 +322,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
   it.each([
     ["owner_merge_host", "warning"],
     ["owner_merge", "warning"],
-    ["owner_publish", "danger"],
+    ["owner_publish", "warning"],
     ["owner_fix_auto", "danger"],
     ["owner_fix_following", "danger"],
     ["publishing", "neutral"],

@@ -2844,8 +2844,9 @@ pre {
     align-items: center;
     border-radius: 6px;
     cursor: text;
-    display: inline-flex;
+    display: inline-block;
     margin-left: -6px;
+    overflow-wrap: anywhere;
     padding: 0 6px;
   }
 
@@ -2858,6 +2859,7 @@ pre {
     color: var(--mantine-color-dimmed);
     margin-left: 10px;
     opacity: 0;
+    vertical-align: middle;
   }
 
   .editable-title:hover .pencil,
@@ -3656,26 +3658,57 @@ pre {
     grid-column: 1 / -1;
   }
 
-  /* ---- checks, files, logs ---- */
-  .check-row {
+  .landing-heading {
     align-items: center;
-    background: transparent;
-    border: 0;
-    border-radius: 6px;
-    color: inherit;
-    cursor: pointer;
-    display: flex;
-    font: inherit;
-    font-size: 14px;
-    gap: 8px;
-    margin: 0 -8px;
-    padding: 8px;
-    text-align: left;
-    width: calc(100% + 16px);
+    display: inline-flex;
+    gap: var(--mantine-spacing-xs);
   }
 
-  .check-row:hover {
+  /* ---- checks, files, logs ---- */
+  .check-list {
+    grid-template-columns: minmax(10rem, 1fr) minmax(8rem, max-content) max-content 16px;
+    list-style: none;
+    margin: var(--mantine-spacing-xs) 0 0;
+    overflow-x: auto;
+    padding: 0;
+  }
+
+  .check-cols,
+  .check-list-item,
+  .check-list > .empty-row {
+    grid-column: 1 / -1;
+  }
+
+  .check-cols,
+  .check-list-item {
+    display: grid;
+    grid-template-columns: subgrid;
+  }
+
+  .check-list-item + .check-list-item {
+    border-top: 1px solid var(--color-border-subtle);
+  }
+
+  .check-list button {
+    background: transparent;
+    block-size: 3.375rem;
+    border: 0;
+    cursor: pointer;
+    font-family: inherit;
+    text-align: start;
+  }
+
+  .check-list button:hover,
+  .check-list button:focus-visible {
     background: var(--color-bg-hover);
+  }
+
+  .check-list button:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .check-name {
+    align-self: start;
   }
 
   .file {

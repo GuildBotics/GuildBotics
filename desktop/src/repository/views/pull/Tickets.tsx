@@ -7,19 +7,25 @@ import * as api from "../../api/endpoints";
 import { ticketRef, type PullRequest } from "../../api/types";
 import { ErrorMessage, Loading, Refusal } from "../../components/common";
 import { useT } from "../../i18n";
-import { useCards } from "../../query/hooks";
+import { useCards, useTicket } from "../../query/hooks";
 import { keys } from "../../query/keys";
 import { ServiceLink } from "../../router/Router";
 import { href, routeOfUrl } from "../../router/routes";
+import { TicketLink } from "../ticket/TicketLink";
 
 /** Ticket links are saved together with the revision the editor opened on. */
 export function Tickets({ pull }: { pull: PullRequest }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
   if (pull.state !== "open" && pull.tickets.length === 0) return null;
+  const origin = new URL(pull.url).origin;
+  const reference = (url: string) => {
+    const route = routeOfUrl(url, origin);
+    return route?.name === "ticket" ? route : null;
+  };
   const label = (url: string) => {
-    const route = routeOfUrl(url, new URL(pull.url).origin);
-    return route?.name === "ticket" ? ticketRef({ repository: route.repo, key: route.key }) : url;
+    const ticket = reference(url);
+    return ticket ? `${ticket.repo === pull.repository ? "" : ticket.repo}#${ticket.key}` : url;
   };
   return (
     <Stack gap="xs" mt="md" component="section" aria-label={t("pull.tickets")}>
@@ -39,21 +45,50 @@ export function Tickets({ pull }: { pull: PullRequest }) {
         <Text size="sm" component="div">
           {pull.tickets.length === 0
             ? t("pull.noTickets")
-            : pull.tickets.map((tk, i) => (
-                <span key={tk.url}>
-                  {i > 0 && ", "}
-                  <ServiceLink url={tk.url}>{label(tk.url)}</ServiceLink>
-                  {tk.closes && (
-                    <Text span c="dimmed">
-                      {" "}
-                      {t("pull.closesTicket")}
-                    </Text>
-                  )}
-                </span>
-              ))}
+            : pull.tickets.map((tk, i) => {
+                const ticket = reference(tk.url);
+                return (
+                  <span key={tk.url}>
+                    {i > 0 && ", "}
+                    {ticket ? (
+                      <LinkedTicket
+                        repo={ticket.repo}
+                        ticketKey={ticket.key}
+                        label={label(tk.url)}
+                      />
+                    ) : (
+                      <ServiceLink url={tk.url}>{tk.url}</ServiceLink>
+                    )}
+                    {tk.closes && (
+                      <Text span c="dimmed">
+                        {" "}
+                        {t("pull.closesTicket")}
+                      </Text>
+                    )}
+                  </span>
+                );
+              })}
         </Text>
       )}
     </Stack>
+  );
+}
+
+function LinkedTicket({
+  repo,
+  ticketKey,
+  label,
+}: {
+  repo: string;
+  ticketKey: string;
+  label: string;
+}) {
+  const ticket = useTicket(repo, ticketKey);
+  return (
+    <TicketLink repo={repo} ticketKey={ticketKey}>
+      {label}
+      {ticket.data && ` ${ticket.data.title}`}
+    </TicketLink>
   );
 }
 

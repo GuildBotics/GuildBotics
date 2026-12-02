@@ -1,17 +1,27 @@
 // How a pull request lands: merged here, or, in a repository with an upstream,
 // published to the upstream host and merged there by people.
 
-import { Anchor, Button, Card, Group, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import { Anchor, Button, Card, Group, Stack, Text } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CloudUpload, GitMerge, Pencil, Users } from "lucide-react";
-import { useState } from "react";
+import { CloudUpload, GitMerge, Users } from "lucide-react";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
 import type { PullRequest, Repository, Upstream } from "../../api/types";
-import { ErrorMessage, errorText, Notice, Refusal, Sha, StateBadge } from "../../components/common";
+import {
+  ErrorMessage,
+  errorText,
+  Loading,
+  Notice,
+  Refusal,
+  Sha,
+  StateBadge,
+} from "../../components/common";
 import { useT, type Translate } from "../../i18n";
 import { usePublishPreview } from "../../query/hooks";
 import { keys } from "../../query/keys";
+import { Header } from "../../../ui/Header";
+
+import { LANDING_ACTION_FRAGMENT } from "../../router/routes";
 
 function refusalOf(
   t: Translate,
@@ -38,12 +48,15 @@ export function MergeCard({ pull, repo }: { pull: PullRequest; repo: Repository 
     },
   });
   return (
-    <Card p="lg" component="section" aria-label={t("merge.title")}>
+    <Card
+      p="lg"
+      component="section"
+      id={LANDING_ACTION_FRAGMENT}
+      tabIndex={-1}
+      aria-label={t("merge.title")}
+    >
       <Stack gap="sm">
-        <Group gap="xs">
-          <GitMerge size={18} />
-          <Text fw={700}>{t("merge.title")}</Text>
-        </Group>
+        <Header order={4} grow title={t("merge.title")} />
         <Text size="xs" c="dimmed">
           {t("merge.expected")} <Sha repo={pull.repository} value={pull.head_sha} /> /{" "}
           <Sha repo={pull.repository} value={pull.base_sha} />
@@ -53,11 +66,6 @@ export function MergeCard({ pull, repo }: { pull: PullRequest; repo: Repository 
         {repo.auto_land && (
           <Text size="sm" c="dimmed">
             {t("merge.auto")}
-          </Text>
-        )}
-        {pull.draft && (
-          <Text size="sm" c="dimmed">
-            {t("merge.draft")}
           </Text>
         )}
         <Group justify="flex-end">
@@ -133,7 +141,6 @@ export function PublishCard({
   const blocked = pull.landing?.next !== "owner_publish";
   const client = useQueryClient();
   const host = upstream.host;
-  const [editing, setEditing] = useState(false);
   // Published to this upstream: one published to an earlier upstream is published again here.
   const x =
     pull.upstream?.provider === upstream.provider &&
@@ -155,13 +162,11 @@ export function PublishCard({
       p="lg"
       component="section"
       aria-label={t("publish.title", { host })}
-      style={{ borderColor: "var(--color-brand-border-subtle)" }}
+      id={LANDING_ACTION_FRAGMENT}
+      tabIndex={-1}
     >
       <Stack gap="sm">
-        <Group gap="xs">
-          <CloudUpload size={18} />
-          <Text fw={700}>{t("publish.title", { host })}</Text>
-        </Group>
+        <Header order={4} grow title={t("publish.title", { host })} />
         <Text size="sm" c="var(--color-text-subtle)">
           {t(published ? "publish.mergeThere" : "publish.explain", {
             host,
@@ -171,8 +176,8 @@ export function PublishCard({
         {x && <PublishedState pull={pull} />}
         {!published &&
           (preview.isError ? (
-            <ErrorMessage error={preview.error} optional />
-          ) : p && !editing ? (
+            <ErrorMessage error={preview.error} />
+          ) : p ? (
             <figure className="preview" aria-label={t("publish.preview")} style={{ margin: 0 }}>
               <Text size="xs" c="dimmed">
                 {t("publish.preview")}
@@ -192,126 +197,38 @@ export function PublishCard({
                 </Text>
               )}
             </figure>
-          ) : null)}
-        {editing && <TitleBodyEditor pull={pull} host={host} onDone={() => setEditing(false)} />}
+          ) : (
+            <Loading />
+          ))}
         {publish.isError && <Refusal>{refusalOf(t, publish.error, "publish.notReady")}</Refusal>}
         {!published && repo.auto_land && (
           <Text size="sm" c="dimmed">
             {t("publish.auto", { host })}
           </Text>
         )}
-        {!published && pull.draft && (
-          <Text size="sm" c="dimmed">
-            {t("publish.draft")}
-          </Text>
-        )}
-        {!editing && (
-          <Group justify="space-between">
+        {!published && (
+          <Group justify="flex-end">
             <Button
-              size="xs"
-              variant="default"
-              leftSection={<Pencil size={14} />}
-              onClick={() => setEditing(true)}
+              leftSection={<CloudUpload size={16} />}
+              disabled={
+                publish.isPending ||
+                pull.draft ||
+                !pull.head_sha ||
+                !pull.base_sha ||
+                blocked ||
+                (p !== undefined && p.login === null)
+              }
+              onClick={() =>
+                (!again || window.confirm(t("publish.confirmAgain", { host }))) && publish.mutate()
+              }
             >
-              {t("publish.edit")}
+              {publish.isPending
+                ? t("publish.publishing")
+                : t(again ? "publish.again" : "publish.submit", { host })}
             </Button>
-            {!published && (
-              <Button
-                leftSection={<CloudUpload size={16} />}
-                disabled={
-                  publish.isPending ||
-                  pull.draft ||
-                  !pull.head_sha ||
-                  !pull.base_sha ||
-                  blocked ||
-                  (p !== undefined && p.login === null)
-                }
-                onClick={() =>
-                  (!again || window.confirm(t("publish.confirmAgain", { host }))) &&
-                  publish.mutate()
-                }
-              >
-                {publish.isPending
-                  ? t("publish.publishing")
-                  : t(again ? "publish.again" : "publish.submit", { host })}
-              </Button>
-            )}
           </Group>
         )}
       </Stack>
     </Card>
-  );
-}
-
-/**
- * Edits the pull request's own title and body (Branvil's: the host gets them
- * as the preview shows, at publishing or at the next poll). For the rare case
- * the rewritten text still needs a person's hand.
- */
-function TitleBodyEditor({
-  pull,
-  host,
-  onDone,
-}: {
-  pull: PullRequest;
-  host: string;
-  onDone: () => void;
-}) {
-  const t = useT();
-  const client = useQueryClient();
-  const [form, setForm] = useState({ title: pull.title, body: pull.body, revision: pull.revision });
-  const save = useMutation({
-    mutationFn: () => api.pulls.update(pull.repository, pull.number, form),
-    onSuccess: (p) => {
-      client.setQueryData(keys.pull(pull.repository, pull.number), p);
-      onDone();
-    },
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.pull(pull.repository, pull.number) });
-      void client.invalidateQueries({
-        queryKey: keys.pullPart(pull.repository, pull.number, "publish"),
-      });
-    },
-  });
-  return (
-    <form
-      aria-label={t("publish.edit")}
-      onSubmit={(e) => {
-        e.preventDefault();
-        save.mutate();
-      }}
-    >
-      <Stack gap="sm">
-        <Text size="xs" c="dimmed">
-          {t("publish.source", { host })}
-        </Text>
-        <TextInput
-          label={t("ticket.title")}
-          value={form.title}
-          onChange={(e) => setForm({ ...form, title: e.currentTarget.value })}
-          required
-        />
-        <Textarea
-          label={t("publish.body")}
-          value={form.body}
-          onChange={(e) => setForm({ ...form, body: e.currentTarget.value })}
-          rows={8}
-        />
-        {save.isError &&
-          (isApiError(save.error, "conflict") ? (
-            <Refusal>{t("settings.conflict")}</Refusal>
-          ) : (
-            <ErrorMessage error={save.error} />
-          ))}
-        <Group justify="flex-end" gap="xs">
-          <Button variant="default" onClick={onDone}>
-            {t("common.cancel")}
-          </Button>
-          <Button type="submit" disabled={save.isPending}>
-            {t("common.save")}
-          </Button>
-        </Group>
-      </Stack>
-    </form>
   );
 }

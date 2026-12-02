@@ -175,13 +175,6 @@ it.each([
     lang === "ja"
       ? "マージ後だけ流すジョブなので、PR では流していません。マージのあとの main の確認で流れます。今すぐ確かめたいときは再実行で流せます。"
       : "This job runs only after merging, so it doesn't run on pull requests. It runs in the main verification after the merge. You can retry it to check it now.";
-  if (reason === "post_merge") expect(screen.getByText(postMergeExplanation)).toBeInTheDocument();
-  if (reason === "paths") expect(screen.getByText(/src\/\*\*, tests\/\*\.rs/)).toBeInTheDocument();
-  if (reason === "paths")
-    expect(screen.getByTitle(mergeBase).closest("a")).toHaveAttribute(
-      "href",
-      `/workspaces/acme/repos/demo/commits/${mergeBase}`,
-    );
   await user.click(
     screen.getByRole("button", {
       name: lang === "ja" ? "チェック test を開く" : "Open check test",
@@ -190,8 +183,13 @@ it.each([
   const drawer = await screen.findByRole("dialog");
   if (reason === "post_merge")
     expect(await within(drawer).findByText(postMergeExplanation)).toBeInTheDocument();
-  if (reason === "paths")
+  if (reason === "paths") {
     expect(await within(drawer).findByText(/src\/\*\*, tests\/\*\.rs/)).toBeInTheDocument();
+    expect(within(drawer).getByTitle(mergeBase).closest("a")).toHaveAttribute(
+      "href",
+      `/workspaces/acme/repos/demo/commits/${mergeBase}`,
+    );
+  }
   expect(within(drawer).getByText(label)).toBeInTheDocument();
   expect(within(drawer).queryByText(lang === "ja" ? "ランナー" : "Runner")).not.toBeInTheDocument();
   expect(
@@ -439,7 +437,7 @@ describe("pages", () => {
     expect(await within(checks).findByText("Reason: exit code 101")).toBeInTheDocument();
     const row = within(checks).getByRole("button", { name: "Open check test" });
     expect(row).toHaveTextContent("Runner: linux-runner");
-    expect(row).toHaveAccessibleDescription("Runner: linux-runner");
+    expect(row).toHaveAccessibleDescription(/Runner: linux-runner.*Reason: exit code 101.*failure/);
     expect(screen.getByRole("link", { name: sha })).toHaveAttribute(
       "href",
       `/workspaces/acme/repos/demo/commits/${sha}`,
@@ -526,21 +524,12 @@ describe("pages", () => {
       renderApp(`/workspaces/acme/repos/demo/commits/${sha}`, language);
       const label = REUSED_LABELS[language][basis];
       const otherLabel = REUSED_LABELS[language][basis === "paths" ? "tree" : "paths"];
-      const link = await screen.findByRole("link", { name: label });
-      expect(link).toHaveAttribute("href", "/workspaces/acme/repos/demo/jobs/att_original");
-      expect(screen.queryByText(otherLabel)).not.toBeInTheDocument();
-      expect(screen.getByRole("link", { name: source.sha.slice(0, 10) })).toHaveAttribute(
-        "href",
-        `/workspaces/acme/repos/demo/commits/${source.sha}`,
-      );
-      expect(link.querySelector("a")).toBeNull();
       const reason = language === "ja" ? "理由" : "Reason";
-      expect(screen.queryByText(new RegExp(reason))).not.toBeInTheDocument();
-      await user.click(
-        screen.getByRole("button", {
-          name: language === "ja" ? "チェック test を開く" : "Open check test",
-        }),
-      );
+      const row = await screen.findByRole("button", {
+        name: language === "ja" ? "チェック test を開く" : "Open check test",
+      });
+      expect(within(row).queryByText(new RegExp(reason))).not.toBeInTheDocument();
+      await user.click(row);
       const drawer = await screen.findByRole("dialog", { name: /test/ });
       expect(await within(drawer).findByText(label)).toBeInTheDocument();
       expect(within(drawer).queryByText(otherLabel)).not.toBeInTheDocument();

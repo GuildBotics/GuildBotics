@@ -91,7 +91,9 @@ export function errorText(error: unknown, t: Translate): string {
 export function Refusal({ children }: { children: ReactNode }) {
   return (
     <Alert color="danger" role="alert" p="xs">
-      <Text size="sm">{children}</Text>
+      <Text component="div" size="sm">
+        {children}
+      </Text>
     </Alert>
   );
 }

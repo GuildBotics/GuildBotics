@@ -1,0 +1,214 @@
+// Browser coverage of the detail layout with synthetic repository data.
+import { expect, type Page } from "@playwright/test";
+import { resolve } from "node:path";
+import { test } from "./stack-context";
+
+const repoPath = "acme/demo";
+const pagePath = "/workspaces/acme/repos/demo";
+const at = "2026-10-23T12:00:00Z";
+const head = "a".repeat(40);
+const base = "b".repeat(40);
+const repo = {
+  path: repoPath,
+  default_branch: "main",
+  labels: [],
+  auto_land: false,
+  upstream: null,
+};
+const ticket = {
+  key: "12",
+  repository: repoPath,
+  title: "検索結果の件数を表示する",
+  body: "検索フォームの近くに件数を表示し、絞り込み後に更新する。",
+  state: "open",
+  author: "dev",
+  assignee: null,
+  lane: "in_progress",
+  labels: [],
+  interactive: false,
+  parent: null,
+  children: [],
+  blocks: [],
+  blocked_by: [],
+  created_at: at,
+  updated_at: at,
+  revision: 1,
+};
+const title = "検索結果の件数を表示する";
+const pageOf = (items: unknown[]) => ({ items, next_cursor: null });
+
+async function fixture(page: Page, origin: string) {
+  const linked = { ...ticket, url: origin + pagePath + "/tickets/12" };
+  const pull = {
+    url: origin + pagePath + "/pulls/3",
+    number: 3,
+    label: "!3",
+    repository: repoPath,
+    title,
+    body: "検索結果を更新すると、フォームの下に一致した項目の件数を表示します。",
+    state: "open",
+    merged: false,
+    draft: true,
+    head: "search-count",
+    head_sha: head,
+    base: "main",
+    base_sha: base,
+    author: "dev",
+    created_at: at,
+    updated_at: at,
+    changed_files: 2,
+    review_states: [],
+    tickets: [{ url: linked.url, closes: true }],
+    unanswered: [],
+    upstream: null,
+    revision: 1,
+    landing: {
+      next: "conditions",
+      blockers: [
+        { code: "draft", jobs: [] },
+        { code: "approvals", jobs: [], count: 0, required: 1 },
+        { code: "head_checks", jobs: ["browser-tests"] },
+      ],
+    },
+  };
+  const endpoints = new Map<string, unknown>([
+    ["/session", { me: { name: "owner", kind: "owner" }, csrf: "fixture-local" }],
+    ["/workspaces", pageOf([{ name: "acme", lanes: [] }])],
+    ["/members", pageOf([])],
+    ["/admin/diagnostics", {}],
+    ["/repos", pageOf([repo])],
+    [`/repos/${repoPath}`, repo],
+    [`/repos/${repoPath}/tickets/12`, linked],
+    [`/repos/${repoPath}/tickets/12/comments`, pageOf([])],
+    [`/repos/${repoPath}/tickets/12/pulls`, pageOf([{ ...pull, closes: true }])],
+    [`/repos/${repoPath}/pulls/3`, pull],
+    [`/repos/${repoPath}/pulls/3/activity`, { comments: [], reviews: [] }],
+    ...["threads", "commits"].map((part): [string, unknown] => [
+      `/repos/${repoPath}/pulls/3/${part}`,
+      pageOf([]),
+    ]),
+    [
+      `/repos/${repoPath}/pulls/3/files`,
+      pageOf([
+        { path: "src/Search.tsx", additions: 8, deletions: 1 },
+        { path: "src/Search.test.tsx", additions: 12, deletions: 0 },
+      ]),
+    ],
+    [
+      `/repos/${repoPath}/pulls/3/checks`,
+      {
+        head_sha: head,
+        base_sha: base,
+        behind_by: 0,
+        checks_expected: true,
+        required_names: ["browser-tests"],
+        checks: [
+          {
+            name: "browser-tests",
+            status: "completed",
+            conclusion: "failure",
+            attempt_id: "attempt_fixture",
+            attempt: 1,
+            runner: "linux",
+            started_at: at,
+            finished_at: "2026-10-23T12:00:22Z",
+          },
+          {
+            name: "format-with-a-name-that-exceeds-the-width-of-the-column-at-a-narrow-viewport",
+            status: "completed",
+            conclusion: "success",
+          },
+          {
+            name: "package",
+            status: "completed",
+            conclusion: "skipped",
+            path_skip: { reason: "post_merge", paths: [], bases: [] },
+          },
+        ],
+      },
+    ],
+  ]);
+  await page.route("**/api/v1/**", async (route) => {
+    const path = decodeURIComponent(new URL(route.request().url()).pathname).slice(
+      "/api/v1".length,
+    );
+    if (path === "/events") {
+      await route.fulfill({ contentType: "text/event-stream", body: ": fixture\n\n" });
+    } else if (endpoints.has(path)) {
+      await route.fulfill({ json: endpoints.get(path) });
+    } else {
+      await route.fulfill({
+        status: 404,
+        json: { error: { code: "not_found", message: "Fixture" } },
+      });
+    }
+  });
+}
+
+const aligned = (rows: HTMLElement[]) => {
+  const cells = rows.map((row) => row.children[2].getBoundingClientRect().left);
+  const heights = rows.map((row) => row.getBoundingClientRect().height);
+  return (
+    cells.every((left) => Math.abs(left - cells[0]) < 1) && heights.every((h) => h === heights[0])
+  );
+};
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test.describe(colorScheme, () => {
+    test.use({ locale: "ja-JP", colorScheme });
+    for (const width of [1024, 1440]) {
+      test(`keeps PR detail controls and checks aligned at ${width}px`, async ({
+        page,
+        baseURL,
+      }, info) => {
+        await page.setViewportSize({ width, height: 1320 });
+        await fixture(page, baseURL!);
+        await page.goto(pagePath + "/pulls/3");
+        const heading = page.getByRole("heading", { name: `!3 ${title}` });
+        await expect(heading).toBeVisible();
+        const checks = page.getByRole("region", { name: "チェック", exact: true });
+        const rows = checks.getByRole("button");
+        await expect(rows).toHaveCount(3);
+        expect(await rows.evaluateAll(aligned)).toBe(true);
+        const link = page.getByRole("link", { name: `#12 ${ticket.title}` });
+        await expect(link).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+
+        const capture = async (screen: "pull" | "ticket") => {
+          const file = `detail-${screen}-${width}.png`;
+          await page.screenshot({
+            path: process.env.GUILDBOTICS_SCREENSHOT_DIR
+              ? resolve(process.env.GUILDBOTICS_SCREENSHOT_DIR, file)
+              : info.outputPath(file),
+            fullPage: true,
+            animations: "disabled",
+            caret: "hide",
+            style: '[aria-label="システム健全性アラート"] { display: none !important; }',
+            mask: [page.locator(".secret, .mantine-PasswordInput-input")],
+          });
+        };
+        if (colorScheme === "light") await capture("pull");
+
+        const journey = page.getByRole("region", { name: "mainに入るまで" });
+        await expect(journey.getByRole("button", { name: "レビュー可能にする" })).toBeVisible();
+        const reviewLink = journey.getByRole("link", { name: "レビューを書く" });
+        await reviewLink.focus();
+        await reviewLink.press("Enter");
+        await expect(page.getByRole("button", { name: "承認", exact: true })).toBeInViewport();
+        await heading.click();
+        await expect(page.getByRole("textbox", { name: "タイトル" })).toBeInViewport();
+        await expect(page.getByRole("button", { name: "保存", exact: true })).toBeInViewport();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+        await page.getByRole("button", { name: "キャンセル", exact: true }).click();
+
+        await link.click();
+        await expect(page.getByRole("heading", { name: `#12 ${ticket.title}` })).toBeVisible();
+        if (colorScheme === "light") await capture("ticket");
+      });
+    }
+  });
+}
