@@ -25,6 +25,7 @@ use crate::store::{self, Rd};
 use crate::util;
 
 pub use gb_runner::ci::api::LEASE_HEADER;
+use gb_runner::member_run::ClaimedWork;
 /// One log append request at most.
 const LOG_CHUNK_MAX: usize = 1 << 20;
 const MAX_ARTIFACTS_PER_ATTEMPT: usize = 16;
@@ -679,29 +680,69 @@ async fn claim(State(app): State<Shared>, c: Caller, body: axum::body::Bytes) ->
             && machine.total_memory_mib > 0
             && machine.available_memory_mib <= machine.total_memory_mib
     });
-    let (limits, _) = app.ci.settings().runner_limits(c.name());
-    let _admission = app.ci.machine_admission().await;
-    let member_usage = app
-        .host
-        .get()
-        .map_or_else(Default::default, |host| host.member_usage(c.name()));
-    let accept = report.accept
-        && report.can_run()
-        && report.running_jobs.max(member_usage.slots) < limits.max_jobs as usize;
-    let held = accept.then(|| report.images.clone());
-    let machine = report.machine.clone();
-    let cache_groups = report.cache_groups.clone();
-    let ram_unsupported_images = report.ram_unsupported_images.clone();
-    let member_report = report.member_runs.is_some().then(|| report.clone());
+    let admission = app.ci.machine_admission().await;
+    let runner = c.name();
+    let (limits, _) = app.ci.settings().runner_limits(runner);
+    let host = app.host.get();
+    let member_usage = host.map_or_else(Default::default, |host| host.member_usage(runner));
+    let accept = super::accepts_work(&report, limits, member_usage);
     let reported_at = app
         .ci
-        .report_runner(c.name(), &c.member.display_name, report);
-    let Some(held) = held.filter(|_| app.ci.settings().ci_enabled(c.name())) else {
-        return member_claim(&app, c.name(), member_report.as_ref(), accept).await;
+        .report_runner(runner, &c.member.display_name, report.clone());
+    let data = crate::api::DataApi::new(app.clone());
+    if let Some(host) = host.filter(|_| report.member_runs.is_some()) {
+        for subject in host.member_subjects(runner) {
+            if data.member_subject_closed(&subject).await {
+                host.member_subject_closed(&subject);
+            }
+        }
+    }
+    let can_place = accept
+        && app.ci.settings().member_runs_enabled(runner)
+        && !app.ci.stopping()
+        && (runner == super::HUB_RUNNER || report.member_runs.is_some())
+        && host.is_some_and(|host| host.member_work_waiting());
+    let capacity = if can_place {
+        Some(
+            data.member_run_capacity_locked(runner == super::HUB_RUNNER)
+                .await?,
+        )
+    } else {
+        None
     };
-    let images = super::images::current(&app.layout.root, held).map_err(AppError::internal)?;
+    if runner == super::HUB_RUNNER
+        && let Some((host, capacity)) = host.zip(capacity.as_ref())
+        && host.place_hub_member_run(capacity)
+    {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    let member_keep = match host
+        .filter(|_| report.member_runs.is_some())
+        .and_then(|host| {
+            host.member_runs_for_runner(
+                runner,
+                &report,
+                capacity.as_ref().filter(|_| runner != super::HUB_RUNNER),
+            )
+        }) {
+        Some(work @ ClaimedWork::Member { .. }) => return Ok(ok(work)),
+        Some(ClaimedWork::Idle { keep }) => Some(keep),
+        None => None,
+    };
+    let idle = |member_keep: Option<Vec<String>>| {
+        member_keep.map_or_else(
+            || StatusCode::NO_CONTENT.into_response(),
+            |keep| ok(ClaimedWork::Idle { keep }),
+        )
+    };
+    if !accept || !app.ci.settings().ci_enabled(runner) {
+        return Ok(idle(member_keep));
+    }
+    let mut claim_runner =
+        app.ci
+            .claim_runner(runner, &report, limits, reported_at, member_usage)?;
     let (runner, lease_secs, now) = (
-        c.name().to_string(),
+        runner.to_owned(),
         app.ci.config().lease_secs,
         chrono::Utc::now(),
     );
@@ -713,6 +754,7 @@ async fn claim(State(app): State<Shared>, c: Caller, body: axum::body::Bytes) ->
     let ci = app.ci.clone();
     let (claimed, waiting, cache_write) = app
         .finish(move |app| async move {
+            let _admission = admission;
             let selection = app
                 .store
                 .write(move |w| {
@@ -722,23 +764,11 @@ async fn claim(State(app): State<Shared>, c: Caller, body: axum::body::Bytes) ->
                     {
                         return Ok((None, None, false));
                     }
-                    let (claimed, waiting) = queue::claim_images(
-                        w,
-                        queue::ClaimRunner {
-                            name: runner.clone(),
-                            images,
-                            limits,
-                            machine,
-                            has_free_slot: true,
-                            ram_fresh: reported_at.elapsed() <= super::RAM_REPORT_MAX_AGE,
-                            cache_groups,
-                            ram_unsupported_images,
-                            member_usage,
-                        },
-                        lease_secs,
-                        &at,
-                        || ci.online_alternatives(w, &runner),
-                    )?;
+                    claim_runner.ram_fresh = reported_at.elapsed() <= super::RAM_REPORT_MAX_AGE;
+                    let (claimed, waiting) =
+                        queue::claim_images(w, claim_runner, lease_secs, &at, || {
+                            ci.online_alternatives(w, &runner)
+                        })?;
                     let cache_write = match claimed.as_ref() {
                         Some(claim) if limits.cache_max_mib > 0 => {
                             queue::keeps_cache(w, &claim.attempt)?
@@ -758,20 +788,9 @@ async fn claim(State(app): State<Shared>, c: Caller, body: axum::body::Bytes) ->
         .await?;
     app.ci.report_resource_wait(c.name(), reported_at, waiting);
     let Some(cl) = claimed else {
-        return member_claim(&app, c.name(), member_report.as_ref(), accept).await;
+        return Ok(idle(member_keep));
     };
     let a = &cl.attempt;
-    let member_keep = member_report
-        .as_ref()
-        .and_then(|report| {
-            app.host
-                .get()?
-                .member_runs_for_runner(c.name(), report, None)
-        })
-        .and_then(|work| match work {
-            gb_runner::member_run::ClaimedWork::Idle { keep } => Some(keep),
-            gb_runner::member_run::ClaimedWork::Member { .. } => None,
-        });
     let mut job = a.job.clone();
     // Report indexing is hub-side, and runners do not need a new wire field.
     for artifact in &mut job.artifacts {
@@ -799,38 +818,6 @@ async fn claim(State(app): State<Shared>, c: Caller, body: axum::body::Bytes) ->
         reuse: cl.reuse,
         member_keep,
     }))
-}
-
-async fn member_claim(
-    app: &Shared,
-    runner: &str,
-    report: Option<&gb_runner::ci::api::RunnerReport>,
-    can_start: bool,
-) -> R {
-    let Some(report) = report else {
-        return Ok(StatusCode::NO_CONTENT.into_response());
-    };
-    let Some(host) = app.host.get() else {
-        return Ok(StatusCode::NO_CONTENT.into_response());
-    };
-    let data = crate::api::DataApi::new(app.clone());
-    for subject in host.member_subjects(runner) {
-        if data.member_subject_closed(&subject).await {
-            host.member_subject_closed(&subject);
-        }
-    }
-    let capacity = if can_start
-        && app.ci.settings().member_runs_enabled(runner)
-        && !app.ci.stopping()
-        && host.member_work_waiting()
-    {
-        Some(data.member_run_capacity_locked().await?)
-    } else {
-        None
-    };
-    Ok(host
-        .member_runs_for_runner(runner, report, capacity.as_ref())
-        .map_or_else(|| StatusCode::NO_CONTENT.into_response(), ok))
 }
 
 async fn member_preparation(State(app): State<Shared>, request: axum::extract::Request) -> R {
@@ -1351,8 +1338,29 @@ mod tests {
 
     #[derive(Default)]
     struct SchedulingHost {
-        usage: std::sync::Mutex<gb_runner::ci::api::Usage>,
-        claim: std::sync::Mutex<Option<(gb_runner::ci::api::Usage, bool)>>,
+        members: std::sync::Mutex<MemberQueue>,
+    }
+
+    #[derive(Default)]
+    struct MemberQueue {
+        running: usize,
+        waiting: usize,
+        queued_at: Option<std::time::SystemTime>,
+    }
+
+    impl SchedulingHost {
+        fn place(&self, ci: crate::api::CiAdmission, max_jobs: u32) -> bool {
+            let mut members = self.members.lock().unwrap();
+            if members.waiting == 0
+                || members.running + ci.usage.slots >= max_jobs as usize
+                || !ci.allows_member(max_jobs, members.running, members.queued_at.unwrap())
+            {
+                return false;
+            }
+            members.running += 1;
+            members.waiting -= 1;
+            true
+        }
     }
 
     impl crate::host::Host for SchedulingHost {
@@ -1364,86 +1372,119 @@ mod tests {
             false
         }
 
-        fn member_usage(&self, runner: &str) -> gb_runner::ci::api::Usage {
-            assert_eq!(runner, super::super::HUB_RUNNER);
-            *self.usage.lock().unwrap()
+        fn member_usage(&self, _: &str) -> gb_runner::ci::api::Usage {
+            gb_runner::ci::api::Usage {
+                slots: self.members.lock().unwrap().running,
+                ..Default::default()
+            }
         }
 
         fn member_work_waiting(&self) -> bool {
-            true
+            self.members.lock().unwrap().waiting > 0
+        }
+
+        fn place_hub_member_run(&self, capacity: &crate::api::MemberRunCapacity) -> bool {
+            self.place(capacity.ci, capacity.limits.max_jobs)
         }
 
         fn member_runs_for_runner(
             &self,
-            _: &str,
+            runner: &str,
             _: &gb_runner::ci::api::RunnerReport,
             capacity: Option<&crate::api::MemberRunCapacity>,
-        ) -> Option<gb_runner::member_run::ClaimedWork> {
-            *self.claim.lock().unwrap() = Some((
-                capacity.map_or_else(Default::default, |capacity| capacity.ci),
-                capacity.is_some(),
-            ));
-            Some(gb_runner::member_run::ClaimedWork::Idle { keep: vec![] })
+        ) -> Option<ClaimedWork> {
+            let ready = capacity?
+                .remote
+                .iter()
+                .find(|candidate| candidate.name == runner)?
+                .ready
+                .as_ref()?;
+            self.place(ready.ci, ready.limits.max_jobs)
+                .then(|| ClaimedWork::Member {
+                    claim: gb_runner::member_run::Claim {
+                        id: "fixture".into(),
+                        lease: String::new(),
+                        lease_secs: 60,
+                    },
+                    keep: vec![],
+                })
         }
     }
 
     #[tokio::test]
-    async fn ci_claims_first_reserve_the_waiting_head_and_share_capacity_with_hub_member_runs() {
-        use gb_runner::ci::api::{ExecutorState, Machine, RunnerReport, Usage};
-        let (_temp, app) = app_fixture();
-        let host = std::sync::Arc::new(SchedulingHost::default());
-        assert!(app.host.set(host.clone()).is_ok());
-        let runner = super::super::HUB_RUNNER;
-        let limits = JobLimits {
-            max_jobs: 2,
-            ..app.ci.settings().limits()
-        };
-        app.ci
-            .settings()
-            .set_limits(Some(runner), limits)
-            .await
-            .unwrap();
-        app.ci
-            .settings()
-            .set_ci_enabled(runner, true)
-            .await
-            .unwrap();
-        let member = app
-            .store
-            .write(move |w| {
-                let member = crate::domain::members::insert_member(
-                    w,
-                    &crate::domain::members::NewMember {
-                        name: runner.into(),
-                        display_name: None,
-                        kind: MemberKind::Runner,
-                    },
-                )?;
-                let repo = repository();
-                model::put_indexed(
-                    w,
-                    store::REPOS,
-                    &Repo::key(&repo.id),
-                    None,
-                    &repo,
-                    model::repo_index(&repo),
-                )?;
-                queue::register(
-                    w,
-                    queue::Registration {
-                        order: vec![],
-                        inputs: Default::default(),
-                        selection: None,
-                        repo: repo.id,
-                        repo_path: repo.path,
-                        sha: "head".into(),
-                        tree: Some("tree".into()),
-                        branch: "main".into(),
-                        protected: false,
-                        pipeline: queue::PipelineState::Jobs {
-                            jobs: vec![JobDef {
+    async fn ci_and_member_runs_share_slots_when_the_hub_or_a_remote_runner_polls() {
+        use gb_runner::ci::api::{ExecutorState, Machine, RunnerReport};
+
+        const CI_QUEUED: &str = "2026-01-02T00:00:00.000Z";
+        let ci_queued: std::time::SystemTime = chrono::DateTime::parse_from_rfc3339(CI_QUEUED)
+            .unwrap()
+            .into();
+        let day = Duration::from_secs(86400);
+        let older = ci_queued - day;
+        let newer = ci_queued + day;
+        // (slots, running CI, running members, queued CI, queued members,
+        // member enqueue time, CI image available, CI memory available, grants)
+        for runner in [super::super::HUB_RUNNER, "fixture-runner"] {
+            for (slots, active_ci, active_members, ci_jobs, members, age, image, memory, grants) in [
+                (2, 1, 0, 2, 1, newer, true, true, "M"),
+                (2, 0, 1, 1, 1, older, true, true, "C"),
+                (2, 0, 0, 2, 2, older, true, true, "MC"),
+                (2, 0, 0, 2, 2, newer, true, true, "CM"),
+                (2, 1, 0, 10, 1, newer, true, true, "M"),
+                (3, 1, 1, 2, 1, older, true, true, "M"),
+                (3, 1, 1, 2, 1, newer, true, true, "C"),
+                (2, 0, 0, 0, 2, newer, true, true, "MM"),
+                (2, 0, 0, 2, 0, older, true, true, "CC"),
+                (2, 0, 1, 1, 1, newer, false, true, "M"),
+                (2, 0, 1, 1, 1, newer, true, false, "M"),
+                (1, 0, 0, 1, 1, older, true, true, "C"),
+            ] {
+                let (_temp, app) = app_fixture();
+                let host = std::sync::Arc::new(SchedulingHost::default());
+                assert!(app.host.set(host.clone()).is_ok());
+                let limits = JobLimits {
+                    max_jobs: slots,
+                    max_cpus: 1,
+                    max_memory_mib: 1024,
+                    ..app.ci.settings().limits()
+                };
+                let settings = app.ci.settings();
+                settings.set_limits(Some(runner), limits).await.unwrap();
+                settings.set_ci_enabled(runner, true).await.unwrap();
+                settings
+                    .set_member_runs_enabled(runner, true)
+                    .await
+                    .unwrap();
+                if runner != super::super::HUB_RUNNER {
+                    settings
+                        .set_member_runs_enabled(super::super::HUB_RUNNER, false)
+                        .await
+                        .unwrap();
+                }
+                let member = app
+                    .store
+                    .write(move |w| {
+                        let member = crate::domain::members::insert_member(
+                            w,
+                            &crate::domain::members::NewMember {
+                                name: runner.into(),
+                                display_name: None,
+                                kind: MemberKind::Runner,
+                            },
+                        )?;
+                        let repo = repository();
+                        model::put_indexed(
+                            w,
+                            store::REPOS,
+                            &Repo::key(&repo.id),
+                            None,
+                            &repo,
+                            model::repo_index(&repo),
+                        )?;
+                        let jobs = (0..ci_jobs + active_ci)
+                            .map(|n| JobDef {
                                 verified_sha: false,
-                                name: "build".into(),
+                                name: format!("build-{n:02}"),
                                 image: "alpine".into(),
                                 commands: vec!["true".into()],
                                 paths: vec![],
@@ -1452,107 +1493,106 @@ mod tests {
                                 ram_workspace: None,
                                 artifacts: vec![],
                                 cache: None,
-                            }],
+                            })
+                            .collect();
+                        queue::register(
+                            w,
+                            queue::Registration {
+                                order: vec![],
+                                inputs: Default::default(),
+                                selection: None,
+                                repo: repo.id,
+                                repo_path: repo.path,
+                                sha: "head".into(),
+                                tree: Some("tree".into()),
+                                branch: "main".into(),
+                                protected: false,
+                                pipeline: queue::PipelineState::Jobs { jobs },
+                                network: false,
+                            },
+                            20,
+                            CI_QUEUED,
+                        )?;
+                        for _ in 0..active_ci {
+                            assert!(queue::claim(w, runner, 60, &util::now())?.is_some());
+                        }
+                        Ok(member)
+                    })
+                    .await
+                    .unwrap();
+                *host.members.lock().unwrap() = MemberQueue {
+                    running: active_members,
+                    waiting: members,
+                    queued_at: Some(age),
+                };
+                let report = RunnerReport {
+                    version: gb_base::BUILD_VERSION.into(),
+                    max_jobs: slots,
+                    architecture: "amd64".into(),
+                    executor: "fixture".into(),
+                    executor_state: ExecutorState::Ready,
+                    executor_detail: None,
+                    images: image
+                        .then(|| super::super::images::Image {
+                            reference: "alpine".into(),
+                            architecture: "amd64".into(),
+                            digest: format!("sha256:{}", "1".repeat(64)),
+                        })
+                        .into_iter()
+                        .collect(),
+                    accept: true,
+                    running_jobs: 0,
+                    machine: Some(Machine {
+                        logical_cpus: 8,
+                        total_memory_mib: 16384,
+                        available_memory_mib: if memory { 16384 } else { 1 },
+                        commit: None,
+                    }),
+                    cache_groups: None,
+                    ram_unsupported_images: Default::default(),
+                    // The Hub's CI subprocess has no remote member worker.
+                    member_runs: (runner != super::super::HUB_RUNNER).then(|| {
+                        gb_runner::member_run::Inventory {
+                            snapshots: ["fixture-image".into()].into(),
+                            checkouts: vec![],
+                            preparation: None,
+                        }
+                    }),
+                };
+                for expected in grants.chars() {
+                    let before = host.members.lock().unwrap().running;
+                    let response = claim(
+                        State(app.clone()),
+                        Caller {
+                            member: member.clone(),
                         },
-                        network: false,
-                    },
-                    10,
-                    &util::now(),
-                )?;
-                assert_eq!(queue::pending_count(w, 10)?, 1);
-                Ok(member)
-            })
-            .await
-            .unwrap();
-        let mut report = RunnerReport {
-            version: gb_base::BUILD_VERSION.into(),
-            max_jobs: 2,
-            architecture: "amd64".into(),
-            executor: "fixture".into(),
-            executor_state: ExecutorState::Ready,
-            executor_detail: None,
-            images: vec![super::super::images::Image {
-                reference: "alpine".into(),
-                architecture: "amd64".into(),
-                digest: format!("sha256:{}", "1".repeat(64)),
-            }],
-            accept: true,
-            running_jobs: 0,
-            machine: Some(Machine {
-                logical_cpus: 8,
-                total_memory_mib: 16384,
-                available_memory_mib: 16384,
-                commit: None,
-            }),
-            cache_groups: None,
-            ram_unsupported_images: Default::default(),
-            member_runs: Some(gb_runner::member_run::Inventory {
-                snapshots: ["fixture-image".into()].into(),
-                checkouts: vec![],
-                preparation: None,
-            }),
-        };
-        let request = |report: &RunnerReport| {
-            claim(
-                State(app.clone()),
-                Caller {
-                    member: member.clone(),
-                },
-                serde_json::to_vec(report).unwrap().into(),
-            )
-        };
-        let response = |response: axum::response::Response| async move {
-            assert_eq!(response.status(), StatusCode::OK);
-            let bytes = axum::body::to_bytes(response.into_body(), 8192)
-                .await
-                .unwrap();
-            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
-        };
-
-        *host.usage.lock().unwrap() = Usage {
-            slots: 2,
-            ..Default::default()
-        };
-        assert_eq!(
-            response(request(&report).await.unwrap()).await["work"],
-            "idle"
-        );
-        assert!(!host.claim.lock().unwrap().take().unwrap().1);
-        let (capacity, admission) = crate::api::DataApi::new(app.clone())
-            .member_run_capacity()
-            .await
-            .unwrap();
-        assert_eq!(capacity.ci.slots, 1);
-        assert_eq!(capacity.ci.cpus, u64::from(limits.max_cpus));
-        drop(admission);
-
-        *host.usage.lock().unwrap() = Usage {
-            slots: 1,
-            memory_mib: 16384,
-            ..Default::default()
-        };
-        assert_eq!(
-            response(request(&report).await.unwrap()).await["work"],
-            "idle"
-        );
-        let (reserved, can_start) = host.claim.lock().unwrap().take().unwrap();
-        assert!(can_start);
-        assert_eq!(reserved.slots, 1);
-        assert_eq!(reserved.cpus, u64::from(limits.max_cpus));
-        assert!(reserved.memory_mib > 0);
-
-        *host.usage.lock().unwrap() = Usage::default();
-        report.machine.as_mut().unwrap().available_memory_mib = 0;
-        assert_eq!(
-            response(request(&report).await.unwrap()).await["work"],
-            "idle"
-        );
-        assert_eq!(host.claim.lock().unwrap().take().unwrap().0.slots, 1);
-
-        report.machine.as_mut().unwrap().available_memory_mib = 16384;
-        let ci = response(request(&report).await.unwrap()).await;
-        assert_eq!(ci["job"]["name"], "build");
-        assert!(!host.claim.lock().unwrap().take().unwrap().1);
+                        serde_json::to_vec(&report).unwrap().into(),
+                    )
+                    .await
+                    .unwrap();
+                    let after = host.members.lock().unwrap().running;
+                    let actual = if after > before { 'M' } else { 'C' };
+                    assert_eq!(
+                        actual, expected,
+                        "{runner}, expected {grants}, active CI {active_ci}, active members {active_members}"
+                    );
+                    if actual == 'M' && runner == super::super::HUB_RUNNER {
+                        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+                    } else {
+                        assert_eq!(response.status(), StatusCode::OK);
+                        let bytes = axum::body::to_bytes(response.into_body(), 8192)
+                            .await
+                            .unwrap();
+                        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                        if actual == 'M' {
+                            assert_eq!(body["work"], "member");
+                        } else {
+                            assert!(body["job"]["name"].as_str().unwrap().starts_with("build-"));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[tokio::test]

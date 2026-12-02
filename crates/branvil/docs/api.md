@@ -1234,8 +1234,9 @@ includes the runner's available snapshot names (`snapshots`), checkout slots
 (`checkouts`) and preparation state (`preparation`) under `member_runs`.
 For a custom image, the Hub matches both the snapshot name for the reported
 architecture and the declared reference and configuration digest against
-the runner's image inventory. CI claims have priority. A member response contains
-`work: "member"`, the run's `claim` (`id`, `lease`, `lease_secs`) and the
+the runner's image inventory. CI and member runs share the machine's slots
+using the [same scheduling rules as the Hub](ci.md#ci-and-member-run-slots).
+A member response contains `work: "member"`, the run's `claim` (`id`, `lease`, `lease_secs`) and the
 checkout slots to `keep`. An idle response can also give a `keep` list.
 
 - `GET /member-runs/preparation` returns `version`, `enabled`, the default

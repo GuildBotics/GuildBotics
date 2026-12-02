@@ -5,10 +5,10 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
-use branvil::api::MemberRunCapacity;
+use branvil::api::{CiAdmission, MemberRunCapacity};
 use gb_config::agent_environment::{self, BaseImage};
 use gb_environment::recipe::Recipe;
 use gb_runner::{
@@ -111,11 +111,17 @@ pub struct Hub {
 
 #[derive(Default)]
 struct State {
-    waiting: VecDeque<(Arc<Work>, oneshot::Sender<Admission>)>,
+    waiting: VecDeque<Waiter>,
     active: BTreeMap<String, (Arc<Work>, Placement)>,
     locations: BTreeMap<String, Location>,
     runner_seen: BTreeMap<String, Instant>,
     locations_dirty: bool,
+}
+
+struct Waiter {
+    work: Arc<Work>,
+    reply: oneshot::Sender<Admission>,
+    queued_at: SystemTime,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -139,6 +145,8 @@ struct Candidate<'a> {
     machine: &'a Machine,
     limits: JobLimits,
     usage: Usage,
+    ci: CiAdmission,
+    member_slots: usize,
     planned_memory_mib: u64,
     idle_repositories: BTreeSet<&'a str>,
 }
@@ -193,7 +201,7 @@ impl Registration {
 impl Drop for Registration {
     fn drop(&mut self) {
         let mut state = self.hub.state.lock().unwrap();
-        state.waiting.retain(|(work, _)| work.id != self.id);
+        state.waiting.retain(|waiter| waiter.work.id != self.id);
         if let Some((work, place)) = state.active.remove(&self.id) {
             if let Placement::Remote(lease) = place {
                 lease.revoke();
@@ -243,17 +251,12 @@ impl Hub {
         }
     }
 
-    fn fill_local_capacity(&self, capacity: &MemberRunCapacity) {
-        let machine = capacity
-            .hub_enabled
-            .then(gb_runner::runner::sample_machine)
-            .flatten();
+    pub(crate) fn fill_local_capacity(&self, capacity: &MemberRunCapacity) -> bool {
+        let machine = capacity.hub_machine.as_ref();
         let hub = capacity.hub_enabled.then(|| {
             (
                 HUB,
-                machine
-                    .as_ref()
-                    .map(|machine| Usage::capacity(machine, capacity.limits)),
+                machine.map(|machine| Usage::capacity(machine, capacity.limits)),
             )
         });
         let remote = capacity
@@ -262,7 +265,7 @@ impl Hub {
             .map(|runner| (runner.name.as_str(), runner.total));
         let mut state = self.state.lock().unwrap();
         state.reject_unplaceable(hub.into_iter().chain(remote));
-        self.assign(&mut state, HUB, machine.as_ref(), capacity);
+        self.assign(&mut state, HUB, machine, capacity).is_some()
     }
 
     pub fn open(file: PathBuf) -> anyhow::Result<Self> {
@@ -449,13 +452,11 @@ impl Hub {
         capacity: Option<&MemberRunCapacity>,
     ) -> Option<ClaimedWork> {
         let inventory = report.member_runs.as_ref()?;
-        let machine = capacity
-            .filter(|capacity| capacity.hub_enabled)
-            .and_then(|_| gb_runner::runner::sample_machine());
+        let machine = capacity.and_then(|capacity| capacity.hub_machine.as_ref());
         let mut state = self.state.lock().unwrap();
         self.observe(&mut state, name, inventory);
         let claim = capacity.and_then(|capacity| {
-            match self.assign(&mut state, name, machine.as_ref(), capacity)? {
+            match self.assign(&mut state, name, machine, capacity)? {
                 Placement::Remote(lease) => Some(lease.claim()),
                 Placement::Hub { .. } => None,
             }
@@ -496,7 +497,7 @@ impl Hub {
         // Also cover work from execution roots outside the workspace registry
         // and a declaration captured before the workspace was edited.
         let state = self.state.lock().unwrap();
-        for (work, _) in &state.waiting {
+        for Waiter { work, .. } in &state.waiting {
             if let Some(Snapshot::Custom { image, .. }) =
                 work.checkout.as_ref().map(|checkout| &checkout.snapshot)
             {
@@ -649,7 +650,11 @@ impl Hub {
         {
             place.waiting_since = Some(Instant::now());
         }
-        state.waiting.push_back((Arc::new(work), tx));
+        state.waiting.push_back(Waiter {
+            work: Arc::new(work),
+            reply: tx,
+            queued_at: SystemTime::now(),
+        });
         self.changed.notify_waiters();
         Wait {
             placement,
@@ -691,7 +696,7 @@ impl Hub {
             .unwrap()
             .waiting
             .iter()
-            .any(|(_, reply)| !reply.is_closed())
+            .any(|waiter| !waiter.reply.is_closed())
     }
 
     pub fn usage(&self, runner: &str) -> Usage {
@@ -702,9 +707,13 @@ impl Hub {
     fn claim_hub(&self, machine: &Machine, limits: JobLimits, ci: Usage) {
         let capacity = MemberRunCapacity {
             hub_enabled: true,
+            hub_machine: Some(machine.clone()),
             remote: vec![],
             limits,
-            ci,
+            ci: CiAdmission {
+                usage: ci,
+                ..Default::default()
+            },
         };
         self.assign(
             &mut self.state.lock().unwrap(),
@@ -722,7 +731,7 @@ impl Hub {
         capacity: &MemberRunCapacity,
     ) -> Option<Placement> {
         let (index, snapshot) = state.next_assignment(runner, hub, capacity)?;
-        let (work, reply) = state.waiting.remove(index)?;
+        let Waiter { work, reply, .. } = state.waiting.remove(index)?;
         let (place, updated_location) = if let Some(checkout) = &work.checkout {
             let (placement, location, reused) =
                 state.place_checkout(&work.id, checkout, runner, snapshot);
@@ -887,7 +896,8 @@ impl State {
         let remote = capacity.remote.iter().filter_map(|runner| {
             let ready = runner.ready.as_ref()?;
             let machine = ready.report.machine.as_ref()?;
-            let mut usage = ready.ci.plus(self.usage(&runner.name));
+            let members = self.usage(&runner.name);
+            let mut usage = ready.ci.usage.plus(members);
             usage.slots = usage.slots.max(ready.report.running_jobs);
             Some(Candidate {
                 name: &runner.name,
@@ -895,11 +905,14 @@ impl State {
                 machine,
                 usage,
                 limits: ready.limits,
+                ci: ready.ci,
+                member_slots: members.slots,
                 planned_memory_mib: 0,
                 idle_repositories: self
                     .idle_repositories(&runner.name, ready.report.member_runs.as_ref()),
             })
         });
+        let hub_members = self.usage(HUB);
         let mut candidates = hub
             .into_iter()
             .map(|machine| Candidate {
@@ -907,7 +920,9 @@ impl State {
                 report: None,
                 machine,
                 limits: capacity.limits,
-                usage: capacity.ci.plus(self.usage(HUB)),
+                usage: capacity.ci.usage.plus(hub_members),
+                ci: capacity.ci,
+                member_slots: hub_members.slots,
                 planned_memory_mib: 0,
                 idle_repositories: self.idle_repositories(HUB, None),
             })
@@ -925,26 +940,36 @@ impl State {
             .waiting
             .iter()
             .enumerate()
-            .filter_map(|(index, (work, reply))| {
-                if reply.is_closed() {
-                    return None;
-                }
-                let rank = candidates
-                    .iter()
-                    .filter_map(|candidate| {
-                        let rank = candidate.rank(work, self, now)?;
-                        (candidate.name == HUB || candidate.fits(work.allocation)).then_some(rank)
-                    })
-                    .min()?;
-                Some((rank, index, work))
-            })
+            .filter_map(
+                |(
+                    index,
+                    Waiter {
+                        work,
+                        reply,
+                        queued_at,
+                    },
+                )| {
+                    if reply.is_closed() {
+                        return None;
+                    }
+                    let rank = candidates
+                        .iter()
+                        .filter_map(|candidate| {
+                            let rank = candidate.rank(work, self, now)?;
+                            (candidate.name == HUB || candidate.fits(work.allocation))
+                                .then_some(rank)
+                        })
+                        .min()?;
+                    Some((rank, index, work, *queued_at))
+                },
+            )
             .collect::<Vec<_>>();
-        waiting.sort_unstable_by_key(|&(rank, index, _)| (rank, index));
+        waiting.sort_unstable_by_key(|&(rank, index, _, _)| (rank, index));
 
         // Account for earlier waiters without granting a remote lease before
         // its runner polls. The Hub can take overflow in the same pass.
         let mut hub_blocked = false;
-        for (_, index, work) in waiting {
+        for (_, index, work, queued_at) in waiting {
             let mut hub_eligible = false;
             let selected = candidates
                 .iter_mut()
@@ -952,7 +977,14 @@ impl State {
                     let rank = candidate.rank(work, self, now)?;
                     let is_hub = candidate.name == HUB;
                     hub_eligible |= is_hub;
-                    if (is_hub && hub_blocked) || !candidate.fits(work.allocation) {
+                    if (is_hub && hub_blocked)
+                        || !candidate.fits(work.allocation)
+                        || !candidate.ci.allows_member(
+                            candidate.limits.max_jobs,
+                            candidate.member_slots,
+                            queued_at,
+                        )
+                    {
                         return None;
                     }
                     let score = (
@@ -973,6 +1005,7 @@ impl State {
                 return Some((index, candidate.snapshot(work).map(str::to_owned)));
             }
             candidate.usage = candidate.usage.plus(work.allocation);
+            candidate.member_slots += work.allocation.slots;
             candidate.planned_memory_mib += work.allocation.memory_mib;
             if let Some(checkout) = &work.checkout
                 && (rank == Rank::Idle
@@ -990,8 +1023,9 @@ impl State {
         let places = places.collect::<Vec<_>>();
         self.waiting = std::mem::take(&mut self.waiting)
             .into_iter()
-            .filter_map(|(work, reply)| {
-                if reply.is_closed() {
+            .filter_map(|waiter| {
+                let work = &waiter.work;
+                if waiter.reply.is_closed() {
                     return None;
                 }
                 let eligible = || {
@@ -1002,7 +1036,7 @@ impl State {
                 if eligible()
                     .any(|(_, total)| total.is_none_or(|total| work.allocation.within(total)))
                 {
-                    return Some((work, reply));
+                    return Some(waiter);
                 }
                 let limits = eligible()
                     .filter_map(|(name, total)| total.map(|total| ((*name).to_owned(), total)))
@@ -1015,7 +1049,7 @@ impl State {
                         limits,
                     })
                 };
-                let _ = reply.send(Err(failure));
+                let _ = waiter.reply.send(Err(failure));
                 None
             })
             .collect();
@@ -1120,15 +1154,19 @@ pub(crate) mod tests {
                 ready: Some(RemoteMemberReady {
                     report: (*report).clone(),
                     limits,
-                    ci: *ci,
+                    ci: CiAdmission {
+                        usage: *ci,
+                        ..Default::default()
+                    },
                 }),
             })
             .collect();
         MemberRunCapacity {
             hub_enabled,
+            hub_machine: hub_enabled.then(machine),
             remote,
             limits,
-            ci: Usage::default(),
+            ci: CiAdmission::default(),
         }
     }
 
@@ -1166,6 +1204,105 @@ pub(crate) mod tests {
                 Some(&machine()),
                 capacity,
             );
+        }
+    }
+
+    #[test]
+    fn local_placement_and_remote_claim_use_the_same_slot_priority() {
+        let ci_queued = SystemTime::UNIX_EPOCH + Duration::from_secs(10);
+        let older = ci_queued - Duration::from_secs(1);
+        let newer = ci_queued + Duration::from_secs(1);
+        // Both kinds running requires a third slot to test which gets it.
+        for runner in [HUB, "runner"] {
+            for (slots, ci_running, members_running, ci_waiting, age, fits, expected) in [
+                (2, 1, 0, true, newer, true, &[true][..]),
+                (2, 0, 1, true, older, true, &[false]),
+                (2, 0, 0, true, older, true, &[true, false]),
+                (2, 0, 0, true, newer, true, &[false]),
+                (3, 1, 1, true, older, true, &[true]),
+                (3, 1, 1, true, newer, true, &[false]),
+                (2, 0, 0, false, newer, true, &[true, true]),
+                (2, 0, 1, false, newer, true, &[true]),
+                (2, 1, 0, true, older, false, &[false]),
+                (1, 0, 0, true, older, true, &[false]),
+            ] {
+                let limits = JobLimits {
+                    max_jobs: slots,
+                    ..JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default())
+                };
+                let hub = Arc::new(Hub::default());
+                let mut report = report(limits);
+                let claim = |hub: &Hub, capacity: &MemberRunCapacity, report: &RunnerReport| {
+                    if runner == HUB {
+                        hub.fill_local_capacity(capacity)
+                    } else {
+                        matches!(
+                            hub.remote_claim(runner, report, Some(capacity)),
+                            Some(ClaimedWork::Member { .. })
+                        )
+                    }
+                };
+                let snapshot = |report: &RunnerReport, ci: CiAdmission| {
+                    if runner == HUB {
+                        let mut capacity = capacity(limits, true, &[]);
+                        capacity.hub_machine = report.machine.clone();
+                        capacity.ci = ci;
+                        capacity
+                    } else {
+                        let mut capacity = capacity(limits, false, &[(runner, report, ci.usage)]);
+                        capacity.remote[0].ready.as_mut().unwrap().ci = ci;
+                        capacity
+                    }
+                };
+                let _active = (0..members_running)
+                    .map(|n| {
+                        let mut run =
+                            hub.enqueue(work(&format!("active-{n}"), &format!("active-{n}")));
+                        assert!(claim(
+                            &hub,
+                            &snapshot(&report, CiAdmission::default()),
+                            &report
+                        ));
+                        assert_eq!(run.placement.try_recv().unwrap().unwrap().runner(), runner);
+                        run
+                    })
+                    .collect::<Vec<_>>();
+
+                let mut waits = [
+                    hub.enqueue(work("first", "first")),
+                    hub.enqueue(work("second", "second")),
+                ];
+                for waiter in &mut hub.state.lock().unwrap().waiting {
+                    waiter.queued_at = age;
+                }
+                if !fits {
+                    report.machine.as_mut().unwrap().available_memory_mib = 1;
+                }
+                let capacity = snapshot(
+                    &report,
+                    CiAdmission {
+                        usage: Usage {
+                            slots: ci_running,
+                            ..Usage::default()
+                        },
+                        queued_at: ci_waiting.then_some(ci_queued),
+                    },
+                );
+                for (wait, &granted) in waits.iter_mut().zip(expected) {
+                    assert_eq!(
+                        claim(&hub, &capacity, &report),
+                        granted,
+                        "{runner}, slots {slots}, running CI {ci_running}, running members {members_running}, expected {expected:?}",
+                    );
+                    assert_eq!(
+                        wait.placement
+                            .try_recv()
+                            .ok()
+                            .map(|p| p.unwrap().runner().to_owned()),
+                        granted.then(|| runner.to_owned())
+                    );
+                }
+            }
         }
     }
 

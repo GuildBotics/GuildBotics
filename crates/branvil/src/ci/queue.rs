@@ -1757,30 +1757,84 @@ fn allocation(r: &impl Rd, a: &Attempt, limits: JobLimits) -> AppResult<(Allocat
     ))
 }
 
-pub(crate) fn reserve_for_members(
-    r: &impl Rd,
-    runner: &str,
-    limits: JobLimits,
-    images: &[super::images::Image],
-) -> AppResult<gb_runner::ci::api::Usage> {
-    let head = scheduled(r, false)?.into_iter().find(|(attempt, _)| {
-        attempt
-            .retry_decision
-            .as_ref()
-            .is_none_or(|retry| retry.selection.allows(runner))
-            && images
-                .iter()
-                .any(|image| image.supports(&attempt.job.image))
-    });
-    let Some((head, _)) = head else {
-        return Ok(Default::default());
-    };
-    let reserved = Resources::from(allocation(r, &head, limits)?.0);
-    Ok(gb_runner::ci::api::Usage {
-        slots: 1,
-        cpus: reserved.cpus,
-        memory_mib: reserved.memory,
-    })
+pub(crate) struct ClaimQueue {
+    active: Vec<Attempt>,
+    ordered: Vec<Scheduled>,
+}
+
+impl ClaimQueue {
+    pub(crate) fn read(r: &impl Rd) -> AppResult<Self> {
+        Ok(Self {
+            active: active(r)?,
+            ordered: scheduled_order(r, false)?,
+        })
+    }
+
+    pub(crate) fn usage_by_runner(&self, name: &str) -> gb_runner::ci::api::Usage {
+        use gb_runner::ci::api::Usage;
+        let name = util::fold(name);
+        self.active
+            .iter()
+            .filter_map(|attempt| {
+                if attempt.runner.as_deref().map(util::fold).as_ref() != Some(&name) {
+                    return None;
+                }
+                let resources = attempt.allocation.map(Resources::from).unwrap_or_default();
+                Some(Usage {
+                    slots: 1,
+                    cpus: resources.cpus,
+                    memory_mib: resources.memory,
+                })
+            })
+            .fold(Usage::default(), Usage::plus)
+    }
+
+    pub(crate) fn next_job(
+        &self,
+        r: &impl Rd,
+        runner: &ClaimRunner,
+        now: &str,
+        alternatives: impl FnOnce() -> AppResult<Vec<ClaimRunner>>,
+    ) -> AppResult<Option<&Attempt>> {
+        let (choice, _) = self.select(r, runner, now, alternatives)?;
+        Ok(choice.map(|choice| &self.ordered[choice.index].0))
+    }
+
+    fn select(
+        &self,
+        r: &impl Rd,
+        runner: &ClaimRunner,
+        now: &str,
+        alternatives: impl FnOnce() -> AppResult<Vec<ClaimRunner>>,
+    ) -> AppResult<(Option<ClaimChoice>, Vec<ClaimWait>)> {
+        let peers = if self.ordered.iter().any(|(a, _, _)| {
+            (a.purpose == Purpose::Check && a.job.ram_workspace.is_some() && a.job.cache.is_some())
+                || a.retry_decision.as_ref().is_some_and(|retry| {
+                    retry
+                        .prefer_other_until
+                        .as_deref()
+                        .is_some_and(|until| now >= until)
+                })
+        }) {
+            alternatives()?
+        } else {
+            Vec::new()
+        };
+        let scan = ClaimScan {
+            ordered: &self.ordered,
+            active: &self.active,
+            now,
+            runners: std::iter::once(runner).chain(&peers).collect(),
+        };
+        let (choices, waits) = scan.choices(r, runner)?;
+        let choice = match choices.as_slice() {
+            [first, _, ..] if first.allocation.is_some() => {
+                Some(scan.prefer_ram(r, &choices, &peers)?)
+            }
+            _ => choices.first().copied(),
+        };
+        Ok((choice, waits))
+    }
 }
 
 /// Choose a compatible attempt and reserve its capacity in the lease transaction.
@@ -1791,35 +1845,12 @@ pub fn claim_images(
     now: &str,
     alternatives: impl FnOnce() -> AppResult<Vec<ClaimRunner>>,
 ) -> AppResult<(Option<Claimed>, Option<ResourceWait>)> {
-    let active = active(w)?;
-    let ordered = scheduled_order(w, false)?;
-    let ram = |a: &Attempt| {
-        a.purpose == Purpose::Check && a.job.ram_workspace.is_some() && a.job.cache.is_some()
-    };
-    let peers = if ordered.iter().any(|(a, _, _)| {
-        ram(a)
-            || a.retry_decision.as_ref().is_some_and(|retry| {
-                retry
-                    .prefer_other_until
-                    .as_deref()
-                    .is_some_and(|until| now >= until)
-            })
-    }) {
-        alternatives()?
-    } else {
-        Vec::new()
-    };
-    let scan = ClaimScan {
-        ordered: &ordered,
-        active: &active,
-        now,
-        runners: std::iter::once(&runner).chain(&peers).collect(),
-    };
-    let (choices, waits) = scan.choices(w, &runner)?;
+    let queue = ClaimQueue::read(w)?;
+    let (choice, waits) = queue.select(w, &runner, now, alternatives)?;
     let machine = runner.machine.as_ref().map(MachineSnapshot::from);
     let refresh_cutoff = earlier(now, DEFERRAL_REFRESH_SECS);
     for wait in &waits {
-        let a = &ordered[wait.index].0;
+        let a = &queue.ordered[wait.index].0;
         if a.runner_deferrals
             .get(&runner.name)
             .is_none_or(|previous| previous.at <= refresh_cutoff && previous.wait != wait.reason)
@@ -1842,15 +1873,10 @@ pub fn claim_images(
         .into_iter()
         .find(|wait| wait.before_choice)
         .map(|wait| wait.reason);
-    let Some(&first) = choices.first() else {
+    let Some(chosen) = choice else {
         return Ok((None, waiting));
     };
-    let chosen = if first.allocation.is_some() && choices.len() > 1 {
-        scan.prefer_ram(w, &choices, &peers)?
-    } else {
-        first
-    };
-    let (a, reuse, _) = &ordered[chosen.index];
+    let (a, reuse, _) = &queue.ordered[chosen.index];
     let reuse = reuse
         .as_ref()
         .filter(|_| chosen.allocation.is_none())
@@ -2692,25 +2718,6 @@ fn active(r: &impl Rd) -> AppResult<Vec<Attempt>> {
         }
     }
     Ok(out)
-}
-
-pub(crate) fn usage_by_runner(r: &impl Rd, name: &str) -> AppResult<gb_runner::ci::api::Usage> {
-    use gb_runner::ci::api::Usage;
-    let name = util::fold(name);
-    Ok(active(r)?
-        .into_iter()
-        .filter_map(|attempt| {
-            if attempt.runner.as_deref().map(util::fold).as_ref() != Some(&name) {
-                return None;
-            }
-            let resources = attempt.allocation.map(Resources::from).unwrap_or_default();
-            Some(Usage {
-                slots: 1,
-                cpus: resources.cpus,
-                memory_mib: resources.memory,
-            })
-        })
-        .fold(Usage::default(), Usage::plus))
 }
 
 /// The next lease expiry or age at which an attempt can fail for lack of a runner.

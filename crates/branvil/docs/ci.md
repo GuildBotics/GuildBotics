@@ -889,8 +889,19 @@ runners. An enrolled runner builds the Hub's snapshot recipe before taking
 member work. It keeps reporting its ready snapshots during refresh, then
 replaces that inventory with the new results.
 
-CI claims and reservations take priority. Member work prefers its existing
-checkout, then an idle checkout for the same repository (runner before Hub),
+### CI and member run slots
+
+On each machine with two or more slots, when both kinds of work can start,
+the kind with no running work gets the next free slot. When both kinds are
+already running or neither is running, the job or run that has waited longer
+gets the slot. CI uses the selected job's enqueue time. A member run uses the
+time it started waiting for placement. CI wins an exact tie and also goes
+first on single-slot machines. When only one kind has work that fits the
+machine's CPU, memory, and image requirements, it can use all available slots.
+The rule applies to runner claims and local Hub placement. The order within
+each queue is unchanged.
+
+Member work prefers its existing checkout, then an idle checkout for the same repository (runner before Hub),
 then a runner with free capacity, then the Hub. A runner needs a report within
 60 seconds, the current Hub version, an enabled switch, a ready snapshot and
 capacity after accounting for CI. Among equally ranked runners, the one with

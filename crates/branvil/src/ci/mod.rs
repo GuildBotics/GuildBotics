@@ -51,7 +51,10 @@ use crate::refs::RefChange;
 use crate::store::{self, Key, Rd, Store};
 use crate::util;
 use config::CiConfig;
-use gb_runner::ci::api::RunnerReport;
+use gb_runner::ci::{
+    api::{RunnerReport, Usage},
+    config::JobLimits,
+};
 use queue::{Attempt, PipelineState, Registration};
 
 /// How many commits of the first-parent history `Ci::estimate` looks at.
@@ -178,6 +181,12 @@ pub struct Checks {
     /// True when the commit has a pipeline or the repository has required
     /// checks: no checks then means "not registered yet", never "no checks".
     pub checks_expected: bool,
+}
+
+fn accepts_work(report: &RunnerReport, limits: JobLimits, member_usage: Usage) -> bool {
+    report.accept
+        && report.can_run()
+        && report.running_jobs.max(member_usage.slots) < limits.max_jobs as usize
 }
 
 /// What the service last heard from a runner (kept in memory: a restarted
@@ -1492,16 +1501,41 @@ impl Ci {
         self.inner.machine_admission.clone().lock_owned().await
     }
 
-    pub(crate) fn remote_member_run_capacity(
+    pub(crate) fn member_run_capacity(
         &self,
         r: &impl Rd,
-    ) -> AppResult<Vec<crate::api::RemoteMemberCapacity>> {
-        use crate::api::{RemoteMemberCapacity, RemoteMemberReady};
-        use gb_runner::ci::api::Usage;
+        host: Option<&dyn crate::host::Host>,
+        polling_hub: bool,
+    ) -> AppResult<crate::api::MemberRunCapacity> {
+        use crate::api::{CiAdmission, MemberRunCapacity, RemoteMemberCapacity, RemoteMemberReady};
         let settings = self.settings();
         let reports = self.inner.runners.lock().unwrap().clone();
         let absent = Duration::from_secs(self.inner.config.runner_absent_secs);
         let lease = Duration::from_secs(gb_runner::member_run::LEASE_SECS);
+        let queue = queue::ClaimQueue::read(r)?;
+        let now = util::now();
+        let admission = |name: &str,
+                         limits: JobLimits,
+                         seen: Option<(&RunnerSeen, &RunnerReport)>| {
+            let usage = queue.usage_by_runner(name);
+            let member_usage = host.map_or_else(Usage::default, |host| host.member_usage(name));
+            let queued_at = if let Some((seen, report)) = seen.filter(|(_, report)| {
+                !self.stopping()
+                    && settings.ci_enabled(name)
+                    && accepts_work(report, limits, member_usage)
+            }) {
+                let runner = self.claim_runner(name, report, limits, seen.seen, member_usage)?;
+                queue
+                    .next_job(r, &runner, &now, || self.online_alternatives(r, name))?
+                    .map(|attempt| chrono::DateTime::parse_from_rfc3339(&attempt.created_at))
+                    .transpose()
+                    .map_err(AppError::internal)?
+                    .map(std::time::SystemTime::from)
+            } else {
+                None
+            };
+            AppResult::Ok(CiAdmission { usage, queued_at })
+        };
         let mut remote = Vec::new();
         for (name, limits) in settings.remote_member_run_limits() {
             let Some(member) = r
@@ -1525,19 +1559,10 @@ impl Ci {
                         .as_ref()
                         .is_some_and(|inventory| !inventory.snapshots.is_empty())
             }) {
-                let report = seen.report.clone();
-                let ci = queue::usage_by_runner(r, &member.name)?;
-                let reserve = if settings.ci_enabled(&member.name) {
-                    let held = images::current(&self.inner.layout.root, report.images.clone())
-                        .map_err(AppError::internal)?;
-                    queue::reserve_for_members(r, &member.name, limits, &held)?
-                } else {
-                    Usage::default()
-                };
                 Some(RemoteMemberReady {
-                    report,
+                    report: seen.report.clone(),
                     limits,
-                    ci: ci.plus(reserve),
+                    ci: admission(&member.name, limits, Some((seen, &seen.report)))?,
                 })
             } else {
                 None
@@ -1548,32 +1573,70 @@ impl Ci {
                 ready,
             });
         }
-        Ok(remote)
+        let limits = settings.runner_limits(HUB_RUNNER).0;
+        let seen = reports.get(HUB_RUNNER).filter(|seen| seen.online(absent));
+        let seen = match seen {
+            Some(seen)
+                if r.get::<Member>(store::MEMBERS, &Member::key(HUB_RUNNER))?
+                    .is_some_and(|member| member.kind == MemberKind::Runner) =>
+            {
+                Some(seen)
+            }
+            _ => None,
+        };
+        let hub_enabled = settings.member_runs_enabled(HUB_RUNNER);
+        let hub_machine = hub_enabled
+            .then(|| {
+                if polling_hub {
+                    seen.and_then(|seen| seen.report.machine.clone())
+                } else {
+                    gb_runner::runner::sample_machine()
+                }
+            })
+            .flatten();
+        let hub_report = seen.map(|seen| {
+            let mut report = seen.report.clone();
+            if !polling_hub {
+                // Placement on the Hub has a fresh sample and knows the
+                // active leases. The last poll's slot count may be stale.
+                report.running_jobs = 0;
+                report.machine = hub_machine.clone();
+            }
+            report
+        });
+        Ok(MemberRunCapacity {
+            hub_enabled,
+            hub_machine,
+            remote,
+            limits,
+            ci: admission(
+                HUB_RUNNER,
+                limits,
+                seen.zip(hub_report.as_ref()).filter(|_| hub_enabled),
+            )?,
+        })
     }
 
-    pub(crate) fn local_ci_reservation(&self, r: &impl Rd) -> AppResult<gb_runner::ci::api::Usage> {
-        let runner = supervise::AUTO_RUNNER;
-        if !self.settings().ci_enabled(runner) {
-            return Ok(Default::default());
-        }
-        let Some(seen) = self
-            .reported_runners(r)?
-            .into_iter()
-            .find(|seen| seen.name == runner)
-        else {
-            return Ok(Default::default());
-        };
-        if !seen.report.can_run()
-            || !seen.online(Duration::from_secs(self.inner.config.runner_absent_secs))
-        {
-            return Ok(Default::default());
-        }
-        queue::reserve_for_members(
-            r,
-            runner,
-            self.settings().runner_limits(runner).0,
-            &seen.report.images,
-        )
+    fn claim_runner(
+        &self,
+        name: &str,
+        report: &RunnerReport,
+        limits: JobLimits,
+        seen: Instant,
+        member_usage: Usage,
+    ) -> AppResult<queue::ClaimRunner> {
+        Ok(queue::ClaimRunner {
+            name: name.into(),
+            images: images::current(&self.inner.layout.root, report.images.clone())
+                .map_err(AppError::internal)?,
+            limits,
+            machine: report.machine.clone(),
+            has_free_slot: true,
+            ram_fresh: seen.elapsed() <= RAM_REPORT_MAX_AGE,
+            cache_groups: report.cache_groups.clone(),
+            ram_unsupported_images: report.ram_unsupported_images.clone(),
+            member_usage,
+        })
     }
 
     fn online_alternatives(&self, r: &impl Rd, runner: &str) -> AppResult<Vec<queue::ClaimRunner>> {
@@ -2306,9 +2369,10 @@ mod tests {
             .await
             .unwrap();
         let capacity = || {
-            ci.inner
-                .store
-                .read_sync(|r| ci.remote_member_run_capacity(r))
+            ci.inner.store.read_sync(|r| {
+                ci.member_run_capacity(r, None, false)
+                    .map(|capacity| capacity.remote)
+            })
         };
         assert!(capacity().unwrap().is_empty());
         ci.set_runner_member_runs("runner", true).await.unwrap();
