@@ -215,9 +215,10 @@ new data directory; when the upgrade fails, the restored directory is left
 at the previous version, and `guildbotics server hub-data upgrade --data-dir <it>` finishes
 it once the cause is fixed).
 
-The 53 → 54 upgrade in `src/upgrade.rs` initializes the list of explicitly
-disabled runners on existing CI attempts to empty. Every upgrade also binds the
-GuildBotics workspaces' execution roots.
+The 54 → 55 upgrade in `src/upgrade.rs` initializes the upstream check history
+for existing published pull requests. Their latest check results are preserved.
+Timestamps appear when Branvil next reads them from the upstream host. Every
+upgrade also binds the GuildBotics workspaces' execution roots.
 
 ### The integrated Hub service
 

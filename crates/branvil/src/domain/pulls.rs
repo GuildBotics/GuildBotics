@@ -22,6 +22,8 @@ use crate::refs;
 use crate::store::{self, Key, Rd, Wtx};
 use crate::util::{self, fold};
 
+pub use crate::model::HostCheck;
+
 /// Patches are cut at this size (`patch_complete: false`).
 const PATCH_LIMIT: usize = 256 << 10;
 
@@ -83,6 +85,10 @@ pub struct PullView {
 pub struct PublishedView {
     /// Where it was published (it stays there if the upstream changes).
     pub provider: String,
+    pub host: String,
+    pub checks: Vec<HostCheck>,
+    pub checks_passed_at: Option<String>,
+    pub merged_at: Option<String>,
     pub repository: String,
     pub account: String,
     pub number: Option<u64>,
@@ -96,9 +102,34 @@ pub struct PublishedView {
     pub auto: bool,
 }
 
-fn published_view(x: &Published) -> PublishedView {
+fn published_view(app: &App, x: &Published) -> PublishedView {
+    let checks_passed_at = ((x.state == "open"
+        || x.state == "merged" && x.merged_head.is_some() && x.merged_head == x.pushed)
+        && x.checks_passed())
+    .then(|| {
+        x.checks
+            .iter()
+            .map(|check| chrono::DateTime::parse_from_rfc3339(check.completed_at.as_deref()?).ok())
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .max()
+            .map(|at| at.to_rfc3339())
+    })
+    .flatten();
     PublishedView {
         provider: x.provider.clone(),
+        host: app
+            .upstream
+            .hosts
+            .get(&x.provider)
+            .map_or_else(|_| x.provider.clone(), |host| host.display_name().into()),
+        checks: x
+            .check_history
+            .values()
+            .flat_map(|runs| runs.values().cloned())
+            .collect(),
+        checks_passed_at,
+        merged_at: x.merged_at.clone(),
         repository: x.repository.clone(),
         account: x.account.clone(),
         number: x.number,
@@ -321,7 +352,7 @@ pub async fn pull_view(app: &App, repo: &Repo, p: &Pull, tips: &Tips) -> AppResu
         closed_at: p.closed_at.clone(),
         merged_at: p.merged_at.clone(),
         merge_sha: p.merge_sha.clone(),
-        upstream: p.upstream.as_ref().map(published_view),
+        upstream: p.upstream.as_ref().map(|x| published_view(app, x)),
         revision: p.revision,
         landing: crate::landing::view(app, repo, p.number, tips).await?,
     })

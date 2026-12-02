@@ -32,9 +32,11 @@ import {
   sessionBars,
   shows,
   ticketGaps,
+  upstreamBars,
   type Gap,
   type Span,
   type TimedBar,
+  MIN_GAP_MS,
 } from "./gaps";
 import { focusSpan, ticks, tickLabel } from "./scale";
 
@@ -51,6 +53,7 @@ type Row = {
   toggle?: { open: boolean; name: string; onToggle: () => void };
   /** The bars of the rows under it laid over each other: unlabelled, as they overlap. */
   summary?: boolean;
+  stack?: boolean;
   /** Moments without length, such as a merge: drawn as marks, not bars. */
   milestones?: { at: number; label: string }[];
 };
@@ -196,7 +199,9 @@ export function barText(t: TFunction, bar: TimedBar, names: Names, day = bar.sta
   const what =
     bar.kind === "job"
       ? t("timeline.bar.job", { job: bar.job })
-      : t(`timeline.bar.${bar.kind}`, { name: names.get(bar.person_id) ?? bar.person_id });
+      : bar.kind === "upstreamCheck"
+        ? t("timeline.bar.upstreamCheck", { host: bar.host, job: bar.job })
+        : t(`timeline.bar.${bar.kind}`, { name: names.get(bar.person_id) ?? bar.person_id });
   const details = [
     t("timeline.bar.time", { start: clock(bar.start, day), end: clock(bar.end, day) }),
   ];
@@ -216,12 +221,25 @@ export function gapLines(
   gap: Gap,
   ticket: TicketTimelineTicket,
   names: Names,
+  bars: TimedBar[] = [],
 ): string[] {
-  const duration = durationText(t, gap.end - gap.start);
+  const heading = gap.mergeHost
+    ? gap.continuing
+      ? "mergeContinuing"
+      : "merge"
+    : gap.continuing
+      ? "continuing"
+      : "label";
   const lines = [
-    gap.continuing
-      ? t("timeline.gap.continuing", { duration, start: clock(gap.start) })
-      : t("timeline.gap.label", { duration, start: clock(gap.start), end: clock(gap.end) }),
+    t(`timeline.gap.${heading}`, {
+      host: gap.mergeHost,
+      duration:
+        gap.end - gap.start < MIN_GAP_MS
+          ? t("timeline.duration.seconds", { seconds: Math.ceil((gap.end - gap.start) / 1000) })
+          : durationText(t, gap.end - gap.start),
+      start: clock(gap.start),
+      end: clock(gap.end),
+    }),
   ];
   const before = gap.before
     ? barText(t, gap.before, names, gap.start)
@@ -240,10 +258,26 @@ export function gapLines(
       const verdict = event.verdict
         ? t(`timeline.verdict.${event.verdict}`, { defaultValue: event.verdict })
         : "";
-      return `${clock(Date.parse(event.at))} ${t(`timeline.events.${event.kind}`, { name, verdict })}`;
+      return {
+        at: Date.parse(event.at),
+        what: t(`timeline.events.${event.kind}`, { name, verdict }),
+      };
     });
-  if (meanwhile.length)
-    lines.push(t("timeline.gap.between", { items: meanwhile.join(t("timeline.separator")) }));
+  for (const bar of bars) {
+    if (
+      bar.kind === "upstreamCheck" &&
+      bar.start === bar.end &&
+      bar.start >= gap.start &&
+      bar.start <= gap.end
+    ) {
+      meanwhile.push({ at: bar.start, what: barText(t, bar, names, gap.start) });
+    }
+  }
+  const between = meanwhile
+    .sort((a, b) => a.at - b.at)
+    .map(({ at, what }) => `${clock(at)} ${what}`);
+  if (between.length)
+    lines.push(t("timeline.gap.between", { items: between.join(t("timeline.separator")) }));
   return lines;
 }
 
@@ -375,12 +409,13 @@ function TimelineChart({
       const reviews = sessionBars(pull.reviews, true);
       const attempts = pull.jobs.flatMap((job) => job.attempts);
       const jobs = jobBars(attempts, now);
+      const checks = upstreamBars(pull, now);
       rows.push({
         key: pull.url,
         ticket: index,
         depth: 1,
         label: <ItemLink url={pull.url} label={pull.label} title={pull.title} />,
-        bars: [...work, ...reviews, ...jobs],
+        bars: [...work, ...reviews, ...jobs, ...checks],
         toggle: toggle(pull.url, `${pull.label} ${pull.title}`),
         summary: true,
         milestones: merges.filter((merge) => merge.url === pull.url),
@@ -410,34 +445,46 @@ function TimelineChart({
             : undefined,
         },
       );
-      if (!open.has(`${pull.url}:ci`)) continue;
-      // The jobs that ended the CI explain its wait; the rest fold into one row.
-      const ending = endingJobs(pull.jobs, now);
-      const jobRow = (job: (typeof pull.jobs)[number], depth: number): Row => ({
-        key: `${pull.url}:ci:${job.name}`,
-        ticket: index,
-        depth,
-        label: job.name,
-        bars: jobBars(job.attempts, now),
-      });
-      for (const job of pull.jobs.filter((job) => ending.has(job.name))) rows.push(jobRow(job, 3));
-      const rest = pull.jobs.filter((job) => !ending.has(job.name));
-      if (!rest.length) continue;
-      const restKey = `${pull.url}:ci:others`;
-      const restLabel = t("timeline.rows.otherJobs", { count: rest.length });
-      rows.push({
-        key: restKey,
-        ticket: index,
-        depth: 3,
-        label: restLabel,
-        bars: jobBars(
-          rest.flatMap((job) => job.attempts),
-          now,
-        ),
-        summary: true,
-        toggle: toggle(restKey, `${pull.label} ${restLabel}`),
-      });
-      if (open.has(restKey)) rows.push(...rest.map((job) => jobRow(job, 4)));
+      if (open.has(`${pull.url}:ci`)) {
+        // The jobs that ended the CI explain its wait; the rest fold into one row.
+        const ending = endingJobs(pull.jobs, now);
+        const jobRow = (job: (typeof pull.jobs)[number], depth: number): Row => ({
+          key: `${pull.url}:ci:${job.name}`,
+          ticket: index,
+          depth,
+          label: job.name,
+          bars: jobBars(job.attempts, now),
+        });
+        for (const job of pull.jobs.filter((job) => ending.has(job.name)))
+          rows.push(jobRow(job, 3));
+        const rest = pull.jobs.filter((job) => !ending.has(job.name));
+        if (rest.length) {
+          const restKey = `${pull.url}:ci:others`;
+          const restLabel = t("timeline.rows.otherJobs", { count: rest.length });
+          rows.push({
+            key: restKey,
+            ticket: index,
+            depth: 3,
+            label: restLabel,
+            bars: jobBars(
+              rest.flatMap((job) => job.attempts),
+              now,
+            ),
+            summary: true,
+            toggle: toggle(restKey, `${pull.label} ${restLabel}`),
+          });
+          if (open.has(restKey)) rows.push(...rest.map((job) => jobRow(job, 4)));
+        }
+      }
+      if (pull.upstream)
+        rows.push({
+          key: `${pull.url}:upstream`,
+          ticket: index,
+          depth: 2,
+          label: pull.upstream.host,
+          bars: checks,
+          stack: true,
+        });
     }
   });
 
@@ -471,6 +518,8 @@ function TimelineChart({
         </div>
         {rows.map((row) => {
           const gaps = tickets[row.ticket]?.gaps ?? [];
+          const visible = row.bars.filter((bar) => shows(bar, day));
+          const lanes = row.stack ? barLanes(visible) : [visible];
           return (
             <div
               key={row.key}
@@ -496,6 +545,7 @@ function TimelineChart({
               </div>
               <div
                 className="timeline-track"
+                style={row.stack ? { minHeight: 12 + 24 * lanes.length } : undefined}
                 data-testid={`track-${row.key}`}
                 onMouseMove={(event) => {
                   const gap = gapUnder(event, gaps);
@@ -516,11 +566,7 @@ function TimelineChart({
                 ))}
                 {activeGap ? (
                   <div
-                    className={
-                      active?.ticket === row.ticket
-                        ? "timeline-gap-band timeline-gap-band-strong"
-                        : "timeline-gap-band"
-                    }
+                    className={`timeline-gap-band${active?.ticket === row.ticket ? " timeline-gap-band-strong" : ""}${activeGap.mergeHost ? " timeline-gap-merge" : ""}`}
                     style={spanStyle(activeGap, day)}
                   />
                 ) : null}
@@ -529,11 +575,19 @@ function TimelineChart({
                       <button
                         type="button"
                         key={gap.start}
-                        className="timeline-gap"
+                        className={
+                          gap.mergeHost ? "timeline-gap timeline-gap-merge" : "timeline-gap"
+                        }
                         data-gap={`${row.ticket}:${index}`}
                         style={spanStyle(gap, day)}
                         aria-pressed={selected?.ticket === row.ticket && selected.gap === index}
-                        aria-label={gapLines(t, gap, tickets[row.ticket].ticket, names).join(" ")}
+                        aria-label={gapLines(
+                          t,
+                          gap,
+                          tickets[row.ticket].ticket,
+                          names,
+                          tickets[row.ticket].bars,
+                        ).join(" ")}
                         onFocus={() => {
                           // Tab moves the selection away from a resting pointer.
                           setHovered(null);
@@ -560,19 +614,21 @@ function TimelineChart({
                     />
                   ))}
                 {/* Only what the span shows: earlier work stays for the gaps' words. */}
-                {row.bars
-                  .filter((bar) => shows(bar, day))
-                  .map((bar) => {
+                {lanes.flatMap((lane, index) =>
+                  lane.map((bar) => {
                     const label = barText(t, bar, names, day.start);
                     const color = colors.get(bar.person_id);
                     return (
                       <div
-                        key={`${bar.kind}:${bar.start}:${bar.person_id}:${bar.job ?? ""}`}
-                        className={
-                          bar.kind === "job" ? "timeline-bar timeline-bar-job" : "timeline-bar"
+                        key={
+                          bar.checkId ??
+                          `${bar.kind}:${bar.start}:${bar.person_id}:${bar.job ?? ""}`
                         }
+                        className={`timeline-bar${bar.job ? " timeline-bar-job" : ""}${bar.kind === "upstreamCheck" ? " timeline-bar-upstream" : ""}`}
+                        data-outcome={bar.kind === "upstreamCheck" ? bar.outcome : undefined}
                         style={{
                           ...spanStyle(bar, day),
+                          ...(row.stack ? { top: 6 + 24 * index, height: 20, bottom: "auto" } : {}),
                           ...(color ? { background: `var(--mantine-color-${color}-filled)` } : {}),
                         }}
                         title={label}
@@ -581,14 +637,15 @@ function TimelineChart({
                       >
                         {row.summary ? null : (
                           <span>
-                            {bar.kind === "job"
+                            {bar.job
                               ? (bar.runner ?? bar.job)
                               : (names.get(bar.person_id) ?? bar.person_id)}
                           </span>
                         )}
                       </div>
                     );
-                  })}
+                  }),
+                )}
               </div>
             </div>
           );
@@ -596,7 +653,13 @@ function TimelineChart({
       </div>
       <div className="timeline-gap-detail" role="status" aria-label={t("timeline.gap.region")}>
         {activeGap && active
-          ? gapLines(t, activeGap, tickets[active.ticket].ticket, names).map((line, index) => (
+          ? gapLines(
+              t,
+              activeGap,
+              tickets[active.ticket].ticket,
+              names,
+              tickets[active.ticket].bars,
+            ).map((line, index) => (
               <Text key={index} size="sm" fw={index === 0 ? 700 : undefined}>
                 {index === 0 ? `${tickets[active.ticket].ticket.label} ${line}` : line}
               </Text>
@@ -651,6 +714,17 @@ export function memberRows(
       bars: elsewhere.filter((bar) => bar.person_id === person),
     })),
   ];
+}
+
+/** Give overlapping upstream runs their own lanes so each remains visible. */
+function barLanes(bars: TimedBar[]): TimedBar[][] {
+  const lanes: TimedBar[][] = [];
+  for (const bar of [...bars].sort((a, b) => a.start - b.start || a.end - b.end)) {
+    const lane = lanes.find((lane) => lane.at(-1)!.end < bar.start);
+    if (lane) lane.push(bar);
+    else lanes.push([bar]);
+  }
+  return lanes;
 }
 
 function jobBars(attempts: TicketTimelineAttempt[], now: number): TimedBar[] {

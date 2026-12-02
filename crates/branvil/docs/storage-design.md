@@ -60,7 +60,7 @@ to remain unchanged when the version stays at the verified version. It runs
 only on default-branch verification and skips the comparison when no verified
 commit exists.
 
-`meta["schema_version"]` is written on creation (currently `54`). The current
+`meta["schema_version"]` is written on creation (currently `55`). The current
 format includes per-pull landing conditions, each merged pull request's original
 reviewed head distinct from its merge commit, and per-head notification and
 automatic failure state. Workspaces record the execution root they are bound
@@ -313,6 +313,9 @@ pull requests a run no longer names were not kept.
 
 The 53 → 54 upgrade initializes `ci_disabled_runners` to an empty list on
 existing CI attempts.
+
+The 54 → 55 upgrade initializes `check_history` on published pull requests.
+The existing `checks` list remains the latest check results for landing.
 
 The 35 → 36 upgrade revokes the tokens GuildBotics kept: those labelled
 `guildbotics` and those labelled `app:<client>`.

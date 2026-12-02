@@ -1,0 +1,4 @@
+ja:
+  upstream_check: "{host} のチェック {job}"
+  upstream_merge_wait: "{host} でのマージ待ち {duration}（{start}〜{end}）"
+  upstream_merge_wait_continuing: "{host} でのマージ待ち {duration}（{start}〜、続いている）"

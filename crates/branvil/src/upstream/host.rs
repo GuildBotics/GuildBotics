@@ -61,6 +61,7 @@ pub struct HostPull {
     pub head_sha: Option<String>,
     /// The commit the merge made, once merged.
     pub merge_sha: Option<String>,
+    pub merged_at: Option<String>,
 }
 
 /// Where a dependency alert stands, in Branvil's words.
@@ -317,6 +318,15 @@ impl Host {
     }
 
     /// The last `tail` bytes of a check run's log and the log's whole size.
+    pub async fn check_history(
+        &self,
+        who: As<'_>,
+        repository: &str,
+        sha: &str,
+    ) -> HostResult<Vec<crate::model::HostCheck>> {
+        each!(self, h => h.check_history(who, repository, sha).await)
+    }
+
     pub async fn check_log(
         &self,
         who: As<'_>,

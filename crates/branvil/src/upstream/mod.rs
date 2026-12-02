@@ -862,7 +862,13 @@ async fn sync_pull(
             match host.read_pull(reader, &setting.repository, n).await {
                 Err(e) => x.error = Some(e.message),
                 Ok(hp) if hp.state == PullState::Merged => {
+                    // A rerun can finish and the host can merge between polls.
+                    if hp.head_sha.is_some() && hp.head_sha == x.pushed {
+                        read_checks(at, reader, &mut x).await;
+                    }
                     x.state = "merged".into();
+                    x.merged_at = hp.merged_at.clone();
+                    x.merged_head = hp.head_sha.clone();
                     x.error = None;
                     let landed = match &hp.merge_sha {
                         Some(sha) if same_place => merged_here(following, reader, sha).await?,
@@ -1031,11 +1037,16 @@ async fn send_changes(
             let base_sha = tips.get(&p.base).cloned().unwrap_or_default();
             let lease = x.pushed.clone().unwrap_or_default();
             match push_branch(at, w, &p.head, head, &lease).await {
-                Pushed::Done => x.record_push(
-                    head.clone(),
-                    crate::model::PushedChecks::Forwarded { base_sha },
-                    at.app.upstream.config.checks_registration_secs,
-                ),
+                Pushed::Done => {
+                    if let Some(old) = x.pushed.clone() {
+                        remember_checks(at, reader, x, &old).await;
+                    }
+                    x.record_push(
+                        head.clone(),
+                        crate::model::PushedChecks::Forwarded { base_sha },
+                        at.app.upstream.config.checks_registration_secs,
+                    );
+                }
                 Pushed::Refused(why) => x.stopped = Some(why),
                 Pushed::Failed(why) => x.error = Some(why),
             }
@@ -1062,11 +1073,45 @@ async fn send_changes(
             Err(e) => x.error = Some(e.message),
         }
     }
-    if let Some(sha) = x.pushed.clone() {
-        match host.checks(reader, &setting.repository, &sha).await {
-            Ok(checks) => x.record_checks(checks),
-            Err(e) => x.error = Some(e.message),
-        }
+    read_checks(at, reader, x).await;
+}
+
+async fn read_checks(at: Place<'_>, reader: As<'_>, x: &mut Published) {
+    let Some(sha) = x.pushed.clone() else {
+        return;
+    };
+    match at.host.checks(reader, &at.setting.repository, &sha).await {
+        Ok(checks) => x.record_checks(checks),
+        Err(e) => x.error = Some(e.message),
+    }
+    remember_checks(at, reader, x, &sha).await;
+    let unfinished: Vec<_> = x
+        .check_history
+        .iter()
+        .filter(|(head, checks)| {
+            **head != sha
+                && checks
+                    .values()
+                    .any(|check| check.started_at.is_some() && check.status != "completed")
+        })
+        .map(|(head, _)| head.clone())
+        .collect();
+    for head in unfinished {
+        remember_checks(at, reader, x, &head).await;
+    }
+}
+
+async fn remember_checks(at: Place<'_>, reader: As<'_>, x: &mut Published, head: &str) {
+    match at
+        .host
+        .check_history(reader, &at.setting.repository, head)
+        .await
+    {
+        Ok(checks) => x.remember_checks(head, checks),
+        Err(e) => tracing::warn!(
+            "upstream: cannot read check history for {head}: {}",
+            e.message
+        ),
     }
 }
 

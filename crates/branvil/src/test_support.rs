@@ -220,6 +220,23 @@ impl Fixture {
         self.running.data.clone()
     }
 
+    /// Seeds a publication where a downstream test has no upstream server.
+    pub async fn seed_publication(&self, repo: &str, number: u64, publication: Value) {
+        let repo = repo.to_owned();
+        let publication = input(publication);
+        self.running
+            .data
+            .app
+            .store
+            .write(move |w| {
+                let repo = crate::domain::repo_by_path(w, &repo)?;
+                crate::domain::pulls::store_published(w, &repo, number, publication, None)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
     pub async fn workspace(&self, name: &str) {
         self.owner
             .repos_create_workspace(input(json!({"name":name})))

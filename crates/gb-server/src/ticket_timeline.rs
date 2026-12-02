@@ -9,7 +9,10 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use branvil::api::{AppResult, MemberApi};
+use branvil::api::{
+    AppResult, MemberApi,
+    pulls::{HostCheck, PublishedView},
+};
 use chrono::{DateTime, Utc};
 use gb_observability::timeline::{iso_timestamp, parse_timestamp};
 use serde_json::{Value, json};
@@ -27,6 +30,20 @@ fn clip_start(bar: &mut Value, started: DateTime<Utc>) {
     if time(bar, "started_at").is_some_and(|at| at < started) {
         bar["started_at"] = started.to_rfc3339().into();
     }
+}
+
+fn utc(at: &str) -> Option<DateTime<Utc>> {
+    parse_timestamp(at).map(|at| at.to_utc())
+}
+
+fn merge_wait(upstream: &PublishedView) -> Option<(DateTime<Utc>, Option<DateTime<Utc>>)> {
+    let start = utc(upstream.checks_passed_at.as_deref()?)?.max(utc(&upstream.published_at)?);
+    let end = match upstream.state.as_str() {
+        "open" => None,
+        "merged" => Some(utc(upstream.merged_at.as_deref()?)?),
+        _ => return None,
+    };
+    end.is_none_or(|end| end > start).then_some((start, end))
 }
 
 pub(crate) async fn read(
@@ -248,6 +265,48 @@ impl Join<'_> {
         Ok(read)
     }
 
+    fn upstream_checks<'a>(
+        &self,
+        upstream: &'a PublishedView,
+        since: DateTime<Utc>,
+    ) -> impl Iterator<Item = (&'a HostCheck, DateTime<Utc>)> + use<'a> {
+        let from = self.from.max(since);
+        let to = self.to;
+        let now = Utc::now();
+        upstream.checks.iter().filter_map(move |check| {
+            let started = utc(check.started_at.as_deref()?)?;
+            let end = match check.completed_at.as_deref() {
+                Some(at) => utc(at)?,
+                None if upstream.state == "open" && check.status == "in_progress" => now,
+                None => return None,
+            };
+            (started <= to && end >= from && end >= started).then_some((check, started.max(since)))
+        })
+    }
+
+    fn upstream_activity(&self, upstream: &PublishedView) -> bool {
+        self.upstream_checks(upstream, self.from).next().is_some()
+            || merge_wait(upstream).is_some_and(|(start, end)| {
+                start <= self.to && end.unwrap_or_else(Utc::now) >= self.from
+            })
+    }
+
+    fn upstream_row(&self, upstream: &PublishedView, since: DateTime<Utc>) -> Value {
+        let checks: Vec<_> = self
+            .upstream_checks(upstream, since)
+            .map(|(check, started)| json!({
+                "id":check.id,"name":check.name,"status":check.status,"conclusion":check.conclusion,
+                "started_at":started,"completed_at":check.completed_at,
+            }))
+            .collect();
+        json!({
+            "host":upstream.host, "checks":checks,
+            "merge_wait":merge_wait(upstream).map(|(start, end)| json!({
+                "started_at":start.to_rfc3339(),"ended_at":end.map(|end| end.to_rfc3339()),
+            })),
+        })
+    }
+
     fn person(&self, account: &str) -> String {
         self.people
             .get(account)
@@ -464,6 +523,7 @@ impl Join<'_> {
                 "state":pull.state,"merged":pull.merged,"person_id":author,
                 "created_at":pull.created_at,"merged_at":pull.merged_at,"closed_at":pull.closed_at,
                 "work":work,"reviews":reviews,
+                "upstream":pull.upstream.as_ref().map(|upstream| self.upstream_row(upstream, started)),
                 "jobs":jobs.into_iter().map(|(name, attempts)| json!({"name":name,"attempts":attempts})).collect::<Vec<_>>()}));
         }
         events.retain(|e| time(e, "at").is_some_and(|at| at >= started && self.within(Some(at))));
@@ -614,7 +674,11 @@ impl Join<'_> {
                     }
                 }
             };
-            if !merged && !ran().await {
+            let upstream = pull
+                .upstream
+                .as_ref()
+                .is_some_and(|upstream| self.upstream_activity(upstream));
+            if !merged && !upstream && !ran().await {
                 continue;
             }
             for link in &pull.tickets {

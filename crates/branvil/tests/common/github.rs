@@ -537,6 +537,7 @@ async fn pull_patch(
 async fn check_runs(
     State((state, _)): State<S>,
     UrlPath((owner, name, sha)): UrlPath<(String, String, String)>,
+    Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
     let mut st = state.lock().unwrap();
@@ -544,7 +545,12 @@ async fn check_runs(
     if record(&mut st, "GET", &path, &headers).is_none() {
         return unauthorized();
     }
-    let runs = st.checks.get(&sha).cloned().unwrap_or_default();
+    let mut runs = st.checks.get(&sha).cloned().unwrap_or_default();
+    if query.get("filter").is_none_or(|v| v != "all") {
+        let mut seen = std::collections::HashSet::new();
+        runs.sort_by_key(|run| std::cmp::Reverse(run["id"].as_u64()));
+        runs.retain(|run| seen.insert(run["name"].as_str().unwrap_or_default().to_owned()));
+    }
     conditional(
         &mut st,
         &headers,
@@ -1013,6 +1019,19 @@ impl FakeGitHub {
     pub fn check(&self, sha: &str, id: u64, name: &str, conclusion: &str, log: &str) {
         self.check_run(sha, id, name, "completed", Some(conclusion));
         self.state.lock().unwrap().logs.insert(id, log.into());
+    }
+
+    pub fn time_check(&self, sha: &str, id: u64, start: &str, end: &str) {
+        let mut state = self.state.lock().unwrap();
+        let run = state
+            .checks
+            .get_mut(sha)
+            .unwrap()
+            .iter_mut()
+            .find(|run| run["id"] == id)
+            .unwrap();
+        run["started_at"] = json!(start);
+        run["completed_at"] = json!(end);
     }
 
     /// Sets check suite `id` of `sha` (a workflow run, say): its status and

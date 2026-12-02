@@ -147,6 +147,7 @@ export const resources = {
           interactive: "{{name}}'s interactive session",
           review: "{{name}}'s review",
           job: "CI job {{job}}",
+          upstreamCheck: "{{host}} check {{job}}",
           ended: "ended: {{outcome}}",
           running: "still running",
           queued: "waiting since {{time}}",
@@ -179,6 +180,8 @@ export const resources = {
           started: "moved into progress ({{time}})",
           between: "Meanwhile: {{items}}",
           region: "Selected wait",
+          merge: "Waiting for a merge on {{host}} for {{duration}} ({{start}}-{{end}})",
+          mergeContinuing: "Waiting for a merge on {{host}} for {{duration}} (since {{start}})",
         },
         events: {
           comment: "{{name}}'s comment",
@@ -205,6 +208,10 @@ export const resources = {
           running: "running",
           success: "success",
           failure: "failure",
+          timed_out: "timed out",
+          action_required: "action required",
+          neutral: "neutral",
+          skipped: "skipped",
           queued: "queued",
           in_progress: "in progress",
           completed: "completed",
@@ -212,6 +219,7 @@ export const resources = {
         duration: {
           hours: "{{hours}} h {{minutes}} min",
           minutes: "{{minutes}} min",
+          seconds: "{{seconds}} s",
         },
       },
       activity: {
@@ -1675,6 +1683,7 @@ export const resources = {
           interactive: "{{name}} の対話",
           review: "{{name}} のレビュー",
           job: "CI のジョブ {{job}}",
+          upstreamCheck: "{{host}} のチェック {{job}}",
           ended: "{{outcome}}で終了",
           running: "実行中",
           queued: "{{time}} から待ち",
@@ -1707,6 +1716,8 @@ export const resources = {
           started: "作業中に移動（{{time}}）",
           between: "あいだ：{{items}}",
           region: "選んだ待ち",
+          merge: "{{host}} でのマージ待ち {{duration}}（{{start}}〜{{end}}）",
+          mergeContinuing: "{{host}} でのマージ待ち {{duration}}（{{start}}〜、続いている）",
         },
         events: {
           comment: "{{name}} のコメント",
@@ -1733,6 +1744,10 @@ export const resources = {
           running: "実行中",
           success: "成功",
           failure: "失敗",
+          timed_out: "時間切れ",
+          action_required: "操作が必要",
+          neutral: "中立",
+          skipped: "対象外",
           queued: "待ち",
           in_progress: "実行中",
           completed: "完了",
@@ -1740,6 +1755,7 @@ export const resources = {
         duration: {
           hours: "{{hours}} 時間 {{minutes}} 分",
           minutes: "{{minutes}} 分",
+          seconds: "{{seconds}} 秒",
         },
       },
       activity: {

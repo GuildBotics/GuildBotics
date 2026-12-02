@@ -1462,6 +1462,79 @@ async fn a_workflow_run_that_failed_without_a_job_is_a_failed_check() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn publication_keeps_reruns_and_previous_heads_without_using_them_for_landing() {
+    let (w, gh) = followed().await;
+    with_aiko_account(&w).await;
+    let head = w.push_change("feat", "f.txt", "one");
+    let n = w.open_pull("feat", json!([])).await["number"]
+        .as_u64()
+        .unwrap();
+    let (status, published) = publish(&w, n).await;
+    assert_eq!(status, StatusCode::OK);
+    let number = published["upstream"]["number"].as_u64().unwrap();
+    let path = format!("{}/pulls/{n}", w.repo_path());
+
+    let cancelled_at = "2026-10-15T08:11:54Z";
+    let success_at = "2026-10-15T08:17:00Z";
+    gh.check(&head, 41, "clippy-macos", "cancelled", "");
+    gh.time_check(&head, 41, "2026-10-15T07:58:00Z", cancelled_at);
+    refresh(&w).await;
+    let before = w.server.ok(&path, &w.aiko).await;
+    assert_eq!(before["upstream"]["host"], "GitHub");
+    assert_eq!(before["upstream"]["checks"][0]["conclusion"], "cancelled");
+    assert!(before["upstream"]["checks_passed_at"].is_null());
+
+    gh.check(&head, 42, "clippy-macos", "success", "");
+    gh.time_check(&head, 42, "2026-10-15T08:13:00Z", success_at);
+    refresh(&w).await;
+    let after = w.server.ok(&path, &w.aiko).await;
+    assert_eq!(after["upstream"]["checks"][0]["completed_at"], cancelled_at);
+    assert_eq!(after["upstream"]["checks"][1]["completed_at"], success_at);
+    assert_eq!(
+        after["upstream"]["checks_passed_at"],
+        "2026-10-15T08:17:00+00:00"
+    );
+    let checks = w.server.ok(&format!("{path}/checks"), &w.aiko).await;
+    let github: Vec<_> = checks["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|check| check["name"] == "github/clippy-macos")
+        .collect();
+    assert_eq!(github.len(), 1, "{checks}");
+    assert_eq!(github[0]["conclusion"], "success");
+
+    let new_head = w.push_change("feat", "f.txt", "two");
+    refresh(&w).await;
+    let after_push = w.server.ok(&path, &w.aiko).await;
+    assert_eq!(after_push["upstream"]["pushed"], new_head);
+    assert_eq!(
+        after_push["upstream"]["checks"],
+        after["upstream"]["checks"]
+    );
+    assert!(after_push["upstream"]["checks_passed_at"].is_null());
+
+    // The last run finishes and GitHub merges between two polls.
+    gh.check(&new_head, 43, "clippy-macos", "success", "");
+    gh.time_check(
+        &new_head,
+        43,
+        "2026-10-15T08:20:00Z",
+        "2026-10-15T08:27:00Z",
+    );
+    gh.squash_merge(GH, number);
+    refresh(&w).await;
+    let merged = w.server.ok(&path, &w.aiko).await;
+    assert_eq!(merged["upstream"]["checks"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        merged["upstream"]["checks_passed_at"],
+        "2026-10-15T08:27:00+00:00"
+    );
+    assert_eq!(merged["upstream"]["merged_at"], "2026-10-16T00:00:00Z");
+    assert_ne!(merged["merged_at"], merged["upstream"]["merged_at"]);
+}
+
 async fn set_account(w: &World, name: &str, token: &str) {
     let (st, v) = w
         .server

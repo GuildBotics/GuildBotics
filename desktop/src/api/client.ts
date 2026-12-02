@@ -1323,6 +1323,19 @@ export type TicketTimelineEvent = {
   verdict?: string;
 };
 
+export type TicketTimelineUpstream = {
+  host: string;
+  checks: {
+    id: string;
+    name: string;
+    started_at: string;
+    completed_at: string | null;
+    status: string;
+    conclusion: string | null;
+  }[];
+  merge_wait: { started_at: string; ended_at: string | null } | null;
+};
+
 export type TicketTimelinePull = {
   url: string;
   label: string;
@@ -1336,6 +1349,7 @@ export type TicketTimelinePull = {
   work: TicketTimelineBar[];
   reviews: TicketTimelineBar[];
   jobs: { name: string; attempts: TicketTimelineAttempt[] }[];
+  upstream: TicketTimelineUpstream | null;
 };
 
 export type TicketTimelineTicket = {
