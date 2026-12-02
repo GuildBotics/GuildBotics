@@ -3650,7 +3650,6 @@ pre {
 
   .unmet-requirements {
     max-inline-size: 9rem;
-    font-size: calc(var(--mantine-font-size-xs) * 0.75);
   }
 
   .pull-list > .empty-row {

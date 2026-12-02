@@ -158,11 +158,14 @@ for (const locale of ["en-US", "ja-JP"]) {
             const summary = cells[3].querySelector<HTMLElement>(".unmet-requirements");
             if (summary) {
               const style = getComputedStyle(summary);
-              const badge = getComputedStyle(cells[3].querySelector(".mantine-Badge-label")!);
+              // The updated timestamp uses the same Mantine xs and dimmed text styles.
+              const timestamp = getComputedStyle(cells[7]);
               if (style.whiteSpace !== "nowrap" || style.textOverflow !== "ellipsis")
                 issues.push("requirements can wrap");
-              if (parseFloat(style.fontSize) >= parseFloat(badge.fontSize))
-                issues.push("requirements are larger than the badge");
+              if (style.fontSize !== timestamp.fontSize || style.color !== timestamp.color)
+                issues.push("requirements do not use the list's xs dimmed text style");
+              if (summary.getBoundingClientRect().bottom > row.getBoundingClientRect().bottom)
+                issues.push("requirements overflow their row");
               if (
                 summary.getBoundingClientRect().right >
                 cells[3].getBoundingClientRect().right + 1
