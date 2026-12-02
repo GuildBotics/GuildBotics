@@ -31,6 +31,8 @@ import { MergeCard, PublishCard } from "./pull/Landing";
 import { LandingJourney } from "./pull/LandingStatus";
 import { Tickets } from "./pull/Tickets";
 
+type TextSnapshot = { value: string; revision: number };
+
 export function PullView({
   repo,
   number,
@@ -51,14 +53,34 @@ export function PullView({
   const files = usePullFiles(repo, number, pull.data?.head_sha);
   const kindOf = useMemberKinds();
   const [filesOpen, setFilesOpen] = useState<{ focus: string | null } | null>(null);
-  const [bodyRevision, setBodyRevision] = useState<number | null>(null);
+  const [bodyEdit, setBodyEdit] = useState<TextSnapshot | null>(null);
   const [check, setCheck] = useState<CheckTarget | null>(openJob ? { attemptId: openJob } : null);
   const refresh = () => void client.invalidateQueries({ queryKey: keys.pull(repo, number) });
   const people = usePeople();
 
   const updateText = useMutation({
-    mutationFn: (patch: { title?: string; body?: string; revision: number }) =>
-      api.pulls.update(repo, number, patch),
+    mutationFn: async ({
+      field,
+      value,
+      original,
+    }: {
+      field: "title" | "body";
+      value: string;
+      original: TextSnapshot;
+    }) => {
+      const save = (revision: number) =>
+        api.pulls.update(repo, number, { [field]: value, revision });
+      try {
+        return await save(original.revision);
+      } catch (error) {
+        if (!isApiError(error, "conflict")) throw error;
+        // The revision covers the whole PR. Retry only if this text is still
+        // the one the editor opened, and guard the retry against another write.
+        const latest = await api.pulls.get(repo, number);
+        if (latest[field] !== original.value || latest.revision === original.revision) throw error;
+        return save(latest.revision);
+      }
+    },
     onSuccess: (p) => client.setQueryData(keys.pull(repo, number), p),
     onSettled: () => client.invalidateQueries({ queryKey: keys.pull(repo, number) }),
   });
@@ -109,8 +131,14 @@ export function PullView({
             prefix={pr.label}
             value={pr.title}
             pending={updateText.isPending}
-            onSave={(title) => updateText.mutateAsync({ title, revision: pr.revision })}
-            error={updateText.variables?.title !== undefined && editError}
+            onSave={(value) =>
+              updateText.mutateAsync({
+                field: "title",
+                value,
+                original: { value: pr.title, revision: pr.revision },
+              })
+            }
+            error={updateText.variables?.field === "title" && editError}
           />
         }
         meta={
@@ -170,31 +198,31 @@ export function PullView({
       <Post
         head={
           <PostHead author={pr.author} kind={kindOf(pr.author)} at={pr.created_at}>
-            {bodyRevision === null && (
+            {bodyEdit === null && (
               <EditPencil
                 label={t("ticket.editBody")}
-                onClick={() => setBodyRevision(pr.revision)}
+                onClick={() => setBodyEdit({ value: pr.body, revision: pr.revision })}
               />
             )}
           </PostHead>
         }
       >
         <section aria-label={t("pull.description")}>
-          {bodyRevision !== null ? (
+          {bodyEdit !== null ? (
             <>
               <BodyEditor
-                value={pr.body}
+                value={bodyEdit.value}
                 label={t("pull.description")}
                 pending={updateText.isPending}
-                onCancel={() => setBodyRevision(null)}
-                onSave={(body) =>
-                  void updateText.mutateAsync({ body, revision: bodyRevision }).then(
-                    () => setBodyRevision(null),
+                onCancel={() => setBodyEdit(null)}
+                onSave={(value) =>
+                  void updateText.mutateAsync({ field: "body", value, original: bodyEdit }).then(
+                    () => setBodyEdit(null),
                     () => undefined,
                   )
                 }
               />
-              {updateText.variables?.body !== undefined && editError}
+              {updateText.variables?.field === "body" && editError}
             </>
           ) : pr.body.trim() ? (
             <Markdown repo={repo} source={pr.body} />

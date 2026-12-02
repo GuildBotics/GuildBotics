@@ -311,50 +311,93 @@ it("shows unavailable evidence on merges that predate merge check recording", as
 });
 
 describe("pull request detail actions", () => {
-  it("edits the title and body in place without an upstream", async () => {
-    let current = pull({ body: "Original description", revision: 3 });
-    const fake = fakeApi(
-      pullRoutes({
-        [`GET ${P}`]: () => json(200, current),
-        [`PATCH ${P}`]: (req) => {
-          current = {
-            ...current,
-            ...(req.body as Partial<typeof current>),
-            revision: current.revision + 1,
-          };
-          return json(200, current);
-        },
-      }),
-    );
-    const user = userEvent.setup();
-    renderApp("/workspaces/acme/repos/demo/pulls/3");
+  it.each(["title", "body", "reviewer"] as const)(
+    "saves an open text editor after changing the %s on the same page",
+    async (first) => {
+      let current = pull({ body: "Original description", revision: 3 });
+      const fake = fakeApi(
+        pullRoutes({
+          "GET /api/v1/members": json(200, {
+            items: [
+              { name: "ken", display_name: "Ken", kind: "agent", accounts: [], reviewers: [] },
+            ],
+            next_cursor: null,
+          }),
+          [`GET ${P}`]: () => json(200, current),
+          [`PUT ${P}/reviewers/ken`]: () => {
+            current = {
+              ...current,
+              revision: current.revision + 1,
+              review_states: [{ member: "ken", requested: true, verdict: null, outdated: false }],
+            };
+            return json(200, current);
+          },
+          [`PATCH ${P}`]: (req) => {
+            const patch = req.body as { title?: string; body?: string; revision: number };
+            if (patch.revision !== current.revision) {
+              return apiError(409, "conflict", "Revision mismatch.");
+            }
+            current = { ...current, ...patch, revision: current.revision + 1 };
+            return json(200, current);
+          },
+        }),
+      );
+      const user = userEvent.setup();
+      renderApp("/workspaces/acme/repos/demo/pulls/3");
+      const heading = await screen.findByRole("heading", { name: "!3 Fix login" });
+      const description = within(screen.getByRole("region", { name: "Description" }));
+      const changes = { title: "Fix session expiry", body: "New description" };
+      await user.click(screen.getByRole("button", { name: "Edit the body" }));
+      const body = description.getByRole("textbox");
+      await user.clear(body);
+      await user.type(body, changes.body);
+      const bodySave = description.getByRole("button", { name: "Save" });
 
-    await user.click(await screen.findByRole("heading", { name: "!3 Fix login" }));
-    const title = screen.getByRole("textbox", { name: "Title" });
-    await user.clear(title);
-    await user.type(title, "Fix session expiry");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByRole("heading", { name: "!3 Fix session expiry" })).toBeVisible();
+      if (first === "reviewer") {
+        await user.click(screen.getByRole("button", { name: /^Reviewers:/ }));
+        await user.click(await screen.findByRole("menuitem", { name: /^ken/ }));
+        await screen.findByRole("button", { name: /^Reviewers: ken/ });
+        await user.keyboard("{Escape}");
+        await user.click(bodySave);
+      } else {
+        await user.click(heading);
+        const title = screen.getByRole("textbox", { name: "Title" });
+        await user.clear(title);
+        await user.type(title, changes.title);
+        const titleSave = within(title.closest("form")!).getByRole("button", { name: "Save" });
+        if (first === "title") {
+          await user.click(titleSave);
+          await screen.findByRole("heading", { name: `!3 ${changes.title}` });
+          await user.click(bodySave);
+        } else {
+          await user.click(bodySave);
+          await waitFor(() => expect(body).not.toBeInTheDocument());
+          await user.click(titleSave);
+        }
+        expect(await screen.findByRole("heading", { name: `!3 ${changes.title}` })).toBeVisible();
+      }
 
-    await user.click(screen.getByRole("button", { name: "Edit the body" }));
-    const description = screen.getByRole("region", { name: "Description" });
-    await user.clear(within(description).getByRole("textbox"));
-    await user.type(within(description).getByRole("textbox"), "New description");
-    await user.click(within(description).getByRole("button", { name: "Save" }));
-    expect(await within(description).findByText("New description")).toBeVisible();
-    expect(fake.calls("PATCH", P).map((r) => r.body)).toEqual([
-      { title: "Fix session expiry", revision: 3 },
-      { body: "New description", revision: 4 },
-    ]);
-  });
+      await waitFor(() => expect(body).not.toBeInTheDocument());
+      expect(description.getByText(changes.body)).toBeVisible();
+      const field = first === "body" ? "title" : "body";
+      expect(fake.calls("PATCH", P).map((r) => r.body)).toEqual([
+        ...(first === "reviewer" ? [] : [{ [first]: changes[first], revision: 3 }]),
+        { [field]: changes[field], revision: 3 },
+        { [field]: changes[field], revision: 4 },
+      ]);
+    },
+  );
 
   it.each(["title", "body"] as const)(
-    "uses the revision at the start of a %s edit",
+    "retains a %s draft when someone else changed the same field",
     async (field) => {
       const original = pull({ body: "Initial description", revision: 3 });
       const fake = fakeApi(
         pullRoutes({
-          [`GET ${P}`]: [json(200, original), json(200, { ...original, revision: 4 })],
+          [`GET ${P}`]: [
+            json(200, original),
+            json(200, { ...original, [field]: "Another edit", revision: 4 }),
+          ],
           [`PATCH ${P}`]: apiError(409, "conflict", "Revision mismatch."),
         }),
       );
@@ -380,7 +423,9 @@ describe("pull request detail actions", () => {
         dictionaries.en["settings.conflict"],
       );
       expect(editor).toHaveValue("Retained edit");
-      expect(fake.calls("PATCH", P)[0]?.body).toEqual({ [field]: "Retained edit", revision: 3 });
+      expect(fake.calls("PATCH", P).map((r) => r.body)).toEqual([
+        { [field]: "Retained edit", revision: 3 },
+      ]);
     },
   );
 
