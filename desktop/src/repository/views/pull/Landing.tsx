@@ -1,12 +1,12 @@
 // How a pull request lands: merged here, or, in a repository with an upstream,
 // published to the upstream host and merged there by people.
 
-import { Anchor, Button, Card, Group, Stack, Text } from "@mantine/core";
+import { Button, Card, Group, Stack, Text } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CloudUpload, GitMerge, Users } from "lucide-react";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
-import type { PullRequest, Repository, Upstream } from "../../api/types";
+import type { Published, PullRequest, Repository, Upstream } from "../../api/types";
 import {
   ErrorMessage,
   errorText,
@@ -82,19 +82,13 @@ export function MergeCard({ pull, repo }: { pull: PullRequest; repo: Repository 
   );
 }
 
-/** The host's copy of a published pull request: its link and state, and why sending stopped or failed. */
-function PublishedState({ pull }: { pull: PullRequest }) {
+/** The state of the upstream copy and why sending stopped or failed. */
+function PublishedState({ publication: x }: { publication: Published }) {
   const t = useT();
-  const x = pull.upstream;
-  if (!x) return null;
   return (
     <Stack gap={6}>
       <Group gap="xs">
-        {x.url ? (
-          <Anchor href={x.url} target="_blank" rel="noopener noreferrer" size="sm">
-            {x.repository}#{x.number}
-          </Anchor>
-        ) : (
+        {!x.url && (
           <Text size="sm" c="dimmed">
             {t("publish.noPullYet")}
           </Text>
@@ -173,7 +167,7 @@ export function PublishCard({
             repository: upstream.repository,
           })}
         </Text>
-        {x && <PublishedState pull={pull} />}
+        {x && <PublishedState publication={x} />}
         {!published &&
           (preview.isError ? (
             <ErrorMessage error={preview.error} />

@@ -119,6 +119,7 @@ export function PullView({
     ? { base: pr.base, defaultBranch: repository.data.default_branch }
     : undefined;
   const state = pr.merged ? "merged" : pr.state;
+  const upstreamPull = pr.upstream;
   const workspace = repo.split("/")[0] as string;
   const fileItems = files.data?.items;
 
@@ -150,6 +151,23 @@ export function PullView({
             <Anchor component={Link} to={href.repo(repo)} size="sm" title={t("pull.repoPulls")}>
               {repo}
             </Anchor>
+            {upstreamPull?.url && (
+              <>
+                <Text span c="dimmed">
+                  ·
+                </Text>
+                <Anchor
+                  href={upstreamPull.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  size="sm"
+                  style={{ overflowWrap: "anywhere" }}
+                >
+                  {upstreamPull.host} {upstreamPull.repository}
+                  {upstreamPull.number !== null && `#${upstreamPull.number}`}
+                </Anchor>
+              </>
+            )}
             <Text span c="dimmed">
               ·
             </Text>

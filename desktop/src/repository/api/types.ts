@@ -322,6 +322,7 @@ export interface Landing {
 export interface Published {
   /** Where it was published; it stays there if the repository's upstream changes. */
   provider: string;
+  host: string;
   repository: string;
   /** The member whose account posts it there (the author). */
   account: string;

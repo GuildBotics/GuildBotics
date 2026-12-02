@@ -1778,6 +1778,7 @@ describe("pull request review", () => {
     const published = pull({
       upstream: {
         provider: "github",
+        host: "GitHub",
         repository: "octo/demo",
         account: "aiko",
         number: 42,
@@ -1808,21 +1809,95 @@ describe("pull request review", () => {
     expect(within(preview).getByText(/Closes #7/)).toBeInTheDocument();
     expect(within(preview).getByText("Posted on GitHub as aiko-bot.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Merge (fast-forward)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "GitHub octo/demo#42" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Publish to GitHub" }));
     await waitFor(() => expect(fake.calls("POST", `${P}/publish`)).toHaveLength(1));
     expect(fake.calls("POST", `${P}/publish`)[0]?.body).toEqual({
       expected_head: HEAD,
       expected_base: BASE,
     });
-    expect(await screen.findByRole("link", { name: "octo/demo#42" })).toHaveAttribute(
-      "href",
-      "https://github.com/octo/demo/pull/42",
-    );
+    const upstreamLink = await screen.findByRole("link", { name: "GitHub octo/demo#42" });
+    expect(upstreamLink.closest(".page-meta")).toBeInTheDocument();
+    expect(upstreamLink).toHaveAttribute("href", "https://github.com/octo/demo/pull/42");
+    expect(upstreamLink).toHaveAttribute("target", "_blank");
+    expect(upstreamLink).toHaveAttribute("rel", "noopener noreferrer");
+    expect(
+      within(screen.getByRole("region", { name: "Publish to GitHub" })).queryByRole("link", {
+        name: /octo\/demo#42/,
+      }),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByText(
         "Published. People review and merge it on GitHub; the merge is brought back here.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it.each(["open", "closed", "merged"] as const)(
+    "keeps the previously published PR in the heading when its state is %s",
+    async (state) => {
+      fakeApi(
+        pullRoutes({
+          [`GET ${P}`]: json(
+            200,
+            pull({
+              state: state === "merged" ? "closed" : state,
+              merged: state === "merged",
+              upstream: {
+                provider: "github",
+                host: "GitHub",
+                repository: "octo/previous",
+                account: "aiko",
+                number: 7,
+                url: "https://github.com/octo/previous/pull/7",
+                state,
+                pushed: HEAD,
+                published_at: "2026-10-16T00:00:00Z",
+                error: null,
+                stopped: null,
+                auto: false,
+              },
+            }),
+          ),
+        }),
+      );
+      renderApp("/workspaces/acme/repos/demo/pulls/3");
+      const link = await screen.findByRole("link", { name: "GitHub octo/previous#7" });
+      expect(link.closest(".page-meta")).toBeInTheDocument();
+      expect(link).toHaveAttribute("href", "https://github.com/octo/previous/pull/7");
+    },
+  );
+
+  it("shows that the branch was pushed while the upstream PR has no URL", async () => {
+    fakeApi(
+      pullRoutes({
+        "GET /api/v1/repos/acme/demo": UPSTREAM_REPO,
+        [`GET ${P}/publish`]: json(200, PREVIEW),
+        [`GET ${P}`]: json(
+          200,
+          pull({
+            upstream: {
+              provider: "github",
+              host: "GitHub",
+              repository: "octo/demo",
+              account: "aiko",
+              number: null,
+              url: null,
+              state: "none",
+              pushed: HEAD,
+              published_at: "2026-10-16T00:00:00Z",
+              error: null,
+              stopped: null,
+              auto: false,
+            },
+          }),
+        ),
+        [`GET ${P}/checks`]: json(200, CHECKS),
+      }),
+    );
+    renderApp("/workspaces/acme/repos/demo/pulls/3");
+    expect(await screen.findByText("branch pushed, pull request not opened yet")).toBeVisible();
+    expect(screen.queryByRole("link", { name: /GitHub octo\/demo/ })).not.toBeInTheDocument();
   });
 
   it("does not publish when the author has no account there, and says where to set it", async () => {
@@ -1850,6 +1925,7 @@ describe("pull request review", () => {
             landing: landing({ next: "owner_publish" }),
             upstream: {
               provider: "github",
+              host: "GitHub",
               repository: "octo/demo",
               account: "aiko",
               number: 42,

@@ -498,6 +498,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
         url: "https://host.test/pull/4",
         state: "open",
         pushed: HEAD,
+        host: "GitHub",
         published_at: "now",
         stopped: "host refused",
         error: null,

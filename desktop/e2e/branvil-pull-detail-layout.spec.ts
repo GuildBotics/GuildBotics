@@ -13,8 +13,16 @@ const repo = {
   default_branch: "main",
   labels: [],
   auto_land: false,
-  upstream: null,
 };
+const upstream = {
+  provider: "github",
+  host: "GitHub",
+  repository: "example-project/search-demo",
+  url: "https://github.com/example-project/search-demo",
+  reader: { member: "dev", chosen: false },
+  following: { tip: base, checked_at: null, followed_at: null, error: null, stopped: null },
+};
+const publishedUrl = upstream.url + "/pull/42";
 const ticket = {
   key: "12",
   repository: repoPath,
@@ -37,7 +45,8 @@ const ticket = {
 const title = "検索結果の件数を表示する";
 const pageOf = (items: unknown[]) => ({ items, next_cursor: null });
 
-async function fixture(page: Page, origin: string) {
+async function fixture(page: Page, origin: string, published = false) {
+  const repository = { ...repo, upstream: published ? upstream : null };
   const linked = { ...ticket, url: origin + pagePath + "/tickets/12" };
   const pull = {
     url: origin + pagePath + "/pulls/3",
@@ -48,7 +57,7 @@ async function fixture(page: Page, origin: string) {
     body: "検索結果を更新すると、フォームの下に一致した項目の件数を表示します。",
     state: "open",
     merged: false,
-    draft: true,
+    draft: !published,
     head: "search-count",
     head_sha: head,
     base: "main",
@@ -60,24 +69,41 @@ async function fixture(page: Page, origin: string) {
     review_states: [],
     tickets: [{ url: linked.url, closes: true }],
     unanswered: [],
-    upstream: null,
+    upstream: published
+      ? {
+          provider: upstream.provider,
+          host: upstream.host,
+          repository: upstream.repository,
+          url: publishedUrl,
+          number: 42,
+          account: "dev",
+          state: "open",
+          pushed: head,
+          published_at: at,
+          error: null,
+          stopped: null,
+          auto: false,
+        }
+      : null,
     revision: 1,
-    landing: {
-      next: "conditions",
-      blockers: [
-        { code: "draft", jobs: [] },
-        { code: "approvals", jobs: [], count: 0, required: 1 },
-        { code: "head_checks", jobs: ["browser-tests"] },
-      ],
-    },
+    landing: published
+      ? { next: "host_checks", host_url: publishedUrl, blockers: [] }
+      : {
+          next: "conditions",
+          blockers: [
+            { code: "draft", jobs: [] },
+            { code: "approvals", jobs: [], count: 0, required: 1 },
+            { code: "head_checks", jobs: ["browser-tests"] },
+          ],
+        },
   };
   const endpoints = new Map<string, unknown>([
     ["/session", { me: { name: "owner", kind: "owner" }, csrf: "fixture-local" }],
     ["/workspaces", pageOf([{ name: "acme", lanes: [] }])],
     ["/members", pageOf([])],
     ["/admin/diagnostics", {}],
-    ["/repos", pageOf([repo])],
-    [`/repos/${repoPath}`, repo],
+    ["/repos", pageOf([repository])],
+    [`/repos/${repoPath}`, repository],
     [`/repos/${repoPath}/tickets/12`, linked],
     [`/repos/${repoPath}/tickets/12/comments`, pageOf([])],
     [`/repos/${repoPath}/tickets/12/pulls`, pageOf([{ ...pull, closes: true }])],
@@ -106,7 +132,7 @@ async function fixture(page: Page, origin: string) {
           {
             name: "browser-tests",
             status: "completed",
-            conclusion: "failure",
+            conclusion: published ? "success" : "failure",
             attempt_id: "attempt_fixture",
             attempt: 1,
             runner: "linux",
@@ -176,7 +202,7 @@ for (const colorScheme of ["light", "dark"] as const) {
           true,
         );
 
-        const capture = async (screen: "pull" | "ticket") => {
+        const capture = async (screen: "pull" | "ticket" | "published") => {
           const file = `detail-${screen}-${width}.png`;
           await page.screenshot({
             path: process.env.GUILDBOTICS_SCREENSHOT_DIR
@@ -208,6 +234,19 @@ for (const colorScheme of ["light", "dark"] as const) {
         await link.click();
         await expect(page.getByRole("heading", { name: `#12 ${ticket.title}` })).toBeVisible();
         if (colorScheme === "light") await capture("ticket");
+
+        await page.unroute("**/api/v1/**");
+        await fixture(page, baseURL!, true);
+        await page.goto(pagePath + "/pulls/3");
+        const publishedLink = page.locator(".page-meta").getByRole("link", {
+          name: `${upstream.host} ${upstream.repository}#42`,
+        });
+        await expect(publishedLink).toBeInViewport();
+        await expect(publishedLink).toHaveAttribute("href", publishedUrl);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+        if (colorScheme === "light") await capture("published");
       });
     }
   });
