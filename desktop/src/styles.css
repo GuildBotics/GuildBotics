@@ -3638,15 +3638,18 @@ pre {
     grid-template-columns: subgrid;
   }
 
-  .unmet-requirements {
-    max-width: 12em;
-    white-space: normal;
+  .pull-cols.list-row {
+    block-size: 3.375rem;
   }
 
-  /* A name moves to the next line whole; only a name longer than the list wraps inside itself. */
-  .unmet-requirement {
-    display: inline-block;
-    max-width: 100%;
+  .pull-list-state {
+    align-items: flex-start;
+    align-self: start;
+    display: flex;
+  }
+
+  .unmet-requirements {
+    max-inline-size: 9rem;
   }
 
   .pull-list > .empty-row {

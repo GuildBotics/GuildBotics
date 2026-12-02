@@ -123,7 +123,7 @@ export function PullsView({ workspace, repo }: { workspace: string; repo: string
           <div className="list pull-list" role="table" aria-label={t("pulls.title")}>
             <div className="list-header pull-cols" role="row">
               <span role="columnheader">{t("pulls.repository")}</span>
-              <span role="columnheader">PR</span>
+              <span role="columnheader">{t("pulls.number")}</span>
               <span role="columnheader">{t("ticket.title")}</span>
               <span role="columnheader">{t("pulls.state")}</span>
               <span role="columnheader">{t("ci.label")}</span>
@@ -156,8 +156,10 @@ export function PullsView({ workspace, repo }: { workspace: string; repo: string
                     <span className="mono" role="cell">
                       {p.label}
                     </span>
-                    <span role="cell">{p.title}</span>
-                    <span role="cell">
+                    <span className="list-line" role="cell" title={p.title}>
+                      {p.title}
+                    </span>
+                    <span className="pull-list-state" role="cell">
                       {s !== "open" ? (
                         <StateBadge tone={s === "closed" ? "neutral" : "success"}>
                           {t(`pull.state.${s}`)}

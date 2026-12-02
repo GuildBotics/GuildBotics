@@ -1,9 +1,9 @@
 import { href } from "../../router/routes";
-import { Fragment } from "react";
-import { Anchor, Badge, Card, Group, Stack, Text } from "@mantine/core";
+import { Anchor, Card, Group, Stack, Text } from "@mantine/core";
 import { Check, Cloud, GitBranch, GitMerge, ListChecks, X } from "lucide-react";
 import type { PullRequest, Repository } from "../../api/types";
 import { useT, type MessageKey } from "../../i18n";
+import { StateBadge } from "../../components/common";
 import { useChecks } from "../../query/hooks";
 
 export type CheckState =
@@ -222,7 +222,6 @@ export function JourneyBadge({
   const t = useT();
   const l = pull.landing;
   const details = useBlockerDetails(pull, load);
-  const { at, mark } = whereabouts(pull, repo, false);
   const unmet = l?.next === "conditions" ? l.blockers : [];
   const text =
     !l || l.next === "conditions"
@@ -242,28 +241,16 @@ export function JourneyBadge({
             ? "warning"
             : "neutral";
   const badge = (
-    <Badge color={color} variant="light" size="sm" title={title} data-stop={at} data-state={mark}>
+    <StateBadge tone={color} title={title}>
       {pull.base === repo.default_branch ? text : `${pull.base} · ${text}`}
-    </Badge>
+    </StateBadge>
   );
   if (!unmet.length) return badge;
-  // The unmet requirements wrap under the state between names instead of widening the list's column.
-  // Each name keeps its separator mark so a line never starts with it; only spacing stays outside.
-  const and = t("landing.badge.and");
-  const separator = and.trimEnd();
   return (
     <Stack component="span" gap={2} align="flex-start">
       {badge}
-      <Text span size="xs" c="dimmed" className="unmet-requirements" title={title}>
-        {unmet.map((b, i) => (
-          <Fragment key={b.code}>
-            {i > 0 && and.slice(separator.length)}
-            <span className="unmet-requirement">
-              {t(blockerName(b.code))}
-              {i < unmet.length - 1 && separator}
-            </span>
-          </Fragment>
-        ))}
+      <Text span size="xs" c="dimmed" truncate className="unmet-requirements" title={title}>
+        {unmet.map((b) => t(blockerName(b.code))).join(t("landing.badge.and"))}
       </Text>
     </Stack>
   );
