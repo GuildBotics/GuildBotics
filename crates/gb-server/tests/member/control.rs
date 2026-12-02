@@ -889,6 +889,10 @@ async fn ticket_completion_records_work_outcome_with_run_identity() {
         (false, "none"),
         (true, "none"),
         (true, "open"),
+        (false, "open"),
+        (false, "closes"),
+        (false, "other_author"),
+        (false, "closed"),
         (true, "merged"),
         (true, "closed"),
     ] {
@@ -900,9 +904,36 @@ async fn ticket_completion_records_work_outcome_with_run_identity() {
         let ticket = services.ticket(&format!("Outcome {remains}-{link}")).await;
         if link != "none" {
             let pull = services
-                .pull(&format!("feature-{link}"), true, &[&ticket])
+                .pull(
+                    &format!("feature-{remains}-{link}"),
+                    link != "other_author",
+                    &[&ticket],
+                )
                 .await;
-            if link == "merged" {
+            if matches!(link, "closes" | "open") {
+                let closes = link == "closes";
+                let mut links = vec![TicketLink {
+                    url: ticket.clone(),
+                    closes,
+                }];
+                if !closes {
+                    links.push(TicketLink {
+                        url: services.ticket("Another ticket closed by this PR").await,
+                        closes: true,
+                    });
+                }
+                services
+                    .code
+                    .update_pull_request(
+                        &pull,
+                        UpdatePullRequest {
+                            tickets: Some(links),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+            } else if link == "merged" {
                 let view = services.code.pull_view(&pull).await.unwrap();
                 services
                     .fixture
@@ -948,13 +979,29 @@ async fn ticket_completion_records_work_outcome_with_run_identity() {
         c.record("ticket comment", false, &json!({"target":{"url":ticket}}))
             .unwrap();
         let result = c.command(&command, "summary").await;
-        if remains && link != "open" {
-            assert!(matches!(
-                result,
-                Err(MemberError::Capability(
-                    "capabilities.task_runs.work_remains_open_pr"
-                ))
-            ));
+        let refusal = if remains && link != "open" {
+            Some("capabilities.task_runs.work_remains_open_pr")
+        } else if !remains && link == "open" {
+            Some("capabilities.task_runs.closing_link_required")
+        } else {
+            None
+        };
+        if let Some(key) = refusal {
+            assert!(
+                matches!(result, Err(MemberError::Capability(actual)) if actual == key),
+                "{result:?}"
+            );
+            if key == "capabilities.task_runs.closing_link_required" {
+                let messages = ["en", "ja"].map(|language| gb_server::i18n::t(language, key, &[]));
+                assert_ne!(messages[0], messages[1]);
+                for message in messages {
+                    assert!(
+                        message.contains("member pr update --issue-url <ticket> --closes-issue"),
+                        "{message}"
+                    );
+                    assert!(message.contains("--work-remains"), "{message}");
+                }
+            }
             assert!(
                 TicketAgent::read(&services.code, Resource::TicketComments, &ticket, None, "")
                     .await

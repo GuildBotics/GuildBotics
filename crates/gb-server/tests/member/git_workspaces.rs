@@ -1464,7 +1464,7 @@ async fn open_work(f: &Fixture, kind: &str, name: &str) -> String {
         f.services.pull(name, true, &[]).await
     }
 }
-/// Ends work: a ticket closed or moved to done while open, a pull request merged or closed.
+/// Ends work: a ticket closed by a patch or a board move, a pull request merged or closed.
 async fn end_work(f: &Fixture, kind: &str, url: &str, done: bool, merged: bool) {
     let services = &f.services;
     if kind == "ticket" {
@@ -1480,7 +1480,7 @@ async fn end_work(f: &Fixture, kind: &str, url: &str, done: bool, merged: bool) 
             let ticket = services.code.ticket_view(url).await.unwrap();
             assert_eq!(
                 (ticket.state.as_str(), ticket.lane.as_str()),
-                ("open", "done")
+                ("closed", "done")
             );
         } else {
             services.close_ticket(url).await;

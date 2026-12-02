@@ -108,7 +108,7 @@ fn test_failure() -> FailedJob {
 #[tokio::test]
 async fn failure_returns_to_ready_front_and_preserves_active_positions() {
     let (_temp, app, repo, _work, base) = failure_fixture().await;
-    for lane in ["new", "done", "ready", "in_progress"] {
+    for lane in ["new", "ready", "in_progress"] {
         let (id, sha) = (repo.id.clone(), base.clone());
         let (rank, other_rank) = app
             .store
@@ -133,7 +133,7 @@ async fn failure_returns_to_ready_front_and_preserves_active_positions() {
         app.store
             .read(move |r| {
                 let t = repair::open_ticket(r, &id)?.unwrap();
-                if matches!(lane, "new" | "done") {
+                if lane == "new" {
                     assert_eq!(t.lane, "ready");
                     assert!(
                         t.rank < other_rank,
@@ -192,13 +192,13 @@ async fn merged_repair_is_reported_only_after_inclusion_and_only_once() {
                 model::pull_index(&p),
             )?;
             let old = repair::open_ticket(w, &id)?.unwrap();
-            let t = crate::domain::tickets::place(w, &old, "done", None, None)?;
+            let t = crate::domain::tickets::place(w, &old, "new", None, None)?;
             crate::domain::tickets::write_ticket(w, Some(&old), &t)
         })
         .await
         .unwrap();
     for (sha, count, reported, lane) in [
-        (before, 0, base, "done"),
+        (before, 0, base, "new"),
         (merged.clone(), 1, merged.clone(), "ready"),
         (after, 1, merged, "ready"),
     ] {
@@ -338,7 +338,7 @@ async fn repeated_failures_and_repair_head_selection() {
         .write(move |w| {
             let mut t = repair::open_ticket(w, &id)?.unwrap();
             let old = t.clone();
-            t.lane = "done".into();
+            t.lane = "new".into();
             crate::domain::tickets::write_ticket(w, Some(&old), &t)?;
             let mut p = w.get::<Pull>(store::PULLS, &Pull::key(&id, 1))?.unwrap();
             let old = p.clone();

@@ -177,11 +177,11 @@ impl TicketAgent {
         let conversation = conversation(&runs, &fresh);
         let hold = runs.last().and_then(|r| r.hold(t.url.as_str()));
         // Ordinary comments and transient errors do not erase the ticket's outcome.
-        let outcomes: Vec<_> = runs
+        let work_status = runs
             .iter()
             .rev()
             .flat_map(|r| r.states.iter().rev())
-            .filter(|(of, s)| {
+            .find(|(of, s)| {
                 let payload = s.payload();
                 of == t.url.as_str()
                     && payload["person_id"] == self.person_id
@@ -196,19 +196,7 @@ impl TicketAgent {
                             | WorkflowStatusReason::AwaitingChecks
                     )
             })
-            .map(|(_, s)| s.reason())
-            .collect();
-        let work_status = outcomes.first().copied();
-        // Run waits do not decide whether the ticket's scope is complete.
-        let work_remaining = outcomes
-            .iter()
-            .find(|s| {
-                matches!(
-                    s,
-                    WorkflowStatusReason::Completed | WorkflowStatusReason::WorkRemaining
-                )
-            })
-            .is_some_and(|s| *s == WorkflowStatusReason::WorkRemaining);
+            .map(|(_, s)| s.reason());
         let pending = mention_pending(
             mentions(&t.mentions) && runs.is_empty(),
             fresh.iter().map(|m| {
@@ -226,25 +214,20 @@ impl TicketAgent {
                 p.updated_at.as_str(),
             )
         }));
-        let decision = select_ticket(
+        let reason = select_ticket(
             lane,
             conversation,
             hold,
             pending,
             linked,
             TicketPolicy {
-                finish_merged: patrol,
                 repair: task.repair,
                 work_status,
-                work_remaining,
             },
             Utc::now(),
         );
-        if decision.finish {
-            self.move_ticket(&task, MoveLane::Done).await?;
-        }
-        task.trigger_reason = decision.reason.map(str::to_owned);
-        Ok(decision.reason.map(|_| task))
+        task.trigger_reason = reason.map(str::to_owned);
+        Ok(reason.map(|_| task))
     }
     /// `history` is the member's recorded runs, which the host reads.
     pub async fn candidates(&self, history: &RunHistory) -> Result<Vec<Task>, ServiceError> {
@@ -303,7 +286,7 @@ impl TicketAgent {
     ) -> Result<bool, ServiceError> {
         Ok(self.receive_candidate(url, history).await?.is_some())
     }
-    /// Return a candidate without settling the ticket's lane.
+    /// Return the candidate for a recipient check.
     pub async fn receive_candidate(
         &self,
         url: &str,
@@ -327,12 +310,7 @@ impl TicketAgent {
                 &r,
                 &k,
                 tickets::Placement {
-                    lane: match lane {
-                        MoveLane::Ready => "ready",
-                        MoveLane::InProgress => "in_progress",
-                        MoveLane::Done => "done",
-                    }
-                    .into(),
+                    lane: move_lane(lane),
                     before: None,
                     after: None,
                 },

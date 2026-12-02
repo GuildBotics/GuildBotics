@@ -595,7 +595,7 @@ async fn blocked_ready_work_and_cross_workspace_mutations_are_refused() {
                     url: Some(foreign.clone()),
                     ..Default::default()
                 },
-                MoveLane::Done
+                MoveLane::InProgress
             )
             .await
             .is_err()
@@ -1042,7 +1042,7 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn linked_pulls_yield_to_conversations_and_finish_only_after_answer() {
+async fn linked_pulls_leave_open_tickets_available_for_conversation() {
     let f = Fixture::new().await;
     for merged in [false, true] {
         for mention in [false, true] {
@@ -1092,10 +1092,7 @@ async fn linked_pulls_yield_to_conversations_and_finish_only_after_answer() {
             assert_eq!(f.read(&url).await["lane"], "in_progress");
             let history = RunHistory::new(vec![ran_now(&url, "completed").await]);
             assert!(f.service.refresh(&task, &history).await.unwrap().is_none());
-            assert_eq!(
-                f.read(&url).await["lane"],
-                if merged { "done" } else { "in_progress" }
-            );
+            assert_eq!(f.read(&url).await["lane"], "in_progress");
             f.service
                 .update_ticket(
                     &url,
@@ -1115,11 +1112,25 @@ async fn linked_pulls_yield_to_conversations_and_finish_only_after_answer() {
             f.linked(Some(&url), closes, merged).await;
             assert!(f.service.candidates(&history).await.unwrap().is_empty());
             let read = f.read(&url).await;
-            assert_eq!(read["lane"], if merged { "done" } else { "in_progress" });
-            assert_eq!(
-                read["state"],
-                if merged && closes { "closed" } else { "open" }
-            );
+            let closed = merged && closes;
+            assert_eq!(read["lane"], if closed { "done" } else { "in_progress" });
+            assert_eq!(read["state"], if closed { "closed" } else { "open" });
+            if merged && !closed {
+                let key = url.rsplit('/').next().unwrap();
+                f.owner
+                    .tickets_add_comment(
+                        "test/repo",
+                        key,
+                        decode(json!({"body":"Please continue."})).unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let tasks = f.service.candidates(&history).await.unwrap();
+                assert_eq!(tasks.len(), 1);
+                assert_eq!(tasks[0].url.as_deref(), Some(url.as_str()));
+                assert_eq!(tasks[0].trigger_reason.as_deref(), Some("issue_comment"));
+                assert_eq!(f.read(&url).await["lane"], "in_progress");
+            }
             f.service
                 .update_ticket(
                     &url,
@@ -1210,14 +1221,7 @@ async fn assignment_timing_is_shared_by_candidate_and_refresh_reads() {
                 if let Some(task) = tasks.first() {
                     assert_eq!(task.comments.len(), 1);
                 }
-                assert_eq!(
-                    f.read(&url).await["lane"],
-                    if before && linked == Some(true) {
-                        "done"
-                    } else {
-                        "in_progress"
-                    }
-                );
+                assert_eq!(f.read(&url).await["lane"], "in_progress");
                 f.service
                     .update_ticket(
                         &url,
@@ -1797,16 +1801,6 @@ async fn recorded_remainder_survives_merge_and_plain_comments_until_completed() 
         "awaiting_checks",
         "completed",
     ] {
-        if outcome != "work_remaining" {
-            f.owner
-                .tickets_put_on_board(
-                    "test/repo",
-                    url.rsplit('/').next().unwrap(),
-                    decode(json!({"lane":"in_progress"})).unwrap(),
-                )
-                .await
-                .unwrap();
-        }
         runs.push(ran_now(&url, outcome).await);
         let history = RunHistory::new(runs.clone());
         TicketAgent::comment(&f.service, &url, "Additional detail", None)
@@ -1817,14 +1811,7 @@ async fn recorded_remainder_survives_merge_and_plain_comments_until_completed() 
             tasks.iter().any(|t| t.url.as_deref() == Some(&url)),
             outcome == "work_remaining"
         );
-        assert_eq!(
-            f.read(&url).await["lane"],
-            if outcome != "completed" {
-                "in_progress"
-            } else {
-                "done"
-            }
-        );
+        assert_eq!(f.read(&url).await["lane"], "in_progress");
         if outcome == "work_remaining" {
             let resumed = f
                 .service
@@ -1877,7 +1864,7 @@ async fn ticket_outcomes_require_current_assignee_and_assignment_history() {
 }
 
 #[tokio::test]
-async fn remaining_scope_survives_run_waits_until_completed() {
+async fn recorded_waits_pause_merge_resume_until_a_new_comment() {
     let f = Fixture::new().await;
     for wait in ["asking", "blocked", "awaiting_checks"] {
         let url = f.assigned("in_progress").await;
@@ -1894,14 +1881,7 @@ async fn remaining_scope_survives_run_waits_until_completed() {
                 tasks.iter().any(|t| t.url.as_deref() == Some(&url)),
                 outcome == "work_remaining"
             );
-            assert_eq!(
-                f.read(&url).await["lane"],
-                if outcome == "completed" {
-                    "done"
-                } else {
-                    "in_progress"
-                }
-            );
+            assert_eq!(f.read(&url).await["lane"], "in_progress");
             if outcome == wait {
                 let task = Task {
                     url: Some(url.clone()),

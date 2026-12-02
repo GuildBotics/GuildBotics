@@ -509,33 +509,26 @@ describe("ticket view", () => {
   });
 
   it("closes as completed, or as not planned from the close menu, and reopens", async () => {
+    const open = card("1", "new");
+    const completed = card("1", "done", { state: "closed", state_reason: "completed" });
+    const notPlanned = card("1", "done", { state: "closed", state_reason: "not_planned" });
+    const outcomes = [completed, open, notPlanned, open];
     const fake = fakeApi(
       ticketRoutes({
-        [`GET ${TICKET}`]: [
-          json(200, card("1", "new")),
-          json(200, card("1", "new")),
-          json(200, card("1", "new", { state: "closed", state_reason: "not_planned" })),
-        ],
-        [`PATCH ${TICKET}`]: [
-          json(200, { ticket: card("1", "new"), state_changed: true }),
-          json(200, {
-            ticket: card("1", "new", { state: "closed", state_reason: "not_planned" }),
-            state_changed: true,
-          }),
-          json(200, { ticket: card("1", "new"), state_changed: true }),
-        ],
+        [`GET ${TICKET}`]: [open, ...outcomes].map((ticket) => json(200, ticket)),
+        [`PATCH ${TICKET}`]: outcomes.map((ticket) => json(200, { ticket, state_changed: true })),
       }),
     );
     const user = userEvent.setup();
     renderApp("/workspaces/acme/repos/demo/tickets/1");
     await user.click(await screen.findByRole("button", { name: "Close" }));
-    await waitFor(() => expect(fake.calls("PATCH", TICKET)).toHaveLength(1));
-    await pickFromMenu(user, "Close with a reason", "Close as not planned");
-    await waitFor(() => expect(fake.calls("PATCH", TICKET)).toHaveLength(2));
     await user.click(await screen.findByRole("button", { name: "Reopen" }));
-    await waitFor(() => expect(fake.calls("PATCH", TICKET)).toHaveLength(3));
+    await pickFromMenu(user, "Close with a reason", "Close as not planned");
+    await user.click(await screen.findByRole("button", { name: "Reopen" }));
+    await waitFor(() => expect(fake.calls("PATCH", TICKET)).toHaveLength(4));
     expect(fake.calls("PATCH", TICKET).map((c) => c.body)).toEqual([
       { state: "closed", state_reason: "completed" },
+      { state: "open", state_reason: null },
       { state: "closed", state_reason: "not_planned" },
       { state: "open", state_reason: null },
     ]);

@@ -90,10 +90,8 @@ pub(crate) fn passed_for(
     let mut closed = Vec::new();
     for old in open_tickets_for(w, repo, branch)? {
         let now = crate::util::now();
-        let mut t = tickets::place(w, &old, "done", None, None)?;
-        t.state = "closed".into();
-        t.state_reason = Some("completed".into());
-        t.closed_at = Some(now.clone());
+        let mut t = old.clone();
+        tickets::set_state(w, &mut t, "closed", None, &now)?;
         t.updated_at = now;
         t.revision += 1;
         let merged: Vec<_> = tickets::linked_pulls(w, "", &t, false)?
@@ -767,7 +765,7 @@ async fn sweep_pending(app: &App, p: Pending) -> AppResult<()> {
                 if lines.is_empty() {
                     None
                 } else {
-                    let mut t = if matches!(old.lane.as_str(), "new" | "done") {
+                    let mut t = if old.lane == "new" {
                         Ticket {
                             lane: "ready".into(),
                             rank: tickets::rank_first(w, &old.workspace, "ready")?,

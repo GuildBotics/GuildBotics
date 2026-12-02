@@ -778,6 +778,29 @@ async fn the_owner_merges_the_current_head_and_closes_tickets() {
         json!({"lane": "in_progress"}),
     )
     .await;
+    let parent = w.ticket("Parent with outstanding work").await;
+    let parent_path = format!(
+        "/repos/{}/tickets/{}",
+        encode(REPO),
+        parent["key"].as_str().unwrap()
+    );
+    let (status, child) = s
+        .post(
+            &format!("/repos/{}/tickets", encode(REPO)),
+            &w.aiko,
+            json!({"title": "Outstanding child", "parent": parent["url"]}),
+        )
+        .await;
+    assert_eq!(status, 201, "{child}");
+    let (status, card) = s
+        .put(
+            &format!("{parent_path}/board"),
+            &w.aiko,
+            json!({"lane": "in_progress"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{card}");
+
     // A ticket of another repository is linked as a reference.
     s.post("/repos", &w.owner, json!({"path": "acme/other"}))
         .await;
@@ -792,7 +815,11 @@ async fn the_owner_merges_the_current_head_and_closes_tickets() {
     let p = w
         .open_pull(
             "feature",
-            json!([{"url": t["url"], "closes": true}, {"url": other["url"], "closes": false}]),
+            json!([
+                {"url": t["url"], "closes": true},
+                {"url": parent["url"], "closes": true},
+                {"url": other["url"], "closes": false}
+            ]),
         )
         .await;
     let n = p["number"].as_u64().unwrap();
@@ -851,6 +878,9 @@ async fn the_owner_merges_the_current_head_and_closes_tickets() {
     assert_eq!(ticket["state"], "closed");
     assert_eq!(ticket["state_reason"], "completed");
     assert_eq!(ticket["lane"], "done");
+    let parent = s.ok(&parent_path, &w.aiko).await;
+    assert_eq!(parent["state"], "open");
+    assert_eq!(parent["lane"], "in_progress");
     let other = s
         .ok(
             &format!("/repos/{}/tickets/1", encode("acme/other")),

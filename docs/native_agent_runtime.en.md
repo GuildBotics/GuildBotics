@@ -654,7 +654,7 @@ capability boundary.
 
 ### Member git and the member's clones
 
-Clones for assigned tickets and authored PRs stay with their work even when clean and fully pushed. On allocation, the current ticket or PR is read: a closed ticket or a ticket in the done lane, and a merged or closed PR, release the clone if Git has no unfinished state. Author feedback uses the ticket work ID when exactly one linked open ticket is assigned to the author; the same AI CLI also continues its session. With zero or multiple matching tickets it uses the PR work ID. Resuming pending checks preserves the original work ID. Reviews, mentions, chat, manual commands, and scheduled commands retain Git-based reuse. One idle clone per repository is kept and the rest are removed. Cargo artifacts are cleaned on work changes according to `.cargo/before-cargo.sh`.
+Clones for assigned tickets and authored PRs stay with their work even when clean and fully pushed. On allocation, the current ticket or PR is read: a closed ticket, and a merged or closed PR, release the clone if Git has no unfinished state. Author feedback uses the ticket work ID when exactly one linked open ticket is assigned to the author; the same AI CLI also continues its session. With zero or multiple matching tickets it uses the PR work ID. Resuming pending checks preserves the original work ID. Reviews, mentions, chat, manual commands, and scheduled commands retain Git-based reuse. One idle clone per repository is kept and the rest are removed. Cargo artifacts are cleaned on work changes according to `.cargo/before-cargo.sh`.
 
 The member's clones (`<workspace>/.guildbotics/local/clones/<person_id>`) are
 written by the turns, and a repository decides what its git runs (hooks,

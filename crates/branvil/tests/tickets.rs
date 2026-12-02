@@ -1160,7 +1160,7 @@ async fn the_board_lists_the_closed_items_of_its_workspace() {
 
 /// How many open tickets `assignee=<name>` lists.
 #[tokio::test]
-async fn the_owner_closes_by_moving_to_done_and_closing_moves_to_done() {
+async fn ticket_state_and_done_lane_move_together() {
     let w = World::new().await;
     let s = &w.server;
     let one = format!(
@@ -1201,18 +1201,16 @@ async fn the_owner_closes_by_moving_to_done_and_closing_moves_to_done() {
         (json!("in_progress"), json!("open"), Value::Null)
     );
 
-    // An agent's moves leave the state alone, both ways.
+    // The same board transitions apply to an agent.
     let v = put(two.clone(), w.aiko.clone(), "done").await;
-    assert_eq!(state(&v), (json!("done"), json!("open"), Value::Null));
-    put(two.clone(), w.owner.clone(), "done").await;
-    let v = put(two.clone(), w.aiko.clone(), "ready").await;
     assert_eq!(
         state(&v),
-        (json!("ready"), json!("closed"), json!("completed"))
+        (json!("done"), json!("closed"), json!("completed"))
     );
+    let v = put(two.clone(), w.aiko.clone(), "ready").await;
+    assert_eq!(state(&v), (json!("ready"), json!("open"), Value::Null));
 
-    // Closing from any lane moves the ticket to done, keeping its reason;
-    // reopening leaves it there, and the owner's move within done keeps the reason.
+    // A state patch moves the card too; reordering closed cards keeps the reason.
     let (st, v) = s
         .patch(
             &one,
@@ -1234,8 +1232,30 @@ async fn the_owner_closes_by_moving_to_done_and_closing_moves_to_done() {
     assert_eq!(st, 200, "{v}");
     assert_eq!(
         state(&v["ticket"]),
-        (json!("done"), json!("open"), Value::Null)
+        (json!("new"), json!("open"), Value::Null)
     );
+
+    let (st, v) = s
+        .put(
+            &format!("{two}/assignee"),
+            &w.owner,
+            json!({"name": "aiko"}),
+        )
+        .await;
+    assert_eq!(st, 200, "{v}");
+    let (st, v) = s.patch(&two, &w.aiko, json!({"state": "closed"})).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(
+        state(&v["ticket"]),
+        (json!("done"), json!("closed"), json!("completed"))
+    );
+    let (st, v) = s.patch(&two, &w.aiko, json!({"state": "open"})).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(
+        state(&v["ticket"]),
+        (json!("in_progress"), json!("open"), Value::Null)
+    );
+    assert!(v["ticket"]["started_at"].is_string());
 }
 
 async fn assigned(s: &Server, token: &str, name: &str) -> usize {
@@ -1671,10 +1691,8 @@ async fn relations_are_shown_from_both_sides_and_never_make_tickets_wait_on_each
         .await;
     assert_eq!(st, 200, "{v}");
 
-    // A parent completes only once its children are closed: closing it as
-    // completed, changing a not-planned close to completed, and the owner's
-    // move into done are refused; closing as not planned and an agent's move
-    // into done (which leaves the state) are not.
+    // An open child prevents completion through a state patch or a board move.
+    // A not-planned close is still allowed.
     let refused = |(st, v): (reqwest::StatusCode, Value)| {
         assert_eq!(
             (st.as_u16(), v["error"]["code"].as_str()),
@@ -1699,17 +1717,13 @@ async fn relations_are_shown_from_both_sides_and_never_make_tickets_wait_on_each
         )
         .await,
     );
-    let (st, v) = s
-        .put(
+    refused(
+        s.put(
             &format!("{}/board", path_of(&parent)),
             &w.aiko,
             json!({"lane": "done"}),
         )
-        .await;
-    assert_eq!(
-        (st.as_u16(), v["state"].as_str()),
-        (200, Some("open")),
-        "{v}"
+        .await,
     );
     // A child closed as not planned is closed too.
     patch(&a, json!({"state": "closed"})).await;

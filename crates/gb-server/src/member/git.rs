@@ -1311,7 +1311,7 @@ impl Workspace<'_> {
         Ok(match kind {
             WorkKind::Ticket => {
                 let t = self.services.tickets()?.ticket_view(url).await?;
-                (kind, t.state == "open" && t.lane != "done")
+                (kind, t.state == "open")
             }
             WorkKind::PullRequest => {
                 let p = self.code()?.pull_view(url).await?;

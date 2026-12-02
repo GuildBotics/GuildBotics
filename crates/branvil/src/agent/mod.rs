@@ -357,7 +357,6 @@ fn move_lane(l: MoveLane) -> String {
     match l {
         MoveLane::Ready => "ready",
         MoveLane::InProgress => "in_progress",
-        MoveLane::Done => "done",
     }
     .into()
 }

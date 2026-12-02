@@ -12,7 +12,7 @@ import { ticketRef, type Card, type Lane } from "../../api/types";
 /** Why a ticket will not start as things are: a ticket it waits for, and what keeps that one. */
 export interface Stuck {
   ticket: string;
-  why: "new" | "unassigned" | "done_open";
+  why: "new" | "unassigned";
 }
 
 /** A direct open blocker, with its board details when loaded. */
@@ -54,8 +54,6 @@ function stuckOf(card: Card): Stuck["why"] | null {
   if (card.state !== "open") return null;
   if (card.lane === "new") return "new";
   if (!card.assignee) return "unassigned";
-  // An agent moving it to Done does not close it: it waits for a person.
-  if (card.lane === "done") return "done_open";
   return null;
 }
 

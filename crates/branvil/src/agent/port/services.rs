@@ -147,7 +147,6 @@ pub enum CreateLane {
 pub enum MoveLane {
     Ready,
     InProgress,
-    Done,
 }
 pub fn creation_lane(
     lane: Option<CreateLane>,
