@@ -12,7 +12,6 @@ import {
 import { tickets, workspaces } from "../repository/api/endpoints";
 import { ticketRef, type Card as TicketCard, type PullSummary } from "../repository/api/types";
 import { ErrorMessage, Loading, StateBadge, Time } from "../repository/components/common";
-import { useT } from "../repository/i18n";
 import { useRepos } from "../repository/query/hooks";
 import { keys } from "../repository/query/keys";
 import { Link, ServiceLink } from "../repository/router/Router";
@@ -193,7 +192,7 @@ function TicketItem({
   running: boolean;
   onlyRepo?: string;
 }) {
-  const t = useT();
+  const { t } = useTranslation();
   const ancestor = card.interactive_ancestor;
   const ancestorLabel =
     ancestor &&

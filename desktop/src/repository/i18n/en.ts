@@ -82,8 +82,6 @@ export const en = {
   "board.moveFailed": "Could not move {{key}}; it is back where it was. {{message}}",
   "board.moveConflict": "{{key}} was changed by someone else meanwhile; the board was reloaded.",
   "board.blocked": "Blocked",
-  "board.interactive": "Interactive",
-  "board.interactiveInherited": "Interactive via {{ticket}}",
   "board.newTicket": "New ticket",
   "board.repository": "Repository",
   "board.create": "Create ticket",

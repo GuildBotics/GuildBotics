@@ -1,4 +1,6 @@
 const en = {
+  "board.interactive": "Interactive",
+  "board.interactiveInherited": "Interactive via {{ticket}}",
   "markdown.diagram": "Diagram",
   "markdown.diagramSource": "Show source",
   "markdown.diagramFullSize": "Show full size",
@@ -44,6 +46,8 @@ const en = {
 };
 
 const ja = {
+  "board.interactive": "対話",
+  "board.interactiveInherited": "{{ticket}} で対話",
   "markdown.diagram": "図",
   "markdown.diagramSource": "ソースを表示",
   "markdown.diagramFullSize": "原寸で表示",
