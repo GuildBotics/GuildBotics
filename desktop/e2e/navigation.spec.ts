@@ -166,9 +166,13 @@ test("chooses the landing page using the viewed workspace's configuration", asyn
   ).toBeVisible();
 });
 
-test("renders current work and assigned tickets in the same member table", async ({ page }) => {
+const touchTest = test.extend({ hasTouch: true });
+touchTest("keeps member rows compact and opens details", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const base = "/workspaces/acme/repos/demo";
+  const model = "gpt-6.2-" + "long-model-name-".repeat(10) + "preview";
+  const output =
+    "Synthetic diff output\n" + "+ change to a demo file\n".repeat(140) + "End of synthetic diff";
   const ticket = (key: string, title: string, person: string, extra = {}) => ({
     key,
     title,
@@ -176,7 +180,17 @@ test("renders current work and assigned tickets in the same member table", async
     state: "open",
     lane: "in_progress",
     assignee: { name: person },
+    repository: "acme/demo",
+    labels: [],
+    children: [],
+    blocked_by: [],
+    blocks: [],
     pull_requests: [],
+    rank: `0|${key}`,
+    body: "",
+    author: "local-agent",
+    updated_at: "2026-12-02T08:00:00Z",
+    created_at: "2026-12-02T08:00:00Z",
     ...extra,
   });
   const started = "2026-12-02T08:00:00Z";
@@ -210,18 +224,40 @@ test("renders current work and assigned tickets in the same member table", async
             is_active: true,
             roles: [],
           },
+          {
+            person_id: "kenji",
+            name: "Kenji Saito",
+            person_type: "agent",
+            is_active: true,
+            roles: [],
+          },
+          {
+            person_id: "paused",
+            name: "Inactive member",
+            person_type: "agent",
+            is_active: false,
+            roles: [],
+          },
         ],
       },
     });
   });
-  const owner = (await (await page.request.get("/api/v1/session")).json()).me.name;
   const change = {
     url: `${base}/pulls/16`,
     label: "!16",
     title: "Show active work and assigned tickets",
     state: "open",
+    updated_at: started,
+    number: 16,
+    repository: "acme/demo",
+    author: "local-agent",
+    base: "main",
+    unanswered: [],
+    reviewers: [],
+    review_states: [],
+    merge_order: [0, 0, 0],
   };
-  const active = ticket("42", "Add the member status table", "local-agent", {
+  const active = ticket("42", "Align the member status layout", "local-agent", {
     pull_requests: [change],
   });
   await page.route("**/board/cards?*", (route) =>
@@ -230,8 +266,14 @@ test("renders current work and assigned tickets in the same member table", async
         items: [
           active,
           ticket("43", "Confirm that the latest usage reading is visible", "local-agent"),
-          ticket("44", "Review the deployment procedure", "yuki", { interactive_ancestor: active }),
-          ticket("45", "Review the release notes", owner),
+          ticket("44", "Review the deployment procedure", "yuki", {
+            interactive_ancestor: active,
+          }),
+          ticket("45", "Review the release notes", "owner"),
+          ticket("46", "Check long titles across workspaces", "local-agent"),
+          ticket("47", "Document the support procedure", "local-agent"),
+          ticket("48", "Verify the deployment log", "local-agent"),
+          ticket("49", "Update the rollout plan for the next release", "local-agent"),
         ],
         next_cursor: null,
       },
@@ -258,7 +300,32 @@ test("renders current work and assigned tickets in the same member table", async
   await page.route("**/diagnostics/traces/active-run", (route) =>
     route.fulfill({
       json: {
-        records: [{ presentation: { message: "Running the tests", tone: "neutral" } }],
+        trace_id: "active-run",
+        summary: {
+          trace_id: "active-run",
+          source: "routine",
+          person_id: "local-agent",
+          command: "workflows/ticket_driven_workflow",
+          workflow: "",
+          title: "Work on member status",
+          started_at: started,
+          updated_at: started,
+          status: "running",
+          event_count: 1,
+          log_count: 0,
+          error_count: 0,
+          span_count: 0,
+          attributes: {},
+        },
+        records: [
+          {
+            kind: "io",
+            type: "command.output",
+            timestamp: started,
+            command: "repository/pr_inspect",
+            presentation: { label_fallback: "Command output", message: output, tone: "info" },
+          },
+        ],
       },
     }),
   );
@@ -281,7 +348,7 @@ test("renders current work and assigned tickets in the same member table", async
   );
   await page.route("**/intelligences/cli-agents/last-turns", (route) =>
     route.fulfill({
-      json: [{ person_id: "local-agent", agent: "codex", model: "gpt-6.2", effort: "high" }],
+      json: [{ person_id: "local-agent", agent: "codex", model, effort: "high" }],
     }),
   );
   await page.route("**/intelligences/cli-agents/codex/usage", (route) =>
@@ -313,38 +380,100 @@ test("renders current work and assigned tickets in the same member table", async
       },
     }),
   );
+  await page.route("**/api/v1/repos/*/pulls?*", (route) =>
+    route.fulfill({ json: { items: [change], next_cursor: null } }),
+  );
+  await page.route("**/api/v1/repos/*/pulls/16/checks", (route) =>
+    route.fulfill({ json: { checks: [] } }),
+  );
   await page.goto("/workspaces/acme/members");
-  const table = page.getByRole("table");
+  const table = page.getByRole("table", { name: "Member status" });
   const aiko = table.getByRole("row").filter({ hasText: "Aiko Takahashi" });
-  await expect(aiko.getByRole("link", { name: "#42 Add the member status table" })).toHaveCount(2);
+  const yuki = table.getByRole("row").filter({ hasText: "Yuki Nakamura" });
+  await expect(aiko.getByRole("link", { name: /#42 Align the member status layout/ })).toHaveCount(
+    2,
+  );
   await expect(
     aiko.getByRole("link", { name: "!16 Show active work and assigned tickets" }),
   ).toHaveCount(2);
-  await expect(aiko.getByRole("link", { name: "Running the tests 12 min" })).toHaveAttribute(
-    "href",
-    "/workspaces/acme/diagnostics?tab=executions&trace_id=active-run",
-  );
-  await expect(
-    aiko.getByRole("cell").last().getByRole("img", { name: "Running now" }),
-  ).toBeVisible();
-  await expect(aiko.getByRole("cell").last()).toContainText("#43 Confirm");
+  const step = aiko.getByRole("link", { name: /repository\/pr_inspect 12 min/ });
+  await expect(step).toBeVisible();
+  await expect(table).not.toContainText("Synthetic diff output");
   await expect(aiko.getByRole("meter", { name: "5h 9%" })).toBeVisible();
-  const yuki = table.getByRole("row").filter({ hasText: "Yuki Nakamura" });
   await expect(yuki.getByRole("cell").first()).toContainText("Idle · Last patrol");
-  await expect(yuki.getByRole("cell").last()).toContainText("Interactive");
-  const human = table
-    .getByRole("row")
-    .filter({ has: page.getByRole("rowheader", { name: /Workspace owner/ }) });
-  await expect(human.getByRole("cell").first()).toBeEmpty();
-  await expect(human.getByRole("cell").last()).toContainText("#45 Review the release notes");
+  await expect(yuki.getByRole("cell").last()).toContainText("Interactive via #42");
+  await expect(table.getByRole("rowheader")).toHaveCount(3);
+  const more = aiko.getByRole("link", { name: "3 more tickets" });
+  await expect(more).toBeVisible();
+  await expect(aiko).not.toContainText("Verify the deployment log");
+
   const directory = process.env.GUILDBOTICS_SCREENSHOT_DIR;
-  if (directory) {
-    mkdirSync(directory, { recursive: true });
+  if (directory) mkdirSync(directory, { recursive: true });
+  const capture = async (name: string, width: number) => {
+    if (!directory) return;
     await page.screenshot({
-      path: join(directory, "member-status.png"),
+      path: join(directory, `${name}-${width}.png`),
       animations: "disabled",
+      caret: "hide",
       style:
         '[aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
+      mask: [
+        page.locator(".secret, .mantine-PasswordInput-input"),
+        page.getByLabel("Private key (PEM)", { exact: true }),
+      ],
     });
+  };
+  const modelLine = aiko.getByText(model, { exact: false });
+  await expect(modelLine).toBeVisible();
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    const bounds = await table
+      .locator(".list-row")
+      .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
+    expect(bounds).toHaveLength(3);
+    expect(new Set(bounds).size).toBe(1);
+    expect(await modelLine.evaluate((line) => line.scrollWidth > line.clientWidth)).toBe(true);
+    const usageLabelsFit = await aiko
+      .locator(".member-status-usage-window")
+      .evaluateAll((labels) => labels.every((label) => label.scrollWidth <= label.clientWidth));
+    expect(usageLabelsFit).toBe(true);
+    const badge = yuki.getByText("Interactive via #42");
+    expect(await badge.evaluate((label) => label.scrollWidth <= label.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await capture("member-status", width);
+  }
+
+  if (directory) {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await capture("member-status-dark", 1024);
+    await page.emulateMedia({ colorScheme: "light" });
+  }
+
+  const identity = aiko.getByRole("button", { name: "Aiko Takahashi" });
+  await identity.press("Enter");
+  await expect(identity).toHaveAttribute("aria-expanded", "true");
+  const details = page.locator(`[id="${await identity.getAttribute("aria-controls")}"]`);
+  await expect(details.getByText(model, { exact: false })).toBeVisible();
+  await identity.press("Enter");
+  await step.press("Enter");
+  await expect(page).toHaveURL(/\/diagnostics\?tab=executions&trace_id=active-run$/);
+  await page.getByRole("button", { name: /Command output.*Synthetic diff output/ }).press("Enter");
+  await expect(page.locator(".exec-record-message")).toContainText("End of synthetic diff");
+
+  await page.goBack();
+  await more.tap();
+  await expect(page).toHaveURL(/\/task-flow\?assignee=local-agent&lane=in_progress$/);
+  await expect(page.getByRole("main")).toContainText("Verify the deployment log");
+  await expect(page.getByRole("main")).not.toContainText("Review the deployment procedure");
+
+  if (directory) {
+    await page.goto("/workspaces/acme/pulls");
+    await expect(
+      page.getByRole("row", { name: /!16 Show active work and assigned tickets/ }),
+    ).toBeVisible();
+    for (const width of [1440, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      await capture("pull-requests", width);
+    }
   }
 });

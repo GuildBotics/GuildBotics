@@ -184,16 +184,18 @@ export function MemberAvatar({
   name,
   kind,
   size = 22,
+  avatarUrl,
 }: {
   name: string;
   kind?: MemberKind;
   size?: number;
+  avatarUrl?: string;
 }) {
   // The initial stands in while the picture loads, or when there is none.
   const src = useMemberAvatar(name);
   return (
     <Avatar
-      src={src}
+      src={avatarUrl ?? src}
       size={size}
       radius="xl"
       color={kind === "agent" ? "teal" : "gray"}

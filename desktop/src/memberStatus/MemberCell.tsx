@@ -1,7 +1,7 @@
-import { Avatar, Loader, Tooltip } from "@mantine/core";
+import { Group, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import type { TFunction } from "i18next";
-import { CircleAlert } from "lucide-react";
-import type { CSSProperties } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { useId, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   memberAvatarUrl,
@@ -15,50 +15,113 @@ import {
   useMemberCliAgentUsage,
 } from "../cliAgent";
 
+import { MemberAvatar, shownName, StateBadge } from "../repository/components/common";
+
 type Member = TeamSummary["members"][number];
 
 export function MemberCell({
   member,
   observedLimit,
+  otherWork,
+  children,
 }: {
   member: Member;
   observedLimit?: MemberRateLimit;
+  otherWork: ReactNode[];
+  children: ReactNode;
 }) {
   const { t } = useTranslation();
-  const human = member.person_type === "human";
-  const cli = useMemberCliAgentLabel(member.person_id, !human);
-  const turn = useMemberCliAgentLastTurn(member.person_id, !human);
-  const usage = useMemberCliAgentUsage(member.person_id, !human);
-  const model = turn?.model ? [turn.model, turn.effort].filter(Boolean).join(" · ") : "";
-  const reading = human ? null : usage?.usage;
+  const detailsId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const cli = useMemberCliAgentLabel(member.person_id, true);
+  const turn = useMemberCliAgentLastTurn(member.person_id, true);
+  const usage = useMemberCliAgentUsage(member.person_id, true);
+  const name = shownName(member.name);
+  const agent = [cli, turn?.model, turn?.effort].filter(Boolean).join(" · ");
+  const reading = usage?.usage;
   const current = usage?.check?.status !== "failed";
-  const limit = human ? null : reading && current ? rateLimitFromUsage(reading) : observedLimit;
-  const reset = limit ? formatRateLimitReset(limit) : "";
+  const refreshing = usage?.refreshing ?? false;
+  const limit = reading && current ? rateLimitFromUsage(reading) : observedLimit;
+  const status = limit
+    ? [t("memberStatus.rateLimit"), formatRateLimitReset(limit)].filter(Boolean).join(" ")
+    : reading && (!current || refreshing)
+      ? usageReadingStatus(reading, refreshing, current, t)
+      : "";
+  const meterCount = status ? 2 : 3;
+
   return (
-    <div className="member-status-identity">
-      <Avatar src={memberAvatarUrl(member.person_id)} size={32} radius="xl">
-        {member.name.slice(0, 1)}
-      </Avatar>
-      <div className="member-status-info">
-        <span className="member-status-name">{member.name}</span>
-        <span className="member-status-role">
-          {[human ? t("memberStatus.human") : cli, human ? "" : model].filter(Boolean).join(" · ")}
-        </span>
-        {limit && (
-          <span className="member-status-rate-limit">
-            <CircleAlert size={12} aria-hidden="true" />
-            {t("memberStatus.rateLimit")} {reset}
-          </span>
-        )}
-        {reading && (
-          <MemberUsageMeters
-            usage={reading}
-            refreshing={usage?.refreshing ?? false}
-            current={current}
+    <>
+      <div className="list-row member-status-cols member-status-row" role="row">
+        <Group role="rowheader" aria-label={name} gap="xs" wrap="nowrap" align="flex-start">
+          <MemberAvatar
+            name={name}
+            kind="agent"
+            size={32}
+            avatarUrl={memberAvatarUrl(member.person_id)}
           />
+          <div className="member-status-info">
+            <UnstyledButton
+              className="list-line-group"
+              aria-expanded={expanded}
+              aria-controls={detailsId}
+              onClick={() => setExpanded(!expanded)}
+            >
+              <span className="list-line">{name}</span>
+              {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </UnstyledButton>
+            {agent && (
+              <Text size="xs" c="dimmed" truncate>
+                {agent}
+              </Text>
+            )}
+            {status && (
+              <Text size="xs" c="dimmed" truncate role="status">
+                {status}
+              </Text>
+            )}
+            {reading && (
+              <MemberUsageMeters
+                usage={reading}
+                current={current}
+                refreshing={refreshing}
+                maxWindows={meterCount}
+              />
+            )}
+          </div>
+        </Group>
+        {children}
+      </div>
+      <div className="member-status-details" role="row" hidden={!expanded} id={detailsId}>
+        {expanded && (
+          <div role="cell" aria-colspan={3}>
+            <Stack gap="xs">
+              <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+                {name}
+              </Text>
+              {agent && (
+                <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
+                  {agent}
+                </Text>
+              )}
+              {limit && (
+                <div>
+                  <StateBadge tone="warning">{status}</StateBadge>
+                </div>
+              )}
+              {reading && (
+                <Stack gap={4}>
+                  <Text size="xs" c="dimmed">
+                    {usageReadingStatus(reading, refreshing, current, t)}
+                  </Text>
+                  <MemberUsageMeters usage={reading} current={current} refreshing={refreshing} />
+                </Stack>
+              )}
+              {otherWork}
+            </Stack>
+          </div>
         )}
       </div>
-    </div>
+    </>
   );
 }
 
@@ -114,24 +177,26 @@ export function rateLimitFromUsage(usage: CliAgentUsage): MemberRateLimit | null
 // The provider decides which budgets exist (e.g. a plan may have only a
 // weekly window, reported as "primary"), so the label comes solely from the
 // window duration — never guessed from the window name.
-export function usageWindowLabel(window: CliAgentUsage["windows"][number]): string {
+function usageWindowLabel(window: CliAgentUsage["windows"][number], t: TFunction): string {
   const minutes = window.window_minutes ?? 0;
   if (minutes >= 7 * 24 * 60) {
-    return `${Math.round(minutes / (7 * 24 * 60))}w`;
+    return t("memberStatus.usage.weeks", { count: Math.round(minutes / (7 * 24 * 60)) });
   }
   if (minutes >= 24 * 60) {
-    return `${Math.round(minutes / (24 * 60))}d`;
+    return t("memberStatus.usage.days", { count: Math.round(minutes / (24 * 60)) });
   }
   if (minutes > 0) {
-    return minutes >= 60 ? `${Math.round(minutes / 60)}h` : `${minutes}m`;
+    return minutes >= 60
+      ? t("memberStatus.usage.hours", { count: Math.round(minutes / 60) })
+      : t("memberStatus.usage.minutes", { count: minutes });
   }
   return "";
 }
 
 // The window's display name: the duration ("5h", "1w") plus the provider's
 // qualifier when one exists (e.g. a per-model budget's model name).
-function usageWindowName(window: CliAgentUsage["windows"][number]): string {
-  return [usageWindowLabel(window), window.label].filter(Boolean).join(" ");
+function usageWindowName(window: CliAgentUsage["windows"][number], t: TFunction): string {
+  return [usageWindowLabel(window, t), window.label].filter(Boolean).join(" ");
 }
 
 // Where the usage observation sits inside the reset period, as a percent
@@ -195,31 +260,25 @@ function MemberUsageMeters({
   usage,
   refreshing,
   current,
+  maxWindows,
 }: {
   usage: CliAgentUsage;
   refreshing: boolean;
   current: boolean;
+  maxWindows?: number;
 }) {
   const { t } = useTranslation();
   if (usage.windows.length === 0) {
     return null;
   }
-  // The reading time is secondary, so it lives in the tooltip; only a reading
-  // that is no longer current earns a line of its own in the narrow cell.
   const status = usageReadingStatus(usage, refreshing, current, t);
   return (
     <div className={`member-status-usage${current ? "" : " member-status-usage-previous"}`}>
-      {current ? null : (
-        <span className="member-status-usage-status" role="status">
-          {refreshing ? <Loader size={8} aria-hidden="true" /> : null}
-          {status}
-        </span>
-      )}
-      {usage.windows.map((window, index) => {
+      {usage.windows.slice(0, maxWindows).map((window, index) => {
         const percent = Math.max(0, Math.min(100, Math.round(window.used_percent)));
         const elapsed = usageWindowElapsedPercent(window, usage.checked_at);
         const detail = usageWindowDetail(window, percent, elapsed, t);
-        const label = usageWindowName(window);
+        const label = usageWindowName(window, t);
         const labelPrefix = label ? `${label} ` : "";
         const reset = window.resets_at ? formatCompactReset(window.resets_at) : "";
         const level = percent >= 100 ? "danger" : percent >= 80 ? "warning" : "";
@@ -240,7 +299,7 @@ function MemberUsageMeters({
               <span
                 className="member-status-usage-bar"
                 role="meter"
-                tabIndex={0}
+                tabIndex={maxWindows === undefined ? -1 : 0}
                 title={title}
                 aria-valuemin={0}
                 aria-valuemax={100}
@@ -258,7 +317,7 @@ function MemberUsageMeters({
               </span>
             </Tooltip>
             <span className="member-status-usage-value" title={title}>
-              {`${percent}%${reset ? ` · ${reset}` : ""}`}
+              {maxWindows === undefined ? detail : `${percent}%${reset ? ` · ${reset}` : ""}`}
             </span>
           </span>
         );

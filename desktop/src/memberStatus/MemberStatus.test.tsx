@@ -1,11 +1,24 @@
 import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { getMemberStatus, getTeam, getTraceDetail, type RuntimeActiveWork } from "../api/client";
-import { session, tickets, workspaces } from "../repository/api/endpoints";
+import {
+  getMemberStatus,
+  getTeam,
+  getTraceDetail,
+  type RuntimeActiveWork,
+  type TraceRecord,
+} from "../api/client";
+import { tickets, workspaces } from "../repository/api/endpoints";
 import { card } from "../repository/__tests__/fixtures";
 import { renderWithProviders } from "../test/render";
 import { MemberStatusPage } from "./MemberStatus";
-import { assignedTickets, elapsedMinutes, memberWork, workTargetsTicket } from "./status";
+import {
+  assignedTickets,
+  elapsedMinutes,
+  memberWork,
+  visibleTickets,
+  workTargetsTicket,
+} from "./status";
 import "../i18n";
 
 vi.mock("../api/client", async (importOriginal) => ({
@@ -16,7 +29,7 @@ vi.mock("../api/client", async (importOriginal) => ({
 }));
 vi.mock("../cliAgent", () => ({
   useMemberCliAgentLabel: () => "Codex",
-  useMemberCliAgentLastTurn: () => ({ model: "gpt-6.2", effort: "high" }),
+  useMemberCliAgentLastTurn: () => ({ model: longModel, effort: "high" }),
   useMemberCliAgentUsage: () => null,
 }));
 vi.mock("../repository/api/endpoints", async (importOriginal) => {
@@ -24,11 +37,11 @@ vi.mock("../repository/api/endpoints", async (importOriginal) => {
   return {
     ...actual,
     workspaces: { ...actual.workspaces, cards: vi.fn() },
-    session: { get: vi.fn() },
     tickets: { ...actual.tickets, pulls: vi.fn() },
   };
 });
 
+const longModel = "model-with-a-name-that-does-not-fit-in-the-member-column".repeat(8);
 const old = "2026-12-02T12:00:00Z";
 const run = (
   id: string,
@@ -53,7 +66,7 @@ const pull = (number: number, title: string, state: "open" | "closed" = "open") 
 });
 
 describe("member status", () => {
-  it("shows running targets, linked open PRs, inherited interaction and owner assignments", async () => {
+  it("keeps active agents in bounded rows with accessible execution, member details and ticket overflow", async () => {
     const active = card("42", "in_progress", {
       title: "Add member status",
       assignee: assignee("aiko"),
@@ -73,13 +86,13 @@ describe("member status", () => {
       assignee: assignee("reviewer"),
       pull_requests: [pull(8, "Review the UI")],
     });
-    const agents = ["aiko", "yuki", "reviewer", "chat", "manual", "mention", "human"];
+    const agents = ["aiko", "yuki", "reviewer", "chat", "manual", "mention", "human", "disabled"];
     vi.mocked(getTeam).mockResolvedValue({
       project: { name: "demo", language_code: "en", language_name: "English" },
       members: agents.map((id) => ({
         person_id: id,
         name: id,
-        is_active: true,
+        is_active: id !== "disabled",
         roles: [],
         person_type: id === "human" ? "human" : "agent",
       })),
@@ -89,13 +102,16 @@ describe("member status", () => {
     vi.mocked(getMemberStatus).mockResolvedValue({
       active_works: [
         run("t1", "aiko", { kind: "ticket", url: pathname, label: "#42", title: active.title }),
-        run("t7", "aiko", {
-          kind: "pull_request",
-          authored: true,
-          url: pull(7, "").url,
-          label: "!7",
-          title: "Working on usage",
-        }),
+        {
+          ...run("t7", "aiko", {
+            kind: "pull_request",
+            authored: true,
+            url: pull(7, "").url,
+            label: "!7",
+            title: "Working on usage",
+          }),
+          started_at: new Date(Date.now() - 300_000).toISOString(),
+        },
         run("t2", "reviewer", {
           kind: "pull_request",
           authored: false,
@@ -112,24 +128,38 @@ describe("member status", () => {
           title: "Answer a question",
         }),
         run("t6", "human"),
+        run("t8", "disabled"),
       ],
       member_routines: [{ person_id: "yuki", last_routine_at: old, next_routine_at: "" }],
       rate_limits: { aiko: { retry_after_at: "", retry_after_text: "shortly" } },
     });
-    vi.mocked(getTraceDetail).mockRejectedValue(new Error("Trace not yet recorded"));
+    const traceOutput = "Full diff: " + "+ added line\n".repeat(200);
+    vi.mocked(getTraceDetail).mockImplementation(async (id) => ({
+      trace_id: id,
+      summary: null,
+      records: [
+        {
+          command: id === "t4" ? "workflows/example" : "repository/pr_inspect",
+          presentation: { label_fallback: "", message: traceOutput },
+        } as TraceRecord,
+      ],
+    }));
     vi.mocked(tickets.pulls).mockResolvedValue({
       items: [pull(9, "Related to the question")],
       complete: true,
     });
     vi.mocked(workspaces.cards).mockResolvedValue({
-      items: [active, followup, owned, reviewed],
+      items: [
+        active,
+        followup,
+        owned,
+        reviewed,
+        ...["46", "47", "48"].map((key) =>
+          card(key, "in_progress", { assignee: assignee("aiko") }),
+        ),
+      ],
       complete: true,
     });
-    vi.mocked(session.get).mockResolvedValue({
-      me: { name: "owner", kind: "owner", display_name: "Owner", accounts: [], reviewers: [] },
-      csrf: "",
-    });
-
     renderWithProviders(<MemberStatusPage workspace="acme" />, {
       router: "memory",
       initialPath: "/workspaces/acme/members",
@@ -141,43 +171,63 @@ describe("member status", () => {
         .getAllByRole("columnheader")
         .map((node) => node.textContent),
     ).toEqual(["Member", "Running now", "In-progress tickets"]);
-    const columns = (name: string | RegExp) =>
-      within(within(table).getByRole("rowheader", { name }).closest("tr")!).getAllByRole("cell");
-    expect(within(table).getByRole("rowheader", { name: /^aiko/ })).toHaveTextContent(
-      "Rate limited shortly",
-    );
+    await within(table).findByRole("rowheader", { name: "aiko" });
+    const row = (name: string | RegExp) =>
+      within(table).getByRole("rowheader", { name }).closest<HTMLElement>(".list-row")!;
+    const columns = (name: string | RegExp) => within(row(name)).getAllByRole("cell");
     const [running, assigned] = columns(/^aiko/);
     for (const cell of [running, assigned]) {
-      expect(within(cell).getAllByRole("img", { name: "Running now" })).toHaveLength(2);
-      expect(within(cell).getByRole("link", { name: "#43 Investigate usage" })).toBeVisible();
-      expect(within(cell).getByRole("link", { name: "!7 Working on usage" })).toBeVisible();
-      expect(within(cell).getByRole("link", { name: "#42 Add member status" })).toBeVisible();
+      expect(within(cell).getByRole("link", { name: /#42 Add member status/ })).toBeVisible();
       expect(within(cell).getByRole("link", { name: "!1 Show active work" })).toBeVisible();
       expect(within(cell).queryByText("Closed change")).toBeNull();
     }
-    const diagnostics = within(running).getAllByRole("link", { name: /2 min/ });
-    expect(diagnostics.map((link) => link.getAttribute("href"))).toEqual(
-      expect.arrayContaining([
-        "/workspaces/acme/diagnostics?tab=executions&trace_id=t1",
-        "/workspaces/acme/diagnostics?tab=executions&trace_id=t7",
-      ]),
+    expect(within(running).getAllByRole("img", { name: "Running now" })).toHaveLength(1);
+    const diagnostics = await within(running).findByRole("link", {
+      name: "repository/pr_inspect 2 min",
+    });
+    expect(diagnostics).toHaveAttribute(
+      "href",
+      "/workspaces/acme/diagnostics?tab=executions&trace_id=t1",
     );
-    expect(within(assigned).getByText("Interactive")).toBeVisible();
+    expect(table).not.toHaveTextContent("Full diff:");
+    expect(within(row(/^aiko/)).getByText(longModel, { exact: false })).toHaveAttribute(
+      "data-truncate",
+      "end",
+    );
+    expect(within(row(/^aiko/)).getByText("Rate limited shortly")).toBeVisible();
+    const member = within(row(/^aiko/)).getByRole("button", { name: "aiko" });
+    member.focus();
+    await userEvent.keyboard("{Enter}");
+    const details = document.getElementById(member.getAttribute("aria-controls")!)!;
+    expect(within(details).getByText(longModel, { exact: false })).toBeVisible();
+    expect(within(details).getByRole("link", { name: "!7 Working on usage" })).toBeVisible();
+    expect(within(assigned).getByText("Interactive via #42")).toHaveClass("mantine-Badge-label");
+    expect(within(assigned).getByRole("link", { name: "3 more tickets" })).toHaveAttribute(
+      "href",
+      "/workspaces/acme/task-flow?assignee=aiko&lane=in_progress",
+    );
+    expect(within(assigned).queryByText("Title of 48")).toBeNull();
     expect(columns(/^yuki/)[0]).toHaveTextContent("Idle · Last patrol");
-    expect(within(running).queryByText("Another open PR")).toBeNull();
     const [reviewing, reviewerTickets] = columns(/^reviewer/);
     expect(reviewing).toHaveTextContent("!8 Review the UI");
     expect(reviewing).not.toHaveTextContent("#45");
     expect(within(reviewerTickets).queryByRole("img", { name: "Running now" })).toBeNull();
     expect(columns(/^chat/)[0]).toHaveTextContent("Chat thread C01 / T01");
-    expect(columns(/^manual/)[0]).toHaveTextContent("workflows/example");
+    expect(within(columns(/^manual/)[0]).getAllByText("workflows/example")).toHaveLength(1);
     expect(
       await within(columns(/^mention/)[0]).findByText("!9 Related to the question"),
     ).toBeVisible();
-    const [humanRunning, humanTickets] = columns(/^human/);
-    expect(humanRunning).toBeEmptyDOMElement();
-    expect(humanTickets).toHaveTextContent("#44 Confirm layout");
+    expect(within(table).queryByRole("rowheader", { name: /human|disabled/ })).toBeNull();
+    expect(table).not.toHaveTextContent("Confirm layout");
     expect(workspaces.cards).toHaveBeenCalledWith("acme", "open", "in_progress");
+  });
+
+  it("reserves a line for overflow only when the tickets and open PRs exceed five lines", () => {
+    const linked = card("1", "in_progress", { pull_requests: [pull(1, "Linked")] });
+    const closed = card("2", "in_progress", { pull_requests: [pull(2, "Closed", "closed")] });
+    const rest = ["3", "4", "5"].map((key) => card(key, "in_progress"));
+    expect(visibleTickets([linked, closed, ...rest.slice(0, 2)])).toHaveLength(4);
+    expect(visibleTickets([linked, closed, ...rest])).toEqual([linked, closed, rest[0]]);
   });
 
   it("matches authored work only through the same open PR URL", () => {
