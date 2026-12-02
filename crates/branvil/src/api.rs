@@ -27,9 +27,10 @@ pub struct DataApi {
 
 pub struct MemberRunCapacity {
     pub hub_enabled: bool,
+    pub hub_machine: Option<gb_runner::ci::api::Machine>,
     pub remote: Vec<RemoteMemberCapacity>,
     pub limits: gb_runner::ci::config::JobLimits,
-    pub ci: gb_runner::ci::api::Usage,
+    pub ci: CiAdmission,
 }
 
 pub struct RemoteMemberCapacity {
@@ -42,7 +43,32 @@ pub struct RemoteMemberCapacity {
 pub struct RemoteMemberReady {
     pub report: gb_runner::ci::api::RunnerReport,
     pub limits: gb_runner::ci::config::JobLimits,
-    pub ci: gb_runner::ci::api::Usage,
+    pub ci: CiAdmission,
+}
+
+/// Running CI allocations and the next job this machine can actually claim.
+#[derive(Clone, Copy, Default)]
+pub struct CiAdmission {
+    pub usage: gb_runner::ci::api::Usage,
+    pub queued_at: Option<std::time::SystemTime>,
+}
+
+impl CiAdmission {
+    pub fn allows_member(
+        self,
+        max_jobs: u32,
+        member_slots: usize,
+        waiting_since: std::time::SystemTime,
+    ) -> bool {
+        self.queued_at.is_none_or(|ci_waiting_since| {
+            max_jobs > 1
+                && match (self.usage.slots == 0, member_slots == 0) {
+                    (false, true) => true,
+                    (true, false) => false,
+                    _ => waiting_since < ci_waiting_since,
+                }
+        })
+    }
 }
 
 impl DataApi {
@@ -82,30 +108,21 @@ impl DataApi {
         &self,
     ) -> AppResult<(MemberRunCapacity, tokio::sync::OwnedMutexGuard<()>)> {
         let held = self.app.ci.machine_admission().await;
-        Ok((self.member_run_capacity_locked().await?, held))
+        Ok((self.member_run_capacity_locked(false).await?, held))
     }
 
-    pub(crate) async fn member_run_capacity_locked(&self) -> AppResult<MemberRunCapacity> {
-        use crate::ci::HUB_RUNNER as AUTO_RUNNER;
-        let settings = self.app.ci.settings();
-        let ci_service = self.app.ci.clone();
-        let (ci, remote) = self
-            .app
+    pub(crate) async fn member_run_capacity_locked(
+        &self,
+        polling_hub: bool,
+    ) -> AppResult<MemberRunCapacity> {
+        let app = self.app.clone();
+        self.app
             .store
             .read(move |r| {
-                let active = crate::ci::queue::usage_by_runner(r, AUTO_RUNNER)?;
-                Ok((
-                    active.plus(ci_service.local_ci_reservation(r)?),
-                    ci_service.remote_member_run_capacity(r)?,
-                ))
+                app.ci
+                    .member_run_capacity(r, app.host.get().map(AsRef::as_ref), polling_hub)
             })
-            .await?;
-        Ok(MemberRunCapacity {
-            hub_enabled: settings.member_runs_enabled(AUTO_RUNNER),
-            remote,
-            limits: settings.runner_limits(AUTO_RUNNER).0,
-            ci,
-        })
+            .await
     }
     pub(crate) fn new(app: Shared) -> Self {
         Self { app }

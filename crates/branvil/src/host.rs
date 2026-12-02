@@ -28,6 +28,10 @@ pub trait Host: Send + Sync {
 
     fn member_runner_deleted(&self, _runner: &str, _workspaces: &[std::path::PathBuf]) {}
 
+    fn place_hub_member_run(&self, _capacity: &crate::api::MemberRunCapacity) -> bool {
+        false
+    }
+
     fn member_runs_for_runner(
         &self,
         _runner: &str,

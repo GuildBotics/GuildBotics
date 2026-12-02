@@ -453,6 +453,10 @@ impl branvil::host::Host for ServerAuth {
         self.known_token(token, false)
     }
 
+    fn place_hub_member_run(&self, capacity: &branvil::api::MemberRunCapacity) -> bool {
+        self.member_runs.fill_local_capacity(capacity)
+    }
+
     fn member_runs_for_runner(
         &self,
         runner: &str,
