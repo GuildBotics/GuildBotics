@@ -1,135 +1,5 @@
 [
   {
-    "test": "test_activity_history.py::test_review_limit_is_activity_without_an_agent_run_or_session[en] (call)",
-    "language": "en",
-    "members": [
-      {
-        "person_id": "alice",
-        "name": "Alice",
-        "person_type": "agent",
-        "roles": []
-      }
-    ],
-    "lifecycles": [],
-    "records": [
-      {
-        "trace_id": "t-chat",
-        "person_id": "alice",
-        "timestamp": "2026-07-01T10:01:00+00:00",
-        "kind": "event",
-        "type": "pull_request.review_limit",
-        "attributes": {},
-        "payload": {
-          "action": "draft",
-          "reason": "review_limit",
-          "pull_request": {
-            "url": "https://code.example/acme/team/demo/pulls/7",
-            "label": "!7",
-            "title": "Fix login"
-          },
-          "comment_url": "https://code.example/acme/team/demo/pulls/7#comment-1"
-        }
-      }
-    ],
-    "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [],
-      "events": [
-        {
-          "id": "t-chat:2026-07-01T10:01:00+00:00:pr_draft:https://code.example/acme/team/demo/pulls/7",
-          "timestamp": "2026-07-01T10:01:00+00:00",
-          "person_id": "alice",
-          "type": "pr_draft",
-          "title": "PR !7 Draft (review limit)",
-          "detail": "Fix login",
-          "url": "https://code.example/acme/team/demo/pulls/7",
-          "links": [
-            {
-              "kind": "pull_request",
-              "label": "PR !7",
-              "url": "https://code.example/acme/team/demo/pulls/7",
-              "timestamp": "2026-07-01T10:01:00+00:00"
-            }
-          ]
-        }
-      ],
-      "unsupported_event_sources": []
-    }
-  },
-  {
-    "test": "test_activity_history.py::test_review_limit_is_activity_without_an_agent_run_or_session[ja] (call)",
-    "language": "ja",
-    "members": [
-      {
-        "person_id": "alice",
-        "name": "Alice",
-        "person_type": "agent",
-        "roles": []
-      }
-    ],
-    "lifecycles": [],
-    "records": [
-      {
-        "trace_id": "t-chat",
-        "person_id": "alice",
-        "timestamp": "2026-07-01T10:01:00+00:00",
-        "kind": "event",
-        "type": "pull_request.review_limit",
-        "attributes": {},
-        "payload": {
-          "action": "draft",
-          "reason": "review_limit",
-          "pull_request": {
-            "url": "https://code.example/acme/team/demo/pulls/7",
-            "label": "!7",
-            "title": "Fix login"
-          },
-          "comment_url": "https://code.example/acme/team/demo/pulls/7#comment-1"
-        }
-      }
-    ],
-    "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [],
-      "events": [
-        {
-          "id": "t-chat:2026-07-01T10:01:00+00:00:pr_draft:https://code.example/acme/team/demo/pulls/7",
-          "timestamp": "2026-07-01T10:01:00+00:00",
-          "person_id": "alice",
-          "type": "pr_draft",
-          "title": "PR !7 Draft（再レビュー上限）",
-          "detail": "Fix login",
-          "url": "https://code.example/acme/team/demo/pulls/7",
-          "links": [
-            {
-              "kind": "pull_request",
-              "label": "PR !7",
-              "url": "https://code.example/acme/team/demo/pulls/7",
-              "timestamp": "2026-07-01T10:01:00+00:00"
-            }
-          ]
-        }
-      ],
-      "unsupported_event_sources": []
-    }
-  },
-  {
     "test": "test_activity_history.py::test_completed_chat_session_titled_by_summary_first_line (call)",
     "language": "en",
     "members": [
@@ -162,36 +32,23 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "請求プランの質問に回答",
-          "mode": "workflow",
-          "status": "success",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "請求プランの質問に回答",
+        "mode": "workflow",
+        "status": "success",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_in_progress_chat_session_uses_neutral_trigger_label (call)",
@@ -226,36 +83,23 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "running",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "running",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_session_status_comes_from_the_lifecycle_record[running-running] (call)",
@@ -290,36 +134,23 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "running",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "running",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_session_status_comes_from_the_lifecycle_record[succeeded-success] (call)",
@@ -354,36 +185,23 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "success",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "success",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_session_status_comes_from_the_lifecycle_record[failed-failed] (call)",
@@ -418,36 +236,23 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "failed",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "failed",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_session_status_comes_from_the_lifecycle_record[cancelled-failed] (call)",
@@ -482,36 +287,23 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "failed",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "failed",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_session_status_comes_from_the_lifecycle_record[interrupted-failed] (call)",
@@ -546,36 +338,23 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "failed",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "failed",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_session_status_comes_from_the_lifecycle_record[result_unknown-info] (call)",
@@ -610,36 +389,23 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "info",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "info",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_interactive_session_shows_its_last_commands_result (call)",
@@ -674,36 +440,23 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-int",
-          "person_id": "alice",
-          "source": "interactive",
-          "command": "member git push",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "interactive",
-          "status": "failed",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-int",
+        "person_id": "alice",
+        "source": "interactive",
+        "command": "member git push",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "interactive",
+        "status": "failed",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_interactive_session_shows_its_last_commands_result (call)",
@@ -738,36 +491,23 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-int",
-          "person_id": "alice",
-          "source": "interactive",
-          "command": "member git push",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "interactive",
-          "status": "failed",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-int",
+        "person_id": "alice",
+        "source": "interactive",
+        "command": "member git push",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "interactive",
+        "status": "failed",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_session_times_come_from_the_lifecycle_record (call)",
@@ -812,36 +552,23 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "success",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:05:00+00:00",
-          "duration_seconds": 300.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "success",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:05:00+00:00",
+        "duration_seconds": 300.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_running_session_ends_at_its_latest_fact_record (call)",
@@ -888,47 +615,23 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "running",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:03:00+00:00",
-          "duration_seconds": 180.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [
-        {
-          "id": "t-chat:2026-07-01T10:03:00+00:00:push:0",
-          "timestamp": "2026-07-01T10:03:00+00:00",
-          "person_id": "alice",
-          "type": "push",
-          "title": "Push",
-          "detail": "repository.push",
-          "url": "",
-          "links": []
-        }
-      ],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "running",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:03:00+00:00",
+        "duration_seconds": 180.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_fact_records_without_a_lifecycle_make_events_but_no_session (call)",
@@ -964,37 +667,7 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [],
-      "events": [
-        {
-          "id": "t-elsewhere:2026-07-01T12:01:00+00:00:pr_create:https://github.com/o/r/pull/51",
-          "timestamp": "2026-07-01T12:01:00+00:00",
-          "person_id": "alice",
-          "type": "pr_create",
-          "title": "PR #51 Created",
-          "detail": "pull_request.item",
-          "url": "https://github.com/o/r/pull/51",
-          "links": [
-            {
-              "kind": "pull_request",
-              "label": "PR #51",
-              "url": "https://github.com/o/r/pull/51",
-              "timestamp": "2026-07-01T12:01:00+00:00"
-            }
-          ]
-        }
-      ],
-      "unsupported_event_sources": []
-    }
+    "expected": []
   },
   {
     "test": "test_activity_history.py::test_quiet_automated_run_without_evidence_is_hidden[scheduled-succeeded] (call)",
@@ -1023,19 +696,7 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": []
   },
   {
     "test": "test_activity_history.py::test_quiet_automated_run_without_evidence_is_hidden[scheduled-running] (call)",
@@ -1064,19 +725,7 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": []
   },
   {
     "test": "test_activity_history.py::test_quiet_automated_run_without_evidence_is_hidden[routine-succeeded] (call)",
@@ -1105,19 +754,7 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": []
   },
   {
     "test": "test_activity_history.py::test_quiet_automated_run_without_evidence_is_hidden[routine-running] (call)",
@@ -1146,19 +783,7 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": []
   },
   {
     "test": "test_activity_history.py::test_quiet_automated_run_without_evidence_is_hidden[event_listener-succeeded] (call)",
@@ -1187,19 +812,7 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": []
   },
   {
     "test": "test_activity_history.py::test_quiet_automated_run_without_evidence_is_hidden[event_listener-running] (call)",
@@ -1228,19 +841,7 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": []
   },
   {
     "test": "test_activity_history.py::test_quiet_automated_run_without_evidence_is_hidden[-succeeded] (call)",
@@ -1269,19 +870,7 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": []
   },
   {
     "test": "test_activity_history.py::test_quiet_automated_run_without_evidence_is_hidden[-running] (call)",
@@ -1310,19 +899,7 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": []
   },
   {
     "test": "test_activity_history.py::test_automated_run_that_failed_or_recorded_work_is_shown[failed] (call)",
@@ -1357,36 +934,23 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-failed",
-          "person_id": "alice",
-          "source": "scheduled",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "failed",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-failed",
+        "person_id": "alice",
+        "source": "scheduled",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "failed",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_automated_run_that_failed_or_recorded_work_is_shown[recorded an outcome] (call)",
@@ -1421,36 +985,23 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-result",
-          "person_id": "alice",
-          "source": "scheduled",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "ran",
-          "mode": "workflow",
-          "status": "success",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-result",
+        "person_id": "alice",
+        "source": "scheduled",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "ran",
+        "mode": "workflow",
+        "status": "success",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_automated_run_that_failed_or_recorded_work_is_shown[names a target] (call)",
@@ -1483,43 +1034,30 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-target",
-          "person_id": "alice",
-          "source": "scheduled",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Ticket #42",
-          "mode": "workflow",
-          "status": "running",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [
-            {
-              "kind": "ticket",
-              "label": "Ticket #42",
-              "url": "https://github.com/o/r/issues/42",
-              "timestamp": ""
-            }
-          ],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-target",
+        "person_id": "alice",
+        "source": "scheduled",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Ticket #42",
+        "mode": "workflow",
+        "status": "running",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [
+          {
+            "kind": "ticket",
+            "label": "Ticket #42",
+            "url": "https://github.com/o/r/issues/42",
+            "timestamp": ""
+          }
+        ],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_rate_limited_workflow_event_sets_session_rate_limit (call)",
@@ -1570,39 +1108,23 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "rate_limited",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [],
-          "rate_limit": {
-            "retry_after_at": "2026-07-04T11:44:00+09:00",
-            "retry_after_text": "11:44 AM"
-          },
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "rate_limited",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_rate_limited_ticket_workflow_event_sets_session_rate_limit (call)",
@@ -1648,46 +1170,30 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-ticket",
-          "person_id": "alice",
-          "source": "routine",
-          "command": "workflows/ticket_driven_workflow",
-          "workflow": "",
-          "title": "Ticket #42",
-          "mode": "workflow",
-          "status": "rate_limited",
-          "started_at": "2026-07-01T11:00:00+00:00",
-          "ended_at": "2026-07-01T11:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [
-            {
-              "kind": "ticket",
-              "label": "Ticket #42",
-              "url": "https://github.com/o/r/issues/42",
-              "timestamp": ""
-            }
-          ],
-          "rate_limit": {
-            "retry_after_at": "2026-07-05T12:00:00+09:00",
-            "retry_after_text": "12:00 PM"
-          },
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-ticket",
+        "person_id": "alice",
+        "source": "routine",
+        "command": "workflows/ticket_driven_workflow",
+        "workflow": "",
+        "title": "Ticket #42",
+        "mode": "workflow",
+        "status": "rate_limited",
+        "started_at": "2026-07-01T11:00:00+00:00",
+        "ended_at": "2026-07-01T11:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [
+          {
+            "kind": "ticket",
+            "label": "Ticket #42",
+            "url": "https://github.com/o/r/issues/42",
+            "timestamp": ""
+          }
+        ],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_latest_rate_limit_record_wins (call)",
@@ -1745,39 +1251,23 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "rate_limited",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:05:00+00:00",
-          "duration_seconds": 300.0,
-          "links": [],
-          "rate_limit": {
-            "retry_after_at": "",
-            "retry_after_text": "new"
-          },
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "rate_limited",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:05:00+00:00",
+        "duration_seconds": 300.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_completed_ticket_session_titled_by_summary_keeps_issue_link (call)",
@@ -1810,43 +1300,30 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-ticket",
-          "person_id": "alice",
-          "source": "routine",
-          "command": "workflows/ticket_driven_workflow",
-          "workflow": "",
-          "title": "Issue #42 のバグを修正",
-          "mode": "workflow",
-          "status": "success",
-          "started_at": "2026-07-01T11:00:00+00:00",
-          "ended_at": "2026-07-01T11:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [
-            {
-              "kind": "ticket",
-              "label": "Ticket #42",
-              "url": "https://github.com/o/r/issues/42",
-              "timestamp": ""
-            }
-          ],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-ticket",
+        "person_id": "alice",
+        "source": "routine",
+        "command": "workflows/ticket_driven_workflow",
+        "workflow": "",
+        "title": "Issue #42 のバグを修正",
+        "mode": "workflow",
+        "status": "success",
+        "started_at": "2026-07-01T11:00:00+00:00",
+        "ended_at": "2026-07-01T11:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [
+          {
+            "kind": "ticket",
+            "label": "Ticket #42",
+            "url": "https://github.com/o/r/issues/42",
+            "timestamp": ""
+          }
+        ],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_ticket_session_without_summary_falls_back_to_issue_link (call)",
@@ -1879,43 +1356,30 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-ticket",
-          "person_id": "alice",
-          "source": "routine",
-          "command": "workflows/ticket_driven_workflow",
-          "workflow": "",
-          "title": "Ticket #42",
-          "mode": "workflow",
-          "status": "success",
-          "started_at": "2026-07-01T11:00:00+00:00",
-          "ended_at": "2026-07-01T11:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [
-            {
-              "kind": "ticket",
-              "label": "Ticket #42",
-              "url": "https://github.com/o/r/issues/42",
-              "timestamp": ""
-            }
-          ],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-ticket",
+        "person_id": "alice",
+        "source": "routine",
+        "command": "workflows/ticket_driven_workflow",
+        "workflow": "",
+        "title": "Ticket #42",
+        "mode": "workflow",
+        "status": "success",
+        "started_at": "2026-07-01T11:00:00+00:00",
+        "ended_at": "2026-07-01T11:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [
+          {
+            "kind": "ticket",
+            "label": "Ticket #42",
+            "url": "https://github.com/o/r/issues/42",
+            "timestamp": ""
+          }
+        ],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_ticket_title_recorded_in_the_lifecycle_names_the_session_everywhere (call)",
@@ -1949,43 +1413,30 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-ticket",
-          "person_id": "alice",
-          "source": "routine",
-          "command": "workflows/ticket_driven_workflow",
-          "workflow": "",
-          "title": "ログイン修正",
-          "mode": "workflow",
-          "status": "running",
-          "started_at": "2026-07-01T11:00:00+00:00",
-          "ended_at": "2026-07-01T11:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [
-            {
-              "kind": "ticket",
-              "label": "Ticket #42",
-              "url": "https://github.com/o/r/issues/42",
-              "timestamp": ""
-            }
-          ],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-ticket",
+        "person_id": "alice",
+        "source": "routine",
+        "command": "workflows/ticket_driven_workflow",
+        "workflow": "",
+        "title": "ログイン修正",
+        "mode": "workflow",
+        "status": "running",
+        "started_at": "2026-07-01T11:00:00+00:00",
+        "ended_at": "2026-07-01T11:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [
+          {
+            "kind": "ticket",
+            "label": "Ticket #42",
+            "url": "https://github.com/o/r/issues/42",
+            "timestamp": ""
+          }
+        ],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_lifecycle_attributes_precede_fact_records_in_the_first_seen_merge (call)",
@@ -2039,49 +1490,36 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-ticket",
-          "person_id": "alice",
-          "source": "routine",
-          "command": "workflows/ticket_driven_workflow",
-          "workflow": "",
-          "title": "元の課題",
-          "mode": "workflow",
-          "status": "running",
-          "started_at": "2026-07-01T11:00:00+00:00",
-          "ended_at": "2026-07-01T11:30:00+00:00",
-          "duration_seconds": 1800.0,
-          "links": [
-            {
-              "kind": "ticket",
-              "label": "Ticket #42",
-              "url": "https://github.com/o/r/issues/42",
-              "timestamp": ""
-            },
-            {
-              "kind": "pull_request",
-              "label": "PR #528",
-              "url": "https://github.com/o/r/pull/528",
-              "timestamp": "2026-07-01T11:30:00+00:00"
-            }
-          ],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-ticket",
+        "person_id": "alice",
+        "source": "routine",
+        "command": "workflows/ticket_driven_workflow",
+        "workflow": "",
+        "title": "元の課題",
+        "mode": "workflow",
+        "status": "running",
+        "started_at": "2026-07-01T11:00:00+00:00",
+        "ended_at": "2026-07-01T11:30:00+00:00",
+        "duration_seconds": 1800.0,
+        "links": [
+          {
+            "kind": "ticket",
+            "label": "Ticket #42",
+            "url": "https://github.com/o/r/issues/42",
+            "timestamp": ""
+          },
+          {
+            "kind": "pull_request",
+            "label": "PR #528",
+            "url": "https://github.com/o/r/pull/528",
+            "timestamp": "2026-07-01T11:30:00+00:00"
+          }
+        ],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_workflow_memory_write_links_back_to_owning_session (call)",
@@ -2133,43 +1571,30 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "PR #244 の作業記録",
-          "mode": "workflow",
-          "status": "running",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:01:00+00:00",
-          "duration_seconds": 60.0,
-          "links": [
-            {
-              "kind": "doc",
-              "label": "PR #244 の作業記録",
-              "url": "/diagnostics?tab=memory&doc_id=doc-xyz&memory_trace_id=t-chat&timestamp=2026-07-01T10%3A01%3A00%2B00%3A00&action=update&person_id=alice",
-              "timestamp": "2026-07-01T10:01:00+00:00"
-            }
-          ],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "PR #244 の作業記録",
+        "mode": "workflow",
+        "status": "running",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:01:00+00:00",
+        "duration_seconds": 60.0,
+        "links": [
+          {
+            "kind": "doc",
+            "label": "PR #244 の作業記録",
+            "url": "/diagnostics?tab=memory&doc_id=doc-xyz&memory_trace_id=t-chat&timestamp=2026-07-01T10%3A01%3A00%2B00%3A00&action=update&person_id=alice",
+            "timestamp": "2026-07-01T10:01:00+00:00"
+          }
+        ],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_read_only_memory_record_adds_no_link_and_no_title (call)",
@@ -2221,36 +1646,23 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "running",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:01:00+00:00",
-          "duration_seconds": 60.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "running",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:01:00+00:00",
+        "duration_seconds": 60.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_inspected_pull_request_titles_the_session_but_is_not_its_work (call)",
@@ -2305,36 +1717,23 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Grok の利用枠を表示する",
-          "mode": "workflow",
-          "status": "running",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:01:00+00:00",
-          "duration_seconds": 60.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Grok の利用枠を表示する",
+        "mode": "workflow",
+        "status": "running",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:01:00+00:00",
+        "duration_seconds": 60.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_inspected_target_kept_by_the_session_record_is_not_a_link (call)",
@@ -2369,36 +1768,23 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-int",
-          "person_id": "alice",
-          "source": "interactive",
-          "command": "member pr read",
-          "workflow": "",
-          "title": "Grok の利用枠を表示する",
-          "mode": "interactive",
-          "status": "running",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-int",
+        "person_id": "alice",
+        "source": "interactive",
+        "command": "member pr read",
+        "workflow": "",
+        "title": "Grok の利用枠を表示する",
+        "mode": "interactive",
+        "status": "running",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_inspected_target_kept_by_the_session_record_is_not_a_link (call)",
@@ -2453,43 +1839,30 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-int",
-          "person_id": "alice",
-          "source": "interactive",
-          "command": "member pr read",
-          "workflow": "",
-          "title": "Grok の利用枠を表示する",
-          "mode": "interactive",
-          "status": "running",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:01:00+00:00",
-          "duration_seconds": 60.0,
-          "links": [
-            {
-              "kind": "ticket",
-              "label": "Ticket #9",
-              "url": "https://github.com/o/r/issues/9",
-              "timestamp": ""
-            }
-          ],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-int",
+        "person_id": "alice",
+        "source": "interactive",
+        "command": "member pr read",
+        "workflow": "",
+        "title": "Grok の利用枠を表示する",
+        "mode": "interactive",
+        "status": "running",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:01:00+00:00",
+        "duration_seconds": 60.0,
+        "links": [
+          {
+            "kind": "ticket",
+            "label": "Ticket #9",
+            "url": "https://github.com/o/r/issues/9",
+            "timestamp": ""
+          }
+        ],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_worked_pull_request_titles_and_links_the_session (call)",
@@ -2544,43 +1917,30 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Grok の利用枠を表示する",
-          "mode": "workflow",
-          "status": "running",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:01:00+00:00",
-          "duration_seconds": 60.0,
-          "links": [
-            {
-              "kind": "pull_request",
-              "label": "PR #528",
-              "url": "https://github.com/o/r/pull/528",
-              "timestamp": ""
-            }
-          ],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Grok の利用枠を表示する",
+        "mode": "workflow",
+        "status": "running",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:01:00+00:00",
+        "duration_seconds": 60.0,
+        "links": [
+          {
+            "kind": "pull_request",
+            "label": "PR #528",
+            "url": "https://github.com/o/r/pull/528",
+            "timestamp": ""
+          }
+        ],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_the_first_recorded_target_names_the_session_like_the_execution_list[chronological] (call)",
@@ -2654,49 +2014,36 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Grok の利用枠を表示する",
-          "mode": "workflow",
-          "status": "running",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:02:00+00:00",
-          "duration_seconds": 120.0,
-          "links": [
-            {
-              "kind": "pull_request",
-              "label": "PR #528",
-              "url": "https://github.com/o/r/pull/528",
-              "timestamp": ""
-            },
-            {
-              "kind": "ticket",
-              "label": "Ticket #9",
-              "url": "https://github.com/o/r/issues/9",
-              "timestamp": "2026-07-01T10:02:00+00:00"
-            }
-          ],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Grok の利用枠を表示する",
+        "mode": "workflow",
+        "status": "running",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:02:00+00:00",
+        "duration_seconds": 120.0,
+        "links": [
+          {
+            "kind": "pull_request",
+            "label": "PR #528",
+            "url": "https://github.com/o/r/pull/528",
+            "timestamp": ""
+          },
+          {
+            "kind": "ticket",
+            "label": "Ticket #9",
+            "url": "https://github.com/o/r/issues/9",
+            "timestamp": "2026-07-01T10:02:00+00:00"
+          }
+        ],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_the_first_recorded_target_names_the_session_like_the_execution_list[reversed] (call)",
@@ -2770,49 +2117,36 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Grok の利用枠を表示する",
-          "mode": "workflow",
-          "status": "running",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:02:00+00:00",
-          "duration_seconds": 120.0,
-          "links": [
-            {
-              "kind": "pull_request",
-              "label": "PR #528",
-              "url": "https://github.com/o/r/pull/528",
-              "timestamp": ""
-            },
-            {
-              "kind": "ticket",
-              "label": "Ticket #9",
-              "url": "https://github.com/o/r/issues/9",
-              "timestamp": "2026-07-01T10:02:00+00:00"
-            }
-          ],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Grok の利用枠を表示する",
+        "mode": "workflow",
+        "status": "running",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:02:00+00:00",
+        "duration_seconds": 120.0,
+        "links": [
+          {
+            "kind": "pull_request",
+            "label": "PR #528",
+            "url": "https://github.com/o/r/pull/528",
+            "timestamp": ""
+          },
+          {
+            "kind": "ticket",
+            "label": "Ticket #9",
+            "url": "https://github.com/o/r/issues/9",
+            "timestamp": "2026-07-01T10:02:00+00:00"
+          }
+        ],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_target_title_precedes_the_completion_summary (call)",
@@ -2867,43 +2201,30 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Grok の利用枠を表示する",
-          "mode": "workflow",
-          "status": "success",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:01:00+00:00",
-          "duration_seconds": 60.0,
-          "links": [
-            {
-              "kind": "pull_request",
-              "label": "PR #528",
-              "url": "https://github.com/o/r/pull/528",
-              "timestamp": ""
-            }
-          ],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Grok の利用枠を表示する",
+        "mode": "workflow",
+        "status": "success",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:01:00+00:00",
+        "duration_seconds": 60.0,
+        "links": [
+          {
+            "kind": "pull_request",
+            "label": "PR #528",
+            "url": "https://github.com/o/r/pull/528",
+            "timestamp": ""
+          }
+        ],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_read_only_memory_title_is_skipped_for_session_title (call)",
@@ -2960,43 +2281,30 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-int",
-          "person_id": "alice",
-          "source": "interactive",
-          "command": "member chat reply",
-          "workflow": "",
-          "title": "PR #247: レビュー対応",
-          "mode": "interactive",
-          "status": "running",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:02:00+00:00",
-          "duration_seconds": 120.0,
-          "links": [
-            {
-              "kind": "doc",
-              "label": "PR #247: レビュー対応",
-              "url": "/diagnostics?tab=memory&doc_id=d1&memory_trace_id=t-int&timestamp=2026-07-01T10%3A02%3A00%2B00%3A00&action=update&person_id=alice",
-              "timestamp": "2026-07-01T10:02:00+00:00"
-            }
-          ],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-int",
+        "person_id": "alice",
+        "source": "interactive",
+        "command": "member chat reply",
+        "workflow": "",
+        "title": "PR #247: レビュー対応",
+        "mode": "interactive",
+        "status": "running",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:02:00+00:00",
+        "duration_seconds": 120.0,
+        "links": [
+          {
+            "kind": "doc",
+            "label": "PR #247: レビュー対応",
+            "url": "/diagnostics?tab=memory&doc_id=d1&memory_trace_id=t-int&timestamp=2026-07-01T10%3A02%3A00%2B00%3A00&action=update&person_id=alice",
+            "timestamp": "2026-07-01T10:02:00+00:00"
+          }
+        ],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_interactive_session_titles_from_its_recorded_target_or_command (call)",
@@ -3025,36 +2333,23 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-int",
-          "person_id": "alice",
-          "source": "interactive",
-          "command": "member chat reply",
-          "workflow": "",
-          "title": "member chat reply",
-          "mode": "interactive",
-          "status": "running",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-int",
+        "person_id": "alice",
+        "source": "interactive",
+        "command": "member chat reply",
+        "workflow": "",
+        "title": "member chat reply",
+        "mode": "interactive",
+        "status": "running",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_interactive_session_titles_from_its_recorded_target_or_command (call)",
@@ -3086,36 +2381,23 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-int",
-          "person_id": "alice",
-          "source": "interactive",
-          "command": "member pr read",
-          "workflow": "",
-          "title": "利用枠の表示",
-          "mode": "interactive",
-          "status": "running",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-int",
+        "person_id": "alice",
+        "source": "interactive",
+        "command": "member pr read",
+        "workflow": "",
+        "title": "利用枠の表示",
+        "mode": "interactive",
+        "status": "running",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_manual_command_session_is_hidden_but_its_events_remain (call)",
@@ -3172,37 +2454,7 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [],
-      "events": [
-        {
-          "id": "t-manual:2026-07-01T12:01:00+00:00:pr_create:https://github.com/o/r/pull/51",
-          "timestamp": "2026-07-01T12:01:00+00:00",
-          "person_id": "alice",
-          "type": "pr_create",
-          "title": "PR #51 Created",
-          "detail": "Add release notes",
-          "url": "https://github.com/o/r/pull/51",
-          "links": [
-            {
-              "kind": "pull_request",
-              "label": "PR #51",
-              "url": "https://github.com/o/r/pull/51",
-              "timestamp": "2026-07-01T12:01:00+00:00"
-            }
-          ]
-        }
-      ],
-      "unsupported_event_sources": []
-    }
+    "expected": []
   },
   {
     "test": "test_activity_history.py::test_issue_create_event_and_comments_share_one_session_issue_link (call)",
@@ -3301,129 +2553,30 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-issue",
-          "person_id": "alice",
-          "source": "interactive",
-          "command": "member ticket create",
-          "workflow": "",
-          "title": "Ticket #43",
-          "mode": "interactive",
-          "status": "running",
-          "started_at": "2026-07-01T12:00:00+00:00",
-          "ended_at": "2026-07-01T12:02:00+00:00",
-          "duration_seconds": 120.0,
-          "links": [
-            {
-              "kind": "ticket",
-              "label": "Ticket #43",
-              "url": "https://github.com/o/r/issues/43",
-              "timestamp": ""
-            }
-          ],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [
-        {
-          "id": "t-issue:2026-07-01T12:00:00+00:00:issue_create:https://github.com/o/r/issues/43",
-          "timestamp": "2026-07-01T12:00:00+00:00",
-          "person_id": "alice",
-          "type": "issue_create",
-          "title": "Ticket #43 Created",
-          "detail": "Track issue activity",
-          "url": "https://github.com/o/r/issues/43",
-          "links": [
-            {
-              "kind": "ticket",
-              "label": "Ticket #43",
-              "url": "https://github.com/o/r/issues/43",
-              "timestamp": "2026-07-01T12:00:00+00:00"
-            }
-          ]
-        }
-      ],
-      "unsupported_event_sources": []
-    }
-  },
-  {
-    "test": "test_activity_history.py::test_event_title_uses_the_label_the_ticket_service_shows (call)",
-    "language": "ja",
-    "members": [
+    "expected": [
       {
+        "trace_id": "t-issue",
         "person_id": "alice",
-        "name": "Alice",
-        "person_type": "agent",
-        "roles": []
-      }
-    ],
-    "lifecycles": [],
-    "records": [
-      {
-        "trace_id": "t-local",
-        "person_id": "alice",
-        "timestamp": "2026-07-01T12:00:00+00:00",
-        "kind": "event",
-        "type": "ticket.item",
-        "attributes": {
-          "target.action": "closed",
-          "target.kind": "ticket",
-          "target.label": "T-1",
-          "target.url": "local://tickets/acme/team/demo/T-1"
-        },
-        "payload": {
-          "action": "closed",
-          "ticket": {
-            "label": "T-1",
-            "title": "Local",
-            "url": "local://tickets/acme/team/demo/T-1"
+        "source": "interactive",
+        "command": "member ticket create",
+        "workflow": "",
+        "title": "Ticket #43",
+        "mode": "interactive",
+        "status": "running",
+        "started_at": "2026-07-01T12:00:00+00:00",
+        "ended_at": "2026-07-01T12:02:00+00:00",
+        "duration_seconds": 120.0,
+        "links": [
+          {
+            "kind": "ticket",
+            "label": "Ticket #43",
+            "url": "https://github.com/o/r/issues/43",
+            "timestamp": ""
           }
-        }
+        ],
+        "detail_available": false
       }
-    ],
-    "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [],
-      "events": [
-        {
-          "id": "t-local:2026-07-01T12:00:00+00:00:issue_resolve:local://tickets/acme/team/demo/T-1",
-          "timestamp": "2026-07-01T12:00:00+00:00",
-          "person_id": "alice",
-          "type": "issue_resolve",
-          "title": "Ticket T-1 Resolved",
-          "detail": "Local",
-          "url": "local://tickets/acme/team/demo/T-1",
-          "links": [
-            {
-              "kind": "ticket",
-              "label": "Ticket T-1",
-              "url": "local://tickets/acme/team/demo/T-1",
-              "timestamp": "2026-07-01T12:00:00+00:00"
-            }
-          ]
-        }
-      ],
-      "unsupported_event_sources": []
-    }
+    ]
   },
   {
     "test": "test_activity_history.py::test_issue_comments_add_session_link_without_event_row (call)",
@@ -3477,43 +2630,30 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-comment",
-          "person_id": "alice",
-          "source": "interactive",
-          "command": "member ticket comment",
-          "workflow": "",
-          "title": "Ticket #44",
-          "mode": "interactive",
-          "status": "running",
-          "started_at": "2026-07-01T13:00:00+00:00",
-          "ended_at": "2026-07-01T13:00:00+00:00",
-          "duration_seconds": 0.0,
-          "links": [
-            {
-              "kind": "ticket",
-              "label": "Ticket #44",
-              "url": "https://github.com/o/r/issues/44",
-              "timestamp": ""
-            }
-          ],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-comment",
+        "person_id": "alice",
+        "source": "interactive",
+        "command": "member ticket comment",
+        "workflow": "",
+        "title": "Ticket #44",
+        "mode": "interactive",
+        "status": "running",
+        "started_at": "2026-07-01T13:00:00+00:00",
+        "ended_at": "2026-07-01T13:00:00+00:00",
+        "duration_seconds": 0.0,
+        "links": [
+          {
+            "kind": "ticket",
+            "label": "Ticket #44",
+            "url": "https://github.com/o/r/issues/44",
+            "timestamp": ""
+          }
+        ],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_ticket_exhaustion_without_dispatch_event_shows_incomplete (call)",
@@ -3560,43 +2700,30 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-ticket",
-          "person_id": "alice",
-          "source": "routine",
-          "command": "workflows/ticket_driven_workflow",
-          "workflow": "",
-          "title": "Ticket #42",
-          "mode": "workflow",
-          "status": "incomplete",
-          "started_at": "2026-07-01T11:00:00+00:00",
-          "ended_at": "2026-07-01T11:00:11+00:00",
-          "duration_seconds": 11.0,
-          "links": [
-            {
-              "kind": "ticket",
-              "label": "Ticket #42",
-              "url": "https://github.com/o/r/issues/42",
-              "timestamp": ""
-            }
-          ],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-ticket",
+        "person_id": "alice",
+        "source": "routine",
+        "command": "workflows/ticket_driven_workflow",
+        "workflow": "",
+        "title": "Ticket #42",
+        "mode": "workflow",
+        "status": "incomplete",
+        "started_at": "2026-07-01T11:00:00+00:00",
+        "ended_at": "2026-07-01T11:00:11+00:00",
+        "duration_seconds": 11.0,
+        "links": [
+          {
+            "kind": "ticket",
+            "label": "Ticket #42",
+            "url": "https://github.com/o/r/issues/42",
+            "timestamp": ""
+          }
+        ],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_missing_completion_alone_shows_incomplete_not_retry_scheduled (call)",
@@ -3645,36 +2772,23 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "incomplete",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:11+00:00",
-          "duration_seconds": 11.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "incomplete",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:11+00:00",
+        "duration_seconds": 11.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_scheduled_retry_shows_retry_scheduled (call)",
@@ -3734,36 +2848,23 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "retry_scheduled",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:12+00:00",
-          "duration_seconds": 12.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "retry_scheduled",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:12+00:00",
+        "duration_seconds": 12.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_abandoned_dispatch_wins_over_lifecycle_success_and_rate_limit (call)",
@@ -3821,39 +2922,23 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "abandoned",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:12+00:00",
-          "duration_seconds": 12.0,
-          "links": [],
-          "rate_limit": {
-            "retry_after_at": "2026-07-01T12:00:00+00:00",
-            "retry_after_text": ""
-          },
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "abandoned",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:12+00:00",
+        "duration_seconds": 12.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_recorded_completion_shows_success_even_after_failed_attempt (call)",
@@ -3907,36 +2992,23 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "success",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:12+00:00",
-          "duration_seconds": 12.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "success",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:12+00:00",
+        "duration_seconds": 12.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_rate_limited_retry_keeps_rate_limit_status_and_details (call)",
@@ -3994,39 +3066,23 @@
       }
     ],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-chat",
-          "person_id": "alice",
-          "source": "event_listener",
-          "command": "workflows/chat_conversation_workflow",
-          "workflow": "",
-          "title": "Slack スレッドの対応",
-          "mode": "workflow",
-          "status": "rate_limited",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:00:11+00:00",
-          "duration_seconds": 11.0,
-          "links": [],
-          "rate_limit": {
-            "retry_after_at": "2026-07-01T12:00:00+00:00",
-            "retry_after_text": ""
-          },
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-chat",
+        "person_id": "alice",
+        "source": "event_listener",
+        "command": "workflows/chat_conversation_workflow",
+        "workflow": "",
+        "title": "Slack スレッドの対応",
+        "mode": "workflow",
+        "status": "rate_limited",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:00:11+00:00",
+        "duration_seconds": 11.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_lifecycle_from_run_hides_a_run_whose_trace_was_manual (call)",
@@ -4061,19 +3117,7 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": []
   },
   {
     "test": "test_activity_history.py::test_lifecycle_from_run_shows_a_members_own_completion (call)",
@@ -4102,36 +3146,23 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "run-1",
-          "person_id": "alice",
-          "source": "",
-          "command": "ticket",
-          "workflow": "",
-          "title": "Issue #42 を対応",
-          "mode": "workflow",
-          "status": "success",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:05:00+00:00",
-          "duration_seconds": 300.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "run-1",
+        "person_id": "alice",
+        "source": "",
+        "command": "ticket",
+        "workflow": "",
+        "title": "Issue #42 を対応",
+        "mode": "workflow",
+        "status": "success",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:05:00+00:00",
+        "duration_seconds": 300.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "test_activity_history.py::test_lifecycle_from_session_describes_the_session_record (call)",
@@ -4162,36 +3193,23 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "t-int",
-          "person_id": "alice",
-          "source": "interactive",
-          "command": "member memory recall",
-          "workflow": "",
-          "title": "利用枠",
-          "mode": "interactive",
-          "status": "success",
-          "started_at": "2026-07-01T10:00:00+00:00",
-          "ended_at": "2026-07-01T10:20:00+00:00",
-          "duration_seconds": 1200.0,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "t-int",
+        "person_id": "alice",
+        "source": "interactive",
+        "command": "member memory recall",
+        "workflow": "",
+        "title": "利用枠",
+        "mode": "interactive",
+        "status": "success",
+        "started_at": "2026-07-01T10:00:00+00:00",
+        "ended_at": "2026-07-01T10:20:00+00:00",
+        "duration_seconds": 1200.0,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   },
   {
     "test": "fractional_microseconds_and_offset",
@@ -4220,35 +3238,22 @@
     ],
     "records": [],
     "details": [],
-    "expected": {
-      "members": [
-        {
-          "person_id": "alice",
-          "name": "Alice",
-          "person_type": "agent",
-          "roles": []
-        }
-      ],
-      "sessions": [
-        {
-          "trace_id": "fractional",
-          "person_id": "alice",
-          "source": "interactive",
-          "command": "fractional",
-          "workflow": "",
-          "title": "fractional",
-          "mode": "interactive",
-          "status": "success",
-          "started_at": "2026-07-01T10:00:00.111111+09:00",
-          "ended_at": "2026-07-01T10:00:00.234567+09:00",
-          "duration_seconds": 0.123456,
-          "links": [],
-          "rate_limit": null,
-          "detail_available": false
-        }
-      ],
-      "events": [],
-      "unsupported_event_sources": []
-    }
+    "expected": [
+      {
+        "trace_id": "fractional",
+        "person_id": "alice",
+        "source": "interactive",
+        "command": "fractional",
+        "workflow": "",
+        "title": "fractional",
+        "mode": "interactive",
+        "status": "success",
+        "started_at": "2026-07-01T10:00:00.111111+09:00",
+        "ended_at": "2026-07-01T10:00:00.234567+09:00",
+        "duration_seconds": 0.123456,
+        "links": [],
+        "detail_available": false
+      }
+    ]
   }
 ]

@@ -37,26 +37,6 @@ async fn opening_and_switching_recover_runs_before_publishing_the_workspace() {
 }
 
 #[tokio::test]
-async fn history_excludes_sessions_whose_derived_end_is_before_the_window() {
-    let f = fixture();
-    f.init().await;
-    f.add(agent("alice")).await;
-    for (id, started) in [
-        ("old", "2026-10-01T00:00:00Z"),
-        ("inside", "2026-11-01T00:00:00Z"),
-    ] {
-        f.write(&f.workspace().join(format!(".guildbotics/state/task-runs/{id}/result.json")),
-            &json!({"run_id":id,"work_kind":"ticket","execution_mode":"autonomous","member_id":"alice","device_id":"device","source":"routine","started_at":started,"status":"running","attributes":{"target.url":"local://ticket/1"}}).to_string());
-    }
-    let history = f
-        .get("/activity/history?start=2026-11-01T00:00:00Z&end=2026-11-02T00:00:00Z")
-        .await;
-    let sessions = history["sessions"].as_array().unwrap();
-    assert_eq!(sessions.len(), 1, "{history}");
-    assert_eq!(sessions[0]["trace_id"], "inside");
-}
-
-#[tokio::test]
 async fn corrupt_history_does_not_block_workspace_selection() {
     let f = fixture();
     f.init().await;
@@ -315,69 +295,6 @@ async fn service_source_combinations_publish_transitions_once_and_stop_keeps_htt
 }
 
 #[tokio::test]
-async fn history_refresh_imports_closed_board_work_once_without_an_agent_session() {
-    let (mut f, selected) = running();
-    let native = crate::member::native::tests::fixture(&f.root);
-    let api = Arc::get_mut(&mut f.api).unwrap();
-    api.keychain = native.keychain.clone();
-    assert!(api.branvil.set(native.branvil.clone().unwrap()).is_ok());
-    let runtime = selected
-        .service
-        .workflow("aiko", tokio_util::task::TaskTracker::new())
-        .unwrap();
-    let tickets = runtime.tickets.unwrap();
-    let ticket = tickets
-        .create_ticket(branvil::agent::port::CreateTicket {
-            tracker: "acme/demo".into(),
-            title: "Closed work".into(),
-            body: String::new(),
-            labels: vec![],
-            interactive: false,
-            assignee: None,
-            lane: None,
-            parent: None,
-            blocked_by: vec![],
-        })
-        .await
-        .unwrap();
-    tickets
-        .update_ticket(
-            &ticket.target.url,
-            branvil::agent::port::UpdateTicket {
-                state: Some("closed".into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    let start = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
-    let end = (chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339();
-    let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("start", &start)
-        .append_pair("end", &end)
-        .append_pair("refresh", "true")
-        .finish();
-    let uri = format!("/activity/history?{query}");
-    for _ in 0..2 {
-        f.get(&uri).await;
-        f.api.work.close();
-        f.api.work.wait().await;
-    }
-    let history = f
-        .get(&format!(
-            "/activity/history?{}",
-            query.replace("refresh=true", "refresh=false")
-        ))
-        .await;
-    let events = history["events"].as_array().unwrap();
-    assert_eq!(events.len(), 1, "{history}");
-    assert_eq!(events[0]["type"], "issue_resolve");
-    assert_eq!(events[0]["url"], ticket.target.url);
-    assert_eq!(events[0]["detail"], "Closed work");
-    assert!(history["sessions"].as_array().unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn app_consent_requires_owner_or_session_csrf_and_uses_public_pkce_exchange() {
     let f = fixture();
     let form = json!({"client":"Example CLI","redirect_uri":"http://127.0.0.1:12345/callback","state":"state","code_challenge":loopback_auth::b64(&loopback_auth::sha256(b"test-verifier"))});
@@ -413,146 +330,6 @@ async fn app_consent_requires_owner_or_session_csrf_and_uses_public_pkce_exchang
             .unwrap();
         assert_eq!(f.respond(request).await.status(), status);
     }
-}
-
-#[tokio::test]
-async fn refresh_is_forced_on_entry_throttles_failed_reads_and_remembers_completed_windows() {
-    let f = fixture();
-    f.init().await;
-    f.add(agent("alice")).await;
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let called = calls.clone();
-    *f.api.activity_runner.lock().unwrap() = Some(Arc::new(move |start, end| {
-        called.lock().unwrap().push((start, end));
-        Ok(())
-    }));
-    let uri = "/activity/history?start=2999-07-10T00:00:00Z&end=2999-07-11T00:00:00Z";
-    f.get(uri).await;
-    f.api.work.close();
-    f.api.work.wait().await;
-    f.get(uri).await;
-    f.api.work.wait().await;
-    f.get(&format!("{uri}&refresh=true")).await;
-    f.api.work.wait().await;
-    f.get("/activity/history?start=2999-07-10T00:00:00Z&end=2999-07-12T00:00:00Z")
-        .await;
-    f.api.work.wait().await;
-    assert_eq!(calls.lock().unwrap().len(), 3);
-    let past = "/activity/history?start=2026-07-06T00:00:00Z&end=2026-07-13T00:00:00Z";
-    f.get(past).await;
-    f.api.work.wait().await;
-    f.api.activity_sync.lock().unwrap().clear();
-    f.get(past).await;
-    f.api.work.wait().await;
-    assert_eq!(calls.lock().unwrap().len(), 4);
-    let called = calls.clone();
-    *f.api.activity_runner.lock().unwrap() = Some(Arc::new(move |start, end| {
-        called.lock().unwrap().push((start, end));
-        anyhow::bail!("synthetic provider unavailable")
-    }));
-    let uri = "/activity/history?start=2999-08-10T00:00:00Z&end=2999-08-11T00:00:00Z";
-    f.get(uri).await;
-    f.api.work.wait().await;
-    f.get(uri).await;
-    f.api.work.wait().await;
-    assert_eq!(calls.lock().unwrap().len(), 5);
-    f.api
-        .activity_sync
-        .lock()
-        .unwrap()
-        .values_mut()
-        .for_each(|v| *v = std::time::Instant::now() - Duration::from_secs(301));
-    f.get(uri).await;
-    f.api.work.wait().await;
-    assert_eq!(calls.lock().unwrap().len(), 6);
-}
-
-#[tokio::test]
-async fn history_reads_shared_lifecycles_facts_and_only_local_detail_without_a_record_cap() {
-    let f = fixture();
-    f.init().await;
-    f.add(agent("alice")).await;
-    let now = chrono::Utc::now();
-    let start = (now - chrono::Duration::days(1)).to_rfc3339();
-    let end = (now + chrono::Duration::days(1)).to_rfc3339();
-    for id in ["local", "remote"] {
-        let record = json!({"schema_version":2,"run_id":id,"work_kind":"ticket","execution_mode":"autonomous","member_id":"alice","device_id":"device","source":"routine","started_at":now.to_rfc3339(),"status":"failed","attributes":{"target.title":"Shared work"}});
-        f.write(
-            &f.workspace()
-                .join(format!(".guildbotics/state/task-runs/{id}/result.json")),
-            &record.to_string(),
-        );
-    }
-    let diagnostics = gb_observability::Diagnostics::open(&f.workspace());
-    diagnostics.record(json!({"kind":"event","type":"command.started","trace_id":"local","person_id":"alice","timestamp":now.to_rfc3339()}).as_object().unwrap().clone());
-    let events = gb_observability::activity::ActivityEvents::open(&f.workspace());
-    let writes =
-        gb_base::shared_writes::SharedWrites::new(f.root.join("identity"), Some(f.workspace()));
-    writes.transaction(|writer|{
-        for i in 0..1201 {
-            events.record(writer,&json!({"type":"repository.push","trace_id":if i%2==0{"local"}else{"remote"},"timestamp":now.to_rfc3339(),"person_id":"alice","payload":{"ref":"refs/heads/main","commits":[{"id":format!("{i:07}"),"message":"Wire it","url":format!("local://code/commits/{i}")}]}}),&gb_observability::redaction::Redactor::default())?;
-        }
-        Ok(())
-    }).unwrap();
-    let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("start", &start)
-        .append_pair("end", &end)
-        .finish();
-    let history = f.get(&format!("/activity/history?{query}")).await;
-    assert_eq!(history["events"].as_array().unwrap().len(), 1201);
-    let sessions = history["sessions"].as_array().unwrap();
-    assert_eq!(sessions.len(), 2, "{history}");
-    for s in sessions {
-        assert_eq!(s["title"], "Shared work");
-        assert_eq!(s["status"], "failed");
-        assert_eq!(s["detail_available"], s["trace_id"] == "local");
-        assert!(!s["links"].as_array().unwrap().is_empty());
-    }
-    f.api.work.close();
-    f.api.work.wait().await;
-}
-
-#[tokio::test]
-async fn invalid_history_and_sync_windows_keep_the_frozen_error_codes() {
-    let f = fixture();
-    for (query, code) in [
-        (
-            "start=2026-07-13T00:00:00Z&end=2026-07-06T00:00:00Z",
-            "invalid_activity_history_range",
-        ),
-        (
-            "sync_start=2026-07-06T00:00:00Z",
-            "invalid_activity_sync_range",
-        ),
-        (
-            "sync_end=2026-07-13T00:00:00Z",
-            "invalid_activity_sync_range",
-        ),
-        (
-            "sync_start=bad&sync_end=2026-07-13T00:00:00Z",
-            "invalid_activity_sync_range",
-        ),
-        (
-            "sync_start=2026-07-13T00:00:00Z&sync_end=2026-07-06T00:00:00Z",
-            "invalid_activity_sync_range",
-        ),
-    ] {
-        let (status, body) = f
-            .call("GET", &format!("/activity/history?{query}"), Value::Null)
-            .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        assert_eq!(body["code"], code);
-    }
-    f.init().await;
-    let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("start", "2026-07-10T00:00:00.123+09:00")
-        .append_pair("end", "2026-07-11T00:00:00.2345678+09:00")
-        .finish();
-    let history = f.get(&format!("/activity/history?{query}")).await;
-    assert_eq!(history["start"], "2026-07-10T00:00:00.123000+09:00");
-    assert_eq!(history["end"], "2026-07-11T00:00:00.234567+09:00");
-    f.api.work.close();
-    f.api.work.wait().await;
 }
 
 #[tokio::test]
@@ -735,20 +512,68 @@ async fn workspace_hub_and_command_changes_share_the_sse_without_replay() {
 }
 
 #[tokio::test]
-async fn a_stopping_server_shows_recorded_activity_without_starting_a_sync() {
-    let f = fixture();
-    f.init().await;
-    f.add(agent("alice")).await;
-    let calls = Arc::new(Mutex::new(0));
-    let called = calls.clone();
-    *f.api.activity_runner.lock().unwrap() = Some(Arc::new(move |_, _| {
-        *called.lock().unwrap() += 1;
-        Ok(())
-    }));
-    f.api.shutdown.request(false);
-    f.get("/activity/history?start=2999-09-10T00:00:00Z&end=2999-09-11T00:00:00Z&refresh=true")
-        .await;
-    f.api.work.close();
-    f.api.work.wait().await;
-    assert_eq!(*calls.lock().unwrap(), 0);
+async fn reset_uses_supported_canonical_provider_and_stamps_cutoffs() {
+    for (configured, canonical) in [
+        ("Slack", Some("slack")),
+        ("LOCAL", Some("local")),
+        ("branvil", None),
+        ("unknown", None),
+        ("", None),
+    ] {
+        let f = fixture();
+        f.init_with(json!({"language":"en","services":{"chat_service":{"name":"local"}}}))
+            .await;
+        let mut member = agent("alice");
+        member["chat_channels"] = json!(["C01234567"]);
+        f.add(member).await;
+        // The frozen fixture constructs its team directly. Persist the provider
+        // after setup so unsupported names reach reset rather than setup validation.
+        let project_path = f.config().join("team/project.yml");
+        let mut project = f.read(&project_path);
+        project["services"]["chat_service"]["name"] = configured.into();
+        f.write(&project_path, &serde_saphyr::to_string(&project).unwrap());
+        assert_eq!(
+            f.read(&project_path)["services"]["chat_service"]["name"],
+            configured
+        );
+        let provider = canonical.unwrap_or(configured);
+        let root = f
+            .workspace()
+            .join(format!(".guildbotics/state/chat_state/{provider}/alice"));
+        f.write(
+            &root.join("pending_events/C01234567.json"),
+            r#"{"events":[{"old":"message"}]}"#,
+        );
+        f.write(
+            &root.join("channels/C01234567.json"),
+            r#"{"processed_event_ids":["old"],"watermark":"old"}"#,
+        );
+        let before = bytes_under(&f.workspace().join(".guildbotics/state"));
+        let (status, result) = f
+            .call("POST", "/chat/receive-state/reset", Value::Null)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{configured}: {result}");
+        if canonical.is_some() {
+            assert_eq!(result, json!({"members_reset":1,"channels_reset":1}));
+            assert!(!root.join("pending_events/C01234567.json").exists());
+            let cutoff = f.read(&root.join("receive_cutoff.json"));
+            assert_eq!(
+                cutoff["schema_version"],
+                gb_base::files::SHARED_RECORD_SCHEMA_VERSION
+            );
+            assert!(
+                chrono::DateTime::parse_from_rfc3339(cutoff["cutoff"].as_str().unwrap()).is_ok()
+            );
+            assert_eq!(
+                f.read(&root.join("channels/C01234567.json")),
+                json!({"processed_event_ids":["old"],"watermark":"old"})
+            );
+        } else {
+            assert_eq!(result, json!({"members_reset":0,"channels_reset":0}));
+            assert_eq!(
+                before,
+                bytes_under(&f.workspace().join(".guildbotics/state"))
+            );
+        }
+    }
 }

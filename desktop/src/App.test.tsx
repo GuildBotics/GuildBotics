@@ -91,13 +91,10 @@ vi.mock("./api/client", async (importOriginal) => {
     })),
     getCommandOptions: vi.fn(async () => ({ options: [] })),
     getRoutineCommandOptions: vi.fn(async () => ({ options: [] })),
-    getActivityHistory: vi.fn(async () => ({
-      start: "2026-07-01T00:00:00Z",
-      end: "2026-07-02T00:00:00Z",
-      members: [],
-      sessions: [],
-      events: [],
-      unsupported_event_sources: [],
+    getMemberStatus: vi.fn(async () => ({
+      active_works: [],
+      member_routines: [],
+      rate_limits: {},
     })),
     getTranscriptSettings: vi.fn(async () => ({
       detail: "standard",
@@ -253,7 +250,7 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Run" })).toBeInTheDocument();
   });
 
-  it("hides activity navigation before initial setup", async () => {
+  it("hides member-status navigation before initial setup", async () => {
     vi.mocked(getConfigStatus).mockResolvedValueOnce({
       cwd: "/workspace",
       workspace: "/workspace",

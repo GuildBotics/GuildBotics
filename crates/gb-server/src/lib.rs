@@ -16,6 +16,8 @@ pub mod chat_dispatch;
 #[cfg(feature = "server")]
 pub mod chat_receiver;
 #[cfg(feature = "server")]
+mod chat_reset;
+#[cfg(feature = "server")]
 pub mod chat_state;
 pub mod client;
 #[cfg(feature = "server")]
@@ -57,6 +59,8 @@ mod intelligences;
 mod keep_awake;
 #[cfg(feature = "server")]
 pub mod member;
+#[cfg(feature = "server")]
+mod member_status;
 #[cfg(feature = "server")]
 pub mod native_scheduler;
 #[cfg(feature = "server")]

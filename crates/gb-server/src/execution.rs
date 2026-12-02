@@ -51,6 +51,51 @@ impl Generation {
         self.active.lock().unwrap().values().cloned().collect()
     }
 }
+/// Publish only the display target, never the full work identity or run attributes.
+fn active_target(record: &RunRecord, redactor: &Redactor) -> serde_json::Value {
+    let value = |key: &str| record.attributes.get(key).filter(|text| !text.is_empty());
+    let identity = |key: &str| {
+        record
+            .work_identity
+            .as_ref()?
+            .get(key)
+            .filter(|text| !text.is_empty())
+    };
+    let kind = value("target.kind").map(String::as_str);
+    let url = match kind {
+        Some("pull_request") => identity("pull_request_url").or_else(|| identity("ticket_url")),
+        Some("ticket") => identity("ticket_url"),
+        _ => None,
+    };
+    if let (Some(kind), Some(url)) = (kind, url.or_else(|| value("target.url")))
+        && matches!(kind, "ticket" | "pull_request")
+    {
+        let mut target = serde_json::json!({
+            "kind": kind, "url": redactor.text(url),
+            "label": value("target.label").map(|v| redactor.text(v)),
+            "title": value("target.title").map(|v| redactor.text(v)),
+        });
+        if kind == "pull_request" {
+            // A resumed run can inherit its original work kind, including "ticket".
+            target["authored"] = matches!(
+                identity("trigger_reason").map(String::as_str),
+                Some("pull_request_feedback" | "pull_request_checks")
+            )
+            .into();
+        }
+        return target;
+    }
+    if record.work_kind == "chat"
+        && let Some(channel) = identity("channel_id")
+        && let Some(thread) = value("chat.thread").or_else(|| value("chat.message"))
+    {
+        return serde_json::json!({
+            "kind":"chat", "channel":redactor.text(channel), "thread":redactor.text(thread),
+        });
+    }
+    serde_json::Value::Null
+}
+
 struct Active(Arc<Generation>, String);
 impl Drop for Active {
     fn drop(&mut self) {
@@ -220,6 +265,7 @@ impl Execution {
                             generation.active.lock().unwrap().insert(record.run_id.clone(), serde_json::json!({
                                 "id":record.run_id,"source":record.source,"person_id":record.member_id,
                                 "command":admission.redactor.text(&admission.command),"started_at":record.started_at,
+                                "target":active_target(record, &admission.redactor),
                             }));
                             Active(generation.clone(), record.run_id.clone())
                         });

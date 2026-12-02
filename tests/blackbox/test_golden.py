@@ -80,7 +80,7 @@ def _requirement(item):
     return item
 
 
-def _read_all(stack, end: str) -> dict:
+def _read_all(stack) -> dict:
     def get(path, **params):
         response = stack.api.get(path, params=params, timeout=120)
         assert response.status_code == 200, f"{path}: {response.text}"
@@ -89,9 +89,6 @@ def _read_all(stack, end: str) -> dict:
     reads = {path: get(path) for path in (*READS, "health")}
     for path, fields in VOLATILE.items():
         reads[path] = {k: v for k, v in reads[path].items() if k not in fields}
-    reads["activity/history"] = get(
-        "activity/history", start="2000-01-01T00:00:00Z", end=end
-    )
     for path in ("diagnostics/traces", "diagnostics/memory-events"):
         reads[path] = get(path, limit=1000)
     for member in reads["team"]["members"]:
@@ -159,11 +156,10 @@ def test_reads_match_golden(tmp_path):
     shutil.copytree(source / "workspace", workspace)
     shutil.copytree(source / "identity", home / ".guildbotics/identity")
     block_runtime(home)
-    end = (source / "copied_at").read_text(encoding="utf-8").strip()
     # The copy's providers stay unreached: no credential, and loopback too
     # goes through the harness's dead proxy.
     with serving(root, workspace, home, NO_PROXY="") as stack:
-        reads = _read_all(stack, end)
+        reads = _read_all(stack)
     if RECORD:
         _dump(source / "golden", reads, root)
         return
@@ -239,10 +235,6 @@ def test_comparison_excludes_only_machine_fields():
         "config/intelligences?person_id=person",
         {"platform": "darwin", "models": [2, 1], "x": 3},
     ) == {"models": [2, 1], "x": 3}
-    assert _comparable("activity/history", {"timestamp": "exact", "links": [2, 1]}) == {
-        "timestamp": "exact",
-        "links": [2, 1],
-    }
 
 
 def test_os_error_normalization_preserves_all_other_requirement_fields():

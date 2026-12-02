@@ -53,11 +53,7 @@ ja:
   service_already_running: "別のバックグラウンドサービスがすでに実行中です。"
   service_settings_invalid: "サービスの設定 %{path} を読めません。ファイルを直すか削除してください: %{reason}"
   runtime_running: "チャット受信状態をリセットする前に、サービスを停止してください。"
-  invalid_activity_history_range: "アクティビティ履歴の開始は終了より前である必要があります。"
-  invalid_activity_sync_range:
-    together: "アクティビティ同期の開始と終了は、両方まとめて指定する必要があります。"
-    timestamps: "アクティビティ同期の開始と終了は、有効なタイムスタンプである必要があります。"
-    order: "アクティビティ同期の開始は終了より前である必要があります。"
+  invalid_ticket_timeline_range: "チケットタイムラインの開始は終了より前である必要があります。"
   config_not_found: "GuildBotics の設定がありません。先に config init を実行してください。"
   command_already_running: "別のコマンドがすでに実行中です。"
   command_file_not_found:

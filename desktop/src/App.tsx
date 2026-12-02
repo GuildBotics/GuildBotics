@@ -42,7 +42,7 @@ import {
   Copy,
   ExternalLink,
   GitPullRequest,
-  RotateCcwClock,
+  Users,
   Play,
   RotateCcw,
   Search,
@@ -76,7 +76,7 @@ import {
   useSearchParams,
 } from "react-router";
 
-import { ActivityHistoryPage } from "./activity/ActivityHistory";
+import { MemberStatusPage } from "./memberStatus/MemberStatus";
 import { TicketTimelinePage } from "./timeline/TicketTimeline";
 import { CommandsPage } from "./commands/CommandsPage";
 import { TroubleshootingDrawer } from "./diagnostics/TroubleshootingDrawer";
@@ -140,7 +140,7 @@ const EXECUTION_LIMIT = 200;
 const MEMORY_EVENT_LIMIT = 500;
 const MEMORY_FILTER_ALL = "__all__";
 const WORKSPACE_PAGES = new Set([
-  "/activity",
+  "/members",
   "/timeline",
   "/service",
   "/commands",
@@ -252,9 +252,9 @@ export function App() {
           <nav className="nav" aria-label={repositoryT("nav.main")}>
             {configured || visibleWorkspace ? (
               <GuardedNavLink
-                to={scope + "/activity"}
-                icon={<RotateCcwClock size={18} />}
-                label={t("app.nav.activity")}
+                to={scope + "/members"}
+                icon={<Users size={18} />}
+                label={t("app.nav.members")}
               />
             ) : null}
             {visibleWorkspace && hosted && (
@@ -374,11 +374,11 @@ function desktopRoutes(configured: boolean, loading: boolean, scope: string, not
       <Route
         index
         element={
-          loading ? null : <Navigate replace to={scope + (configured ? "/activity" : "/setup")} />
+          loading ? null : <Navigate replace to={scope + (configured ? "/members" : "/setup")} />
         }
       />
       <Route
-        path="activity"
+        path="members"
         element={<ConfiguredRoute configured={configured} loading={loading} scope={scope} />}
       />
       <Route path="timeline" element={<TicketTimelinePage />} />
@@ -685,7 +685,11 @@ function ConfiguredRoute({
   if (loading) {
     return null;
   }
-  return configured ? <ActivityHistoryPage /> : <Navigate replace to={scope + "/setup"} />;
+  return configured ? (
+    <MemberStatusPage workspace={workspaceFromPath(scope)} />
+  ) : (
+    <Navigate replace to={scope + "/setup"} />
+  );
 }
 
 const SERVICE_SETTINGS_QUERY_KEY = ["service-settings"];
@@ -1642,8 +1646,8 @@ function TraceExplorer({
   const runnerLabel = useRunnerLabel();
   const executionPlace = (runner: string) =>
     runner === "hub-runner"
-      ? t("activity.hub")
-      : t("activity.runner", { name: runnerLabel(runner) });
+      ? t("diagnostics.executions.hub")
+      : t("diagnostics.executions.runner", { name: runnerLabel(runner) });
   const [searchParams, setSearchParams] = useSearchParams();
   const focusedTraceId = searchParams.get("trace_id") ?? "";
   const compositeTraceIds = useMemo(() => traceIdsFromSearch(searchParams), [searchParams]);

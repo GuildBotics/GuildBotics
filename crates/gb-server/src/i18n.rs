@@ -8,16 +8,6 @@ use gb_environment::Sentence;
 /// The namespaces this executable says something from, by language.
 const FILES: &[(&str, &str, &str)] = &[
     (
-        "app_api.activity_events",
-        "en",
-        include_str!("../../../guildbotics/templates/locales/app_api/activity_events.en.yml"),
-    ),
-    (
-        "app_api.activity_events",
-        "ja",
-        include_str!("../../../guildbotics/templates/locales/app_api/activity_events.ja.yml"),
-    ),
-    (
         "intelligences.decisions",
         "en",
         include_str!("../../../guildbotics/templates/locales/intelligences/decisions.en.yml"),

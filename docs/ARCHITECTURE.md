@@ -20,7 +20,7 @@ perform a narrow set of orchestration/status writes of their own (see §3).
 Users interact with the system through:
 
 - **Screens** (`desktop/`, React, served by the server to a browser): setup, service
-  runtime control, activity history, and diagnostics over a Local API.
+  runtime control, member status, and diagnostics over a Local API.
 - **CLI** (`guildbotics ...`): headless start/run/stop, workspace selection, secrets
   migration, and the member capability entry point.
 - **Interactive skill** (`skills/guildbotics/SKILL.md`): lets a user-driven coding agent
@@ -435,7 +435,7 @@ Invariants:
   the ticket selector posts an error comment instead of dispatching a retry, so missing completion
   evidence without a dispatch event resolves to `incomplete`.
 - Status derivation for one execution lives in `gb-observability` and
-  nowhere else: the execution index summaries and the activity history sessions ask
+  nowhere else: the execution index summaries and the ticket timeline sessions ask
   the same question about the same records, so they read one implementation. A
   trace becomes success only through an event the layer that opened it records
   (`TRACE_COMPLETED_EVENT_TYPES`). `span.finished` says a single provider call

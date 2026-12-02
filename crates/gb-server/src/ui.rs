@@ -21,7 +21,7 @@ pub(crate) const MAIN_PATHS: &[&str] = &[
     "/settings/repositories",
     "/settings/repositories/{section}",
     "/setup",
-    "/activity",
+    "/members",
     "/commands",
     "/service",
     "/diagnostics",

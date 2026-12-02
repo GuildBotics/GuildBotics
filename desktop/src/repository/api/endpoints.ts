@@ -221,8 +221,8 @@ export const workspaces = {
   get: (workspace: string) => get<Workspace>(`/workspaces/${enc(workspace)}`),
   create: (name: string) => create<Workspace>("/workspaces", { name }),
   /** The board's cards without their comments (the board does not show them); `state` defaults to open. */
-  cards: (workspace: string, state: "open" | "all") =>
-    getAll<Card>(`/workspaces/${enc(workspace)}/board/cards`, { state, comments: "none" }),
+  cards: (workspace: string, state: "open" | "all", lane?: Lane) =>
+    getAll<Card>(`/workspaces/${enc(workspace)}/board/cards`, { state, lane, comments: "none" }),
 };
 
 // Pull requests --------------------------------------------------------------

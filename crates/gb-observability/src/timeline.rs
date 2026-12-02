@@ -173,23 +173,6 @@ pub fn links(record: &Value) -> Vec<Value> {
     dedupe(result)
 }
 
-/// The Activity screen's answer: the sessions and the events of the records.
-/// Lifecycle objects use the display vocabulary, not a device's command boundaries.
-pub fn build(
-    members: Vec<Value>,
-    lifecycles: Vec<Value>,
-    mut records: Vec<Value>,
-    detail: impl Fn(&str) -> bool,
-    sentence: impl Fn(&str, &[(&str, &str)]) -> String,
-) -> Value {
-    let members = agents(members);
-    records.sort_by_key(|r| time(r, "timestamp"));
-    let sessions = sessions_of(&members, lifecycles, &records, detail, &sentence);
-    let events = events_of(&members, &records, &sentence);
-    json!({"members":members,"sessions":sessions,"events":events,"unsupported_event_sources":[]})
-}
-
-/// Only the sessions of [`build`], for a reader that shows no events.
 pub fn sessions(
     members: Vec<Value>,
     lifecycles: Vec<Value>,
@@ -269,11 +252,10 @@ fn sessions_of(
         for r in &facts {
             status.add(r);
         }
-        let rate=facts.iter().rev().find(|r|r["type"]=="workflow.rate_limited").map(|r|json!({"retry_after_at":first(&[&r["attributes"]["rate_limit.retry_after_at"],&r["payload"]["retry_after_at"]]),"retry_after_text":first(&[&r["attributes"]["rate_limit.retry_after_text"],&r["payload"]["retry_after_text"]])}));
         let interactive = lifecycle["source"] == "interactive";
         if !interactive
             && matches!(status.resolve(), "success" | "running" | "info")
-            && rate.is_none()
+            && !facts.iter().any(|r| r["type"] == "workflow.rate_limited")
             && lifecycle["has_evidence"] != true
             && session_links.is_empty()
             && ![
@@ -322,7 +304,7 @@ fn sessions_of(
         let duration = (end - start)
             .num_microseconds()
             .expect("bounded datetime range");
-        let mut session = json!({"trace_id":id,"person_id":lifecycle["person_id"],"source":lifecycle["source"],"command":lifecycle["command"],"workflow":"","title":title,"mode":if interactive {"interactive"} else {"workflow"},"status":status.resolve(),"started_at":iso_timestamp(start),"ended_at":iso_timestamp(end),"duration_seconds":(duration as f64/1_000_000.0).max(0.0),"links":session_links,"rate_limit":rate,"detail_available":detail(id)});
+        let mut session = json!({"trace_id":id,"person_id":lifecycle["person_id"],"source":lifecycle["source"],"command":lifecycle["command"],"workflow":"","title":title,"mode":if interactive {"interactive"} else {"workflow"},"status":status.resolve(),"started_at":iso_timestamp(start),"ended_at":iso_timestamp(end),"duration_seconds":(duration as f64/1_000_000.0).max(0.0),"links":session_links,"detail_available":detail(id)});
         if let Some(runner) = attrs.get("runner").and_then(Value::as_str) {
             session["runner"] = runner.into();
         }
@@ -340,136 +322,6 @@ fn sessions_of(
     sessions
 }
 
-/// The Activity screen's events of `records`, which are in timestamp order.
-fn events_of(
-    members: &[Value],
-    records: &[Value],
-    sentence: &impl Fn(&str, &[(&str, &str)]) -> String,
-) -> Vec<Value> {
-    let admitted = |person: &str| members.iter().any(|m| text(m, "person_id") == person);
-    let mut events = vec![];
-    let mut seen = std::collections::BTreeSet::new();
-    for (index, r) in records.iter().enumerate() {
-        if time(r, "timestamp").is_none()
-            || (!text(r, "person_id").is_empty() && !admitted(text(r, "person_id")))
-        {
-            continue;
-        }
-        let Some(kind) = classify(r) else {
-            continue;
-        };
-        let p = &r["payload"];
-        let a = &r["attributes"];
-        let mut linked = r.clone();
-        if !linked["attributes"].is_object() {
-            linked["attributes"] = json!({});
-        }
-        for (object, kind) in [("pull_request", "pull_request"), ("ticket", "ticket")] {
-            if p[object].is_object() {
-                linked["attributes"]["target.kind"] = kind.into();
-                for key in ["label", "url"] {
-                    if !text(&p[object], key).is_empty() {
-                        linked["attributes"][format!("target.{key}")] = p[object][key].clone();
-                    }
-                }
-                break;
-            }
-        }
-        let event_links = links(&linked);
-        let mut url = first(&[
-            &a["target.url"],
-            &p["pull_request"]["url"],
-            &p["ticket"]["url"],
-            &p["html_url"],
-            &p["compare"],
-        ]);
-        if url.is_empty() {
-            url = event_links
-                .first()
-                .map(|l| text(l, "url"))
-                .unwrap_or("")
-                .into();
-        }
-        let trace = if text(r, "trace_id").is_empty() {
-            "global"
-        } else {
-            text(r, "trace_id")
-        };
-        let id = format!(
-            "{trace}:{}:{kind}:{}",
-            text(r, "timestamp"),
-            if url.is_empty() {
-                index.to_string()
-            } else {
-                url.clone()
-            }
-        );
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        let label = first(&[
-            &a["target.label"],
-            &p["pull_request"]["label"],
-            &p["ticket"]["label"],
-        ]);
-        let title = if kind == "push" {
-            let commits: Vec<_> = p["commits"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|v| v.is_object())
-                .collect();
-            match commits.len() {
-                0 => sentence("app_api.activity_events.push", &[]),
-                1 => {
-                    let m = text(commits[0], "message")
-                        .trim()
-                        .lines()
-                        .next()
-                        .unwrap_or("");
-                    if m.is_empty() {
-                        sentence("app_api.activity_events.push_one", &[])
-                    } else {
-                        m.into()
-                    }
-                }
-                n => sentence(
-                    "app_api.activity_events.push_many",
-                    &[("count", &n.to_string())],
-                ),
-            }
-        } else {
-            let prefix = if kind.starts_with("pr_") {
-                sentence("app_api.activity_events.pr", &[])
-            } else {
-                sentence("app_api.activity_events.ticket", &[])
-            };
-            let key = match kind {
-                "pr_create" | "issue_create" => "app_api.activity_events.created",
-                "pr_merge" => "app_api.activity_events.merged",
-                "pr_closed" => "app_api.activity_events.closed",
-                "pr_draft" => "app_api.activity_events.review_limit",
-                _ => "app_api.activity_events.resolved",
-            };
-            let suffix = sentence(key, &[]);
-            [prefix.as_str(), label.as_str(), suffix.as_str()]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        let detail = first(&[
-            &p["title"],
-            &p["pull_request"]["title"],
-            &p["ticket"]["title"],
-            &p["ref"],
-            &r["message"],
-            &r["type"],
-        ]);
-        events.push(json!({"id":id,"timestamp":r["timestamp"],"person_id":text(r,"person_id"),"type":kind,"title":title,"detail":detail,"url":url,"links":event_links}));
-    }
-    events
-}
 /// The stretches a lifecycle actually ran: a run resumed under the same
 /// record stood still from each `stopped_at` until its resumption.
 fn segments(
@@ -499,42 +351,4 @@ fn segments(
         json!({"started_at":iso_timestamp(from),"ended_at":iso_timestamp(end),"status":status}),
     );
     result
-}
-fn classify(r: &Value) -> Option<&'static str> {
-    let event = text(r, "type");
-    let normalized = event.to_lowercase().replace('-', "_");
-    let p = &r["payload"];
-    let action = first(&[&p["action"], &r["attributes"]["target.action"]]).to_lowercase();
-    let target = text(&r["attributes"], "target.kind").to_lowercase();
-    if event == "pull_request.review_limit" {
-        return Some("pr_draft");
-    }
-    if normalized.contains("push") || p.get("commits").is_some() || action == "push" {
-        return Some("push");
-    }
-    if normalized.contains("merge") || p["pull_request"]["merged"] == true {
-        return Some("pr_merge");
-    }
-    if !p["pull_request"].is_null()
-        || target == "pull_request"
-        || normalized.contains("pull_request")
-    {
-        if matches!(action.as_str(), "opened" | "created" | "ready_for_review")
-            || normalized.contains("create")
-        {
-            return Some("pr_create");
-        }
-        if action == "closed" || normalized.contains("closed") {
-            return Some("pr_closed");
-        }
-    }
-    if !p["ticket"].is_null() || target == "ticket" || normalized.contains("ticket") {
-        if matches!(action.as_str(), "opened" | "created") || normalized.contains("create") {
-            return Some("issue_create");
-        }
-        if matches!(action.as_str(), "closed" | "resolved") || normalized.contains("resolve") {
-            return Some("issue_resolve");
-        }
-    }
-    None
 }
