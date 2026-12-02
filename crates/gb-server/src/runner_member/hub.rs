@@ -2,6 +2,7 @@
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, VecDeque},
+    io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -526,7 +527,20 @@ impl Hub {
         let mut keep = BTreeSet::new();
         for workspace in gb_environment::registered_workspaces(data).map_err(anyhow::Error::msg)? {
             let config = workspace.join(".guildbotics/config");
-            let team = gb_config::team::Team::load(&config, identity)?;
+            let team = match gb_config::team::Team::load(&config, identity) {
+                Ok(team) => team,
+                Err(error)
+                    if error
+                        .downcast_ref::<io::Error>()
+                        .is_some_and(|source| source.kind() == io::ErrorKind::NotFound)
+                        && error
+                            .downcast_ref::<gb_config::ConfigFile>()
+                            .is_some_and(|file| file.path() == config.join("team/project.yml")) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             for member in team.members {
                 keep.insert(super::wire::build_cache_key(&workspace, &member.person_id)?);
             }
@@ -1417,6 +1431,8 @@ pub(crate) mod tests {
         let identity = root.join("identity");
         let first = root.join("first");
         let second = root.join("second");
+        let without_team = root.join("without-team");
+        std::fs::create_dir(&without_team).unwrap();
         let registry = root.join("workspaces.json");
         let register = |paths: &[&Path]| {
             std::fs::write(&registry, serde_json::to_vec(paths).unwrap()).unwrap();
@@ -1438,7 +1454,7 @@ pub(crate) mod tests {
             write(&member, &format!("person_id: {id}\nname: Test member"));
         }
 
-        register(&[&first, &second]);
+        register(&[&first, &without_team, &second]);
         let first_alice = build_cache_key(&first, "alice").unwrap();
         let first_bob = build_cache_key(&first, "bob").unwrap();
         let second_alice = build_cache_key(&second, "alice").unwrap();
@@ -1453,6 +1469,33 @@ pub(crate) mod tests {
             .unwrap();
         register(&[&first]);
         assert_eq!(keep(), BTreeSet::from([first_alice]));
+    }
+
+    #[test]
+    fn build_cache_owners_reject_broken_project_configuration() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let workspace = root.join("workspace");
+        let project = workspace.join(".guildbotics/config/team/project.yml");
+        std::fs::write(
+            root.join("workspaces.json"),
+            serde_json::to_vec(&[workspace]).unwrap(),
+        )
+        .unwrap();
+
+        std::fs::create_dir_all(&project).unwrap();
+        let error = Hub::build_caches(root, &root.join("identity")).unwrap_err();
+        assert_ne!(
+            error.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::NotFound
+        );
+
+        std::fs::remove_dir(&project).unwrap();
+        std::fs::write(&project, "[").unwrap();
+        let error = Hub::build_caches(root, &root.join("identity")).unwrap_err();
+        let file = error.downcast_ref::<gb_config::ConfigFile>().unwrap();
+        assert_eq!(file.path(), project);
+        assert_eq!(file.reason(), "configuration is not a YAML mapping");
     }
 
     #[test]
