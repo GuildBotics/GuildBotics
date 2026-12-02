@@ -33,7 +33,7 @@ function renderReviewers(pr = pull(), language: "en" | "ja" = "en") {
 }
 
 describe("pull request list reviewers", () => {
-  it("shows the server's verdicts and requests with the detail view's marks, without reading activity", () => {
+  it("shows reviewer marks and the remaining count without reading activity", () => {
     const { container, fake } = renderReviewers(
       pull({
         reviewers: [],
@@ -58,9 +58,9 @@ describe("pull request list reviewers", () => {
     expect(container.querySelectorAll(".review-mark.approve")).toHaveLength(1);
     expect(container.querySelectorAll(".review-mark.comment.stale")).toHaveLength(1);
     expect(container.querySelectorAll(".review-mark.request_changes")).toHaveLength(1);
-    expect(container.querySelectorAll(".review-mark.pending")).toHaveLength(2);
     expect(container.querySelectorAll(".review-mark.stale")).toHaveLength(1);
-    expect(container.querySelectorAll(".review-mark-anchor")).toHaveLength(5);
+    expect(container.querySelectorAll(".review-mark-anchor")).toHaveLength(3);
+    expect(summary).toHaveTextContent("+2");
     // The row is the only navigation target; avatars add no interactive controls.
     const link = screen.getByRole("link");
     expect(within(link).queryByRole("button")).not.toBeInTheDocument();

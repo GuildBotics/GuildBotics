@@ -165,9 +165,17 @@ export function CopyButton({ value, label }: { value: string; label?: string }) 
 /** GuildBotics' badge tones (styles.css re-skins Mantine's badges by color). */
 export type Tone = "success" | "danger" | "warning" | "info" | "neutral";
 
-export function StateBadge({ children, tone = "neutral" }: { children: ReactNode; tone?: Tone }) {
+export function StateBadge({
+  children,
+  tone = "neutral",
+  title,
+}: {
+  children: ReactNode;
+  tone?: Tone;
+  title?: string;
+}) {
   return (
-    <Badge color={tone} variant="light" size="sm">
+    <Badge color={tone} variant="light" size="sm" title={title}>
       {children}
     </Badge>
   );
