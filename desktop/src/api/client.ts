@@ -167,12 +167,28 @@ export type MemberPullRequests = Record<
   { count: number; limit: number; deferred: boolean } | { error: string }
 >;
 
+export type RuntimeWorkTarget =
+  | { kind: "ticket" | "pull_request"; url: string; label: string | null; title: string | null }
+  | { kind: "chat"; channel: string; thread: string };
+
 export type RuntimeActiveWork = {
   id: string;
   source: "manual" | "scheduled" | "routine" | "event_queue";
   person_id: string;
   command: string;
   started_at: string;
+  target?: RuntimeWorkTarget | null;
+};
+
+export type MemberRateLimit = {
+  retry_after_at: string;
+  retry_after_text: string;
+};
+
+export type MemberStatus = {
+  active_works: RuntimeActiveWork[];
+  member_routines: RuntimeMemberRoutine[];
+  rate_limits: Record<string, MemberRateLimit>;
 };
 
 export type RuntimeStatus = {
@@ -419,70 +435,6 @@ export type TraceDetailResponse = {
   summary: TraceSummary | null;
   records: TraceRecord[];
   transcript_available?: boolean;
-};
-
-export type ActivityHistoryMember = {
-  person_id: string;
-  name: string;
-  person_type: string;
-  roles: string[];
-};
-
-export type ActivityHistoryLink = {
-  kind: "doc" | "ticket" | "pull_request" | "commit" | "external";
-  label: string;
-  url: string;
-  timestamp?: string;
-};
-
-export type ActivityHistorySession = {
-  trace_id: string;
-  person_id: string;
-  source: string;
-  command: string;
-  workflow: string;
-  title: string;
-  mode: "interactive" | "workflow";
-  status: string;
-  runner?: string;
-  started_at: string;
-  ended_at: string;
-  duration_seconds: number;
-  links: ActivityHistoryLink[];
-  rate_limit?: {
-    retry_after_at: string;
-    retry_after_text: string;
-  } | null;
-  /** Whether this device holds the execution's transcript, i.e. a detail view to link to. */
-  detail_available: boolean;
-};
-
-export type ActivityHistoryEvent = {
-  id: string;
-  timestamp: string;
-  person_id: string;
-  type:
-    | "pr_create"
-    | "pr_merge"
-    | "pr_closed"
-    | "pr_draft"
-    | "push"
-    | "issue_create"
-    | "issue_resolve"
-    | "external";
-  title: string;
-  detail: string;
-  url: string;
-  links: ActivityHistoryLink[];
-};
-
-export type ActivityHistoryResponse = {
-  start: string;
-  end: string;
-  members: ActivityHistoryMember[];
-  sessions: ActivityHistorySession[];
-  events: ActivityHistoryEvent[];
-  unsupported_event_sources: string[];
 };
 
 export type MemoryEvent = {
@@ -1268,22 +1220,8 @@ export async function getGlobalRecords(limit = 200): Promise<TraceDetailResponse
   return request(`/diagnostics/global?limit=${encodeURIComponent(String(limit))}`);
 }
 
-export async function getActivityHistory(params: {
-  start: string;
-  end: string;
-  refresh?: boolean;
-  syncStart?: string;
-  syncEnd?: string;
-}): Promise<ActivityHistoryResponse> {
-  const search = new URLSearchParams({ start: params.start, end: params.end });
-  if (params.refresh) {
-    search.set("refresh", "true");
-  }
-  if (params.syncStart && params.syncEnd) {
-    search.set("sync_start", params.syncStart);
-    search.set("sync_end", params.syncEnd);
-  }
-  return request(`/activity/history?${search.toString()}`);
+export async function getMemberStatus(): Promise<MemberStatus> {
+  return request("/members/status");
 }
 
 /** One stretch a run or a conversation actually ran. */

@@ -176,7 +176,7 @@ describe("workspace navigation", () => {
         .getAllByRole("link")
         .map((link) => link.textContent.trim()),
     ).toEqual([
-      "Activity",
+      "Member status",
       "Task flow",
       "Timeline",
       "Pull requests",
@@ -219,8 +219,8 @@ it.each(["/acme/-/relations", "/acme/-/board"])(
 
 describe("shared navigation", () => {
   it.each([
-    ["/", "/activity"],
-    ["/activity", "/activity"],
+    ["/", "/members"],
+    ["/members", "/members"],
     ["/service", "/service"],
     ["/overview", "/service"],
     ["/commands", "/commands"],

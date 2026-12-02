@@ -22,7 +22,7 @@ import {
   type TicketTimelineResponse,
   type TicketTimelineTicket,
 } from "../api/client";
-import { DateNav, addDays, startOfLocalDay } from "../activity/DateNav";
+import { DateNav, addDays, startOfLocalDay } from "./DateNav";
 import { inAppPath } from "../repository/router/routes";
 import { WorkspaceLink } from "../ui/workspaceLinks";
 import {
@@ -95,11 +95,11 @@ export function TicketTimelinePage() {
   const span = { start: range.start.getTime(), end: range.end.getTime() };
   const ticket = focused ? timeline.data?.tickets.find((item) => item.url === focus) : undefined;
   return (
-    <Stack className="activity-page" gap="lg">
+    <Stack className="timeline-page" gap="lg">
       <Title order={2}>{t("timeline.title")}</Title>
       <Card className="timeline-card" withBorder radius="md" p="lg">
         {focused ? (
-          <div className="activity-header">
+          <div className="timeline-header">
             <Link to="?" className="timeline-back">
               <ChevronLeft size={16} aria-hidden />
               {t("timeline.focus.back")}
@@ -117,7 +117,7 @@ export function TicketTimelinePage() {
             </Text>
           </div>
         ) : (
-          <div className="activity-header">
+          <div className="timeline-header">
             <DateNav
               label={day.toLocaleDateString(locale, {
                 year: "numeric",
@@ -508,7 +508,7 @@ function TimelineChart({
             {scale.times.map((time) => (
               <span
                 key={time}
-                className="activity-time-tick"
+                className="timeline-time-tick"
                 style={{ left: `${percent(time, day)}%` }}
               >
                 {tickLabel(time, scale.step)}

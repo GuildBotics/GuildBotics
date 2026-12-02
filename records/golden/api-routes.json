@@ -17,7 +17,7 @@
   ],
   [
     "get",
-    "/activity/history"
+    "/members/status"
   ],
   [
     "get",

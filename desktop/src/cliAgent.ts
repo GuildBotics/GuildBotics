@@ -58,7 +58,7 @@ function useEnvironmentTools(): EnvironmentToolStatus[] {
   return environment.data?.tools ?? [];
 }
 
-// Shared by the setup members list and the activity history member column so
+// Shared by the setup members list and the member status table so
 // both resolve a member's AI CLI tool label the same way. Callers pass
 // `enabled: false` for human members, whose config carries no AI CLI tool.
 export function useMemberCliAgentLabel(personId: string, enabled: boolean): string | null {
@@ -68,7 +68,7 @@ export function useMemberCliAgentLabel(personId: string, enabled: boolean): stri
 
 const LAST_TURN_REFRESH_MS = 15 * 1000;
 
-// Both screens share one device-local reading, irrespective of activity range.
+// Both screens share one device-local reading, for the latest turn.
 export function useCliAgentLastTurns(enabled: boolean) {
   return useQuery({
     queryKey: ["cli-agent-last-turns"],
@@ -96,7 +96,7 @@ const USAGE_RETRY_MS = 30 * 1000;
 // so the new reading replaces it once the probe completes.
 const USAGE_REFRESHING_POLL_MS = 3 * 1000;
 
-/** How long until the activity view asks for a tool's usage again. */
+/** How long until member status asks for a tool's usage again. */
 export function usageRefetchMs(usage: CliAgentUsageResponse | undefined): number {
   if (usage?.refreshing) return USAGE_REFRESHING_POLL_MS;
   return usage?.check?.status === "failed" ? USAGE_RETRY_MS : USAGE_REFRESH_MS;

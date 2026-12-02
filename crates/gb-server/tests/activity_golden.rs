@@ -44,14 +44,14 @@ fn timeline_and_diagnostics_agree_at_every_frozen_execution_stage() {
             }
         }
         let lifecycle = json!({"trace_id":"t-chat","person_id":"alice","source":"event_listener","command":"chat","status":state,"started_at":"2026-07-01T10:00:00+00:00","ended_at":"","attributes":attrs,"summary":"","has_evidence":false});
-        let timeline = gb_observability::timeline::build(
+        let timeline = gb_observability::timeline::sessions(
             vec![json!({"person_id":"alice","name":"Alice","person_type":"agent","roles":[]})],
             vec![lifecycle],
             facts,
             |_| false,
             |key, params| gb_server::i18n::t("en", key, params),
         );
-        assert_eq!(timeline["sessions"][0]["status"], expected);
+        assert_eq!(timeline[0]["status"], expected);
         assert_eq!(
             diagnostics.trace_detail("t-chat").unwrap()["summary"]["status"],
             expected
@@ -130,21 +130,21 @@ fn frozen_link_conditions_preserve_source_labels_read_only_actions_and_deduplica
 }
 
 #[test]
-fn frozen_history_conditions_match_in_both_languages() {
+fn frozen_session_conditions_match_in_both_languages() {
     let cases: Vec<Value> = serde_json::from_str(include_str!(
-        "../../../records/golden/activity-history.json"
+        "../../../records/golden/timeline-sessions.json"
     ))
     .unwrap();
-    assert!(cases.len() >= 58);
+    assert_eq!(cases.len(), 56);
     for case in cases {
         let language = case["language"].as_str().unwrap();
-        let answer = gb_observability::timeline::build(
+        let answer = gb_observability::timeline::sessions(
             case["members"].as_array().unwrap().clone(),
             case["lifecycles"].as_array().unwrap().clone(),
             case["records"].as_array().unwrap().clone(),
             |id| case["details"].as_array().unwrap().iter().any(|v| v == id),
             |key, params| gb_server::i18n::t(language, key, params),
         );
-        assert_eq!(answer, case["expected"], "{}", case["test"]);
+        assert_eq!(Value::Array(answer), case["expected"], "{}", case["test"]);
     }
 }

@@ -40,6 +40,11 @@ vi.mock("./api/client", async (importOriginal) => {
     getConfigStatus: vi.fn(),
     request: vi.fn(actual.request),
     getTeam: vi.fn(),
+    getMemberStatus: vi.fn(async () => ({
+      active_works: [],
+      member_routines: [],
+      rate_limits: {},
+    })),
     getSchedulerStatus: vi.fn(),
     getMemberPullRequests: vi.fn(),
     getServiceSettings: vi.fn(),
@@ -755,10 +760,12 @@ describe("App routing and layout", () => {
     expect(await screen.findByText("Setup Mock")).toBeInTheDocument();
   });
 
-  it("redirects to /activity when the project config exists", async () => {
+  it("redirects to /members when the project config exists", async () => {
     renderApp("/");
 
-    expect(await screen.findByRole("heading", { name: t("activity.title") })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: t("memberStatus.title") }),
+    ).toBeInTheDocument();
   });
 
   it("redirects /overview to /service", async () => {

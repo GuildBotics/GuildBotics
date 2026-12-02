@@ -1,9 +1,4 @@
-// Shared trace/session status vocabulary for the diagnostics executions view
-// (App.tsx) and the Activity History view (activity/ActivityHistory.tsx), so
-// both screens color and terminalize `retry_scheduled` / `abandoned` /
-// `incomplete` / `awaiting_checks` the same way instead of re-deriving the
-// mapping twice.
-
+// Trace status vocabulary for the diagnostics execution list and details.
 export function traceStatusColor(status: string): string {
   if (status === "success") {
     return "success";

@@ -43,12 +43,8 @@ pub struct Api {
     pub(crate) hub_update_dir: Option<PathBuf>,
     pub(crate) hub_phase: std::sync::Mutex<Option<crate::hub_status::Phase>>,
     pub(crate) health_lock: tokio::sync::Mutex<()>,
-    pub(crate) activity_sync:
-        std::sync::Mutex<std::collections::BTreeMap<(PathBuf, String, String), std::time::Instant>>,
     #[cfg(test)]
     pub(crate) diagnostics_runner: std::sync::Mutex<Option<crate::diagnostics::CheckRunner>>,
-    #[cfg(test)]
-    pub(crate) activity_runner: std::sync::Mutex<Option<crate::activity::RefreshRunner>>,
     #[cfg(test)]
     pub(crate) usage_runner: std::sync::Mutex<Option<crate::environment::UsageRunner>>,
     #[cfg(test)]
@@ -126,11 +122,8 @@ impl Api {
             hub_update_dir: crate::hub_status::update_directory(),
             hub_phase: Default::default(),
             health_lock: Default::default(),
-            activity_sync: Default::default(),
             #[cfg(test)]
             diagnostics_runner: Default::default(),
-            #[cfg(test)]
-            activity_runner: Default::default(),
             #[cfg(test)]
             usage_runner: Default::default(),
             #[cfg(test)]
@@ -428,8 +421,8 @@ routes!(
     (
         OwnerSession,
         get,
-        "/activity/history",
-        crate::activity::history
+        "/members/status",
+        crate::member_status::read
     ),
     (
         OwnerSession,
@@ -474,7 +467,7 @@ routes!(
         OwnerSession,
         post,
         "/chat/receive-state/reset",
-        crate::activity::reset
+        crate::chat_reset::receive
     ),
     (
         OwnerSession,
@@ -1882,7 +1875,7 @@ mod tests {
             for reason in [None, Some("Already translated")] {
                 let mut error = ApiError::new(
                     StatusCode::BAD_REQUEST,
-                    "invalid_activity_history_range",
+                    "invalid_ticket_timeline_range",
                     &headers,
                 );
                 if let Some(reason) = reason {
@@ -1900,7 +1893,7 @@ mod tests {
                     body["message"],
                     reason.map(String::from).unwrap_or_else(|| i18n::t(
                         language,
-                        "app_api.errors.invalid_activity_history_range",
+                        "app_api.errors.invalid_ticket_timeline_range",
                         &[]
                     ))
                 );

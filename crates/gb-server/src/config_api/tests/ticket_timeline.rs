@@ -424,10 +424,6 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
         // titled by its own first command.
         assert_eq!(talk[0]["title"], "member ticket comment", "{t}");
     }
-    let history = f.get(&format!("/activity/history?{day}")).await;
-    let titled = history["sessions"].as_array().unwrap().iter();
-    let titled: Vec<_> = titled.filter(|s| s["trace_id"] == conversation).collect();
-    assert_eq!(titled[0]["title"], "Notes on the timeline", "{history}");
     // A run still going on runs until now, not until the last thing it
     // recorded; only its last stretch does.
     let runs_on = |timeline: &Value| -> Vec<Value> {

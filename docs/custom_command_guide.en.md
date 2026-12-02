@@ -975,7 +975,7 @@ The judgment engine's own model and reasoning settings come from its judgment sl
 
 ### 9.7. Reading it in diagnostics
 
-Each effort decision is recorded in the trace / diagnostics detail. It is not shown in the activity history: effort is diagnostic information, whereas the activity history is about domain outcomes.
+Each effort decision is recorded in the trace / diagnostics detail. Member status displays the model and effort from the latest AI CLI turn.
 
 Only a safe allowlist is recorded:
 

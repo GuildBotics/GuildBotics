@@ -548,16 +548,6 @@ pre {
   }
 }
 
-@keyframes activity-member-current-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.25;
-  }
-}
-
 .nav-item-label {
   min-width: 0;
   overflow: hidden;
@@ -1494,15 +1484,11 @@ pre {
     grid-column: 1 / -1;
   }
 
-  .activity-page {
+  .timeline-page {
     min-width: 0;
   }
 
-  .activity-card {
-    min-width: 0;
-  }
-
-  .activity-header {
+  .timeline-header {
     align-items: center;
     display: flex;
     flex-wrap: wrap;
@@ -1510,13 +1496,7 @@ pre {
     margin-bottom: 14px;
   }
 
-  .activity-search {
-    flex: 1 1 260px;
-    margin-inline-end: auto;
-    max-width: 380px;
-  }
-
-  .activity-date-nav {
+  .timeline-date-nav {
     align-items: center;
     background: var(--color-bg-panel-subtle);
     border: 1px solid var(--color-border);
@@ -1527,7 +1507,7 @@ pre {
     padding: 2px;
   }
 
-  .activity-icon-button {
+  .timeline-icon-button {
     align-items: center;
     background: transparent;
     border: 0;
@@ -1540,11 +1520,11 @@ pre {
     width: 32px;
   }
 
-  .activity-icon-button:hover {
+  .timeline-icon-button:hover {
     background: var(--color-bg-hover);
   }
 
-  .activity-date-label {
+  .timeline-date-label {
     align-items: center;
     border-radius: 4px;
     cursor: pointer;
@@ -1558,207 +1538,153 @@ pre {
     position: relative;
   }
 
-  .activity-date-label:hover {
+  .timeline-date-label:hover {
     background: var(--color-bg-hover);
   }
 
-  .activity-date-label input {
+  .timeline-date-label input {
     cursor: pointer;
     inset: 0;
     opacity: 0;
     position: absolute;
   }
 
-  .activity-chart {
+  .timeline-time-tick {
+    height: 100%;
+    position: absolute;
+    top: 0;
+    transform: translateX(-50%);
+  }
+
+  .member-status {
     background: var(--color-bg-panel);
-    border: 1px solid var(--color-border);
-    border-radius: 6px;
-    margin-top: 12px;
-    min-width: 720px;
-    overflow: hidden;
+    table-layout: fixed;
   }
 
-  .activity-row {
-    display: grid;
-    grid-template-columns: 240px minmax(0, 1fr);
-    min-height: 86px;
-  }
-
-  .activity-row + .activity-row {
-    border-top: 1px solid var(--color-border);
-  }
-
-  .activity-row-head {
+  .member-status thead {
     background: var(--color-bg-panel-subtle);
     color: var(--color-text-subtle);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    min-height: 42px;
-    text-transform: uppercase;
   }
 
-  .activity-row-events {
-    background: var(--color-bg-panel);
-    min-height: 42px;
+  .member-status th:first-child {
+    width: 240px;
   }
 
-  .activity-member-cell {
-    align-items: center;
-    background: var(--color-bg-panel-subtle);
-    border-right: 1px solid var(--color-border);
-    display: flex;
-    gap: 10px;
-    min-width: 0;
-    padding: 10px 14px;
-  }
-
-  .activity-team-avatar {
-    background: var(--color-brand-bg-subtle);
-    color: var(--color-brand);
-  }
-
-  /* Fill the member cell so the column width never depends on the intrinsic
-   width of the widest child: the usage meters keep the same width whatever
-   the current-work status line below them says. */
-  .activity-member-info {
-    display: flex;
-    flex: 1 1 0;
-    flex-direction: column;
-    min-width: 0;
-  }
-
-  .activity-member-name,
-  .activity-member-role {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .activity-member-name {
-    color: var(--color-text-main);
-    font-size: 13px;
-    font-weight: 700;
-  }
-
-  .activity-member-role {
-    align-items: baseline;
-    color: var(--color-text-subtle);
-    display: flex;
-    gap: 8px;
-    font-size: 11px;
-  }
-
-  .activity-member-role > span:first-child {
-    flex-shrink: 0;
-  }
-
-  .activity-member-model {
-    font-size: 10px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .cli-agent-last-turn {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    margin-top: 8px;
-    font-size: 11px;
-    color: var(--color-text-subtle);
+  .member-status th,
+  .member-status td {
+    padding: 12px 14px;
+    text-align: start;
+    vertical-align: top;
     overflow-wrap: anywhere;
   }
 
-  .activity-member-rate-limit {
-    align-items: center;
-    color: var(--color-danger);
-    display: inline-flex;
-    font-size: 10px;
-    font-weight: 800;
-    gap: 4px;
-    letter-spacing: 0;
-    line-height: 1.2;
-    margin-top: 4px;
+  .member-status-identity {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .member-status-info {
+    display: grid;
+    gap: 3px;
+    flex: 1;
     min-width: 0;
-    text-transform: uppercase;
   }
 
-  .activity-member-rate-limit span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .member-status-name,
+  .member-status-subject {
+    font-weight: 600;
   }
 
-  .activity-member-current {
-    align-items: center;
+  .member-status-role,
+  .member-status-secondary,
+  .member-status-step,
+  .member-status-pulls {
     color: var(--color-text-subtle);
-    display: inline-flex;
-    font-size: 10px;
-    gap: 5px;
-    line-height: 1.2;
-    margin-top: 4px;
+    font-size: var(--mantine-font-size-xs);
+    font-weight: 400;
+  }
+
+  .member-status-rate-limit {
+    color: var(--color-warning);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: var(--mantine-font-size-xs);
+  }
+
+  .member-status-item + .member-status-item {
+    margin-top: 10px;
+  }
+
+  .member-status-subject {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+  }
+
+  .member-status-subject > a {
     min-width: 0;
+  }
+
+  .member-status a {
+    color: inherit;
     text-decoration: none;
   }
 
-  .activity-member-current:hover .activity-member-current-message {
-    color: var(--color-text-main);
+  .member-status a:hover {
     text-decoration: underline;
   }
 
-  .activity-member-current-dot {
-    animation: activity-member-current-pulse 1.6s ease-in-out infinite;
-    background: var(--color-brand);
-    border-radius: 50%;
-    flex-shrink: 0;
-    height: 6px;
-    width: 6px;
-  }
-
-  .activity-member-current-warning .activity-member-current-dot {
-    background: var(--color-warning);
-  }
-
-  .activity-member-current-danger .activity-member-current-dot {
-    background: var(--color-danger);
-  }
-
-  .activity-member-current-success .activity-member-current-dot {
+  .member-status-dot {
+    align-self: center;
     background: var(--color-success);
-  }
-
-  .activity-member-current-message {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  /* Idle patrol heartbeat: quieter than the running-work status so active
-   members visually stand out over idle ones. */
-  .activity-member-routine {
-    color: var(--color-text-subtle);
+    border-radius: 50%;
     display: inline-block;
-    font-size: 10px;
-    line-height: 1.2;
-    margin-top: 4px;
-    min-width: 0;
-    opacity: 0.75;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    flex: 0 0 7px;
+    height: 7px;
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .activity-member-current-dot {
-      animation: none;
-    }
+  .member-status-tag {
+    border: 1px solid var(--color-border);
+    border-radius: 4px;
+    color: var(--color-text-subtle);
+    font-size: var(--mantine-font-size-xs);
+    font-weight: 400;
+    padding: 0 4px;
+  }
+
+  .member-status-pulls {
+    border-inline-start: 1px solid var(--color-border);
+    list-style: none;
+    margin: 4px 0 2px 3px;
+    padding-inline-start: 12px;
+  }
+
+  a.member-status-step {
+    color: var(--color-text-subtle);
+    display: flex;
+    gap: 6px 12px;
+    justify-content: space-between;
+    margin-top: 4px;
+  }
+
+  .member-status-step > span:last-child {
+    flex-shrink: 0;
+  }
+  .member-status-step-warning > span:first-child {
+    color: var(--color-warning);
+  }
+  .member-status-step-danger > span:first-child {
+    color: var(--color-danger);
   }
 
   /* One grid for the whole member: label / 52px bar / value. display:contents
    on the row lets every window share those columns, so bars stay aligned
    without subgrid (which WebView may ignore). The bar track is a fixed 52px
    so a longer label ellipsizes instead of shrinking this member's meters. */
-  .activity-member-usage {
+  .member-status-usage {
     align-items: center;
     display: grid;
     grid-template-columns: minmax(0, 1fr) 52px max-content;
@@ -1771,7 +1697,7 @@ pre {
     width: 100%;
   }
 
-  .activity-member-usage-status {
+  .member-status-usage-status {
     align-items: center;
     color: var(--color-warning);
     display: flex;
@@ -1780,16 +1706,16 @@ pre {
     white-space: nowrap;
   }
 
-  .activity-member-usage-previous .activity-member-usage-row {
+  .member-status-usage-previous .member-status-usage-row {
     opacity: 0.6;
   }
 
-  .activity-member-usage-row {
+  .member-status-usage-row {
     color: var(--color-text-subtle);
     display: contents;
   }
 
-  .activity-member-usage-window {
+  .member-status-usage-window {
     grid-column: 1;
     min-width: 0;
     overflow: hidden;
@@ -1797,7 +1723,7 @@ pre {
     white-space: nowrap;
   }
 
-  .activity-member-usage-bar {
+  .member-status-usage-bar {
     background: var(--color-border);
     border-radius: 2px;
     grid-column: 2;
@@ -1807,7 +1733,7 @@ pre {
     width: 52px;
   }
 
-  .activity-member-usage-fill {
+  .member-status-usage-fill {
     background: var(--color-brand);
     border-radius: 2px;
     display: block;
@@ -1818,7 +1744,7 @@ pre {
    end, not by color: taller than the track, with a cell-colored halo so it
    stays visible over both the fill and the empty track. The clamp keeps the
    2px line inside the track at 0% and 100%. */
-  .activity-member-usage-elapsed {
+  .member-status-usage-elapsed {
     background: var(--color-text-main);
     bottom: -3px;
     box-shadow: 0 0 0 1px var(--color-bg-panel-subtle);
@@ -1829,46 +1755,17 @@ pre {
     width: 2px;
   }
 
-  .activity-member-usage-warning .activity-member-usage-fill {
+  .member-status-usage-warning .member-status-usage-fill {
     background: var(--color-warning);
   }
 
-  .activity-member-usage-danger .activity-member-usage-fill {
+  .member-status-usage-danger .member-status-usage-fill {
     background: var(--color-danger);
   }
 
-  .activity-member-usage-value {
+  .member-status-usage-value {
     grid-column: 3;
     white-space: nowrap;
-  }
-
-  .activity-timeline-head {
-    align-items: stretch;
-    display: grid;
-    min-width: 0;
-  }
-
-  .activity-timeline-head-day {
-    position: relative;
-  }
-
-  .activity-timeline-head span {
-    align-items: center;
-    border-right: 1px solid var(--color-border-subtle);
-    display: flex;
-    justify-content: center;
-    min-width: 0;
-  }
-
-  .activity-timeline-head-day span {
-    border-right: 0;
-  }
-
-  .activity-time-tick {
-    height: 100%;
-    position: absolute;
-    top: 0;
-    transform: translateX(-50%);
   }
 
   .timeline-loading {
@@ -2141,311 +2038,6 @@ pre {
     padding: 10px 12px;
     position: sticky;
     z-index: 3;
-  }
-
-  .activity-timeline-head span:last-child {
-    border-right: 0;
-  }
-
-  .activity-timeline-cell {
-    min-height: inherit;
-    min-width: 0;
-    overflow: hidden;
-    position: relative;
-  }
-
-  .activity-grid {
-    display: grid;
-    inset: 0;
-    pointer-events: none;
-    position: absolute;
-  }
-
-  .activity-grid-day {
-    grid-template-columns: repeat(24, minmax(0, 1fr));
-  }
-
-  .activity-grid span {
-    border-right: 1px solid var(--color-border-subtle);
-    min-width: 0;
-  }
-
-  .activity-grid span:last-child {
-    border-right: 0;
-  }
-
-  .activity-session {
-    align-items: center;
-    appearance: none;
-    border-radius: 4px;
-    box-shadow: 0 1px 2px var(--color-bg-hover-subtle);
-    cursor: pointer;
-    display: flex;
-    font-size: 11px;
-    font-weight: 700;
-    gap: 4px;
-    height: 28px;
-    line-height: 1;
-    min-width: 0;
-    overflow: hidden;
-    padding: 0 4px;
-    position: absolute;
-    z-index: 4;
-  }
-
-  .activity-block-session-list {
-    display: grid;
-    gap: 6px;
-    max-height: 150px;
-    overflow: auto;
-  }
-
-  .activity-session span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .activity-session-alert-icon {
-    flex: 0 0 auto;
-  }
-
-  .activity-session-interactive {
-    background: var(--color-success-bg);
-    border: 1px solid var(--color-success-border);
-    color: var(--color-success-text);
-  }
-
-  .activity-session-workflow {
-    background: var(--color-brand-bg-subtle);
-    border: 1px solid var(--color-brand-border-subtle);
-    color: var(--color-brand-hover);
-  }
-
-  .activity-session-mixed {
-    background: var(--color-warning-bg);
-    border: 1px solid var(--color-warning-border);
-    color: var(--color-warning-text);
-  }
-
-  .activity-session-rate-limited,
-  .activity-session-status-abandoned,
-  .activity-session-status-incomplete {
-    background: var(--color-danger-bg);
-    border: 1px solid var(--color-danger-border);
-    color: var(--color-danger-text);
-  }
-
-  .activity-session-status-retry_scheduled {
-    background: var(--color-warning-bg);
-    border: 1px solid var(--color-warning-border);
-    color: var(--color-warning-text);
-  }
-
-  .activity-session-status-awaiting_checks {
-    background: var(--color-info-bg);
-    border: 1px solid var(--color-info-border);
-    color: var(--color-info-text);
-  }
-
-  .activity-session-mode-dot {
-    border-radius: 50%;
-    flex: 0 0 auto;
-    height: 8px;
-    width: 8px;
-  }
-
-  .activity-session-mode-dot-workflow {
-    background: var(--color-brand);
-  }
-
-  .activity-session-mode-dot-interactive {
-    background: var(--color-success);
-  }
-
-  .activity-session:hover {
-    box-shadow: 0 2px 8px var(--color-bg-hover);
-    transform: translateY(-1px);
-    z-index: 9;
-  }
-
-  .activity-filtered-out {
-    filter: grayscale(80%);
-    opacity: 0.15;
-    pointer-events: none;
-  }
-
-  .activity-highlighted {
-    border-width: 1.5px;
-    box-shadow: 0 0 8px var(--color-brand);
-  }
-
-  .activity-event-pin {
-    align-items: center;
-    appearance: none;
-    background: var(--color-bg-panel);
-    border: 1.5px solid var(--color-border);
-    border-radius: 999px;
-    box-shadow: 0 1px 3px var(--color-bg-hover-subtle);
-    cursor: pointer;
-    display: flex;
-    height: 22px;
-    justify-content: center;
-    position: absolute;
-    top: 48px;
-    transform: translateX(-50%);
-    transition: transform 0.15s ease;
-    width: 22px;
-    z-index: 6;
-  }
-
-  .activity-row-events .activity-event-pin {
-    top: 10px;
-  }
-
-  .activity-event-pin:hover {
-    transform: translateX(-50%) scale(1.12);
-    z-index: 10;
-  }
-
-  .activity-event-pr_create {
-    background: var(--color-info-bg);
-    border-color: var(--color-info);
-    color: var(--color-info-text);
-  }
-
-  .activity-event-issue_create {
-    background: var(--color-info-bg);
-    border-color: var(--color-info);
-    color: var(--color-info-text);
-  }
-
-  .activity-event-pr_merge {
-    background: var(--color-info-bg);
-    border-color: var(--color-info);
-    color: var(--color-info-text);
-  }
-
-  .activity-event-pr_closed {
-    background: var(--color-danger-bg);
-    border-color: var(--color-danger);
-    color: var(--color-danger-text);
-  }
-
-  .activity-event-push,
-  .activity-event-pr_draft {
-    background: var(--color-warning-bg);
-    border-color: var(--color-warning);
-    color: var(--color-warning-text);
-  }
-
-  .activity-event-issue_resolve {
-    background: var(--color-success-bg);
-    border-color: var(--color-success);
-    color: var(--color-success-text);
-  }
-
-  .activity-now-line {
-    background: var(--color-brand);
-    bottom: 0;
-    /* A marker, not a target: without this it sits above the timeline and
-     swallows hovers on whatever happened around now -- the most recent
-     activity, which is the part most likely to be inspected. */
-    pointer-events: none;
-    position: absolute;
-    top: 0;
-    width: 2px;
-    z-index: 8;
-  }
-
-  .activity-hover-card {
-    max-width: 300px;
-  }
-
-  .activity-hover-card svg {
-    vertical-align: text-bottom;
-  }
-
-  .activity-block-title-link {
-    color: inherit;
-    min-width: 0;
-    text-decoration: none;
-  }
-
-  .activity-block-title-link:hover {
-    color: var(--color-brand-hover);
-    text-decoration: underline;
-  }
-
-  .activity-link-list {
-    display: grid;
-    gap: 6px;
-  }
-
-  .activity-link-list a,
-  .activity-link-item {
-    align-items: center;
-    background: var(--color-bg-panel);
-    border: 1px solid var(--color-border);
-    border-radius: 4px;
-    color: var(--color-text-main);
-    display: flex;
-    font-size: 11px;
-    gap: 6px;
-    min-height: 28px;
-    min-width: 0;
-    padding: 5px 8px;
-    text-decoration: none;
-  }
-
-  .activity-link-list a:hover {
-    background: var(--color-brand-bg-subtle);
-    color: var(--color-brand-hover);
-  }
-
-  .activity-link-list svg,
-  .activity-link-item svg {
-    flex: 0 0 auto;
-  }
-
-  .activity-link-kind-doc svg {
-    color: var(--color-info);
-  }
-
-  .activity-link-kind-commit svg {
-    color: var(--color-warning);
-  }
-
-  .activity-link-kind-pull_request svg {
-    color: var(--color-info);
-  }
-
-  .activity-link-kind-issue svg {
-    color: var(--color-success);
-  }
-
-  .activity-link-kind-external svg {
-    color: var(--color-text-muted);
-  }
-
-  .activity-link-list a span,
-  .activity-link-item span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .activity-empty {
-    background: var(--color-bg-panel-subtle);
-    border-top: 1px solid var(--color-border);
-    color: var(--color-text-muted);
-    padding: 16px;
-  }
-
-  @media (max-width: 920px) {
-    .activity-card {
-      overflow-x: auto;
-    }
   }
 
   /* Execution history (実行履歴) UI. Namespaced as exec-* to avoid colliding

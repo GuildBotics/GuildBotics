@@ -32,19 +32,19 @@ export function DateNav({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="activity-date-nav">
+    <div className="timeline-date-nav">
       <button
         type="button"
-        className="activity-icon-button"
-        aria-label={t("activity.previous")}
+        className="timeline-icon-button"
+        aria-label={t("timeline.previous")}
         onClick={() => onShift(-1)}
       >
         <ChevronLeft size={16} />
       </button>
-      <label className="activity-date-label">
+      <label className="timeline-date-label">
         <span>{label}</span>
         <input
-          aria-label={t("activity.date")}
+          aria-label={t("timeline.date")}
           type="date"
           value={toDateInputValue(value)}
           onChange={(event) => {
@@ -55,8 +55,8 @@ export function DateNav({
       </label>
       <button
         type="button"
-        className="activity-icon-button"
-        aria-label={t("activity.next")}
+        className="timeline-icon-button"
+        aria-label={t("timeline.next")}
         onClick={() => onShift(1)}
       >
         <ChevronRight size={16} />

@@ -981,7 +981,7 @@ effort:
 
 ### 9.7. diagnostics での確認
 
-エフォートの決定は trace / diagnostics の詳細に記録されます（activity history には出ません。エフォートは診断情報であり、activity history の関心事はドメイン上の成果です）。
+エフォートの決定は trace / diagnostics の詳細に記録されます。メンバー状況では、直近の AI CLI のターンで使ったモデルとエフォートを表示します。
 
 記録されるのは安全な allowlist に限られます。
 

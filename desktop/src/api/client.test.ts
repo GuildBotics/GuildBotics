@@ -15,7 +15,7 @@ import {
   troubleshoot,
   createCommandFile,
   dismissSystemAlert,
-  getActivityHistory,
+  getMemberStatus,
   getTicketTimeline,
   getCommandFile,
   getCommandFileExecutionStatus,
@@ -553,24 +553,13 @@ describe("GET query parameter encoding", () => {
     expect(url.searchParams.get("limit")).toBe("50");
   });
 
-  it("encodes the range for getActivityHistory", async () => {
-    const { calls } = captureFetch(jsonResponse({ sessions: [], events: [], members: [] }));
-    await getActivityHistory({
-      start: "2026-07-01T00:00:00+09:00",
-      end: "2026-07-02T00:00:00+09:00",
-      refresh: true,
-      syncStart: "2026-06-30T00:00:00+09:00",
-      syncEnd: "2026-07-07T00:00:00+09:00",
-    });
-
+  it("reads member status without a history window", async () => {
+    const info = { active_works: [], member_routines: [], rate_limits: {} };
+    const { calls } = captureFetch(jsonResponse(info));
+    await expect(getMemberStatus()).resolves.toEqual(info);
     const url = new URL(calls[0].url, window.location.href);
-    expect(url.pathname).toBe("/-/guildbotics/api/activity/history");
-    expect(url.searchParams.get("start")).toBe("2026-07-01T00:00:00+09:00");
-    expect(url.searchParams.get("end")).toBe("2026-07-02T00:00:00+09:00");
-    expect(url.searchParams.has("limit")).toBe(false);
-    expect(url.searchParams.get("refresh")).toBe("true");
-    expect(url.searchParams.get("sync_start")).toBe("2026-06-30T00:00:00+09:00");
-    expect(url.searchParams.get("sync_end")).toBe("2026-07-07T00:00:00+09:00");
+    expect(url.pathname).toBe("/-/guildbotics/api/members/status");
+    expect(url.search).toBe("");
   });
 
   it("asks the ticket timeline for the day's range", async () => {

@@ -51,7 +51,7 @@ pub(crate) async fn read(
     headers: HeaderMap,
     query: Result<Query<Window>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
-    let (_, ParsedWindow { start, end, .. }, workspace, language) =
+    let (ParsedWindow { start, end }, workspace, language) =
         match crate::activity::prepare(&api, &headers, query).await {
             Ok(prepared) => prepared,
             Err(refused) => return refused,
