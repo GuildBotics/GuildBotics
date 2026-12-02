@@ -35,3 +35,17 @@ export function workTargetsTicket(work: RuntimeActiveWork, card: Card): boolean 
 export function elapsedMinutes(startedAt: string, now: number): number {
   return Math.max(0, Math.floor((now - Date.parse(startedAt)) / 60_000));
 }
+
+/** Each ticket gets one line and its first open PR gets a second. Save the last
+ * line for the task-flow link when the five-line column would overflow. */
+export function visibleTickets(cards: Card[]): Card[] {
+  const lines = cards.map((card) =>
+    card.pull_requests.some((pull) => pull.state === "open") ? 2 : 1,
+  );
+  if (lines.reduce((total, count) => total + count, 0) <= 5) return cards;
+  let used = 0;
+  return cards.slice(
+    0,
+    lines.findIndex((count) => (used += count) > 4),
+  );
+}

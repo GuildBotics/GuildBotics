@@ -2,6 +2,7 @@ import { Button, Group, Text } from "@mantine/core";
 import { Plus } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import * as api from "../api/endpoints";
 import { ticketRef, type Card, type Lane, type Ticket } from "../api/types";
 import { ErrorMessage, Loading, Refusal } from "../components/common";
@@ -97,7 +98,12 @@ export function RelationsView({ workspace }: { workspace: string }) {
   const t = useT();
   const client = useQueryClient();
   const boardQuery = useBoard(workspace);
-  const [filter, setFilter] = useState<CardFilter>(NO_FILTER);
+  const [searchParams] = useSearchParams();
+  const [filter, setFilter] = useState<CardFilter>(() => ({
+    ...NO_FILTER,
+    assignees: searchParams.getAll("assignee"),
+    lane: searchParams.get("lane") === "in_progress" ? "in_progress" : "",
+  }));
   const [closedShown, showClosed] = useStored("branvil.relations.includeClosed");
   const includeClosed = filter.lane === "done" || closedShown === "true";
   const [opened, keepOpened] = useStored(`branvil.relations.open.${workspace}`);

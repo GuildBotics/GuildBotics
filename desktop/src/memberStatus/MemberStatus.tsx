@@ -1,6 +1,6 @@
-import { Alert, Loader, Stack, Table, Title } from "@mantine/core";
+import { Card, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   getMemberStatus,
@@ -10,17 +10,15 @@ import {
   type RuntimeWorkTarget,
 } from "../api/client";
 import { tickets, workspaces } from "../repository/api/endpoints";
-import type { Card, PullSummary } from "../repository/api/types";
-import { useSession } from "../repository/query/hooks";
+import { ticketRef, type Card as TicketCard, type PullSummary } from "../repository/api/types";
+import { ErrorMessage, Loading, StateBadge, Time } from "../repository/components/common";
+import { useT } from "../repository/i18n";
+import { useRepos } from "../repository/query/hooks";
 import { keys } from "../repository/query/keys";
-import { ServiceLink } from "../repository/router/Router";
-import { routeOfUrl } from "../repository/router/routes";
-import {
-  latestPresentation,
-  tracePresentationLabel,
-  tracePresentationMessage,
-  tracePresentationTone,
-} from "../tracePresentation";
+import { Link, ServiceLink } from "../repository/router/Router";
+import { href, routeOfUrl } from "../repository/router/routes";
+import { tracePresentationLabel } from "../tracePresentation";
+import { Header } from "../ui/Header";
 import { WorkspaceLink } from "../ui/workspaceLinks";
 import { MemberCell } from "./MemberCell";
 import {
@@ -29,6 +27,7 @@ import {
   elapsedMinutes,
   memberWork,
   sameItem,
+  visibleTickets,
   workTargetsTicket,
 } from "./status";
 
@@ -50,126 +49,129 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
     queryFn: getMemberStatus,
     refetchInterval: POLL_MS,
   });
-  const session = useSession(Boolean(workspace));
   const cards = useQuery({
     queryKey: [...keys.cards(workspace ?? "", "open"), "in_progress"],
     queryFn: () => workspaces.cards(workspace ?? "", "open", "in_progress"),
     refetchInterval: POLL_MS,
     enabled: Boolean(workspace),
   });
-  const error =
-    team.isError || status.isError || cards.isError || session.isError || team.data?.problem;
-  const loading =
-    team.isPending ||
-    status.isPending ||
-    (Boolean(workspace) && (cards.isPending || session.isPending));
+  const error = team.error ?? status.error ?? cards.error ?? team.data?.problem;
+  const loading = team.isPending || status.isPending || (Boolean(workspace) && cards.isPending);
+  const members = team.data?.members.filter((m) => m.person_type === "agent" && m.is_active) ?? [];
+  const inProgress = cards.data?.items ?? [];
+  const repositories = useRepos().data?.items.filter((repo) =>
+    repo.path.startsWith(`${workspace}/`),
+  );
+  const onlyRepo = repositories?.length === 1 ? repositories[0].path : undefined;
 
   return (
     <Stack gap="lg">
-      <Title order={2}>{title}</Title>
-      {error && <Alert color="danger">{t("memberStatus.loadError")}</Alert>}
-      {loading && !error ? (
-        <Loader size="sm" aria-label={t("memberStatus.loading")} />
-      ) : (
-        <Table.ScrollContainer minWidth={640}>
-          <Table className="member-status" withTableBorder withColumnBorders>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th scope="col">{t("memberStatus.member")}</Table.Th>
-                <Table.Th scope="col">{t("memberStatus.running")}</Table.Th>
-                <Table.Th scope="col">{t("memberStatus.tickets")}</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {(team.data?.members ?? []).map((member) => {
-                const human = member.person_type === "human";
-                const works = human
-                  ? []
-                  : memberWork(status.data?.active_works ?? [], member.person_id);
-                const routine = status.data?.member_routines.find(
-                  (r) => r.person_id === member.person_id,
-                );
-                const assignee = human
-                  ? (session.data?.me.name ?? member.person_id)
-                  : member.person_id;
-                const assigned = assignedTickets(cards.data?.items ?? [], assignee);
-                return (
-                  <Table.Tr key={member.person_id}>
-                    <Table.Th scope="row">
-                      <MemberCell
-                        member={member}
-                        observedLimit={status.data?.rate_limits[member.person_id]}
+      <Header title={title} />
+      <Card p="lg">
+        <div className="list member-status-list" role="table" aria-label={title}>
+          <div className="list-header member-status-cols" role="row">
+            <span role="columnheader">{t("memberStatus.member")}</span>
+            <span role="columnheader">{t("memberStatus.running")}</span>
+            <span role="columnheader">{t("memberStatus.tickets")}</span>
+          </div>
+          {error ? (
+            <ListMessage>
+              <ErrorMessage error={error} />
+            </ListMessage>
+          ) : loading ? (
+            <ListMessage>
+              <Loading />
+            </ListMessage>
+          ) : members.length === 0 ? (
+            <ListMessage>{t("memberStatus.noMembers")}</ListMessage>
+          ) : (
+            members.map((member) => {
+              const works = memberWork(status.data?.active_works ?? [], member.person_id);
+              const routine = status.data?.member_routines.find(
+                (r) => r.person_id === member.person_id,
+              );
+              const assigned = assignedTickets(inProgress, member.person_id);
+              const [latest, ...other] = works;
+              return (
+                <MemberCell
+                  key={member.person_id}
+                  member={member}
+                  observedLimit={status.data?.rate_limits[member.person_id]}
+                  otherWork={other.map((work) => (
+                    <ActiveWork
+                      key={work.id}
+                      work={work}
+                      cards={inProgress}
+                      assigned={assigned}
+                      onlyRepo={onlyRepo}
+                    />
+                  ))}
+                >
+                  <div role="cell">
+                    {latest ? (
+                      <ActiveWork
+                        work={latest}
+                        cards={inProgress}
+                        assigned={assigned}
+                        onlyRepo={onlyRepo}
                       />
-                    </Table.Th>
-                    <Table.Td>
-                      {works.map((work) => (
-                        <ActiveWork
-                          key={work.id}
-                          work={work}
-                          cards={cards.data?.items ?? []}
-                          assigned={assigned}
-                        />
-                      ))}
-                      {!human && works.length === 0 && routine?.last_routine_at && (
-                        <span className="member-status-secondary">
-                          {t("memberStatus.patrol", {
-                            last: new Date(routine.last_routine_at).toLocaleTimeString([], {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            }),
-                          })}
-                        </span>
-                      )}
-                    </Table.Td>
-                    <Table.Td>
-                      {assigned.map((card) => (
-                        <TicketItem
-                          key={card.url}
-                          card={card}
-                          running={works.some((work) => workTargetsTicket(work, card))}
-                        />
-                      ))}
-                      {assigned.length === 0 && !cards.isError && (
-                        <span className="member-status-secondary">{t("memberStatus.none")}</span>
-                      )}
-                    </Table.Td>
-                  </Table.Tr>
-                );
-              })}
-            </Table.Tbody>
-          </Table>
-        </Table.ScrollContainer>
-      )}
+                    ) : (
+                      <Text size="xs" c="dimmed" truncate>
+                        {t("memberStatus.idle")}
+                        {routine?.last_routine_at && (
+                          <>
+                            {" "}
+                            · {t("memberStatus.patrol")} <Time value={routine.last_routine_at} />
+                          </>
+                        )}
+                      </Text>
+                    )}
+                  </div>
+                  <div role="cell">
+                    <AssignedTickets
+                      cards={assigned}
+                      works={works}
+                      workspace={workspace}
+                      onlyRepo={onlyRepo}
+                    />
+                  </div>
+                </MemberCell>
+              );
+            })
+          )}
+        </div>
+      </Card>
     </Stack>
   );
 }
 
-function TargetLink({ target }: { target: Exclude<RuntimeWorkTarget, { kind: "chat" }> }) {
-  const route = routeOfUrl(target.url);
-  const reference =
-    route?.name === "ticket" ? `#${route.key}` : route?.name === "pull" ? `!${route.number}` : null;
+function ListMessage({ children }: { children: ReactNode }) {
   return (
-    <ServiceLink url={target.url}>
-      {[target.label || reference, target.title].filter(Boolean).join(" ") || target.url}
+    <div className="empty-row" role="row">
+      <div role="cell" aria-colspan={3}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function ItemLink({ url, label }: { url: string; label: string }) {
+  return (
+    <ServiceLink className="list-line" url={url}>
+      {label}
     </ServiceLink>
   );
 }
 
-function OpenPulls({ pulls }: { pulls: PullSummary[] }) {
-  const open = pulls.filter((pull) => pull.state === "open");
-  return (
-    open.length > 0 && (
-      <ul className="member-status-pulls">
-        {open.map((pull) => (
-          <li key={pull.url}>
-            <ServiceLink url={pull.url}>
-              {pull.label} {pull.title}
-            </ServiceLink>
-          </li>
-        ))}
-      </ul>
-    )
-  );
+function pullLabel(pull: PullSummary, repo: string | null) {
+  const route = routeOfUrl(pull.url);
+  const prefix = route?.name === "pull" && repo && route.repo !== repo ? route.repo + " " : "";
+  return `${prefix}${pull.label} ${pull.title}`;
+}
+
+function OpenPull({ pulls, repo }: { pulls: PullSummary[]; repo: string | null }) {
+  const pull = pulls.find((candidate) => candidate.state === "open");
+  return pull ? <ItemLink url={pull.url} label={pullLabel(pull, repo)} /> : null;
 }
 
 function RunningDot() {
@@ -177,53 +179,88 @@ function RunningDot() {
   return <span className="member-status-dot" role="img" aria-label={t("memberStatus.running")} />;
 }
 
-function TicketItem({ card, running }: { card: Card; running: boolean }) {
-  const { t } = useTranslation();
+function ticketLabel(card: TicketCard, onlyRepo?: string) {
+  const ref = card.repository === onlyRepo ? `#${card.key}` : ticketRef(card);
+  return `${ref} ${card.title}`;
+}
+
+function TicketItem({
+  card,
+  running,
+  onlyRepo,
+}: {
+  card: TicketCard;
+  running: boolean;
+  onlyRepo?: string;
+}) {
+  const t = useT();
+  const ancestor = card.interactive_ancestor;
+  const ancestorLabel =
+    ancestor &&
+    (ancestor.repository === card.repository
+      ? `#${ancestor.key}`
+      : `${ancestor.repository}#${ancestor.key}`);
   return (
-    <div className="member-status-item">
-      <div className="member-status-subject">
+    <>
+      <div className="list-line-group">
         {running && <RunningDot />}
-        <ServiceLink url={card.url}>
-          #{card.key} {card.title}
-        </ServiceLink>
-        {(card.interactive || card.interactive_ancestor) && (
-          <span className="member-status-tag">{t("memberStatus.interactive")}</span>
+        <ItemLink url={card.url} label={ticketLabel(card, onlyRepo)} />
+        {(card.interactive || ancestorLabel) && (
+          <StateBadge tone="info">
+            {ancestorLabel
+              ? t("board.interactiveInherited", { ticket: ancestorLabel })
+              : t("board.interactive")}
+          </StateBadge>
         )}
       </div>
-      <OpenPulls pulls={card.pull_requests} />
-    </div>
+      <OpenPull pulls={card.pull_requests} repo={card.repository} />
+    </>
   );
 }
 
-function ActiveTicket({
-  target,
+function AssignedTickets({
   cards,
+  works,
+  workspace,
+  onlyRepo,
 }: {
-  target: Exclude<RuntimeWorkTarget, { kind: "chat" }>;
-  cards: Card[];
+  cards: TicketCard[];
+  works: RuntimeActiveWork[];
+  workspace?: string;
+  onlyRepo?: string;
 }) {
-  const card = cards.find((card) => sameItem(card.url, target.url));
-  const route = routeOfUrl(target.url);
-  const repo = route?.name === "ticket" ? route.repo : "";
-  const key = route?.name === "ticket" ? route.key : "";
-  const linked = useQuery({
-    queryKey: keys.ticketPart(repo, key, "pulls"),
-    queryFn: () => tickets.pulls(repo, key),
-    enabled: !card && Boolean(repo),
-    refetchInterval: POLL_MS,
-  });
   const { t } = useTranslation();
+  if (cards.length === 0)
+    return (
+      <Text size="xs" c="dimmed">
+        {t("memberStatus.none")}
+      </Text>
+    );
+  const shown = visibleTickets(cards);
+  const hidden = cards.length - shown.length;
+  const params = new URLSearchParams();
+  for (const name of new Set(
+    cards.flatMap((card) => (card.assignee ? [card.assignee.name] : [])),
+  )) {
+    params.append("assignee", name);
+  }
+  params.set("lane", "in_progress");
   return (
-    <>
-      <div className="member-status-subject">
-        <RunningDot />
-        <TargetLink target={target} />
-      </div>
-      <OpenPulls pulls={card?.pull_requests ?? linked.data?.items ?? []} />
-      {linked.isError && !card && (
-        <span className="member-status-secondary">{t("memberStatus.loadError")}</span>
+    <div className="member-status-lines">
+      {shown.map((card) => (
+        <TicketItem
+          key={card.url}
+          card={card}
+          onlyRepo={onlyRepo}
+          running={works.some((work) => workTargetsTicket(work, card))}
+        />
+      ))}
+      {hidden > 0 && workspace && (
+        <Link className="list-line" to={`${href.workspace(workspace)}?${params}`}>
+          {t("memberStatus.moreTickets", { count: hidden })}
+        </Link>
       )}
-    </>
+    </div>
   );
 }
 
@@ -231,10 +268,12 @@ function ActiveWork({
   work,
   cards,
   assigned,
+  onlyRepo,
 }: {
   work: RuntimeActiveWork;
-  cards: Card[];
-  assigned: Card[];
+  cards: TicketCard[];
+  assigned: TicketCard[];
+  onlyRepo?: string;
 }) {
   const { t } = useTranslation();
   const trace = useQuery({
@@ -243,12 +282,6 @@ function ActiveWork({
     refetchInterval: 1000,
     retry: false,
   });
-  const presentation = latestPresentation(trace.data?.records ?? []);
-  const message =
-    (presentation && tracePresentationMessage(t, presentation)) ||
-    (presentation && tracePresentationLabel(t, presentation)) ||
-    work.command;
-  const tone = presentation ? tracePresentationTone(presentation) : "neutral";
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const interval = window.setInterval(() => setNow(Date.now()), 1000);
@@ -256,45 +289,84 @@ function ActiveWork({
   }, []);
   const minutes = elapsedMinutes(work.started_at, now);
   const target = work.target;
-  const linkedTickets = assigned.flatMap((card) => {
-    const pull = authoredPullForTicket(work, card);
-    return pull ? [{ card, pull }] : [];
+  const diagnostics = `/diagnostics?tab=executions&trace_id=${encodeURIComponent(work.id)}`;
+  const record = trace.data?.records.at(-1);
+  const route = target?.kind === "ticket" ? routeOfUrl(target.url) : null;
+  const repo = route?.name === "ticket" ? route.repo : "";
+  const key = route?.name === "ticket" ? route.key : "";
+  const parent = assigned.find((candidate) => authoredPullForTicket(work, candidate));
+  const authoredPull = parent && authoredPullForTicket(work, parent);
+  const card =
+    target?.kind === "ticket"
+      ? cards.find((candidate) => sameItem(candidate.url, target.url))
+      : undefined;
+  const label = parent
+    ? ticketLabel(parent, onlyRepo)
+    : targetLabel(target, work.command, t, onlyRepo);
+  const url = parent?.url ?? (target && target.kind !== "chat" ? target.url : null);
+  const step = [
+    record?.command,
+    record?.presentation && tracePresentationLabel(t, record.presentation),
+  ].find((value) => value && value !== label && value !== work.command);
+  const stepLabel = step || t("memberStatus.execution");
+  const elapsed = Number.isFinite(minutes) ? t("memberStatus.elapsed", { count: minutes }) : null;
+  const linked = useQuery({
+    queryKey: keys.ticketPart(repo, key, "pulls"),
+    queryFn: () => tickets.pulls(repo, key),
+    enabled: !card && Boolean(repo),
+    refetchInterval: POLL_MS,
   });
+
   return (
-    <div className="member-status-item">
+    <div className="member-status-lines">
+      <div className="list-line-group">
+        <RunningDot />
+        {url ? (
+          <ItemLink url={url} label={label} />
+        ) : (
+          <WorkspaceLink className="list-line" to={diagnostics}>
+            {label}
+          </WorkspaceLink>
+        )}
+      </div>
       {target?.kind === "ticket" ? (
-        <ActiveTicket target={target} cards={cards} />
-      ) : linkedTickets.length > 0 ? (
-        linkedTickets.map(({ card, pull }) => (
-          <div key={card.url} className="member-status-item">
-            <div className="member-status-subject">
-              <RunningDot />
-              <ServiceLink url={card.url}>
-                #{card.key} {card.title}
-              </ServiceLink>
-            </div>
-            <OpenPulls pulls={[pull]} />
-          </div>
-        ))
-      ) : (
-        <div className="member-status-subject">
-          <RunningDot />
-          {target?.kind === "pull_request" ? (
-            <TargetLink target={target} />
-          ) : target?.kind === "chat" ? (
-            t("memberStatus.chat", { channel: target.channel, thread: target.thread })
-          ) : (
-            work.command
-          )}
-        </div>
-      )}
+        <OpenPull pulls={card?.pull_requests ?? linked.data?.items ?? []} repo={repo} />
+      ) : authoredPull && parent ? (
+        <ItemLink url={authoredPull.url} label={pullLabel(authoredPull, parent.repository)} />
+      ) : null}
       <WorkspaceLink
-        className={`member-status-step member-status-step-${tone}`}
-        to={`/diagnostics?tab=executions&trace_id=${encodeURIComponent(work.id)}`}
+        className="list-line-group"
+        to={diagnostics}
+        aria-label={elapsed ? `${stepLabel} ${elapsed}` : stepLabel}
       >
-        <span>{message}</span>
-        {Number.isFinite(minutes) && <span>{t("memberStatus.elapsed", { count: minutes })}</span>}
+        <Text span size="xs" truncate>
+          {stepLabel}
+        </Text>
+        {elapsed && (
+          <Text span size="xs" c="dimmed" style={{ flexShrink: 0 }}>
+            {elapsed}
+          </Text>
+        )}
       </WorkspaceLink>
     </div>
   );
+}
+
+function targetLabel(
+  target: RuntimeWorkTarget | null | undefined,
+  command: string,
+  t: ReturnType<typeof useTranslation>["t"],
+  onlyRepo?: string,
+) {
+  if (!target) return command;
+  if (target.kind === "chat")
+    return t("memberStatus.chat", { channel: target.channel, thread: target.thread });
+  const route = routeOfUrl(target.url);
+  const ref =
+    route?.name === "ticket"
+      ? `${route.repo === onlyRepo ? "" : route.repo}#${route.key}`
+      : route?.name === "pull"
+        ? [route.repo === onlyRepo ? "" : route.repo, `!${route.number}`].filter(Boolean).join(" ")
+        : target.label;
+  return [ref, target.title].filter(Boolean).join(" ") || command;
 }

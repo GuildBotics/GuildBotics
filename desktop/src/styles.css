@@ -492,6 +492,78 @@ dd {
   overflow-wrap: anywhere;
 }
 
+/* ---- lists (as GuildBotics' .trace-list) ---- */
+.list {
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  display: grid;
+  overflow: hidden;
+}
+
+.list-header,
+.list-row {
+  align-items: center;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 12px;
+}
+
+.list-header {
+  background: var(--color-bg-panel-subtle);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-subtle);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.list-row {
+  color: var(--color-text-main);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.list-row ~ .list-row {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.list-row:hover {
+  background: var(--color-bg-hover);
+}
+
+.list :where(a:not(.list-row)) {
+  color: var(--mantine-color-anchor);
+  text-decoration: none;
+}
+
+.list :where(a:not(.list-row)):hover {
+  text-decoration: underline;
+}
+
+.list-line {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-line-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.list-line-group > :is(svg, [role="img"], .mantine-Badge-root) {
+  flex-shrink: 0;
+}
+
+.list-line-group > .mantine-Badge-root {
+  max-width: 65%;
+}
+
 .empty-row {
   color: var(--color-text-muted);
   padding: 16px;
@@ -1556,128 +1628,63 @@ pre {
     transform: translateX(-50%);
   }
 
-  .member-status {
-    background: var(--color-bg-panel);
-    table-layout: fixed;
+  .member-status-list {
+    grid-template-columns: minmax(230px, 1fr) repeat(2, minmax(180px, 1.2fr));
+    column-gap: 10px;
+    min-width: 0;
+    overflow-x: auto;
   }
 
-  .member-status thead {
-    background: var(--color-bg-panel-subtle);
-    color: var(--color-text-subtle);
+  .member-status-cols {
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
   }
 
-  .member-status th:first-child {
-    width: 240px;
+  .member-status-list > .empty-row,
+  .member-status-details {
+    grid-column: 1 / -1;
   }
 
-  .member-status th,
-  .member-status td {
-    padding: 12px 14px;
-    text-align: start;
-    vertical-align: top;
-    overflow-wrap: anywhere;
+  .member-status-row {
+    align-items: start;
+    /* Five lines of content, shared by all three columns. */
+    height: 117px;
   }
 
-  .member-status-identity {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
+  .member-status-row > div {
+    min-width: 0;
   }
 
   .member-status-info {
-    display: grid;
-    gap: 3px;
+    min-width: 0;
     flex: 1;
-    min-width: 0;
   }
 
-  .member-status-name,
-  .member-status-subject {
-    font-weight: 600;
-  }
-
-  .member-status-role,
-  .member-status-secondary,
-  .member-status-step,
-  .member-status-pulls {
-    color: var(--color-text-subtle);
-    font-size: var(--mantine-font-size-xs);
-    font-weight: 400;
-  }
-
-  .member-status-rate-limit {
-    color: var(--color-warning);
-    display: flex;
+  .member-status-lines {
+    display: grid;
+    grid-auto-rows: 20px;
     align-items: center;
-    gap: 4px;
-    font-size: var(--mantine-font-size-xs);
   }
 
-  .member-status-item + .member-status-item {
-    margin-top: 10px;
-  }
-
-  .member-status-subject {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 4px 8px;
-  }
-
-  .member-status-subject > a {
+  .member-status-lines .mantine-Text-root {
     min-width: 0;
   }
 
-  .member-status a {
-    color: inherit;
-    text-decoration: none;
+  .member-status-details {
+    padding: 12px;
+    border-top: 1px solid var(--color-border-subtle);
+    background: var(--color-bg-panel-subtle);
   }
 
-  .member-status a:hover {
-    text-decoration: underline;
+  .member-status-details .member-status-lines {
+    grid-auto-rows: auto;
   }
 
   .member-status-dot {
-    align-self: center;
     background: var(--color-success);
     border-radius: 50%;
-    display: inline-block;
     flex: 0 0 7px;
     height: 7px;
-  }
-
-  .member-status-tag {
-    border: 1px solid var(--color-border);
-    border-radius: 4px;
-    color: var(--color-text-subtle);
-    font-size: var(--mantine-font-size-xs);
-    font-weight: 400;
-    padding: 0 4px;
-  }
-
-  .member-status-pulls {
-    border-inline-start: 1px solid var(--color-border);
-    list-style: none;
-    margin: 4px 0 2px 3px;
-    padding-inline-start: 12px;
-  }
-
-  a.member-status-step {
-    color: var(--color-text-subtle);
-    display: flex;
-    gap: 6px 12px;
-    justify-content: space-between;
-    margin-top: 4px;
-  }
-
-  .member-status-step > span:last-child {
-    flex-shrink: 0;
-  }
-  .member-status-step-warning > span:first-child {
-    color: var(--color-warning);
-  }
-  .member-status-step-danger > span:first-child {
-    color: var(--color-danger);
   }
 
   /* One grid for the whole member: label / 52px bar / value. display:contents
@@ -1689,21 +1696,12 @@ pre {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 52px max-content;
     column-gap: 4px;
-    font-size: 10px;
+    font-size: var(--mantine-font-size-xs);
     line-height: 1.2;
     margin-top: 4px;
     min-width: 0;
     row-gap: 2px;
     width: 100%;
-  }
-
-  .member-status-usage-status {
-    align-items: center;
-    color: var(--color-warning);
-    display: flex;
-    gap: 4px;
-    grid-column: 1 / -1;
-    white-space: nowrap;
   }
 
   .member-status-usage-previous .member-status-usage-row {
@@ -1766,6 +1764,15 @@ pre {
   .member-status-usage-value {
     grid-column: 3;
     white-space: nowrap;
+  }
+
+  .member-status-details .member-status-usage {
+    grid-template-columns: minmax(0, max-content) 52px minmax(0, 1fr);
+  }
+
+  .member-status-details :is(.member-status-usage-window, .member-status-usage-value) {
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 
   .timeline-loading {
@@ -3615,46 +3622,6 @@ pre {
   .pickup-waits {
     color: var(--color-text-muted);
     font-size: 12px;
-  }
-
-  /* ---- lists (as GuildBotics' .trace-list) ---- */
-  .list {
-    border: 1px solid var(--color-border);
-    border-radius: 6px;
-    display: grid;
-    overflow: hidden;
-  }
-
-  .list-header,
-  .list-row {
-    align-items: center;
-    display: grid;
-    gap: 10px;
-    min-width: 0;
-    padding: 8px 12px;
-  }
-
-  .list-header {
-    background: var(--color-bg-panel-subtle);
-    border-bottom: 1px solid var(--color-border);
-    color: var(--color-text-subtle);
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
-  }
-
-  .list-row {
-    color: var(--color-text-main);
-    font-size: 14px;
-    text-decoration: none;
-  }
-
-  .list-row + .list-row {
-    border-top: 1px solid var(--color-border-subtle);
-  }
-
-  .list-row:hover {
-    background: var(--color-bg-hover);
   }
 
   .pull-list {
