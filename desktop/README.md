@@ -12,6 +12,8 @@ PR の目視確認用画像は `GUILDBOTICS_SCREENSHOT_PHASE=before npm run e2e 
 `GUILDBOTICS_SCREENSHOT_DIR`（desktop からの相対パス、または絶対パス）で指定できます。
 実 backend の一時ワークスペースを使い、サービス・コマンド・診断・設定を light / dark で撮ります。
 撮影時は一時環境の System health alerts を非表示にし、Workspace 欄をマスクします。
+トークンや秘密鍵の画面を撮るときは、[画面デザインとレイアウトの基準](docs/screen-design.md#12-チケットと-pr)に従って、
+その値も隠し、添付前に画像を開いて確かめます。
 診断は動的なログを避けてメモリータブを撮ります。通常の E2E は撮影をスキップします。
 CI で画像を artifact にする場合は、撮影を明示的に有効化した実行で
 `GUILDBOTICS_SCREENSHOT_DIR=test-results/visual` とし、そのディレクトリを収集します。
@@ -114,7 +116,7 @@ npm run e2e -- members.spec.ts navigation.spec.ts setup.spec.ts
 
 初回は npm と Cargo の未取得の依存をダウンロードし、Rust のビルド出力をリポジトリの `target/` に置きます。指定した spec に合わせてファイル名を置き換えてください。ファイル名を省略すると全量を実行するため、明示的な依頼または承認がある場合に限ります。
 
-見た目が変わった場合は、対象画面を撮影して画像を開いて確認します。次の例の保存先は、ワークフローでは run の成果物ディレクトリの絶対パスに置き換えます。`visual.spec.ts` の撮影範囲にない画面は、その画面を開く spec で撮影します。
+見た目が変わった場合は、対象画面を撮影して画像を開いて確認します。次の例の保存先は、ワークフローでは run の成果物ディレクトリの絶対パスに置き換えます。`visual.spec.ts` の撮影範囲にない画面は、その画面を開く spec で撮影します。トークンなど秘密の値が出る画面では、[基準の「12. チケットと PR」](docs/screen-design.md#12-チケットと-pr)のとおり `mask` で隠します。
 
 ```bash
 # desktop/ で実行
@@ -128,7 +130,7 @@ GUILDBOTICS_SCREENSHOT_PHASE=after GUILDBOTICS_SCREENSHOT_DIR=/path/to/artifacts
 
 実行できる端末では、リポジトリのルートで `npm ci` を行い、`rust-toolchain.toml` の Rust を用意します。Linux では `libcap-ng-dev` などのビルド依存も必要です。初回に `desktop/` で `npm run e2e:install` を実行し、Playwright に合った Chromium を取得してから、上と同じ spec 指定で実行します。
 
-Windows の対話など `browser-test-server` や Chromium を使えない端末では、[組み込みコマンドの利用](../docs/custom_command_guide.ja.md#4-組み込みコマンドの利用)に沿って、作業中の端末から隔離環境に依頼します。依頼文には、実行する spec、撮影する画面と画像の受け渡し先、報告してほしい結果を書きます。PowerShell 7 では、メンバーとパスを実際の値に置き換えて次のように渡します。
+Windows の対話など `browser-test-server` や Chromium を使えない端末では、[組み込みコマンドの利用](../docs/custom_command_guide.ja.md#4-組み込みコマンドの利用)に沿って、作業中の端末から隔離環境に依頼します。依頼文には、実行する spec、撮影する画面と画像の受け渡し先、隠す秘密の値、報告してほしい結果を書きます。PowerShell 7 では、メンバーとパスを実際の値に置き換えて次のように渡します。
 
 ```powershell
 Get-Content -Raw -Encoding UTF8 "C:\Temp\e2e-request.txt" |

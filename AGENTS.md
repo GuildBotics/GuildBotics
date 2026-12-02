@@ -141,7 +141,8 @@ desktop TypeScript 開発時の品質確認:
 - 生成物を frontend 品質チェックへ巻き込まない。対象は `desktop/src` と frontend 設定ファイルを基本とする
 - 実ブラウザ + 実 backend を貫く critical user journey（setup→作成 / scheduler start-stop / command 実行+ストリーム / diagnostics / backend down→retry）を変更したら、`desktop/e2e/*.spec.ts` の該当 Playwright journey を更新する
 - 画面での利用者の操作や見た目を変える PR では、push の前に関係する Playwright spec をメンバーの隔離環境で実行する。手順は [desktop の E2E](desktop/README.md#隔離環境での実行) に従う。全量を実行するのは、明示的な依頼または目的と費用を示したうえでの承認がある場合に限る
-- 見た目を変えたら、対象画面を撮影して自分で確認する。人に確認してもらう必要がある場合は、画像をチケットか PR に添付する
+- 画面を作る・変えるときと、そのチケットを書くときは、着手前に [画面デザインとレイアウトの基準](desktop/docs/screen-design.md) を読み、画面の種類と手本の画面を決める。push の前に同じ文書のチェックリストで確かめる。レビューでも同じチェックリストを使う
+- 見た目を変えたら、対象画面を撮影して自分で確認する。撮影は手本の画面と同じ幅で並べ、PR に添付する。撮影は合成データで行い、トークンなどの秘密の値は撮影前に隠し、添付前に画像を開いて確かめる（[基準の「12. チケットと PR」](desktop/docs/screen-design.md#12-チケットと-pr)）
 - Windows の対話など、作業中の端末で実行できない場合は、`guildbotics run ask --cwd <リポジトリ>` で作業ツリーの写しを隔離環境に渡して検証を依頼する。実行できなかった spec と理由を PR に記録する
 - E2E に振る舞いパターンを総当たりで持ち込まない。分岐網羅は Vitest の unit / component（mock 境界）に置き、Playwright は jsdom では検証できない実ブラウザ + 実ワイヤ契約（`client.ts ↔ Rust HTTP API ↔ events`）+ 実ファイル書き込みに絞る
 
