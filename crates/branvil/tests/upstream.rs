@@ -1505,15 +1505,29 @@ async fn publication_keeps_reruns_and_previous_heads_without_using_them_for_land
     assert_eq!(github.len(), 1, "{checks}");
     assert_eq!(github[0]["conclusion"], "success");
 
+    // A previous head can still have a check that has yet to start.
+    gh.queued(&head, 44, "test-windows");
     let new_head = w.push_change("feat", "f.txt", "two");
     refresh(&w).await;
     let after_push = w.server.ok(&path, &w.aiko).await;
     assert_eq!(after_push["upstream"]["pushed"], new_head);
+    let previous = after_push["upstream"]["checks"].as_array().unwrap();
     assert_eq!(
-        after_push["upstream"]["checks"],
-        after["upstream"]["checks"]
+        &previous[..2],
+        after["upstream"]["checks"].as_array().unwrap()
     );
+    assert_eq!(previous[2]["status"], "queued");
+    assert!(previous[2]["started_at"].is_null());
     assert!(after_push["upstream"]["checks_passed_at"].is_null());
+
+    gh.check(&head, 44, "test-windows", "failure", "");
+    gh.time_check(&head, 44, "2026-10-15T08:19:00Z", "2026-10-15T08:23:00Z");
+    refresh(&w).await;
+    let after_old_job = w.server.ok(&path, &w.aiko).await;
+    let old_job = &after_old_job["upstream"]["checks"][2];
+    assert_eq!(old_job["id"], "44");
+    assert_eq!(old_job["conclusion"], "failure");
+    assert_eq!(old_job["completed_at"], "2026-10-15T08:23:00Z");
 
     // The last run finishes and GitHub merges between two polls.
     gh.check(&new_head, 43, "clippy-macos", "success", "");
@@ -1526,7 +1540,7 @@ async fn publication_keeps_reruns_and_previous_heads_without_using_them_for_land
     gh.squash_merge(GH, number);
     refresh(&w).await;
     let merged = w.server.ok(&path, &w.aiko).await;
-    assert_eq!(merged["upstream"]["checks"].as_array().unwrap().len(), 3);
+    assert_eq!(merged["upstream"]["checks"].as_array().unwrap().len(), 4);
     assert_eq!(
         merged["upstream"]["checks_passed_at"],
         "2026-10-15T08:27:00+00:00"

@@ -1056,6 +1056,11 @@ impl FakeGitHub {
         }));
     }
 
+    /// Registers a check run with no start time yet.
+    pub fn queued(&self, sha: &str, id: u64, name: &str) {
+        self.check_run(sha, id, name, "queued", None);
+    }
+
     /// Starts check run `id` of `sha`, which has not finished yet.
     pub fn running(&self, sha: &str, id: u64, name: &str) {
         self.check_run(sha, id, name, "in_progress", None);

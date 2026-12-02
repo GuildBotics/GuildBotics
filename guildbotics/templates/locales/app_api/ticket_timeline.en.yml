@@ -1,4 +1,0 @@
-en:
-  upstream_check: "{host} check {job}"
-  upstream_merge_wait: "Waiting for a merge on {host} for {duration} ({start}-{end})"
-  upstream_merge_wait_continuing: "Waiting for a merge on {host} for {duration} (since {start})"

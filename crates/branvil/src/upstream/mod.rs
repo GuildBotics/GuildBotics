@@ -1085,14 +1085,12 @@ async fn read_checks(at: Place<'_>, reader: As<'_>, x: &mut Published) {
         Err(e) => x.error = Some(e.message),
     }
     remember_checks(at, reader, x, &sha).await;
+    // A run of a previous head may still be queued when we replace that head.
     let unfinished: Vec<_> = x
         .check_history
         .iter()
         .filter(|(head, checks)| {
-            **head != sha
-                && checks
-                    .values()
-                    .any(|check| check.started_at.is_some() && check.status != "completed")
+            **head != sha && checks.values().any(|check| check.status != "completed")
         })
         .map(|(head, _)| head.clone())
         .collect();
