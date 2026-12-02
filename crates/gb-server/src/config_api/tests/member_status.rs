@@ -80,9 +80,27 @@ async fn member_status_reads_active_targets_and_current_rate_limits() {
         json!({"target.kind":"ticket","target.url":ticket_url,"target.label":"#1","target.title":"Safe title"}),
     ).await.unwrap();
     let pull = enter(
-        "pull", "claude", "pull_request_review", json!({"ticket_url":pull_url}),
+        "pull", "claude", "pull_request_review", json!({"ticket_url":pull_url,"trigger_reason":"pull_request_review"}),
         json!({"target.kind":"pull_request","target.url":pull_url,"target.label":"!2","target.title":"sensitive-fixture"}),
     ).await.unwrap();
+    let authored = [
+        ("feedback", "pull_request", "pull_request_feedback"),
+        ("checks", "ticket", "pull_request_checks"),
+    ];
+    let mut owned_runs = Vec::new();
+    for (id, work_kind, trigger) in authored {
+        owned_runs.push(
+            enter(
+                id,
+                id,
+                work_kind,
+                json!({"ticket_url":pull_url,"trigger_reason":trigger}),
+                json!({"target.kind":"pull_request","target.url":pull_url,"target.label":"!2"}),
+            )
+            .await
+            .unwrap(),
+        );
+    }
     let chat = enter(
         "chat",
         "yuki",
@@ -115,6 +133,11 @@ async fn member_status_reads_active_targets_and_current_rate_limits() {
     );
     assert_eq!(targets["pull"]["kind"], "pull_request");
     assert_eq!(targets["pull"]["url"], pull_url);
+    assert_eq!(targets["pull"]["authored"], false);
+    for (id, _, _) in authored {
+        assert_eq!(targets[id]["url"], pull_url);
+        assert_eq!(targets[id]["authored"], true);
+    }
     assert_eq!(
         targets["chat"],
         &json!({"kind":"chat","channel":"C1","thread":"T1"})
@@ -128,7 +151,7 @@ async fn member_status_reads_active_targets_and_current_rate_limits() {
         json!({"rate-limited":{"retry_after_at":retry,"retry_after_text":"shortly"}})
     );
 
-    for work in [ticket, pull, chat, manual] {
+    for work in [ticket, pull, chat, manual].into_iter().chain(owned_runs) {
         work.finish(RunState::Succeeded).await.unwrap();
     }
     assert_eq!(f.get("/members/status").await["active_works"], json!([]));

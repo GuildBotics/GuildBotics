@@ -168,7 +168,11 @@ export type MemberPullRequests = Record<
 >;
 
 export type RuntimeWorkTarget =
-  | { kind: "ticket" | "pull_request"; url: string; label: string | null; title: string | null }
+  | ({
+      url: string;
+      label: string | null;
+      title: string | null;
+    } & ({ kind: "ticket" } | { kind: "pull_request"; authored: boolean }))
   | { kind: "chat"; channel: string; thread: string };
 
 export type RuntimeActiveWork = {

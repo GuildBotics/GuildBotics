@@ -70,11 +70,20 @@ fn active_target(record: &RunRecord, redactor: &Redactor) -> serde_json::Value {
     if let (Some(kind), Some(url)) = (kind, url.or_else(|| value("target.url")))
         && matches!(kind, "ticket" | "pull_request")
     {
-        return serde_json::json!({
+        let mut target = serde_json::json!({
             "kind": kind, "url": redactor.text(url),
             "label": value("target.label").map(|v| redactor.text(v)),
             "title": value("target.title").map(|v| redactor.text(v)),
         });
+        if kind == "pull_request" {
+            // A resumed run can inherit its original work kind, including "ticket".
+            target["authored"] = matches!(
+                identity("trigger_reason").map(String::as_str),
+                Some("pull_request_feedback" | "pull_request_checks")
+            )
+            .into();
+        }
+        return target;
     }
     if record.work_kind == "chat"
         && let Some(channel) = identity("channel_id")

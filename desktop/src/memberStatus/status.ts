@@ -21,8 +21,15 @@ export function sameItem(a: string, b: string): boolean {
   return (inAppPath(a) ?? a) === (inAppPath(b) ?? b);
 }
 
-export function isRunningTicket(works: RuntimeActiveWork[], card: Card): boolean {
-  return works.some(({ target }) => target?.kind === "ticket" && sameItem(target.url, card.url));
+export function authoredPullForTicket({ target }: RuntimeActiveWork, card: Card) {
+  if (target?.kind !== "pull_request" || !target.authored) return undefined;
+  return card.pull_requests.find((pull) => pull.state === "open" && sameItem(target.url, pull.url));
+}
+
+export function workTargetsTicket(work: RuntimeActiveWork, card: Card): boolean {
+  return work.target?.kind === "ticket"
+    ? sameItem(work.target.url, card.url)
+    : Boolean(authoredPullForTicket(work, card));
 }
 
 export function elapsedMinutes(startedAt: string, now: number): number {

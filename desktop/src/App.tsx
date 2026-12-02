@@ -1646,8 +1646,8 @@ function TraceExplorer({
   const runnerLabel = useRunnerLabel();
   const executionPlace = (runner: string) =>
     runner === "hub-runner"
-      ? t("activity.hub")
-      : t("activity.runner", { name: runnerLabel(runner) });
+      ? t("diagnostics.executions.hub")
+      : t("diagnostics.executions.runner", { name: runnerLabel(runner) });
   const [searchParams, setSearchParams] = useSearchParams();
   const focusedTraceId = searchParams.get("trace_id") ?? "";
   const compositeTraceIds = useMemo(() => traceIdsFromSearch(searchParams), [searchParams]);

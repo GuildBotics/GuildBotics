@@ -215,15 +215,14 @@ test("renders current work and assigned tickets in the same member table", async
     });
   });
   const owner = (await (await page.request.get("/api/v1/session")).json()).me.name;
+  const change = {
+    url: `${base}/pulls/16`,
+    label: "!16",
+    title: "Show active work and assigned tickets",
+    state: "open",
+  };
   const active = ticket("42", "Add the member status table", "local-agent", {
-    pull_requests: [
-      {
-        url: `${base}/pulls/16`,
-        label: "!16",
-        title: "Show active work and assigned tickets",
-        state: "open",
-      },
-    ],
+    pull_requests: [change],
   });
   await page.route("**/board/cards?*", (route) =>
     route.fulfill({
@@ -248,7 +247,7 @@ test("renders current work and assigned tickets in the same member table", async
             person_id: "local-agent",
             started_at: started,
             command: "workflows/ticket_driven_workflow",
-            target: { kind: "ticket", url: active.url, label: "#42", title: active.title },
+            target: { kind: "pull_request", authored: true, ...change },
           },
         ],
         member_routines: [{ person_id: "yuki", last_routine_at: "2026-12-02T08:06:00Z" }],
@@ -325,6 +324,9 @@ test("renders current work and assigned tickets in the same member table", async
     "href",
     "/workspaces/acme/diagnostics?tab=executions&trace_id=active-run",
   );
+  await expect(
+    aiko.getByRole("cell").last().getByRole("img", { name: "Running now" }),
+  ).toBeVisible();
   await expect(aiko.getByRole("cell").last()).toContainText("#43 Confirm");
   await expect(aiko.getByRole("meter", { name: "5h 9%" })).toBeVisible();
   const yuki = table.getByRole("row").filter({ hasText: "Yuki Nakamura" });

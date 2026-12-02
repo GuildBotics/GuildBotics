@@ -5,7 +5,7 @@ import { session, tickets, workspaces } from "../repository/api/endpoints";
 import { card } from "../repository/__tests__/fixtures";
 import { renderWithProviders } from "../test/render";
 import { MemberStatusPage } from "./MemberStatus";
-import { assignedTickets, elapsedMinutes, isRunningTicket, memberWork } from "./status";
+import { assignedTickets, elapsedMinutes, memberWork, workTargetsTicket } from "./status";
 import "../i18n";
 
 vi.mock("../api/client", async (importOriginal) => ({
@@ -63,10 +63,15 @@ describe("member status", () => {
       title: "Investigate usage",
       assignee: assignee("aiko"),
       interactive_ancestor: active,
+      pull_requests: [pull(7, "Working on usage"), pull(10, "Another open PR")],
     });
     const owned = card("44", "in_progress", {
       title: "Confirm layout",
       assignee: assignee("owner"),
+    });
+    const reviewed = card("45", "in_progress", {
+      assignee: assignee("reviewer"),
+      pull_requests: [pull(8, "Review the UI")],
     });
     const agents = ["aiko", "yuki", "reviewer", "chat", "manual", "mention", "human"];
     vi.mocked(getTeam).mockResolvedValue({
@@ -84,8 +89,16 @@ describe("member status", () => {
     vi.mocked(getMemberStatus).mockResolvedValue({
       active_works: [
         run("t1", "aiko", { kind: "ticket", url: pathname, label: "#42", title: active.title }),
+        run("t7", "aiko", {
+          kind: "pull_request",
+          authored: true,
+          url: pull(7, "").url,
+          label: "!7",
+          title: "Working on usage",
+        }),
         run("t2", "reviewer", {
           kind: "pull_request",
+          authored: false,
           url: pull(8, "").url,
           label: "!8",
           title: "Review the UI",
@@ -109,7 +122,7 @@ describe("member status", () => {
       complete: true,
     });
     vi.mocked(workspaces.cards).mockResolvedValue({
-      items: [active, followup, owned],
+      items: [active, followup, owned, reviewed],
       complete: true,
     });
     vi.mocked(session.get).mockResolvedValue({
@@ -135,18 +148,27 @@ describe("member status", () => {
     );
     const [running, assigned] = columns(/^aiko/);
     for (const cell of [running, assigned]) {
-      expect(within(cell).getByRole("img", { name: "Running now" })).toBeVisible();
+      expect(within(cell).getAllByRole("img", { name: "Running now" })).toHaveLength(2);
+      expect(within(cell).getByRole("link", { name: "#43 Investigate usage" })).toBeVisible();
+      expect(within(cell).getByRole("link", { name: "!7 Working on usage" })).toBeVisible();
       expect(within(cell).getByRole("link", { name: "#42 Add member status" })).toBeVisible();
       expect(within(cell).getByRole("link", { name: "!1 Show active work" })).toBeVisible();
       expect(within(cell).queryByText("Closed change")).toBeNull();
     }
-    expect(within(running).getByRole("link", { name: /2 min/ })).toHaveAttribute(
-      "href",
-      "/workspaces/acme/diagnostics?tab=executions&trace_id=t1",
+    const diagnostics = within(running).getAllByRole("link", { name: /2 min/ });
+    expect(diagnostics.map((link) => link.getAttribute("href"))).toEqual(
+      expect.arrayContaining([
+        "/workspaces/acme/diagnostics?tab=executions&trace_id=t1",
+        "/workspaces/acme/diagnostics?tab=executions&trace_id=t7",
+      ]),
     );
     expect(within(assigned).getByText("Interactive")).toBeVisible();
     expect(columns(/^yuki/)[0]).toHaveTextContent("Idle · Last patrol");
-    expect(columns(/^reviewer/)[0]).toHaveTextContent("!8 Review the UI");
+    expect(within(running).queryByText("Another open PR")).toBeNull();
+    const [reviewing, reviewerTickets] = columns(/^reviewer/);
+    expect(reviewing).toHaveTextContent("!8 Review the UI");
+    expect(reviewing).not.toHaveTextContent("#45");
+    expect(within(reviewerTickets).queryByRole("img", { name: "Running now" })).toBeNull();
     expect(columns(/^chat/)[0]).toHaveTextContent("Chat thread C01 / T01");
     expect(columns(/^manual/)[0]).toHaveTextContent("workflows/example");
     expect(
@@ -156,6 +178,26 @@ describe("member status", () => {
     expect(humanRunning).toBeEmptyDOMElement();
     expect(humanTickets).toHaveTextContent("#44 Confirm layout");
     expect(workspaces.cards).toHaveBeenCalledWith("acme", "open", "in_progress");
+  });
+
+  it("matches authored work only through the same open PR URL", () => {
+    const change = pull(7, "Show usage");
+    const candidate = card("42", "in_progress", { pull_requests: [change] });
+    const target = {
+      kind: "pull_request",
+      authored: true,
+      url: change.url,
+      label: null,
+      title: null,
+    } as const;
+    const matches = (target: RuntimeActiveWork["target"], ticket = candidate) =>
+      workTargetsTicket(run("own", "aiko", target), ticket);
+    expect(matches(target)).toBe(true);
+    expect(matches({ ...target, authored: false })).toBe(false);
+    expect(matches({ ...target, url: target.url.replace("/demo/", "/other/") })).toBe(false);
+    expect(matches(target, { ...candidate, pull_requests: [{ ...change, state: "closed" }] })).toBe(
+      false,
+    );
   });
 
   it("matches the member and full ticket identity, even when numbers repeat", () => {
@@ -174,8 +216,8 @@ describe("member status", () => {
     });
     expect(assignedTickets([active, unrelated, done, open], "aiko")).toEqual([active, unrelated]);
     expect(memberWork([work, run("t2", "yuki")], "aiko")).toEqual([work]);
-    expect(isRunningTicket([work], active)).toBe(true);
-    expect(isRunningTicket([work], unrelated)).toBe(false);
+    expect(workTargetsTicket(work, active)).toBe(true);
+    expect(workTargetsTicket(work, unrelated)).toBe(false);
     expect(elapsedMinutes(old, Date.parse(old) - 1000)).toBe(0);
     expect(elapsedMinutes(old, Date.parse("2026-12-02T12:05:59Z"))).toBe(5);
   });

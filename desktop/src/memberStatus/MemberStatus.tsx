@@ -23,7 +23,14 @@ import {
 } from "../tracePresentation";
 import { WorkspaceLink } from "../ui/workspaceLinks";
 import { MemberCell } from "./MemberCell";
-import { assignedTickets, elapsedMinutes, isRunningTicket, memberWork, sameItem } from "./status";
+import {
+  assignedTickets,
+  authoredPullForTicket,
+  elapsedMinutes,
+  memberWork,
+  sameItem,
+  workTargetsTicket,
+} from "./status";
 
 const POLL_MS = 5000;
 
@@ -96,7 +103,12 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
                     </Table.Th>
                     <Table.Td>
                       {works.map((work) => (
-                        <ActiveWork key={work.id} work={work} cards={cards.data?.items ?? []} />
+                        <ActiveWork
+                          key={work.id}
+                          work={work}
+                          cards={cards.data?.items ?? []}
+                          assigned={assigned}
+                        />
                       ))}
                       {!human && works.length === 0 && routine?.last_routine_at && (
                         <span className="member-status-secondary">
@@ -114,7 +126,7 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
                         <TicketItem
                           key={card.url}
                           card={card}
-                          running={isRunningTicket(works, card)}
+                          running={works.some((work) => workTargetsTicket(work, card))}
                         />
                       ))}
                       {assigned.length === 0 && !cards.isError && (
@@ -215,7 +227,15 @@ function ActiveTicket({
   );
 }
 
-function ActiveWork({ work, cards }: { work: RuntimeActiveWork; cards: Card[] }) {
+function ActiveWork({
+  work,
+  cards,
+  assigned,
+}: {
+  work: RuntimeActiveWork;
+  cards: Card[];
+  assigned: Card[];
+}) {
   const { t } = useTranslation();
   const trace = useQuery({
     queryKey: ["member-status-trace", work.id],
@@ -236,10 +256,26 @@ function ActiveWork({ work, cards }: { work: RuntimeActiveWork; cards: Card[] })
   }, []);
   const minutes = elapsedMinutes(work.started_at, now);
   const target = work.target;
+  const linkedTickets = assigned.flatMap((card) => {
+    const pull = authoredPullForTicket(work, card);
+    return pull ? [{ card, pull }] : [];
+  });
   return (
     <div className="member-status-item">
       {target?.kind === "ticket" ? (
         <ActiveTicket target={target} cards={cards} />
+      ) : linkedTickets.length > 0 ? (
+        linkedTickets.map(({ card, pull }) => (
+          <div key={card.url} className="member-status-item">
+            <div className="member-status-subject">
+              <RunningDot />
+              <ServiceLink url={card.url}>
+                #{card.key} {card.title}
+              </ServiceLink>
+            </div>
+            <OpenPulls pulls={[pull]} />
+          </div>
+        ))
       ) : (
         <div className="member-status-subject">
           <RunningDot />
