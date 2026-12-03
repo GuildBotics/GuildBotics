@@ -828,9 +828,12 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.versionMatches": "Hub と同じ版（{{version}}）",
   "ci.settings.versionMismatch": "Hub と版が異なる（{{version}}）",
   "ci.settings.runnerMissingImages": "{{cpu}} 向けの不足イメージ: {{images}}",
-  "ci.settings.forwarding": "参加の前に SSH 転送を設定",
-  "ci.settings.forwardingUrl":
-    "https://github.com/GuildBotics/GuildBotics/blob/main/docs/code_host.ja.md#hub-以外のマシンで-ssh-転送を設定する",
+  "ci.settings.forwarding":
+    "先に、この Hub のポートを SSH で転送する。ランナーにするマシンのチェックアウトで実行",
+  "ci.settings.forwardingCommand":
+    "sh scripts/hub-forward.sh install --hub <SSH の接続先> --port <ポート>",
+  "ci.settings.forwardingWindows":
+    "（Windows では scripts/hub-forward.ps1 -Action install -Hub <SSH の接続先> -Port <ポート>）",
   "ci.settings.lastReport": "最後の報告",
   "ci.settings.lastSeen": "最終接続",
   "ci.settings.executor": "実行環境",

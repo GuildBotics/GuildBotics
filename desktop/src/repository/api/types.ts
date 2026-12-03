@@ -1,4 +1,4 @@
-// Shapes of the Branvil HTTP API v1 (docs/api.md). Only the fields the GUI
+// Shapes of the Branvil HTTP API v1. Only the fields the GUI
 // reads are typed; the service may send more.
 
 export interface Page<T> {
@@ -479,7 +479,7 @@ export interface Check {
   expected_secs?: number;
 }
 
-/** The checks of one commit (docs/api.md, "Checks"). */
+/** The checks of one commit. */
 export interface CheckSet {
   checks: Check[];
   checks_expected: boolean;

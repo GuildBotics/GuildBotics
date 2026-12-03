@@ -1,5 +1,5 @@
 //! The one error type of the service. Every failure that reaches a client is an
-//! `AppError` with an HTTP status, a stable `code` from `docs/api.md`, and a
+//! `AppError` with an HTTP status, a stable `code`, and a
 //! message that never carries secrets.
 
 use axum::http::StatusCode;

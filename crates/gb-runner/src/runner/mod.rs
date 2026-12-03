@@ -2,8 +2,7 @@
 //! claims attempts over the runner API, checks the commit out of a Git bundle
 //! made by the service (it never touches the service's repositories or the
 //! database), runs the job in a microVM, streams the log, uploads artifacts,
-//! and reports the conclusion, renewing its lease while it works. See
-//! `docs/ci.md`.
+//! and reports the conclusion, renewing its lease while it works.
 
 mod disk;
 pub mod executor;

@@ -20,12 +20,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    #[command(hide = true)]
-    #[cfg(feature = "hub")]
-    GenerateCliReference {
-        #[arg(long)]
-        check: bool,
-    },
     /// Manage this device's isolated environment
     #[cfg(feature = "hub")]
     Environment {
@@ -106,8 +100,8 @@ enum Command {
     Runner(gb_runner::RunnerArgs),
 }
 
-#[cfg(feature = "hub")]
-mod cli_reference;
+#[cfg(all(test, feature = "hub"))]
+mod cli_help;
 #[cfg(feature = "hub")]
 mod diagnostics_cli;
 #[cfg(feature = "hub")]
@@ -306,8 +300,6 @@ fn main() -> ExitCode {
         }
     }
     match command {
-        #[cfg(feature = "hub")]
-        Command::GenerateCliReference { check } => outcome(cli_reference::run(check).map(|()| 0)),
         #[cfg(feature = "hub")]
         Command::Environment { command, workspace } => {
             outcome(block(environment_cli::run(command, workspace)).map(|()| 0))

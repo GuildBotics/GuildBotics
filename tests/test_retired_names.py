@@ -18,21 +18,16 @@ RETIRED_DIRECTORY = ".branvil/"
 # Names of stored secrets, which the data conversions read. They are not
 # environment variables.
 STORED_SECRETS = {"BRANVIL_ADMIN_TOKEN", "BRANVIL_TOKEN", "BRANVIL_TOKEN_ID"}
-STORED_SECRET_FILES = {
-    "crates/gb-server/src/hub_data.rs": STORED_SECRETS,
-    "docs/hub-server.md": STORED_SECRETS,
-}
-GIT_TOKEN_FILES = {"docs/secret_migration.md", "records/golden/secret_migration.json"}
+STORED_SECRET_FILES = {"crates/gb-server/src/hub_data.rs": STORED_SECRETS}
+GIT_TOKEN_FILES = {"records/golden/secret_migration.json"}
 # The prefix of the notices the code host and its runners add to job logs.
 RETIRED_LOG_PREFIX = "[branvil]"
-# Measurements recorded with the logs of their time.
-LOG_RECORD_FILES = {"crates/branvil/docs/performance.md"}
-# The code host's former product name. Code keeps it; the docs, the screens and
-# the messages call the code host by GuildBotics and its features.
+# The code host's former product name. Code keeps it; the README, the skills,
+# the screens and the messages call the code host by GuildBotics and its features.
 PRODUCT_NAME = "Branvil"
 OUTWARD_TEXT = re.compile(
-    r"README(\.ja)?\.md|docs/.+\.md|desktop/README\.md|skills/.+\.md"
-    r"|crates/gb-member/README\.md|guildbotics/templates/(member|commands)/.+\.md"
+    r"README\.md|skills/.+\.md"
+    r"|guildbotics/templates/(member|commands)/.+\.md"
     r"|guildbotics/templates/locales/.+\.yml"
     r"|desktop/src/(repository/i18n/(en|ja)|setup/providers/[^/]+/i18n)\.ts"
 )
@@ -49,7 +44,7 @@ def retired_names(name: str, text: str) -> set[str]:
         found = {item for item in found if not item.startswith("BRANVIL_GIT_TOKEN_")}
     if RETIRED_DIRECTORY in text:
         found.add(RETIRED_DIRECTORY)
-    if RETIRED_LOG_PREFIX in text and name not in LOG_RECORD_FILES:
+    if RETIRED_LOG_PREFIX in text:
         found.add(RETIRED_LOG_PREFIX)
     return found
 
@@ -79,12 +74,14 @@ def test_a_retired_name_is_found() -> None:
     assert retired_names("a.sh", "echo $BRANVIL_SHA") == {"BRANVIL_SHA"}
     assert retired_names("a.md", "see `.branvil/ci.toml`") == {RETIRED_DIRECTORY}
     assert retired_names("a.rs", '"BRANVIL_TOKEN"') == {"BRANVIL_TOKEN"}
-    assert retired_names("docs/secret_migration.md", "BRANVIL_DATA_DIR") == {
-        "BRANVIL_DATA_DIR"
-    }
-    assert not retired_names("docs/hub-server.md", "`BRANVIL_TOKEN_ID`")
+    assert retired_names(
+        "records/golden/secret_migration.json", "BRANVIL_DATA_DIR"
+    ) == {"BRANVIL_DATA_DIR"}
+    assert not retired_names(
+        "records/golden/secret_migration.json", "BRANVIL_GIT_TOKEN_A"
+    )
+    assert not retired_names("crates/gb-server/src/hub_data.rs", "`BRANVIL_TOKEN_ID`")
     assert retired_names("a.rs", 'format!("[branvil] {text}")') == {RETIRED_LOG_PREFIX}
-    assert not retired_names("crates/branvil/docs/performance.md", "[branvil] sandbox")
     assert not retired_names("a.rs", "[guildbotics] sandbox started")
     assert not retired_names("a.rs", "ALICE_BRANVIL_TOKEN BRANVIL:KEEP /.branvil-log")
 
@@ -109,7 +106,7 @@ def test_no_tracked_file_uses_a_retired_name() -> None:
 
 def test_the_product_name_is_found_only_in_outward_text() -> None:
     assert names_the_product("README.md", "Run Branvil")
-    assert names_the_product("docs/code_host.ja.md", "Branvil の画面")
+    assert names_the_product("skills/guildbotics/SKILL.md", "Branvil の画面")
     assert names_the_product(
         "desktop/src/repository/i18n/ja.ts", '"Branvil に届きません"'
     )
@@ -119,9 +116,10 @@ def test_the_product_name_is_found_only_in_outward_text() -> None:
     assert not names_the_product(
         locale, "branvil:\n  api:\n    stopped: The code host stopped.\n"
     )
-    assert not names_the_product("docs/code_host.en.md", "the crate `crates/branvil`")
+    assert not names_the_product(
+        "skills/guildbotics/SKILL.md", "the crate `crates/branvil`"
+    )
     assert not names_the_product("AGENTS.md", "Branvil")
-    assert not names_the_product("crates/branvil/docs/api.md", "Branvil")
     assert not names_the_product("desktop/src/App.tsx", "Branvil")
 
 

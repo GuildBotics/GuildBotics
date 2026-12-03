@@ -283,9 +283,8 @@ function RunnerList({ runner }: { runner: Settings["runner"] }) {
       >
         <Stack component="ol" gap="sm" ps="lg" my={0}>
           <Text component="li" size="sm">
-            <Anchor href={t("ci.settings.forwardingUrl")} target="_blank" rel="noreferrer">
-              {t("ci.settings.forwarding")}
-            </Anchor>
+            {t("ci.settings.forwarding")} <code>{t("ci.settings.forwardingCommand")}</code>{" "}
+            {t("ci.settings.forwardingWindows")}
           </Text>
           <Text component="li" size="sm">
             {t("ci.settings.joinCommand")} <code>guildbotics runner join</code>

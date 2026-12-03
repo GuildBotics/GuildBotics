@@ -465,7 +465,7 @@ pub struct LandingReason {
 }
 
 /// A pull request published to the upstream host, and what Branvil last sent
-/// to it (`docs/architecture.md`, "Upstream").
+/// to it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Published {
     /// Where it was published: the provider and the repository there. It stays

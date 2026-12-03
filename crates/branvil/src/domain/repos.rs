@@ -387,8 +387,7 @@ pub struct CommitChecksView {
     pub checks: crate::ci::Checks,
 }
 
-/// The checks of a commit, as a pull request's head has them (`docs/api.md`,
-/// "Checks").
+/// The checks of a commit, as a pull request's head has them.
 pub async fn commit_checks(
     app: &App,
     caller: &Caller,

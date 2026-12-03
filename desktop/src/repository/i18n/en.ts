@@ -824,9 +824,12 @@ export const en = {
   "ci.settings.versionMatches": "Hub version ({{version}})",
   "ci.settings.versionMismatch": "Version differs from the Hub ({{version}})",
   "ci.settings.runnerMissingImages": "Missing images for {{cpu}}: {{images}}",
-  "ci.settings.forwarding": "Set up SSH forwarding before joining",
-  "ci.settings.forwardingUrl":
-    "https://github.com/GuildBotics/GuildBotics/blob/main/docs/code_host.en.md#set-up-ssh-forwarding-on-another-machine",
+  "ci.settings.forwarding":
+    "First, forward this Hub's port over SSH. From a checkout on the runner machine, run",
+  "ci.settings.forwardingCommand":
+    "sh scripts/hub-forward.sh install --hub <SSH destination> --port <port>",
+  "ci.settings.forwardingWindows":
+    "(on Windows: scripts/hub-forward.ps1 -Action install -Hub <SSH destination> -Port <port>)",
   "ci.settings.lastReport": "Last report",
   "ci.settings.lastSeen": "last seen",
   "ci.settings.executor": "Executor",
