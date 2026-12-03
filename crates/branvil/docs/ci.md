@@ -502,8 +502,8 @@ once the job has exited, and reports the lines with the job's result; they stay 
 or a backup leaves the logs out, and a result reused from another execution
 carries that execution's release points.
 No commit newer than an unreleased release point is released before it
-(`release_point_first`): the Releases page marks the commit ⚠️ with the
-messages and links to the job.
+(`release_point_first`): the Releases page marks the commit **Release separately**.
+Open the details next to the mark to read the messages and follow links to the jobs.
 
 A verification batches the merges since the last verified commit, so a job
 finds what a commit introduces by comparing it with `GB_CI_VERIFIED_SHA`

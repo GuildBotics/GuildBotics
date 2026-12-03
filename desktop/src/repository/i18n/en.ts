@@ -12,7 +12,7 @@ export const en = {
   "release.noRepositories": "The workspace {{workspace}} has no repositories yet.",
   "release.rule": "Automatic releases",
   "release.schedule":
-    "Released {{times}} ({{zone}}) when the default branch has a newer verified commit. Commits marked ⚠️ are released first, oldest first.",
+    "Released {{times}} ({{zone}}) when the default branch has a newer verified commit. Commits marked Release separately are released first, oldest first.",
   "release.daily": "every day at {{time}}",
   "release.hourly": "every hour at minute {{minute}}",
   "release.and": ", ",
@@ -24,15 +24,21 @@ export const en = {
   "release.prefix": "Release tags start with {{prefix}}; they cannot be pushed.",
   "release.candidates": "Verified commits",
   "release.release": "Release",
-  "release.point": "A commit that must be released by itself",
+  "release.point": "Release separately",
+  "release.pointDetails": "Release point details",
   "release.pointsHelp":
-    "A commit marked ⚠️ must be released by itself. Until it is, no newer commit can be released.",
+    "A commit marked Release separately must be released on its own. Until then, newer commits cannot be released.",
+  "release.noCommits": "No verified commits yet.",
+  "release.sha": "SHA",
+  "release.tags": "Tags",
+  "release.moreTags": "+{{count}}",
+  "release.actions": "Actions",
   "release.history": "Releases so far",
   "release.none": "Nothing has been released yet.",
   "release.confirmTitle": "Release this commit",
   "release.name": "Tag name",
   "release.nameHelp": "Keep the suggested name, or change the part after the prefix.",
-  "release.error.release_point_first": "Release the older commit marked ⚠️ first.",
+  "release.error.release_point_first": "Release the older commit marked Release separately first.",
   "release.error.release_not_newer":
     "Only a commit of the default branch newer than the latest release can be released.",
   "release.error.release_not_verified":

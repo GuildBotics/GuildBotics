@@ -1,25 +1,36 @@
 import {
+  ActionIcon,
   Button,
   Card,
   Group,
   Modal,
+  Popover,
   Select,
   Stack,
   Text,
   TextInput,
-  Title,
-  Tooltip,
 } from "@mantine/core";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Tag } from "lucide-react";
-import { useState } from "react";
+import { Ellipsis, Info, Tag } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import * as api from "../api/endpoints";
-import type { ReleasePoint, Releases, VerificationCommit } from "../api/types";
-import { ErrorMessage, Loading, Refusal, Sha, StateBadge, Time } from "../components/common";
+import type { MemberKind, ReleasePoint, Releases, VerificationCommit } from "../api/types";
+import {
+  ErrorMessage,
+  Loading,
+  MemberAvatar,
+  Refusal,
+  Sha,
+  shownName,
+  StateBadge,
+  Time,
+  type Tone,
+} from "../components/common";
 import { Header } from "../../ui/Header";
+import { InfoCallout } from "../../ui/formParts";
 import { useT, type Translate } from "../i18n";
-import { useRepos, useSession } from "../query/hooks";
+import { useMemberKinds, useRepos, useSession } from "../query/hooks";
 import { keys } from "../query/keys";
 import { Link } from "../router/Router";
 import { href } from "../router/routes";
@@ -40,24 +51,39 @@ export function ReleasesView({ workspace, repo }: { workspace: string; repo: str
   const shown = repo ?? paths[0] ?? null;
   return (
     <Stack gap="lg">
-      <Header title={<Title order={2}>{t("release.title")}</Title>} />
-      {repos.error && <ErrorMessage error={repos.error} />}
-      {repos.isPending && <Loading />}
-      {repos.data && !shown && (
-        <Text size="sm" c="dimmed">
-          {t("release.noRepositories", { workspace })}
-        </Text>
+      <Header
+        title={t("release.title")}
+        meta={
+          <Text size="sm" c="dimmed">
+            {shown ?? workspace}
+          </Text>
+        }
+      />
+      {!shown && (
+        <Card p="lg">
+          {repos.error ? (
+            <ErrorMessage error={repos.error} />
+          ) : repos.isPending ? (
+            <Loading />
+          ) : (
+            <div className="list">
+              <div className="empty-row">{t("release.noRepositories", { workspace })}</div>
+            </div>
+          )}
+        </Card>
       )}
       {shown && (
         <>
           <Select
             label={t("pulls.repository")}
             w={320}
+            maw="100%"
             value={shown}
             allowDeselect={false}
             onChange={(v) => v && navigate(href.releases(workspace, v))}
             data={paths.includes(shown) ? paths : [shown, ...paths]}
           />
+          {repos.error && <ErrorMessage error={repos.error} />}
           <RepositoryReleases key={shown} repo={shown} />
         </>
       )}
@@ -75,8 +101,9 @@ function RepositoryReleases({ repo }: { repo: string }) {
   const data = releases.data;
   return (
     <>
-      {releases.error && <ErrorMessage error={releases.error} />}
-      {releases.isPending && <Loading />}
+      {(releases.error || releases.isPending) && (
+        <Card p="lg">{releases.error ? <ErrorMessage error={releases.error} /> : <Loading />}</Card>
+      )}
       {data && (
         <>
           <RuleCard data={data} />
@@ -101,9 +128,7 @@ function RuleCard({ data }: { data: Releases }) {
   return (
     <Card p="lg" component="section" aria-label={t("release.rule")}>
       <Stack gap="xs">
-        <Title order={3} fz={16}>
-          {t("release.rule")}
-        </Title>
+        <Header order={3} title={t("release.rule")} />
         {data.problem ? (
           <Refusal>{t("release.problem", { problem: data.problem })}</Refusal>
         ) : data.schedule.length > 0 ? (
@@ -140,30 +165,144 @@ const tagsByCommit = (data: Releases) => {
   return tags;
 };
 
-/** The ⚠️ of a release point: its messages on hover, its job on click. */
+function ReleaseList({ label, children }: { label: string; children: ReactNode }) {
+  const t = useT();
+  return (
+    <div className="list release-list" role="table" aria-label={label} tabIndex={0}>
+      <div className="list-header release-cols" role="row">
+        <span role="columnheader">{t("release.sha")}</span>
+        <span role="columnheader">{t("ticket.title")}</span>
+        <span role="columnheader">{t("pulls.state")}</span>
+        <span role="columnheader">{t("release.tags")}</span>
+        <span role="columnheader">{t("ticket.author")}</span>
+        <span role="columnheader">{t("commit.authoredAt")}</span>
+        <span role="columnheader">{t("release.actions")}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function ListMessage({ children }: { children: ReactNode }) {
+  return (
+    <div role="row">
+      <div className="empty-row" role="cell" aria-colspan={7}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+const verificationTone: Record<NonNullable<VerificationCommit["mark"]>, Tone> = {
+  verified: "success",
+  verifying: "warning",
+  failed: "danger",
+};
+
 function PointMark({ repo, point }: { repo: string; point: ReleasePoint }) {
   const t = useT();
-  const first = point.notes[0];
   return (
-    <Tooltip
-      multiline
-      maw={360}
-      label={point.notes.map((note) => (
-        <Text size="xs" key={`${note.attempt_id}:${note.message}`}>
-          {note.job}: {note.message}
-        </Text>
-      ))}
-    >
-      {first ? (
-        <Link to={href.job(repo, first.attempt_id)} aria-label={t("release.point")}>
-          ⚠️
-        </Link>
-      ) : (
-        <Text span aria-label={t("release.point")}>
-          ⚠️
-        </Text>
+    <>
+      <StateBadge tone="warning">{t("release.point")}</StateBadge>
+      {point.notes.length > 0 && (
+        <Popover position="bottom-start" trapFocus returnFocus>
+          <Popover.Target>
+            <ActionIcon size="sm" variant="subtle" aria-label={t("release.pointDetails")}>
+              <Info size={14} />
+            </ActionIcon>
+          </Popover.Target>
+          <Popover.Dropdown maw={360}>
+            <Stack gap="xs">
+              {point.notes.map((note) => (
+                <Text size="sm" key={`${note.attempt_id}:${note.message}`}>
+                  <Link to={href.job(repo, note.attempt_id)}>{note.job}</Link>: {note.message}
+                </Text>
+              ))}
+            </Stack>
+          </Popover.Dropdown>
+        </Popover>
       )}
-    </Tooltip>
+    </>
+  );
+}
+
+function ReleaseTags({ names }: { names: string[] }) {
+  const t = useT();
+  const [first, ...rest] = names;
+  if (!first) return null;
+  return (
+    <Group gap={4} wrap="nowrap" className="release-tags">
+      <StateBadge>{first}</StateBadge>
+      <Popover position="bottom-start" returnFocus>
+        <Popover.Target>
+          <Button size="compact-xs" variant="subtle" aria-label={t("release.tags")}>
+            {rest.length > 0 ? (
+              t("release.moreTags", { count: rest.length })
+            ) : (
+              <Ellipsis size={14} />
+            )}
+          </Button>
+        </Popover.Target>
+        <Popover.Dropdown maw={360}>
+          <Stack gap="xs">
+            {names.map((name) => (
+              <Text key={name} size="sm" style={{ overflowWrap: "anywhere" }}>
+                {name}
+              </Text>
+            ))}
+          </Stack>
+        </Popover.Dropdown>
+      </Popover>
+    </Group>
+  );
+}
+
+function ReleaseRow({
+  repo,
+  sha,
+  title,
+  author,
+  authorKind,
+  at,
+  tags,
+  status,
+  action,
+}: {
+  repo: string;
+  sha: string;
+  title: string;
+  author: string;
+  authorKind?: MemberKind;
+  at: string;
+  tags: string[];
+  status?: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="list-row release-cols" role="row">
+      <span className="release-sha" role="cell">
+        <Sha repo={repo} value={sha} label={title} />
+      </span>
+      <span className="list-line" role="cell" title={title}>
+        {title}
+      </span>
+      <Group gap={4} wrap="nowrap" role="cell">
+        {status}
+      </Group>
+      <div role="cell">
+        <ReleaseTags names={tags} />
+      </div>
+      <Group gap={6} wrap="nowrap" role="cell">
+        {author && <MemberAvatar name={author} kind={authorKind} size={24} />}
+        <Text span size="sm" truncate miw={0} title={shownName(author)}>
+          {shownName(author)}
+        </Text>
+      </Group>
+      <Text span size="xs" c="dimmed" className="list-line" role="cell">
+        <Time value={at} />
+      </Text>
+      <div role="cell">{action}</div>
+    </div>
   );
 }
 
@@ -179,6 +318,7 @@ function CandidatesCard({
   onRelease: (commit: VerificationCommit) => void;
 }) {
   const t = useT();
+  const kindOf = useMemberKinds();
   const query = useInfiniteQuery({
     queryKey: keys.verificationCommits(repo),
     initialPageParam: null as string | null,
@@ -192,22 +332,27 @@ function CandidatesCard({
   const oldestPoint = data.points.at(-1)?.sha;
   let released = false;
   let waiting = oldestPoint !== undefined;
+  const commits = query.data?.pages.flatMap((page) => page.items);
   return (
     <Card p="lg" component="section" aria-label={t("release.candidates")}>
       <Stack gap="xs">
-        <Title order={3} fz={16}>
-          {t("release.candidates")}
-        </Title>
+        <Header order={3} title={t("release.candidates")} />
         {data.points.length > 0 && (
-          <Text size="sm" c="dimmed">
-            {t("release.pointsHelp")}
-          </Text>
+          <InfoCallout title={t("release.point")}>{t("release.pointsHelp")}</InfoCallout>
         )}
-        {query.error && <ErrorMessage error={query.error} />}
-        {query.isPending && <Loading />}
-        {query.data?.pages
-          .flatMap((page) => page.items)
-          .map((commit) => {
+        <ReleaseList label={t("release.candidates")}>
+          {query.isPending && (
+            <ListMessage>
+              <Loading />
+            </ListMessage>
+          )}
+          {query.error && !commits && (
+            <ListMessage>
+              <ErrorMessage error={query.error} />
+            </ListMessage>
+          )}
+          {commits?.length === 0 && <ListMessage>{t("release.noCommits")}</ListMessage>}
+          {commits?.map((commit) => {
             const names = tags.get(commit.sha) ?? [];
             const newer = !released && names.length === 0;
             released ||= names.length > 0;
@@ -215,79 +360,82 @@ function CandidatesCard({
             const blocked = waiting && commit.sha !== oldestPoint;
             if (commit.sha === oldestPoint) waiting = false;
             return (
-              <Group key={commit.sha} justify="space-between" wrap="nowrap" align="flex-start">
-                <Group gap="sm" miw={0}>
-                  {point && <PointMark repo={repo} point={point} />}
-                  <Sha repo={repo} value={commit.sha} />
-                  <Text size="sm">{commit.title}</Text>
-                  <Text size="xs" c="dimmed">
-                    {commit.author} · <Time value={commit.authored_at} />
-                  </Text>
-                  {commit.mark && (
-                    <StateBadge
-                      tone={
-                        commit.mark === "verified"
-                          ? "success"
-                          : commit.mark === "failed"
-                            ? "danger"
-                            : "warning"
-                      }
+              <ReleaseRow
+                key={commit.sha}
+                repo={repo}
+                sha={commit.sha}
+                title={commit.title}
+                author={commit.author}
+                authorKind={kindOf(commit.author)}
+                at={commit.authored_at}
+                tags={names}
+                status={
+                  <>
+                    {commit.mark && (
+                      <StateBadge tone={verificationTone[commit.mark]}>
+                        {t(`verification.${commit.mark}`)}
+                      </StateBadge>
+                    )}
+                    {point && <PointMark repo={repo} point={point} />}
+                  </>
+                }
+                action={
+                  owner &&
+                  newer &&
+                  commit.mark === "verified" && (
+                    <Button
+                      size="xs"
+                      variant="default"
+                      leftSection={<Tag size={14} />}
+                      disabled={blocked}
+                      onClick={() => onRelease(commit)}
                     >
-                      {t(`verification.${commit.mark}`)}
-                    </StateBadge>
-                  )}
-                  {names.map((name) => (
-                    <StateBadge key={name}>{name}</StateBadge>
-                  ))}
-                </Group>
-                {owner && newer && commit.mark === "verified" && (
-                  <Button
-                    size="xs"
-                    variant="default"
-                    style={{ flexShrink: 0 }}
-                    leftSection={<Tag size={14} />}
-                    disabled={blocked}
-                    onClick={() => onRelease(commit)}
-                  >
-                    {t("release.release")}
-                  </Button>
-                )}
-              </Group>
+                      {t("release.release")}
+                    </Button>
+                  )
+                }
+              />
             );
           })}
-        {query.hasNextPage && (
-          <Button loading={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
-            {t("verification.more")}
-          </Button>
-        )}
+        </ReleaseList>
       </Stack>
+      {commits && query.error && <ErrorMessage error={query.error} />}
+      {query.hasNextPage && (
+        <Button
+          variant="light"
+          mt="sm"
+          loading={query.isFetchingNextPage}
+          onClick={() => void query.fetchNextPage()}
+        >
+          {t("verification.more")}
+        </Button>
+      )}
     </Card>
   );
 }
 
 function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
   const t = useT();
+  const kindOf = useMemberKinds();
   return (
     <Card p="lg" component="section" aria-label={t("release.history")}>
       <Stack gap="xs">
-        <Title order={3} fz={16}>
-          {t("release.history")}
-        </Title>
-        {data.releases.length === 0 && (
-          <Text size="sm" c="dimmed">
-            {t("release.none")}
-          </Text>
-        )}
-        {data.releases.map((release) => (
-          <Group gap="sm" key={release.name}>
-            <StateBadge tone="success">{release.name}</StateBadge>
-            <Sha repo={repo} value={release.sha} />
-            <Text size="sm">{release.title}</Text>
-            <Text size="xs" c="dimmed">
-              <Time value={release.authored_at} />
-            </Text>
-          </Group>
-        ))}
+        <Header order={3} title={t("release.history")} />
+        <ReleaseList label={t("release.history")}>
+          {data.releases.length === 0 && <ListMessage>{t("release.none")}</ListMessage>}
+          {data.releases.map((release) => (
+            <ReleaseRow
+              key={release.name}
+              repo={repo}
+              sha={release.sha}
+              title={release.title}
+              author={release.author}
+              authorKind={kindOf(release.author)}
+              at={release.authored_at}
+              tags={[release.name]}
+            />
+          ))}
+        </ReleaseList>
       </Stack>
     </Card>
   );

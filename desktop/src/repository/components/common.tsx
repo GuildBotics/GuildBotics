@@ -128,14 +128,19 @@ export function Sha({
   repo,
   value,
   full = false,
+  label,
 }: {
   repo: string;
   value: string;
   full?: boolean;
+  label?: string;
 }) {
   if (!value) return <code>—</code>;
   return (
-    <Link to={href.commit(repo, value)}>
+    <Link
+      to={href.commit(repo, value)}
+      aria-label={label ? `${value.slice(0, 10)} ${label}` : undefined}
+    >
       <code className="sha" title={value}>
         {full ? value : value.slice(0, 10)}
       </code>

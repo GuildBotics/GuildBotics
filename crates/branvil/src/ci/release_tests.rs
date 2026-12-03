@@ -283,6 +283,7 @@ async fn no_commit_newer_than_an_unreleased_release_point_is_released_first() {
     }
     let view = f.start(&first, None, now).await.unwrap();
     assert_eq!(view.points.len(), 1, "a released point is no longer listed");
+    assert_eq!(view.releases[0].author, "Test");
     let error = f.start(&newest, None, now).await.unwrap_err();
     assert_eq!(error.code, "release_point_first");
     f.start(&second, None, now).await.unwrap();

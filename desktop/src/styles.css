@@ -564,6 +564,43 @@ dd {
   max-width: 65%;
 }
 
+.release-list {
+  grid-template-columns: 104px minmax(170px, 1fr) 205px 172px 110px 146px 128px;
+  overflow-x: auto;
+}
+
+.release-list > [role="row"] {
+  grid-column: 1 / -1;
+}
+
+.release-cols {
+  grid-template-columns: subgrid;
+}
+
+.list-row.release-cols {
+  min-height: 49px;
+  position: relative;
+}
+
+.release-sha a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.release-cols button {
+  position: relative;
+  z-index: 1;
+}
+
+.release-tags .mantine-Badge-root {
+  min-width: 0;
+}
+
+.release-tags > :not(.mantine-Badge-root) {
+  flex-shrink: 0;
+}
+
 .empty-row {
   color: var(--color-text-muted);
   padding: 16px;

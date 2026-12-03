@@ -477,6 +477,7 @@ pub struct Released {
     pub name: String,
     pub sha: String,
     pub title: String,
+    pub author: String,
     pub authored_at: String,
 }
 
@@ -560,19 +561,24 @@ async fn view_of(
     let mut releases = Vec::new();
     if !released.is_empty() {
         let dir = app.git.repo_dir(&repo.path);
-        let mut args = vec!["show", "-s", "--no-color", "--format=%H%x00%s%x00%aI"];
+        let mut args = vec![
+            "show",
+            "-s",
+            "--no-color",
+            "--format=%H%x00%s%x00%an%x00%aI",
+        ];
         args.extend(released.iter().map(|(sha, _)| *sha));
         args.push("--");
         let text = app.git.run_ok(Some(&dir), &args).await?;
         let mut info = BTreeMap::new();
         for line in text.lines() {
-            let fields: Vec<_> = line.splitn(3, '\0').collect();
-            if let [sha, title, at] = fields.as_slice() {
-                info.insert(*sha, (*title, util::parse_time(at)?));
+            let fields: Vec<_> = line.splitn(4, '\0').collect();
+            if let [sha, title, author, at] = fields.as_slice() {
+                info.insert(*sha, (*title, *author, util::parse_time(at)?));
             }
         }
         for (sha, names) in &released {
-            let (title, at) = info
+            let (title, author, at) = info
                 .get(sha)
                 .cloned()
                 .ok_or_else(|| AppError::internal("Invalid Git log record"))?;
@@ -581,6 +587,7 @@ async fn view_of(
                     name: name.clone(),
                     sha: (*sha).to_owned(),
                     title: title.to_owned(),
+                    author: author.to_owned(),
                     authored_at: at.clone(),
                 });
             }

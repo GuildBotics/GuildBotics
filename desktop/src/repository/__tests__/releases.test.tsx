@@ -36,7 +36,13 @@ const releases = (extra: Partial<Releases> = {}): Releases => ({
     { sha: OLDEST_POINT, notes: [note("format 47 → 48")] },
   ],
   releases: [
-    { name: "release/2026-11-25-1", sha: RELEASED, title: "Old", authored_at: "2026-11-25" },
+    {
+      name: "release/2026-11-25-1",
+      sha: RELEASED,
+      title: "Old",
+      author: "Test",
+      authored_at: "2026-11-25",
+    },
   ],
   ...extra,
 });
@@ -55,8 +61,8 @@ const shell = {
 };
 /** The release button of the verified commit titled `title`, if it has one. */
 const releaseButton = (title: string) => {
-  const section = screen.getByRole("region", { name: /Verified commits|確認済みのコミット/ });
-  const row = within(section).getByText(title).parentElement!.parentElement!;
+  const list = screen.getByRole("table", { name: /Verified commits|確認済みのコミット/ });
+  const row = within(list).getByText(title).closest('[role="row"]')! as HTMLElement;
   return within(row).queryByRole("button", { name: /Release|リリースする/ });
 };
 
@@ -66,7 +72,10 @@ describe("releases page", () => {
     fakeApi({
       ...shell,
       "GET /api/v1/repos/acme/demo/releases": json(200, releases()),
-      "GET /api/v1/repos/acme/web/releases": json(200, releases({ schedule: [], points: [] })),
+      "GET /api/v1/repos/acme/web/releases": json(
+        200,
+        releases({ schedule: [], points: [], releases: [] }),
+      ),
       "GET /api/v1/repos/acme/web/verification/commits": page([]),
     });
     renderApp("/workspaces/acme/pulls");
@@ -77,25 +86,85 @@ describe("releases page", () => {
         /Released every day at 12:00, every hour at minute 30 \(Asia\/Tokyo\)/,
       ),
     ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Releases" }).nextElementSibling).toHaveTextContent(
+      "acme/demo",
+    );
     await choose(user, "Repository", "acme/web");
     expect(window.location.pathname).toBe("/workspaces/acme/repos/web/releases");
     expect(await screen.findByText(/Releases are made only from this page/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Releases" }).nextElementSibling).toHaveTextContent(
+      "acme/web",
+    );
+    expect(screen.getByText("No verified commits yet.")).toHaveClass("empty-row");
+    expect(screen.getByText("Nothing has been released yet.")).toHaveClass("empty-row");
   });
 
   it("marks release points and lets only the oldest one be released first", async () => {
+    const user = userEvent.setup();
     fakeApi({ ...shell, "GET /api/v1/repos/acme/demo/releases": json(200, releases()) });
     renderApp("/workspaces/acme/repos/demo/releases", "ja");
     await screen.findByText("Oldest point");
-    expect(
-      screen.getByText(/⚠️ のコミットは、それだけでリリースする必要があります/),
-    ).toBeInTheDocument();
-    const marks = screen.getAllByRole("link", { name: "それだけでリリースが必要なコミット" });
+    expect(screen.getByText(/それより新しいコミットはリリースできません/)).toBeInTheDocument();
+    const list = screen.getByRole("table", { name: "確認済みのコミット" });
+    const marks = within(list).getAllByText("単独リリース");
     expect(marks).toHaveLength(2);
-    expect(marks[0]).toHaveAttribute("href", "/workspaces/acme/repos/demo/jobs/att_1");
+    expect(marks[0]).not.toHaveAttribute("href");
+    expect(marks[0]?.closest(".mantine-Badge-root")).toHaveAttribute("data-variant", "light");
+    const details = within(list).getAllByRole("button", { name: "単独リリースの理由" });
+    details[0]?.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText(/format 48 → 49/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "schema" })).toHaveAttribute(
+      "href",
+      "/workspaces/acme/repos/demo/jobs/att_1",
+    );
     expect(releaseButton("Oldest point")).toBeEnabled();
     expect(releaseButton("Point")).toBeDisabled();
     expect(releaseButton("Newest")).toBeDisabled();
     expect(releaseButton("Old")).toBeNull();
+  });
+
+  it("shows the same tags and authors in both lists and keeps full tags available", async () => {
+    const user = userEvent.setup();
+    const data = releases({ points: [] });
+    const tag = data.releases[0]!;
+    const secondTag = "release/a-long-secondary-tag-name";
+    data.releases.push({ ...tag, name: secondTag });
+    fakeApi({ ...shell, "GET /api/v1/repos/acme/demo/releases": json(200, data) });
+    renderApp("/workspaces/acme/repos/demo/releases");
+    const candidates = within(await screen.findByRole("table", { name: "Verified commits" }));
+    const history = within(screen.getByRole("table", { name: "Releases so far" }));
+    const candidatesTag = await candidates.findByText(tag.name);
+    const historyTag = history.getByText(tag.name);
+    expect(candidatesTag.closest(".mantine-Badge-root")?.getAttribute("style")).toEqual(
+      historyTag.closest(".mantine-Badge-root")?.getAttribute("style"),
+    );
+    expect(candidates.getByText("+1")).toBeVisible();
+    expect(history.getAllByText("Test")).toHaveLength(2);
+    expect(candidates.getByRole("link", { name: `${RELEASED.slice(0, 10)} Old` })).toHaveAttribute(
+      "href",
+      `/workspaces/acme/repos/demo/commits/${RELEASED}`,
+    );
+    await user.click(candidates.getByRole("button", { name: "Tags" }));
+    expect(await within(screen.getByRole("dialog")).findByText(secondTag)).toBeVisible();
+  });
+
+  it("loads more commits into the same list", async () => {
+    const user = userEvent.setup();
+    fakeApi({
+      ...shell,
+      "GET /api/v1/repos/acme/demo/releases": json(200, releases({ points: [] })),
+      "GET /api/v1/repos/acme/demo/verification/commits": ({ search }) =>
+        new URLSearchParams(search).get("cursor") === "next"
+          ? page([commit(RELEASED, "Old")])
+          : json(200, { items: [commit(NEWEST, "Newest")], next_cursor: "next" }),
+    });
+    renderApp("/workspaces/acme/repos/demo/releases");
+    const list = within(await screen.findByRole("table", { name: "Verified commits" }));
+    await user.click(await screen.findByRole("button", { name: "Load more commits" }));
+    expect(await list.findByText("Old")).toBeInTheDocument();
+    expect(list.getByText("Newest")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load more commits" })).not.toBeInTheDocument();
   });
 
   it("sends the default name unchanged, a changed one, and explains a refusal", async () => {
@@ -135,7 +204,7 @@ describe("releases page", () => {
       name: "v2",
     });
     expect(
-      await within(dialog).findByText("Release the older commit marked ⚠️ first."),
+      await within(dialog).findByText("Release the older commit marked Release separately first."),
     ).toBeInTheDocument();
   });
 });
