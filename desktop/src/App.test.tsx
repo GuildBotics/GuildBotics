@@ -765,14 +765,12 @@ describe("matchesRecordScopeFilter", () => {
       matchesRecordScopeFilter(makeTraceRecord({ span_id: "s1" }), {
         kind: "span",
         value: "s1",
-        label: "This step only",
       }),
     ).toBe(true);
     expect(
       matchesRecordScopeFilter(makeTraceRecord({ span_id: "s2" }), {
         kind: "span",
         value: "s1",
-        label: "This step only",
       }),
     ).toBe(false);
   });
@@ -782,13 +780,12 @@ describe("matchesRecordScopeFilter", () => {
       matchesRecordScopeFilter(makeTraceRecord({ call_id: "c1" }), {
         kind: "call",
         value: "c1",
-        label: "This call only",
       }),
     ).toBe(true);
   });
 
   it("matches a span and its direct children for subtree filters", () => {
-    const filter = { kind: "subtree" as const, value: "parent", label: "This step and children" };
+    const filter = { kind: "subtree" as const, value: "parent" };
     expect(matchesRecordScopeFilter(makeTraceRecord({ span_id: "parent" }), filter)).toBe(true);
     expect(matchesRecordScopeFilter(makeTraceRecord({ parent_id: "parent" }), filter)).toBe(true);
     expect(matchesRecordScopeFilter(makeTraceRecord({ span_id: "other" }), filter)).toBe(false);
@@ -929,7 +926,7 @@ describe("traceStatusColor", () => {
     expect(traceStatusColor("abandoned")).toBe("danger");
     expect(traceStatusColor("incomplete")).toBe("danger");
     // A run that ended to await its PR's checks is neither failed nor done.
-    expect(traceStatusColor("awaiting_checks")).toBe("info");
+    expect(traceStatusColor("awaiting_checks")).toBe("warning");
   });
 });
 
@@ -959,7 +956,7 @@ describe("shortTraceId", () => {
 describe("traceDuration", () => {
   it("formats sub-second durations in milliseconds", () => {
     expect(
-      traceDuration({
+      traceDuration(t(), {
         started_at: "2026-06-12T00:00:00.000Z",
         updated_at: "2026-06-12T00:00:00.250Z",
       }),
@@ -968,7 +965,7 @@ describe("traceDuration", () => {
 
   it("formats durations of a second or more in seconds", () => {
     expect(
-      traceDuration({
+      traceDuration(t(), {
         started_at: "2026-06-12T00:00:00.000Z",
         updated_at: "2026-06-12T00:00:02.500Z",
       }),
@@ -976,7 +973,7 @@ describe("traceDuration", () => {
   });
 
   it("returns a dash for missing or invalid timestamps", () => {
-    expect(traceDuration({ started_at: "", updated_at: "" })).toBe("—");
+    expect(traceDuration(t(), { started_at: "", updated_at: "" })).toBe("—");
   });
 });
 

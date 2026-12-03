@@ -2,13 +2,22 @@ import { useHubStatus, HubUpdateNotice } from "./HubStatus";
 import { RunFiles } from "./commands/RunFiles";
 import { HubStatusBand } from "./ui/HubStatus";
 import { usePageTitle } from "./usePageTitle";
-import { Loading, Notice, Refusal } from "./repository/components/common";
+import {
+  ErrorMessage,
+  Loading,
+  MemberAvatar,
+  Notice,
+  Refusal,
+  shownName,
+  StateBadge,
+  Time,
+} from "./repository/components/common";
+import { Header } from "./ui/Header";
 import { AppShell, useSidebarCompact } from "./ui/AppShell";
 import {
   ActionIcon,
   Alert,
   Anchor,
-  Avatar,
   Badge,
   Button,
   Card,
@@ -42,7 +51,6 @@ import {
   ChartGantt,
   CheckCircle2,
   Copy,
-  ExternalLink,
   GitPullRequest,
   Users,
   Play,
@@ -53,7 +61,6 @@ import {
   Square,
   Tag,
   Terminal,
-  Ticket,
   TriangleAlert,
   Workflow,
   XCircle,
@@ -1175,34 +1182,34 @@ function DiagnosticsPage() {
     setSearchParams(next);
   };
   return (
-    <Stack className="diagnostics-page workspace-fill" gap="lg">
-      <Group justify="space-between">
-        <div>
-          <Title order={2}>{t("diagnostics.title")}</Title>
-        </div>
-        <Button
-          leftSection={<Sparkles size={15} />}
-          variant="light"
-          onClick={() => {
-            const next = new URLSearchParams(searchParams);
-            next.set("tab", "executions");
-            next.set("assist", "1");
-            setSearchParams(next);
-          }}
-        >
-          {t("diagnostics.troubleshooting.open")}
-        </Button>
-      </Group>
+    <Stack className="diagnostics-page" gap="lg">
+      <Header
+        title={t("diagnostics.title")}
+        action={
+          <Button
+            leftSection={<Sparkles size={15} />}
+            variant="light"
+            onClick={() => {
+              const next = new URLSearchParams(searchParams);
+              next.set("tab", "executions");
+              next.set("assist", "1");
+              setSearchParams(next);
+            }}
+          >
+            {t("diagnostics.troubleshooting.open")}
+          </Button>
+        }
+      />
       <Tabs className="diagnostics-tabs" value={activeTab} onChange={changeDiagnosticsTab}>
         <Tabs.List>
           <Tabs.Tab value="executions">{t("diagnostics.tabs.executions")}</Tabs.Tab>
           <Tabs.Tab value="memory">{t("diagnostics.tabs.memory")}</Tabs.Tab>
           <Tabs.Tab value="settings">{t("diagnostics.tabs.settings")}</Tabs.Tab>
         </Tabs.List>
-        <Tabs.Panel className="diagnostics-fill-panel" value="executions" pt="md">
+        <Tabs.Panel value="executions" pt="md">
           <TraceExplorer members={team.data?.members ?? []} />
         </Tabs.Panel>
-        <Tabs.Panel className="diagnostics-fill-panel" value="memory" pt="md">
+        <Tabs.Panel value="memory" pt="md">
           <MemoryEventsPanel
             key={memoryFocusKey(memoryFocus)}
             members={team.data?.members ?? []}
@@ -1210,8 +1217,8 @@ function DiagnosticsPage() {
           />
         </Tabs.Panel>
         <Tabs.Panel value="settings" pt="md">
-          <Card withBorder radius="md" p="lg">
-            <Stack gap="md">
+          <Card p="lg">
+            <Stack gap="lg">
               <RuntimeDebugSettings />
               <TranscriptSettingsPanel />
             </Stack>
@@ -1258,7 +1265,6 @@ const GLOBAL_RECORD_FILTERS = ["all", "error", "event", "log"] as const;
 export type RecordScopeFilter = {
   kind: "span" | "call" | "subtree";
   value: string;
-  label: string;
 };
 
 // Sentinel selection for the pinned "Global / system" view, which shows
@@ -1385,11 +1391,32 @@ type MemoryEventFilters = {
   traceId: string;
 };
 
+type DiagnosticsMember = { person_id: string; name: string; person_type?: string };
+
+function DiagnosticsPerson({ id, members }: { id: string; members: DiagnosticsMember[] }) {
+  if (!id) return null;
+  const member = members.find((candidate) => candidate.person_id === id);
+  const name = member?.name.trim() ? shownName(member.name) : id;
+  return (
+    <span className="list-line-group">
+      <MemberAvatar
+        name={name}
+        kind={member?.person_type === "agent" ? "agent" : undefined}
+        avatarUrl={member ? memberAvatarUrl(id) : null}
+        decorative
+      />
+      <span className="list-line" title={name}>
+        {name}
+      </span>
+    </span>
+  );
+}
+
 function MemoryEventsPanel({
   members,
   focus,
 }: {
-  members: Array<{ person_id: string; name: string; person_type?: string }>;
+  members: DiagnosticsMember[];
   focus: MemoryEventFocus;
 }) {
   const { t } = useTranslation();
@@ -1447,23 +1474,31 @@ function MemoryEventsPanel({
   };
   const hasSearch = Boolean(searchInput || filters.query);
   return (
-    <Card className="diagnostics-fill-card memory-fill-card" withBorder radius="md" p="lg">
-      <div className="memory-header">
-        <div>
-          <Title order={3}>{t("diagnostics.memory.title")}</Title>
-          <Text c="dimmed" size="sm">
-            {t("diagnostics.memory.description")}
-          </Text>
-        </div>
-      </div>
-      <div className="memory-toolbar">
+    <Card p="lg">
+      <Header
+        order={3}
+        title={t("diagnostics.memory.history")}
+        meta={
+          memoryEvents.data &&
+          t("diagnostics.memory.displayedValue", {
+            count: events.length,
+            limit: MEMORY_EVENT_LIMIT,
+          })
+        }
+        description={t("diagnostics.memory.description")}
+      />
+      <div
+        className="diagnostics-toolbar"
+        role="search"
+        aria-label={t("diagnostics.memory.history")}
+      >
         <Select
           aria-label={t("diagnostics.memory.person")}
           data={[
             { value: MEMORY_FILTER_ALL, label: t("diagnostics.memory.allPeople") },
             ...selectableMembers.map((member) => ({
               value: member.person_id,
-              label: `${member.name} (${member.person_id})`,
+              label: shownName(member.name),
             })),
           ]}
           value={filters.personId}
@@ -1507,89 +1542,75 @@ function MemoryEventsPanel({
           onKeyDown={submitOnEnter}
         />
       </div>
-      <div className="diagnostics-count">
-        <Text size="sm">
-          <b>{t("diagnostics.memory.displayed")}</b>{" "}
-          {t("diagnostics.memory.displayedValue", {
-            count: events.length,
-            limit: MEMORY_EVENT_LIMIT,
-          })}
-        </Text>
-      </div>
-      <div className="memory-grid">
-        <div className="memory-list">
+      <div className="diagnostics-grid">
+        <div className="list diagnostics-list">
+          <div className="list-header">{t("diagnostics.memory.entry")}</div>
           {memoryEvents.error ? (
-            <Alert color="danger" title={t("diagnostics.memory.loadError")}>
-              {memoryEvents.error.message}
-            </Alert>
+            <div className="empty-row">
+              <ErrorMessage error={memoryEvents.error} />
+            </div>
+          ) : memoryEvents.isPending ? (
+            <div className="empty-row">
+              <Loading />
+            </div>
           ) : events.length === 0 ? (
             <div className="empty-row">{t("diagnostics.memory.empty")}</div>
           ) : (
             events.map((event) => (
               <button
                 type="button"
-                className={
-                  memoryEventKey(event) === selectedKey
-                    ? "memory-row memory-row-active"
-                    : "memory-row"
-                }
+                className="list-row diagnostics-item"
+                aria-pressed={memoryEventKey(event) === selectedKey}
                 key={memoryEventKey(event)}
                 onClick={() => setSelectedId(memoryEventKey(event))}
               >
-                <div className="memory-row-top">
-                  <Badge color={memoryActionColor(event.action)} variant="light">
-                    {memoryActionLabel(t, event.action)}
-                  </Badge>
-                  <Badge variant="outline">{event.scope || "memory"}</Badge>
-                  <span className="memory-row-time">{formatDateTime(event.timestamp)}</span>
-                </div>
-                <Text className="memory-row-title" fw={600} size="sm" lineClamp={1}>
-                  {event.title || event.doc_id || memoryActionLabel(t, event.action)}
-                </Text>
-                <div className="memory-row-meta">
-                  <Group gap={4} align="center" style={{ display: "inline-flex" }}>
-                    <Avatar
-                      src={event.person_id ? memberAvatarUrl(event.person_id) : undefined}
-                      size={16}
-                      radius="xl"
-                    >
-                      {event.person_id ? event.person_id.substring(0, 2).toUpperCase() : "—"}
-                    </Avatar>
-                    <span>{event.person_id || "—"}</span>
-                  </Group>
+                <span className="diagnostics-memory-badges">
                   <span>
-                    {event.doc_id ||
-                      (event.result_count !== null
-                        ? t("diagnostics.memory.searchHits", { count: event.result_count })
-                        : "—")}
+                    <StateBadge>{memoryActionLabel(t, event.action)}</StateBadge>
                   </span>
-                </div>
-                {event.summary ? (
-                  <Text c="dimmed" size="xs" lineClamp={2}>
-                    {event.summary}
+                  <span>
+                    {event.scope && <StateBadge>{memoryScopeLabel(t, event.scope)}</StateBadge>}
+                  </span>
+                  <Text span className="list-line" c="dimmed" size="xs">
+                    <Time value={event.timestamp} />
                   </Text>
-                ) : null}
+                </span>
+                <span className="list-line" title={memoryEventTitle(t, event)}>
+                  {memoryEventTitle(t, event)}
+                </span>
+                <Text span className="list-line" c="dimmed" size="xs" title={event.summary}>
+                  {event.summary}
+                </Text>
+                <DiagnosticsPerson id={event.person_id} members={members} />
               </button>
             ))
           )}
         </div>
-        <div className="memory-detail">
-          {selectedEvent ? <MemoryEventDetail event={selectedEvent} /> : null}
+        <div className="diagnostics-detail">
+          {selectedEvent ? <MemoryEventDetail event={selectedEvent} members={members} /> : null}
         </div>
       </div>
     </Card>
   );
 }
 
-function MemoryEventDetail({ event }: { event: MemoryEvent }) {
+function MemoryEventDetail({
+  event,
+  members,
+}: {
+  event: MemoryEvent;
+  members: DiagnosticsMember[];
+}) {
   const { t } = useTranslation();
   const sourceText = memorySourceSummary(event.source);
   const rows = (
     [
-      [t("diagnostics.memory.fields.person"), event.person_id],
       [t("diagnostics.memory.fields.docId"), event.doc_id],
-      [t("diagnostics.memory.fields.scope"), event.scope],
-      [t("diagnostics.memory.fields.kind"), event.kind],
+      [t("diagnostics.memory.fields.scope"), memoryScopeLabel(t, event.scope)],
+      [
+        t("diagnostics.memory.fields.kind"),
+        event.kind && t(`diagnostics.memory.kinds.${event.kind}`, { defaultValue: event.kind }),
+      ],
       [t("diagnostics.memory.fields.path"), event.path],
       [t("diagnostics.memory.fields.trace"), event.trace_id ?? ""],
       [t("diagnostics.memory.fields.run"), event.run_id],
@@ -1602,46 +1623,26 @@ function MemoryEventDetail({ event }: { event: MemoryEvent }) {
       ],
       [
         t("diagnostics.memory.fields.duration"),
-        event.duration_ms === null ? "" : formatDuration(event.duration_ms),
+        event.duration_ms === null ? "" : formatDuration(t, event.duration_ms),
       ],
       [t("diagnostics.memory.fields.source"), sourceText],
     ] as [string, string][]
   ).filter(([, value]) => value);
   return (
     <Stack gap="sm">
-      <Group justify="space-between" align="flex-start" style={{ width: "100%" }}>
-        <div
-          className="memory-detail-head"
-          style={{ borderBottom: "none", flex: 1, minWidth: 0, paddingBottom: 0 }}
-        >
-          <Group gap="xs">
-            <Badge color={memoryActionColor(event.action)} variant="light">
-              {memoryActionLabel(t, event.action)}
-            </Badge>
-            <Text c="dimmed" size="xs">
-              {formatDateTime(event.timestamp) || "—"}
-            </Text>
+      <Header
+        order={4}
+        grow
+        title={memoryEventTitle(t, event)}
+        badge={<StateBadge>{memoryActionLabel(t, event.action)}</StateBadge>}
+        description={event.summary}
+        meta={
+          <Group gap="sm">
+            <DiagnosticsPerson id={event.person_id} members={members} />
+            <Time value={event.timestamp} />
           </Group>
-          <Title order={4}>
-            {event.title || event.doc_id || memoryActionLabel(t, event.action)}
-          </Title>
-          {event.summary ? (
-            <Text c="dimmed" size="sm">
-              {event.summary}
-            </Text>
-          ) : null}
-        </div>
-        {event.person_id && (
-          <Avatar
-            src={memberAvatarUrl(event.person_id)}
-            size="lg"
-            radius="md"
-            style={{ marginLeft: "16px", flexShrink: 0 }}
-          >
-            {event.person_id.substring(0, 2).toUpperCase()}
-          </Avatar>
-        )}
-      </Group>
+        }
+      />
       <Divider />
       {event.body_preview ? (
         <div className="memory-preview">
@@ -1685,11 +1686,7 @@ function recordFocus(record: TraceRecord | null): Partial<TroubleshootingFocus> 
   };
 }
 
-function TraceExplorer({
-  members,
-}: {
-  members: Array<{ person_id: string; name: string; person_type?: string }>;
-}) {
+function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
   const { t } = useTranslation();
   const runnerLabel = useRunnerLabel();
   const executionPlace = (runner: string) =>
@@ -1704,6 +1701,8 @@ function TraceExplorer({
   const [personId, setPersonId] = useState("all");
   const [searchInput, setSearchInput] = useState("");
   const [query, setQuery] = useState("");
+  const [attrFilter, setAttrFilter] = useState<AttrFilter | null>(null);
+  const showGlobalEntry = source === "all" && !attrFilter && personId === "all";
   // The URL owns the selection rather than seeding a copy of it, so a link into
   // this route moves the view — the assistant's citations do exactly that.
   // Without a trace in the URL the pinned Global / system view is shown, so
@@ -1712,7 +1711,7 @@ function TraceExplorer({
   // Global spans every source, so narrowing the filters leaves nothing selected.
   const selectedTraceId = isComposite
     ? null
-    : focusedTraceId || (source === "all" && personId === "all" ? GLOBAL_TRACE_ID : null);
+    : focusedTraceId || (showGlobalEntry ? GLOBAL_TRACE_ID : null);
   const [recordFilter, setRecordFilter] = useState("all");
   const [recordScopeFilter, setRecordScopeFilter] = useState<RecordScopeFilter | null>(null);
   // Both the record detail and the troubleshooting assistant occupy the right
@@ -1721,7 +1720,6 @@ function TraceExplorer({
   const [rightPanel, setRightPanel] = useState<RightPanel>(null);
   const drawerRecord = rightPanel?.kind === "record" ? rightPanel.record : null;
   const assistantOpen = searchParams.get("assist") === "1";
-  const [attrFilter, setAttrFilter] = useState<AttrFilter | null>(null);
   const isGlobal = !isComposite && selectedTraceId === GLOBAL_TRACE_ID;
 
   // A record handed to the assistant outlives the drawer it came from, so the
@@ -1819,7 +1817,7 @@ function TraceExplorer({
   );
   const troubleshootingFocusLabel = assistantRecord
     ? t("diagnostics.troubleshooting.focusRecord", {
-        record: tracePresentationLabel(t, assistantRecord.presentation),
+        record: diagnosticsRecordLabel(t, assistantRecord),
       })
     : isGlobal
       ? t("diagnostics.troubleshooting.focusGlobal")
@@ -1835,10 +1833,8 @@ function TraceExplorer({
     : (detail.data?.records ?? []);
   const hasMemoryRecords =
     !isComposite && timelineRecords.some((record) => record.kind === "memory");
-  const records = timelineRecords
-    .filter((record) => matchesRecordFilter(record, recordFilter))
-    .filter((record) => matchesRecordScopeFilter(record, recordScopeFilter))
-    .reverse();
+  const selectedTarget = selectedSummary ? ticketChipInfo(selectedSummary.attributes) : null;
+  const detailQuery = isComposite ? compositeDetail : detail;
 
   // Selecting a different execution resets its per-trace UI state (record
   // filter) at the event source rather than in an effect.
@@ -1874,30 +1870,33 @@ function TraceExplorer({
     setQuery("");
     setAttrFilter(null);
   };
-  const applyAttrFilter = (filter: AttrFilter) => {
-    setAttrFilter(filter);
-  };
-  const clearAttrFilter = () => {
-    setAttrFilter(null);
-  };
-  const showGlobalEntry = source === "all" && !attrFilter && personId === "all";
 
   return (
-    <Card className="diagnostics-fill-card executions-fill-card" withBorder radius="md" p="lg">
-      <div className="exec-header">
-        <Title order={3}>{t("diagnostics.executions.title")}</Title>
-        <Text c="dimmed" size="sm">
-          {t("diagnostics.executions.description")}
-        </Text>
-      </div>
-      <div className="exec-toolbar">
+    <Card p="lg">
+      <Header
+        order={3}
+        title={t("diagnostics.executions.history")}
+        meta={
+          traces.data &&
+          t("diagnostics.executions.displayedValue", {
+            count: traceItems.length,
+            limit: EXECUTION_LIMIT,
+          })
+        }
+        description={t("diagnostics.executions.description")}
+      />
+      <div
+        className="diagnostics-toolbar"
+        role="search"
+        aria-label={t("diagnostics.executions.history")}
+      >
         <Select
           aria-label={t("diagnostics.executions.person")}
           data={[
             { value: "all", label: t("diagnostics.executions.allPeople") },
             ...selectableMembers.map((member) => ({
               value: member.person_id,
-              label: `${member.name} (${member.person_id})`,
+              label: shownName(member.name),
             })),
           ]}
           value={personId}
@@ -1940,320 +1939,228 @@ function TraceExplorer({
           }}
         />
         {attrFilter ? (
-          <Badge
-            className="exec-filter-pill"
-            size="lg"
+          <Button
+            className="diagnostics-clear-target"
+            size="xs"
             variant="light"
             color="neutral"
-            leftSection={<Ticket size={12} />}
-            rightSection={
-              <ActionIcon
-                size="xs"
-                variant="transparent"
-                color="neutral"
-                aria-label={t("diagnostics.executions.ticket.clear")}
-                onClick={clearAttrFilter}
-              >
-                <XCircle size={14} />
-              </ActionIcon>
-            }
+            rightSection={<XCircle size={14} />}
+            aria-label={t("diagnostics.executions.clearTarget", { target: attrFilter.label })}
+            onClick={() => {
+              setSearchInput(query);
+              setAttrFilter(null);
+            }}
           >
             {attrFilter.label}
-          </Badge>
+          </Button>
         ) : null}
       </div>
-      <div className="diagnostics-count">
-        <Text size="sm">
-          <b>{t("diagnostics.executions.displayed")}</b>{" "}
-          {t("diagnostics.executions.displayedValue", {
-            count: traceItems.length,
-            limit: EXECUTION_LIMIT,
-          })}
-        </Text>
-      </div>
-      <div className="exec-grid">
-        <div className="exec-list">
+      <div className="diagnostics-grid">
+        <div className="list diagnostics-list">
+          <div className="list-header">{t("diagnostics.executions.entry")}</div>
           {isComposite ? (
             <button
               type="button"
-              className="exec-row exec-row-active exec-row-composite"
+              className="list-row diagnostics-item"
+              aria-pressed
               onClick={() => {
                 setRecordFilter("all");
                 setRecordScopeFilter(null);
               }}
             >
-              <div className="exec-row-top">
-                <Badge size="sm" color="neutral" variant="light">
-                  {t("diagnostics.executions.compositeBadge")}
-                </Badge>
-                <span className="exec-row-time">{compositeTraceIds.length}</span>
-              </div>
-              <Text className="exec-row-command" fw={600} size="sm">
-                {t("diagnostics.executions.compositeTitle")}
-              </Text>
-              <div className="exec-row-meta">
+              <span className="diagnostics-execution-badges">
+                <span />
                 <span>
-                  {t("diagnostics.executions.compositeSubtitle", {
-                    count: compositeTraceIds.length,
-                  })}
+                  <StateBadge>{t("diagnostics.executions.compositeBadge")}</StateBadge>
                 </span>
-              </div>
+              </span>
+              <span className="list-line">{t("diagnostics.executions.compositeTitle")}</span>
+              <Text span className="list-line" c="dimmed" size="xs">
+                {t("diagnostics.executions.compositeSubtitle", { count: compositeTraceIds.length })}
+              </Text>
             </button>
           ) : null}
           {showGlobalEntry ? (
             <button
               type="button"
-              className={
-                isGlobal ? "exec-row exec-row-global exec-row-active" : "exec-row exec-row-global"
-              }
+              className="list-row diagnostics-item"
+              aria-pressed={isGlobal}
               onClick={() => selectTrace(GLOBAL_TRACE_ID)}
             >
-              <div className="exec-row-top">
-                <Badge size="sm" color="neutral" variant="light">
-                  {t("diagnostics.executions.global.badge")}
-                </Badge>
-              </div>
-              <Text className="exec-row-command" fw={600} size="sm">
-                {t("diagnostics.executions.global.title")}
+              <span className="diagnostics-execution-badges">
+                <span />
+                <span>
+                  <StateBadge>{t("diagnostics.executions.global.badge")}</StateBadge>
+                </span>
+              </span>
+              <span className="list-line">{t("diagnostics.executions.global.title")}</span>
+              <Text span className="list-line" c="dimmed" size="xs">
+                {t("diagnostics.executions.global.subtitle")}
               </Text>
-              <div className="exec-row-meta">
-                <span>{t("diagnostics.executions.global.subtitle")}</span>
-              </div>
             </button>
           ) : null}
-          {traceItems.length === 0 ? (
+          {traces.error ? (
+            <div className="empty-row">
+              <ErrorMessage error={traces.error} />
+            </div>
+          ) : traces.isPending ? (
+            <div className="empty-row">
+              <Loading />
+            </div>
+          ) : traceItems.length === 0 ? (
             <div className="empty-row">{t("diagnostics.executions.empty")}</div>
           ) : (
-            traceItems.map((trace) => (
-              <button
-                type="button"
-                key={trace.trace_id}
-                className={
-                  trace.trace_id === selectedTraceId ? "exec-row exec-row-active" : "exec-row"
-                }
-                onClick={() => selectTrace(trace.trace_id)}
-              >
-                <div className="exec-row-top">
-                  <Badge size="sm" color={traceStatusColor(trace.status)} variant="light">
-                    {t(`diagnostics.executions.status.${trace.status}`, {
-                      defaultValue: trace.status,
-                    })}
-                  </Badge>
-                  <Badge size="sm" variant="outline">
-                    {traceSourceLabel(t, trace.source || "unknown")}
-                  </Badge>
-                  {ticketChipInfo(trace.attributes) ? (
-                    <Badge size="sm" color="neutral" variant="light">
-                      {ticketChipInfo(trace.attributes)?.label}
-                    </Badge>
-                  ) : null}
-                  <span className="exec-row-time">{formatTime(trace.updated_at)}</span>
-                </div>
-                <Tooltip
-                  label={trace.command || trace.trace_id}
-                  openDelay={400}
-                  withArrow
-                  multiline
+            traceItems.map((trace) => {
+              const target = ticketChipInfo(trace.attributes);
+              const title =
+                traceTitle(trace) === trace.trace_id
+                  ? t("diagnostics.executions.untitled")
+                  : traceTitle(trace);
+              const subtitle = traceSubtitle(trace);
+              return (
+                <button
+                  type="button"
+                  key={trace.trace_id}
+                  className="list-row diagnostics-item"
+                  aria-pressed={trace.trace_id === selectedTraceId}
+                  onClick={() => selectTrace(trace.trace_id)}
                 >
-                  <Text className="exec-row-command" fw={600} size="sm" lineClamp={1}>
-                    {traceTitle(trace)}
-                  </Text>
-                </Tooltip>
-                {traceSubtitle(trace) ? (
-                  <Text className="exec-row-command" c="dimmed" size="xs" lineClamp={1}>
-                    {traceSubtitle(trace)}
-                  </Text>
-                ) : null}
-                <div className="exec-row-meta">
-                  <Group gap={4} align="center" style={{ display: "inline-flex" }}>
-                    <Avatar
-                      src={trace.person_id ? memberAvatarUrl(trace.person_id) : undefined}
-                      size={16}
-                      radius="xl"
-                    >
-                      {trace.person_id ? trace.person_id.substring(0, 2).toUpperCase() : "—"}
-                    </Avatar>
-                    <span className="exec-row-person">{trace.person_id || "—"}</span>
-                  </Group>
-                  <span className="exec-row-counts">
-                    {isTerminalTraceStatus(trace.status)
-                      ? t("diagnostics.executions.counts", {
-                          events: trace.event_count,
-                          logs: trace.log_count,
-                        })
-                      : null}
-                    {trace.error_count > 0 ? (
-                      <span className="exec-row-errors">
-                        {" · "}
-                        {t("diagnostics.executions.errorChip", { count: trace.error_count })}
-                      </span>
-                    ) : null}
+                  <span className="diagnostics-execution-badges">
+                    <span>
+                      <StateBadge tone={traceStatusColor(trace.status)}>
+                        {t(`diagnostics.executions.status.${trace.status}`, {
+                          defaultValue: trace.status,
+                        })}
+                      </StateBadge>
+                    </span>
+                    <span>
+                      <StateBadge>{traceSourceLabel(t, trace.source || "unknown")}</StateBadge>
+                    </span>
+                    <span>
+                      {target && <StateBadge title={target.label}>{target.label}</StateBadge>}
+                    </span>
+                    <Text span className="list-line" c="dimmed" size="xs">
+                      <Time value={trace.updated_at} timeOnly />
+                    </Text>
                   </span>
-                </div>
-                {trace.runner ? (
-                  <Text component="span" c="dimmed" size="xs" style={{ overflowWrap: "anywhere" }}>
-                    {executionPlace(trace.runner)}
+                  <span className="list-line" title={title}>
+                    {title}
+                  </span>
+                  <Text span className="list-line" c="dimmed" size="xs" title={subtitle}>
+                    {subtitle}
                   </Text>
-                ) : null}
-              </button>
-            ))
+                  <span className="diagnostics-execution-member">
+                    <DiagnosticsPerson id={trace.person_id} members={members} />
+                    <Text span className="list-line" c="dimmed" size="xs">
+                      {trace.runner ? executionPlace(trace.runner) : null}
+                    </Text>
+                  </span>
+                </button>
+              );
+            })
           )}
         </div>
-        <div className="exec-detail">
+        <div className="diagnostics-detail">
+          {detailQuery.error ? <ErrorMessage error={detailQuery.error} /> : null}
           {isGlobal ? (
             <>
               <div className="exec-summary">
-                <Text fw={700} size="sm">
-                  {t("diagnostics.executions.global.title")}
-                </Text>
-                <Text c="dimmed" size="xs">
-                  {t("diagnostics.executions.global.description")}
-                </Text>
+                <Header
+                  order={4}
+                  grow
+                  title={t("diagnostics.executions.global.title")}
+                  description={t("diagnostics.executions.global.description")}
+                />
               </div>
-              <ExecTimeline
-                records={records}
-                filters={GLOBAL_RECORD_FILTERS}
-                filter={recordFilter}
-                scopeFilter={recordScopeFilter}
-                onFilter={setRecordFilter}
-                onClearScopeFilter={() => setRecordScopeFilter(null)}
-                onSelect={showRecord}
-              />
+              {detail.isPending ? (
+                <Loading />
+              ) : (
+                !detail.error && (
+                  <ExecTimeline
+                    records={timelineRecords}
+                    newestFirst
+                    filters={GLOBAL_RECORD_FILTERS}
+                    filter={recordFilter}
+                    scopeFilter={recordScopeFilter}
+                    onFilter={setRecordFilter}
+                    onScopeFilter={setRecordScopeFilter}
+                    onSelect={showRecord}
+                  />
+                )
+              )}
             </>
           ) : selectedSummary ? (
             <>
-              <div
-                className="exec-summary"
-                style={{
-                  display: "flex",
-                  flexDirection: "row",
-                  justifyContent: "space-between",
-                  alignItems: "flex-start",
-                }}
-              >
-                <div
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "6px",
-                  }}
-                >
-                  <div className="exec-summary-head">
-                    <Group gap="xs">
-                      <Badge color={traceStatusColor(selectedSummary.status)} variant="light">
-                        {t(`diagnostics.executions.status.${selectedSummary.status}`, {
-                          defaultValue: selectedSummary.status,
-                        })}
-                      </Badge>
-                      {isComposite ? (
-                        <Badge color="success" variant="outline">
-                          {t("diagnostics.executions.compositeBadge")}
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline">
-                          {traceSourceLabel(t, selectedSummary.source || "unknown")}
-                        </Badge>
-                      )}
-                      {(() => {
-                        const chip = ticketChipInfo(selectedSummary.attributes);
-                        if (!chip) {
-                          return null;
-                        }
-                        return (
-                          <Tooltip label={t("diagnostics.executions.ticket.filterTo")} withArrow>
-                            <Badge
-                              color="info"
-                              variant="light"
-                              style={{ cursor: "pointer" }}
-                              onClick={() =>
-                                applyAttrFilter({
-                                  key: chip.key,
-                                  value: chip.value,
-                                  label: chip.label,
-                                })
-                              }
-                              rightSection={
-                                chip.url ? (
-                                  <ActionIcon
-                                    size="xs"
-                                    variant="transparent"
-                                    color="info"
-                                    aria-label={t("diagnostics.executions.ticket.open")}
-                                    component="a"
-                                    href={chip.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    onClick={(event) => event.stopPropagation()}
-                                  >
-                                    <ExternalLink size={12} />
-                                  </ActionIcon>
-                                ) : null
-                              }
-                            >
-                              {chip.label}
-                            </Badge>
-                          </Tooltip>
-                        );
-                      })()}
-                      {hasMemoryRecords ? (
-                        <Badge
-                          component={WorkspaceNavLink}
-                          color="info"
-                          variant="light"
-                          style={{ cursor: "pointer", textDecoration: "none" }}
-                          to={traceMemoryUrl(searchParams, selectedSummary.trace_id)}
-                        >
-                          {t("diagnostics.tabs.memory")}
-                        </Badge>
-                      ) : null}
-                      <Button
-                        size="compact-xs"
-                        variant={selectedSummary.error_count ? "filled" : "light"}
-                        leftSection={<Sparkles size={13} />}
-                        onClick={() => setAssistantOpen(true)}
-                      >
-                        {t("diagnostics.troubleshooting.openForTrace")}
-                      </Button>
-                    </Group>
-                  </div>
-                  <Tooltip
-                    label={selectedSummary.command || selectedSummary.trace_id}
-                    openDelay={400}
-                    withArrow
-                    multiline
-                  >
-                    <Text fw={700} size="sm" lineClamp={1}>
-                      {traceTitle(selectedSummary)}
-                    </Text>
-                  </Tooltip>
-                  {traceSubtitle(selectedSummary) ? (
-                    <Text c="dimmed" size="xs" lineClamp={1}>
-                      {traceSubtitle(selectedSummary)}
-                    </Text>
+              <div className="exec-summary">
+                <Header
+                  order={4}
+                  grow
+                  title={
+                    traceTitle(selectedSummary) === selectedSummary.trace_id
+                      ? t("diagnostics.executions.untitled")
+                      : traceTitle(selectedSummary)
+                  }
+                  description={traceSubtitle(selectedSummary)}
+                  action={
+                    <Button
+                      size="compact-xs"
+                      variant={selectedSummary.error_count ? "filled" : "light"}
+                      leftSection={<Sparkles size={13} />}
+                      onClick={() => setAssistantOpen(true)}
+                    >
+                      {t("diagnostics.troubleshooting.openForTrace")}
+                    </Button>
+                  }
+                />
+                <Group gap="xs">
+                  <StateBadge tone={traceStatusColor(selectedSummary.status)}>
+                    {t(`diagnostics.executions.status.${selectedSummary.status}`, {
+                      defaultValue: selectedSummary.status,
+                    })}
+                  </StateBadge>
+                  <StateBadge>
+                    {isComposite
+                      ? t("diagnostics.executions.compositeBadge")
+                      : traceSourceLabel(t, selectedSummary.source || "unknown")}
+                  </StateBadge>
+                  {selectedTarget?.url ? (
+                    <Anchor href={selectedTarget.url} size="sm">
+                      {selectedTarget.label}
+                    </Anchor>
+                  ) : selectedTarget ? (
+                    <Text size="sm">{selectedTarget.label}</Text>
                   ) : null}
-                  <div className="exec-summary-meta">
-                    <span className="exec-summary-id">
-                      {t("diagnostics.executions.meta.trace")}:{" "}
-                      {isComposite ? (
-                        <span>{compositeTraceIds.length}</span>
-                      ) : (
-                        <>
-                          <Tooltip label={selectedSummary.trace_id} withArrow>
-                            <code>{shortTraceId(selectedSummary.trace_id)}</code>
-                          </Tooltip>
-                          <CopyButton value={selectedSummary.trace_id} timeout={1500}>
-                            {({ copied, copy }) => (
-                              <Tooltip
-                                label={
-                                  copied
-                                    ? t("diagnostics.executions.copied")
-                                    : t("diagnostics.executions.copy")
-                                }
-                                withArrow
-                              >
+                  {hasMemoryRecords ? (
+                    <Anchor
+                      component={WorkspaceNavLink}
+                      size="sm"
+                      to={traceMemoryUrl(searchParams, selectedSummary.trace_id)}
+                    >
+                      {t("diagnostics.tabs.memory")}
+                    </Anchor>
+                  ) : null}
+                </Group>
+                <Group className="exec-summary-meta" gap="xs">
+                  <span className="exec-summary-id">
+                    {t("diagnostics.executions.meta.trace")}
+                    {isComposite ? (
+                      <span>{compositeTraceIds.length}</span>
+                    ) : (
+                      <>
+                        <code title={selectedSummary.trace_id}>
+                          {shortTraceId(selectedSummary.trace_id)}
+                        </code>
+                        <CopyButton value={selectedSummary.trace_id} timeout={1500}>
+                          {({ copied, copy }) => {
+                            const label = t(
+                              copied
+                                ? "diagnostics.executions.copied"
+                                : "diagnostics.executions.copy",
+                            );
+                            return (
+                              <Tooltip label={label} withArrow>
                                 <ActionIcon
+                                  aria-label={label}
                                   variant="subtle"
                                   size="sm"
                                   color={copied ? "success" : "neutral"}
@@ -2262,84 +2169,76 @@ function TraceExplorer({
                                   {copied ? <CheckCircle2 size={14} /> : <Copy size={14} />}
                                 </ActionIcon>
                               </Tooltip>
-                            )}
-                          </CopyButton>
-                        </>
-                      )}
-                    </span>
-                    {selectedSummary.person_id ? (
-                      <span>
-                        {t("diagnostics.executions.meta.member")}: {selectedSummary.person_id}
-                      </span>
-                    ) : null}
+                            );
+                          }}
+                        </CopyButton>
+                      </>
+                    )}
+                  </span>
+                  <DiagnosticsPerson id={selectedSummary.person_id} members={members} />
+                  <span>
+                    {t("diagnostics.executions.meta.started")}{" "}
+                    <Time value={selectedSummary.started_at} />
+                  </span>
+                  <span>
+                    {t("diagnostics.executions.meta.duration")} {traceDuration(t, selectedSummary)}
+                  </span>
+                  {selectedRunners.map((runner) => (
+                    <span key={runner}>{executionPlace(runner)}</span>
+                  ))}
+                  {isTerminalTraceStatus(selectedSummary.status) ? (
                     <span>
-                      {t("diagnostics.executions.meta.started")}:{" "}
-                      {formatDateTime(selectedSummary.started_at) || "—"}
+                      {t("diagnostics.executions.counts", {
+                        events: selectedSummary.event_count,
+                        logs: selectedSummary.log_count,
+                      })}
                     </span>
-                    <span>
-                      {t("diagnostics.executions.meta.duration")}: {traceDuration(selectedSummary)}
-                    </span>
-                    {selectedRunners.map((runner) => (
-                      <span key={runner} style={{ overflowWrap: "anywhere" }}>
-                        {executionPlace(runner)}
-                      </span>
-                    ))}
-                    {isTerminalTraceStatus(selectedSummary.status) ? (
-                      <span>
-                        {t("diagnostics.executions.counts", {
-                          events: selectedSummary.event_count,
-                          logs: selectedSummary.log_count,
-                        })}
-                      </span>
-                    ) : null}
-                    {selectedSummary.error_count > 0 ? (
-                      <span className="exec-row-errors">
-                        {t("diagnostics.executions.errorChip", {
-                          count: selectedSummary.error_count,
-                        })}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-                {selectedSummary.person_id && (
-                  <Avatar
-                    src={memberAvatarUrl(selectedSummary.person_id)}
-                    size="lg"
-                    radius="md"
-                    style={{ marginLeft: "16px", flexShrink: 0 }}
-                  >
-                    {selectedSummary.person_id.substring(0, 2).toUpperCase()}
-                  </Avatar>
-                )}
+                  ) : null}
+                  {selectedSummary.error_count > 0 ? (
+                    <Text span size="xs" c="var(--color-danger-text)">
+                      {t("diagnostics.executions.errorChip", {
+                        count: selectedSummary.error_count,
+                      })}
+                    </Text>
+                  ) : null}
+                </Group>
               </div>
               <RunFiles
                 traceId={selectedSummary.trace_id}
                 finished={isTerminalTraceStatus(selectedSummary.status)}
               />
               {detail.data?.transcript_available === false ? (
-                <Alert color="neutral" title={t("diagnostics.executions.transcriptDeleted")} />
+                <Text size="sm" c="dimmed">
+                  {t("diagnostics.executions.transcriptDeleted")}
+                </Text>
               ) : null}
-              <ExecTimeline
-                records={records}
-                filter={recordFilter}
-                scopeFilter={recordScopeFilter}
-                onFilter={setRecordFilter}
-                onClearScopeFilter={() => setRecordScopeFilter(null)}
-                onSelect={showRecord}
-              />
+              {detailQuery.isPending ? (
+                <Loading />
+              ) : (
+                !detailQuery.error && (
+                  <ExecTimeline
+                    records={timelineRecords}
+                    newestFirst
+                    filter={recordFilter}
+                    scopeFilter={recordScopeFilter}
+                    onFilter={setRecordFilter}
+                    onScopeFilter={setRecordScopeFilter}
+                    onSelect={showRecord}
+                  />
+                )
+              )}
             </>
-          ) : (
+          ) : selectedTraceId && detail.isPending ? (
+            <Loading />
+          ) : !detailQuery.error ? (
             <div className="empty-row">{t("diagnostics.executions.selectHint")}</div>
-          )}
+          ) : null}
         </div>
       </div>
       <TraceRecordDrawer
         record={drawerRecord}
+        members={members}
         onClose={() => showRecord(null)}
-        onScopeFilter={(filter) => {
-          setRecordScopeFilter(filter);
-          showRecord(null);
-        }}
         onAskAssistant={() => setAssistantOpen(true, drawerRecord)}
       />
       <TroubleshootingDrawer
@@ -2355,27 +2254,47 @@ function TraceExplorer({
 
 function ExecTimeline({
   records,
+  newestFirst = false,
   filters = RECORD_FILTERS,
   filter,
   scopeFilter,
   onFilter,
-  onClearScopeFilter,
+  onScopeFilter,
   onSelect,
 }: {
   records: TraceRecord[];
+  newestFirst?: boolean;
   filters?: readonly string[];
-  /** Kind filter; omit both this and `onFilter` to hide the filter control. */
   filter?: string;
   scopeFilter: RecordScopeFilter | null;
   onFilter?: (value: string) => void;
-  onClearScopeFilter: () => void;
+  onScopeFilter: (filter: RecordScopeFilter | null) => void;
   onSelect: (record: TraceRecord) => void;
 }) {
   const { t } = useTranslation();
+  const scopes = new Map<string, { scope: RecordScopeFilter; record: TraceRecord }>();
+  // Keep the first record in API order even when the visible timeline is reversed.
+  for (const record of records) {
+    for (const [kind, value] of [
+      ["span", record.span_id],
+      ["call", record.call_id],
+      ["subtree", record.span_id],
+    ] as const) {
+      if (!value) continue;
+      const key = `${kind}:${value}`;
+      if (!scopes.has(key)) {
+        scopes.set(key, { scope: { kind, value }, record });
+      }
+    }
+  }
+  const visible = records
+    .filter((record) => !filter || matchesRecordFilter(record, filter))
+    .filter((record) => matchesRecordScopeFilter(record, scopeFilter));
+  if (newestFirst) visible.reverse();
   return (
     <>
-      {onFilter || scopeFilter ? (
-        <div className="exec-timeline-toolbar">
+      {onFilter || scopes.size > 0 ? (
+        <Group gap="xs">
           {onFilter ? (
             <SegmentedControl
               className="exec-filter"
@@ -2388,57 +2307,102 @@ function ExecTimeline({
               }))}
             />
           ) : null}
-          {scopeFilter ? (
-            <Badge
-              className="exec-filter-pill exec-record-scope-pill"
-              size="lg"
-              variant="light"
-              color="info"
-              rightSection={
-                <ActionIcon
-                  size="xs"
-                  variant="transparent"
-                  color="info"
-                  aria-label={t("diagnostics.executions.recordScope.clear")}
-                  onClick={onClearScopeFilter}
-                >
-                  <XCircle size={14} />
-                </ActionIcon>
-              }
-            >
-              {scopeFilter.label}
-            </Badge>
+          {scopes.size > 0 ? (
+            <Select
+              size="xs"
+              searchable
+              clearable
+              aria-label={t("diagnostics.executions.recordScope.label")}
+              placeholder={t("diagnostics.executions.recordScope.label")}
+              clearButtonProps={{
+                "aria-label": t("diagnostics.executions.recordScope.clear"),
+                "aria-hidden": false,
+                tabIndex: 0,
+              }}
+              w={{ base: "100%", xs: 330 }}
+              maw="100%"
+              data={Array.from(scopes, ([value, { scope, record }]) => {
+                const message = tracePresentationMessage(t, record.presentation).trimStart();
+                const preview = message.match(/^.{1,96}/u)?.[0].trimEnd();
+                const kind = t(`diagnostics.executions.recordScope.${scope.kind}`);
+                return {
+                  value,
+                  label: [kind, diagnosticsRecordLabel(t, record), preview]
+                    .filter(Boolean)
+                    .join(" · "),
+                };
+              })}
+              filter={({ options, search, limit }) => {
+                const query = search.trim().toLowerCase();
+                return options
+                  .filter(
+                    (option) =>
+                      "value" in option &&
+                      (option.label.toLowerCase().includes(query) ||
+                        scopes.get(option.value)?.scope.value.toLowerCase().includes(query)),
+                  )
+                  .slice(0, limit);
+              }}
+              renderOption={({ option }) => {
+                const item = scopes.get(option.value);
+                return (
+                  <Stack gap={0} miw={0}>
+                    <Text size="xs" lineClamp={2} title={option.label}>
+                      {option.label}
+                    </Text>
+                    {item && (
+                      <Text size="xs" c="dimmed" truncate title={item.scope.value}>
+                        <Time value={item.record.timestamp} timeOnly /> {item.scope.value}
+                      </Text>
+                    )}
+                  </Stack>
+                );
+              }}
+              value={scopeFilter ? `${scopeFilter.kind}:${scopeFilter.value}` : null}
+              onChange={(value) => onScopeFilter(value ? (scopes.get(value)?.scope ?? null) : null)}
+            />
           ) : null}
-        </div>
+        </Group>
       ) : null}
-      <div className="exec-timeline">
-        {records.length === 0 ? (
+      <div className="list exec-timeline">
+        <div className="list-header exec-timeline-cols">
+          <span>{t("diagnostics.executions.recordColumns.time")}</span>
+          <span>{t("diagnostics.executions.recordColumns.type")}</span>
+          <span>{t("diagnostics.executions.recordColumns.effort")}</span>
+          <span>{t("diagnostics.executions.recordColumns.message")}</span>
+        </div>
+        {visible.length === 0 ? (
           <div className="empty-row">{t("diagnostics.executions.noRecords")}</div>
         ) : (
-          records.map((record, index) => (
+          visible.map((record, index) => (
             <button
               type="button"
-              className="exec-timeline-row"
+              className="list-row exec-timeline-cols"
               key={`${record.timestamp}-${record.kind}-${index}`}
               onClick={() => onSelect(record)}
             >
-              <span className="exec-timeline-time">{formatTime(record.timestamp)}</span>
-              <Badge color={tracePresentationTone(record.presentation)} variant="light">
-                {tracePresentationLabel(t, record.presentation)}
-              </Badge>
-              {record.presentation.effort ? (
-                <Badge color="neutral" variant="outline">
-                  {t("diagnostics.executions.effort", {
-                    level: record.presentation.effort,
-                  })}
-                </Badge>
-              ) : null}
-              <span className="exec-timeline-message">
-                {tracePresentationMessage(t, record.presentation)}
+              <Text span c="dimmed" size="xs">
+                <Time value={record.timestamp} timeOnly />
+              </Text>
+              <span>
+                <RecordBadge record={record} />
               </span>
-              <span className="exec-timeline-chevron" aria-hidden>
-                ›
+              <span>
+                {record.presentation.effort ? (
+                  <StateBadge>
+                    {t("diagnostics.executions.effort", {
+                      level: t(
+                        `diagnostics.executions.effortLevels.${record.presentation.effort}`,
+                        {
+                          defaultValue: record.presentation.effort,
+                        },
+                      ),
+                    })}
+                  </StateBadge>
+                ) : null}
               </span>
+              <span className="list-line">{tracePresentationMessage(t, record.presentation)}</span>
+              <span aria-hidden>›</span>
             </button>
           ))
         )}
@@ -2447,15 +2411,31 @@ function ExecTimeline({
   );
 }
 
+function diagnosticsRecordLabel(t: TFunction, record: TraceRecord) {
+  if (record.kind === "log" && record.level) {
+    return t(`diagnostics.logLevels.${record.level.toLowerCase()}`, { defaultValue: record.level });
+  }
+  if (record.kind === "memory" && !record.presentation.label_key) {
+    return t("diagnostics.tabs.memory");
+  }
+  return tracePresentationLabel(t, record.presentation);
+}
+
+function RecordBadge({ record }: { record: TraceRecord }) {
+  const { t } = useTranslation();
+  const tone = record.kind === "memory" ? "neutral" : tracePresentationTone(record.presentation);
+  return <StateBadge tone={tone}>{diagnosticsRecordLabel(t, record)}</StateBadge>;
+}
+
 function TraceRecordDrawer({
   record,
   onClose,
-  onScopeFilter,
+  members,
   onAskAssistant,
 }: {
   record: TraceRecord | null;
   onClose: () => void;
-  onScopeFilter: (filter: RecordScopeFilter) => void;
+  members?: DiagnosticsMember[];
   onAskAssistant?: () => void;
 }) {
   const { t } = useTranslation();
@@ -2465,14 +2445,10 @@ function TraceRecordDrawer({
       onClose={onClose}
       position="right"
       size="lg"
-      title={record ? tracePresentationLabel(t, record.presentation) : ""}
+      title={record ? diagnosticsRecordLabel(t, record) : ""}
     >
       {record ? (
-        <TraceRecordDetail
-          record={record}
-          onScopeFilter={onScopeFilter}
-          onAskAssistant={onAskAssistant}
-        />
+        <TraceRecordDetail record={record} members={members} onAskAssistant={onAskAssistant} />
       ) : null}
     </Drawer>
   );
@@ -2480,11 +2456,11 @@ function TraceRecordDrawer({
 
 function TraceRecordDetail({
   record,
-  onScopeFilter,
+  members,
   onAskAssistant,
 }: {
   record: TraceRecord;
-  onScopeFilter: (filter: RecordScopeFilter) => void;
+  members?: DiagnosticsMember[];
   onAskAssistant?: () => void;
 }) {
   const { t } = useTranslation();
@@ -2500,10 +2476,18 @@ function TraceRecordDetail({
         t("diagnostics.executions.developer.source"),
         traceSourceLabel(t, record.source || "unknown"),
       ],
-      [t("diagnostics.executions.developer.member"), record.person_id],
+      [
+        t("diagnostics.executions.developer.member"),
+        record.person_id &&
+          (members ? (
+            <DiagnosticsPerson id={record.person_id} members={members} />
+          ) : (
+            record.person_id
+          )),
+      ],
       [t("diagnostics.executions.developer.command"), record.command],
       [t("diagnostics.executions.developer.workflow"), record.workflow],
-    ] as [string, string][]
+    ] as [string, ReactNode][]
   ).filter(([, value]) => value);
   const hasAttributes = Object.keys(record.attributes ?? {}).length > 0;
   const attributeRows = recordAttributeRows(t, record.attributes ?? {});
@@ -2513,14 +2497,10 @@ function TraceRecordDetail({
       <div className="exec-record-head">
         <div className="exec-record-head-top">
           <Group gap="xs">
-            <Badge color={tracePresentationTone(record.presentation)} variant="light">
-              {tracePresentationLabel(t, record.presentation)}
-            </Badge>
-            {record.source ? (
-              <Badge variant="outline">{traceSourceLabel(t, record.source || "unknown")}</Badge>
-            ) : null}
-            <Text c="dimmed" size="xs">
-              {formatDateTime(record.timestamp) || "—"}
+            <RecordBadge record={record} />
+            {record.source ? <StateBadge>{traceSourceLabel(t, record.source)}</StateBadge> : null}
+            <Text span c="dimmed" size="xs">
+              <Time value={record.timestamp} />
             </Text>
           </Group>
           <CopyButton value={message} timeout={1500}>
@@ -2552,54 +2532,6 @@ function TraceRecordDetail({
             onClick={onAskAssistant}
           >
             {t("diagnostics.troubleshooting.openForRecord")}
-          </Button>
-        ) : null}
-        {record.span_id ? (
-          <Button
-            radius="xl"
-            size="xs"
-            variant="light"
-            onClick={() =>
-              onScopeFilter({
-                kind: "span",
-                value: record.span_id as string,
-                label: t("diagnostics.executions.recordScope.span"),
-              })
-            }
-          >
-            {t("diagnostics.executions.recordScope.span")}
-          </Button>
-        ) : null}
-        {record.call_id ? (
-          <Button
-            radius="xl"
-            size="xs"
-            variant="light"
-            onClick={() =>
-              onScopeFilter({
-                kind: "call",
-                value: record.call_id as string,
-                label: t("diagnostics.executions.recordScope.call"),
-              })
-            }
-          >
-            {t("diagnostics.executions.recordScope.call")}
-          </Button>
-        ) : null}
-        {record.span_id ? (
-          <Button
-            radius="xl"
-            size="xs"
-            variant="light"
-            onClick={() =>
-              onScopeFilter({
-                kind: "subtree",
-                value: record.span_id as string,
-                label: t("diagnostics.executions.recordScope.subtree"),
-              })
-            }
-          >
-            {t("diagnostics.executions.recordScope.subtree")}
           </Button>
         ) : null}
       </Group>
@@ -2714,32 +2646,15 @@ export function traceSourceLabel(t: TFunction, source: string): string {
 }
 
 function memoryActionLabel(t: TFunction, action: string): string {
-  return t(`diagnostics.memory.actions.${action}`, { defaultValue: action || "memory" });
+  return t(`diagnostics.memory.actions.${action}`, { defaultValue: t("diagnostics.tabs.memory") });
 }
 
-function memoryActionColor(action: string): string {
-  if (action === "record") {
-    return "success";
-  }
-  if (action === "recall") {
-    return "info";
-  }
-  if (action === "get") {
-    return "info";
-  }
-  if (action === "update") {
-    return "info";
-  }
-  if (action === "touch") {
-    return "success";
-  }
-  if (action === "archive") {
-    return "neutral";
-  }
-  if (action === "promote") {
-    return "info";
-  }
-  return "neutral";
+function memoryScopeLabel(t: TFunction, scope: string): string {
+  return scope ? t(`diagnostics.memory.scopes.${scope}`, { defaultValue: scope }) : "";
+}
+
+function memoryEventTitle(t: TFunction, event: MemoryEvent): string {
+  return event.title || memoryActionLabel(t, event.action);
 }
 
 function memoryEventKey(event: MemoryEvent): string {
@@ -2896,6 +2811,7 @@ function isTicketSearchToken(token: string, singleToken: boolean): boolean {
     /^https?:\/\//i.test(token) ||
     /^ticket:/i.test(token) ||
     token.includes("#") ||
+    /^!\d+$/.test(token) ||
     (singleToken && /^\d+$/.test(token))
   );
 }
@@ -2904,18 +2820,22 @@ export function shortTraceId(id: string): string {
   return id.length > 16 ? `${id.slice(0, 8)}…${id.slice(-6)}` : id;
 }
 
-export function traceDuration(summary: { started_at: string; updated_at: string }): string {
+export function traceDuration(
+  t: TFunction,
+  summary: { started_at: string; updated_at: string },
+): string {
   const start = Date.parse(summary.started_at);
   const end = Date.parse(summary.updated_at);
   if (Number.isNaN(start) || Number.isNaN(end) || end < start) {
     return "—";
   }
-  const ms = end - start;
-  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
+  return formatDuration(t, end - start);
 }
 
-function formatDuration(ms: number): string {
-  return ms < 1000 ? `${Math.max(0, Math.round(ms))}ms` : `${(ms / 1000).toFixed(1)}s`;
+function formatDuration(t: TFunction, ms: number): string {
+  return ms < 1000
+    ? t("diagnostics.units.milliseconds", { value: Math.max(0, Math.round(ms)) })
+    : t("diagnostics.units.seconds", { value: (ms / 1000).toFixed(1) });
 }
 
 export { traceStatusColor, isTerminalTraceStatus };
@@ -3140,35 +3060,40 @@ function RuntimeDebugSettings() {
     },
   });
   const enabled = Boolean(runtimeDebug.data?.enabled);
+  const describeStatus =
+    runtimeDebug.data &&
+    t("diagnostics.runtimeDebug.status", {
+      logLevel: t(`diagnostics.logLevels.${runtimeDebug.data.log_level.toLowerCase()}`, {
+        defaultValue: runtimeDebug.data.log_level,
+      }),
+      agnoDebug: t(
+        runtimeDebug.data.agno_debug
+          ? "diagnostics.runtimeDebug.on"
+          : "diagnostics.runtimeDebug.off",
+      ),
+    });
   return (
-    <div className="service-unit-panel">
-      <Group justify="space-between" align="center">
-        <div>
-          <Text fw={700} size="sm">
-            {t("diagnostics.runtimeDebug.title")}
-          </Text>
-          <Text c="dimmed" size="xs">
-            {t("diagnostics.runtimeDebug.status", {
-              logLevel: runtimeDebug.data?.log_level ?? "-",
-              agnoDebug: runtimeDebug.data?.agno_debug ? "true" : "false",
-            })}
-          </Text>
-        </div>
-        <Switch
-          checked={enabled}
-          disabled={runtimeDebugMutation.isPending || runtimeDebug.isLoading}
-          label={
-            enabled ? t("diagnostics.runtimeDebug.enabled") : t("diagnostics.runtimeDebug.disabled")
-          }
-          onChange={(event) => runtimeDebugMutation.mutate(event.currentTarget.checked)}
-        />
-      </Group>
-      {runtimeDebugMutation.error ? (
-        <Alert color="danger" title={t("diagnostics.runtimeDebug.saveError")}>
-          {runtimeDebugMutation.error.message}
-        </Alert>
-      ) : null}
-    </div>
+    <section>
+      <Header
+        order={4}
+        grow
+        title={t("diagnostics.runtimeDebug.title")}
+        description={describeStatus}
+        action={
+          <Switch
+            checked={enabled}
+            disabled={runtimeDebugMutation.isPending || !runtimeDebug.data}
+            aria-label={t("diagnostics.runtimeDebug.title")}
+            label={t(enabled ? "diagnostics.runtimeDebug.on" : "diagnostics.runtimeDebug.off")}
+            onChange={(event) => runtimeDebugMutation.mutate(event.currentTarget.checked)}
+          />
+        }
+      />
+      {runtimeDebug.isPending && <Loading />}
+      {runtimeDebug.error && <ErrorMessage error={runtimeDebug.error} />}
+      {runtimeDebugMutation.error && <ErrorMessage error={runtimeDebugMutation.error} />}
+      {runtimeDebugMutation.isSuccess && <Notice>{t("diagnostics.saved")}</Notice>}
+    </section>
   );
 }
 
@@ -3180,114 +3105,117 @@ function TranscriptSettingsPanel() {
     queryFn: getTranscriptSettings,
     refetchInterval: 5000,
   });
-  const [retentionDraft, setRetentionDraft] = useState<number | null>(null);
-  const detail = settings.data?.detail ?? "standard";
+  const [detailDraft, setDetailDraft] = useState<TranscriptSettingsStatus["detail"] | null>(null);
+  const [retentionDraft, setRetentionDraft] = useState<number | string | null>(null);
+  const detail = detailDraft ?? settings.data?.detail ?? "standard";
   const retentionDays = retentionDraft ?? settings.data?.retention_days ?? 30;
+  const dirty = detail !== settings.data?.detail || retentionDays !== settings.data?.retention_days;
   const mutation = useMutation({
     mutationFn: updateTranscriptSettings,
     onSuccess: (data) => {
       queryClient.setQueryData<TranscriptSettingsStatus>(["transcript-settings"], data);
+      setDetailDraft(null);
       setRetentionDraft(null);
     },
   });
-  const saveRetention = () => {
-    mutation.mutate({
-      detail,
-      retention_days: retentionDays,
-    });
-  };
   return (
-    <div className="service-unit-panel">
-      <Stack gap="sm">
-        <div>
-          <Text fw={700} size="sm">
-            {t("diagnostics.transcripts.title")}
-          </Text>
-          <Text c="dimmed" size="xs">
-            {t("diagnostics.transcripts.description")}
-          </Text>
-        </div>
-        <Group align="flex-end" grow>
-          <Select
-            label={t("diagnostics.transcripts.detail")}
-            description={t(
+    <Stack component="section" gap="sm">
+      <Header
+        order={4}
+        grow
+        title={t("diagnostics.transcripts.title")}
+        description={t("diagnostics.transcripts.description")}
+        action={
+          settings.data && (
+            <Button
+              loading={mutation.isPending}
+              disabled={
+                !dirty ||
+                typeof retentionDays !== "number" ||
+                retentionDays < 1 ||
+                retentionDays > 3650
+              }
+              onClick={() => {
+                if (typeof retentionDays === "number")
+                  mutation.mutate({ detail, retention_days: retentionDays });
+              }}
+            >
+              {t("diagnostics.transcripts.save")}
+            </Button>
+          )
+        }
+      />
+      {settings.isPending ? <Loading /> : null}
+      {settings.error ? <ErrorMessage error={settings.error} /> : null}
+      {mutation.error ? <ErrorMessage error={mutation.error} /> : null}
+      {mutation.isSuccess && !dirty ? <Notice>{t("diagnostics.saved")}</Notice> : null}
+      {settings.data ? (
+        <>
+          <Group align="flex-end">
+            <Select
+              label={t("diagnostics.transcripts.detail")}
+              data={[
+                { value: "standard", label: t("diagnostics.transcripts.standard") },
+                { value: "full", label: t("diagnostics.transcripts.full") },
+              ]}
+              disabled={mutation.isPending}
+              allowDeselect={false}
+              value={detail}
+              onChange={(value) => {
+                if (value === "standard" || value === "full") setDetailDraft(value);
+              }}
+            />
+            <NumberInput
+              label={t("diagnostics.transcripts.retentionDays")}
+              min={1}
+              max={3650}
+              allowDecimal={false}
+              disabled={mutation.isPending}
+              value={retentionDays}
+              onChange={setRetentionDraft}
+            />
+          </Group>
+          <Text size="xs" c="dimmed">
+            {t(
               detail === "full"
                 ? "diagnostics.transcripts.fullDescription"
                 : "diagnostics.transcripts.standardDescription",
             )}
-            data={[
-              { value: "standard", label: t("diagnostics.transcripts.standard") },
-              { value: "full", label: t("diagnostics.transcripts.full") },
-            ]}
-            disabled={mutation.isPending || settings.isLoading}
-            value={detail}
-            onChange={(value) => {
-              if (value === "standard" || value === "full") {
-                mutation.mutate({
-                  detail: value,
-                  retention_days: settings.data?.retention_days ?? retentionDays,
-                });
-              }
-            }}
-          />
-          <NumberInput
-            label={t("diagnostics.transcripts.retentionDays")}
-            min={1}
-            max={3650}
-            allowDecimal={false}
-            disabled={mutation.isPending || settings.isLoading}
-            value={retentionDays}
-            onChange={(value) => {
-              if (typeof value === "number") {
-                setRetentionDraft(value);
-              }
-            }}
-            onBlur={saveRetention}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.currentTarget.blur();
-              }
-            }}
-          />
-        </Group>
-        <dl className="status-list">
-          <dt>{t("diagnostics.transcripts.sessionsTotal")}</dt>
-          <dd>{formatBytes(settings.data?.total_size_bytes ?? 0)}</dd>
-          <dt>{t("diagnostics.transcripts.indexSize")}</dt>
-          <dd>
-            {t("diagnostics.transcripts.indexUsage", {
-              current: formatBytes(settings.data?.index_size_bytes ?? 0),
-              threshold: formatBytes(settings.data?.index_rewrite_threshold_bytes ?? 0),
-            })}
-          </dd>
-          <dt>{t("diagnostics.transcripts.memorySize")}</dt>
-          <dd>
-            {t("diagnostics.transcripts.memoryUsage", {
-              current: formatBytes(settings.data?.memory_size_bytes ?? 0),
-              maximum: formatBytes(settings.data?.memory_max_size_bytes ?? 0),
-            })}
-          </dd>
-        </dl>
-      </Stack>
-      {mutation.error ? (
-        <Alert color="danger" title={t("diagnostics.transcripts.saveError")}>
-          {mutation.error.message}
-        </Alert>
+          </Text>
+          <dl className="status-list">
+            <dt>{t("diagnostics.transcripts.sessionsTotal")}</dt>
+            <dd>{formatBytes(t, settings.data?.total_size_bytes ?? 0)}</dd>
+            <dt>{t("diagnostics.transcripts.indexSize")}</dt>
+            <dd>
+              {t("diagnostics.transcripts.indexUsage", {
+                current: formatBytes(t, settings.data?.index_size_bytes ?? 0),
+                threshold: formatBytes(t, settings.data?.index_rewrite_threshold_bytes ?? 0),
+              })}
+            </dd>
+            <dt>{t("diagnostics.transcripts.memorySize")}</dt>
+            <dd>
+              {t("diagnostics.transcripts.memoryUsage", {
+                current: formatBytes(t, settings.data?.memory_size_bytes ?? 0),
+                maximum: formatBytes(t, settings.data?.memory_max_size_bytes ?? 0),
+              })}
+            </dd>
+          </dl>
+        </>
       ) : null}
-    </div>
+    </Stack>
   );
 }
 
-function formatBytes(value: number): string {
+function formatBytes(t: TFunction, value: number): string {
   if (value < 1024) {
-    return `${value} B`;
+    return t("diagnostics.units.bytes", { value });
   }
   if (value < 1024 * 1024) {
-    return `${(value / 1024).toFixed(1)} KiB`;
+    return t("diagnostics.units.kibibytes", { value: (value / 1024).toFixed(1) });
   }
-  return `${(value / (1024 * 1024)).toFixed(1)} MiB`;
+  return t("diagnostics.units.mebibytes", { value: (value / (1024 * 1024)).toFixed(1) });
 }
-function FragmentRow({ label, value }: { label: string; value: string }) {
+function FragmentRow({ label, value }: { label: string; value: ReactNode }) {
   return (
     <>
       <dt>{label}</dt>
@@ -3400,20 +3328,6 @@ function formatDateTime(value: string | null | undefined) {
   }).format(date);
 }
 
-function formatTime(value: string | null | undefined) {
-  // Guard invalid/empty values: Intl.DateTimeFormat.format(new Date("")) throws
-  // "Invalid time value", which would crash the whole React tree.
-  const date = value ? new Date(value) : null;
-  if (!date || Number.isNaN(date.getTime())) {
-    return "";
-  }
-  return new Intl.DateTimeFormat(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).format(date);
-}
-
 // What a command run printed, and how it failed, read from its trace: every
 // screen sees the same run, also after it ended while no screen was open.
 export function commandOutputText(summary: TraceSummary, records: TraceRecord[]): string {
@@ -3449,9 +3363,6 @@ export function CommandRunDetails({
   // that the diagnostics timeline needs is redundant here.
   const [recordScopeFilter, setRecordScopeFilter] = useState<RecordScopeFilter | null>(null);
   const [drawerRecord, setDrawerRecord] = useState<TraceRecord | null>(null);
-  const filteredRecords = records.filter((item) =>
-    matchesRecordScopeFilter(item, recordScopeFilter),
-  );
   return (
     <>
       <Stack className="command-run-details">
@@ -3484,9 +3395,9 @@ export function CommandRunDetails({
               </div>
             ) : (
               <ExecTimeline
-                records={filteredRecords}
+                records={records}
                 scopeFilter={recordScopeFilter}
-                onClearScopeFilter={() => setRecordScopeFilter(null)}
+                onScopeFilter={setRecordScopeFilter}
                 onSelect={setDrawerRecord}
               />
             )}
@@ -3498,14 +3409,7 @@ export function CommandRunDetails({
           </Tabs.Panel>
         </Tabs>
       </Stack>
-      <TraceRecordDrawer
-        record={drawerRecord}
-        onClose={() => setDrawerRecord(null)}
-        onScopeFilter={(filter) => {
-          setRecordScopeFilter(filter);
-          setDrawerRecord(null);
-        }}
-      />
+      <TraceRecordDrawer record={drawerRecord} onClose={() => setDrawerRecord(null)} />
     </>
   );
 }

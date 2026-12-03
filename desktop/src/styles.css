@@ -2093,155 +2093,139 @@ pre {
     position: sticky;
   }
 
-  /* Execution history (実行履歴) UI. Namespaced as exec-* to avoid colliding
-   with the execution list/detail styles, which own the trace-* names. */
-  .exec-header {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+  .diagnostics-page {
+    container-type: inline-size;
   }
 
-  .exec-grid {
+  .diagnostics-grid {
     display: grid;
-    gap: 12px;
-    grid-template-columns: minmax(320px, 380px) minmax(0, 1fr);
-    min-height: 0;
+    gap: var(--mantine-spacing-lg);
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    align-items: start;
   }
 
-  @media (max-width: 820px) {
-    .exec-grid {
-      grid-template-columns: 1fr;
+  .diagnostics-toolbar {
+    display: grid;
+    gap: var(--mantine-spacing-sm);
+    grid-template-columns: minmax(0, 180px) minmax(0, 160px) minmax(0, 1fr) auto;
+    margin-bottom: var(--mantine-spacing-sm);
+  }
+
+  .diagnostics-clear-target {
+    align-self: center;
+    max-width: 11rem;
+    justify-self: start;
+  }
+
+  .diagnostics-toolbar > *,
+  .diagnostics-detail {
+    min-width: 0;
+  }
+
+  .diagnostics-list {
+    max-height: 64vh;
+    align-content: start;
+    overflow: auto;
+  }
+
+  @container (max-width: 56rem) {
+    .diagnostics-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .diagnostics-list {
+      max-height: 18rem;
     }
   }
 
-  .exec-list {
-    border: 1px solid var(--color-border);
-    border-radius: 6px;
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    min-width: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
+  @container (max-width: 34rem) {
+    .diagnostics-toolbar {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .diagnostics-toolbar .exec-search {
+      grid-column: 1 / -1;
+    }
   }
 
-  .exec-row {
-    background: transparent;
-    border: none;
-    border-bottom: 1px solid var(--color-border-subtle);
-    border-left: 3px solid transparent;
+  .diagnostics-list .list-header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+
+  .list-row.diagnostics-item,
+  .list-row.exec-timeline-cols {
+    background-color: transparent;
+    border: 0;
     cursor: pointer;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-    padding: 8px 12px;
-    text-align: left;
+    text-align: start;
     width: 100%;
   }
 
-  .exec-row:hover {
-    background: var(--color-bg-hover);
+  .list-row.diagnostics-item ~ .list-row,
+  .list-row.exec-timeline-cols ~ .list-row {
+    border-block-start: 1px solid var(--color-border-subtle);
   }
 
-  .exec-row-active {
-    background: var(--color-brand-bg-subtle);
-    border-left-color: var(--color-brand);
+  .list-row.diagnostics-item:hover,
+  .list-row.exec-timeline-cols:hover {
+    background-color: var(--color-bg-hover);
   }
 
-  .exec-row-global {
-    background: var(--color-bg-panel-subtle);
-    border-bottom: 2px solid var(--color-border);
+  .list-row.diagnostics-item[aria-pressed="true"] {
+    background-color: var(--color-brand-bg-subtle);
   }
 
-  .exec-row-global.exec-row-active {
-    background: var(--color-brand-bg-subtle);
+  .diagnostics-item {
+    block-size: 6.25rem;
+    gap: 1px;
+    grid-template-rows: 20px 20px 18px 22px;
   }
 
-  .exec-row-top {
+  .diagnostics-execution-badges,
+  .diagnostics-memory-badges,
+  .diagnostics-execution-member {
     align-items: center;
-    display: flex;
-    gap: 6px;
+    display: grid;
+    gap: var(--mantine-spacing-xs);
     min-width: 0;
   }
 
-  .exec-row-time {
-    color: var(--color-text-muted);
-    font-size: 11px;
-    margin-left: auto;
-    white-space: nowrap;
+  .diagnostics-execution-badges {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 0.8fr) max-content;
   }
 
-  .exec-row-command {
+  .diagnostics-memory-badges {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) max-content;
+  }
+
+  .diagnostics-execution-member {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  }
+
+  .diagnostics-execution-badges > *,
+  .diagnostics-memory-badges > *,
+  .exec-timeline-cols > * {
     min-width: 0;
   }
 
-  .exec-row-meta {
-    align-items: baseline;
-    color: var(--color-text-subtle);
-    display: flex;
-    font-size: 11px;
-    gap: 10px;
-    justify-content: space-between;
-    min-width: 0;
-  }
-
-  .exec-row-person {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .exec-row-counts {
-    white-space: nowrap;
-  }
-
-  .exec-row-errors {
-    color: var(--color-danger);
-    font-weight: 600;
-  }
-
-  .exec-detail {
-    align-items: stretch;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    min-height: 0;
-    min-width: 0;
+  .diagnostics-detail {
+    display: grid;
+    align-content: start;
+    gap: var(--mantine-spacing-sm);
+    overflow-wrap: anywhere;
   }
 
   .exec-summary {
-    background-color: var(--color-bg-panel);
-    border: 1px solid var(--color-border-subtle);
-    border-radius: 10px;
-    box-shadow: var(--shadow-premium);
-    transition:
-      box-shadow 0.2s ease,
-      border-color 0.2s ease;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-width: 0;
-    padding: 10px 12px;
-  }
-
-  .exec-summary-head {
-    align-items: center;
-    display: flex;
-    gap: 8px;
-    justify-content: space-between;
+    display: grid;
+    gap: var(--mantine-spacing-xs);
     min-width: 0;
   }
 
   .exec-summary-meta {
-    align-items: center;
     color: var(--color-text-subtle);
-    column-gap: 14px;
-    display: flex;
-    flex-wrap: wrap;
-    font-size: 12px;
-    min-width: 0;
-    row-gap: 2px;
+    font-size: var(--mantine-font-size-xs);
   }
 
   .exec-summary-id {
@@ -2250,107 +2234,29 @@ pre {
     gap: 4px;
   }
 
-  .exec-summary-id code {
-    background: var(--color-bg-panel-subtle);
-    border-radius: 4px;
-    font-size: 11px;
-    padding: 1px 5px;
-  }
-
-  .exec-filter {
-    align-self: flex-start;
-  }
-
-  .exec-toolbar {
-    align-items: center;
-    display: grid;
-    gap: 12px;
-    grid-template-columns: minmax(150px, 180px) minmax(140px, 160px) minmax(0, 1fr);
-    min-width: 0;
-  }
-
-  .exec-search {
-    min-width: 0;
-  }
-
-  .exec-filter-pill {
-    grid-column: 2;
-    justify-self: start;
-  }
-
-  @media (max-width: 820px) {
-    .exec-toolbar {
-      grid-template-columns: 1fr;
-    }
-
-    .exec-filter-pill {
-      grid-column: 1;
-    }
-  }
-
   .exec-timeline {
-    border: 1px solid var(--color-border);
-    border-radius: 6px;
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-height: 0;
-    min-width: 0;
+    align-content: start;
+    column-gap: 10px;
+    grid-template-columns: 5.5rem minmax(6rem, 8.5rem) minmax(5rem, 7rem) minmax(12rem, 1fr) 1rem;
     overflow: auto;
   }
 
-  .exec-timeline-row {
-    align-items: center;
-    background: transparent;
-    border: none;
-    border-bottom: 1px solid var(--color-border-subtle);
-    cursor: pointer;
-    display: grid;
-    gap: 10px;
-    grid-template-columns: 64px 104px minmax(0, 1fr) 14px;
-    padding: 7px 12px;
-    text-align: left;
-    width: 100%;
+  .exec-timeline-cols {
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
   }
 
-  .exec-timeline-row:hover {
-    background: var(--color-bg-hover);
+  .exec-timeline-cols.list-row {
+    block-size: 2.5rem;
   }
 
-  .exec-timeline-time {
-    color: var(--color-text-muted);
-    font-size: 12px;
-    white-space: nowrap;
+  .exec-timeline > .empty-row {
+    grid-column: 1 / -1;
   }
 
-  .exec-timeline-message {
-    color: var(--color-text-main);
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .exec-timeline-chevron {
-    color: var(--color-text-muted);
-    text-align: center;
-  }
-
-  .exec-timeline-row:hover .exec-timeline-chevron {
-    color: var(--color-brand);
-  }
-
-  .exec-timeline-toolbar {
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    justify-content: flex-start;
-    min-width: 0;
-  }
-
-  .exec-record-scope-pill {
-    align-self: flex-start;
+  .exec-timeline .mantine-Badge-root,
+  .diagnostics-item .mantine-Badge-root {
+    max-width: 100%;
   }
 
   .exec-record-head {
@@ -2605,164 +2511,6 @@ pre {
     min-height: 360px;
   }
 
-  .diagnostics-page {
-    min-height: 0;
-  }
-
-  .diagnostics-tabs {
-    display: grid;
-    flex: 1;
-    grid-template-rows: auto minmax(0, 1fr);
-    min-height: 0;
-  }
-
-  .diagnostics-tabs [role="tabpanel"] {
-    min-height: 0;
-  }
-
-  .diagnostics-fill-panel {
-    height: 100%;
-    min-height: 0;
-  }
-
-  .diagnostics-fill-card {
-    display: grid;
-    gap: 12px;
-    height: 100%;
-    min-height: 0;
-  }
-
-  .trace-fill-card {
-    grid-template-rows: auto auto auto minmax(0, 1fr);
-  }
-
-  .stream-fill-card {
-    grid-template-rows: auto auto minmax(0, 1fr);
-  }
-
-  .executions-fill-card {
-    /* header, filter toolbar, count row, then the grid fills the rest. */
-    grid-template-rows: auto auto auto minmax(0, 1fr);
-  }
-
-  .memory-fill-card {
-    grid-template-rows: auto auto auto minmax(0, 1fr);
-  }
-
-  .memory-header {
-    align-items: flex-start;
-    display: flex;
-    gap: 12px;
-    justify-content: space-between;
-    min-width: 0;
-  }
-
-  .memory-toolbar {
-    align-items: center;
-    display: grid;
-    gap: 10px;
-    grid-template-columns: minmax(150px, 180px) minmax(140px, 160px) minmax(0, 1fr);
-    min-width: 0;
-  }
-
-  .diagnostics-count {
-    color: var(--color-text-subtle);
-  }
-
-  .memory-grid {
-    display: grid;
-    gap: 12px;
-    grid-template-columns: minmax(340px, 440px) minmax(0, 1fr);
-    min-height: 0;
-    min-width: 0;
-  }
-
-  .memory-list {
-    border: 1px solid var(--color-border);
-    border-radius: 6px;
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    min-width: 0;
-    overflow: auto;
-  }
-
-  .memory-row {
-    background: transparent;
-    border: none;
-    border-bottom: 1px solid var(--color-border-subtle);
-    border-left: 3px solid transparent;
-    cursor: pointer;
-    display: grid;
-    gap: 4px;
-    min-width: 0;
-    padding: 9px 12px;
-    text-align: left;
-    width: 100%;
-  }
-
-  .memory-row:hover {
-    background: var(--color-bg-hover);
-  }
-
-  .memory-row-active {
-    background: var(--color-brand-bg-subtle);
-    border-left-color: var(--color-brand);
-  }
-
-  .memory-row-top {
-    align-items: center;
-    display: flex;
-    gap: 6px;
-    min-width: 0;
-  }
-
-  .memory-row-time {
-    color: var(--color-text-muted);
-    font-size: 11px;
-    margin-left: auto;
-    white-space: nowrap;
-  }
-
-  .memory-row-title {
-    min-width: 0;
-  }
-
-  .memory-row-meta {
-    color: var(--color-text-subtle);
-    display: flex;
-    font-size: 11px;
-    gap: 10px;
-    min-width: 0;
-  }
-
-  .memory-row-meta span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .memory-detail {
-    background-color: var(--color-bg-panel);
-    border: 1px solid var(--color-border-subtle);
-    border-radius: 10px;
-    box-shadow: var(--shadow-premium);
-    transition:
-      box-shadow 0.2s ease,
-      border-color 0.2s ease;
-    min-height: 0;
-    min-width: 0;
-    overflow: auto;
-    padding: 12px;
-  }
-
-  .memory-detail-head {
-    border-bottom: 1px solid var(--color-border-subtle);
-    display: grid;
-    gap: 6px;
-    padding-bottom: 10px;
-  }
-
   .memory-preview {
     display: grid;
     gap: 6px;
@@ -2785,23 +2533,6 @@ pre {
 
   .memory-meta {
     margin-top: 0;
-  }
-
-  @media (max-width: 1180px) {
-    .memory-toolbar {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-
-  @media (max-width: 820px) {
-    .memory-header {
-      flex-direction: column;
-    }
-
-    .memory-toolbar,
-    .memory-grid {
-      grid-template-columns: 1fr;
-    }
   }
 
   .status {

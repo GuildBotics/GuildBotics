@@ -187,6 +187,8 @@ describe("Diagnostics settings tab", () => {
     await user.clear(retention);
     await fill(user, retention, "14");
     await user.tab();
+    expect(updateTranscriptSettings).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: t("diagnostics.transcripts.save") }));
 
     await waitFor(() => expect(updateTranscriptSettings).toHaveBeenCalled());
     const calls = vi.mocked(updateTranscriptSettings).mock.calls;
@@ -211,10 +213,27 @@ describe("Diagnostics settings tab", () => {
     expect(
       await screen.findByText(t("diagnostics.transcripts.fullDescription")),
     ).toBeInTheDocument();
+    expect(updateTranscriptSettings).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: t("diagnostics.transcripts.save") }));
     expect(vi.mocked(updateTranscriptSettings).mock.calls[0]?.[0]).toEqual({
       detail: "full",
       retention_days: 30,
     });
+  });
+
+  it("uses the display language for the memory tab and debug state", async () => {
+    const user = userEvent.setup();
+    await i18n.changeLanguage("ja");
+    const { unmount } = renderApp("/diagnostics?tab=settings");
+    try {
+      expect(await screen.findByRole("tab", { name: "メモリ" })).toBeVisible();
+      expect(await screen.findByText("ログレベル 情報・Agno のデバッグ 無効")).toBeVisible();
+      await user.click(screen.getByRole("tab", { name: "メモリ" }));
+      expect(await screen.findByRole("button", { name: /記録.*個人.*Retry note/ })).toBeVisible();
+    } finally {
+      unmount();
+      await i18n.changeLanguage("en");
+    }
   });
 
   it("updates runtime debug", async () => {
@@ -223,7 +242,7 @@ describe("Diagnostics settings tab", () => {
     await openTab(user, t("diagnostics.tabs.settings"));
 
     await user.click(
-      await screen.findByRole("switch", { name: t("diagnostics.runtimeDebug.disabled") }),
+      await screen.findByRole("switch", { name: t("diagnostics.runtimeDebug.title") }),
     );
 
     await waitFor(() => expect(updateRuntimeDebug).toHaveBeenCalledWith({ enabled: true }));
@@ -244,18 +263,26 @@ describe("Diagnostics memory tab", () => {
     expect(screen.getAllByText("Refresh before retry.").length).toBeGreaterThan(0);
     expect(screen.getByText("Retry after refreshing the token.")).toBeInTheDocument();
 
-    const memoryToolbar = document.querySelector(".memory-toolbar")!;
+    const row = screen.getByRole("button", { name: /Retry note/ });
+    expect(within(row).getByText("Alice")).toBeVisible();
+    expect(within(row).queryByText("alice")).not.toBeInTheDocument();
+    expect(row).toHaveAttribute("aria-pressed", "true");
+    expect(within(row).getByText("Record").closest(".mantine-Badge-root")).toHaveStyle(
+      "--badge-color: neutral",
+    );
+
+    const memoryToolbar = screen.getByRole("search", { name: t("diagnostics.memory.history") });
     await user.click(
       within(memoryToolbar as HTMLElement).getByRole("combobox", {
         name: t("diagnostics.memory.person"),
       }),
     );
-    expect(await screen.findByRole("option", { name: "Alice (alice)" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "Bob (bob)" })).toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "Hana (hana)" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "Alice" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Bob" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Hana" })).not.toBeInTheDocument();
 
     // Close member dropdown by choosing Alice
-    await user.click(screen.getByRole("option", { name: "Alice (alice)" }));
+    await user.click(screen.getByRole("option", { name: "Alice" }));
 
     await user.click(
       within(memoryToolbar as HTMLElement).getByRole("combobox", {
@@ -317,9 +344,7 @@ describe("Diagnostics memory tab", () => {
     await openTab(user, t("diagnostics.tabs.memory"));
 
     await screen.findAllByText("UTC newer");
-    const rows = screen
-      .getAllByRole("button")
-      .filter((button) => button.classList.contains("memory-row"));
+    const rows = screen.getAllByRole("button", { name: /UTC newer|Offset older/ });
     expect(rows[0]).toHaveTextContent("UTC newer");
     expect(rows[1]).toHaveTextContent("Offset older");
   });
@@ -396,7 +421,7 @@ describe("Diagnostics executions tab", () => {
         expect(within(card).queryByText(/^(Hub$|Runner )/)).not.toBeInTheDocument();
       }
       await user.click(card);
-      await screen.findByText(`Task ${id}`, { selector: ".exec-summary p" });
+      await screen.findByRole("heading", { name: `Task ${id}` });
       const summaryLabel = { exact: true, selector: ".exec-summary span" };
       if (label) {
         expect(await screen.findByText(label, summaryLabel)).toBeVisible();
@@ -446,6 +471,21 @@ describe("Diagnostics executions tab", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("workflows/ticket_driven_workflow")).toBeInTheDocument();
     expect(screen.getByText("#544")).toBeInTheDocument();
+    const row = screen.getByRole("button", { name: /診断ログの実行タイトルに作業対象を表示する/ });
+    expect(within(row).getByText("Alice")).toBeVisible();
+    await user.click(row);
+    const target = await screen.findByRole("link", { name: "#544" });
+    expect(target).toHaveAttribute("href", "https://github.com/o/r/issues/544");
+    expect(screen.getByLabelText(t("diagnostics.executions.search"))).toHaveValue("");
+    expect(vi.mocked(getTraces).mock.calls.at(-1)?.[0]?.attrValue).toBeUndefined();
+  });
+
+  it("shows a fetch failure in the executions list", async () => {
+    vi.mocked(getTraces).mockRejectedValue(new Error("Trace store unavailable"));
+    renderApp();
+
+    expect(await screen.findByText(/Trace store unavailable/)).toBeInTheDocument();
+    expect(screen.queryByText(t("diagnostics.executions.empty"))).not.toBeInTheDocument();
   });
 
   it("lists traces and shows the selected trace timeline", async () => {
@@ -517,7 +557,7 @@ describe("Diagnostics executions tab", () => {
     // The timeline is newest-first: the later log appears before the earlier
     // started event so live updates surface at the top without scrolling.
     const live = screen.getByText("working on it");
-    const started = screen.getAllByText(t("diagnostics.executions.eventTypes.command_started"))[0];
+    const started = screen.getByRole("button", { name: /Started.*workflows\/demo/ });
     expect(live.compareDocumentPosition(started) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(
       screen.queryByRole("link", { name: t("diagnostics.tabs.memory") }),
@@ -594,7 +634,11 @@ describe("Diagnostics executions tab", () => {
     await user.click(await screen.findByText("workflows/demo"));
 
     expect(
-      await screen.findByText(t("diagnostics.executions.effort", { level: "high" })),
+      await screen.findByText(
+        t("diagnostics.executions.effort", {
+          level: t("diagnostics.executions.effortLevels.high"),
+        }),
+      ),
     ).toBeInTheDocument();
     // Effort is diagnostic detail, so a record without one shows no badge.
     expect(screen.getAllByText(/effort/i).length).toBe(1);
@@ -754,7 +798,48 @@ describe("Diagnostics executions tab", () => {
     expect(screen.queryByText("ticket lookup failed")).not.toBeInTheDocument();
   });
 
-  it("shows the full record message in the drawer and filters by span", async () => {
+  it("identifies a member who is no longer in the roster", async () => {
+    const user = userEvent.setup();
+    const formerMember = "previous-agent";
+    vi.mocked(getTraces).mockResolvedValue({
+      traces: [executionSummary("trace-1", { person_id: formerMember, title: "Archived run" })],
+    });
+    vi.mocked(getTraceDetail).mockResolvedValue({
+      trace_id: "trace-1",
+      summary: null,
+      records: [makeTraceRecord({ person_id: formerMember, message: "Archived record" })],
+    });
+    vi.mocked(getMemoryEvents).mockResolvedValue({
+      event_count: 1,
+      events: [memoryEvent({ person_id: formerMember, title: "Archived note" })],
+    });
+
+    renderApp();
+    const run = await screen.findByRole("button", { name: /Archived run/ });
+    expect(within(run).getByText(formerMember)).toBeVisible();
+    await user.click(run);
+    expect(
+      within(screen.getByRole("tabpanel", { name: t("diagnostics.tabs.executions") })).getAllByText(
+        formerMember,
+      ),
+    ).toHaveLength(2);
+    await user.click(await screen.findByRole("button", { name: /Archived record/ }));
+    const drawer = screen.getByRole("dialog");
+    await user.click(within(drawer).getByText(t("diagnostics.executions.developer.title")));
+    expect(within(drawer).getByText(formerMember)).toBeVisible();
+
+    await user.keyboard("{Escape}");
+    await openTab(user, t("diagnostics.tabs.memory"));
+    const note = await screen.findByRole("button", { name: /Archived note/ });
+    expect(within(note).getByText(formerMember)).toBeVisible();
+    expect(
+      within(screen.getByRole("tabpanel", { name: t("diagnostics.tabs.memory") })).getAllByText(
+        formerMember,
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("shows the full record message and filters scopes by record name", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue(undefined);
     const longMessage =
@@ -773,7 +858,7 @@ describe("Diagnostics executions tab", () => {
           workflow: "",
           title: "",
           started_at: "2026-06-12T00:00:01Z",
-          updated_at: "2026-06-12T00:00:03Z",
+          updated_at: "2026-06-12T00:00:02.123900Z",
           status: "failed",
           event_count: 1,
           log_count: 2,
@@ -802,7 +887,25 @@ describe("Diagnostics executions tab", () => {
           span_id: "span-cli",
           parent_id: "span-parent",
           call_id: "call-1",
-          timestamp: "2026-06-12T00:00:02Z",
+          timestamp: "2026-06-12T00:00:02.123100Z",
+        }),
+        makeTraceRecord({
+          message: "Later in the same step",
+          span_id: "span-cli",
+          call_id: "call-1",
+          timestamp: "2026-06-12T00:00:02.123900Z",
+        }),
+        makeTraceRecord({
+          message: "Child step",
+          span_id: "span-child",
+          parent_id: "span-cli",
+          timestamp: "2026-06-12T00:00:04Z",
+        }),
+        makeTraceRecord({
+          message: "Same call in another step",
+          span_id: "span-other",
+          call_id: "call-1",
+          timestamp: "2026-06-12T00:00:05Z",
         }),
       ],
     });
@@ -821,13 +924,41 @@ describe("Diagnostics executions tab", () => {
     await user.click(screen.getByRole("button", { name: t("diagnostics.executions.copyMessage") }));
     expect(writeText).toHaveBeenCalledWith(longMessage);
 
-    await user.click(
-      screen.getByRole("button", { name: t("diagnostics.executions.recordScope.span") }),
-    );
+    expect(within(screen.getByRole("dialog")).queryByRole("combobox")).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    const scope = screen.getByRole("combobox", {
+      name: t("diagnostics.executions.recordScope.label"),
+    });
+    const clear = () =>
+      user.click(
+        screen.getByRole("button", { name: t("diagnostics.executions.recordScope.clear") }),
+      );
 
-    expect(screen.getByText(t("diagnostics.executions.recordScope.span"))).toBeInTheDocument();
+    await user.click(scope);
+    await user.type(scope, "This is a long");
+    await user.click(screen.getByRole("option", { name: /^Step · Error · This is a long/ }));
+    expect((scope as HTMLInputElement).value).toMatch(/^Step · Error · This is a long/);
     expect(screen.getByText(longMessage)).toBeInTheDocument();
+    expect(screen.getByText("Later in the same step")).toBeInTheDocument();
     expect(screen.queryByText("different span log")).not.toBeInTheDocument();
+    expect(screen.queryByText("Child step")).not.toBeInTheDocument();
+    await clear();
+
+    await user.click(scope);
+    await user.click(
+      screen.getByRole("option", { name: /^Step and children · Error · This is a long/ }),
+    );
+    expect(screen.getByText("Child step")).toBeInTheDocument();
+    expect(screen.queryByText("Same call in another step")).not.toBeInTheDocument();
+    await clear();
+
+    await user.click(scope);
+    await user.type(scope, "call-1");
+    await user.click(screen.getByRole("option", { name: /^Call · Error · This is a long/ }));
+    expect(screen.getByText("Same call in another step")).toBeInTheDocument();
+    expect(screen.queryByText("Child step")).not.toBeInTheDocument();
+    await clear();
+    expect(screen.getByText("different span log")).toBeInTheDocument();
   });
 
   it("looks up a ticket number from the unified search field with an exact attribute filter", async () => {
@@ -850,8 +981,12 @@ describe("Diagnostics executions tab", () => {
           ),
       ).toBe(true),
     );
-    // An active-filter pill appears.
-    expect(screen.getByText("#42")).toBeInTheDocument();
+    const clearTarget = screen.getByRole("button", {
+      name: t("diagnostics.executions.clearTarget", { target: "#42" }),
+    });
+    await user.click(clearTarget);
+    expect(field).toHaveValue("");
+    expect(vi.mocked(getTraces).mock.calls.at(-1)?.[0]?.attrValue).toBeUndefined();
   });
 
   it("shows source filters as execution launch methods", async () => {
@@ -971,8 +1106,7 @@ describe("Diagnostics executions tab", () => {
     renderApp();
     await openTab(user, t("diagnostics.tabs.executions"));
 
-    // The row falls back to the trace id and renders (no crash).
-    expect(await screen.findByText("p1")).toBeInTheDocument();
+    expect(await screen.findByText(t("diagnostics.executions.untitled"))).toBeInTheDocument();
   });
 
   it("shows unscoped service events and global logs in the Global view", async () => {

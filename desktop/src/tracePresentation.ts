@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 
 import type { TracePresentation } from "./api/client";
+import type { Tone } from "./repository/components/common";
 
 /** Newest record of a trace — what a one-line status shows. Records arrive oldest first. */
 export function latestPresentation(
@@ -24,6 +25,9 @@ export function tracePresentationMessage(t: TFunction, presentation: TracePresen
     : presentation.message;
 }
 
-export function tracePresentationTone(presentation: TracePresentation): string {
-  return presentation.tone || "neutral";
+export function tracePresentationTone(presentation: TracePresentation): Tone {
+  const { tone } = presentation;
+  return tone === "success" || tone === "danger" || tone === "warning" || tone === "info"
+    ? tone
+    : "neutral";
 }
