@@ -3,6 +3,7 @@ import { Search } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { LANES, type Card } from "../../api/types";
 import type { Person } from "../../components/PeoplePicker";
+import { shownName } from "../../components/common";
 import { useT } from "../../i18n";
 import type { CardFilter } from "./ordering";
 
@@ -66,7 +67,7 @@ export function CardFilters({
       />
       <MultiSelect
         aria-label={t("board.filterAssignee")}
-        w={220}
+        className="board-select"
         placeholder={
           filter.assignees.length > 0
             ? undefined
@@ -76,13 +77,13 @@ export function CardFilters({
         onChange={(assignees) => onFilter({ ...filter, assignees })}
         clearable
         data={[
-          ...assigneeNames,
+          ...assigneeNames.map((value) => ({ value, label: shownName(value) })),
           { group: " ", items: [{ value: NOBODY, label: t("board.unassigned") }] },
         ]}
       />
       <Select
         aria-label={t("board.filterStatus")}
-        w={180}
+        className="board-select"
         value={filter.lane || ANY}
         onChange={(v) => onFilter({ ...filter, lane: LANES.find((lane) => lane === v) ?? "" })}
         allowDeselect={false}
@@ -93,7 +94,7 @@ export function CardFilters({
       />
       <Select
         aria-label={t("board.filterLabel")}
-        w={180}
+        className="board-select"
         value={filter.label || ANY}
         onChange={(v) => onFilter({ ...filter, label: !v || v === ANY ? "" : v })}
         allowDeselect={false}
@@ -105,7 +106,7 @@ export function CardFilters({
       {repositories.length > 1 && (
         <Select
           aria-label={t("board.repository")}
-          w={200}
+          className="board-select"
           value={filter.repository || ANY}
           onChange={(v) => onFilter({ ...filter, repository: !v || v === ANY ? "" : v })}
           allowDeselect={false}
@@ -116,11 +117,13 @@ export function CardFilters({
         />
       )}
       <Checkbox
+        className="board-option"
         label={t("board.filterInteractive")}
         checked={filter.interactive}
         onChange={(e) => onFilter({ ...filter, interactive: e.currentTarget.checked })}
       />
       <Checkbox
+        className="board-option"
         label={t("board.includeClosed")}
         checked={includeClosed}
         disabled={filter.lane === "done"}

@@ -12,6 +12,7 @@ import {
   type MouseEvent,
   type PointerEvent,
   type RefObject,
+  type ReactNode,
 } from "react";
 import { ticketRef, type Card, type Lane } from "../../api/types";
 import type { Person } from "../../components/PeoplePicker";
@@ -58,7 +59,8 @@ interface Props {
   onLane: (card: Card, lane: Lane) => void;
   /** Puts a card in its lane just before or after another ticket. */
   onPlace: (card: Card, at: Place) => void;
-  onEdit: (edit: Edit) => void;
+  onEdit: (edit: Edit, card: string) => void;
+  feedback: { card: string; content: ReactNode } | null;
   onAdd: (card: Card, addition: Addition) => void;
   /** A ticket to bring into view once the figure shows it (a new one); `onRevealed` is called then. */
   reveal: string | null;
@@ -92,6 +94,7 @@ export function Figure({
   onLane,
   onPlace,
   onEdit,
+  feedback,
   onAdd,
   reveal,
   onRevealed,
@@ -138,6 +141,29 @@ export function Figure({
     };
   }, [graph, freshOpen, byRef]);
   const lit = highlight ? standIn(highlight) : null;
+  const feedbackRef = useRef<HTMLDivElement>(null);
+  const feedbackCard = feedback?.card ?? null;
+  const feedbackAnchor =
+    feedbackCard &&
+    (standIn(feedbackCard) ??
+      (!freshOpen &&
+      graph.level[0]?.some(
+        (n) => "fresh" in n && n.fresh.some((c) => ticketRef(c) === feedbackCard),
+      )
+        ? FRESH
+        : null));
+  useEffect(() => {
+    if (feedbackAnchor)
+      feedbackRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [feedbackAnchor, feedbackCard, graph]);
+  // The reveal will open collapsed frames. Attach the notice once its card appears.
+  const resultAt = (ref: string) =>
+    feedbackAnchor === ref &&
+    (feedbackCard !== reveal || feedbackCard === ref) && (
+      <div className="rel-feedback" ref={feedbackRef}>
+        {feedback?.content}
+      </div>
+    );
 
   // Only a new request scrolls: the figure changing under a row does not.
   const pointedRef = useRef<{ ref: string } | null>(null);
@@ -385,7 +411,7 @@ export function Figure({
     setDragging(null);
     setTarget(null);
     if (!drop) return;
-    if ("changes" in drop) onEdit(drop);
+    if ("changes" in drop) onEdit(drop, ticketRef(dragging));
     else if ("lane" in drop) onLane(dragging, drop.lane);
     else onPlace(dragging, drop);
   };
@@ -393,6 +419,7 @@ export function Figure({
   const node = (card: Card, isOpen: boolean | undefined) => (
     <RelationCard
       busy={moving === ticketRef(card)}
+      editable={editable}
       card={card}
       lanes={lanes}
       people={people}
@@ -433,6 +460,7 @@ export function Figure({
           {...dragProps(card)}
         >
           {node(card, isOpen)}
+          {resultAt(ref)}
         </div>
         {target?.ref === ref && target.refused && (
           <span className={`rel-refused ${target.side}`} role="status">
@@ -464,6 +492,7 @@ export function Figure({
             </div>
           </div>
         </div>
+        {resultAt(FRESH)}
         {freshOpen &&
           level([
             fresh.map((card) => ({ card, ref: ticketRef(card), hasChildren: false, inner: null })),
@@ -487,6 +516,9 @@ export function Figure({
 
   return (
     <div className="relations-scroll" ref={scrollRef} onPointerDown={letGo} onWheel={letGo}>
+      {feedback && !feedbackAnchor && (
+        <div className="rel-feedback rel-feedback-sticky">{feedback.content}</div>
+      )}
       <div
         ref={contentRef}
         className={`relations-content${dragging ? " relating" : ""}`}
@@ -557,7 +589,7 @@ function Lines({
 }: {
   edges: GraphEdge[];
   editable: boolean;
-  onEdit: (edit: Edit) => void;
+  onEdit: (edit: Edit, card: string) => void;
 }) {
   const t = useT();
   const [front, setFront] = useState<string | null>(null);
@@ -591,7 +623,7 @@ function Lines({
                     aria-label={t("relations.unlink", { blocked: e.to, blocker: e.from })}
                     title={t("relations.unlink", { blocked: e.to, blocker: e.from })}
                     disabled={!editable}
-                    onClick={() => onEdit(unlinkEdit(e.blocker as Card, e.blocked as Card))}
+                    onClick={() => onEdit(unlinkEdit(e.blocker as Card, e.blocked as Card), e.to)}
                   >
                     ×
                   </button>
@@ -645,7 +677,7 @@ function LinkDraft({
   linkingRef: RefObject<boolean>;
   byRef: Map<string, Card>;
   editable: boolean;
-  onEdit: (edit: Edit) => void;
+  onEdit: (edit: Edit, card: string) => void;
 }) {
   const t = useT();
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -677,7 +709,7 @@ function LinkDraft({
         const to = toUnder(ev.target);
         stopRef.current();
         const edit = to && linkEdit(from, to);
-        if (edit) onEdit(edit);
+        if (to && edit) onEdit(edit, ticketRef(to));
       };
       stopRef.current = () => {
         window.removeEventListener("pointermove", move);

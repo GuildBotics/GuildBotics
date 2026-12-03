@@ -50,22 +50,22 @@ export function EditableTitle({
     );
   return (
     <form
+      style={{ flex: 1, minWidth: 0 }}
       onSubmit={(e) => {
         e.preventDefault();
         if (!pending && editing.title.trim()) save();
       }}
     >
       <Group gap="xs">
-        <span className="page-key" style={{ fontSize: 26 }}>
-          {prefix}
-        </span>
+        <span className="page-key">{prefix}</span>
         <TextInput
           aria-label={t("ticket.title")}
           value={editing.title}
           onChange={(e) => setEditing({ ...editing, title: e.currentTarget.value })}
           onKeyDown={(e) => e.key === "Escape" && setEditing(null)}
           size="md"
-          flex="1 1 12rem"
+          flex="1 1 10rem"
+          miw={0}
           required
           autoFocus
         />
@@ -99,6 +99,7 @@ export function BodyEditor({
   label,
   required = false,
   attachTo,
+  error,
 }: {
   value: string;
   onSave: (body: string) => void;
@@ -107,6 +108,7 @@ export function BodyEditor({
   label?: string;
   required?: boolean;
   attachTo?: string;
+  error?: ReactNode;
 }) {
   const t = useT();
   const [body, setBody] = useState(value);
@@ -138,6 +140,7 @@ export function BodyEditor({
             {t("common.save")}
           </Button>
         </Group>
+        {error}
       </Stack>
     </form>
   );

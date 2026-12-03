@@ -1,7 +1,7 @@
 import { ActionIcon, Anchor, Button, Card, Group, Stack, Text, TextInput } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
 import type { Ticket, TicketRef } from "../../api/types";
@@ -9,6 +9,7 @@ import { ErrorMessage, Refusal, StateBadge } from "../../components/common";
 import { type Translate, useT } from "../../i18n";
 import { keys } from "../../query/keys";
 import { href, routeOfUrl } from "../../router/routes";
+import { Header } from "../../../ui/Header";
 import { TicketLink } from "./TicketLink";
 
 /** A ticket by its repository and number, with the URL the service knows it by. */
@@ -50,6 +51,7 @@ export function relationRefusal(err: unknown, t: Translate): string | null {
 interface Change {
   ticket: { repo: string; key: string };
   patch: api.TicketPatch;
+  relation: "parent" | "children" | "blockedBy" | "blocks";
 }
 
 /**
@@ -68,28 +70,35 @@ export function Relations({ ticket }: { ticket: Ticket }) {
       void client.invalidateQueries({ queryKey: ["board"] });
     },
   });
-  const change = (c: Change) => relate.mutateAsync(c);
+  const change = (relation: Change["relation"], c: Omit<Change, "relation">) =>
+    relate.mutateAsync({ ...c, relation });
+  const errorFor = (relation: Change["relation"]) =>
+    relate.isError && relate.variables?.relation === relation ? (
+      <ErrorMessage error={relate.error} />
+    ) : null;
   const self = { repo: ticket.repository, key: ticket.key };
   const of = (r: TicketRef) => ({ repo: r.repository, key: r.key });
   const closedChildren = ticket.children.filter((c) => c.state === "closed").length;
 
   return (
-    <Card p="md" component="section" aria-label={t("ticket.relations")}>
-      <Text fw={700} mb="xs">
-        {t("ticket.relations")}
-      </Text>
+    <Card p="lg" component="section" aria-label={t("ticket.relations")}>
+      <Header order={4} title={t("ticket.relations")} />
       <Stack gap="md">
         <RelationList
+          error={errorFor("parent")}
           label={t("ticket.parent")}
           refs={ticket.parent ? [ticket.parent] : []}
           ticket={ticket}
           pending={relate.isPending}
           onAdd={
-            ticket.parent ? undefined : (n) => change({ ticket: self, patch: { parent: n.url } })
+            ticket.parent
+              ? undefined
+              : (n) => change("parent", { ticket: self, patch: { parent: n.url } })
           }
-          onRemove={() => change({ ticket: self, patch: { parent: null } })}
+          onRemove={() => change("parent", { ticket: self, patch: { parent: null } })}
         />
         <RelationList
+          error={errorFor("children")}
           label={t("ticket.children")}
           note={
             ticket.children.length > 0
@@ -102,27 +111,32 @@ export function Relations({ ticket }: { ticket: Ticket }) {
           refs={ticket.children}
           ticket={ticket}
           pending={relate.isPending}
-          onAdd={(n) => change({ ticket: n, patch: { parent: ticket.url } })}
-          onRemove={(r) => change({ ticket: of(r), patch: { parent: null } })}
+          onAdd={(n) => change("children", { ticket: n, patch: { parent: ticket.url } })}
+          onRemove={(r) => change("children", { ticket: of(r), patch: { parent: null } })}
         />
         <RelationList
+          error={errorFor("blockedBy")}
           label={t("ticket.blockedBy")}
           note={ticket.blocked_by.some((b) => b.state === "open") ? t("ticket.blocked") : undefined}
           refs={ticket.blocked_by}
           ticket={ticket}
           pending={relate.isPending}
-          onAdd={(n) => change({ ticket: self, patch: { add_blocked_by: [n.url] } })}
-          onRemove={(r) => change({ ticket: self, patch: { remove_blocked_by: [r.url] } })}
+          onAdd={(n) => change("blockedBy", { ticket: self, patch: { add_blocked_by: [n.url] } })}
+          onRemove={(r) =>
+            change("blockedBy", { ticket: self, patch: { remove_blocked_by: [r.url] } })
+          }
         />
         <RelationList
+          error={errorFor("blocks")}
           label={t("ticket.blocks")}
           refs={ticket.blocks}
           ticket={ticket}
           pending={relate.isPending}
-          onAdd={(n) => change({ ticket: n, patch: { add_blocked_by: [ticket.url] } })}
-          onRemove={(r) => change({ ticket: of(r), patch: { remove_blocked_by: [ticket.url] } })}
+          onAdd={(n) => change("blocks", { ticket: n, patch: { add_blocked_by: [ticket.url] } })}
+          onRemove={(r) =>
+            change("blocks", { ticket: of(r), patch: { remove_blocked_by: [ticket.url] } })
+          }
         />
-        {relate.isError && <ErrorMessage error={relate.error} />}
       </Stack>
     </Card>
   );
@@ -141,6 +155,7 @@ function RelationList({
   pending,
   onAdd,
   onRemove,
+  error,
 }: {
   label: string;
   /** Shown under the label. */
@@ -151,6 +166,7 @@ function RelationList({
   /** Absent when no ticket can be added (a parent is already set). */
   onAdd?: (named: Named) => Promise<unknown>;
   onRemove: (r: TicketRef) => Promise<unknown>;
+  error: ReactNode;
 }) {
   const t = useT();
   const [adding, setAdding] = useState<string | null>(null);
@@ -243,6 +259,7 @@ function RelationList({
           </Stack>
         </form>
       )}
+      {error}
     </Stack>
   );
 }

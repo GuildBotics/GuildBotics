@@ -244,10 +244,11 @@ describe("ticket view", () => {
     ).toBeInTheDocument();
     // Within its repository a ticket reads #1 and its own page has no copy button.
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("#1 Title of 1");
-    expect(screen.getByRole("link", { name: "Task flow" })).toHaveAttribute(
-      "href",
-      "/workspaces/acme/task-flow",
-    );
+    expect(
+      within(document.querySelector(".page-crumb") as HTMLElement).getByRole("link", {
+        name: "Task flow",
+      }),
+    ).toHaveAttribute("href", "/workspaces/acme/task-flow");
     expect(screen.queryByRole("button", { name: "Copy the ticket's URL" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Assignee: aiko — click to change" }));
@@ -508,6 +509,92 @@ describe("ticket view", () => {
     expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue("New body");
   });
 
+  it.each(["title", "body"] as const)(
+    "saves the edited %s after changing a label on the same ticket",
+    async (field) => {
+      let current = card("1", "new", { body: "Old body", revision: 4 });
+      const fake = fakeApi(
+        ticketRoutes({
+          [`GET ${TICKET}`]: () => json(200, current),
+          [`PATCH ${TICKET}`]: (req) => {
+            const patch = req.body as {
+              revision?: number;
+              title?: string;
+              body?: string;
+              add_labels?: string[];
+            };
+            if (patch.revision !== undefined && patch.revision !== current.revision)
+              return apiError(409, "conflict", "Changed.");
+            current = {
+              ...current,
+              [field]: patch[field] ?? current[field],
+              labels: patch.add_labels ?? current.labels,
+              revision: current.revision + 1,
+            };
+            return json(200, { ticket: current });
+          },
+        }),
+      );
+      const user = userEvent.setup();
+      renderApp("/workspaces/acme/repos/demo/tickets/1");
+      await user.click(
+        field === "title"
+          ? await screen.findByRole("heading", { name: "#1 Title of 1" })
+          : await screen.findByRole("button", { name: "Edit the body" }),
+      );
+      const draft = screen.getByRole("textbox", {
+        name: field === "title" ? "Title" : "Description",
+      });
+      await user.clear(draft);
+      await fill(user, draft, "My draft");
+      const label = within(screen.getByRole("group", { name: "Labels" })).getByRole("checkbox", {
+        name: "bug",
+      });
+      await user.click(label);
+      await waitFor(() => expect(label).toBeChecked());
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      if (field === "title") await screen.findByRole("heading", { name: "#1 My draft" });
+      else await screen.findByText("My draft", { selector: "p" });
+      expect(
+        fake
+          .calls("PATCH", TICKET)
+          .slice(1)
+          .map((call) => call.body),
+      ).toEqual([
+        { [field]: "My draft", revision: 4 },
+        { [field]: "My draft", revision: 5 },
+      ]);
+    },
+  );
+
+  it("preserves the draft when another writer changed the body", async () => {
+    const original = card("1", "new", { body: "Old body", revision: 4 });
+    const latest = { ...original, body: "Other draft", revision: 5 };
+    let current = original;
+    const fake = fakeApi(
+      ticketRoutes({
+        [`GET ${TICKET}`]: () => json(200, current),
+        [`PATCH ${TICKET}`]: apiError(409, "conflict", "Changed."),
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp("/workspaces/acme/repos/demo/tickets/1");
+    await user.click(await screen.findByRole("button", { name: "Edit the body" }));
+    const draft = screen.getByRole("textbox", { name: "Description" });
+    await user.clear(draft);
+    await fill(user, draft, "My draft");
+    current = latest;
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The ticket was changed by someone else",
+    );
+    expect(draft).toHaveValue("My draft");
+    expect(fake.calls("PATCH", TICKET).map((call) => call.body)).toEqual([
+      { body: "My draft", revision: 4 },
+    ]);
+  });
+
   it("closes as completed, or as not planned from the close menu, and reopens", async () => {
     const open = card("1", "new");
     const completed = card("1", "done", { state: "closed", state_reason: "completed" });
@@ -532,6 +619,39 @@ describe("ticket view", () => {
       { state: "closed", state_reason: "not_planned" },
       { state: "open", state_reason: null },
     ]);
+  });
+
+  it("keeps ticket update failures beside the control that submitted them", async () => {
+    const ticket = card("1", "ready");
+    fakeApi(
+      ticketRoutes({
+        [`GET ${TICKET}`]: json(200, ticket),
+        [`PATCH ${TICKET}`]: [
+          apiError(400, "invalid", "Label rejected."),
+          apiError(400, "invalid", "Interactive rejected."),
+        ],
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp("/workspaces/acme/repos/demo/tickets/1");
+    const settings = await screen.findByRole("region", { name: "Ticket settings" });
+    expect(
+      screen
+        .getAllByRole("link", { name: "Task flow" })
+        .some((link) => link.getAttribute("href") === "/workspaces/acme/task-flow"),
+    ).toBe(true);
+    expect(
+      await within(screen.getByRole("region", { name: "Comments" })).findByText("No comments yet."),
+    ).toBeVisible();
+    const labels = within(settings).getByRole("group", { name: "Labels" });
+    await user.click(within(labels).getByRole("checkbox", { name: "bug" }));
+    expect(await within(labels).findByRole("alert")).toHaveTextContent("Label rejected.");
+    const interactive = within(settings).getByRole("switch", { name: /^Interactive/ });
+    await user.click(interactive);
+    const failure = await within(settings).findByRole("alert");
+    expect(failure).toHaveTextContent("Interactive rejected.");
+    expect(interactive.closest(".mantine-Stack-root")).toContainElement(failure);
+    expect(screen.getAllByRole("alert")).toEqual([failure]);
   });
 
   it("toggles the repository's labels on the ticket", async () => {
@@ -755,9 +875,13 @@ describe("ticket view", () => {
     const user = userEvent.setup();
     renderApp("/workspaces/acme/repos/demo/tickets/1");
     await user.click(await screen.findByRole("button", { name: "Close" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    const failure = await screen.findByRole("alert");
+    expect(failure).toHaveTextContent(
       "It can be closed as completed once every child ticket is closed.",
     );
+    expect(
+      screen.getByRole("button", { name: "Close" }).closest(".mantine-Stack-root"),
+    ).toContainElement(failure);
   });
 });
 

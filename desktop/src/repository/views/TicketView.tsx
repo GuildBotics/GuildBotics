@@ -15,9 +15,10 @@ import {
 } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Pencil } from "lucide-react";
-import { useCallback, useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { isApiError } from "../../api/client";
 import * as api from "../api/endpoints";
+import { saveText, type TextSnapshot } from "../api/saveText";
 import { LANES, type Lane, type Reaction, type Ticket, type TicketRef } from "../api/types";
 import {
   ComposeForm,
@@ -43,22 +44,25 @@ import {
   usePeople,
 } from "../query/hooks";
 import { keys } from "../query/keys";
-import { ServiceLink } from "../router/Router";
+import { Link, ServiceLink } from "../router/Router";
 import { href } from "../router/routes";
 import { labelOf, Relations, relationRefusal } from "./ticket/Relations";
 import { RepositoryField } from "./ticket/RepositoryField";
 import { TicketComment } from "./ticket/TicketComment";
 import { TicketLink, TicketOpener } from "./ticket/TicketLink";
+import { useDeleteTicket } from "./ticket/useDeleteTicket";
+
+type TextEdit = { field: "title" | "body"; value: string; original: TextSnapshot };
 
 /** A ticket: its page, or, in a `drawer` over a page, whose URL it does not take: then it offers its own to copy. */
 export function TicketView({
   repo,
   ticketKey,
-  drawer,
+  closeDrawer,
 }: {
   repo: string;
   ticketKey: string;
-  drawer?: boolean;
+  closeDrawer?: () => void;
 }) {
   const navigate = useNavigate();
   const t = useT();
@@ -69,7 +73,12 @@ export function TicketView({
   const comments = useTicketComments(repo, ticketKey);
   const pulls = useTicketPulls(repo, ticketKey);
   const kindOf = useMemberKinds();
-  const [editingBody, setEditingBody] = useState(false);
+  const [bodyEdit, setBodyEdit] = useState<TextSnapshot | null>(null);
+  const taskFlow = href.workspace(repo.split("/")[0] ?? "");
+  const remove = useDeleteTicket(
+    { repository: repo, key: ticketKey },
+    closeDrawer ?? (() => navigate(taskFlow, { replace: true })),
+  );
   const refresh = () => void client.invalidateQueries({ queryKey: keys.ticket(repo, ticketKey) });
   const refreshBoards = () => void client.invalidateQueries({ queryKey: ["board"] });
   const people = usePeople();
@@ -84,7 +93,18 @@ export function TicketView({
     onSettled: refresh,
   });
   const update = useMutation({
-    mutationFn: (patch: api.TicketPatch) => api.tickets.update(repo, ticketKey, patch),
+    mutationFn: (change: api.TicketPatch | TextEdit) => {
+      if (!("field" in change)) return api.tickets.update(repo, ticketKey, change);
+      const { field, value, original } = change;
+      return saveText(
+        original,
+        (revision) => api.tickets.update(repo, ticketKey, { [field]: value, revision }),
+        async () => {
+          const latest = await api.tickets.get(repo, ticketKey);
+          return { value: latest[field], revision: latest.revision };
+        },
+      );
+    },
     onSuccess: (res) => client.setQueryData(keys.ticket(repo, ticketKey), res.ticket),
     onError: (err) => {
       if (isApiError(err, "conflict")) refresh();
@@ -115,10 +135,10 @@ export function TicketView({
   const opener = useContext(TicketOpener);
   const relocate = useCallback(
     (at: Ticket) =>
-      drawer && opener
+      closeDrawer && opener
         ? opener(at.repository, at.key)
         : navigate(href.ticket(at.repository, at.key), { replace: true }),
-    [drawer, navigate, opener],
+    [closeDrawer, navigate, opener],
   );
   const moved =
     ticket.data && (ticket.data.repository !== repo || ticket.data.key !== ticketKey)
@@ -131,21 +151,36 @@ export function TicketView({
   if (ticket.isPending || moved) return <Loading />;
   if (ticket.isError) return <ErrorMessage error={ticket.error} />;
   const tk = ticket.data;
-  // The revision read when editing began makes a stale edit fail with 409.
-  const save = (patch: api.TicketPatch) => update.mutateAsync({ ...patch, revision: tk.revision });
+  const updateError = (field: keyof api.TicketPatch) => {
+    const change = update.variables;
+    return update.isError &&
+      change &&
+      ("field" in change ? change.field === field : field in change) ? (
+      <TicketError error={update.error} />
+    ) : null;
+  };
 
   return (
     <Stack gap="lg">
       <Header
+        back={!closeDrawer && <Link to={taskFlow}>{t("nav.relations")}</Link>}
+        grow
         title={
-          <Group gap={4} wrap="nowrap" align="center">
+          <Group gap={4} wrap="nowrap" align="center" w="100%">
             <EditableTitle
               prefix={`#${tk.key}`}
               value={tk.title}
               pending={update.isPending}
-              onSave={(title) => save({ title })}
+              onSave={(value) =>
+                update.mutateAsync({
+                  field: "title",
+                  value,
+                  original: { value: tk.title, revision: tk.revision },
+                })
+              }
+              error={updateError("title")}
             />
-            {drawer && <CopyButton value={tk.url} label={t("ticket.copyUrl")} />}
+            {closeDrawer && <CopyButton value={tk.url} label={t("ticket.copyUrl")} />}
           </Group>
         }
         meta={
@@ -163,37 +198,53 @@ export function TicketView({
           </>
         }
         action={
-          <AssigneePicker
-            current={tk.assignee?.name ?? null}
-            people={people}
-            disabled={assignee.isPending}
-            onChoose={(name) => assignee.mutate(name)}
-          />
+          <Stack gap="xs" maw="16rem">
+            <Group gap="xs" justify="flex-end">
+              <CloseButton
+                ticket={tk}
+                pending={update.isPending || remove.pending}
+                onChange={update.mutate}
+              />
+              {remove.allowed && (
+                <Button
+                  color="danger"
+                  disabled={remove.pending || update.isPending}
+                  onClick={remove.confirm}
+                >
+                  {t("ticket.delete")}
+                </Button>
+              )}
+            </Group>
+            {updateError("state")}
+            {remove.error && <ErrorMessage error={remove.error} />}
+          </Stack>
         }
       />
-      {update.isError && <TicketError error={update.error} />}
-      {assignee.isError && <ErrorMessage error={assignee.error} />}
 
       <div className="detail">
         <Stack gap="md">
           <Post
             head={
               <PostHead author={tk.author} kind={kindOf(tk.author)} at={tk.created_at}>
-                {!editingBody && (
-                  <EditPencil label={t("ticket.editBody")} onClick={() => setEditingBody(true)} />
+                {bodyEdit === null && (
+                  <EditPencil
+                    label={t("ticket.editBody")}
+                    onClick={() => setBodyEdit({ value: tk.body, revision: tk.revision })}
+                  />
                 )}
               </PostHead>
             }
           >
-            {editingBody ? (
+            {bodyEdit !== null ? (
               <BodyEditor
-                value={tk.body}
+                value={bodyEdit.value}
                 pending={update.isPending}
                 attachTo={repo}
-                onCancel={() => setEditingBody(false)}
-                onSave={(body) =>
-                  void save({ body }).then(
-                    () => setEditingBody(false),
+                onCancel={() => setBodyEdit(null)}
+                error={updateError("body")}
+                onSave={(value) =>
+                  void update.mutateAsync({ field: "body", value, original: bodyEdit }).then(
+                    () => setBodyEdit(null),
                     () => undefined,
                   )
                 }
@@ -208,11 +259,16 @@ export function TicketView({
           </Post>
 
           <Card component="section" aria-label={t("ticket.comments")} p="lg">
+            <Header order={4} title={t("ticket.comments")} />
             <div className="timeline">
               {comments.isPending ? (
                 <Loading />
               ) : comments.isError ? (
                 <ErrorMessage error={comments.error} />
+              ) : comments.data.items.length === 0 ? (
+                <Text size="sm" c="dimmed">
+                  {t("ticket.noComments")}
+                </Text>
               ) : (
                 comments.data.items.map((c) => (
                   <TicketComment
@@ -221,11 +277,11 @@ export function TicketView({
                     ticketKey={ticketKey}
                     comment={c}
                     kind={kindOf(c.author)}
+                    reactionError={react.variables?.id === c.id ? react.error : null}
                     onReact={(reaction, on) => react.mutate({ id: c.id, reaction, on })}
                   />
                 ))
               )}
-              {react.isError && <ErrorMessage error={react.error} />}
               <ComposeForm
                 label={t("comment.new")}
                 submitLabel={t("comment.submit")}
@@ -239,8 +295,21 @@ export function TicketView({
         </Stack>
 
         <aside className="detail-side">
-          <Card p="md">
+          <Card p="lg" component="section" aria-label={t("ticket.settings")}>
+            <Header order={4} title={t("ticket.settings")} />
             <Stack gap="md">
+              <Stack gap={4} align="flex-start">
+                <Text size="sm" fw={500}>
+                  {t("ticket.assignee")}
+                </Text>
+                <AssigneePicker
+                  current={tk.assignee?.name ?? null}
+                  people={people}
+                  disabled={assignee.isPending}
+                  onChoose={assignee.mutate}
+                />
+                {assignee.isError && <ErrorMessage error={assignee.error} />}
+              </Stack>
               <RepositoryField ticket={tk} onMoved={relocate} />
               <Select
                 label={t("ticket.lane")}
@@ -251,7 +320,7 @@ export function TicketView({
                 data={LANES.map((l) => ({ value: l, label: t(`lane.${l}`) }))}
               />
               {place.isError && <TicketError error={place.error} />}
-              <Stack gap={6}>
+              <Stack gap={6} role="group" aria-label={t("ticket.labels")}>
                 <Text size="sm" fw={500}>
                   {t("ticket.labels")}
                 </Text>
@@ -260,7 +329,7 @@ export function TicketView({
                     {t("ticket.noLabelsDefined")}
                   </Text>
                 ) : (
-                  <Group gap={6} role="group" aria-label={t("ticket.labels")}>
+                  <Group gap={6}>
                     {(repoQuery.data?.labels ?? tk.labels).map((l) => (
                       <Chip
                         key={l}
@@ -276,25 +345,31 @@ export function TicketView({
                     ))}
                   </Group>
                 )}
+                {repoQuery.isError && <ErrorMessage error={repoQuery.error} />}
+                {updateError("add_labels") ?? updateError("remove_labels")}
               </Stack>
-              <Switch
-                label={t("ticket.interactive")}
-                description={
-                  tk.interactive_ancestor ? (
-                    <InheritedInteractive ancestor={tk.interactive_ancestor} ticket={tk} />
-                  ) : (
-                    t("ticket.interactiveHelp")
-                  )
-                }
-                checked={tk.interactive || tk.interactive_ancestor !== null}
-                disabled={update.isPending || tk.interactive_ancestor !== null}
-                onChange={(e) => update.mutate({ interactive: e.currentTarget.checked })}
-              />
+              <Stack gap={4}>
+                <Switch
+                  label={t("ticket.interactive")}
+                  description={
+                    tk.interactive_ancestor ? (
+                      <InheritedInteractive ancestor={tk.interactive_ancestor} ticket={tk} />
+                    ) : (
+                      t("ticket.interactiveHelp")
+                    )
+                  }
+                  checked={tk.interactive || tk.interactive_ancestor !== null}
+                  disabled={update.isPending || tk.interactive_ancestor !== null}
+                  onChange={(e) => update.mutate({ interactive: e.currentTarget.checked })}
+                />
+                {updateError("interactive")}
+              </Stack>
               {repoQuery.data?.upstream && (
                 <UpstreamIssueField
                   host={repoQuery.data.upstream.host}
                   ticket={tk}
                   pending={update.isPending}
+                  error={updateError("upstream_issue")}
                   onSave={(url) => update.mutateAsync({ upstream_issue: url })}
                 />
               )}
@@ -303,10 +378,8 @@ export function TicketView({
 
           <Relations ticket={tk} />
 
-          <Card p="md" component="section" aria-label={t("ticket.linkedPulls")}>
-            <Text fw={700} mb="xs">
-              {t("ticket.linkedPulls")}
-            </Text>
+          <Card p="lg" component="section" aria-label={t("ticket.linkedPulls")}>
+            <Header order={4} title={t("ticket.linkedPulls")} />
             {pulls.isPending ? (
               <Loading />
             ) : pulls.isError ? (
@@ -339,12 +412,6 @@ export function TicketView({
               </Stack>
             )}
           </Card>
-
-          <CloseButton
-            ticket={tk}
-            pending={update.isPending}
-            onChange={(patch) => update.mutate(patch)}
-          />
         </aside>
       </div>
     </Stack>
@@ -374,7 +441,6 @@ function CloseButton({
     return (
       <Button
         variant="default"
-        fullWidth
         disabled={pending}
         onClick={() => onChange({ state: "open", state_reason: null })}
       >
@@ -423,11 +489,13 @@ function UpstreamIssueField({
   ticket,
   pending,
   onSave,
+  error,
 }: {
   host: string;
   ticket: Ticket;
   pending: boolean;
   onSave: (url: string | null) => Promise<unknown>;
+  error: ReactNode;
 }) {
   const t = useT();
   const [editing, setEditing] = useState<string | null>(null);
@@ -445,7 +513,7 @@ function UpstreamIssueField({
               target="_blank"
               rel="noopener noreferrer"
               size="sm"
-              style={{ overflowWrap: "anywhere" }}
+              style={{ overflowWrap: "anywhere", minWidth: 0 }}
             >
               {issueLabel(ticket.upstream_issue)}
             </Anchor>
@@ -495,6 +563,7 @@ function UpstreamIssueField({
             {t("common.save")}
           </Button>
         </Group>
+        {error}
       </Stack>
     </form>
   );

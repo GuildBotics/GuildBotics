@@ -56,7 +56,7 @@ export function TicketDrawer({ children }: { children: ReactNode }) {
                 key={`${ticket.repo}#${ticket.key}`}
                 repo={ticket.repo}
                 ticketKey={ticket.key}
-                drawer
+                closeDrawer={close}
               />
             )}
           </Drawer.Body>

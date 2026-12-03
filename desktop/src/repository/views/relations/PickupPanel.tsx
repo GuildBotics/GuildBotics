@@ -1,9 +1,19 @@
 // The pickup order beside the task flow: an agent's ready tickets in the order
 // it takes them up, reordered by dragging a row or with the keyboard.
 
-import { ActionIcon, Badge, Group, NativeSelect, Text } from "@mantine/core";
+import { ActionIcon, NativeSelect, Text } from "@mantine/core";
 import { X } from "lucide-react";
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { Header } from "../../../ui/Header";
+import { StateBadge, shownName } from "../../components/common";
 import { ticketRef, type Card } from "../../api/types";
 import { type Translate, useT } from "../../i18n";
 import { arrange, nextPickup, stepped, type PickupRow, type Stuck } from "./pickup";
@@ -36,9 +46,29 @@ export interface Drop {
 export const reasonText = (stuck: readonly Stuck[], t: Translate) =>
   stuck.map((r) => t(`pickup.why.${r.why}`, { ticket: r.ticket })).join(t("pickup.and"));
 
+function waitText(row: PickupRow, t: Translate) {
+  if (row.stuck.length) return t("pickup.stuck", { reason: reasonText(row.stuck, t) });
+  if (!row.waits.length) return "";
+  return t("pickup.waits", {
+    blockers: row.waits
+      .map(
+        (w) =>
+          t("pickup.waitFor", { ticket: w.ticket }) +
+          ("lane" in w && w.assignee
+            ? t("pickup.waitDetails", {
+                assignee: shownName(w.assignee),
+                lane: t(`lane.${w.lane}`),
+              })
+            : ""),
+      )
+      .join(t("pickup.and")),
+  });
+}
+
 export function PickupPanel({
   assignees,
   assignee,
+  feedback,
   rows,
   current,
   cards,
@@ -54,6 +84,7 @@ export function PickupPanel({
   /** The assignees with a pickup order, as named in the chooser. */
   assignees: { value: string; label: string }[];
   assignee: string;
+  feedback: ReactNode;
   rows: PickupRow[];
   /** The row of the card whose tag opened the panel. */
   current: string | null;
@@ -75,6 +106,7 @@ export function PickupPanel({
   const next = nextPickup(rows);
   const [moving, setMovingState] = useState<Moving | null>(null);
   const movingRef = useRef<Moving | null>(null);
+  const [inspected, inspect] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const rowEls = useRef(new Map<string, HTMLLIElement>());
   const setMoving = (m: Moving | null) => {
@@ -138,6 +170,12 @@ export function PickupPanel({
       } else if (m.moved === ref) drop();
       return;
     }
+    if (e.key === "Enter" && !m) {
+      e.preventDefault();
+      inspect(ref);
+      if (!hidden(ref)) onPoint(ref);
+      return;
+    }
     if (!m?.keyboard) return;
     if (e.key === "Escape") {
       // Cancels the move only, not the panel.
@@ -166,21 +204,22 @@ export function PickupPanel({
 
   return (
     <aside className="pickup-panel" aria-label={t("pickup.title")}>
-      <Group className="pickup-head" justify="space-between" wrap="nowrap" gap="xs">
-        <Text fw={600} size="sm">
-          {t("pickup.title")}
-        </Text>
-        <ActionIcon
-          variant="subtle"
-          color="gray"
-          size="sm"
-          aria-label={t("pickup.close")}
-          title={t("pickup.close")}
-          onClick={onClose}
-        >
-          <X size={16} />
-        </ActionIcon>
-      </Group>
+      <Header
+        order={4}
+        title={t("pickup.title")}
+        action={
+          <ActionIcon
+            variant="subtle"
+            color="neutral"
+            size="sm"
+            aria-label={t("pickup.close")}
+            title={t("pickup.close")}
+            onClick={onClose}
+          >
+            <X size={16} />
+          </ActionIcon>
+        }
+      />
       <NativeSelect
         className="pickup-assignee"
         size="xs"
@@ -191,12 +230,12 @@ export function PickupPanel({
         onChange={(e) => onAssignee(e.currentTarget.value)}
       />
       {rows.length === 0 ? (
-        <Text size="sm" c="dimmed" className="pickup-empty">
+        <Text size="sm" c="dimmed" className="empty-row">
           {t("pickup.empty")}
         </Text>
       ) : (
         <ol
-          className="pickup-list"
+          className="list pickup-list"
           aria-label={t("pickup.list", {
             name: assignees.find((a) => a.value === assignee)?.label ?? assignee,
           })}
@@ -214,82 +253,93 @@ export function PickupPanel({
           }}
         >
           {rows.map((row) => {
-            const parent = row.card.parent;
+            const wait = waitText(row, t);
             const away = hidden(row.ref);
             return (
-              <li
-                key={row.ref}
-                ref={(el) => {
-                  if (el) rowEls.current.set(row.ref, el);
-                  else rowEls.current.delete(row.ref);
-                }}
-                className={[
-                  "pickup-row",
-                  row.ref === current && "current",
-                  moving?.moved === row.ref && "moving",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                tabIndex={0}
-                draggable={!disabled}
-                aria-current={row.ref === current ? "true" : undefined}
-                onMouseEnter={() => onHighlight(away ? null : row.ref)}
-                onMouseLeave={() => onHighlight(null)}
-                onFocus={() => onHighlight(away ? null : row.ref)}
-                onBlur={() => onHighlight(null)}
-                onClick={() => !away && onPoint(row.ref)}
-                onKeyDown={onKeyDown(row.ref)}
-                onDragStart={(e) => {
-                  e.dataTransfer.setData("text/plain", row.ref);
-                  e.dataTransfer.effectAllowed = "move";
-                  setMoving(start(row.ref, false));
-                }}
-                onDragOver={onDragOver(row.ref)}
-                onDragEnd={() => movingRef.current && cancel()}
-              >
-                <span className="pickup-number">{row.n}</span>
-                {row.stuck.length > 0 && (
-                  <span className="pickup-stuck">
-                    {t("pickup.stuck", { reason: reasonText(row.stuck, t) })}
+              <Fragment key={row.ref}>
+                <li
+                  ref={(el) => {
+                    if (el) rowEls.current.set(row.ref, el);
+                    else rowEls.current.delete(row.ref);
+                  }}
+                  className={[
+                    "list-row pickup-row",
+                    row.ref === current && "current",
+                    moving?.moved === row.ref && "moving",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  tabIndex={0}
+                  draggable={!disabled}
+                  aria-current={row.ref === current ? "true" : undefined}
+                  onMouseEnter={() => onHighlight(away ? null : row.ref)}
+                  onMouseLeave={() => onHighlight(null)}
+                  onFocus={() => onHighlight(away ? null : row.ref)}
+                  onBlur={() => onHighlight(null)}
+                  onClick={() => {
+                    inspect(row.ref);
+                    if (!away) onPoint(row.ref);
+                  }}
+                  onKeyDown={onKeyDown(row.ref)}
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData("text/plain", row.ref);
+                    e.dataTransfer.effectAllowed = "move";
+                    setMoving(start(row.ref, false));
+                  }}
+                  onDragOver={onDragOver(row.ref)}
+                  onDragEnd={() => movingRef.current && cancel()}
+                >
+                  <Text span size="sm" className="pickup-number">
+                    {row.n}
+                  </Text>
+                  <Text span size="sm" truncate className="pickup-ticket">
+                    <span className="key">{row.ref}</span> {row.card.title}
+                  </Text>
+                  <span>
+                    {row === next && <StateBadge tone="info">{t("pickup.next")}</StateBadge>}
                   </span>
+                  <Text span size="xs" c="dimmed" truncate className="pickup-note">
+                    {wait && (
+                      <span className={row.stuck.length ? "pickup-stuck" : "pickup-waits"}>
+                        {wait}
+                      </span>
+                    )}
+                    {row.card.parent &&
+                      `${wait ? t("pickup.sentence") : ""}${t("pickup.parent", { ticket: ticketRef(row.card.parent) })}`}
+
+                    {away &&
+                      `${wait || row.card.parent ? t("pickup.sentence") : ""}${t("pickup.filtered")}`}
+                  </Text>
+                </li>
+                {row.ref === inspected && (
+                  <li className="pickup-detail" role="presentation">
+                    <Text size="sm">
+                      {row.ref} {row.card.title}
+                    </Text>
+                    {wait && (
+                      <Text size="xs" c="dimmed">
+                        {wait}
+                      </Text>
+                    )}
+                    {row.card.parent && (
+                      <Text size="xs" c="dimmed">
+                        {t("pickup.parent", { ticket: ticketRef(row.card.parent) })}{" "}
+                        {row.card.parent.title}
+                      </Text>
+                    )}
+                    {away && (
+                      <Text size="xs" c="dimmed">
+                        {t("pickup.filtered")}
+                      </Text>
+                    )}
+                  </li>
                 )}
-                {row.stuck.length === 0 && row.waits.length > 0 && (
-                  <span className="pickup-waits">
-                    {t("pickup.waits", {
-                      blockers: row.waits
-                        .map(
-                          (w) =>
-                            t("pickup.waitFor", { ticket: w.ticket }) +
-                            ("lane" in w && w.assignee
-                              ? t("pickup.waitDetails", {
-                                  assignee: w.assignee,
-                                  lane: t(`lane.${w.lane}`),
-                                })
-                              : ""),
-                        )
-                        .join(t("pickup.and")),
-                    })}
-                  </span>
-                )}
-                {row === next && (
-                  <Badge size="xs" variant="light">
-                    {t("pickup.next")}
-                  </Badge>
-                )}
-                <span className="pickup-ticket">
-                  <span className="key">{row.ref}</span> {row.card.title}
-                </span>
-                {parent && (
-                  <span className="pickup-parent">
-                    {t("pickup.parent", { ticket: ticketRef(parent) })} {parent.title}
-                  </span>
-                )}
-                {away && <span className="pickup-hidden">{t("pickup.filtered")}</span>}
-              </li>
+              </Fragment>
             );
           })}
         </ol>
       )}
+      {feedback}
       <p className="visually-hidden" aria-live="polite">
         {said}
       </p>

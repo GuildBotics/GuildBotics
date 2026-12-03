@@ -5,6 +5,7 @@ import { FileDiff } from "lucide-react";
 import { useState } from "react";
 import { isApiError } from "../../api/client";
 import * as api from "../api/endpoints";
+import { saveText, type TextSnapshot } from "../api/saveText";
 import { ErrorMessage, Loading, Post, PostHead, Refusal, StateBadge } from "../components/common";
 import { BodyEditor, EditableTitle, EditPencil } from "../components/Editable";
 import { Markdown } from "../components/Markdown";
@@ -30,8 +31,6 @@ import { FilesDrawer } from "./pull/FilesDrawer";
 import { MergeCard, PublishCard } from "./pull/Landing";
 import { LandingJourney } from "./pull/LandingStatus";
 import { Tickets } from "./pull/Tickets";
-
-type TextSnapshot = { value: string; revision: number };
 
 export function PullView({
   repo,
@@ -59,7 +58,7 @@ export function PullView({
   const people = usePeople();
 
   const updateText = useMutation({
-    mutationFn: async ({
+    mutationFn: ({
       field,
       value,
       original,
@@ -67,20 +66,15 @@ export function PullView({
       field: "title" | "body";
       value: string;
       original: TextSnapshot;
-    }) => {
-      const save = (revision: number) =>
-        api.pulls.update(repo, number, { [field]: value, revision });
-      try {
-        return await save(original.revision);
-      } catch (error) {
-        if (!isApiError(error, "conflict")) throw error;
-        // The revision covers the whole PR. Retry only if this text is still
-        // the one the editor opened, and guard the retry against another write.
-        const latest = await api.pulls.get(repo, number);
-        if (latest[field] !== original.value || latest.revision === original.revision) throw error;
-        return save(latest.revision);
-      }
-    },
+    }) =>
+      saveText(
+        original,
+        (revision) => api.pulls.update(repo, number, { [field]: value, revision }),
+        async () => {
+          const latest = await api.pulls.get(repo, number);
+          return { value: latest[field], revision: latest.revision };
+        },
+      ),
     onSuccess: (p) => client.setQueryData(keys.pull(repo, number), p),
     onSettled: () => client.invalidateQueries({ queryKey: keys.pull(repo, number) }),
   });
