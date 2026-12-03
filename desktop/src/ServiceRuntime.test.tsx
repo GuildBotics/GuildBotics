@@ -85,7 +85,11 @@ beforeEach(() => {
   getConfigStatusMock.mockReset().mockResolvedValue(configStatus());
   getTeamMock.mockReset().mockResolvedValue({
     project: { name: "Demo", language_code: "en", language_name: "English" },
-    members: [{ person_id: "alice", name: "Alice", is_active: true, roles: ["developer"] }],
+    members: [
+      { person_id: "alice", name: "Alice", is_active: true, roles: ["developer"] },
+      { person_id: "bob", name: " ", is_active: true, roles: [] },
+      { person_id: "carol", name: "Carol", is_active: true, roles: [] },
+    ],
     default_person_id: "alice",
   });
   getMemberPullRequestsMock.mockReset().mockResolvedValue({});
@@ -118,7 +122,7 @@ describe("Service Runtime screen", () => {
       });
       const user = userEvent.setup();
       renderApp("/service");
-      await screen.findByRole("heading", { name: t("service.title") });
+      await screen.findByRole("heading", { name: t("app.nav.service") });
       const sidebar = within(screen.getByRole("complementary"));
       const language = sidebar.getByRole("combobox", { name: t("app.language.label") });
       const name = tag ?? sha.slice(0, 8);
@@ -149,7 +153,7 @@ describe("Service Runtime screen", () => {
 
   it("keeps sidebar runtime indicators hidden while stopped", async () => {
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     expect(
       screen.queryByRole("status", { name: t("app.navStatus.service.running") }),
@@ -175,7 +179,7 @@ describe("Service Runtime screen", () => {
       }),
     );
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     expect(
       await screen.findByRole("status", { name: t("app.navStatus.service.running") }),
@@ -201,7 +205,7 @@ describe("Service Runtime screen", () => {
       }),
     );
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     expect(
       await screen.findByRole("status", { name: t("app.navStatus.service.stopping") }),
@@ -298,9 +302,32 @@ describe("Service Runtime screen", () => {
     act(() => failSave());
     rerender(appTree("/service"));
 
-    expect(await screen.findByText(t("service.saveError"))).toBeInTheDocument();
-    expect(screen.getByText("disk full")).toBeInTheDocument();
+    const events = within(
+      await screen.findByRole("region", { name: t("overview.eventsCard.title") }),
+    );
+    expect(await events.findByText(t("service.saveError"))).toBeInTheDocument();
+    expect(events.getByText("disk full")).toBeInTheDocument();
     await waitFor(() => expect(eventsSwitch()).toBeChecked());
+  });
+
+  it("keeps a failed save beside its field after another field saves", async () => {
+    updateServiceSettingsMock.mockRejectedValueOnce(new Error("save failed"));
+    const user = userEvent.setup();
+    renderApp("/service");
+    await waitFor(() => expect(eventsSwitch()).toBeEnabled());
+    await user.click(eventsSwitch());
+    const events = within(panelFor(t("overview.eventsCard.title")));
+    expect(await events.findByText("save failed")).toBeInTheDocument();
+
+    const keepAwake = screen.getByRole("switch", { name: t("service.keepAwake.title") });
+    await user.click(keepAwake);
+    await waitFor(() => expect(saved.keep_awake).toBe(true));
+    expect(events.getByText("save failed")).toBeInTheDocument();
+    expect(within(panelFor(t("service.keepAwake.title"))).queryByRole("alert")).toBeNull();
+
+    await user.click(eventsSwitch());
+    await waitFor(() => expect(saved.event_queue).toBe(false));
+    expect(events.queryByText("save failed")).toBeNull();
   });
 
   it("does not let a read already under way undo a change", async () => {
@@ -395,8 +422,9 @@ describe("Service Runtime screen", () => {
 
     await user.click(keepAwake);
 
-    expect(await screen.findByText(t("service.saveError"))).toBeInTheDocument();
-    expect(screen.getByText("disk full")).toBeInTheDocument();
+    const keepAwakeSection = within(panelFor(t("service.keepAwake.title")));
+    expect(await keepAwakeSection.findByText(t("service.saveError"))).toBeInTheDocument();
+    expect(keepAwakeSection.getByText("disk full")).toBeInTheDocument();
     await waitFor(() => expect(keepAwake).toBeChecked());
   });
 
@@ -404,14 +432,16 @@ describe("Service Runtime screen", () => {
     getServiceSettingsMock.mockRejectedValue(new Error("service.yml: broken"));
     renderApp("/service");
 
-    expect(await screen.findByText(t("service.loadError"))).toBeInTheDocument();
+    const error = await screen.findByText(t("service.loadError"));
+    const card = panelFor(t("overview.routineSourceCard.title")).closest(".mantine-Card-root");
+    expect(card).toContainElement(error);
     expect(screen.getByText("service.yml: broken")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: t("overview.start") })).toBeDisabled();
   });
 
   it("keeps diagnostics settings off the service screen", async () => {
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     expect(screen.queryByText(t("diagnostics.runtimeDebug.title"))).not.toBeInTheDocument();
     expect(screen.queryByText(t("diagnostics.transcripts.title"))).not.toBeInTheDocument();
@@ -437,7 +467,7 @@ describe("Service Runtime screen", () => {
   it("disables start and shows a setup link when project config is missing", async () => {
     getConfigStatusMock.mockResolvedValue(configStatus({ project_file_exists: false }));
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     await waitFor(() =>
       expect(screen.getByRole("button", { name: t("overview.start") })).toBeDisabled(),
@@ -508,7 +538,7 @@ describe("Service Runtime screen", () => {
       }),
     );
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     await screen.findByRole("button", { name: t("overview.stop") });
     expect(screen.getAllByText(t("overview.runtimeStates.running")).length).toBeGreaterThan(0);
@@ -521,7 +551,7 @@ describe("Service Runtime screen", () => {
           {
             id: "work-1",
             source: "manual",
-            person_id: "aiko",
+            person_id: "alice",
             command: "demo",
             started_at: "2026-07-05T00:00:00Z",
           },
@@ -529,19 +559,27 @@ describe("Service Runtime screen", () => {
       }),
     );
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     expect(await screen.findByRole("button", { name: t("overview.stop") })).toBeEnabled();
     expect(screen.getByText(t("overview.activeWork.title"))).toBeInTheDocument();
     expect(
       screen.getByText(
         t("overview.activeWork.item", {
-          person: "aiko",
           source: t("overview.activeWork.sources.manual"),
           command: "demo",
         }),
       ),
     ).toBeInTheDocument();
+    const person = await screen.findByText("Alice");
+    expect(person.parentElement?.querySelector("img")).toHaveAttribute(
+      "src",
+      expect.stringContaining("/alice"),
+    );
+    expect(
+      screen.getByText(t("overview.activeWork.title")).closest("section")?.querySelector("time"),
+    ).toHaveAttribute("datetime", "2026-07-05T00:00:00Z");
+    expect(screen.queryByText("alice", { exact: true })).toBeNull();
   });
 
   it("shows scheduled/routine sources as stopped when only event queue workers are active", async () => {
@@ -560,7 +598,7 @@ describe("Service Runtime screen", () => {
       }),
     );
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     const sourcePanel = panelFor(t("overview.routineSourceCard.title"));
     expect(
@@ -585,7 +623,7 @@ describe("Service Runtime screen", () => {
       }),
     );
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     await waitFor(() =>
       expect(screen.getAllByText(t("overview.runtimeStates.failed")).length).toBeGreaterThan(0),
@@ -593,51 +631,100 @@ describe("Service Runtime screen", () => {
     expect(screen.getAllByText("worker crashed").length).toBeGreaterThan(0);
   });
 
-  it("surfaces a chat auth failure with the affected member id in the events card", async () => {
+  it("surfaces a chat auth failure with the affected member name in the events card", async () => {
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
         events: runtimeUnit("events", {
           state: "running",
           running: true,
           events_auth_failed_count: 1,
-          events_auth_failed_persons: ["yuki"],
+          events_auth_failed_persons: ["alice"],
           events_chat_provider: "slack",
           member_routines: [],
         }),
       }),
     );
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     expect(await screen.findByText(t("overview.eventsCard.authFailedTitle"))).toBeInTheDocument();
-    expect(
-      screen.getByText(t("overview.eventsCard.authFailedBody", { persons: "yuki" })),
-    ).toBeInTheDocument();
+    const events = within(panelFor(t("overview.eventsCard.title")));
+    expect(events.getByText(t("overview.eventsCard.authFailedBody"))).toBeInTheDocument();
+    expect(await events.findByText("Alice")).toBeInTheDocument();
+    expect(events.queryByText("alice", { exact: true })).toBeNull();
   });
 
-  it("surfaces missing chat credentials with the affected member id in the events card", async () => {
+  it("surfaces missing chat credentials with the affected member name in the events card", async () => {
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
         events: runtimeUnit("events", {
           state: "running",
           running: true,
           events_missing_credential_count: 1,
-          events_missing_credential_persons: ["yuki"],
+          events_missing_credential_persons: ["alice"],
           events_chat_provider: "slack",
           member_routines: [],
         }),
       }),
     );
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     expect(
       await screen.findByText(t("overview.eventsCard.missingCredentialTitle")),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(t("overview.eventsCard.missingCredentialBody", { persons: "yuki" })),
-    ).toBeInTheDocument();
+    const events = within(panelFor(t("overview.eventsCard.title")));
+    expect(events.getByText(t("overview.eventsCard.missingCredentialBody"))).toBeInTheDocument();
+    expect(await events.findByText("Alice")).toBeInTheDocument();
+    expect(events.queryByText("alice", { exact: true })).toBeNull();
     expect(screen.queryByText(t("overview.eventsCard.authFailedTitle"))).not.toBeInTheDocument();
+  });
+
+  it("identifies members by ID throughout the service screen when the team cannot load", async () => {
+    getTeamMock.mockRejectedValue(new Error("team unavailable"));
+    getSchedulerStatusMock.mockResolvedValue(
+      runtimeStatus({
+        scheduler: runtimeUnit("scheduler", { state: "running", running: true }),
+        events: runtimeUnit("events", {
+          state: "running",
+          running: true,
+          events_auth_failed_count: 1,
+          events_auth_failed_persons: ["chat-auth"],
+          events_missing_credential_count: 1,
+          events_missing_credential_persons: ["chat-token"],
+        }),
+        active_works: [
+          {
+            id: "work-1",
+            source: "manual",
+            person_id: "working-agent",
+            command: "demo",
+            started_at: "2026-07-05T00:00:00Z",
+          },
+          {
+            id: "work-2",
+            source: "manual",
+            person_id: "",
+            command: "anonymous-demo",
+            started_at: "2026-07-05T00:00:00Z",
+          },
+        ],
+      }),
+    );
+    getMemberPullRequestsMock.mockResolvedValue({
+      "pr-author": { count: 1, limit: 2, deferred: false },
+    });
+
+    renderApp("/service");
+
+    const count = await screen.findByText("1 / 2 open PRs");
+    expect.soft(count.closest("section")).toContainElement(screen.queryByText("pr-author"));
+    const eventSection = within(panelFor(t("overview.eventsCard.title")));
+    expect.soft(eventSection.queryByText("chat-auth")).toBeInTheDocument();
+    expect.soft(eventSection.queryByText("chat-token")).toBeInTheDocument();
+    const activeWork = screen.getByText(t("overview.activeWork.title")).closest("section");
+    expect.soft(activeWork).toContainElement(screen.queryByText("working-agent"));
+    expect(within(activeWork!).getAllByText(t("overview.unknown"))).toHaveLength(1);
   });
 
   it("shows the stop-timeout pending warning instead of an error", async () => {
@@ -651,7 +738,7 @@ describe("Service Runtime screen", () => {
       }),
     );
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     await waitFor(() =>
       expect(screen.getAllByText(t("overview.stopDelayHint")).length).toBeGreaterThan(0),
@@ -668,7 +755,7 @@ describe("Service Runtime screen", () => {
       }),
     );
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     await user.click(await screen.findByRole("button", { name: t("overview.forceStop") }));
 
@@ -679,11 +766,14 @@ describe("Service Runtime screen", () => {
     const user = userEvent.setup();
     startSchedulerMock.mockRejectedValue(new Error("start blew up"));
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     await user.click(screen.getByRole("button", { name: t("overview.start") }));
 
-    expect(await screen.findByText(t("overview.startError"))).toBeInTheDocument();
+    const error = await screen.findByText(t("overview.startError"));
+    const heading = screen.getByRole("heading", { name: t("app.nav.service") });
+    expect(heading.closest(".mantine-Stack-root")).toContainElement(error);
+    expect(error.closest(".mantine-Card-root")).toBeNull();
     expect(screen.getByText("start blew up")).toBeInTheDocument();
   });
 
@@ -696,18 +786,21 @@ describe("Service Runtime screen", () => {
       }),
     );
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     await user.click(await screen.findByRole("button", { name: t("overview.stop") }));
 
-    expect(await screen.findByText(t("overview.stopError"))).toBeInTheDocument();
+    const error = await screen.findByText(t("overview.stopError"));
+    const heading = screen.getByRole("heading", { name: t("app.nav.service") });
+    expect(heading.closest(".mantine-Stack-root")).toContainElement(error);
+    expect(error.closest(".mantine-Card-root")).toBeNull();
     expect(screen.getByText("stop blew up")).toBeInTheDocument();
   });
 
   it("resets chat receive state after confirming while stopped", async () => {
     const user = userEvent.setup();
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     const resetButton = await screen.findByRole("button", {
       name: t("overview.eventsCard.chatReset.action"),
@@ -736,7 +829,7 @@ describe("Service Runtime screen", () => {
       }),
     );
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     const resetButton = await screen.findByRole("button", {
       name: t("overview.eventsCard.chatReset.action"),
@@ -771,12 +864,12 @@ describe("App routing and layout", () => {
   it("redirects /overview to /service", async () => {
     renderApp("/overview");
 
-    expect(await screen.findByRole("heading", { name: t("service.title") })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: t("app.nav.service") })).toBeInTheDocument();
   });
 
   it("marks the active nav item based on the current route", async () => {
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     const serviceLink = screen.getByRole("link", { name: new RegExp(t("app.nav.service")) });
     expect(serviceLink).toHaveClass("active");
@@ -788,7 +881,7 @@ describe("App routing and layout", () => {
     const user = userEvent.setup();
     const changeSpy = vi.spyOn(i18n, "changeLanguage");
     renderApp("/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     await user.click(screen.getByRole("combobox", { name: t("app.language.label") }));
     await user.click(await screen.findByRole("option", { name: "日本語" }));
@@ -830,12 +923,7 @@ function eventsSwitch() {
 }
 
 function panelFor(title: string): HTMLElement {
-  const heading = screen.getByText(title);
-  const panel = heading.closest(".service-unit-panel");
-  if (!(panel instanceof HTMLElement)) {
-    throw new Error(`Unable to find service unit panel for ${title}`);
-  }
-  return panel;
+  return screen.getByRole("region", { name: title });
 }
 
 function runtimeStatus(overrides: Partial<RuntimeStatus> = {}): RuntimeStatus {
@@ -864,19 +952,16 @@ it("shows each member's counted PRs only while running and saves the shared limi
   renderApp("/service");
   await screen.findByText(t("overview.workerCard.title"));
   const card = within(panelFor(t("overview.workerCard.title")));
-  expect(await card.findByText(/Alice: 2 \/ 2 open PRs/)).toHaveTextContent(
-    t("service.pullRequestDeferred"),
-  );
-  expect(card.getByText(/bob: 1 \/ 2 open PRs/)).toHaveTextContent(
-    t("service.pullRequestAvailable"),
-  );
-  expect(
-    card.getByText("carol — Could not count open PRs. No connection was made to the service."),
-  ).toBeInTheDocument();
+  expect(await card.findByText("Alice")).toBeInTheDocument();
+  expect(card.getByText("2 / 2 open PRs")).toBeInTheDocument();
+  expect(card.getByText(t("service.pullRequestDeferred"))).toBeInTheDocument();
+  expect(card.getByText("bob", { exact: true })).toBeInTheDocument();
+  expect(card.getByText("1 / 2 open PRs")).toBeInTheDocument();
+  expect(card.getByText(t("service.pullRequestAvailable"))).toBeInTheDocument();
+  expect(card.getByText("Carol")).toBeInTheDocument();
+  expect(card.getByText("No connection was made to the service.")).toBeInTheDocument();
   const input = screen.getByRole("textbox", { name: t("service.openPullRequestLimit") });
-  expect(
-    screen.getByText(t("overview.workerCard.title")).closest(".service-unit-panel"),
-  ).toContainElement(input);
+  expect(panelFor(t("overview.workerCard.title"))).toContainElement(input);
   expect(input).toHaveAccessibleDescription(t("service.openPullRequestLimitDescription"));
   await user.clear(input);
   await user.type(input, "4");

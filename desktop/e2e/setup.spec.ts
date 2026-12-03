@@ -64,7 +64,7 @@ test("follows the README's initial setup, saves the workspace, and opens Service
     await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
     await page.getByRole("link", { name: "Service", exact: true }).click();
     await expect(page).toHaveURL(/\/service$/);
-    await expect(page.getByRole("heading", { name: "Service Runtime" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Service", exact: true })).toBeVisible();
     expect(readProject()).toMatchObject({
       language: "en",
       description: "E2E automation workspace",

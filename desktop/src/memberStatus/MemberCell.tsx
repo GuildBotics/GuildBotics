@@ -15,18 +15,20 @@ import {
   useMemberCliAgentUsage,
 } from "../cliAgent";
 
-import { MemberAvatar, shownName, StateBadge } from "../repository/components/common";
+import { ErrorMessage, MemberAvatar, shownName, StateBadge } from "../repository/components/common";
 
 type Member = TeamSummary["members"][number];
 
 export function MemberCell({
   member,
   observedLimit,
+  pullRequestError,
   otherWork,
   children,
 }: {
   member: Member;
   observedLimit?: MemberRateLimit;
+  pullRequestError?: string;
   otherWork: ReactNode[];
   children: ReactNode;
 }) {
@@ -93,7 +95,7 @@ export function MemberCell({
       </div>
       <div className="member-status-details" role="row" hidden={!expanded} id={detailsId}>
         {expanded && (
-          <div role="cell" aria-colspan={3}>
+          <div role="cell" aria-colspan={4}>
             <Stack gap="xs">
               <Text size="sm" style={{ overflowWrap: "anywhere" }}>
                 {name}
@@ -103,6 +105,7 @@ export function MemberCell({
                   {agent}
                 </Text>
               )}
+              {pullRequestError && <ErrorMessage message={pullRequestError} />}
               {limit && (
                 <div>
                   <StateBadge tone="warning">{status}</StateBadge>

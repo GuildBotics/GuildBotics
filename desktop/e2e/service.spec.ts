@@ -1,3 +1,4 @@
+import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 
@@ -18,7 +19,7 @@ const RUN_BUTTON = "Run";
 const STOP_BUTTON = "Stop";
 
 function panel(page: Page, title: string): Locator {
-  return page.locator(".service-unit-panel").filter({ hasText: title }).first();
+  return page.getByRole("region", { name: title, exact: true });
 }
 
 // Mantine renders the switch as a visually-hidden <input> with a visible track
@@ -32,7 +33,7 @@ async function setTarget(panelLocator: Locator, included: boolean): Promise<void
   await expect(panelLocator.page().getByRole("textbox", { name: /interval/i })).not.toHaveValue("");
   if ((await target.isChecked()) !== included) {
     await expect(target).toBeEnabled();
-    await panelLocator.locator(".service-unit-switch .mantine-Switch-track").click();
+    await panelLocator.locator(".mantine-Switch-track").click();
   }
   await expect(target).toBeChecked({ checked: included });
 }
@@ -50,7 +51,7 @@ test.beforeEach(async ({ page }) => {
   // screen only renders the Stop button while running, so this no-ops when the
   // runtime is already stopped.
   await page.goto("/service");
-  await expect(page.getByRole("heading", { name: "Service Runtime" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Service", exact: true })).toBeVisible();
   await ensureStopped(page);
 });
 
@@ -147,7 +148,7 @@ test("keeps warning bands at their content height on a long page and preserves t
 
 test("starts the events target, reaches running via real events, then stops", async ({ page }) => {
   await page.goto("/service");
-  await expect(page.getByRole("heading", { name: "Service Runtime" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Service", exact: true })).toBeVisible();
 
   const patrolPanel = panel(page, "Patrol commands");
   const eventsPanel = panel(page, "Event triggers");
@@ -173,28 +174,84 @@ test("starts the events target, reaches running via real events, then stops", as
   // panel title row (the "Stopped" field label below would otherwise collide).
   const stop = page.getByRole("button", { name: STOP_BUTTON });
   await expect(stop).toBeVisible({ timeout: 30_000 });
-  await expect(eventsPanel.locator(".service-unit-title").getByText("Running")).toBeVisible({
+  await expect(eventsPanel.getByText("Running", { exact: true })).toBeVisible({
     timeout: 30_000,
   });
   // The disabled patrol target never reaches a running state.
-  await expect(patrolPanel.locator(".service-unit-title").getByText("Running")).toHaveCount(0);
+  await expect(patrolPanel.getByText("Running", { exact: true })).toHaveCount(0);
 
   const workerPanel = panel(page, "Member workers");
-  await expect(workerPanel.getByText(/Local Agent: 0 \/ 2 open PRs/)).toContainText(
-    "New tickets allowed",
-  );
+  await expect(workerPanel.getByText("Local Agent", { exact: true })).toBeVisible();
+  await expect(workerPanel.getByText("0 / 2 open PRs", { exact: true })).toBeVisible();
+  await expect(workerPanel.getByText("New tickets allowed", { exact: true })).toBeVisible();
+
+  const serviceUrl = page.url();
+  await page.getByRole("link", { name: "Member status" }).click();
+  const memberStatusUrl = page.url();
+  const member = page.getByRole("row").filter({
+    has: page.getByRole("rowheader", { name: "Local Agent" }),
+  });
+  await expect(member.getByText("0 / 2 open PRs", { exact: true })).toBeVisible();
+  await expect(member.getByText("New tickets allowed", { exact: true })).toBeVisible();
+
   const screenshotDir = process.env.GUILDBOTICS_SCREENSHOT_DIR;
   if (screenshotDir) {
-    await workerPanel.screenshot({
-      path: resolve(screenshotDir, "service-member-workers.png"),
-      animations: "disabled",
-    });
+    await captureScreens(page, screenshotDir, serviceUrl, memberStatusUrl);
   }
+  await page.goto(serviceUrl);
+  await expect(stop).toBeVisible();
 
   // Stop and observe the runtime return to a stopped state driven by the backend.
   await stop.click();
   await expect(start).toBeVisible({ timeout: 30_000 });
-  await expect(eventsPanel.locator(".service-unit-title").getByText("Stopped")).toBeVisible({
+  await expect(eventsPanel.getByText("Stopped", { exact: true })).toBeVisible({
     timeout: 30_000,
   });
 });
+
+async function captureScreens(
+  page: Page,
+  directory: string,
+  serviceUrl: string,
+  membersUrl: string,
+) {
+  mkdirSync(directory, { recursive: true });
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 1200 });
+    await page.emulateMedia({
+      colorScheme: width === 1440 ? "light" : "dark",
+      reducedMotion: "reduce",
+    });
+    for (const [screen, route, heading] of [
+      ["service", serviceUrl, "Service"],
+      ["members", membersUrl, "Member status"],
+      ["settings-reference", "/setup?section=members&tab=patrol", "Settings"],
+      ["pulls-reference", "/workspaces/acme/pulls", "Pull requests"],
+    ]) {
+      await page.goto(route);
+      await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+      if (screen === "service" || screen === "members") {
+        await expect(page.getByText("0 / 2 open PRs", { exact: true })).toBeVisible();
+      }
+      await expect
+        .poll(() => page.locator(".workspace").evaluate((el) => el.scrollWidth - el.clientWidth))
+        .toBeLessThanOrEqual(1);
+      await page.screenshot({
+        path: resolve(directory, `${screen}-${width}.png`),
+        fullPage: true,
+        animations: "disabled",
+        caret: "hide",
+        style:
+          '[aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
+        mask: [
+          page.locator(
+            '.secret, .mantine-PasswordInput-input, [aria-label*="the machine the GuildBotics server runs on"]',
+          ),
+          page.getByRole("textbox", { name: "Workspace", exact: true }),
+          page.getByLabel("Private key (PEM)", { exact: true }),
+          page.getByText(/Enter a path on .*the machine the GuildBotics server runs on/),
+        ],
+      });
+    }
+  }
+}

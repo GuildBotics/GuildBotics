@@ -4,6 +4,7 @@ import { HubStatusBand } from "./ui/HubStatus";
 import { usePageTitle } from "./usePageTitle";
 import {
   ErrorMessage,
+  errorText,
   Loading,
   MemberAvatar,
   Notice,
@@ -13,6 +14,8 @@ import {
   Time,
 } from "./repository/components/common";
 import { Header } from "./ui/Header";
+import { InfoCallout } from "./ui/formParts";
+import { MemberPullRequestLoad, useMemberPullRequestLoad } from "./service/MemberPullRequestLoad";
 import { AppShell, useSidebarCompact } from "./ui/AppShell";
 import {
   ActionIcon,
@@ -30,12 +33,12 @@ import {
   NumberInput,
   SegmentedControl,
   Select,
+  SimpleGrid,
   Stack,
   Switch,
   Tabs,
   Text,
   TextInput,
-  Title,
   Tooltip,
 } from "@mantine/core";
 import {
@@ -93,7 +96,6 @@ import { requestNavigation } from "./navigationGuard";
 import {
   getConfigStatus,
   getGlobalRecords,
-  getMemberPullRequests,
   getMemoryEvents,
   getRuntimeDebug,
   getSchedulerStatus,
@@ -122,6 +124,7 @@ import {
   type ServiceSettings,
   type ProviderOption,
   type SystemAlert,
+  type TeamSummary,
   type TraceDetailResponse,
   type TraceRecord,
   type TroubleshootingFocus,
@@ -774,12 +777,21 @@ function useServiceSettings() {
       }
     },
   });
-  // Why the latest change failed, whichever screen made it.
+  // Keep the last result for each field, including changes from a previous visit.
   const changes = useMutationState({
     filters: { mutationKey: SERVICE_SETTINGS_QUERY_KEY },
     select: (change) => change.state,
   });
-  const latestChange = changes[changes.length - 1];
+  const saveErrors = new Map<keyof ServiceSettings, Error>();
+  for (const change of changes) {
+    for (const key of Object.keys(change.variables ?? {}) as Array<keyof ServiceSettings>) {
+      if (change.status === "error" && change.error) {
+        saveErrors.set(key, change.error);
+      } else {
+        saveErrors.delete(key);
+      }
+    }
+  }
   const save = (change: Partial<ServiceSettings>) => {
     const current = queryClient.getQueryData<ServiceSettings>(SERVICE_SETTINGS_QUERY_KEY);
     if (!current) {
@@ -795,14 +807,14 @@ function useServiceSettings() {
     loadError: query.error,
     save,
     saving,
-    saveError: latestChange?.status === "error" ? latestChange.error : null,
+    saveErrors,
   };
 }
 
 function ServicePage() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { settings, loadError, save, saving, saveError } = useServiceSettings();
+  const { settings, loadError, save, saving, saveErrors } = useServiceSettings();
   // At least one source runs: the last one left on cannot be switched off.
   const onlySource = settings
     ? [settings.scheduled, settings.routine, settings.event_queue].filter(Boolean).length === 1
@@ -815,12 +827,7 @@ function ServicePage() {
     refetchInterval: 5000,
   });
   const schedulerStatus = scheduler.data?.scheduler;
-  const memberPullRequests = useQuery({
-    queryKey: ["memberPullRequests", schedulerStatus?.started_at, i18n.language],
-    queryFn: getMemberPullRequests,
-    enabled: schedulerStatus?.state === "running",
-    refetchInterval: 5000,
-  });
+  const memberPullRequests = useMemberPullRequestLoad(schedulerStatus);
   const hasProjectConfig = Boolean(config.data?.project_file_exists);
 
   const startMutation = useMutation({
@@ -836,6 +843,7 @@ function ServicePage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["scheduler"] }),
   });
   const activeWorks = scheduler.data?.active_works ?? [];
+  const members = new Map(team.data?.members.map((member) => [member.person_id, member]));
   const activeMembers = team.data?.members.filter((member) => member.is_active) ?? [];
   const runtimeRunning = scheduler.data?.has_active_work ?? false;
   const runtimeStarting = Boolean(
@@ -865,74 +873,85 @@ function ServicePage() {
     !settings || (Boolean(enabled) && onlySource);
   const stopDisabled = !runtimeActive;
 
+  const stopError = forceStopMutation.error ?? stopMutation.error;
+
   return (
     <Stack gap="lg">
-      <Group justify="space-between">
-        <Title order={2}>{t("service.title")}</Title>
-        {showStopAction ? (
-          <Group gap="xs">
-            <Button
-              leftSection={<Square size={16} />}
-              loading={stopMutation.isPending}
-              variant="default"
-              disabled={stopDisabled || stopMutation.isPending}
-              onClick={() => stopMutation.mutate()}
-            >
-              {t("overview.stop")}
-            </Button>
-            {runtimeStopping ? (
+      <Stack gap="xs">
+        <Header
+          title={t("app.nav.service")}
+          action={
+            showStopAction ? (
+              <Group gap="xs" justify="flex-end">
+                <Button
+                  leftSection={<Square size={16} />}
+                  loading={stopMutation.isPending}
+                  variant="default"
+                  disabled={stopDisabled || stopMutation.isPending}
+                  onClick={() => {
+                    if (!startMutation.isPending) startMutation.reset();
+                    if (!forceStopMutation.isPending) forceStopMutation.reset();
+                    stopMutation.mutate();
+                  }}
+                >
+                  {t("overview.stop")}
+                </Button>
+                {runtimeStopping && (
+                  <Button
+                    color="danger"
+                    leftSection={<TriangleAlert size={16} />}
+                    loading={forceStopMutation.isPending}
+                    disabled={stopDisabled || forceStopMutation.isPending}
+                    onClick={() => {
+                      if (!startMutation.isPending) startMutation.reset();
+                      if (!stopMutation.isPending) stopMutation.reset();
+                      forceStopMutation.mutate();
+                    }}
+                  >
+                    {t("overview.forceStop")}
+                  </Button>
+                )}
+              </Group>
+            ) : (
               <Button
-                color="danger"
-                leftSection={<TriangleAlert size={16} />}
-                loading={forceStopMutation.isPending}
-                variant="light"
-                disabled={stopDisabled || forceStopMutation.isPending}
-                onClick={() => forceStopMutation.mutate()}
+                leftSection={<Play size={16} />}
+                loading={runtimeStarting}
+                disabled={startDisabled}
+                onClick={() => {
+                  stopMutation.reset();
+                  forceStopMutation.reset();
+                  startMutation.mutate();
+                }}
               >
-                {t("overview.forceStop")}
+                {t("overview.start")}
               </Button>
-            ) : null}
-          </Group>
-        ) : (
-          <Button
-            leftSection={<Play size={16} />}
-            loading={runtimeStarting}
-            disabled={startDisabled}
-            onClick={() => startMutation.mutate()}
-          >
-            {t("overview.start")}
-          </Button>
-        )}
-      </Group>
-
-      {!hasProjectConfig ? (
-        <Alert color="warning" title={t("overview.setupRequiredTitle")}>
-          <Group justify="space-between" align="center">
-            <Text size="sm">{t("overview.setupRequiredBody")}</Text>
-            <Button component={WorkspaceNavLink} to="/setup" variant="light">
-              {t("overview.openSetup")}
-            </Button>
-          </Group>
-        </Alert>
-      ) : null}
-
-      {loadError ? (
-        <Alert color="danger" title={t("service.loadError")}>
-          {loadError.message}
-        </Alert>
-      ) : null}
-
-      {activeWorks.length > 0 ? <ActiveWorkNotice works={activeWorks} /> : null}
-
-      {runtimeActive ? (
-        <Text c="dimmed" size="sm">
-          {t("service.settingsApplyAtNextStart")}
-        </Text>
-      ) : null}
-
-      <Card withBorder radius="md" p="lg">
-        <Stack>
-          <div className="service-unit-grid">
+            )
+          }
+        />
+        <ServiceError title={t("overview.startError")} error={startMutation.error} />
+        <ServiceError title={t("overview.stopError")} error={stopError} />
+      </Stack>
+      <Card p="lg">
+        <Stack gap="lg">
+          {!hasProjectConfig && (
+            <InfoCallout title={t("overview.setupRequiredTitle")}>
+              <Group justify="space-between" align="center">
+                <Text size="sm">{t("overview.setupRequiredBody")}</Text>
+                <Button component={WorkspaceNavLink} to="/setup" variant="light">
+                  {t("overview.openSetup")}
+                </Button>
+              </Group>
+            </InfoCallout>
+          )}
+          <ServiceError title={t("service.loadError")} error={loadError} />
+          {!settings && !loadError && <Loading />}
+          {activeWorks.length > 0 && <ActiveWorkNotice works={activeWorks} members={members} />}
+          {runtimeActive && (
+            <Text c="dimmed" size="sm">
+              {t("service.settingsApplyAtNextStart")}
+            </Text>
+          )}
+          <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg" verticalSpacing="xl">
             <ServiceRuntimeSection
               title={t("overview.routineSourceCard.title")}
               description={t("overview.routineSourceCard.description")}
@@ -945,6 +964,7 @@ function ServicePage() {
               disabled={sourceSwitchDisabled(settings?.routine)}
               switchLabel={t("service.sourceTarget")}
               onEnabledChange={(routine) => save({ routine })}
+              switchError={saveErrors.get("routine")}
               rows={[
                 [
                   t("overview.routineSourceCard.status"),
@@ -980,6 +1000,7 @@ function ServicePage() {
                     }
                   }}
                 />
+                <ServiceSaveError error={saveErrors.get("routine_interval_minutes")} />
               </Stack>
             </ServiceRuntimeSection>
             <ServiceRuntimeSection
@@ -991,6 +1012,7 @@ function ServicePage() {
               disabled={sourceSwitchDisabled(settings?.event_queue)}
               switchLabel={t("service.sourceTarget")}
               onEnabledChange={(event_queue) => save({ event_queue })}
+              switchError={saveErrors.get("event_queue")}
               rows={[
                 [
                   t("overview.eventsCard.subscriptions"),
@@ -1013,6 +1035,27 @@ function ServicePage() {
                 ],
               ]}
             >
+              {(scheduler.data?.events.events_missing_credential_count ?? 0) > 0 && (
+                <InfoCallout title={t("overview.eventsCard.missingCredentialTitle")}>
+                  <Text size="sm">{t("overview.eventsCard.missingCredentialBody")}</Text>
+                  <ServiceMembers
+                    ids={scheduler.data?.events.events_missing_credential_persons}
+                    members={members}
+                  />
+                </InfoCallout>
+              )}
+              {(scheduler.data?.events.events_auth_failed_count ?? 0) > 0 && (
+                <Refusal>
+                  <Text fw={600} size="sm">
+                    {t("overview.eventsCard.authFailedTitle")}
+                  </Text>
+                  <Text size="sm">{t("overview.eventsCard.authFailedBody")}</Text>
+                  <ServiceMembers
+                    ids={scheduler.data?.events.events_auth_failed_persons}
+                    members={members}
+                  />
+                </Refusal>
+              )}
               <ChatReceiveResetControl disabled={runtimeActive} />
             </ServiceRuntimeSection>
             <ServiceRuntimeSection
@@ -1027,6 +1070,7 @@ function ServicePage() {
               disabled={sourceSwitchDisabled(settings?.scheduled)}
               switchLabel={t("service.sourceTarget")}
               onEnabledChange={(scheduled) => save({ scheduled })}
+              switchError={saveErrors.get("scheduled")}
               rows={[
                 [
                   t("overview.scheduledSourceCard.status"),
@@ -1085,6 +1129,7 @@ function ServicePage() {
                   }
                 }}
               />
+              <ServiceSaveError error={saveErrors.get("max_consecutive_errors")} />
               <NumberInput
                 label={t("service.openPullRequestLimit")}
                 description={t("service.openPullRequestLimitDescription")}
@@ -1098,39 +1143,43 @@ function ServicePage() {
                   if (typeof value === "number") save({ max_open_pull_requests: value });
                 }}
               />
+              <ServiceSaveError error={saveErrors.get("max_open_pull_requests")} />
               {schedulerStatus?.state === "running" &&
                 (memberPullRequests.isError ? (
-                  <Text c="danger">
-                    {t("service.pullRequestsLoadError", {
-                      reason: memberPullRequests.error.message,
-                    })}
+                  <ServiceError
+                    title={t("service.pullRequestsLoadError")}
+                    error={memberPullRequests.error}
+                  />
+                ) : memberPullRequests.isPending ? (
+                  <Loading />
+                ) : Object.keys(memberPullRequests.data).length === 0 ? (
+                  <Text size="xs" c="dimmed">
+                    {t("overview.none")}
                   </Text>
                 ) : (
-                  Object.entries(memberPullRequests.data ?? {}).map(([personId, load]) => {
-                    const person =
-                      activeMembers.find((member) => member.person_id === personId)?.name ??
-                      personId;
-                    return (
-                      <Text key={personId}>
-                        {"error" in load
-                          ? t("service.pullRequestCountError", { person, reason: load.error })
-                          : `${t("service.pullRequestLoad", { person, ...load })} — ${t(
-                              load.deferred
-                                ? "service.pullRequestDeferred"
-                                : "service.pullRequestAvailable",
-                            )}`}
-                      </Text>
-                    );
-                  })
+                  Object.entries(memberPullRequests.data).map(([personId, load]) => (
+                    <Stack key={personId} gap={4}>
+                      <ServiceMember id={personId} members={members} />
+                      {"error" in load ? (
+                        <ServiceError
+                          title={t("service.pullRequestCountError")}
+                          error={load.error}
+                        />
+                      ) : (
+                        <MemberPullRequestLoad load={load} />
+                      )}
+                    </Stack>
+                  ))
                 ))}
             </ServiceRuntimeSection>
-          </div>
+          </SimpleGrid>
           <ServiceSwitchSetting
             title={t("service.startWithServer.title")}
             description={t("service.startWithServer.description")}
             enabled={Boolean(settings?.start_with_server)}
             disabled={!settings}
             onChange={(start_with_server) => save({ start_with_server })}
+            error={saveErrors.get("start_with_server")}
           />
           <ServiceSwitchSetting
             title={t("service.keepAwake.title")}
@@ -1139,22 +1188,8 @@ function ServicePage() {
             enabled={Boolean(settings?.keep_awake)}
             disabled={!settings}
             onChange={(keep_awake) => save({ keep_awake })}
+            error={saveErrors.get("keep_awake")}
           />
-          {saveError ? (
-            <Alert color="danger" title={t("service.saveError")}>
-              {saveError.message}
-            </Alert>
-          ) : null}
-          {startMutation.error ? (
-            <Alert color="danger" title={t("overview.startError")}>
-              {startMutation.error.message}
-            </Alert>
-          ) : null}
-          {stopMutation.error || forceStopMutation.error ? (
-            <Alert color="danger" title={t("overview.stopError")}>
-              {(stopMutation.error ?? forceStopMutation.error)?.message}
-            </Alert>
-          ) : null}
         </Stack>
       </Card>
     </Stack>
@@ -2863,7 +2898,6 @@ function ChatReceiveResetControl({ disabled }: { disabled: boolean }) {
           <span style={{ display: "inline-block" }}>
             <Button
               color="danger"
-              variant="light"
               disabled={disabled}
               loading={resetMutation.isPending}
               leftSection={<RotateCcw size={14} />}
@@ -2879,17 +2913,12 @@ function ChatReceiveResetControl({ disabled }: { disabled: boolean }) {
         </Tooltip>
       </Group>
       {result ? (
-        <Text size="sm" c="success">
+        <Notice>
           {t("overview.eventsCard.chatReset.successBody", {
             members: result.members_reset,
             channels: result.channels_reset,
           })}
-        </Text>
-      ) : null}
-      {resetMutation.error ? (
-        <Text size="sm" c="danger">
-          {resetMutation.error.message}
-        </Text>
+        </Notice>
       ) : null}
       <Modal
         opened={confirmOpen}
@@ -2911,10 +2940,31 @@ function ChatReceiveResetControl({ disabled }: { disabled: boolean }) {
               {t("overview.eventsCard.chatReset.confirm")}
             </Button>
           </Group>
+          {resetMutation.error && <ErrorMessage error={resetMutation.error} />}
         </Stack>
       </Modal>
     </Stack>
   );
+}
+
+function ServiceError({ title, error }: { title: string; error?: Error | string | null }) {
+  const { t } = useTranslation();
+  if (!error) return null;
+  return (
+    <Refusal>
+      <Text fw={600} size="sm">
+        {title}
+      </Text>
+      <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+        {errorText(error, t)}
+      </Text>
+    </Refusal>
+  );
+}
+
+function ServiceSaveError({ error }: { error?: Error }) {
+  const { t } = useTranslation();
+  return <ServiceError title={t("service.saveError")} error={error} />;
 }
 
 function ServiceRuntimeSection({
@@ -2925,6 +2975,7 @@ function ServiceRuntimeSection({
   enabled,
   disabled,
   switchLabel,
+  switchError,
   onEnabledChange,
   rows,
   children,
@@ -2936,6 +2987,7 @@ function ServiceRuntimeSection({
   enabled?: boolean;
   disabled?: boolean;
   switchLabel?: string;
+  switchError?: Error;
   onEnabledChange?: (enabled: boolean) => void;
   rows: Array<[string, string]>;
   children?: ReactNode;
@@ -2943,68 +2995,45 @@ function ServiceRuntimeSection({
   const { t } = useTranslation();
   const status = state ?? unit?.state ?? "stopped";
   return (
-    <div className="service-unit-panel">
-      <div className="service-unit-heading">
-        <Group
-          className="service-unit-title-row"
-          justify="space-between"
-          align="center"
-          gap="sm"
-          wrap="nowrap"
-        >
-          <Group className="service-unit-title" gap="xs" wrap="nowrap">
-            <Text fw={700}>{title}</Text>
-            <RuntimeStateBadge state={isStopTimeoutPending(unit) ? "stopping" : status} />
-          </Group>
-          {onEnabledChange && switchLabel ? (
+    <Stack component="section" aria-label={title} gap="sm">
+      <Header
+        order={4}
+        grow
+        title={title}
+        badge={<RuntimeStateBadge state={isStopTimeoutPending(unit) ? "stopping" : status} />}
+        action={
+          onEnabledChange && (
             <Switch
-              className="service-unit-switch"
               checked={enabled ?? false}
               disabled={disabled}
               label={switchLabel}
+              labelPosition="left"
               onChange={(event) => onEnabledChange(event.currentTarget.checked)}
             />
-          ) : null}
-        </Group>
-        <Text c="dimmed" size="sm">
-          {description}
-        </Text>
-      </div>
-      {children ? <Stack gap="sm">{children}</Stack> : null}
-      <dl className="status-list compact">
+          )
+        }
+      />
+      <ServiceSaveError error={switchError} />
+      <Text c="dimmed" size="sm">
+        {description}
+      </Text>
+      {children}
+      <Text component="dl" size="sm" className="status-list" m={0}>
         {rows.map(([label, value]) => (
           <FragmentRow key={label} label={label} value={value || t("overview.unknown")} />
         ))}
-      </dl>
-      {(unit?.events_missing_credential_count ?? 0) > 0 ? (
-        <Alert color="warning" title={t("overview.eventsCard.missingCredentialTitle")}>
-          {t("overview.eventsCard.missingCredentialBody", {
-            persons:
-              (unit?.events_missing_credential_persons ?? []).join(", ") || t("overview.unknown"),
-          })}
-        </Alert>
-      ) : null}
-      {(unit?.events_auth_failed_count ?? 0) > 0 ? (
-        <Alert color="danger" title={t("overview.eventsCard.authFailedTitle")}>
-          {t("overview.eventsCard.authFailedBody", {
-            persons: (unit?.events_auth_failed_persons ?? []).join(", ") || t("overview.unknown"),
-          })}
-        </Alert>
-      ) : null}
+      </Text>
       {isStopTimeoutPending(unit) ? (
-        <Text c="dimmed" size="sm">
+        <Text c="dimmed" size="xs">
           {t("overview.stopDelayHint")}
         </Text>
-      ) : unit?.error ? (
-        <Alert color="danger" title={t("overview.runtimeError")}>
-          {unit.error}
-        </Alert>
-      ) : null}
-    </div>
+      ) : (
+        <ServiceError title={t("overview.runtimeError")} error={unit?.error} />
+      )}
+    </Stack>
   );
 }
 
-/** One on/off service setting, saved as soon as it is switched. */
 function ServiceSwitchSetting({
   title,
   description,
@@ -3012,35 +3041,35 @@ function ServiceSwitchSetting({
   enabled,
   disabled,
   onChange,
+  error,
 }: {
   title: string;
   description: string;
-  /** Whether the setting is about "this machine", the one the server runs on. */
   serverMachine?: boolean;
   enabled: boolean;
   disabled: boolean;
   onChange: (enabled: boolean) => void;
+  error?: Error;
 }) {
   return (
-    <div className="service-unit-panel">
-      <Group justify="space-between" align="center" wrap="nowrap">
-        <div>
-          <Group gap="xs">
-            <Text fw={700}>{title}</Text>
-            {serverMachine ? <ServerMachineBadge /> : null}
-          </Group>
-          <Text c="dimmed" size="sm">
-            {description}
-          </Text>
-        </div>
-        <Switch
-          aria-label={title}
-          checked={enabled}
-          disabled={disabled}
-          onChange={(event) => onChange(event.currentTarget.checked)}
-        />
-      </Group>
-    </div>
+    <Stack component="section" aria-label={title} gap="xs">
+      <Header
+        order={4}
+        grow
+        title={title}
+        badge={serverMachine ? <ServerMachineBadge /> : null}
+        description={description}
+        action={
+          <Switch
+            aria-label={title}
+            checked={enabled}
+            disabled={disabled}
+            onChange={(event) => onChange(event.currentTarget.checked)}
+          />
+        }
+      />
+      <ServiceSaveError error={error} />
+    </Stack>
   );
 }
 
@@ -3224,33 +3253,72 @@ function FragmentRow({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-function ActiveWorkNotice({ works }: { works: RuntimeActiveWork[] }) {
+type ServiceMemberDetails = TeamSummary["members"][number];
+type ServiceMembersById = ReadonlyMap<string, ServiceMemberDetails>;
+
+function ServiceMember({ id, members }: { id?: string; members: ServiceMembersById }) {
+  const { t } = useTranslation();
+  const member = id ? members.get(id) : undefined;
+  const name = member?.name.trim() ? shownName(member.name) : id || t("overview.unknown");
+  return (
+    <Group gap="xs" wrap="nowrap">
+      <MemberAvatar
+        name={name}
+        kind={member?.person_type === "agent" ? "agent" : undefined}
+        avatarUrl={member ? memberAvatarUrl(member.person_id) : null}
+        decorative
+      />
+      <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+        {name}
+      </Text>
+    </Group>
+  );
+}
+
+function ServiceMembers({ ids, members }: { ids?: string[]; members: ServiceMembersById }) {
+  return (
+    <Stack gap={4} mt="xs">
+      {ids?.length ? (
+        ids.map((id) => <ServiceMember key={id} id={id} members={members} />)
+      ) : (
+        <ServiceMember members={members} />
+      )}
+    </Stack>
+  );
+}
+
+function ActiveWorkNotice({
+  works,
+  members,
+}: {
+  works: RuntimeActiveWork[];
+  members: ServiceMembersById;
+}) {
   const { t } = useTranslation();
   return (
-    <Alert color="info" title={t("overview.activeWork.title")}>
-      <Stack gap="xs">
-        {works.map((work) => (
-          <Group key={work.id} gap="xs" justify="space-between">
-            <Text size="sm">
-              {t("overview.activeWork.item", {
-                person: work.person_id || t("overview.unknown"),
-                source: activeWorkSourceLabel(t, work.source),
-                command: work.command,
-              })}
-            </Text>
-            <Text c="dimmed" size="xs">
-              {formatDateTime(work.started_at)}
-            </Text>
-          </Group>
-        ))}
-      </Stack>
-    </Alert>
+    <Stack component="section" gap="xs">
+      <Header order={4} grow title={t("overview.activeWork.title")} />
+      {works.map((work) => (
+        <Group key={work.id} gap="xs">
+          <ServiceMember id={work.person_id} members={members} />
+          <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+            {t("overview.activeWork.item", {
+              source: t(`overview.activeWork.sources.${work.source}`),
+              command: work.command,
+            })}
+          </Text>
+          <Text c="dimmed" size="xs">
+            <Time value={work.started_at} />
+          </Text>
+        </Group>
+      ))}
+    </Stack>
   );
 }
 
 function RuntimeStateBadge({ state }: { state: RuntimeUnitStatus["state"] }) {
   const { t } = useTranslation();
-  const color =
+  const tone =
     state === "running"
       ? "success"
       : state === "failed"
@@ -3258,21 +3326,13 @@ function RuntimeStateBadge({ state }: { state: RuntimeUnitStatus["state"] }) {
         : state === "stopped"
           ? "neutral"
           : "warning";
-  return (
-    <Badge color={color} variant="light">
-      {t(`overview.runtimeStates.${state}`)}
-    </Badge>
-  );
+  return <StateBadge tone={tone}>{t(`overview.runtimeStates.${state}`)}</StateBadge>;
 }
 
 export function isStopTimeoutPending(unit: RuntimeUnitStatus | undefined) {
   return Boolean(
     unit?.running && unit.state === "failed" && unit.error?.includes("did not stop before timeout"),
   );
-}
-
-function activeWorkSourceLabel(t: TFunction, source: RuntimeActiveWork["source"]) {
-  return t(`overview.activeWork.sources.${source}`);
 }
 
 function sourceState(
@@ -3315,17 +3375,6 @@ function workerSourceStatusLabel(
 
 function sourceEnabledLabel(t: TFunction, enabled: boolean | null | undefined) {
   return enabled ? t("overview.enabled") : t("overview.disabled");
-}
-
-function formatDateTime(value: string | null | undefined) {
-  const date = value ? new Date(value) : null;
-  if (!date || Number.isNaN(date.getTime())) {
-    return "-";
-  }
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "short",
-    timeStyle: "medium",
-  }).format(date);
 }
 
 // What a command run printed, and how it failed, read from its trace: every
