@@ -834,6 +834,8 @@ impl CommitAuthors {
 
     pub(crate) fn member(&self, email: &str) -> Option<String> {
         // Git publish uses person_id@guildbotics.local when no Git email is configured.
+        // Matching the local part assumes the person ID is also the Branvil member name.
+        // Agents use that name, while a human's owner account can have a different name.
         if let Some((name, "guildbotics.local")) = email.rsplit_once('@') {
             return self.local_names.get(&fold(name)).cloned();
         }
