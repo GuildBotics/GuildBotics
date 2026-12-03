@@ -719,48 +719,6 @@ pre {
     line-height: 1.55;
   }
 
-  .service-unit-grid {
-    display: grid;
-    gap: 12px;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    min-width: 0;
-  }
-
-  .service-unit-panel {
-    align-content: start;
-    background-color: var(--color-bg-panel);
-    border: 1px solid var(--color-border);
-    border-radius: 10px;
-    box-shadow: var(--shadow-premium);
-    transition:
-      box-shadow 0.2s ease,
-      border-color 0.2s ease;
-    display: grid;
-    gap: 12px;
-    grid-auto-rows: max-content;
-    min-width: 0;
-    padding: 12px;
-  }
-
-  .service-unit-heading {
-    display: grid;
-    gap: 6px;
-    min-width: 0;
-  }
-
-  .service-unit-title-row {
-    min-width: 0;
-  }
-
-  .service-unit-title {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  .service-unit-switch {
-    flex: 0 0 auto;
-  }
-
   .guide-banner {
     background: var(--color-warning-bg);
     border: 1px solid var(--color-warning-border);
@@ -1665,7 +1623,10 @@ pre {
   }
 
   .member-status-list {
-    grid-template-columns: minmax(230px, 1fr) repeat(2, minmax(180px, 1.2fr));
+    grid-template-columns: minmax(230px, 1fr) minmax(100px, 1.2fr) minmax(180px, 1.2fr) minmax(
+        130px,
+        0.8fr
+      );
     column-gap: 10px;
     min-width: 0;
     overflow-x: auto;
@@ -1683,7 +1644,7 @@ pre {
 
   .member-status-row {
     align-items: start;
-    /* Five lines of content, shared by all three columns. */
+    /* Five lines of content, shared by all columns. */
     height: 117px;
   }
 
@@ -2549,7 +2510,6 @@ pre {
       grid-template-columns: 1fr;
     }
 
-    .service-unit-grid,
     .commands-layout,
     .grid {
       grid-template-columns: 1fr;

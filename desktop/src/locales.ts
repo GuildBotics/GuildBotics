@@ -243,6 +243,7 @@ export const resources = {
         member: "Member",
         running: "Running now",
         tickets: "In-progress tickets",
+        pullRequests: "Open PRs",
         none: "None",
         idle: "Idle",
         patrol: "Last patrol",
@@ -273,12 +274,13 @@ export const resources = {
         openPullRequestLimit: "Open PR limit per member",
         openPullRequestLimitDescription:
           "Counts drafts and PRs without tickets; excludes PRs linked to interactive tickets. Only new ready-lane tickets from patrol and scheduled runs are paused.",
-        pullRequestLoad: "{{person}}: {{count}} / {{limit}} open PRs",
-        pullRequestDeferred: "Limit reached (new tickets paused)",
+        pullRequestLoad: "{{count}} / {{limit}} open PRs",
+        pullRequestDeferred: "New tickets paused",
         pullRequestAvailable: "New tickets allowed",
-        pullRequestCountError: "{{person}} — Could not count open PRs. {{reason}}",
-        pullRequestsLoadError: "Could not read open PR counts. {{reason}}",
-        title: "Service Runtime",
+        pullRequestCountError: "Could not count open PRs.",
+        pullRequestsLoadError: "Could not read open PR counts.",
+        pullRequestUnavailable: "PR count unavailable",
+        pullRequestWhileRunning: "Available while running",
         sourceTarget: "Include in service run",
         loadError: "Could not read the service settings",
         settingsApplyAtNextStart:
@@ -1338,7 +1340,7 @@ export const resources = {
         stopDelayHint: "Shutdown is taking a little longer than usual.",
         activeWork: {
           title: "Active work",
-          item: "{{person}} is running {{command}} ({{source}})",
+          item: "{{command}} ({{source}})",
           sources: {
             manual: "manual command",
             scheduled: "scheduled command",
@@ -1378,10 +1380,10 @@ export const resources = {
           processedValue: "received {{drained}} / failures {{failures}}",
           missingCredentialTitle: "Chat token missing",
           missingCredentialBody:
-            "No chat token is configured for: {{persons}}. Add their tokens and restart the service to receive events.",
+            "Add chat tokens for the following members and restart the service to receive events.",
           authFailedTitle: "Chat authentication failed",
           authFailedBody:
-            "The chat rejected the credentials of: {{persons}}. These members cannot receive events until their credentials are fixed and the service is restarted.",
+            "Fix the following members’ chat credentials and restart the service so they can receive events.",
           chatReset: {
             description:
               "Ignores every chat message up to now (including received but unprocessed ones). The next start handles only messages that arrive afterwards.",
@@ -1798,6 +1800,7 @@ export const resources = {
         member: "メンバー",
         running: "いま実行中",
         tickets: "作業中のチケット",
+        pullRequests: "開いている PR",
         none: "なし",
         idle: "待機中",
         patrol: "前回巡回",
@@ -2404,12 +2407,13 @@ export const resources = {
         openPullRequestLimit: "メンバーごとの開いている PR の上限",
         openPullRequestLimitDescription:
           "Draft とチケットのない PR も数え、対話チケットに関連する PR は除きます。止めるのは巡回・定期実行の着手可チケットの新規着手だけです。",
-        pullRequestLoad: "{{person}}: 開いている PR {{count}} / {{limit}}",
-        pullRequestDeferred: "上限に到達（新規着手を停止中）",
+        pullRequestLoad: "開いている PR {{count}} / {{limit}}",
+        pullRequestDeferred: "新規着手を停止中",
         pullRequestAvailable: "新規着手可能",
-        pullRequestCountError: "{{person}} — 開いている PR を数えられませんでした。{{reason}}",
-        pullRequestsLoadError: "開いている PR の件数を取得できませんでした。{{reason}}",
-        title: "サービス実行",
+        pullRequestCountError: "開いている PR を数えられませんでした。",
+        pullRequestsLoadError: "開いている PR の件数を取得できませんでした。",
+        pullRequestUnavailable: "PR 件数を表示できません",
+        pullRequestWhileRunning: "サービス実行中に表示",
         sourceTarget: "サービス実行に含める",
         loadError: "サービスの設定を読み込めませんでした",
         settingsApplyAtNextStart:
@@ -2892,7 +2896,7 @@ export const resources = {
         stopDelayHint: "終了処理に少し時間がかかっています。",
         activeWork: {
           title: "作業中",
-          item: "{{person}} が {{command}} を実行中（{{source}}）",
+          item: "{{command}}（{{source}}）",
           sources: {
             manual: "手動コマンド",
             scheduled: "スケジュールコマンド",
@@ -2932,10 +2936,10 @@ export const resources = {
           processedValue: "受信 {{drained}} / 失敗 {{failures}}",
           missingCredentialTitle: "チャットのトークンがありません",
           missingCredentialBody:
-            "次のメンバーにチャットのトークンが設定されていません: {{persons}}。トークンを設定してサービスを再起動するとイベントを受信できます。",
+            "以下のメンバーのトークンを設定し、サービスを再起動するとイベントを受信できます。",
           authFailedTitle: "チャットの認証に失敗しました",
           authFailedBody:
-            "チャットが次のメンバーの資格情報を拒否しました: {{persons}}。これらのメンバーは資格情報を修正してサービスを再起動するまでイベントを受信できません。",
+            "以下のメンバーの資格情報を修正し、サービスを再起動するとイベントを受信できます。",
           chatReset: {
             description:
               "現在までのチャットメッセージ（受信済み・未処理を含む）をすべて無視します。次回開始以降に届くメッセージだけを処理します。",

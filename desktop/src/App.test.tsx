@@ -266,7 +266,7 @@ describe("App", () => {
     window.location.hash = "#/service";
     renderApp();
 
-    expect(await screen.findByRole("heading", { name: "Service Runtime" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Service" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Service/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run" })).toBeInTheDocument();
   });
@@ -283,7 +283,7 @@ describe("App", () => {
     window.location.hash = "#/service";
     renderApp();
 
-    await screen.findByRole("heading", { name: "Service Runtime" });
+    await screen.findByRole("heading", { name: "Service" });
     expect(screen.queryByRole("link", { name: /Activity/ })).not.toBeInTheDocument();
   });
 

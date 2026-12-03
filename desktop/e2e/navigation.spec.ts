@@ -402,7 +402,7 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
   await expect(table).not.toContainText("Synthetic diff output");
   await expect(aiko.getByRole("meter", { name: "5h 9%" })).toBeVisible();
   await expect(yuki.getByRole("cell").first()).toContainText("Idle · Last patrol");
-  await expect(yuki.getByRole("cell").last()).toContainText("Interactive via #42");
+  await expect(yuki.getByRole("cell").nth(1)).toContainText("Interactive via #42");
   await expect(table.getByRole("rowheader")).toHaveCount(3);
   const more = aiko.getByRole("link", { name: "3 more tickets" });
   await expect(more).toBeVisible();

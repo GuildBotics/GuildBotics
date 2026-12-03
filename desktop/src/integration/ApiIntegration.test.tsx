@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Notifications, notifications } from "@mantine/notifications";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -276,12 +276,11 @@ describe("Service Runtime integration (real client + mock server)", () => {
     const server = serviceServer();
     const user = userEvent.setup();
     renderApp(server, "/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
-    const eventsSwitch = screen
-      .getByText(t("overview.eventsCard.title"))
-      .closest(".service-unit-panel")
-      ?.querySelector('[role="switch"]') as HTMLElement;
+    const eventsSwitch = within(
+      screen.getByRole("region", { name: t("overview.eventsCard.title") }),
+    ).getByRole("switch");
     await waitFor(() => expect(eventsSwitch).toBeEnabled());
     await user.click(eventsSwitch);
 
@@ -335,7 +334,7 @@ describe("Service Runtime integration (real client + mock server)", () => {
     );
     const user = userEvent.setup();
     renderApp(server, "/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     await user.click(await screen.findByRole("button", { name: t("overview.stop") }));
 
@@ -354,7 +353,7 @@ describe("Service Runtime integration (real client + mock server)", () => {
     }));
     const user = userEvent.setup();
     renderApp(server, "/service");
-    await screen.findByRole("heading", { name: t("service.title") });
+    await screen.findByRole("heading", { name: t("app.nav.service") });
 
     await user.click(screen.getByRole("button", { name: t("overview.start") }));
 
