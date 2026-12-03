@@ -6,7 +6,7 @@ import {
   ErrorMessage,
   errorText,
   Loading,
-  MemberAvatar,
+  Person,
   Notice,
   Refusal,
   shownName,
@@ -1428,22 +1428,25 @@ type MemoryEventFilters = {
 
 type DiagnosticsMember = { person_id: string; name: string; person_type?: string };
 
-function DiagnosticsPerson({ id, members }: { id: string; members: DiagnosticsMember[] }) {
+function DiagnosticsPerson({
+  id,
+  members,
+  iconOnly,
+}: {
+  id: string;
+  members: DiagnosticsMember[];
+  iconOnly?: boolean;
+}) {
   if (!id) return null;
   const member = members.find((candidate) => candidate.person_id === id);
-  const name = member?.name.trim() ? shownName(member.name) : id;
   return (
-    <span className="list-line-group">
-      <MemberAvatar
-        name={name}
-        kind={member?.person_type === "agent" ? "agent" : undefined}
-        avatarUrl={member ? memberAvatarUrl(id) : null}
-        decorative
-      />
-      <span className="list-line" title={name}>
-        {name}
-      </span>
-    </span>
+    <Person
+      name={id}
+      displayName={member?.name}
+      kind={member?.person_type === "agent" ? "agent" : undefined}
+      avatarUrl={member ? memberAvatarUrl(id) : null}
+      iconOnly={iconOnly}
+    />
   );
 }
 
@@ -1616,7 +1619,7 @@ function MemoryEventsPanel({
                 <Text span className="list-line" c="dimmed" size="xs" title={event.summary}>
                   {event.summary}
                 </Text>
-                <DiagnosticsPerson id={event.person_id} members={members} />
+                <DiagnosticsPerson id={event.person_id} members={members} iconOnly />
               </button>
             ))
           )}
@@ -2085,7 +2088,7 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
                     {subtitle}
                   </Text>
                   <span className="diagnostics-execution-member">
-                    <DiagnosticsPerson id={trace.person_id} members={members} />
+                    <DiagnosticsPerson id={trace.person_id} members={members} iconOnly />
                     <Text span className="list-line" c="dimmed" size="xs">
                       {trace.runner ? executionPlace(trace.runner) : null}
                     </Text>
@@ -3259,19 +3262,13 @@ type ServiceMembersById = ReadonlyMap<string, ServiceMemberDetails>;
 function ServiceMember({ id, members }: { id?: string; members: ServiceMembersById }) {
   const { t } = useTranslation();
   const member = id ? members.get(id) : undefined;
-  const name = member?.name.trim() ? shownName(member.name) : id || t("overview.unknown");
   return (
-    <Group gap="xs" wrap="nowrap">
-      <MemberAvatar
-        name={name}
-        kind={member?.person_type === "agent" ? "agent" : undefined}
-        avatarUrl={member ? memberAvatarUrl(member.person_id) : null}
-        decorative
-      />
-      <Text size="sm" style={{ overflowWrap: "anywhere" }}>
-        {name}
-      </Text>
-    </Group>
+    <Person
+      name={id || t("overview.unknown")}
+      displayName={member?.name}
+      kind={member?.person_type === "agent" ? "agent" : undefined}
+      avatarUrl={member ? memberAvatarUrl(member.person_id) : null}
+    />
   );
 }
 

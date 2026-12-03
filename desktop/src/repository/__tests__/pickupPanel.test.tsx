@@ -69,11 +69,11 @@ const tagOf = (key: string) =>
   within(article(key)).queryByRole("button", { name: /click to open the pickup order$/ });
 const panel = () => screen.queryByRole("complementary", { name: "Pickup order" });
 const rowOf = (key: string) =>
-  within(screen.getByRole("list", { name: "Pickup order of aiko" }))
+  within(screen.getByRole("list", { name: "Pickup order of Aiko" }))
     .getByText(`acme/demo#${key}`)
     .closest("li") as HTMLElement;
 const rowKeys = () =>
-  within(screen.getByRole("list", { name: "Pickup order of aiko" }))
+  within(screen.getByRole("list", { name: "Pickup order of Aiko" }))
     .getAllByRole("listitem")
     .map((li) => li.querySelector(".key")?.textContent);
 const dataTransfer = () => ({ setData: () => {}, getData: () => "", effectAllowed: "" });
@@ -108,7 +108,7 @@ describe("pickup order", () => {
     await shown();
     expect(tagOf("1")).toHaveTextContent(/^1$/);
     expect(tagOf("1")).toHaveAccessibleName(
-      "Number 1 in aiko's pickup order — click to open the pickup order",
+      "Number 1 in Aiko's pickup order — click to open the pickup order",
     );
     // Joined to the card's lane: the number is its place among that lane's tickets.
     const lane = within(article("1")).getByRole("button", { name: /^Lane of acme\/demo#1/ });
@@ -127,7 +127,7 @@ describe("pickup order", () => {
     expect(tagOf("6")).toHaveTextContent(/^5!$/);
     expect(tagOf("6")).toHaveClass("stuck");
     expect(tagOf("6")).toHaveAccessibleName(
-      "Number 5 in aiko's pickup order. Will not start as things are: acme/demo#9 is in New — click to open the pickup order",
+      "Number 5 in Aiko's pickup order. Will not start as things are: acme/demo#9 is in New — click to open the pickup order",
     );
     expect(tagOf("8")).toHaveTextContent(/^1$/);
     // Neither unassigned, new, nor in progress tickets are numbered.
@@ -149,7 +149,7 @@ describe("pickup order", () => {
       }),
     });
     expect(rowOf("1")).toHaveTextContent(
-      "Waiting: until acme/demo#W closes (aiko · In progress); until acme/demo#K closes (kenji · Ready)",
+      "Waiting: until acme/demo#W closes (Aiko · In progress); until acme/demo#K closes (Kenji · Ready)",
     );
     expect(tagOf("1")).toHaveAccessibleName(/acme\/demo#W; acme\/demo#K/);
     expect(within(rowOf("2")).getByText("Starts next")).toBeInTheDocument();
@@ -165,7 +165,7 @@ describe("pickup order", () => {
       "GET /api/v1/workspaces/acme/board/cards": json(200, { items: cards, next_cursor: null }),
     });
     expect(rowOf("1").querySelector(".pickup-waits")).toHaveTextContent(
-      /^Waiting: until other\/repo#M closes; until acme\/demo#4 closes \(aiko · Ready\)$/,
+      /^Waiting: until other\/repo#M closes; until acme\/demo#4 closes \(Aiko · Ready\)$/,
     );
     expect(tagOf("1")?.querySelector(".pickup-wait")).not.toBeNull();
     expect(within(rowOf("1")).queryByText("Starts next")).not.toBeInTheDocument();
@@ -212,7 +212,7 @@ describe("pickup order", () => {
     ]);
     expect(within(aside).getByRole("combobox", { name: "Assignee" })).toHaveValue("aiko");
     // A row: its number, the ticket, why it will not start (if so), and its parent; nothing of work in progress.
-    expect(rowOf("3")).toHaveTextContent("Waiting: until acme/demo#4 closes (aiko · Ready)");
+    expect(rowOf("3")).toHaveTextContent("Waiting: until acme/demo#4 closes (Aiko · Ready)");
     expect(rowOf("6")).toHaveTextContent(
       "5acme/demo#6 Title of 6Won't start: acme/demo#9 is in New",
     );
@@ -241,9 +241,9 @@ describe("pickup order", () => {
       within(select)
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual(["aiko", "kenji"]);
+    ).toEqual(["Aiko", "Kenji"]);
     await user.selectOptions(select, "kenji");
-    const rows = within(screen.getByRole("list", { name: "Pickup order of kenji" })).getAllByRole(
+    const rows = within(screen.getByRole("list", { name: "Pickup order of Kenji" })).getAllByRole(
       "listitem",
     );
     expect(rows.map((li) => li.textContent)).toEqual(["1acme/demo#8 Title of 8Starts next"]);
@@ -468,7 +468,7 @@ describe("pickup order", () => {
     dragAt("dragover", rowOf("4"), 5);
     expect(rowKeys()).toEqual(pulled);
     // Between rows (the list itself, above its last row's bottom), too.
-    const list = screen.getByRole("list", { name: "Pickup order of aiko" });
+    const list = screen.getByRole("list", { name: "Pickup order of Aiko" });
     (list.lastElementChild as HTMLElement).getBoundingClientRect = () =>
       new DOMRect(0, 160, 300, 40);
     dragAt("dragover", list, 100);

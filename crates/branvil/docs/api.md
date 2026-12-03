@@ -838,7 +838,10 @@ or last departure, or `null` before it first joins (see "Landing").
 - `PUT .../pulls/{number}/threads/{id}/resolved` `{"resolved": true|false}`.
 - `PUT .../pulls/{number}/reviewers/{name}` and `DELETE`: request or withdraw a member's review. A request
   made after the member reviewed asks for a new review.
-- `GET /api/v1/repos/{repo}/commits/{sha}` → `{"sha","message","author","authored_at","parents":[...]}`.
+- `GET /api/v1/repos/{repo}/commits/{sha}` → `{"sha","message","author","author_member","authored_at","parents":[...]}`.
+  In commit and release rows, `author` is the Git author name. `author_member`
+  is the Branvil account matched from the Git author email, or `null` when
+  unresolved. The email is not returned.
 - `POST .../pulls/{number}/reactions` `{"target_id","reaction"}`: the target is a
   conversation comment, a thread comment, or a review of this pull request.
   `DELETE` with the same body takes the caller's own reaction back → `204`.
@@ -848,7 +851,7 @@ or last departure, or `null` before it first joins (see "Landing").
   file from its first `@@` line (`null` for binary files); it is cut at 256 KiB
   with `patch_complete: false`.
 - `GET .../pulls/{number}/commits` → items of
-  `{"sha","author","committed_at","subject"}`, oldest first: the commits of
+  `{"sha","author","author_member","committed_at","subject"}`, oldest first: the commits of
   `base..head` (once merged, of what the merge brought in). Every commit here
   was pushed to Branvil. `committed_at` is the committer date in UTC, the same
   form as the service's own times.
@@ -1797,7 +1800,7 @@ first-parent history of tip when no commit has been verified.
 `GET /api/v1/repos/{repo}/verification/commits` has the same authentication.
 It returns a cursor page (30 items by default), newest first on the default
 branch's first-parent history. Each item has `sha`, `title`, `author`,
-`authored_at`, and `mark`. The mark is `verified` for a verified ref, otherwise
+`author_member`, `authored_at`, and `mark`. The mark is `verified` for a verified ref, otherwise
 `verifying` for the running verification commit, otherwise `failed` for the
 failed verification commit or `failing_since`, otherwise null. Cursors use the
 existing signed, caller- and collection-bound protocol. Pagination continues
@@ -1834,7 +1837,7 @@ or a session. It returns the release rule of the default branch's tip
 `problem`, the reason when its pipeline is invalid), `next_name` (the default
 name of a release made now), `points` (the unreleased release points, newest
 first: `[{"sha","notes":[{"job","attempt_id","message"}]}]`), and `releases`
-(`[{"name","sha","title","author","authored_at"}]`, newest first: the releases Branvil
+(`[{"name","sha","title","author","author_member","authored_at"}]`, newest first: the releases Branvil
 made, under any prefix). With `since`, a full
 SHA, `releases` holds only the releases newer than that commit and
 `since_on_main` says whether it is in the first-parent history (otherwise

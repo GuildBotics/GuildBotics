@@ -17,7 +17,7 @@ import {
   Tooltip,
 } from "@mantine/core";
 import { Anvil, Check, Copy, SmilePlus, type LucideIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { ApiError, isApiError } from "../../api/client";
 import {
   REACTIONS,
@@ -27,7 +27,7 @@ import {
   type ReactionEntry,
 } from "../api/types";
 import { useT, type Translate } from "../i18n";
-import { useMemberAvatar, useSession } from "../query/hooks";
+import { useMemberAvatar, useMemberLookup, useSession } from "../query/hooks";
 import { Link, ServiceLink, useFragmentTarget } from "../router/Router";
 import { href } from "../router/routes";
 import { Markdown } from "./Markdown";
@@ -248,7 +248,24 @@ export function ReferenceBadge({
 const isSystemActor = (name: string) => name.toLowerCase() === "branvil";
 
 /** The name shown for a member: the service's own actor is shown as GuildBotics. */
-export const shownName = (name: string) => (isSystemActor(name) ? "GuildBotics" : name);
+export const shownName = (name: string, displayName?: string) =>
+  isSystemActor(name) ? "GuildBotics" : displayName?.trim() || name;
+
+function personDescription(name: string, displayName?: string) {
+  const label = shownName(name, displayName);
+  return isSystemActor(name) || label === name ? label : `${label} (${name})`;
+}
+
+export function usePersonLabel() {
+  const memberOf = useMemberLookup();
+  return useCallback(
+    (name: string, describe = false) => {
+      const displayName = memberOf(name)?.display_name;
+      return describe ? personDescription(name, displayName) : shownName(name, displayName);
+    },
+    [memberOf],
+  );
+}
 
 /** A member's avatar: their initial, teal for agents as GuildBotics shows members. */
 type MemberAvatarProps = {
@@ -276,6 +293,7 @@ function MemberAvatarImage({ name, kind, size = 22, avatarUrl, decorative }: Mem
   // The initial stands in while the picture loads, or when there is none.
   return (
     <Avatar
+      component="span"
       src={avatarUrl}
       size={size}
       radius="xl"
@@ -290,6 +308,129 @@ function MemberAvatarImage({ name, kind, size = 22, avatarUrl, decorative }: Mem
         name.slice(0, 1).toUpperCase()
       )}
     </Avatar>
+  );
+}
+
+/** A focusable description that can also be opened within a tappable row. */
+export function PersonDescription({ label, children }: { label: string; children: ReactNode }) {
+  const [pressed, setPressed] = useState(false);
+  return (
+    <Tooltip
+      label={label}
+      multiline
+      maw="min(28rem, calc(100vw - 2rem))"
+      events={{ hover: true, focus: true, touch: true }}
+      opened={pressed || undefined}
+    >
+      <span
+        className="person-description"
+        role="img"
+        aria-label={label}
+        tabIndex={0}
+        onBlur={() => setPressed(false)}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          event.currentTarget.focus();
+          setPressed(!pressed);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            event.stopPropagation();
+            setPressed(!pressed);
+          } else if (event.key === "Escape") {
+            setPressed(false);
+          }
+        }}
+      >
+        {children}
+      </span>
+    </Tooltip>
+  );
+}
+
+type PersonProps = Omit<MemberAvatarProps, "decorative"> & {
+  displayName?: string;
+  iconOnly?: boolean;
+  description?: string;
+  className?: string;
+  badge?: ReactNode;
+};
+
+export function Person(props: PersonProps) {
+  return props.avatarUrl === undefined ? (
+    <RepositoryPerson {...props} />
+  ) : (
+    <PersonContent {...props} />
+  );
+}
+
+function RepositoryPerson(props: PersonProps) {
+  const member = useMemberLookup()(props.name);
+  return (
+    <PersonContent
+      {...props}
+      displayName={member?.display_name}
+      kind={props.kind ?? member?.kind}
+      avatarUrl={member?.avatar_url ?? null}
+    />
+  );
+}
+
+function PersonContent({
+  name,
+  displayName,
+  kind,
+  size,
+  avatarUrl,
+  iconOnly,
+  description,
+  className,
+  badge,
+}: PersonProps) {
+  const label = shownName(name, displayName);
+  const avatar = (
+    <span className={badge ? "person-avatar review-mark-anchor" : "person-avatar"} aria-hidden>
+      <MemberAvatarImage name={name} kind={kind} size={size} avatarUrl={avatarUrl} decorative />
+      {badge}
+    </span>
+  );
+  return iconOnly ? (
+    <PersonDescription
+      label={
+        description
+          ? `${personDescription(name, displayName)} · ${description}`
+          : personDescription(name, displayName)
+      }
+    >
+      {avatar}
+    </PersonDescription>
+  ) : (
+    <span className={`list-line-group${className ? ` ${className}` : ""}`}>
+      {avatar}
+      <span className="list-line" title={label}>
+        {label}
+      </span>
+    </span>
+  );
+}
+
+export function CommitAuthor({
+  author,
+  author_member,
+  iconOnly,
+}: {
+  author: string;
+  author_member?: string | null;
+  iconOnly?: boolean;
+}) {
+  return (
+    <Person
+      name={author_member ?? author}
+      avatarUrl={author_member ? undefined : null}
+      iconOnly={iconOnly}
+    />
   );
 }
 
@@ -389,8 +530,9 @@ export function PostHead({
   const t = useT();
   return (
     <div className="post-head">
-      <MemberAvatar name={author} kind={kind} />
-      <strong>{shownName(author)}</strong>
+      <strong>
+        <Person name={author} kind={kind} />
+      </strong>
       <Text span size="xs" c="dimmed">
         {url ? (
           <Link to={url} title={t("comment.link")}>

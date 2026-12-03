@@ -8,7 +8,7 @@ import { Check, MessageSquare, UserPlus, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type { MemberKind, ReviewState } from "../api/types";
 import { useT, type Translate } from "../i18n";
-import { MemberAvatar } from "./common";
+import { MemberAvatar, Person as PersonLabel, usePersonLabel } from "./common";
 
 export interface Person {
   name: string;
@@ -41,7 +41,10 @@ export function AssigneePicker({
 }) {
   const t = useT();
   const who = people.find((p) => p.name === current) ?? (current ? { name: current } : null);
-  const label = t("people.assigneeTrigger", { name: who?.name ?? t("people.nobody") });
+  const personLabel = usePersonLabel();
+  const label = t("people.assigneeTrigger", {
+    name: who ? personLabel(who.name) : t("people.nobody"),
+  });
   return (
     <MemberMenu
       className="people-trigger"
@@ -49,9 +52,7 @@ export function AssigneePicker({
       title={label}
       disabled={disabled}
       position="bottom-end"
-      avatar={
-        who ? <MemberAvatar name={who.name} kind={who.kind} size={28} /> : <NoOne size={28} />
-      }
+      avatar={who ? <PersonLabel name={who.name} kind={who.kind} size={28} /> : <NoOne size={28} />}
     >
       <PeopleItems current={current} people={people} onChoose={onChoose} />
     </MemberMenu>
@@ -74,14 +75,9 @@ export function PeopleItems({
       {people.map((p) => (
         <MemberMenuItem
           key={p.name}
-          avatar={
-            <Lead
-              on={p.name === current}
-              avatar={<MemberAvatar name={p.name} kind={p.kind} size={20} />}
-            />
-          }
+          avatar={<CheckSlot on={p.name === current} />}
           onChoose={() => onChoose(p.name)}
-          name={p.name}
+          name={<PersonLabel name={p.name} kind={p.kind} size={20} />}
         />
       ))}
       <Menu.Divider />
@@ -107,12 +103,24 @@ export function ReviewAvatar({
   kind,
   state,
   size = 28,
-}: Person & { state?: ReviewState; size?: number }) {
-  return (
-    <span className="review-mark-anchor">
-      <MemberAvatar name={name} kind={kind} size={size} />
-      {state && <Mark state={state} />}
+  mode,
+}: Person & { state?: ReviewState; size?: number; mode: "trigger" | "icon" | "named" }) {
+  const t = useT();
+  const badge = state && <Mark state={state} />;
+  return mode === "trigger" ? (
+    <span className="review-mark-anchor" aria-hidden>
+      <MemberAvatar name={name} kind={kind} size={size} decorative />
+      {badge}
     </span>
+  ) : (
+    <PersonLabel
+      name={name}
+      kind={kind}
+      size={size}
+      iconOnly={mode === "icon"}
+      description={state && reviewStateText(state, t)}
+      badge={badge}
+    />
   );
 }
 
@@ -178,9 +186,6 @@ export function PeopleToggle({
   position?: "bottom-start" | "bottom-end";
 }) {
   const kindOf = (name: string) => people.find((p) => p.name === name)?.kind;
-  const avatar = (name: string, size: number) => (
-    <ReviewAvatar key={name} name={name} kind={kindOf(name)} size={size} state={state?.(name)} />
-  );
   return (
     <MemberMenu
       className="people-trigger"
@@ -191,7 +196,15 @@ export function PeopleToggle({
       closeOnItemClick={false}
       avatar={
         <>
-          {shown.map((name) => avatar(name, 28))}
+          {shown.map((name) => (
+            <ReviewAvatar
+              key={name}
+              name={name}
+              kind={kindOf(name)}
+              state={state?.(name)}
+              mode="trigger"
+            />
+          ))}
           <NoOne size={28} />
         </>
       }
@@ -205,10 +218,10 @@ export function PeopleToggle({
             <MemberMenuItem
               key={p.name}
               checked={checked}
-              avatar={<Lead on={checked} avatar={avatar(p.name, 20)} />}
+              avatar={<CheckSlot on={checked} />}
               note={text}
               onChoose={() => onToggle(p.name, !checked)}
-              name={p.name}
+              name={<ReviewAvatar {...p} size={20} state={state?.(p.name)} mode="named" />}
             />
           );
         })}
@@ -237,6 +250,7 @@ export function ReviewersPicker({
   disabled?: boolean;
 }) {
   const t = useT();
+  const personLabel = usePersonLabel();
   const text = (s: ReviewState) => reviewStateText(s, t);
   const state = (name: string) => states.find((s) => s.member === name);
   return (
@@ -252,9 +266,10 @@ export function ReviewersPicker({
       }}
       label={t("people.reviewersTrigger", {
         names:
-          states.map((s) => `${s.member} (${text(s)})`).join(", ") || t("member.reviewersNobody"),
+          states.map((s) => `${personLabel(s.member, true)} · ${text(s)}`).join(", ") ||
+          t("member.reviewersNobody"),
       })}
-      help={t("people.reviewersHelp", { author })}
+      help={t("people.reviewersHelp", { author: personLabel(author) })}
       onToggle={onToggle}
       disabled={disabled}
     />

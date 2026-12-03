@@ -797,6 +797,109 @@ pub fn login_of<'a>(member: &'a Member, host: &Host) -> &'a str {
         .unwrap_or_default()
 }
 
+/// A snapshot of GitHub logins for one response, shared by all of its commit rows.
+pub(crate) struct CommitAuthors {
+    github_logins: HashMap<String, Option<String>>,
+    local_names: HashMap<String, String>,
+}
+
+impl CommitAuthors {
+    pub(crate) async fn load(app: &App) -> AppResult<Self> {
+        let host = app.upstream.hosts.get("github")?;
+        let members = app
+            .store
+            .read(|r| r.prefix_all(store::MEMBERS, &[]))
+            .await?;
+        Ok(Self::new(host, members))
+    }
+
+    fn new(host: &Host, members: Vec<Member>) -> Self {
+        let mut logins = HashMap::new();
+        let mut local_names = HashMap::new();
+        for member in members {
+            let login = fold(login_of(&member, host));
+            local_names.insert(fold(&member.name), member.name.clone());
+            if !login.is_empty() {
+                logins
+                    .entry(login)
+                    .and_modify(|name| *name = None)
+                    .or_insert(Some(member.name));
+            }
+        }
+        Self {
+            github_logins: logins,
+            local_names,
+        }
+    }
+
+    pub(crate) fn member(&self, email: &str) -> Option<String> {
+        // Git publish uses person_id@guildbotics.local when no Git email is configured.
+        if let Some((name, "guildbotics.local")) = email.rsplit_once('@') {
+            return self.local_names.get(&fold(name)).cloned();
+        }
+        self.github_logins
+            .get(&fold(github::noreply_login(email)?))?
+            .clone()
+    }
+}
+
+#[cfg(test)]
+mod commit_author_tests {
+    use super::*;
+    use crate::model::{Account, AccountKind};
+
+    #[test]
+    fn resolves_commit_authors_from_configured_accounts_and_local_member_emails() {
+        let hosts = Hosts::new(&UpstreamConfig::default());
+        let member = |name: &str, login: &str| Member {
+            name: name.into(),
+            display_name: format!("Display name for {name}"),
+            kind: MemberKind::Agent,
+            accounts: vec![Account {
+                provider: "github".into(),
+                login: login.into(),
+                kind: AccountKind::Token,
+                set_at: String::new(),
+            }],
+            reviewers: vec![],
+            created_at: String::new(),
+            avatar: None,
+        };
+        let authors = CommitAuthors::new(
+            hosts.get("github").unwrap(),
+            vec![
+                member("example-agent", "Example-app[bot]"),
+                member("example-human", "ExampleLogin"),
+                member("duplicate-one", "shared-login"),
+                member("duplicate-two", "shared-login"),
+            ],
+        );
+
+        for (email, account) in [
+            (
+                "123+example-app[bot]@users.noreply.github.com",
+                "example-agent",
+            ),
+            ("EXAMPLELOGIN@USERS.NOREPLY.GITHUB.COM", "example-human"),
+            ("example-human@guildbotics.local", "example-human"),
+        ] {
+            assert_eq!(authors.member(email).as_deref(), Some(account), "{email}");
+        }
+        for email in [
+            "example-login@users.noreply.github.com",
+            "example-human@users.noreply.github.com",
+            "examplelogin@example.invalid",
+            "examplelogin@users.noreply.github.com.example.invalid",
+            "bad+examplelogin@users.noreply.github.com",
+            "+examplelogin@users.noreply.github.com",
+            "shared-login@users.noreply.github.com",
+            "unknown@guildbotics.local",
+        ] {
+            assert_eq!(authors.member(email), None, "{email}");
+        }
+    }
+}
+
 /// One poll of one published pull request, against the host repository it
 /// was published to. `following` is the repository's current upstream, whose
 /// default branch a merge lands on.

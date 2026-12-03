@@ -1,7 +1,7 @@
 import { useNavigate } from "react-router";
 import { Card, Stack, Text, Title } from "@mantine/core";
 import { useState } from "react";
-import { CopyButton, ErrorMessage, Loading, Sha, Time } from "../components/common";
+import { CommitAuthor, CopyButton, ErrorMessage, Loading, Sha, Time } from "../components/common";
 import { Header } from "../../ui/Header";
 import { useT } from "../i18n";
 import { useCommit } from "../query/hooks";
@@ -56,7 +56,9 @@ export function CommitView({
             )}
             <dl>
               <dt>{t("commit.author")}</dt>
-              <dd>{commit.data.author}</dd>
+              <dd>
+                <CommitAuthor {...commit.data} />
+              </dd>
               <dt>{t("commit.authoredAt")}</dt>
               <dd>
                 <Time value={commit.data.authored_at} />

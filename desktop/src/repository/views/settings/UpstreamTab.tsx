@@ -4,7 +4,16 @@ import { useState } from "react";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
 import { PROVIDERS, type Repository } from "../../api/types";
-import { ErrorMessage, Refusal, Sha, StateBadge, Time, type Tone } from "../../components/common";
+import {
+  ErrorMessage,
+  Person,
+  Refusal,
+  Sha,
+  StateBadge,
+  Time,
+  shownName,
+  type Tone,
+} from "../../components/common";
 import { useT } from "../../i18n";
 import { useMembers } from "../../query/hooks";
 import { keys } from "../../query/keys";
@@ -110,7 +119,9 @@ export function UpstreamTab({ repo }: { repo: Repository }) {
           <dd>
             {up.reader.member ? (
               <Group gap="xs">
-                <strong>{up.reader.member}</strong>
+                <strong>
+                  <Person name={up.reader.member} />
+                </strong>
                 <Text span size="sm" c="dimmed">
                   ({t(up.reader.chosen ? "upstream.readerChosen" : "upstream.readerPicked")})
                 </Text>
@@ -138,7 +149,7 @@ export function UpstreamTab({ repo }: { repo: Repository }) {
             data={[
               ...withAccount.map((m) => ({
                 value: m.name,
-                label: `${m.name} (${m.accounts.find((a) => a.provider === up.provider)?.login ?? ""})`,
+                label: shownName(m.name, m.display_name),
               })),
               { group: " ", items: [{ value: PICK_AGAIN, label: t("upstream.readerPickAgain") }] },
             ]}

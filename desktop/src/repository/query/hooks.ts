@@ -86,6 +86,16 @@ export function usePeople(): { name: string; kind: MemberKind }[] {
   );
 }
 
+export function useMemberLookup(enabled = true) {
+  const { data } = useMembers(enabled);
+  return useMemo(() => {
+    const entries = new Map(
+      (data?.items ?? []).map((member) => [member.name.toLowerCase(), member]),
+    );
+    return (name: string) => (enabled ? entries.get(name.toLowerCase()) : undefined);
+  }, [data, enabled]);
+}
+
 /** A member's kind by name (avatars color agents); undefined while loading or for a stranger. */
 export function useMemberKinds(): (name: string) => MemberKind | undefined {
   const { data } = useMembers();
