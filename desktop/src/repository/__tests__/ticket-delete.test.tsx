@@ -106,6 +106,26 @@ describe("ticket deletion in the task flow", () => {
     confirm.mockRestore();
   });
 
+  it("deletes from the ticket detail and returns to the task flow", async () => {
+    const ticket = card("1", "ready");
+    const empty = json(200, { items: [], next_cursor: null });
+    const fake = fakeApi(
+      routes({
+        "GET /api/v1/repos/acme/demo/tickets/1": json(200, ticket),
+        "GET /api/v1/repos/acme/demo/tickets/1/comments": empty,
+        "GET /api/v1/repos/acme/demo/tickets/1/pulls": empty,
+        "GET /api/v1/workspaces/acme/board/cards": empty,
+        "DELETE /api/v1/repos/acme/demo/tickets/1": json(204, null),
+      }),
+    );
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderApp("/workspaces/acme/repos/demo/tickets/1");
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/workspaces/acme/task-flow"));
+    expect(fake.calls("DELETE", "/api/v1/repos/acme/demo/tickets/1")).toHaveLength(1);
+    confirm.mockRestore();
+  });
+
   it("does not offer deletion to an agent", async () => {
     fakeApi(
       routes({

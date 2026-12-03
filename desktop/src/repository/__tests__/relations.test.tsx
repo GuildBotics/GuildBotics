@@ -282,6 +282,84 @@ describe("relations", () => {
     );
   });
 
+  it("puts lane feedback and Undo by the moved card", async () => {
+    const open = [card("4", "ready"), card("5", "ready")];
+    let moved = false;
+    const fake = fakeApi(
+      routes(
+        { open },
+        {
+          "GET /api/v1/workspaces/acme/board/cards": () =>
+            json(200, {
+              items: moved ? [open[1], { ...open[0], lane: "in_progress" }] : open,
+              next_cursor: null,
+            }),
+          "PUT /api/v1/repos/acme/demo/tickets/4/board": (request) => {
+            moved = (request.body as { lane: string }).lane === "in_progress";
+            return json(200, { ...open[0], lane: moved ? "in_progress" : "ready" });
+          },
+        },
+      ),
+    );
+    const user = userEvent.setup();
+    renderApp("/workspaces/acme/task-flow");
+    await screen.findByRole("article", { name: /^acme\/demo#4 / });
+    await user.click(within(article("4")).getByRole("button", { name: /^Lane of/ }));
+    await user.click(screen.getByRole("menuitem", { name: "In progress" }));
+    expect(await within(anchor("4")).findByText("acme/demo#4 moved to In progress.")).toBeVisible();
+    expect(within(anchor("5")).queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+    await user.click(within(anchor("4")).getByRole("button", { name: "Undo" }));
+    expect(await within(anchor("4")).findByText("Undone.")).toBeVisible();
+    expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/4/board").map((r) => r.body)).toEqual(
+      [{ lane: "in_progress" }, { lane: "ready", before: "acme/demo#5" }],
+    );
+  });
+
+  it("restores a reopened ticket's not-planned closure without trying to complete it", async () => {
+    const original = card("1", "done", {
+      state: "closed",
+      state_reason: "not_planned",
+      children: [ref("2")],
+    });
+    const next = card("3", "done", { state: "closed", state_reason: "completed" });
+    const child = card("2", "ready", { parent: ref("1", "closed") });
+    const reopened = { ...original, lane: "ready", state: "open", state_reason: null } as const;
+    let current: Card = original;
+    const fake = fakeApi(
+      routes(
+        { open: [child] },
+        {
+          "GET /api/v1/workspaces/acme/board/cards": (request) =>
+            json(200, {
+              items: request.search.includes("state=all") ? [current, next, child] : [child],
+              next_cursor: null,
+            }),
+          "PUT /api/v1/repos/acme/demo/tickets/1/board": [
+            () => json(200, (current = reopened)),
+            () => json(200, current),
+          ],
+          "PATCH /api/v1/repos/acme/demo/tickets/1": () =>
+            json(200, { ticket: (current = original) }),
+        },
+      ),
+    );
+    const user = userEvent.setup();
+    await shown();
+    await user.click(within(article("1")).getByRole("button", { name: /^Lane of/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Ready" }));
+    await user.click(await within(anchor("1")).findByRole("button", { name: "Undo" }));
+    expect(await within(anchor("1")).findByText("Undone.")).toBeVisible();
+    expect(
+      fake.requests
+        .filter(({ method }) => method === "PUT" || method === "PATCH")
+        .map(({ method, body }) => [method, body]),
+    ).toEqual([
+      ["PUT", { lane: "ready" }],
+      ["PATCH", { state: "closed", state_reason: "not_planned" }],
+      ["PUT", { lane: "done", before: "acme/demo#3" }],
+    ]);
+  });
+
   it("makes a new child taken out of its parent onto the background ready, and undoes both", async () => {
     const user = userEvent.setup();
     const open = [
@@ -1391,7 +1469,7 @@ describe("relations: order and new tickets", () => {
     expect(anchor("6")).toHaveClass("insert-before");
     expect(anchor("6")).not.toHaveClass("refused");
     dragAt("drop", article("6"), 10);
-    expect(await screen.findByText("acme/demo#8 moved to New.")).toBeInTheDocument();
+    expect(await screen.findByText("Changed the position of acme/demo#8.")).toBeInTheDocument();
     expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/8/board")[0]?.body).toEqual({
       lane: "new",
       before: "acme/demo#6",

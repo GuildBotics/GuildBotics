@@ -1,16 +1,22 @@
-import { Badge, Menu, Text, Tooltip, useMenuContext } from "@mantine/core";
+import { Anchor, Menu, Text, Tooltip, useMenuContext } from "@mantine/core";
 import { useClipboard } from "@mantine/hooks";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, GitPullRequest, Trash2 } from "lucide-react";
+import { Check, Copy, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
 import { ticketRef, type Card, type Lane, type PullSummary } from "../../api/types";
-import { ErrorMessage, errorText, MemberAvatar, StateBadge } from "../../components/common";
+import {
+  ErrorMessage,
+  errorText,
+  MemberAvatar,
+  shownName,
+  StateBadge,
+} from "../../components/common";
 import { CheckSlot, PeopleItems, type Person } from "../../components/PeoplePicker";
 import { type Translate, useT } from "../../i18n";
-import { useChecks, useSession } from "../../query/hooks";
-import { applyChange } from "../../query/events";
+import { useChecks } from "../../query/hooks";
+import { useDeleteTicket } from "../ticket/useDeleteTicket";
 import { Link, ServiceLink } from "../../router/Router";
 import { href, routeOfUrl } from "../../router/routes";
 import { PostMergeStatusBadge } from "../pull/PostMergeStatus";
@@ -74,17 +80,12 @@ function PullBadges({ pull, loadChecks }: { pull: PullSummary; loadChecks: boole
   const headStatus = state === "open" && data ? rollup(data) : null;
   return (
     <li className="card-row">
-      <ServiceLink url={pull.url}>
-        <Badge
-          color={state === "open" ? "info" : state === "merged" ? "success" : "neutral"}
-          variant="light"
-          size="sm"
-          leftSection={<GitPullRequest size={12} />}
-          style={{ cursor: "pointer" }}
-        >
-          {pull.label} {t(`pull.state.${state}`)}
-        </Badge>
-      </ServiceLink>
+      <Anchor component={ServiceLink} url={pull.url} size="sm">
+        {pull.label}
+      </Anchor>
+      <StateBadge tone={state === "closed" ? "neutral" : "success"}>
+        {t(`pull.state.${state}`)}
+      </StateBadge>
       {headStatus && (
         <StateBadge tone={CI_TONE[headStatus]}>
           {t("ci.label")}: {t(`ci.${headStatus}`)}
@@ -248,41 +249,23 @@ export function InteractiveItem({ card }: { card: Card }) {
 /** Last action of either card menu. Keep a refusal visible until it is closed. */
 export function DeleteCardItem({ card }: { card: Card }) {
   const t = useT();
-  const client = useQueryClient();
-  const owner = useSession().data?.me.kind === "owner";
-  const remove = useMutation({
-    mutationFn: () => api.tickets.delete(card.repository, card.key),
-    onSuccess: () => {
-      applyChange({ kind: "ticket", path: card.repository, id: card.key }, client);
-      applyChange({ kind: "board", path: card.repository.split("/")[0] ?? "" }, client);
-    },
-  });
-  if (!owner) return null;
-  const refusal = (
-    [
-      "delete_has_children",
-      "delete_blocks_tickets",
-      "delete_linked_pull",
-      "delete_upstream_issue",
-    ] as const
-  ).find((code) => isApiError(remove.error, code));
+  const remove = useDeleteTicket(card);
+  if (!remove.allowed) return null;
   return (
     <>
       <Menu.Divider />
       <Menu.Item
-        color="red"
+        color="danger"
         leftSection={<Trash2 size={14} />}
         closeMenuOnClick={false}
-        disabled={remove.isPending}
-        onClick={() => {
-          if (window.confirm(t("ticket.confirmDelete", { key: ticketRef(card) }))) remove.mutate();
-        }}
+        disabled={remove.pending}
+        onClick={remove.confirm}
       >
         {t("ticket.delete")}
       </Menu.Item>
-      {remove.isError && (
+      {remove.error && (
         <Menu.Label>
-          <ErrorMessage error={refusal ? new Error(t(`ticket.${refusal}`)) : remove.error} />
+          <ErrorMessage error={remove.error} />
         </Menu.Label>
       )}
     </>
@@ -391,9 +374,7 @@ export function CardView({
           >
             {card.labels.map((l) => (
               <li key={l}>
-                <Badge variant="outline" size="sm">
-                  {l}
-                </Badge>
+                <StateBadge>{l}</StateBadge>
               </li>
             ))}
           </ul>
@@ -405,7 +386,7 @@ export function CardView({
               className="card-control card-who"
               aria-label={t("board.assignee", {
                 key: ref,
-                name: assignee ?? t("board.unassigned"),
+                name: assignee ? shownName(assignee) : t("board.unassigned"),
               })}
               onClick={open}
               disabled={busy}
@@ -413,7 +394,7 @@ export function CardView({
               {assignee ? (
                 <>
                   <MemberAvatar name={assignee} kind={kind} size={20} />
-                  <span className="assignee">{assignee}</span>
+                  <span className="assignee">{shownName(assignee)}</span>
                 </>
               ) : (
                 t("board.unassigned")

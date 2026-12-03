@@ -46,6 +46,7 @@ export const RelationCard = memo(function RelationCard({
   open,
   dim,
   busy,
+  editable,
   tag,
   highlighted,
   onToggle,
@@ -64,6 +65,7 @@ export const RelationCard = memo(function RelationCard({
   dim: boolean;
   /** Its lane is being changed. */
   busy: boolean;
+  editable: boolean;
   /** Its place in its assignee's pickup order (the owner's only). */
   tag: PickupTag | undefined;
   /** A row of the pickup order points at it. */
@@ -96,7 +98,7 @@ export const RelationCard = memo(function RelationCard({
         tag ? (
           // The lane and its number read as one: the number is the card's place among that lane's tickets.
           <span className="lane-pickup">
-            <LaneButton card={card} lanes={lanes} onLane={onLane} disabled={busy} />
+            <LaneButton card={card} lanes={lanes} onLane={onLane} disabled={!editable} />
             <button
               type="button"
               className={`card-control pickup-tag${tag.stuck ? " stuck" : ""}`}
@@ -119,7 +121,7 @@ export const RelationCard = memo(function RelationCard({
             </button>
           </span>
         ) : (
-          <LaneButton card={card} lanes={lanes} onLane={onLane} disabled={busy} />
+          <LaneButton card={card} lanes={lanes} onLane={onLane} disabled={!editable} />
         )
       }
       lead={

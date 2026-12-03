@@ -18,12 +18,14 @@ export function TicketComment({
   comment,
   kind,
   onReact,
+  reactionError,
 }: {
   repo: string;
   ticketKey: string;
   comment: Comment;
   kind?: MemberKind;
   onReact: OnReact;
+  reactionError: unknown;
 }) {
   const t = useT();
   const client = useQueryClient();
@@ -95,6 +97,7 @@ export function TicketComment({
       ) : (
         <Markdown repo={repo} source={comment.body} />
       )}
+      {Boolean(reactionError) && <ErrorMessage error={reactionError} />}
       {change.isError && <ErrorMessage error={change.error} />}
     </CommentView>
   );

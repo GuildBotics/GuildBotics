@@ -211,9 +211,11 @@ describe("pickup order", () => {
       "acme/demo#6",
     ]);
     expect(within(aside).getByRole("combobox", { name: "Assignee" })).toHaveValue("aiko");
-    // A row: its number, why it will not start (if so), the ticket, and its parent; nothing of work in progress.
+    // A row: its number, the ticket, why it will not start (if so), and its parent; nothing of work in progress.
     expect(rowOf("3")).toHaveTextContent("Waiting: until acme/demo#4 closes (aiko · Ready)");
-    expect(rowOf("6")).toHaveTextContent("5Won't start: acme/demo#9 is in New");
+    expect(rowOf("6")).toHaveTextContent(
+      "5acme/demo#6 Title of 6Won't start: acme/demo#9 is in New",
+    );
     expect(rowOf("2")).toHaveTextContent("Parent: acme/demo#7");
     expect(aside).not.toHaveTextContent(/pull request|reply/i);
     // The figure stays usable beside it.
@@ -244,7 +246,7 @@ describe("pickup order", () => {
     const rows = within(screen.getByRole("list", { name: "Pickup order of kenji" })).getAllByRole(
       "listitem",
     );
-    expect(rows.map((li) => li.textContent)).toEqual(["1Starts nextacme/demo#8 Title of 8"]);
+    expect(rows.map((li) => li.textContent)).toEqual(["1acme/demo#8 Title of 8Starts next"]);
   });
 
   it("marks a row's card in the figure, or the closed parent it is in, and says when the filters hide it", async () => {
@@ -278,7 +280,7 @@ describe("pickup order", () => {
     });
     expect(within(rowOf("1")).getByText("Starts next")).toBeInTheDocument();
     dragRow("3", "1");
-    await screen.findByText(
+    await within(panel() as HTMLElement).findByText(
       "Changed the pickup order: acme/demo#3, with acme/demo#4 it waits for moved before it.",
     );
     const puts = () =>
@@ -288,8 +290,8 @@ describe("pickup order", () => {
       ["3", { lane: "ready", before: "acme/demo#1" }],
     ]);
 
-    await user.click(screen.getByRole("button", { name: "Undo" }));
-    await screen.findByText("Undone.");
+    await user.click(within(panel() as HTMLElement).getByRole("button", { name: "Undo" }));
+    await within(panel() as HTMLElement).findByText("Undone.");
     // Bottom up: #4 back before #5 (what followed it), then #3 before #4.
     expect(puts().slice(2)).toEqual([
       ["4", { lane: "ready", before: "acme/demo#5" }],
