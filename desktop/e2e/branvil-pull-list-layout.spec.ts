@@ -18,6 +18,8 @@ const TITLES = [
   "Check repository settings",
   "Clarify review requests",
   "Clean up the fixture",
+  "Simplify the review rules",
+  "Try a different release checklist",
 ];
 const COUNTS = [0, 1, 4, 12, 4];
 // Rows whose requirements are unmet name every one of them, which must not widen the status column.
@@ -32,8 +34,9 @@ const BLOCKERS = [
     "required_removal",
     "host_failed",
     "already_in_base",
+    "checking",
   ],
-  ["unanswered", "checking"],
+  ["head_checks", "approvals", "unanswered"],
 ];
 const landing = (number: number, codes: string[] = []) => ({
   repo: "repo_fixture",
@@ -56,14 +59,14 @@ const landing = (number: number, codes: string[] = []) => ({
     ...(code === "approvals" ? { count: 0, required: 1 } : {}),
   })),
 });
-const pulls = STATES.map((_, i) => ({
+const pulls = TITLES.map((title, i) => ({
   number: 100000 + i, label: `!${100000 + i}`, repository: "acme/demo",
   url: `http://localhost/workspaces/acme/repos/demo/pulls/${100000 + i}`,
-  title: TITLES[i],
+  title,
   body: "",
   author: AUTHOR,
-  state: "open",
-  merged: false,
+  state: i < STATES.length ? "open" : "closed",
+  merged: i === STATES.length,
   draft: i === 0,
   head: `feature/${i}`,
   head_sha: SHA,
@@ -85,7 +88,8 @@ const pulls = STATES.map((_, i) => ({
   updated_at: AT,
   revision: 1,
   upstream: null,
-  landing: landing(100000 + i, BLOCKERS[i]),
+  landing: i < STATES.length ? landing(100000 + i, BLOCKERS[i]) : null,
+  merge_order: [i],
 }));
 const repo = { path: "acme/demo", default_branch: "main", required_checks: [], protected_branches: [], required_approvals: 0, autoland: "off", upstream: null };
 const pageOf = (items: unknown[]) => ({ items, next_cursor: null });
@@ -104,7 +108,8 @@ for (const locale of ["en-US", "ja-JP"]) {
       test(`keeps PR rows aligned and opens full details at ${width}px`, async ({ page }, info) => {
         await page.setViewportSize({ width, height: 1000 });
         await page.route("**/api/v1/**", async (route) => {
-          const path = decodeURIComponent(new URL(route.request().url()).pathname);
+          const url = new URL(route.request().url());
+          const path = decodeURIComponent(url.pathname);
           let body: unknown;
           if (path.endsWith("/session")) body = { me: { name: "owner", kind: "owner" }, csrf: "fixture-only" };
           else if (path.endsWith("/workspaces")) body = pageOf([{ name: "acme", lanes: [] }]);
@@ -112,8 +117,10 @@ for (const locale of ["en-US", "ja-JP"]) {
           else if (path.endsWith("/diagnostics")) body = {};
           else if (path.endsWith("/repos")) body = pageOf([repo]);
           else if (path.endsWith("/repos/acme/demo")) body = repo;
-          else if (path.endsWith("/pulls")) body = pageOf(pulls);
-          else if (path.endsWith("/activity")) body = { comments: [], reviews: [], threads: [] };
+          else if (path.endsWith("/pulls")) {
+            const state = url.searchParams.get("state");
+            body = pageOf(state === "all" ? pulls : pulls.filter((pull) => pull.state === state));
+          } else if (path.endsWith("/activity")) body = { comments: [], reviews: [], threads: [] };
           else if (/\/pulls\/\d+\/(threads|commits|files)$/.test(path)) body = pageOf([]);
           else if (/\/pulls\/\d+$/.test(path))
             body = pulls[Number(path.split("/").at(-1)) - 100000];
@@ -130,12 +137,44 @@ for (const locale of ["en-US", "ja-JP"]) {
           await route.fulfill({ json: body });
         });
         await page.goto("/workspaces/acme/pulls");
+        // The shell's health alerts can contain the browser-test host's name.
+        await page.addStyleTag({
+          content:
+            '[aria-label="System health alerts"], [aria-label="システム健全性アラート"] { display: none !important; }',
+        });
         const table = page.getByRole("table");
-        await expect(table.getByRole("row")).toHaveCount(6);
+        await expect(table.getByRole("row")).toHaveCount(STATES.length + 1);
+        const stateLabel = headers[3];
+        await page.getByRole("combobox", { name: stateLabel, exact: true }).click();
+        await page
+          .getByRole("option", { name: `${stateLabel}: ${japanese ? "すべて" : "Any"}`, exact: true })
+          .click();
+        await expect(table.getByRole("row")).toHaveCount(pulls.length + 1);
         await expect(table.getByRole("columnheader")).toHaveText(headers);
         await expect(table.locator('[role="cell"]:nth-child(5) .mantine-Badge-root')).toHaveCount(
           5,
         );
+        const rows = table.locator("a[role=row]");
+        await expect(rows.nth(4).getByRole("cell").nth(3)).toHaveText(
+          japanese ? "mainへマージ中" : "Merging into main",
+        );
+        await expect(rows.nth(5).getByRole("cell").nth(3)).toHaveText(
+          japanese ? "マージ済み" : "Merged",
+        );
+        await expect(rows.nth(6).getByRole("cell").nth(3)).toHaveText(
+          japanese ? "クローズ" : "Closed",
+        );
+        if (japanese && (width === 1440 || width === 1024)) {
+          for (const scheme of ["light", "dark"] as const) {
+            await page.emulateMedia({ colorScheme: scheme });
+            await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+            await page.screenshot({
+              path: info.outputPath(`pull-list-${scheme}.png`),
+              fullPage: true,
+              mask: [page.locator(".secret, .mantine-PasswordInput-input")],
+            });
+          }
+        }
         const issues = await table.evaluate((element) => {
           const issues: string[] = [];
           const header = [...element.querySelectorAll('[role="columnheader"]')].map(
@@ -143,27 +182,30 @@ for (const locale of ["en-US", "ja-JP"]) {
           );
           const rows = [...element.querySelectorAll("a[role=row]")];
           const height = rows[0].getBoundingClientRect().height;
-          const statusTop = (row: Element) =>
-            row.querySelector(".mantine-Badge-root")!.getBoundingClientRect().top -
-            row.getBoundingClientRect().top;
+          const midpoint = (box: DOMRect) => (box.top + box.bottom) / 2;
           for (const row of rows) {
             if (Math.abs(row.getBoundingClientRect().height - height) > 0.5)
               issues.push("unequal row height");
-            if (Math.abs(statusTop(row) - statusTop(rows[0])) > 1)
-              issues.push("status badges are misaligned");
             const cells = [...row.querySelectorAll<HTMLElement>(':scope > [role="cell"]')];
             cells.forEach((cell, i) => {
               if (Math.abs(cell.getBoundingClientRect().x - header[i]) > 1) issues.push(`column ${i} is misaligned`);
             });
             const summary = cells[3].querySelector<HTMLElement>(".unmet-requirements");
+            const badge = cells[3].querySelector<HTMLElement>(".mantine-Badge-root")!;
+            const badgeBox = badge.getBoundingClientRect();
+            const statusCenter = summary
+              ? (badgeBox.top + summary.getBoundingClientRect().bottom) / 2
+              : midpoint(badgeBox);
+            if (Math.abs(statusCenter - midpoint(cells[2].getBoundingClientRect())) > 1)
+              issues.push("status content is not vertically centered");
             if (summary) {
               const style = getComputedStyle(summary);
-              // The updated timestamp uses the same Mantine xs and dimmed text styles.
-              const timestamp = getComputedStyle(cells[7]);
               if (style.whiteSpace !== "nowrap" || style.textOverflow !== "ellipsis")
                 issues.push("requirements can wrap");
-              if (style.fontSize !== timestamp.fontSize || style.color !== timestamp.color)
-                issues.push("requirements do not use the list's xs dimmed text style");
+              if (style.fontSize !== getComputedStyle(badge).fontSize)
+                issues.push("requirements do not match the status badge font size");
+              if (style.color !== getComputedStyle(cells[7]).color)
+                issues.push("requirements do not use the list's dimmed text color");
               if (summary.getBoundingClientRect().bottom > row.getBoundingClientRect().bottom)
                 issues.push("requirements overflow their row");
               if (
@@ -193,7 +235,6 @@ for (const locale of ["en-US", "ja-JP"]) {
         });
         expect(issues).toEqual([]);
         await expect(table.locator(".unmet-requirements")).toHaveCount(BLOCKERS.length);
-        const rows = table.locator("a[role=row]");
         for (const [i, count] of COUNTS.entries()) {
           await expect(rows.nth(i).locator(".review-mark-anchor")).toHaveCount(
             count > 4 ? 3 : count,
@@ -218,6 +259,13 @@ for (const locale of ["en-US", "ja-JP"]) {
         expect(
           await shortSummary.evaluate((element) => element.scrollWidth <= element.clientWidth),
         ).toBe(true);
+        if (japanese) {
+          const threeConditions = rows.nth(3).locator(".unmet-requirements");
+          await expect(threeConditions).toHaveText("必須チェック、承認、返答待ち");
+          expect(
+            await threeConditions.evaluate((element) => element.scrollWidth <= element.clientWidth),
+          ).toBe(true);
+        }
         // The narrow layout keeps the last column reachable within the list.
         if (width <= 1024) {
           const canReachLastColumn = await table.evaluate((element) => {

@@ -371,7 +371,9 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
     const badge = unmet("approvals", "conflict");
     const title = `${lang === "ja" ? "承認：0 / 1" : "Approvals: 0 / 1"} / ${words["landing.detail.conflict"].replace("{{files}}", "")}`;
     expect(badge).toHaveAttribute("title", title);
-    expect(document.querySelector(".unmet-requirements")).toHaveAttribute("title", title);
+    const summary = document.querySelector(".unmet-requirements");
+    expect(summary).toHaveClass("state-badge-description");
+    expect(summary).toHaveAttribute("title", title);
     expect(badge).toHaveStyle({ "--badge-color": "var(--color-danger-text)" });
   });
   it("shows the same short state while requirements are not known yet", () => {
