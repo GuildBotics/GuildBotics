@@ -759,6 +759,25 @@ export const en = {
   "ci.settings.state.executor_unavailable": "Executor unavailable",
   "ci.settings.state.stopping": "Stopping",
   "ci.settings.state.disabled": "CI off",
+  "ci.settings.shared": "Shared CI settings",
+  "ci.settings.addRunner": "Add runner",
+  "ci.settings.joinCommand": "On the runner machine, run",
+  "ci.settings.joinApproval":
+    "Approve the runner in the browser. The command issues its token and stores it in the machine’s credential store.",
+  "ci.settings.runTypes": "CI and member runs",
+  "ci.settings.connected": "Connected runners: {{count}}",
+  "ci.settings.noRunnerDetail":
+    "No runner has contacted the Hub in the last {{seconds}} seconds. Queued jobs fail to start.",
+  "ci.settings.stoppingDetail":
+    "The Hub is stopping for an update or restart. New jobs stay queued and running jobs can finish.",
+  "ci.settings.stoppingDeadline": "Waits until at most",
+  "ci.settings.executorUnavailable": "The connected runners cannot run CI jobs.",
+  "ci.settings.msbUnavailable": "The Hub cannot use msb.",
+  "ci.settings.diagnosticOutput": "Diagnostic output",
+  "ci.settings.editNetwork": "Repository CI settings",
+  "ci.settings.editNetworkFor": "CI settings for {{repo}}",
+  "ci.settings.tokensHelp":
+    "Manage this runner’s tokens. Removing the runner also revokes its tokens.",
   "ci.settings.runnerConfiguration": "{{name}} settings",
   "ci.settings.ciSwitch": "CI",
   "ci.settings.ciSwitchHelp":
@@ -793,8 +812,6 @@ export const en = {
   "ci.settings.deleteRunnerLabel": "Delete runner {{name}}",
   "ci.settings.confirmDeleteRunner":
     "Delete the runner {{name}}? All its tokens are revoked, and it leaves the list and the job resource settings. Past jobs keep its name.",
-  "ci.settings.tokensHelp":
-    "The selected runner's tokens. `guildbotics runner join` issues one. When the machine is no longer used, delete the runner from the list above, which revokes its tokens too.",
   "ci.settings.displayName": "Display name",
   "ci.settings.displayNameHelp":
     "The name the checks, jobs, and this page show for this runner. Leave it empty to show {{name}}.",

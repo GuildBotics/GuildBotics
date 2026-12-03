@@ -761,6 +761,25 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.state.executor_unavailable": "実行環境を使えません",
   "ci.settings.state.stopping": "停止待ち",
   "ci.settings.state.disabled": "CI 停止中",
+  "ci.settings.shared": "CI の共通設定",
+  "ci.settings.addRunner": "ランナーを追加",
+  "ci.settings.joinCommand": "ランナーにするマシンで実行",
+  "ci.settings.joinApproval":
+    "ブラウザでランナーの参加を許可します。コマンドがトークンを発行し、マシンの資格情報ストアに保存します。",
+  "ci.settings.runTypes": "CI とメンバーの run",
+  "ci.settings.connected": "接続中のランナー {{count}} 台",
+  "ci.settings.noRunnerDetail":
+    "直近 {{seconds}} 秒間、Hub に連絡したランナーがいません。待機中のジョブは開始できません。",
+  "ci.settings.stoppingDetail":
+    "Hub は更新または再起動のため停止します。新しいジョブは待機し、実行中のジョブの終了を待ちます。",
+  "ci.settings.stoppingDeadline": "待機の期限",
+  "ci.settings.executorUnavailable": "接続中のランナーは CI ジョブを実行できません。",
+  "ci.settings.msbUnavailable": "Hub で msb を使えません。",
+  "ci.settings.diagnosticOutput": "診断出力",
+  "ci.settings.editNetwork": "リポジトリの CI 設定",
+  "ci.settings.editNetworkFor": "{{repo}} の CI 設定",
+  "ci.settings.tokensHelp":
+    "このランナーのトークンを管理します。ランナーを削除すると、トークンも失効します。",
   "ci.settings.runnerConfiguration": "{{name}} の設定",
   "ci.settings.ciSwitch": "CI",
   "ci.settings.ciSwitchHelp": "OFF にすると、新しい試行を取らず、実行中の試行は完了まで続けます。",
@@ -797,8 +816,6 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.deleteRunnerLabel": "ランナー {{name}} を削除",
   "ci.settings.confirmDeleteRunner":
     "ランナー {{name}} を削除しますか？トークンはすべて失効し、一覧とジョブのリソースの設定から消えます。過去のジョブの記録には名前が残ります。",
-  "ci.settings.tokensHelp":
-    "選んだランナーのトークンです。`guildbotics runner join` が発行します。そのマシンを使わなくなったら、上の一覧からランナーを削除します。トークンも一緒に失効します。",
   "ci.settings.displayName": "表示名",
   "ci.settings.displayNameHelp":
     "チェックやジョブ、この画面でこのランナーを示す名前です。空にすると {{name}} と示します。",
