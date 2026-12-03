@@ -207,6 +207,8 @@ export function RelationsView({ workspace }: { workspace: string }) {
   const required = needAll ? allCards : openCards;
   const shown = (reading ? undefined : required.data) ?? openCards.data;
   const complete = !reading && required.data !== undefined;
+  // Failed refetches keep the previous cards. A reveal waits through a retry.
+  const revealing = complete && !required.isFetching && !required.isError ? reveal : null;
   const cards = useMemo(() => shown?.items ?? [], [shown]);
   const selectedCard = lookUp(cards);
   // A ticket deleted while selected is let go, so its closed tickets are not
@@ -311,14 +313,13 @@ export function RelationsView({ workspace }: { workspace: string }) {
           : api.tickets.place(c.repo, c.key, { lane: c.lane, ...c.at }));
     },
     onMutate: () => setNotice(null),
-    onSuccess: (_ticket, { at, done, undo }) =>
-      setNotice({ at, result: { tone: "info", text: done, undo } }),
-    onError: (error, { at }) => setNotice({ at, result: { tone: "error", error } }),
-    // The figure is changed only once the cards are read again with what was written (until then
-    // it is not editable), and only then is a new ticket asked into view: before, it would be found
-    // where it was (on its own or among the new tickets) and the request used up there.
-    onSettled: async (_ticket, _error, { reveal }) => {
+    // Wait for the updated figure before attaching a result that can scroll it.
+    onSettled: async (_ticket, error, { at, done, undo, reveal }) => {
       await refresh();
+      setNotice({
+        at,
+        result: error ? { tone: "error", error } : { tone: "info", text: done, undo },
+      });
       if (reveal) setReveal(reveal);
     },
   });
@@ -326,23 +327,21 @@ export function RelationsView({ workspace }: { workspace: string }) {
     mutationFn: ({ card, lane, at }: Move) =>
       api.tickets.place(card.repository, card.key, { lane, ...at }),
     onMutate: () => setNotice(null),
-    onSuccess: (_ticket, change) => {
+    onSettled: async (_ticket, error, change) => {
+      await refresh();
       const { card, lane, at } = change;
       const ref = ticketRef(card);
-      setNotice({
-        at: { card: ref },
-        result: {
-          tone: "info",
-          text: at
-            ? t("board.reordered", { key: ref })
-            : t("board.moved", { key: ref, lane: t(`lane.${lane}`) }),
-          undo: undoMove(change),
-        },
-      });
+      const result: Said = error
+        ? moveRefusal(error, card, t)
+        : {
+            tone: "info",
+            text: at
+              ? t("board.reordered", { key: ref })
+              : t("board.moved", { key: ref, lane: t(`lane.${lane}`) }),
+            undo: undoMove(change),
+          };
+      setNotice({ at: { card: ref }, result });
     },
-    onError: (err, { card }) =>
-      setNotice({ at: { card: ticketRef(card) }, result: moveRefusal(err, card, t) }),
-    onSettled: refresh,
   });
 
   // Written in turn; a refusal stops it, and what was written can be undone.
@@ -428,13 +427,13 @@ export function RelationsView({ workspace }: { workspace: string }) {
   const onRevealed = useCallback(() => setReveal(null), []);
   // A new ticket made as a child is shown inside its parent: the parents above it are opened.
   useEffect(() => {
-    const card = reveal ? cards.find((c) => ticketRef(c) === reveal) : undefined;
+    const card = revealing ? cards.find((c) => ticketRef(c) === revealing) : undefined;
     const closed: string[] = [];
     const byRef = new Map(cards.map((c) => [ticketRef(c), c]));
     for (let p = card?.parent; p; p = byRef.get(ticketRef(p))?.parent)
       if (!open.has(ticketRef(p))) closed.push(ticketRef(p));
     if (closed.length > 0) keepOpened(JSON.stringify([...open, ...closed]));
-  }, [reveal, cards, open, keepOpened]);
+  }, [revealing, cards, open, keepOpened]);
   const onCreated = (ticket: Ticket) => {
     // Creation leaves filtering so the new card can be revealed, even if it
     // does not match. All creation paths share this successful callback.
@@ -597,14 +596,21 @@ export function RelationsView({ workspace }: { workspace: string }) {
               moving={move.isPending && move.variables ? ticketRef(move.variables.card) : null}
               editable={complete && !relate.isPending && !reorder.isPending && !move.isPending}
               feedback={
-                notice && "card" in notice.at ? { card: notice.at.card, content: feedback } : null
+                notice &&
+                "card" in notice.at &&
+                (!reveal ||
+                  notice.at.card !== reveal ||
+                  revealing ||
+                  notice.result.tone === "error")
+                  ? { card: notice.at.card, content: feedback }
+                  : null
               }
               onToggle={onToggle}
               onLane={onLane}
               onPlace={onPlace}
               onEdit={onEdit}
               onAdd={onAdd}
-              reveal={reveal}
+              reveal={revealing}
               onRevealed={onRevealed}
               freshOpen={filtering ? (expansion.fresh ?? true) : freshOpen}
               onFreshOpen={onFreshOpen}

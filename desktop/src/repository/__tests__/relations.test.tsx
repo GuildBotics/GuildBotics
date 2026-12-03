@@ -1661,55 +1661,84 @@ describe("relations: order and new tickets", () => {
     expect(window.localStorage.getItem("branvil.relations.open.acme")).toBeNull();
   });
 
-  it("brings a new child into view only once the cards are read with its parent, opening the parent", async () => {
-    const user = userEvent.setup();
-    const made = card("9", "ready");
-    let stage: "before" | "created" | "related" = "before";
-    const cardsNow = () =>
-      stage === "before"
-        ? OTHERS
-        : stage === "created"
-          ? [...OTHERS, made]
-          : [
-              ...OTHERS.map((c) =>
-                c.key === "1" ? { ...c, children: [...c.children, ref("9")] } : c,
-              ),
-              { ...made, parent: ref("1") },
-            ];
-    fakeApi(
-      withRepo({
-        // The cards with the relation take a while to come: the page renders meanwhile.
-        "GET /api/v1/workspaces/acme/board/cards": async () => {
-          const items = cardsNow();
-          if (stage === "related") await new Promise((resolve) => setTimeout(resolve, 50));
-          return json(200, { items, next_cursor: null });
-        },
-        "POST /api/v1/repos/acme/demo/tickets": () => {
-          stage = "created";
-          return json(201, made);
-        },
-        // The cards read after the creation, with #9 on its own, are shown before the relation is written.
-        "PATCH /api/v1/repos/acme/demo/tickets/9": async () => {
-          await waitFor(() =>
-            expect(document.querySelector('[data-ticket="acme/demo#9"]')).not.toBeNull(),
-          );
-          stage = "related";
-          return json(200, {});
-        },
-        "PUT /api/v1/repos/acme/demo/tickets/1/board": json(200, {}),
-      }),
-    );
-    await others(user);
-    await pickFromMenu(user, "Actions of acme/demo#1", "Add child ticket", article("1"));
-    const dialog = await screen.findByRole("dialog");
-    await fill(user, within(dialog).getByRole("textbox", { name: "Title" }), "Related");
-    await user.click(within(dialog).getByRole("button", { name: "Create ticket" }));
-    expect(
-      await screen.findByText("Created acme/demo#9 as a child of acme/demo#1."),
-    ).toBeInTheDocument();
-    await waitFor(() => expect(anchor("1")).toHaveClass("rel-frame"));
-    expect(anchor("9").parentElement?.closest("[data-ticket]")).toBe(anchor("1"));
-  });
+  it.each([false, true])(
+    "reveals a new child and its notice at its parent after the cards are read (retry: %s)",
+    async (retry) => {
+      const user = userEvent.setup();
+      const made = card("9", "ready");
+      let stage: "before" | "created" | "related" = "before";
+      let readingRelated = false;
+      let failRead = retry;
+      const noticeHosts: (string | null)[] = [];
+      vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+        if (this.classList.contains("rel-feedback"))
+          noticeHosts.push(this.closest("[data-ticket]")?.getAttribute("data-ticket") ?? null);
+      });
+      let releaseRead!: () => void;
+      const relatedRead = new Promise<void>((resolve) => {
+        releaseRead = resolve;
+      });
+      const message = "Created acme/demo#9 as a child of acme/demo#1.";
+      const cardsNow = () =>
+        stage === "before"
+          ? OTHERS
+          : stage === "created"
+            ? [...OTHERS, made]
+            : [
+                ...OTHERS.map((c) =>
+                  c.key === "1" ? { ...c, children: [...c.children, ref("9")] } : c,
+                ),
+                { ...made, parent: ref("1") },
+              ];
+      fakeApi(
+        withRepo({
+          // The cards with the relation take a while to come: the page renders meanwhile.
+          "GET /api/v1/workspaces/acme/board/cards": async () => {
+            const items = cardsNow();
+            if (stage === "related") {
+              readingRelated = true;
+              await relatedRead;
+              if (failRead) return apiError(503, "unavailable", "Cards unavailable.");
+            }
+            return json(200, { items, next_cursor: null });
+          },
+          "POST /api/v1/repos/acme/demo/tickets": () => {
+            stage = "created";
+            return json(201, made);
+          },
+          // The cards read after the creation, with #9 on its own, are shown before the relation is written.
+          "PATCH /api/v1/repos/acme/demo/tickets/9": async () => {
+            await waitFor(() =>
+              expect(document.querySelector('[data-ticket="acme/demo#9"]')).not.toBeNull(),
+            );
+            stage = "related";
+            return json(200, {});
+          },
+          "PUT /api/v1/repos/acme/demo/tickets/1/board": json(200, {}),
+        }),
+      );
+      await others(user);
+      await pickFromMenu(user, "Actions of acme/demo#1", "Add child ticket", article("1"));
+      const dialog = await screen.findByRole("dialog");
+      await fill(user, within(dialog).getByRole("textbox", { name: "Title" }), "Related");
+      await user.click(within(dialog).getByRole("button", { name: "Create ticket" }));
+      await waitFor(() => expect(readingRelated).toBe(true));
+      expect(screen.queryByText(message)).not.toBeInTheDocument();
+      await act(async () => releaseRead());
+      if (retry) {
+        const retryButton = await screen.findByRole("button", { name: "Retry" });
+        expect(screen.queryByText(message)).not.toBeInTheDocument();
+        failRead = false;
+        await user.click(retryButton);
+      }
+      await waitFor(() => {
+        expect(anchor("9").parentElement?.closest("[data-ticket]")).toBe(anchor("1"));
+        expect(within(anchor("9")).getByText(message)).toBeVisible();
+        expect(noticeHosts.length).toBeGreaterThan(0);
+      });
+      expect([...new Set(noticeHosts)]).toEqual(["acme/demo#9"]);
+    },
+  );
 
   it("shows a new ticket on its own when its relation is refused", async () => {
     const user = userEvent.setup();

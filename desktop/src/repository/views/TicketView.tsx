@@ -18,6 +18,7 @@ import { ChevronDown, Pencil } from "lucide-react";
 import { useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { isApiError } from "../../api/client";
 import * as api from "../api/endpoints";
+import { saveText, type TextSnapshot } from "../api/saveText";
 import { LANES, type Lane, type Reaction, type Ticket, type TicketRef } from "../api/types";
 import {
   ComposeForm,
@@ -51,6 +52,8 @@ import { TicketComment } from "./ticket/TicketComment";
 import { TicketLink, TicketOpener } from "./ticket/TicketLink";
 import { useDeleteTicket } from "./ticket/useDeleteTicket";
 
+type TextEdit = { field: "title" | "body"; value: string; original: TextSnapshot };
+
 /** A ticket: its page, or, in a `drawer` over a page, whose URL it does not take: then it offers its own to copy. */
 export function TicketView({
   repo,
@@ -70,8 +73,7 @@ export function TicketView({
   const comments = useTicketComments(repo, ticketKey);
   const pulls = useTicketPulls(repo, ticketKey);
   const kindOf = useMemberKinds();
-  // Keep the revision at the start of an edit so a stale save is refused.
-  const [bodyRevision, setBodyRevision] = useState<number | null>(null);
+  const [bodyEdit, setBodyEdit] = useState<TextSnapshot | null>(null);
   const taskFlow = href.workspace(repo.split("/")[0] ?? "");
   const remove = useDeleteTicket(
     { repository: repo, key: ticketKey },
@@ -91,7 +93,18 @@ export function TicketView({
     onSettled: refresh,
   });
   const update = useMutation({
-    mutationFn: (patch: api.TicketPatch) => api.tickets.update(repo, ticketKey, patch),
+    mutationFn: (change: api.TicketPatch | TextEdit) => {
+      if (!("field" in change)) return api.tickets.update(repo, ticketKey, change);
+      const { field, value, original } = change;
+      return saveText(
+        original,
+        (revision) => api.tickets.update(repo, ticketKey, { [field]: value, revision }),
+        async () => {
+          const latest = await api.tickets.get(repo, ticketKey);
+          return { value: latest[field], revision: latest.revision };
+        },
+      );
+    },
     onSuccess: (res) => client.setQueryData(keys.ticket(repo, ticketKey), res.ticket),
     onError: (err) => {
       if (isApiError(err, "conflict")) refresh();
@@ -138,10 +151,14 @@ export function TicketView({
   if (ticket.isPending || moved) return <Loading />;
   if (ticket.isError) return <ErrorMessage error={ticket.error} />;
   const tk = ticket.data;
-  const updateError = (field: keyof api.TicketPatch) =>
-    update.isError && update.variables && field in update.variables ? (
+  const updateError = (field: keyof api.TicketPatch) => {
+    const change = update.variables;
+    return update.isError &&
+      change &&
+      ("field" in change ? change.field === field : field in change) ? (
       <TicketError error={update.error} />
     ) : null;
+  };
 
   return (
     <Stack gap="lg">
@@ -154,7 +171,13 @@ export function TicketView({
               prefix={`#${tk.key}`}
               value={tk.title}
               pending={update.isPending}
-              onSave={(title) => update.mutateAsync({ title, revision: tk.revision })}
+              onSave={(value) =>
+                update.mutateAsync({
+                  field: "title",
+                  value,
+                  original: { value: tk.title, revision: tk.revision },
+                })
+              }
               error={updateError("title")}
             />
             {closeDrawer && <CopyButton value={tk.url} label={t("ticket.copyUrl")} />}
@@ -203,25 +226,25 @@ export function TicketView({
           <Post
             head={
               <PostHead author={tk.author} kind={kindOf(tk.author)} at={tk.created_at}>
-                {bodyRevision === null && (
+                {bodyEdit === null && (
                   <EditPencil
                     label={t("ticket.editBody")}
-                    onClick={() => setBodyRevision(tk.revision)}
+                    onClick={() => setBodyEdit({ value: tk.body, revision: tk.revision })}
                   />
                 )}
               </PostHead>
             }
           >
-            {bodyRevision !== null ? (
+            {bodyEdit !== null ? (
               <BodyEditor
-                value={tk.body}
+                value={bodyEdit.value}
                 pending={update.isPending}
                 attachTo={repo}
-                onCancel={() => setBodyRevision(null)}
+                onCancel={() => setBodyEdit(null)}
                 error={updateError("body")}
-                onSave={(body) =>
-                  void update.mutateAsync({ body, revision: bodyRevision }).then(
-                    () => setBodyRevision(null),
+                onSave={(value) =>
+                  void update.mutateAsync({ field: "body", value, original: bodyEdit }).then(
+                    () => setBodyEdit(null),
                     () => undefined,
                   )
                 }

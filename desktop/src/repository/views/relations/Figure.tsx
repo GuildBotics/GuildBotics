@@ -156,8 +156,10 @@ export function Figure({
     if (feedbackAnchor)
       feedbackRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [feedbackAnchor, feedbackCard, graph]);
+  // The reveal will open collapsed frames. Attach the notice once its card appears.
   const resultAt = (ref: string) =>
-    feedbackAnchor === ref && (
+    feedbackAnchor === ref &&
+    (feedbackCard !== reveal || feedbackCard === ref) && (
       <div className="rel-feedback" ref={feedbackRef}>
         {feedback?.content}
       </div>

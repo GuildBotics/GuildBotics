@@ -509,6 +509,92 @@ describe("ticket view", () => {
     expect(screen.getByRole("textbox", { name: "Description" })).toHaveValue("New body");
   });
 
+  it.each(["title", "body"] as const)(
+    "saves the edited %s after changing a label on the same ticket",
+    async (field) => {
+      let current = card("1", "new", { body: "Old body", revision: 4 });
+      const fake = fakeApi(
+        ticketRoutes({
+          [`GET ${TICKET}`]: () => json(200, current),
+          [`PATCH ${TICKET}`]: (req) => {
+            const patch = req.body as {
+              revision?: number;
+              title?: string;
+              body?: string;
+              add_labels?: string[];
+            };
+            if (patch.revision !== undefined && patch.revision !== current.revision)
+              return apiError(409, "conflict", "Changed.");
+            current = {
+              ...current,
+              [field]: patch[field] ?? current[field],
+              labels: patch.add_labels ?? current.labels,
+              revision: current.revision + 1,
+            };
+            return json(200, { ticket: current });
+          },
+        }),
+      );
+      const user = userEvent.setup();
+      renderApp("/workspaces/acme/repos/demo/tickets/1");
+      await user.click(
+        field === "title"
+          ? await screen.findByRole("heading", { name: "#1 Title of 1" })
+          : await screen.findByRole("button", { name: "Edit the body" }),
+      );
+      const draft = screen.getByRole("textbox", {
+        name: field === "title" ? "Title" : "Description",
+      });
+      await user.clear(draft);
+      await fill(user, draft, "My draft");
+      const label = within(screen.getByRole("group", { name: "Labels" })).getByRole("checkbox", {
+        name: "bug",
+      });
+      await user.click(label);
+      await waitFor(() => expect(label).toBeChecked());
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      if (field === "title") await screen.findByRole("heading", { name: "#1 My draft" });
+      else await screen.findByText("My draft", { selector: "p" });
+      expect(
+        fake
+          .calls("PATCH", TICKET)
+          .slice(1)
+          .map((call) => call.body),
+      ).toEqual([
+        { [field]: "My draft", revision: 4 },
+        { [field]: "My draft", revision: 5 },
+      ]);
+    },
+  );
+
+  it("preserves the draft when another writer changed the body", async () => {
+    const original = card("1", "new", { body: "Old body", revision: 4 });
+    const latest = { ...original, body: "Other draft", revision: 5 };
+    let current = original;
+    const fake = fakeApi(
+      ticketRoutes({
+        [`GET ${TICKET}`]: () => json(200, current),
+        [`PATCH ${TICKET}`]: apiError(409, "conflict", "Changed."),
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp("/workspaces/acme/repos/demo/tickets/1");
+    await user.click(await screen.findByRole("button", { name: "Edit the body" }));
+    const draft = screen.getByRole("textbox", { name: "Description" });
+    await user.clear(draft);
+    await fill(user, draft, "My draft");
+    current = latest;
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The ticket was changed by someone else",
+    );
+    expect(draft).toHaveValue("My draft");
+    expect(fake.calls("PATCH", TICKET).map((call) => call.body)).toEqual([
+      { body: "My draft", revision: 4 },
+    ]);
+  });
+
   it("closes as completed, or as not planned from the close menu, and reopens", async () => {
     const open = card("1", "new");
     const completed = card("1", "done", { state: "closed", state_reason: "completed" });
