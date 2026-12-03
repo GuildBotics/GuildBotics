@@ -231,6 +231,8 @@ test("keeps executions and their records readable at both widths", async ({ page
     ...trace,
     kind: "io",
     type: "llm.request",
+    span_id: "report-step",
+    call_id: "report-call",
     timestamp: new Date(Date.parse(startedAt) + 1000).toISOString(),
     message: longMessage,
     attributes: {},
@@ -309,6 +311,18 @@ test("keeps executions and their records readable at both widths", async ({ page
     await capture("executions-dark", 1024);
     await page.emulateMedia({ colorScheme: "light" });
   }
+  const scope = page.getByRole("combobox", { name: "Filter by step or call" });
+  await scope.fill("Compare the recorded");
+  const reportCall = page.getByRole("option", {
+    name: /^Call · LLM request · Compare the recorded/,
+  });
+  await expect(reportCall).toBeVisible();
+  await capture("scope-options", 1024);
+  await reportCall.click();
+  await expect(timeline.getByRole("button")).toHaveCount(1);
+  await expect(effort).toBeVisible();
+  await page.getByRole("button", { name: "Clear detail filter" }).click();
+  await expect(timeline.getByRole("button")).toHaveCount(2);
   await effort.press("Enter");
   await expect(page.getByRole("dialog").getByText(longMessage)).toBeVisible();
 

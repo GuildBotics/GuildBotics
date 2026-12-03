@@ -798,7 +798,48 @@ describe("Diagnostics executions tab", () => {
     expect(screen.queryByText("ticket lookup failed")).not.toBeInTheDocument();
   });
 
-  it("shows the full record message in the drawer and filters by span", async () => {
+  it("identifies a member who is no longer in the roster", async () => {
+    const user = userEvent.setup();
+    const formerMember = "previous-agent";
+    vi.mocked(getTraces).mockResolvedValue({
+      traces: [executionSummary("trace-1", { person_id: formerMember, title: "Archived run" })],
+    });
+    vi.mocked(getTraceDetail).mockResolvedValue({
+      trace_id: "trace-1",
+      summary: null,
+      records: [makeTraceRecord({ person_id: formerMember, message: "Archived record" })],
+    });
+    vi.mocked(getMemoryEvents).mockResolvedValue({
+      event_count: 1,
+      events: [memoryEvent({ person_id: formerMember, title: "Archived note" })],
+    });
+
+    renderApp();
+    const run = await screen.findByRole("button", { name: /Archived run/ });
+    expect(within(run).getByText(formerMember)).toBeVisible();
+    await user.click(run);
+    expect(
+      within(screen.getByRole("tabpanel", { name: t("diagnostics.tabs.executions") })).getAllByText(
+        formerMember,
+      ),
+    ).toHaveLength(2);
+    await user.click(await screen.findByRole("button", { name: /Archived record/ }));
+    const drawer = screen.getByRole("dialog");
+    await user.click(within(drawer).getByText(t("diagnostics.executions.developer.title")));
+    expect(within(drawer).getByText(formerMember)).toBeVisible();
+
+    await user.keyboard("{Escape}");
+    await openTab(user, t("diagnostics.tabs.memory"));
+    const note = await screen.findByRole("button", { name: /Archived note/ });
+    expect(within(note).getByText(formerMember)).toBeVisible();
+    expect(
+      within(screen.getByRole("tabpanel", { name: t("diagnostics.tabs.memory") })).getAllByText(
+        formerMember,
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("shows the full record message and filters scopes by record name", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue(undefined);
     const longMessage =
@@ -817,7 +858,7 @@ describe("Diagnostics executions tab", () => {
           workflow: "",
           title: "",
           started_at: "2026-06-12T00:00:01Z",
-          updated_at: "2026-06-12T00:00:03Z",
+          updated_at: "2026-06-12T00:00:02.123900Z",
           status: "failed",
           event_count: 1,
           log_count: 2,
@@ -846,7 +887,25 @@ describe("Diagnostics executions tab", () => {
           span_id: "span-cli",
           parent_id: "span-parent",
           call_id: "call-1",
-          timestamp: "2026-06-12T00:00:02Z",
+          timestamp: "2026-06-12T00:00:02.123100Z",
+        }),
+        makeTraceRecord({
+          message: "Later in the same step",
+          span_id: "span-cli",
+          call_id: "call-1",
+          timestamp: "2026-06-12T00:00:02.123900Z",
+        }),
+        makeTraceRecord({
+          message: "Child step",
+          span_id: "span-child",
+          parent_id: "span-cli",
+          timestamp: "2026-06-12T00:00:04Z",
+        }),
+        makeTraceRecord({
+          message: "Same call in another step",
+          span_id: "span-other",
+          call_id: "call-1",
+          timestamp: "2026-06-12T00:00:05Z",
         }),
       ],
     });
@@ -870,13 +929,36 @@ describe("Diagnostics executions tab", () => {
     const scope = screen.getByRole("combobox", {
       name: t("diagnostics.executions.recordScope.label"),
     });
-    await user.click(scope);
-    const option = `${t("diagnostics.executions.recordScope.span")} · span-cli`;
-    await user.click(screen.getByRole("option", { name: option }));
+    const clear = () =>
+      user.click(
+        screen.getByRole("button", { name: t("diagnostics.executions.recordScope.clear") }),
+      );
 
-    expect(scope).toHaveValue(option);
+    await user.click(scope);
+    await user.type(scope, "This is a long");
+    await user.click(screen.getByRole("option", { name: /^Step · Error · This is a long/ }));
+    expect((scope as HTMLInputElement).value).toMatch(/^Step · Error · This is a long/);
     expect(screen.getByText(longMessage)).toBeInTheDocument();
+    expect(screen.getByText("Later in the same step")).toBeInTheDocument();
     expect(screen.queryByText("different span log")).not.toBeInTheDocument();
+    expect(screen.queryByText("Child step")).not.toBeInTheDocument();
+    await clear();
+
+    await user.click(scope);
+    await user.click(
+      screen.getByRole("option", { name: /^Step and children · Error · This is a long/ }),
+    );
+    expect(screen.getByText("Child step")).toBeInTheDocument();
+    expect(screen.queryByText("Same call in another step")).not.toBeInTheDocument();
+    await clear();
+
+    await user.click(scope);
+    await user.type(scope, "call-1");
+    await user.click(screen.getByRole("option", { name: /^Call · Error · This is a long/ }));
+    expect(screen.getByText("Same call in another step")).toBeInTheDocument();
+    expect(screen.queryByText("Child step")).not.toBeInTheDocument();
+    await clear();
+    expect(screen.getByText("different span log")).toBeInTheDocument();
   });
 
   it("looks up a ticket number from the unified search field with an exact attribute filter", async () => {

@@ -1394,10 +1394,9 @@ type MemoryEventFilters = {
 type DiagnosticsMember = { person_id: string; name: string; person_type?: string };
 
 function DiagnosticsPerson({ id, members }: { id: string; members: DiagnosticsMember[] }) {
-  const { t } = useTranslation();
-  const member = members.find((candidate) => candidate.person_id === id);
   if (!id) return null;
-  const name = member ? shownName(member.name) : t("diagnostics.unknownMember");
+  const member = members.find((candidate) => candidate.person_id === id);
+  const name = member?.name.trim() ? shownName(member.name) : id;
   return (
     <span className="list-line-group">
       <MemberAvatar
@@ -1834,7 +1833,6 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
     : (detail.data?.records ?? []);
   const hasMemoryRecords =
     !isComposite && timelineRecords.some((record) => record.kind === "memory");
-  const records = timelineRecords.toReversed();
   const selectedTarget = selectedSummary ? ticketChipInfo(selectedSummary.attributes) : null;
   const detailQuery = isComposite ? compositeDetail : detail;
 
@@ -2079,7 +2077,8 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
               ) : (
                 !detail.error && (
                   <ExecTimeline
-                    records={records}
+                    records={timelineRecords}
+                    newestFirst
                     filters={GLOBAL_RECORD_FILTERS}
                     filter={recordFilter}
                     scopeFilter={recordScopeFilter}
@@ -2218,7 +2217,8 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
               ) : (
                 !detailQuery.error && (
                   <ExecTimeline
-                    records={records}
+                    records={timelineRecords}
+                    newestFirst
                     filter={recordFilter}
                     scopeFilter={recordScopeFilter}
                     onFilter={setRecordFilter}
@@ -2254,6 +2254,7 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
 
 function ExecTimeline({
   records,
+  newestFirst = false,
   filters = RECORD_FILTERS,
   filter,
   scopeFilter,
@@ -2262,6 +2263,7 @@ function ExecTimeline({
   onSelect,
 }: {
   records: TraceRecord[];
+  newestFirst?: boolean;
   filters?: readonly string[];
   filter?: string;
   scopeFilter: RecordScopeFilter | null;
@@ -2270,23 +2272,25 @@ function ExecTimeline({
   onSelect: (record: TraceRecord) => void;
 }) {
   const { t } = useTranslation();
-  const scopes = new Map<string, RecordScopeFilter>();
-  for (const { span_id, call_id } of records) {
-    const addScope = (kind: RecordScopeFilter["kind"], value: string | null) => {
-      if (value && !scopes.has(`${kind}:${value}`)) {
-        scopes.set(`${kind}:${value}`, {
-          kind,
-          value,
-        });
+  const scopes = new Map<string, { scope: RecordScopeFilter; record: TraceRecord }>();
+  // Keep the first record in API order even when the visible timeline is reversed.
+  for (const record of records) {
+    for (const [kind, value] of [
+      ["span", record.span_id],
+      ["call", record.call_id],
+      ["subtree", record.span_id],
+    ] as const) {
+      if (!value) continue;
+      const key = `${kind}:${value}`;
+      if (!scopes.has(key)) {
+        scopes.set(key, { scope: { kind, value }, record });
       }
-    };
-    addScope("span", span_id);
-    addScope("call", call_id);
-    addScope("subtree", span_id);
+    }
   }
   const visible = records
     .filter((record) => !filter || matchesRecordFilter(record, filter))
     .filter((record) => matchesRecordScopeFilter(record, scopeFilter));
+  if (newestFirst) visible.reverse();
   return (
     <>
       {onFilter || scopes.size > 0 ? (
@@ -2310,13 +2314,52 @@ function ExecTimeline({
               clearable
               aria-label={t("diagnostics.executions.recordScope.label")}
               placeholder={t("diagnostics.executions.recordScope.label")}
-              clearButtonProps={{ "aria-label": t("diagnostics.executions.recordScope.clear") }}
-              data={Array.from(scopes, ([value, scope]) => ({
-                value,
-                label: `${t(`diagnostics.executions.recordScope.${scope.kind}`)} · ${scope.value}`,
-              }))}
+              clearButtonProps={{
+                "aria-label": t("diagnostics.executions.recordScope.clear"),
+                "aria-hidden": false,
+                tabIndex: 0,
+              }}
+              w={{ base: "100%", xs: 330 }}
+              maw="100%"
+              data={Array.from(scopes, ([value, { scope, record }]) => {
+                const message = tracePresentationMessage(t, record.presentation).trimStart();
+                const preview = message.match(/^.{1,96}/u)?.[0].trimEnd();
+                const kind = t(`diagnostics.executions.recordScope.${scope.kind}`);
+                return {
+                  value,
+                  label: [kind, diagnosticsRecordLabel(t, record), preview]
+                    .filter(Boolean)
+                    .join(" · "),
+                };
+              })}
+              filter={({ options, search, limit }) => {
+                const query = search.trim().toLowerCase();
+                return options
+                  .filter(
+                    (option) =>
+                      "value" in option &&
+                      (option.label.toLowerCase().includes(query) ||
+                        scopes.get(option.value)?.scope.value.toLowerCase().includes(query)),
+                  )
+                  .slice(0, limit);
+              }}
+              renderOption={({ option }) => {
+                const item = scopes.get(option.value);
+                return (
+                  <Stack gap={0} miw={0}>
+                    <Text size="xs" lineClamp={2} title={option.label}>
+                      {option.label}
+                    </Text>
+                    {item && (
+                      <Text size="xs" c="dimmed" truncate title={item.scope.value}>
+                        <Time value={item.record.timestamp} timeOnly /> {item.scope.value}
+                      </Text>
+                    )}
+                  </Stack>
+                );
+              }}
               value={scopeFilter ? `${scopeFilter.kind}:${scopeFilter.value}` : null}
-              onChange={(value) => onScopeFilter(value ? (scopes.get(value) ?? null) : null)}
+              onChange={(value) => onScopeFilter(value ? (scopes.get(value)?.scope ?? null) : null)}
             />
           ) : null}
         </Group>

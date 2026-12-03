@@ -296,7 +296,6 @@ export const resources = {
       },
       diagnostics: {
         title: "Diagnostics",
-        unknownMember: "Unknown member",
         saved: "Settings saved",
         units: {
           milliseconds: "{{value}}ms",
@@ -426,9 +425,9 @@ export const resources = {
           },
           recordScope: {
             label: "Filter by step or call",
-            span: "This step only",
-            call: "This call only",
-            subtree: "This step and children",
+            span: "Step",
+            call: "Call",
+            subtree: "Step and children",
             clear: "Clear detail filter",
           },
           developer: {
@@ -2428,7 +2427,6 @@ export const resources = {
       },
       diagnostics: {
         title: "診断",
-        unknownMember: "不明なメンバー",
         saved: "設定を保存しました",
         units: {
           milliseconds: "{{value}} ミリ秒",
@@ -2557,9 +2555,9 @@ export const resources = {
           },
           recordScope: {
             label: "処理・呼び出しで絞り込む",
-            span: "この処理のみ",
-            call: "この呼び出しのみ",
-            subtree: "この処理と子処理",
+            span: "処理",
+            call: "呼び出し",
+            subtree: "処理と子処理",
             clear: "詳細フィルタを解除",
           },
           developer: {
