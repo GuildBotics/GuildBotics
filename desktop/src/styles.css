@@ -528,6 +528,11 @@ dd {
   overflow-wrap: anywhere;
 }
 
+.state-badge-description {
+  /* Match the Mantine sm Badge used by StateBadge. */
+  font-size: calc(0.625rem * var(--mantine-scale));
+}
+
 /* ---- lists (as GuildBotics' .trace-list) ---- */
 .list {
   border: 1px solid var(--color-border);
@@ -3421,8 +3426,6 @@ pre {
   }
 
   .pull-list-state {
-    align-items: flex-start;
-    align-self: start;
     display: flex;
   }
 
