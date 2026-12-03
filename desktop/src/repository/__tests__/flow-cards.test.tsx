@@ -157,9 +157,14 @@ describe("task flow cards", () => {
       }),
     );
     const { client } = renderApp("/workspaces/acme/task-flow");
+    expect(await screen.findByRole("link", { name: "!3 Open" })).toHaveAttribute(
+      "href",
+      "/workspaces/acme/repos/demo/pulls/3",
+    );
     expect(await screen.findByText("CI: failing")).toBeInTheDocument();
     merged = true;
     act(() => applyChange({ kind: "pull", path: "acme/demo", id: "3" }, client));
+    expect(await screen.findByRole("link", { name: "!3 Merged" })).toBeInTheDocument();
     expect(
       await screen.findByRole("link", { name: "Post-merge verification: pending" }),
     ).toHaveAttribute("href", "/workspaces/acme/repos/demo/pulls/3#post-merge-checks");

@@ -81,6 +81,29 @@ async function fixture(page: Page) {
     [`/repos/${repository}/tickets/1/comments`, pageOf([])],
     [`/repos/${repository}/tickets/1/pulls`, pageOf([pull])],
     [
+      `/repos/${repository}/pulls/3`,
+      {
+        ...pull,
+        number: 3,
+        repository,
+        body: "",
+        author: "demo-agent",
+        head: "search-count",
+        head_sha: "a".repeat(40),
+        base: "main",
+        base_sha: "b".repeat(40),
+        draft: false,
+        created_at: at,
+        updated_at: at,
+        review_states: [],
+        tickets: [],
+        unanswered: [],
+        changed_files: 1,
+        revision: 1,
+        landing: { next: "conditions", blockers: [] },
+      },
+    ],
+    [
       `/repos/${repository}/pulls/3/checks`,
       { checks: [], required_names: [], checks_expected: false },
     ],
@@ -166,10 +189,13 @@ for (const width of [1440, 1024]) {
     const lane = card.getByRole("button", { name: /^acme\/demo#1 のレーン/ });
     const graph = page.locator(".relations-board");
     await expect(graph.getByRole("search")).toBeVisible();
-    await expect(card.getByText("オープン", { exact: true }).locator("..")).toHaveAttribute(
-      "style",
-      /success/,
-    );
+    const pull = card.getByRole("link", { name: "!3 オープン" });
+    const pullLabel = pull.locator(".mantine-Badge-label");
+    await expect(pull).toBeVisible();
+    await expect(pull.locator(".mantine-Badge-root")).toHaveAttribute("style", /success/);
+    await expect(pullLabel).toHaveCSS("text-decoration-line", "none");
+    await pull.hover();
+    await expect(pullLabel).toHaveCSS("text-decoration-line", "underline");
     await lane.click();
     await page.getByRole("menuitem", { name: "作業中" }).click();
     const cardUndo = card.locator("..").getByRole("button", { name: "元に戻す" });
@@ -207,5 +233,17 @@ for (const width of [1440, 1024]) {
     await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "dark");
     await expect(panel.getByRole("button", { name: "元に戻す" })).toBeInViewport();
     await fitsViewport();
+
+    await page.goto(flowPage);
+    // The link participates in sequential focus and opens the PR with Enter.
+    await pull.focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(pull).not.toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(pull).toBeFocused();
+    await expect(pull).toHaveCSS("outline-style", "solid");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(repoPage + "/pulls/3");
+    await expect(page.getByRole("heading", { name: "!3 検索結果の件数を表示する" })).toBeVisible();
   });
 }

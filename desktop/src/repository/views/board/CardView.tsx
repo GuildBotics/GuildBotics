@@ -1,7 +1,7 @@
-import { Anchor, Menu, Text, Tooltip, useMenuContext } from "@mantine/core";
+import { Menu, Text, Tooltip, useMenuContext } from "@mantine/core";
 import { useClipboard } from "@mantine/hooks";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, Trash2 } from "lucide-react";
+import { Check, Copy, GitPullRequest, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
@@ -10,6 +10,7 @@ import {
   ErrorMessage,
   errorText,
   MemberAvatar,
+  ReferenceBadge,
   shownName,
   StateBadge,
 } from "../../components/common";
@@ -17,7 +18,7 @@ import { CheckSlot, PeopleItems, type Person } from "../../components/PeoplePick
 import { type Translate, useT } from "../../i18n";
 import { useChecks } from "../../query/hooks";
 import { useDeleteTicket } from "../ticket/useDeleteTicket";
-import { Link, ServiceLink } from "../../router/Router";
+import { Link } from "../../router/Router";
 import { href, routeOfUrl } from "../../router/routes";
 import { PostMergeStatusBadge } from "../pull/PostMergeStatus";
 import { relationRefusal } from "../ticket/Relations";
@@ -80,12 +81,13 @@ function PullBadges({ pull, loadChecks }: { pull: PullSummary; loadChecks: boole
   const headStatus = state === "open" && data ? rollup(data) : null;
   return (
     <li className="card-row">
-      <Anchor component={ServiceLink} url={pull.url} size="sm">
-        {pull.label}
-      </Anchor>
-      <StateBadge tone={state === "closed" ? "neutral" : "success"}>
-        {t(`pull.state.${state}`)}
-      </StateBadge>
+      <ReferenceBadge
+        url={pull.url}
+        icon={GitPullRequest}
+        reference={pull.label}
+        state={t(`pull.state.${state}`)}
+        tone={state === "closed" ? "neutral" : "success"}
+      />
       {headStatus && (
         <StateBadge tone={CI_TONE[headStatus]}>
           {t("ci.label")}: {t(`ci.${headStatus}`)}

@@ -533,6 +533,22 @@ dd {
   overflow-wrap: anywhere;
 }
 
+.reference-badge {
+  display: inline-flex;
+  max-width: 100%;
+  border-radius: var(--mantine-radius-xl);
+  text-decoration: none;
+}
+
+a.reference-badge:hover .mantine-Badge-label {
+  text-decoration: underline;
+}
+
+.reference-badge:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
 /* ---- lists (as GuildBotics' .trace-list) ---- */
 .list {
   border: 1px solid var(--color-border);
