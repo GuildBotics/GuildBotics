@@ -37,7 +37,7 @@ it("keeps the server's queue order and reloads it when another PR changes priori
   const names = () =>
     within(region)
       .getAllByRole("listitem")
-      .map((li) => li.querySelector("strong")?.textContent);
+      .map((li) => li.querySelector(".check-name .list-line")?.textContent);
   await waitFor(() => expect(names()).toEqual(["z-first", "a-second"]));
   checks = [queued("a-second"), queued("z-first")];
   act(() => applyChange({ kind: "pull", path: "acme/other", id: "12" }, client));
@@ -230,6 +230,7 @@ describe.each(["en", "ja"] as const)("merged check evidence (%s)", (language) =>
     ["main", "ci.postMergeDefaultReason"],
     ["ticket/10", "ci.postMergeCollectingReason"],
   ] as const)("explains when post-merge-only jobs run on %s", async (base, key) => {
+    const user = userEvent.setup();
     fakeApi(
       pullRoutes({
         [`GET ${P}`]: json(200, pull({ base })),
@@ -247,8 +248,14 @@ describe.each(["en", "ja"] as const)("merged check evidence (%s)", (language) =>
     );
     renderApp("/workspaces/acme/repos/demo/pulls/3", language);
     const region = within(await screen.findByRole("region", { name: words["pull.checks"] }));
+    await user.click(
+      await region.findByRole("button", { name: words["ci.open"].replace("{{name}}", "test") }),
+    );
+    const drawer = await screen.findByRole("dialog", { name: /test/ });
     expect(
-      await region.findByText(i18n.getFixedT(language, "repository")(key, { branch: "main" })),
+      await within(drawer).findByText(
+        i18n.getFixedT(language, "repository")(key, { branch: "main" }),
+      ),
     ).toBeInTheDocument();
   });
 });
@@ -303,6 +310,208 @@ it("shows unavailable evidence on merges that predate merge check recording", as
   expect(screen.getByText(dictionaries.en["ci.postMergeUnavailable"])).toBeInTheDocument();
 });
 
+describe("pull request detail actions", () => {
+  it.each(["title", "body", "reviewer"] as const)(
+    "saves an open text editor after changing the %s on the same page",
+    async (first) => {
+      let current = pull({ body: "Original description", revision: 3 });
+      const fake = fakeApi(
+        pullRoutes({
+          "GET /api/v1/members": json(200, {
+            items: [
+              { name: "ken", display_name: "Ken", kind: "agent", accounts: [], reviewers: [] },
+            ],
+            next_cursor: null,
+          }),
+          [`GET ${P}`]: () => json(200, current),
+          [`PUT ${P}/reviewers/ken`]: () => {
+            current = {
+              ...current,
+              revision: current.revision + 1,
+              review_states: [{ member: "ken", requested: true, verdict: null, outdated: false }],
+            };
+            return json(200, current);
+          },
+          [`PATCH ${P}`]: (req) => {
+            const patch = req.body as { title?: string; body?: string; revision: number };
+            if (patch.revision !== current.revision) {
+              return apiError(409, "conflict", "Revision mismatch.");
+            }
+            current = { ...current, ...patch, revision: current.revision + 1 };
+            return json(200, current);
+          },
+        }),
+      );
+      const user = userEvent.setup();
+      renderApp("/workspaces/acme/repos/demo/pulls/3");
+      const heading = await screen.findByRole("heading", { name: "!3 Fix login" });
+      const description = within(screen.getByRole("region", { name: "Description" }));
+      const changes = { title: "Fix session expiry", body: "New description" };
+      await user.click(screen.getByRole("button", { name: "Edit the body" }));
+      const body = description.getByRole("textbox");
+      await user.clear(body);
+      await user.type(body, changes.body);
+      const bodySave = description.getByRole("button", { name: "Save" });
+
+      if (first === "reviewer") {
+        await user.click(screen.getByRole("button", { name: /^Reviewers:/ }));
+        await user.click(await screen.findByRole("menuitem", { name: /^ken/ }));
+        await screen.findByRole("button", { name: /^Reviewers: ken/ });
+        await user.keyboard("{Escape}");
+        await user.click(bodySave);
+      } else {
+        await user.click(heading);
+        const title = screen.getByRole("textbox", { name: "Title" });
+        await user.clear(title);
+        await user.type(title, changes.title);
+        const titleSave = within(title.closest("form")!).getByRole("button", { name: "Save" });
+        if (first === "title") {
+          await user.click(titleSave);
+          await screen.findByRole("heading", { name: `!3 ${changes.title}` });
+          await user.click(bodySave);
+        } else {
+          await user.click(bodySave);
+          await waitFor(() => expect(body).not.toBeInTheDocument());
+          await user.click(titleSave);
+        }
+        expect(await screen.findByRole("heading", { name: `!3 ${changes.title}` })).toBeVisible();
+      }
+
+      await waitFor(() => expect(body).not.toBeInTheDocument());
+      expect(description.getByText(changes.body)).toBeVisible();
+      const field = first === "body" ? "title" : "body";
+      expect(fake.calls("PATCH", P).map((r) => r.body)).toEqual([
+        ...(first === "reviewer" ? [] : [{ [first]: changes[first], revision: 3 }]),
+        { [field]: changes[field], revision: 3 },
+        { [field]: changes[field], revision: 4 },
+      ]);
+    },
+  );
+
+  it.each(["title", "body"] as const)(
+    "retains a %s draft when someone else changed the same field",
+    async (field) => {
+      const original = pull({ body: "Initial description", revision: 3 });
+      const fake = fakeApi(
+        pullRoutes({
+          [`GET ${P}`]: [
+            json(200, original),
+            json(200, { ...original, [field]: "Another edit", revision: 4 }),
+          ],
+          [`PATCH ${P}`]: apiError(409, "conflict", "Revision mismatch."),
+        }),
+      );
+      const user = userEvent.setup();
+      const { client } = renderApp("/workspaces/acme/repos/demo/pulls/3");
+      const heading = await screen.findByRole("heading", { name: "!3 Fix login" });
+      await user.click(
+        field === "title" ? heading : screen.getByRole("button", { name: "Edit the body" }),
+      );
+      act(() => applyChange({ kind: "pull", path: "acme/demo", id: "3" }, client));
+      await waitFor(() =>
+        expect(client.getQueryData(["repo", "acme/demo", "pull", 3])).toMatchObject({
+          revision: 4,
+        }),
+      );
+      const editor = screen.getByRole("textbox", {
+        name: field === "title" ? "Title" : "Description",
+      });
+      await user.clear(editor);
+      await user.type(editor, "Retained edit");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        dictionaries.en["settings.conflict"],
+      );
+      expect(editor).toHaveValue("Retained edit");
+      expect(fake.calls("PATCH", P).map((r) => r.body)).toEqual([
+        { [field]: "Retained edit", revision: 3 },
+      ]);
+    },
+  );
+
+  it("opens the review composer and a failed check from their reasons, and marks the draft ready", async () => {
+    const failedCheck = { ...SUCCESS, conclusion: "failure", attempt: 1, attempt_id: "failed" };
+    const draft = pull({
+      draft: true,
+      landing: landing({
+        next: "conditions",
+        blockers: [
+          { code: "draft", message: "", jobs: [], files: [] },
+          { code: "approvals", message: "", jobs: [], files: [], count: 0, required: 1 },
+          { code: "head_checks", message: "", jobs: ["test"], files: [] },
+        ],
+      }),
+    });
+    const ready = { ...draft, draft: false, landing: landing({ next: "conditions" }) };
+    const fake = fakeApi(
+      pullRoutes({
+        [`GET ${P}`]: [json(200, draft), json(200, ready)],
+        [`PATCH ${P}`]: json(200, ready),
+        [`GET ${P}/checks`]: json(200, { ...CHECKS, checks: [failedCheck] }),
+        "GET /api/v1/repos/acme/demo/jobs/failed": json(200, {
+          id: "failed",
+          job: "test",
+          attempt: 1,
+          sha: HEAD,
+          status: "completed",
+          conclusion: "failure",
+          artifact_names: [],
+          retry_supported: true,
+        }),
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp("/workspaces/acme/repos/demo/pulls/3");
+    const journey = within(await screen.findByRole("region", { name: "On the way into main" }));
+    const review = journey.getByRole("link", { name: "Write a review" });
+    expect(document.getElementById(review.getAttribute("href")!.slice(1))).toContainElement(
+      screen.getByRole("button", { name: "Approve" }),
+    );
+    await user.click(await journey.findByRole("button", { name: "Open check test" }));
+    const job = within(await screen.findByRole("dialog", { name: /test/ }));
+    expect(await job.findByRole("button", { name: dictionaries.en["ci.retry"] })).toBeEnabled();
+    await user.click(job.getByRole("button", { name: "Close" }));
+    await user.click(journey.getByRole("button", { name: dictionaries.en["pull.markReady"] }));
+    await waitFor(() => expect(fake.calls("PATCH", P)[0]?.body).toEqual({ draft: false }));
+    expect(screen.queryByRole("button", { name: dictionaries.en["pull.markReady"] })).toBeNull();
+  });
+
+  it("names the linked tickets and shows their repository when it differs", async () => {
+    const local = card("12", "ready");
+    const other = card("7", "done", { repository: "acme/other", title: "Follow up elsewhere" });
+    const reference = {
+      ...other,
+      url: new URL(href.ticket(other.repository, other.key), local.url).href,
+    };
+    fakeApi(
+      pullRoutes({
+        [`GET ${P}`]: json(
+          200,
+          pull({
+            tickets: [
+              { url: local.url, closes: true },
+              { url: reference.url, closes: false },
+            ],
+          }),
+        ),
+        "GET /api/v1/repos/acme/demo/tickets/12": json(200, local),
+        "GET /api/v1/repos/acme/other/tickets/7": json(200, reference),
+      }),
+    );
+    renderApp("/workspaces/acme/repos/demo/pulls/3");
+    const tickets = within(
+      await screen.findByRole("region", { name: dictionaries.en["pull.tickets"] }),
+    );
+    expect(await tickets.findByRole("link", { name: `#12 ${local.title}` })).toHaveAttribute(
+      "href",
+      href.ticket(local.repository, local.key),
+    );
+    expect(
+      await tickets.findByRole("link", { name: "acme/other#7 Follow up elsewhere" }),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("related ticket editor", () => {
   it.each(["en", "ja"] as const)(
     "adds, removes and switches links with the opened revision (%s)",
@@ -339,11 +548,11 @@ describe("related ticket editor", () => {
       await user.click(await screen.findByRole("button", { name: words["pull.editTickets"] }));
       const form = screen.getByRole("form", { name: words["pull.editTickets"] });
       expect(
-        await within(form).findByRole("link", { name: `acme/demo#1 ${removed.title}` }),
+        await within(form).findByRole("link", { name: `#1 ${removed.title}` }),
       ).toBeInTheDocument();
       await user.click(
         within(form).getByRole("button", {
-          name: words["pull.removeTicket"].replace("{{ticket}}", "acme/demo#1"),
+          name: words["pull.removeTicket"].replace("{{ticket}}", "#1"),
         }),
       );
       for (const c of [local, other]) {
@@ -356,9 +565,13 @@ describe("related ticket editor", () => {
             name: c.state === "closed" ? `${name} (${words["ticket.closed"]})` : name,
           }),
         );
-        expect(within(form).getByRole("link", { name })).toBeInTheDocument();
+        expect(
+          within(form).getByRole("link", {
+            name: c.repository === original.repository ? `#${c.key} ${c.title}` : name,
+          }),
+        ).toBeInTheDocument();
       }
-      const localRow = within(form).getByRole("group", { name: "acme/demo#12" });
+      const localRow = within(form).getByRole("group", { name: "#12" });
       await user.click(
         within(localRow).getByRole("checkbox", { name: words["pull.closeOnMerge"] }),
       );
@@ -543,7 +756,7 @@ describe("related ticket editor", () => {
     );
     const form = screen.getByRole("form", { name: dictionaries.en["pull.editTickets"] });
     expect(await within(form).findByRole("alert")).toHaveTextContent("Cannot list tickets.");
-    expect(within(form).getByRole("button", { name: "Remove acme/demo#12" })).toBeEnabled();
+    expect(within(form).getByRole("button", { name: "Remove #12" })).toBeEnabled();
   });
 
   describe.each(["en", "ja"] as const)("closed PR tickets (%s)", (language) => {
@@ -575,8 +788,7 @@ describe("related ticket editor", () => {
           screen.queryByRole("button", { name: words["pull.editTickets"] }),
         ).not.toBeInTheDocument();
         const section = screen.queryByRole("region", { name: words["pull.tickets"] });
-        if (linked)
-          expect(within(section!).getByRole("link", { name: "acme/demo#12" })).toBeInTheDocument();
+        if (linked) expect(within(section!).getByRole("link", { name: "#12" })).toBeInTheDocument();
         else expect(section).not.toBeInTheDocument();
         expect(fake.calls("GET", "/api/v1/workspaces/acme/board/cards")).toHaveLength(0);
       },
@@ -1566,6 +1778,7 @@ describe("pull request review", () => {
     const published = pull({
       upstream: {
         provider: "github",
+        host: "GitHub",
         repository: "octo/demo",
         account: "aiko",
         number: 42,
@@ -1596,21 +1809,95 @@ describe("pull request review", () => {
     expect(within(preview).getByText(/Closes #7/)).toBeInTheDocument();
     expect(within(preview).getByText("Posted on GitHub as aiko-bot.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Merge (fast-forward)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "GitHub octo/demo#42" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Publish to GitHub" }));
     await waitFor(() => expect(fake.calls("POST", `${P}/publish`)).toHaveLength(1));
     expect(fake.calls("POST", `${P}/publish`)[0]?.body).toEqual({
       expected_head: HEAD,
       expected_base: BASE,
     });
-    expect(await screen.findByRole("link", { name: "octo/demo#42" })).toHaveAttribute(
-      "href",
-      "https://github.com/octo/demo/pull/42",
-    );
+    const upstreamLink = await screen.findByRole("link", { name: "GitHub octo/demo#42" });
+    expect(upstreamLink.closest(".page-meta")).toBeInTheDocument();
+    expect(upstreamLink).toHaveAttribute("href", "https://github.com/octo/demo/pull/42");
+    expect(upstreamLink).toHaveAttribute("target", "_blank");
+    expect(upstreamLink).toHaveAttribute("rel", "noopener noreferrer");
+    expect(
+      within(screen.getByRole("region", { name: "Publish to GitHub" })).queryByRole("link", {
+        name: /octo\/demo#42/,
+      }),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByText(
         "Published. People review and merge it on GitHub; the merge is brought back here.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it.each(["open", "closed", "merged"] as const)(
+    "keeps the previously published PR in the heading when its state is %s",
+    async (state) => {
+      fakeApi(
+        pullRoutes({
+          [`GET ${P}`]: json(
+            200,
+            pull({
+              state: state === "merged" ? "closed" : state,
+              merged: state === "merged",
+              upstream: {
+                provider: "github",
+                host: "GitHub",
+                repository: "octo/previous",
+                account: "aiko",
+                number: 7,
+                url: "https://github.com/octo/previous/pull/7",
+                state,
+                pushed: HEAD,
+                published_at: "2026-10-16T00:00:00Z",
+                error: null,
+                stopped: null,
+                auto: false,
+              },
+            }),
+          ),
+        }),
+      );
+      renderApp("/workspaces/acme/repos/demo/pulls/3");
+      const link = await screen.findByRole("link", { name: "GitHub octo/previous#7" });
+      expect(link.closest(".page-meta")).toBeInTheDocument();
+      expect(link).toHaveAttribute("href", "https://github.com/octo/previous/pull/7");
+    },
+  );
+
+  it("shows that the branch was pushed while the upstream PR has no URL", async () => {
+    fakeApi(
+      pullRoutes({
+        "GET /api/v1/repos/acme/demo": UPSTREAM_REPO,
+        [`GET ${P}/publish`]: json(200, PREVIEW),
+        [`GET ${P}`]: json(
+          200,
+          pull({
+            upstream: {
+              provider: "github",
+              host: "GitHub",
+              repository: "octo/demo",
+              account: "aiko",
+              number: null,
+              url: null,
+              state: "none",
+              pushed: HEAD,
+              published_at: "2026-10-16T00:00:00Z",
+              error: null,
+              stopped: null,
+              auto: false,
+            },
+          }),
+        ),
+        [`GET ${P}/checks`]: json(200, CHECKS),
+      }),
+    );
+    renderApp("/workspaces/acme/repos/demo/pulls/3");
+    expect(await screen.findByText("branch pushed, pull request not opened yet")).toBeVisible();
+    expect(screen.queryByRole("link", { name: /GitHub octo\/demo/ })).not.toBeInTheDocument();
   });
 
   it("does not publish when the author has no account there, and says where to set it", async () => {
@@ -1638,6 +1925,7 @@ describe("pull request review", () => {
             landing: landing({ next: "owner_publish" }),
             upstream: {
               provider: "github",
+              host: "GitHub",
               repository: "octo/demo",
               account: "aiko",
               number: 42,
@@ -1749,41 +2037,28 @@ describe("pull request review", () => {
     expect(fake.calls("GET", "/api/v1/repos/acme/demo/jobs/github-41")).toHaveLength(0);
   });
 
-  it("lets the owner edit the title and body in the publish panel, then shows the new preview", async () => {
-    const edited = pull({ title: "Fix the login page", body: "Public words.", revision: 2 });
+  it("updates the publication preview after editing the body in place", async () => {
+    let current = pull();
     const fake = fakeApi(
       pullRoutes({
         "GET /api/v1/repos/acme/demo": UPSTREAM_REPO,
-        [`GET ${P}`]: [json(200, pull()), json(200, edited)],
-        [`GET ${P}/publish`]: [
-          json(200, PREVIEW),
-          json(200, { ...PREVIEW, title: "Fix the login page", body: "Public words." }),
-        ],
-        [`PATCH ${P}`]: json(200, edited),
+        [`GET ${P}`]: () => json(200, current),
+        [`GET ${P}/publish`]: () => json(200, { ...PREVIEW, body: current.body }),
+        [`PATCH ${P}`]: (req) => {
+          current = { ...current, body: (req.body as { body: string }).body, revision: 2 };
+          return json(200, current);
+        },
       }),
     );
     const user = userEvent.setup();
     renderApp("/workspaces/acme/repos/demo/pulls/3");
-    await screen.findByRole("figure", { name: "What will be posted" });
-    await user.click(screen.getByRole("button", { name: "Edit title and body" }));
-    const form = screen.getByRole("form", { name: "Edit title and body" });
-    expect(
-      within(form).getByText(/They come from the pull request here: GitHub gets them as previewed/),
-    ).toBeInTheDocument();
-    await user.clear(within(form).getByRole("textbox", { name: "Title" }));
-    await user.type(within(form).getByRole("textbox", { name: "Title" }), "Fix the login page");
-    await user.clear(within(form).getByRole("textbox", { name: "Body" }));
-    await user.type(within(form).getByRole("textbox", { name: "Body" }), "Public words.");
-    await user.click(within(form).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(fake.calls("PATCH", P)).toHaveLength(1));
-    expect(fake.calls("PATCH", P)[0]?.body).toEqual({
-      title: "Fix the login page",
-      body: "Public words.",
-      revision: 1,
-    });
     const preview = await screen.findByRole("figure", { name: "What will be posted" });
+    await user.click(screen.getByRole("button", { name: "Edit the body" }));
+    const description = within(screen.getByRole("region", { name: "Description" }));
+    await user.type(description.getByRole("textbox"), "Public words.");
+    await user.click(description.getByRole("button", { name: "Save" }));
     expect(await within(preview).findByText("Public words.")).toBeInTheDocument();
-    expect(screen.queryByRole("form", { name: "Edit title and body" })).not.toBeInTheDocument();
+    expect(fake.calls("PATCH", P)[0]?.body).toEqual({ body: "Public words.", revision: 1 });
   });
 
   it("opens a job's address as its pull request with the job's drawer, and closing it leaves the job's address", async () => {

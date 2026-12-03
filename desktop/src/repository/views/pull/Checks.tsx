@@ -2,7 +2,6 @@
 // check's details, actions, and log in a drawer.
 
 import {
-  Alert,
   Anchor,
   Box,
   Button,
@@ -16,9 +15,10 @@ import {
   Text,
 } from "@mantine/core";
 import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { ChevronRight, CircleCheck, CircleDashed, CircleX, ExternalLink } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronRight, ExternalLink } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Header } from "../../../ui/Header";
 import { formatBinarySize } from "../../../ui/binarySize";
 import * as api from "../../api/endpoints";
 import type {
@@ -32,7 +32,15 @@ import type {
   RunnerRecovery,
   RunnerSelection,
 } from "../../api/types";
-import { ErrorMessage, Loading, Sha, StateBadge, Time, type Tone } from "../../components/common";
+import {
+  ErrorMessage,
+  Loading,
+  Refusal,
+  Sha,
+  StateBadge,
+  Time,
+  type Tone,
+} from "../../components/common";
 import { useT } from "../../i18n";
 import { resourceShortfallText } from "../../i18n/resourceShortfall";
 import {
@@ -45,7 +53,7 @@ import {
 } from "../../query/hooks";
 import { keys } from "../../query/keys";
 import { Link, useFragmentTarget } from "../../router/Router";
-import { href, POST_MERGE_FRAGMENT } from "../../router/routes";
+import { href, POST_MERGE_FRAGMENT, PULL_CHECKS_FRAGMENT } from "../../router/routes";
 import { CI_TONE, rollup, type CiRollup } from "../board/ordering";
 
 export const TAIL_SIZES = [16 * 1024, 64 * 1024, 256 * 1024];
@@ -123,13 +131,6 @@ function PathSkipReason({
   );
 }
 
-function StatusIcon({ check }: { check: Check }) {
-  const tone = toneOf(check);
-  if (tone === "success") return <CircleCheck size={16} color="var(--color-success)" />;
-  if (tone === "danger") return <CircleX size={16} color="var(--color-danger)" />;
-  return <CircleDashed size={16} color="var(--color-warning)" />;
-}
-
 /** Whole seconds in minutes and seconds ("3m 12s"). */
 function useDuration() {
   const t = useT();
@@ -198,12 +199,10 @@ function RunnerRecoveryLink({ repo, recovery }: { repo: string; recovery: Runner
 export function ChecksCard({
   repo,
   pull,
-  context,
   onOpen,
 }: {
   repo: string;
   pull: PullRequest;
-  context?: PullCheckContext;
   onOpen: (check: Check) => void;
 }) {
   const t = useT();
@@ -238,7 +237,6 @@ export function ChecksCard({
                 : "ci.mergeDecisionNoResults",
           )}
           requiredChecks={judged.map((check) => check.name)}
-          context={context}
           onOpen={onOpen}
         >
           {decision?.source === "publication" && (
@@ -266,7 +264,6 @@ export function ChecksCard({
           sha={confirmation?.sha}
           state={confirmation?.status ?? null}
           empty={confirmation ? undefined : t("ci.postMergeUnavailable")}
-          context={context}
           onOpen={onOpen}
         >
           {confirmation && (
@@ -297,33 +294,38 @@ export function ChecksCard({
     <CheckList
       repo={repo}
       title={t("pull.checks")}
+      fragment={PULL_CHECKS_FRAGMENT}
       query={checks}
       data={checks.data}
       sha={checks.data?.head_sha}
       requiredChecks={checks.data?.required_names}
-      context={context}
       onOpen={onOpen}
     >
       {failure && (
-        <Alert color="red" role="status" mb="xs" aria-label={failureTitle} title={failureTitle}>
-          <Sha repo={repo} value={failure.sha} />
-          <ul>
-            {failure.failed_jobs.map((job) => (
-              <li key={job.name}>
-                {job.attempt_id ? (
-                  <Link to={href.job(repo, job.attempt_id)}>{job.name}</Link>
-                ) : (
-                  job.name
-                )}
-              </li>
-            ))}
-          </ul>
-          {failure.repair && (
-            <Link to={href.ticket(repo, String(failure.repair.number))}>
-              {t("landing.repairLink", { number: failure.repair.number })}
-            </Link>
-          )}
-        </Alert>
+        <Box role="status" mb="xs" aria-label={failureTitle}>
+          <Refusal>
+            <Text size="sm" fw={700}>
+              {failureTitle}
+            </Text>
+            <Sha repo={repo} value={failure.sha} />
+            <ul>
+              {failure.failed_jobs.map((job) => (
+                <li key={job.name}>
+                  {job.attempt_id ? (
+                    <Link to={href.job(repo, job.attempt_id)}>{job.name}</Link>
+                  ) : (
+                    job.name
+                  )}
+                </li>
+              ))}
+            </ul>
+            {failure.repair && (
+              <Link to={href.ticket(repo, String(failure.repair.number))}>
+                {t("landing.repairLink", { number: failure.repair.number })}
+              </Link>
+            )}
+          </Refusal>
+        </Box>
       )}
       {!!checks.data?.conflicts?.length && (
         <Text size="sm" c="var(--color-danger-text)" mb="xs">
@@ -378,7 +380,6 @@ function CheckList({
   requiredChecks = [],
   empty,
   state = data ? rollup(data) : undefined,
-  context,
   onOpen,
   children,
 }: {
@@ -392,7 +393,6 @@ function CheckList({
   requiredChecks?: string[];
   empty?: string;
   state?: CiRollup | null;
-  context?: PullCheckContext;
   onOpen: (check: Check) => void;
   children?: React.ReactNode;
 }) {
@@ -405,17 +405,24 @@ function CheckList({
       component="section"
       aria-label={title}
       id={fragment}
+      tabIndex={fragment ? -1 : undefined}
       {...(fragment ? target : undefined)}
     >
-      <Group gap="xs" mb="xs">
-        <Text fw={700}>{title}</Text>
-        {state && !query.error && <StateBadge tone={CI_TONE[state]}>{t(`ci.${state}`)}</StateBadge>}
-        {sha !== undefined && (
-          <Text size="xs" c="dimmed" ml="auto">
-            {t("pull.checksOn")} <Sha repo={repo} value={sha} />
-          </Text>
-        )}
-      </Group>
+      <Header
+        order={4}
+        title={title}
+        badge={
+          state && !query.error && <StateBadge tone={CI_TONE[state]}>{t(`ci.${state}`)}</StateBadge>
+        }
+        action={
+          sha !== undefined && (
+            <Text size="xs" c="dimmed">
+              {t("pull.checksOn")} <Sha repo={repo} value={sha} />
+            </Text>
+          )
+        }
+        grow
+      />
       {query.isPending ? (
         <Loading />
       ) : query.error ? (
@@ -423,14 +430,19 @@ function CheckList({
       ) : (
         <>
           {children}
-          {!data?.checks.length ? (
-            <Text size="sm" c="dimmed">
-              {empty ?? t(data?.checks_expected ? "ci.notRegisteredHelp" : "ci.noneHelp")}
-            </Text>
-          ) : (
-            <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
-              {data.checks.map((c) => (
-                <li key={`${c.name}#${c.attempt_id ?? "pending"}`}>
+          <ul className="list check-list">
+            <li className="list-header check-cols" aria-hidden="true">
+              <span>{t("pull.checks")}</span>
+              <span>{t("ci.duration")}</span>
+              <span>{t("ci.statusLabel")}</span>
+            </li>
+            {!data?.checks.length ? (
+              <li className="empty-row">
+                {empty ?? t(data?.checks_expected ? "ci.notRegisteredHelp" : "ci.noneHelp")}
+              </li>
+            ) : (
+              data.checks.map((c) => (
+                <li className="check-list-item" key={`${c.name}#${c.attempt_id ?? "pending"}`}>
                   <CheckRow
                     check={c}
                     repo={repo}
@@ -438,13 +450,12 @@ function CheckList({
                       requiredChecks.includes(c.name) ||
                       (c.name.startsWith("gate/") && requiredChecks.includes(c.name.slice(5)))
                     }
-                    context={context}
                     onOpen={onOpen}
                   />
                 </li>
-              ))}
-            </ul>
-          )}
+              ))
+            )}
+          </ul>
         </>
       )}
     </Container>
@@ -455,105 +466,80 @@ function CheckRow({
   check,
   repo,
   required,
-  context,
   onOpen,
 }: {
   check: Check;
   repo: string;
   required: boolean;
-  context?: PullCheckContext;
   onOpen: (check: Check) => void;
 }) {
   const t = useT();
   const label = useRunnerLabel();
+  const detailId = useId();
   const failed = check.status === "completed" && !!check.conclusion && FAILED.has(check.conclusion);
-  // A failed attempt's reason (`details`) is shown in the row.
   const job = useJob(
     repo,
     check.attempt_id ?? "",
     !!check.attempt_id && !isHosted(check) && failed,
   );
-  const disabled = job.data?.ci_disabled_runners ?? check.ci_disabled_runners;
-  const reason = disabled
-    ? t("ci.runnersDisabled", { names: disabled.map((name) => label(name)).join(", ") })
-    : isHosted(check)
-      ? check.details
-      : (job.data?.details ?? check.details);
+  const disabledRunners = job.data?.ci_disabled_runners ?? check.ci_disabled_runners;
+  const reason = disabledRunners
+    ? t("ci.runnersDisabled", { names: disabledRunners.map((name) => label(name)).join(", ") })
+    : (job.data?.details ?? check.details);
   const runner = check.runner ? `${t("ci.runner")}: ${label(check.runner)}` : undefined;
-  const content = (
-    <>
-      <StatusIcon check={check} />
-      <strong>{check.name}</strong>
-      {required && <StateBadge tone="neutral">{t("ci.required")}</StateBadge>}
-      {check.attempt !== undefined && (
-        <Text span size="sm" c="dimmed">
-          {check.attempt > 1
-            ? t("ci.rerunAttempt", { attempt: check.attempt })
-            : `#${check.attempt}`}
-        </Text>
-      )}
-      {runner && (
-        <Text span size="sm" c="dimmed" style={{ overflowWrap: "anywhere" }}>
-          {runner}
-        </Text>
-      )}
-      <span style={{ marginLeft: "auto" }} />
-      {check.started_at && (
-        <RunTime
-          startedAt={check.started_at}
-          finishedAt={check.finished_at}
-          expectedSecs={check.expected_secs}
-        />
-      )}
-      <CheckStatusBadge
-        status={check.status}
-        conclusion={check.conclusion}
-        path_skip={check.path_skip}
-      />
-      {check.attempt_id && <ChevronRight size={16} color="var(--mantine-color-dimmed)" />}
-    </>
-  );
   return (
-    <>
-      {check.attempt_id ? (
-        <button
-          type="button"
-          className="check-row"
-          onClick={() => onOpen(check)}
-          aria-label={t("ci.open", { name: check.name })}
-          aria-description={runner}
-        >
-          {content}
-        </button>
-      ) : (
-        <div className="check-row" style={{ cursor: "default" }}>
-          {content}
-        </div>
+    <button
+      type="button"
+      className="list-row check-cols"
+      onClick={() => onOpen(check)}
+      aria-label={t("ci.open", { name: check.name })}
+      aria-describedby={`${detailId}-meta ${detailId}-time ${detailId}-status`}
+    >
+      <span className="check-name">
+        <span className="list-line" title={check.name}>
+          {check.name}
+        </span>
+        <span className="list-line-group" id={`${detailId}-meta`}>
+          {required && <StateBadge tone="neutral">{t("ci.required")}</StateBadge>}
+          {check.attempt !== undefined && (
+            <Text span size="xs" c="dimmed">
+              {check.attempt > 1
+                ? t("ci.rerunAttempt", { attempt: check.attempt })
+                : `#${check.attempt}`}
+            </Text>
+          )}
+          {runner && (
+            <Text className="list-line" span size="xs" c="dimmed">
+              {runner}
+            </Text>
+          )}
+          {reason && (
+            <Text className="list-line" span size="xs" c="dimmed">
+              {t("ci.reason")}: {reason}
+            </Text>
+          )}
+        </span>
+      </span>
+      <span id={`${detailId}-time`}>
+        {check.started_at && (
+          <RunTime
+            startedAt={check.started_at}
+            finishedAt={check.finished_at}
+            expectedSecs={check.expected_secs}
+          />
+        )}
+      </span>
+      <span id={`${detailId}-status`}>
+        <CheckStatusBadge
+          status={check.status}
+          conclusion={check.conclusion}
+          path_skip={check.path_skip}
+        />
+      </span>
+      {check.attempt_id && (
+        <ChevronRight size={16} color="var(--color-text-muted)" aria-hidden="true" />
       )}
-      {reason && (
-        <Text size="xs" c={failed ? "var(--color-danger-text)" : "dimmed"} ml={24} mb={4}>
-          {t("ci.reason")}: {reason}
-        </Text>
-      )}
-      {check.runner_recovery && (
-        <Text size="xs" ml={24} mb={4}>
-          <RunnerRecoveryLink repo={repo} recovery={check.runner_recovery} />
-        </Text>
-      )}
-      {check.reused_from && (
-        <Text size="xs" ml={24} mb={4}>
-          <Link to={href.job(repo, check.reused_from.attempt_id)}>
-            {t(reusedLabel(check.reused_from))}
-          </Link>{" "}
-          · <Sha repo={repo} value={check.reused_from.sha} />
-        </Text>
-      )}
-      {check.path_skip && (
-        <Box ml={24} mb={4}>
-          <PathSkipReason repo={repo} skip={check.path_skip} context={context} />
-        </Box>
-      )}
-    </>
+    </button>
   );
 }
 
@@ -1033,6 +1019,49 @@ function JobDetails({
   );
 }
 
+function CheckSummary({
+  repo,
+  check,
+  context,
+}: {
+  repo: string;
+  check: Check;
+  context?: PullCheckContext;
+}) {
+  const t = useT();
+  const label = useRunnerLabel();
+  const reason = check.ci_disabled_runners
+    ? t("ci.runnersDisabled", {
+        names: check.ci_disabled_runners.map((name) => label(name)).join(", "),
+      })
+    : check.details;
+  return (
+    <>
+      {check.runner && (
+        <Text size="sm">
+          {t("ci.runner")}: {label(check.runner, true)}
+        </Text>
+      )}
+      {reason && (
+        <Text size="sm">
+          {t("ci.reason")}: {reason}
+        </Text>
+      )}
+      {check.runner_recovery && <RunnerRecoveryLink repo={repo} recovery={check.runner_recovery} />}
+      {check.reused_from && (
+        <Text size="sm">
+          <Link to={href.job(repo, check.reused_from.attempt_id)}>
+            {t(reusedLabel(check.reused_from))}
+          </Link>
+          {" · "}
+          <Sha repo={repo} value={check.reused_from.sha} />
+        </Text>
+      )}
+      {check.path_skip && <PathSkipReason repo={repo} skip={check.path_skip} context={context} />}
+    </>
+  );
+}
+
 /** The drawer of one check: a Branvil job, or a check of the upstream host. */
 export function CheckDrawer({
   repo,
@@ -1042,22 +1071,28 @@ export function CheckDrawer({
 }: {
   repo: string;
   context?: PullCheckContext;
-  check: { attemptId: string; hosted: Check | null } | null;
+  check: CheckTarget | null;
   onClose: () => void;
 }) {
   const t = useT();
   const [attempt, setAttempt] = useState<string | null>(null);
   const attemptId = attempt ?? check?.attemptId ?? "";
-  const job = useJob(repo, attemptId, check !== null && check.hosted === null);
-  const hosted = check?.hosted ?? null;
+  const summary = check?.summary;
+  const job = useJob(repo, attemptId, !!attemptId && !summary);
   const close = () => {
     setAttempt(null);
     onClose();
   };
-  const title = hosted ? (
+  const title = summary ? (
     <Group gap="xs">
-      {hosted.name}
-      <CheckStatusBadge status={hosted.status} conclusion={hosted.conclusion} />
+      <Text span style={{ overflowWrap: "anywhere" }}>
+        {summary.name}
+      </Text>
+      <CheckStatusBadge
+        status={summary.status}
+        conclusion={summary.conclusion}
+        path_skip={summary.path_skip}
+      />
     </Group>
   ) : job.data ? (
     <Group gap="xs">
@@ -1084,32 +1119,30 @@ export function CheckDrawer({
       closeButtonProps={{ "aria-label": t("common.close") }}
     >
       {check &&
-        (hosted ? (
+        (summary ? (
           <Stack gap="md">
-            {hosted.details && (
-              <Text size="sm">
-                {t("ci.reason")}: {hosted.details}
-              </Text>
+            <CheckSummary repo={repo} check={summary} context={context} />
+            {isHosted(summary) && (
+              <LogViewer
+                repo={repo}
+                attemptId={attemptId}
+                action={
+                  summary.details_url && (
+                    <Anchor
+                      href={summary.details_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      size="sm"
+                    >
+                      <Group gap={4}>
+                        {t("ci.openOnHost")}
+                        <ExternalLink size={14} />
+                      </Group>
+                    </Anchor>
+                  )
+                }
+              />
             )}
-            <LogViewer
-              repo={repo}
-              attemptId={check.attemptId}
-              action={
-                hosted.details_url && (
-                  <Anchor
-                    href={hosted.details_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    size="sm"
-                  >
-                    <Group gap={4}>
-                      {t("ci.openOnHost")}
-                      <ExternalLink size={14} />
-                    </Group>
-                  </Anchor>
-                )
-              }
-            />
           </Stack>
         ) : (
           <JobDetails repo={repo} attemptId={attemptId} context={context} onAttempt={setAttempt} />
@@ -1119,7 +1152,9 @@ export function CheckDrawer({
 }
 
 /** What a check row asks the drawer to show. */
-export const drawerTarget = (c: Check) => ({
+export type CheckTarget = { attemptId: string; summary?: Check };
+
+export const drawerTarget = (c: Check): CheckTarget => ({
   attemptId: c.attempt_id ?? "",
-  hosted: isHosted(c) ? c : null,
+  summary: !c.attempt_id || isHosted(c) ? c : undefined,
 });

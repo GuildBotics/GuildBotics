@@ -251,6 +251,11 @@ export const en = {
   "settings.reviewRounds": "Automatic re-review limit",
   "settings.reviewRoundsHelp":
     "After a member has reviewed this many heads of a pull request, a new push no longer starts its re-review: the pull request becomes a draft, and marking it Ready for review starts the count over. Explicit review requests are not limited. 1–20.",
+  "landing.writeReview": "Write a review",
+  "landing.viewChecks": "View checks",
+  "landing.viewFiles": "View changed files",
+  "landing.memberSettings": "Open member settings",
+  "landing.repositorySettings": "Open repository settings",
   "landing.blocker.held": "Held (main failing)",
   "landing.held":
     "Held: main verification is failing (repair #{{number}}, assigned to {{name}}). The hold lifts when main verification passes.",
@@ -282,7 +287,6 @@ export const en = {
   "merge.submit": "Merge (fast-forward)",
   "merge.merging": "Merging…",
   "merge.done": "Merged.",
-  "merge.draft": "A draft cannot be merged; mark it ready first.",
   "merge.auto":
     "This repository merges it automatically when its head checks, approvals and other landing conditions are met.",
   "merge.headMoved": "The head moved since this page was loaded. Reload and review the new head.",
@@ -487,10 +491,6 @@ export const en = {
   "publish.title": "Publish to {{host}}",
   "publish.explain":
     "This repository follows {{repository}} on {{host}}: pull requests are not merged here but published to {{host}} and merged there. Publishing pushes the branch and opens a pull request as its author.",
-  "publish.edit": "Edit title and body",
-  "publish.body": "Body",
-  "publish.source":
-    "They come from the pull request here: {{host}} gets them as previewed, and an edit made on {{host}} is replaced when they change here.",
   "publish.preview": "What will be posted",
   "publish.postedAs": "Posted on {{host}} as {{login}}.",
   "publish.noAccount": "{{account}} has no {{host}} account; set it under Members.",
@@ -498,7 +498,6 @@ export const en = {
   "publish.again": "Publish again to {{host}}",
   "publish.confirmAgain": "Replace what {{host}} has on this branch with the head here?",
   "publish.publishing": "Publishing…",
-  "publish.draft": "A draft is not published; mark it ready first.",
   "publish.auto":
     "This repository publishes it to {{host}} automatically when its head checks, approvals and other landing conditions are met.",
   "publish.automatically": "published automatically",

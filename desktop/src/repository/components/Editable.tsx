@@ -13,14 +13,16 @@ export function EditableTitle({
   value,
   onSave,
   pending,
+  error,
 }: {
   prefix: ReactNode;
   value: string;
   onSave: (title: string) => Promise<unknown>;
   pending: boolean;
+  error?: ReactNode;
 }) {
   const t = useT();
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ title: string; save: typeof onSave } | null>(null);
   if (editing === null) {
     return (
       <Title
@@ -28,11 +30,11 @@ export function EditableTitle({
         className="editable-title"
         tabIndex={0}
         title={t("edit.clickToEdit")}
-        onClick={() => setEditing(value)}
+        onClick={() => setEditing({ title: value, save: onSave })}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            setEditing(value);
+            setEditing({ title: value, save: onSave });
           }
         }}
       >
@@ -42,7 +44,7 @@ export function EditableTitle({
     );
   }
   const save = () =>
-    void onSave(editing.trim()).then(
+    void editing.save(editing.title.trim()).then(
       () => setEditing(null),
       () => undefined,
     );
@@ -50,30 +52,31 @@ export function EditableTitle({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        save();
+        if (!pending && editing.title.trim()) save();
       }}
     >
-      <Group gap="xs" wrap="nowrap">
+      <Group gap="xs">
         <span className="page-key" style={{ fontSize: 26 }}>
           {prefix}
         </span>
         <TextInput
           aria-label={t("ticket.title")}
-          value={editing}
-          onChange={(e) => setEditing(e.currentTarget.value)}
+          value={editing.title}
+          onChange={(e) => setEditing({ ...editing, title: e.currentTarget.value })}
           onKeyDown={(e) => e.key === "Escape" && setEditing(null)}
           size="md"
-          w={560}
+          flex="1 1 12rem"
           required
           autoFocus
         />
         <Button variant="default" onClick={() => setEditing(null)}>
           {t("common.cancel")}
         </Button>
-        <Button type="submit" disabled={pending || !editing.trim()}>
+        <Button type="submit" disabled={pending || !editing.title.trim()}>
           {t("common.save")}
         </Button>
       </Group>
+      {error}
     </form>
   );
 }

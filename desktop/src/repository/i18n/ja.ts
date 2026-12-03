@@ -251,6 +251,11 @@ export const ja: Record<MessageKey, string> = {
   "settings.reviewRounds": "自動再レビューの上限",
   "settings.reviewRoundsHelp":
     "メンバーが 1 つの PR でこの数の head をレビューしたあとは、新しい push で再レビューを始めず、PR を Draft にします。Ready for review に戻すと数え直します。明示的なレビュー依頼は上限の対象外です。1〜20 で指定します。",
+  "landing.writeReview": "レビューを書く",
+  "landing.viewChecks": "チェックを見る",
+  "landing.viewFiles": "変更ファイルを見る",
+  "landing.memberSettings": "メンバー設定を開く",
+  "landing.repositorySettings": "リポジトリ設定を開く",
   "landing.blocker.held": "保留中（main の失敗）",
   "landing.held":
     "保留中：main の確認が失敗しています（修復 #{{number}}、担当 {{name}}）。main の確認が通ると、保留が解けます。",
@@ -282,7 +287,6 @@ export const ja: Record<MessageKey, string> = {
   "merge.submit": "マージ（fast-forward）",
   "merge.merging": "マージ中…",
   "merge.done": "マージしました。",
-  "merge.draft": "ドラフトはマージできません。先にレビュー可能にしてください。",
   "merge.auto":
     "head のチェック、承認などの着地条件がそろうと、このリポジトリは自動でマージします。",
   "merge.headMoved":
@@ -487,10 +491,6 @@ export const ja: Record<MessageKey, string> = {
   "publish.title": "{{host}} に出す",
   "publish.explain":
     "このリポジトリは {{host}} の {{repository}} に従っています。ここではマージせず、PR を {{host}} に出してそちらでマージします。出すと、ブランチを push し、作成者として PR を開きます。",
-  "publish.edit": "タイトルと本文を直す",
-  "publish.body": "本文",
-  "publish.source":
-    "ここの PR の内容が元です。{{host}} には「投稿される内容」の形で届き、{{host}} で直しても、ここで変わったときに上書きされます。",
   "publish.preview": "投稿される内容",
   "publish.postedAs": "{{host}} には {{login}} として投稿します。",
   "publish.noAccount":
@@ -499,7 +499,6 @@ export const ja: Record<MessageKey, string> = {
   "publish.again": "{{host}} にもう一度出す",
   "publish.confirmAgain": "{{host}} のこのブランチを、ここの head で置き換えますか？",
   "publish.publishing": "出しています…",
-  "publish.draft": "ドラフトは出せません。先にレビュー可能にしてください。",
   "publish.auto":
     "head のチェック、承認などの着地条件がそろうと、このリポジトリは自動で{{host}}に出します。",
   "publish.automatically": "自動で出しました",

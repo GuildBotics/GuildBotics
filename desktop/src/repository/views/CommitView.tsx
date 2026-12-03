@@ -1,14 +1,13 @@
 import { useNavigate } from "react-router";
 import { Card, Stack, Text, Title } from "@mantine/core";
 import { useState } from "react";
-import type { Check } from "../api/types";
 import { CopyButton, ErrorMessage, Loading, Sha, Time } from "../components/common";
 import { Header } from "../../ui/Header";
 import { useT } from "../i18n";
 import { useCommit } from "../query/hooks";
 import { Link } from "../router/Router";
 import { href } from "../router/routes";
-import { CheckDrawer, CommitChecksCard, drawerTarget } from "./pull/Checks";
+import { CheckDrawer, CommitChecksCard, drawerTarget, type CheckTarget } from "./pull/Checks";
 
 /**
  * The permanent commit URL: message, author, parents, and checks. The GUI is
@@ -27,9 +26,7 @@ export function CommitView({
   const navigate = useNavigate();
   const t = useT();
   const commit = useCommit(repo, sha);
-  const [job, setJob] = useState<{ attemptId: string; hosted: Check | null } | null>(
-    openJob ? { attemptId: openJob, hosted: null } : null,
-  );
+  const [job, setJob] = useState<CheckTarget | null>(openJob ? { attemptId: openJob } : null);
   const [subject, ...rest] = (commit.data?.message ?? "").split("\n");
   const workspace = repo.split("/")[0] as string;
   return (

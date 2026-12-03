@@ -2,10 +2,11 @@
 // in one frame, in the order they were posted (a commit when it was committed),
 // with one box for a comment or a verdict and one line for a commit.
 
-import { Anchor, Badge, Button, Card, Group, Text } from "@mantine/core";
+import { Anchor, Button, Card, Group, Text } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, GitCommitHorizontal, MessageSquare } from "lucide-react";
 import { useState } from "react";
+import { Header } from "../../../ui/Header";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
 import type {
@@ -36,7 +37,7 @@ import { Markdown } from "../../components/Markdown";
 import { useT } from "../../i18n";
 import { keys } from "../../query/keys";
 import { useFragmentTarget } from "../../router/Router";
-import { href } from "../../router/routes";
+import { href, REVIEW_FORM_FRAGMENT } from "../../router/routes";
 
 type Entry =
   | { at: string; comment: Activity["comments"][number] }
@@ -180,9 +181,9 @@ function ThreadView({
             {thread.path}:{thread.line}
           </code>
         </Anchor>
-        <Badge color="neutral" variant="light" size="sm">
+        <StateBadge tone="neutral">
           {thread.side === "LEFT" ? t("thread.left") : t("thread.right")}
-        </Badge>
+        </StateBadge>
         {!open && first && (
           <Text span size="sm" c="dimmed" lineClamp={1} style={{ flex: 1, minWidth: 0 }}>
             {first.author}: {first.body}
@@ -296,10 +297,12 @@ export function Conversation({
       ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
     : [];
   const open = pull.state === "open";
+  const reviewTarget = useFragmentTarget(REVIEW_FORM_FRAGMENT);
   const [beforeHead, afterHead] = t("pull.headMoved").split("{{sha}}");
 
   return (
     <Card p="lg" component="section" aria-label={t("pull.conversation")}>
+      <Header order={4} title={t("pull.conversation")} />
       <div className="timeline">
         {Boolean(activityError) && <ErrorMessage error={activityError} />}
         {Boolean(threadsError) && <ErrorMessage error={threadsError} />}
@@ -339,52 +342,56 @@ export function Conversation({
           ),
         )}
         {react.isError && <ErrorMessage error={react.error} />}
-        {headMoved && (
-          <Refusal>
-            {beforeHead}
-            <Sha repo={repo} value={headMoved} />
-            {afterHead}
-          </Refusal>
-        )}
-        {review.isError && !headMoved && <ErrorMessage error={review.error} />}
-        {review.isSuccess && <Notice>{t("pull.reviewSubmitted")}</Notice>}
-        <ComposeForm
-          label={open ? t("pull.composeReview") : t("comment.new")}
-          submitLabel={t("comment.submit")}
-          pending={comment.isPending || review.isPending}
-          error={comment.error}
-          onSubmit={(body) => comment.mutateAsync(body)}
-          hint={
-            open && (
-              <>
-                {t("pull.reviewingRevision")} <Sha repo={repo} value={pull.head_sha} />
-              </>
-            )
-          }
-          submitVariant={open ? "default" : "filled"}
-          trailing={(body, clear) =>
-            open && (
-              <>
-                <Button
-                  variant="default"
-                  disabled={review.isPending || !pull.head_sha}
-                  onClick={() =>
-                    review.mutate({ verdict: "request_changes", body }, { onSuccess: clear })
-                  }
-                >
-                  {t("verdict.request_changes")}
-                </Button>
-                <Button
-                  variant="light"
-                  disabled={review.isPending || !pull.head_sha}
-                  onClick={() => review.mutate({ verdict: "approve", body }, { onSuccess: clear })}
-                >
-                  {t("verdict.approve")}
-                </Button>
-              </>
-            )
-          }
-        />
+        <section id={REVIEW_FORM_FRAGMENT} tabIndex={-1} {...reviewTarget}>
+          {headMoved && (
+            <Refusal>
+              {beforeHead}
+              <Sha repo={repo} value={headMoved} />
+              {afterHead}
+            </Refusal>
+          )}
+          {review.isError && !headMoved && <ErrorMessage error={review.error} />}
+          {review.isSuccess && <Notice>{t("pull.reviewSubmitted")}</Notice>}
+          <ComposeForm
+            label={open ? t("pull.composeReview") : t("comment.new")}
+            submitLabel={t("comment.submit")}
+            pending={comment.isPending || review.isPending}
+            error={comment.error}
+            onSubmit={(body) => comment.mutateAsync(body)}
+            hint={
+              open && (
+                <>
+                  {t("pull.reviewingRevision")} <Sha repo={repo} value={pull.head_sha} />
+                </>
+              )
+            }
+            submitVariant={open ? "default" : "filled"}
+            trailing={(body, clear) =>
+              open && (
+                <>
+                  <Button
+                    variant="default"
+                    disabled={review.isPending || !pull.head_sha}
+                    onClick={() =>
+                      review.mutate({ verdict: "request_changes", body }, { onSuccess: clear })
+                    }
+                  >
+                    {t("verdict.request_changes")}
+                  </Button>
+                  <Button
+                    variant="light"
+                    disabled={review.isPending || !pull.head_sha}
+                    onClick={() =>
+                      review.mutate({ verdict: "approve", body }, { onSuccess: clear })
+                    }
+                  >
+                    {t("verdict.approve")}
+                  </Button>
+                </>
+              )
+            }
+          />
+        </section>
       </div>
     </Card>
   );
