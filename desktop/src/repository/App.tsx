@@ -1,8 +1,9 @@
 // Dispatch repository routes inside the shared application shell.
 
-import { Button, Stack, Text, Title } from "@mantine/core";
+import { Button, Card, Code, Stack, Text, Title } from "@mantine/core";
 import { useState } from "react";
 import { Navigate } from "react-router";
+import { Header } from "../ui/Header";
 import { Loading } from "./components/common";
 import { NewWorkspaceModal } from "./components/NewWorkspace";
 import { useT } from "./i18n";
@@ -70,12 +71,16 @@ export function RepositoryPage({
       );
     case "not_found":
       return (
-        <Stack gap="sm">
-          <Title order={2}>{t("notFound.title")}</Title>
-          <Text>
-            <code>{route.pathname}</code>
-          </Text>
-          <Link to={href.home()}>{t("nav.home")}</Link>
+        <Stack gap="lg">
+          <Header title={t("notFound.title")} />
+          <Card p="lg">
+            <Stack gap="sm" align="flex-start">
+              <Code style={{ overflowWrap: "anywhere" }}>{route.pathname}</Code>
+              <Button component={Link} to={href.home()} variant="light">
+                {t("nav.home")}
+              </Button>
+            </Stack>
+          </Card>
         </Stack>
       );
   }

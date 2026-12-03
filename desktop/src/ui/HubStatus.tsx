@@ -1,5 +1,7 @@
-import { Alert, Anchor, Text } from "@mantine/core";
+import { Alert, Text } from "@mantine/core";
 import { Fragment, useState, type ReactNode } from "react";
+
+import { Sha } from "../repository/components/common";
 
 export interface HubVersion {
   sha: string;
@@ -31,18 +33,13 @@ type HubTranslate = (
   params?: Record<string, string | number>,
 ) => string;
 function HubVersionLabel({ version, t }: { version: HubVersion; t: HubTranslate }) {
-  const sha = version.sha.slice(0, 8);
   const label = t("hub.versionLabel", { sha: "__HUB_SHA__", subject: "__HUB_SUBJECT__" });
   return (
     <>
       {label.split(/(__HUB_SHA__|__HUB_SUBJECT__)/).map((part, index) => (
         <Fragment key={index}>
           {part === "__HUB_SHA__" ? (
-            version.url ? (
-              <Anchor href={version.url}>{sha}</Anchor>
-            ) : (
-              sha
-            )
+            <Sha value={version.sha} url={version.url} />
           ) : part === "__HUB_SUBJECT__" ? (
             version.subject
           ) : (

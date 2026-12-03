@@ -1,11 +1,12 @@
-import { Alert, Button, Group, Text } from "@mantine/core";
+import { Button, Group, Text } from "@mantine/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { authorizeApp } from "../api/client";
 import { deniedRedirect, parseAppRequest, rememberReturn, SESSION_QUERY } from "./entryPages";
-import { Connecting, FailureAlert, GuideCard, NoSessionGuide } from "./Guidance";
+import { Connecting, GuideCard, NoSessionGuide } from "./Guidance";
+import { ErrorMessage } from "../repository/components/common";
 import { leavePage } from "./pageNavigation";
 
 /**
@@ -34,9 +35,9 @@ export function AuthorizeView() {
   if ("invalid" in request) {
     return (
       <GuideCard title="GuildBotics">
-        <Alert color="danger">
-          {t("session.authorize.invalid", { fields: request.invalid.join(", ") })}
-        </Alert>
+        <ErrorMessage
+          message={t("session.authorize.invalid", { fields: request.invalid.join(", ") })}
+        />
       </GuideCard>
     );
   }
@@ -61,7 +62,6 @@ export function AuthorizeView() {
       <Text size="sm" c="dimmed">
         {t("session.authorize.returns", { address: new URL(request.redirect_uri).origin })}
       </Text>
-      {allow.isError ? <FailureAlert error={allow.error} /> : null}
       <Group>
         <Button onClick={() => allow.mutate(request)} loading={busy}>
           {t("session.authorize.allow")}
@@ -74,6 +74,7 @@ export function AuthorizeView() {
           {t("session.authorize.deny")}
         </Button>
       </Group>
+      {allow.isError && <ErrorMessage message={t("session.authorize.failed")} />}
     </GuideCard>
   );
 }

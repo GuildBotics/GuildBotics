@@ -21,7 +21,6 @@ const en = {
   "hub.manualConfirmed": "Completion recorded. Automatic update will continue on its next check.",
   "hub.failed": "Automatic Hub update failed",
   "hub.failureStage": "Stage: {{stage}}",
-  "hub.failureDetails": "Log details",
   "hub.stage.preflight": "Checks before updating",
   "hub.stage.operation": "Waiting for another Hub operation",
   "hub.stage.recovery": "Recovering an interrupted update",
@@ -32,7 +31,13 @@ const en = {
   "hub.stage.image": "Checking the environment image",
   "hub.stage.update": "Applying the update",
   "hub.stage.unknown": "Unknown stage",
-  "hub.failureNext": "Next: {{next}}",
+  "hub.manualStep": "Manual update instructions (version {{version}})",
+  "hub.confirmFailed": "Could not record completion. Review the instructions and try again.",
+  "hub.recovery.default": "Check the Hub logs for the cause and the next step.",
+  "hub.recovery.checkout": "Check the source checkout and the Hub logs for changes or Git errors.",
+  "hub.recovery.image":
+    "Check the declared base image and load it if it is missing. See the Hub logs for details.",
+  "hub.recovery.update": "Check the Hub logs and recover the Hub if the update was interrupted.",
   "hub.dismiss": "Dismiss until the phase changes",
   "hub.preparing": "Preparing an automatic Hub update. New runs will stop being accepted soon.",
   "hub.update":
@@ -68,7 +73,6 @@ const ja = {
   "hub.manualConfirmed": "手作業の完了を記録しました。次の確認で自動更新を再開します。",
   "hub.failed": "Hub の自動更新に失敗しました",
   "hub.failureStage": "止まった段階：{{stage}}",
-  "hub.failureDetails": "詳細（ログと同じ内容）",
   "hub.stage.preflight": "更新前の確認",
   "hub.stage.operation": "実行中の Hub 操作の待機",
   "hub.stage.recovery": "中断した更新の復旧",
@@ -79,7 +83,14 @@ const ja = {
   "hub.stage.image": "実行環境イメージの確認",
   "hub.stage.update": "更新の適用",
   "hub.stage.unknown": "不明",
-  "hub.failureNext": "次にすること：{{next}}",
+  "hub.manualStep": "手動更新の手順（バージョン {{version}}）",
+  "hub.confirmFailed": "完了を記録できませんでした。手順を確認してから、もう一度お試しください。",
+  "hub.recovery.default": "原因と次の手順は Hub のログを確認してください。",
+  "hub.recovery.checkout":
+    "チェックアウトと Hub のログを確認し、未コミットの変更や Git のエラーを調べてください。",
+  "hub.recovery.image":
+    "宣言されたベースイメージを確認し、未読み込みの場合は読み込んでください。詳細は Hub のログにあります。",
+  "hub.recovery.update": "Hub のログを確認し、更新が中断していた場合は Hub を復旧してください。",
   "hub.dismiss": "段階が変わるまで閉じる",
   "hub.preparing": "Hub を自動更新する準備をしています。まもなく新しい実行の受け付けを止めます。",
   "hub.update":

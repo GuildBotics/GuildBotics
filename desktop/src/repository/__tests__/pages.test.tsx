@@ -955,7 +955,7 @@ describe("pages", () => {
     expect(await within(warnings).findByText(/No CI runner is connected/)).toBeInTheDocument();
     expect(
       within(warnings).getByText(
-        "The upstream of acme/demo cannot be followed: The reader's token was refused.",
+        "The upstream of acme/demo cannot be followed. Check the repository settings.",
       ),
     ).toBeInTheDocument();
     expect(

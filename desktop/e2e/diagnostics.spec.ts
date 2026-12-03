@@ -117,12 +117,45 @@ test("sends a troubleshooting question through the real backend and reports the 
   const ctx = readStackContext("diagnostics");
 
   await page.goto("/diagnostics?tab=executions");
+  const directory = process.env.GUILDBOTICS_SCREENSHOT_DIR;
+  const capture = async (name: string, width: number) => {
+    if (!directory) return;
+    mkdirSync(directory, { recursive: true });
+    await page.setViewportSize({ width, height: 900 });
+    await page.screenshot({
+      path: join(directory, `${name}-${width}.png`),
+      animations: "disabled",
+      caret: "hide",
+      style:
+        '[aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
+      mask: [
+        page.locator(".secret, .mantine-PasswordInput-input"),
+        page.getByLabel("Private key (PEM)", { exact: true }),
+      ],
+    });
+  };
+  await expect(page.getByText("Global / system", { exact: true }).first()).toBeVisible();
+  for (const width of [1440, 1024]) await capture("shell-reference-diagnostics", width);
   await page.getByRole("button", { name: "Ask AI" }).click();
 
   const panel = page.getByRole("region", { name: "Troubleshooting AI" });
   await expect(panel).toBeVisible();
   // The executions list stays visible: the drawer overlays, it does not replace.
   await expect(page.getByText("Global / system", { exact: true }).first()).toBeVisible();
+
+  const follow = panel.getByLabel("Follow selection");
+  await expect(follow).toBeChecked();
+  const scope = panel.locator(".mantine-Badge-root").first();
+  await expect(scope).toBeVisible();
+  const followBeforeScope = await follow.evaluate((input) =>
+    Boolean(
+      input.compareDocumentPosition(
+        input.closest(".mantine-Group-root")!.querySelector(".mantine-Badge-root")!,
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ),
+  );
+  expect(followBeforeScope).toBe(true);
+  for (const width of [1440, 1024]) await capture("shell-troubleshooting", width);
 
   const request = page.waitForResponse(
     (response) =>

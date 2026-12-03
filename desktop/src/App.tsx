@@ -1,6 +1,8 @@
 import { useHubStatus, HubUpdateNotice } from "./HubStatus";
 import { RunFiles } from "./commands/RunFiles";
 import { HubStatusBand } from "./ui/HubStatus";
+import { usePageTitle } from "./usePageTitle";
+import { Loading, Notice, Refusal } from "./repository/components/common";
 import { AppShell, useSidebarCompact } from "./ui/AppShell";
 import {
   ActionIcon,
@@ -183,7 +185,8 @@ export function App() {
   const config = useQuery({
     queryKey: ["config"],
     queryFn: getConfigStatus,
-    refetchInterval: (query) => (query.state.data?.input_store_problem ? 2000 : false),
+    refetchInterval: (query) =>
+      query.state.data?.workspace_problem || query.state.data?.input_store_problem ? 2000 : false,
   });
   const configured = Boolean(config.data?.project_file_exists);
   const hosted = config.data?.branvil_available !== false;
@@ -191,6 +194,38 @@ export function App() {
   const page =
     (workspace ? pathname.replace(/^\/workspaces\/[^/]+/, "") : pathname).replace(/\/+$/, "") ||
     "/";
+  const labels = {
+    "/members": t("app.nav.members"),
+    "/timeline": t("app.nav.timeline"),
+    "/service": t("app.nav.service"),
+    "/commands": t("app.nav.commands"),
+    "/diagnostics": t("app.nav.diagnostics"),
+    "/setup": t("app.nav.setup"),
+    relations: repositoryT("nav.relations"),
+    pulls: repositoryT("nav.pulls"),
+    releases: repositoryT("nav.releases"),
+  };
+  const repositoryLabel = {
+    home: repositoryT("nav.home"),
+    workspace: labels.relations,
+    ticket: labels.relations,
+    pulls: labels.pulls,
+    repo: labels.pulls,
+    pull: labels.pulls,
+    commit: labels.pulls,
+    job: labels.pulls,
+    test_failures: labels.pulls,
+    releases: labels.releases,
+    settings: labels["/setup"],
+    not_found: repositoryT("notFound.title"),
+  }[route.name];
+  usePageTitle(
+    page === "/overview"
+      ? labels["/service"]
+      : Object.hasOwn(labels, page) && page.startsWith("/")
+        ? labels[page as keyof typeof labels]
+        : repositoryLabel,
+  );
   const selectsWorkspace =
     !workspace &&
     (route.name === "home" ||
@@ -254,7 +289,7 @@ export function App() {
               <GuardedNavLink
                 to={scope + "/members"}
                 icon={<Users size={18} />}
-                label={t("app.nav.members")}
+                label={labels["/members"]}
               />
             ) : null}
             {visibleWorkspace && hosted && (
@@ -263,31 +298,31 @@ export function App() {
                   to={href.workspace(visibleWorkspace)}
                   active={route.name === "ticket"}
                   icon={<Workflow size={18} />}
-                  label={repositoryT("nav.relations")}
+                  label={labels.relations}
                 />
                 <GuardedNavLink
                   to={scope + "/timeline"}
                   icon={<ChartGantt size={18} />}
-                  label={t("app.nav.timeline")}
+                  label={labels["/timeline"]}
                 />
                 <GuardedNavLink
                   to={href.pulls(visibleWorkspace)}
                   active={["repo", "pull", "commit", "job", "test_failures"].includes(route.name)}
                   icon={<GitPullRequest size={18} />}
-                  label={repositoryT("nav.pulls")}
+                  label={labels.pulls}
                 />
                 <GuardedNavLink
                   to={href.releases(visibleWorkspace)}
                   active={route.name === "releases"}
                   icon={<Tag size={18} />}
-                  label={repositoryT("nav.releases")}
+                  label={labels.releases}
                 />
               </>
             )}
             <GuardedNavLink
               to={scope + "/service"}
               icon={<Activity size={18} />}
-              label={t("app.nav.service")}
+              label={labels["/service"]}
             >
               <NavStatusIndicator
                 label={t(`app.navStatus.service.${serviceNavState}`)}
@@ -297,7 +332,7 @@ export function App() {
             <GuardedNavLink
               to={scope + "/commands"}
               icon={<Terminal size={18} />}
-              label={t("app.nav.commands")}
+              label={labels["/commands"]}
             >
               <NavStatusIndicator
                 label={t(`app.navStatus.commands.${commandNavState}`)}
@@ -307,13 +342,13 @@ export function App() {
             <GuardedNavLink
               to={scope + "/diagnostics"}
               icon={<TriangleAlert size={18} />}
-              label={t("app.nav.diagnostics")}
+              label={labels["/diagnostics"]}
             />
             <GuardedNavLink
               to={scope + "/setup"}
               active={route.name === "settings" || page === "/setup"}
               icon={<Settings size={18} />}
-              label={t("app.nav.setup")}
+              label={labels["/setup"]}
             />
           </nav>
         </WorkspaceSelect>
@@ -321,13 +356,13 @@ export function App() {
     >
       {config.data?.workspace_problem ? (
         <Alert color="danger" role="alert">
-          {config.data.workspace_problem}
+          {t("systemAlerts.workspaceProblem")}
         </Alert>
       ) : null}
       {config.data?.input_store_problem &&
       config.data.input_store_problem !== config.data.workspace_problem ? (
         <Alert color="danger" role="alert">
-          {config.data.input_store_problem}
+          {t("systemAlerts.inputStoreProblem")}
         </Alert>
       ) : null}
       {streamLost ? (
@@ -338,7 +373,7 @@ export function App() {
       <HubStatusBand status={hub.data} t={t} />
       {hub.data?.update && <HubUpdateNotice key={hub.data.update.sha} update={hub.data.update} />}
       {hosted ? <AlertBand hubOperating={Boolean(hub.data?.operation)} /> : null}
-      {configured && !waitingForWorkspace ? <SystemAlertBand /> : null}
+      {configured && !waitingForWorkspace ? <SystemAlertBand key={visibleWorkspace} /> : null}
       {waitingForWorkspace ? null : workspaceRedirect ? (
         <Navigate replace to={workspaceRedirect + search + hash} />
       ) : page === "/setup" || repositorySettings ? (
@@ -401,10 +436,11 @@ function SystemAlertBand() {
     queryFn: getSystemAlerts,
     refetchInterval: 5000,
   });
-  const diagnostics = useMutation({
+  const diagnostics = useMutation<boolean, Error, string>({
     mutationFn: async () => {
-      await verifyConfiguration();
-      return runScenarioDiagnostics();
+      const verification = await verifyConfiguration();
+      const scenario = await runScenarioDiagnostics();
+      return verification.ok && scenario.ok;
     },
     onSettled: async () => {
       await queryClient.invalidateQueries({ queryKey: ["system-alerts"] });
@@ -416,92 +452,105 @@ function SystemAlertBand() {
       queryClient.setQueryData(["system-alerts"], response);
     },
   });
-  if (!alerts.data?.alerts.length) {
-    return null;
-  }
+  const activeAlerts = alerts.data?.alerts ?? [];
+  const diagnosticsResult = diagnostics.isPending ? (
+    <Loading />
+  ) : diagnostics.isError || diagnostics.data === false ? (
+    <Refusal>{t("systemAlerts.actions.diagnosticsFailed")}</Refusal>
+  ) : diagnostics.data === true ? (
+    <Notice>{t("systemAlerts.actions.diagnosticsComplete")}</Notice>
+  ) : null;
+  if (activeAlerts.length === 0 && !diagnosticsResult) return null;
   return (
     <Stack aria-label={t("systemAlerts.region")} gap="xs" role="region">
-      {alerts.data.alerts.map((alert) => (
+      {activeAlerts.map((alert) => (
         <Alert
           color={alert.severity === "critical" ? "danger" : "warning"}
           icon={<TriangleAlert size={18} />}
           key={alert.id}
           title={t(`systemAlerts.severity.${alert.severity}`)}
-          withCloseButton={alert.dismissible}
-          onClose={() => {
-            if (dismiss.isPending && dismiss.variables === alert.id) {
-              return;
-            }
-            dismiss.mutate(alert.id);
-          }}
-          closeButtonLabel={t("systemAlerts.actions.dismiss")}
         >
-          <Group align="center" gap="md" wrap="wrap">
+          <Stack gap="xs">
             <Text size="sm">{systemAlertMessage(t, alert, machine, providers)}</Text>
-            {alert.actions.length > 0 && (
-              <Group gap="xs">
-                {alert.actions.includes("diagnostics") ? (
-                  <Group gap="xs" align="center" style={{ display: "inline-flex" }}>
+            <Group gap="md" align="flex-start">
+              {alert.actions.includes("diagnostics") && (
+                <Stack gap="xs" align="flex-start">
+                  <Button
+                    size="compact-sm"
+                    variant="light"
+                    disabled={diagnostics.isPending}
+                    onClick={() => diagnostics.mutate(alert.id)}
+                  >
+                    {t("systemAlerts.actions.diagnostics")}
+                  </Button>
+                  {diagnostics.variables === alert.id && diagnosticsResult}
+                </Stack>
+              )}
+              {alert.actions.length > 0 && (
+                <Group gap="xs">
+                  {alert.actions.includes("setup") ? (
                     <Anchor
-                      component="button"
-                      type="button"
-                      disabled={diagnostics.isPending}
-                      onClick={() => diagnostics.mutate()}
+                      component={WorkspaceNavLink}
                       size="sm"
+                      to={systemAlertSetupTarget(alert)}
                       underline="hover"
-                      style={{
-                        border: "none",
-                        background: "none",
-                        padding: 0,
-                        cursor: diagnostics.isPending ? "not-allowed" : "pointer",
-                        opacity: diagnostics.isPending ? 0.6 : 1,
-                        color: "inherit",
-                        font: "inherit",
-                      }}
                     >
-                      {t("systemAlerts.actions.diagnostics")}
+                      {t("systemAlerts.actions.setup")}
                     </Anchor>
-                    {diagnostics.isPending && <Loader size="xs" color="currentColor" />}
-                  </Group>
-                ) : null}
-                {alert.actions.includes("setup") ? (
-                  <Anchor
-                    component={WorkspaceNavLink}
-                    size="sm"
-                    to={systemAlertSetupTarget(alert)}
-                    underline="hover"
+                  ) : null}
+                  {alert.actions.includes("service") ? (
+                    <Anchor component={WorkspaceNavLink} size="sm" to="/service" underline="hover">
+                      {t("systemAlerts.actions.service")}
+                    </Anchor>
+                  ) : null}
+                  {alert.actions.includes("trace") && alert.trace_id ? (
+                    <Anchor
+                      component={WorkspaceNavLink}
+                      size="sm"
+                      to={`/diagnostics?tab=executions&trace_id=${encodeURIComponent(alert.trace_id)}`}
+                      underline="hover"
+                    >
+                      {t("systemAlerts.actions.trace")}
+                    </Anchor>
+                  ) : null}
+                </Group>
+              )}
+              {alert.dismissible && (
+                <Stack gap="xs" align="flex-start">
+                  <Button
+                    size="compact-sm"
+                    variant="subtle"
+                    loading={dismiss.isPending && dismiss.variables === alert.id}
+                    disabled={dismiss.isPending}
+                    onClick={() => dismiss.mutate(alert.id)}
                   >
-                    {t("systemAlerts.actions.setup")}
-                  </Anchor>
-                ) : null}
-                {alert.actions.includes("service") ? (
-                  <Anchor component={WorkspaceNavLink} size="sm" to="/service" underline="hover">
-                    {t("systemAlerts.actions.service")}
-                  </Anchor>
-                ) : null}
-                {alert.actions.includes("trace") && alert.trace_id ? (
-                  <Anchor
-                    component={WorkspaceNavLink}
-                    size="sm"
-                    to={`/diagnostics?tab=executions&trace_id=${encodeURIComponent(alert.trace_id)}`}
-                    underline="hover"
-                  >
-                    {t("systemAlerts.actions.trace")}
-                  </Anchor>
-                ) : null}
-              </Group>
-            )}
-          </Group>
+                    {t("systemAlerts.actions.dismiss")}
+                  </Button>
+                  {dismiss.isError && dismiss.variables === alert.id && (
+                    <Refusal>{t("systemAlerts.actions.dismissFailed")}</Refusal>
+                  )}
+                </Stack>
+              )}
+            </Group>
+          </Stack>
         </Alert>
       ))}
+      {!activeAlerts.some(
+        (alert) => alert.id === diagnostics.variables && alert.actions.includes("diagnostics"),
+      ) && diagnosticsResult}
     </Stack>
   );
 }
 
-// The device alert names what is wrong (the backend's words) and then what
-// to do about it, which depends on which part of the device it is: a build
-// in progress needs nothing but patience, so it gets no second sentence.
-const DEVICE_FIXES = ["runtime", "declaration", "image", "snapshot"] as const;
+// Use the affected setting to tell the reader how to resolve a device alert.
+const DEVICE_FIXES = [
+  "runtime",
+  "declaration",
+  "image",
+  "snapshot",
+  "building",
+  "filesystem",
+] as const;
 // A workspace key the provider refused says why, which decides what to do.
 const KEY_ALERTS = new Set<SystemAlert["code"]>(["credential_llm", "credential_jev"]);
 const KEY_REFUSALS = ["authentication", "credit"] as const;
@@ -518,7 +567,6 @@ export function systemAlertMessage(
     provider:
       providers.find((provider) => provider.name === alert.provider)?.title || alert.provider,
     count: alert.occurrence_count,
-    reason: alert.reason,
     machine,
   });
   const refusal = KEY_REFUSALS.find((reason) => reason === alert.reason);

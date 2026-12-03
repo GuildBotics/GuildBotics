@@ -206,7 +206,9 @@ describe("App", () => {
     });
     window.location.hash = "#/service";
     renderApp();
-    expect(await screen.findAllByText("Registry is invalid")).toHaveLength(1);
+    expect(await screen.findAllByText(t()("systemAlerts.workspaceProblem"))).toHaveLength(1);
+    expect(screen.queryByText(t()("systemAlerts.inputStoreProblem"))).not.toBeInTheDocument();
+    expect(screen.queryByText("Registry is invalid")).not.toBeInTheDocument();
   });
   it("clears a recovered input-store alert without changing workspace", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -217,13 +219,13 @@ describe("App", () => {
     });
     window.location.hash = "#/service";
     renderApp();
-    expect(await screen.findByText("Input folder is unavailable")).toBeInTheDocument();
+    expect(await screen.findByText(t()("systemAlerts.inputStoreProblem"))).toBeInTheDocument();
     vi.mocked(getConfigStatus).mockResolvedValue(status);
     const reads = vi.mocked(getConfigStatus).mock.calls.length;
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(vi.mocked(getConfigStatus).mock.calls.length).toBeGreaterThan(reads);
     await waitFor(() =>
-      expect(screen.queryByText("Input folder is unavailable")).not.toBeInTheDocument(),
+      expect(screen.queryByText(t()("systemAlerts.inputStoreProblem"))).not.toBeInTheDocument(),
     );
   });
   it("shows the refused workspace reason while leaving setup accessible", async () => {
@@ -238,9 +240,28 @@ describe("App", () => {
     });
     window.location.hash = "#/service";
     renderApp();
-    expect(await screen.findByText("Workspace registry needs repair")).toBeInTheDocument();
+    expect(await screen.findByText(t()("systemAlerts.workspaceProblem"))).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Settings/ })).toBeInTheDocument();
   });
+  it.each([
+    ["/members", "Member status"],
+    ["/timeline", "Timeline"],
+    ["/service", "Service"],
+    ["/commands", "Edit Command"],
+    ["/diagnostics", "Diagnostics"],
+    ["/setup", "Settings"],
+    ["/workspaces/acme/task-flow", "Task flow"],
+    ["/workspaces/acme/repos/demo/pulls/42", "Pull requests"],
+    ["/workspaces/acme/repos/demo/tickets/42", "Task flow"],
+    ["/workspaces/acme/releases", "Releases"],
+    ["/workspaces/acme/repos/demo/settings", "Settings"],
+    ["/workspaces/acme/missing", "Page not found"],
+  ])("sets the browser title for %s", async (path, title) => {
+    window.location.hash = `#${path}`;
+    renderApp();
+    await waitFor(() => expect(document.title).toBe(title));
+  });
+
   it("renders the service page with runtime controls", async () => {
     window.location.hash = "#/service";
     renderApp();
@@ -297,18 +318,47 @@ describe("App", () => {
       "href",
       "#/setup?section=members&person_id=alice&tab=slack",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Run diagnostics" }));
-    await waitFor(() => {
-      expect(verify).toHaveBeenCalledOnce();
-      expect(runScenarioDiagnostics).toHaveBeenCalledOnce();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-    await waitFor(() => {
-      expect(dismissSystemAlert).toHaveBeenCalledWith("credential:slack:alice");
-    });
+    const run = screen.getByRole("button", { name: "Run diagnostics" });
+    const diagnostic = await runScenarioDiagnostics();
+    vi.mocked(runScenarioDiagnostics).mockClear();
+    let finishDiagnostics!: (result: typeof diagnostic) => void;
+    vi.mocked(runScenarioDiagnostics).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishDiagnostics = resolve;
+      }),
+    );
+    fireEvent.click(run);
     expect(
-      screen.queryByText("Slack credentials for alice could not be verified."),
-    ).not.toBeInTheDocument();
+      await within(screen.getByRole("region", { name: "System health alerts" })).findByText(
+        "Loading…",
+      ),
+    ).toBeInTheDocument();
+    expect(run).toBeDisabled();
+    finishDiagnostics({ ...diagnostic, ok: false });
+    const diagnosticFailure = t()("systemAlerts.actions.diagnosticsFailed");
+    expect(await screen.findByText(diagnosticFailure)).toBeInTheDocument();
+    vi.mocked(verify).mockRejectedValueOnce(new Error("verification transport error"));
+    fireEvent.click(run);
+    await waitFor(() => expect(verify).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(diagnosticFailure)).toBeInTheDocument();
+    expect(screen.queryByText("verification transport error")).not.toBeInTheDocument();
+    fireEvent.click(run);
+    expect(
+      await screen.findByText(t()("systemAlerts.actions.diagnosticsComplete")),
+    ).toBeInTheDocument();
+
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    vi.mocked(dismissSystemAlert).mockRejectedValueOnce(new Error("raw dismiss failure"));
+    fireEvent.click(dismiss);
+    expect(await screen.findByText(t()("systemAlerts.actions.dismissFailed"))).toBeInTheDocument();
+    expect(screen.queryByText("raw dismiss failure")).not.toBeInTheDocument();
+    fireEvent.click(dismiss);
+    await waitFor(() => {
+      expect(dismissSystemAlert).toHaveBeenLastCalledWith("credential:slack:alice");
+      expect(
+        screen.queryByText("Slack credentials for alice could not be verified."),
+      ).not.toBeInTheDocument();
+    });
     vi.mocked(getSystemAlerts).mockResolvedValue({ alerts: [] });
   });
 
@@ -471,8 +521,7 @@ describe("App", () => {
     expect(device("runtime")).toMatch(/studio.*studio/);
     expect(device("declaration")).toBe(fix("declaration"));
     expect(device("image")).toBe(fix("image"));
-    // A build in progress asks for nothing but patience.
-    expect(device("building")).toBe(said);
+    expect(device("building")).toBe(fix("building"));
   });
 
   it.each([

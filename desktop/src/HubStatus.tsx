@@ -3,6 +3,10 @@ import { useTranslation } from "react-i18next";
 import { Alert, Anchor, Button, List, Stack, Text } from "@mantine/core";
 import type { HubStatus, HubUpdate } from "./ui/HubStatus";
 import { request } from "./api/client";
+import { ErrorMessage, Notice, Sha } from "./repository/components/common";
+import { useTicket } from "./repository/query/hooks";
+import { ServiceLink } from "./repository/router/Router";
+import { routeOfUrl } from "./repository/router/routes";
 export const useHubStatus = () =>
   useQuery({
     queryKey: ["hub-status"],
@@ -22,11 +26,10 @@ export function HubUpdateNotice({ update }: { update: HubUpdate }) {
     return (
       <Alert color="danger" title={t("hub.failed")}>
         <Text size="sm">{t("hub.failureStage", { stage })}</Text>
-        <Text size="sm" fw={500}>
-          {t("hub.failureDetails")}
+        <Text size="sm">
+          {t(`hub.recovery.${update.stage}`, { defaultValue: t("hub.recovery.default") })}
         </Text>
-        <Text size="sm">{update.reason}</Text>
-        <Text size="sm">{t("hub.failureNext", { next: update.next })}</Text>
+        <Sha value={update.sha} />
       </Alert>
     );
   }
@@ -36,25 +39,51 @@ export function HubUpdateNotice({ update }: { update: HubUpdate }) {
         <List size="sm">
           {update.steps.map((step) => (
             <List.Item key={step.version}>
-              <Anchor href={step.ticket}>{step.ticket}</Anchor>
+              <ManualStepLink {...step} />
             </List.Item>
           ))}
         </List>
         {update.confirmed || confirm.isSuccess ? (
-          <Text size="sm" role="status">
-            {t("hub.manualConfirmed")}
-          </Text>
+          <Notice>{t("hub.manualConfirmed")}</Notice>
         ) : (
           <Button size="xs" loading={confirm.isPending} onClick={() => confirm.mutate()}>
             {t("hub.confirmManual")}
           </Button>
         )}
-        {confirm.error && (
-          <Text size="sm" role="alert">
-            {confirm.error.message}
-          </Text>
-        )}
+        {confirm.error && <ErrorMessage message={t("hub.confirmFailed")} />}
       </Stack>
     </Alert>
+  );
+}
+
+function ManualStepLink({ ticket, version }: { ticket: string; version: number }) {
+  const { t } = useTranslation();
+  const route = routeOfUrl(ticket);
+  const label = t("hub.manualStep", { version });
+  return route?.name === "ticket" ? (
+    <LocalStepLink url={ticket} repo={route.repo} ticketKey={route.key} fallback={label} />
+  ) : (
+    <Anchor component={ServiceLink} url={ticket}>
+      {label}
+    </Anchor>
+  );
+}
+
+function LocalStepLink({
+  url,
+  repo,
+  ticketKey,
+  fallback,
+}: {
+  url: string;
+  repo: string;
+  ticketKey: string;
+  fallback: string;
+}) {
+  const ticket = useTicket(repo, ticketKey);
+  return (
+    <Anchor component={ServiceLink} url={url}>
+      #{ticketKey} {ticket.data?.title ?? fallback}
+    </Anchor>
   );
 }

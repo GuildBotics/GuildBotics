@@ -633,10 +633,11 @@ export const en = {
     "No CI runner is connected. Checks do not run; their jobs end as startup failures. Check the runner on the Hub.",
   "alert.streamLost":
     "The connection to the server is lost, so what you see may be out of date. Reconnecting…",
-  "alert.executorUnavailable": "The CI runner cannot run jobs: {{detail}}",
+  "alert.executorUnavailable": "The CI runner cannot run jobs. Check the runner’s status and logs.",
   "alert.stopping":
     "GuildBotics is stopping for an update or a restart once the running CI jobs finish. New jobs wait and start after it runs again.",
-  "alert.upstream": "The upstream of {{repository}} cannot be followed: {{problem}}",
+  "alert.upstream":
+    "The upstream of {{repository}} cannot be followed. Check the repository settings.",
   "alert.openSettings": "Open the repository settings",
   "board.summary": "{{workspace}} · {{count}} open",
   "board.filterTextPlaceholder": "Filter by title or #number",

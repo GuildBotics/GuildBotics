@@ -1,23 +1,13 @@
-import {
-  Alert,
-  Button,
-  Card,
-  Center,
-  Code,
-  Group,
-  Loader,
-  Modal,
-  Stack,
-  Text,
-  Title,
-} from "@mantine/core";
+import { Button, Card, Center, Code, Group, Modal, Stack, Text } from "@mantine/core";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { ErrorMessage, Loading, Refusal } from "../repository/components/common";
+import { Header } from "../ui/Header";
 
 export function Connecting() {
   return (
-    <Center className="app-center">
-      <Loader size="lg" />
+    <Center mih="100vh" p="lg">
+      <Loading />
     </Center>
   );
 }
@@ -25,13 +15,13 @@ export function Connecting() {
 /** A page of its own, in place of the App. */
 export function GuideCard({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <Center className="app-center">
-      <Card withBorder padding="lg" maw={560}>
-        <Stack gap="md">
-          <Title order={3}>{title}</Title>
-          {children}
-        </Stack>
-      </Card>
+    <Center mih="100vh" p="lg">
+      <Stack gap="lg" maw={560}>
+        <Header title={title} />
+        <Card p="lg">
+          <Stack gap="md">{children}</Stack>
+        </Card>
+      </Stack>
     </Center>
   );
 }
@@ -51,13 +41,12 @@ export function NoSessionGuide({
   const { t } = useTranslation();
   return (
     <GuideCard title={t("session.guide.title")}>
-      {notice ? <Alert color="warning">{notice}</Alert> : null}
+      {notice ? <Refusal>{notice}</Refusal> : null}
       {lead ? <Text size="sm">{lead}</Text> : null}
       <Text size="sm">{t("session.guide.run")}</Text>
       <Code block>guildbotics open</Code>
       <Text size="sm">{t("session.guide.remote")}</Text>
       <Code block>ssh &lt;server&gt; guildbotics open --print</Code>
-      {error === undefined ? null : <FailureAlert error={error} />}
       {onRetry ? (
         <Group>
           <Button variant="light" onClick={onRetry}>
@@ -65,12 +54,9 @@ export function NoSessionGuide({
           </Button>
         </Group>
       ) : null}
+      {error === undefined ? null : <ErrorMessage message={t("session.entryFailed")} />}
     </GuideCard>
   );
-}
-
-export function FailureAlert({ error }: { error: unknown }) {
-  return <Alert color="danger">{error instanceof Error ? error.message : String(error)}</Alert>;
 }
 
 /** The server stopped answering: what is on the screen stays until it answers again. */
@@ -93,7 +79,7 @@ export function UnreachableNotice({
       title={t("session.unreachable.title")}
     >
       <Stack gap="md">
-        <Text size="sm">{t("session.unreachable.body")}</Text>
+        <ErrorMessage message={t("session.unreachable.body")} />
         <Group justify="flex-end">
           <Button loading={retrying} onClick={onRetry}>
             {t("common.retry")}

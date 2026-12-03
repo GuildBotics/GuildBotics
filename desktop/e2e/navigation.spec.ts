@@ -28,6 +28,7 @@ test("uses one sidebar and session when changing screens and workspaces", async 
   await page.getByRole("option", { name: "日本語" }).click();
   await sidebar.getByRole("link", { name: "コマンド編集" }).click();
   await expect(page).toHaveURL(/\/workspaces\/acme\/commands$/);
+  await expect(page).toHaveTitle("コマンド編集");
   await expect(sidebar.getByRole("combobox", { name: "表示言語" })).toHaveValue("日本語");
   await expect(page.locator("html")).toHaveAttribute("lang", "ja");
   await sidebar.getByRole("link", { name: "メンバー状況" }).click();
@@ -475,5 +476,125 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await capture("pull-requests", width);
     }
+  }
+});
+
+test("keeps warning feedback, page recovery, and entry guidance readable", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const directory = process.env.GUILDBOTICS_SCREENSHOT_DIR;
+  if (directory) mkdirSync(directory, { recursive: true });
+  const capture = async (target: typeof page, name: string) => {
+    for (const width of [1440, 1024]) {
+      await target.setViewportSize({ width, height: 900 });
+      expect(await target.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      if (directory) {
+        await target.screenshot({
+          path: join(directory, `${name}-${width}.png`),
+          animations: "disabled",
+          caret: "hide",
+          mask: [
+            target.locator(".secret, .mantine-PasswordInput-input"),
+            target.getByLabel("Private key (PEM)", { exact: true }),
+          ],
+        });
+      }
+    }
+  };
+
+  // Synthetic band states keep this journey independent of providers and Hub updates.
+  await page.route("**/-/guildbotics/api/system-alerts", (route) =>
+    route.fulfill({
+      json: {
+        alerts: [
+          {
+            id: "warning",
+            code: "command_failed",
+            severity: "warning",
+            dismissible: true,
+            occurrence_count: 1,
+            person_id: "local-agent",
+            command: "demo-command",
+            actions: ["diagnostics", "setup"],
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/-/guildbotics/api/verify", (route) => route.fulfill({ json: { ok: true } }));
+  await page.route("**/-/guildbotics/api/diagnostics/scenario", (route) =>
+    route.fulfill({ json: { ok: true } }),
+  );
+  await page.route("**/-/guildbotics/api/system-alerts/dismiss", (route) =>
+    route.fulfill({ status: 500, json: { code: "internal_error", message: "Fixture failure" } }),
+  );
+  await page.route("**/api/v1/admin/diagnostics", (route) => route.fulfill({ json: {} }));
+  await page.route("**/-/guildbotics/api/hub-status", (route) =>
+    route.fulfill({
+      json: {
+        current: { sha: "a123456789".repeat(4), subject: "Current release", url: null },
+        target: { sha: "b123456789".repeat(4), subject: "Next release", url: null },
+        operation: {
+          kind: "update",
+          phase: "preparing",
+          since: "2026-12-03T00:00:00Z",
+          waiting: { runs: 0, ci_jobs: 0 },
+        },
+        update: {
+          kind: "manual",
+          sha: "b123456789".repeat(4),
+          release: "release/2",
+          steps: [{ version: 2, ticket: "/workspaces/acme/repos/demo/tickets/42" }],
+          confirmed: false,
+        },
+      },
+    }),
+  );
+  await page.route("**/api/v1/repos/*/tickets/42", (route) =>
+    route.fulfill({ json: { title: "Prepare the Hub for the next release" } }),
+  );
+
+  await page.route("**/-/guildbotics/api/scheduler/status", async (route) => {
+    const response = await route.fetch();
+    const status = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...status, scheduler: { ...status.scheduler, running: true, state: "running" } },
+    });
+  });
+
+  const missingPath = "/workspaces/acme/missing/" + "example".repeat(22);
+  await page.goto(missingPath);
+  await expect(page).toHaveTitle("Page not found");
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+  await expect(page.getByText(missingPath, { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "#42 Prepare the Hub for the next release" }),
+  ).toBeVisible();
+  await expect(page.locator(".sha").filter({ hasText: "a123456789" })).toBeVisible();
+  await expect(page.getByRole("status", { name: "Service is running" })).toBeVisible();
+  const band = page.getByRole("region", { name: "System health alerts" });
+  await band.getByRole("button", { name: "Run diagnostics" }).click();
+  await expect(band.getByRole("status")).toHaveText("Diagnostics completed successfully.");
+  await band.getByRole("button", { name: "Dismiss" }).click();
+  await expect(band.getByText("Could not dismiss this warning. Try again.")).toBeVisible();
+  await capture(page, "shell-warnings-not-found");
+
+  await page.getByRole("link", { name: "Home" }).click();
+  await expect(page).toHaveURL(/\/workspaces\/acme\/task-flow$/);
+
+  const entry = await browser.newPage({ baseURL });
+  try {
+    await entry.route("**/-/guildbotics/api/session", (route) =>
+      route.fulfill({ status: 500, json: { code: "internal_error", message: "Fixture failure" } }),
+    );
+    await entry.goto("/enter#fixture");
+    await expect(entry).toHaveTitle("Sign in to GuildBotics");
+    await expect(entry.getByRole("alert")).toContainText("Could not sign in to GuildBotics.");
+    await capture(entry, "shell-entry");
+  } finally {
+    await entry.close();
   }
 });

@@ -35,24 +35,23 @@ export function AlertBand({ hubOperating }: { hubOperating: boolean }) {
       ? !hubOperating
       : runner.state === "no_runner" || runner.state === "executor_unavailable");
   if (runner && showRunner) {
-    const detail = runner.version_mismatch
-      ? t("ci.runnerVersionMismatch", {
-          ...runner.version_mismatch,
-          name: label(runner.version_mismatch.name),
-        })
-      : runner.detail;
     const text =
       runner.state === "stopping"
         ? t("alert.stopping")
         : runner.state === "no_runner"
           ? t("alert.noRunner")
-          : t("alert.executorUnavailable", { detail });
+          : runner.version_mismatch
+            ? t("ci.runnerVersionMismatch", {
+                ...runner.version_mismatch,
+                name: label(runner.version_mismatch.name),
+              })
+            : t("alert.executorUnavailable");
     warnings.push({ id: `runner:${runner.state}:${runner.detail}`, text });
   }
   for (const p of d?.upstream?.problems ?? []) {
     warnings.push({
       id: `upstream:${p.repository}:${p.problem}`,
-      text: t("alert.upstream", { repository: p.repository, problem: p.problem }),
+      text: t("alert.upstream", { repository: p.repository }),
       repository: p.repository,
     });
   }
