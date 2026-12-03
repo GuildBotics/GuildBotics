@@ -87,7 +87,7 @@ beforeEach(() => {
     project: { name: "Demo", language_code: "en", language_name: "English" },
     members: [
       { person_id: "alice", name: "Alice", is_active: true, roles: ["developer"] },
-      { person_id: "bob", name: "Bob", is_active: true, roles: [] },
+      { person_id: "bob", name: " ", is_active: true, roles: [] },
       { person_id: "carol", name: "Carol", is_active: true, roles: [] },
     ],
     default_person_id: "alice",
@@ -680,6 +680,53 @@ describe("Service Runtime screen", () => {
     expect(screen.queryByText(t("overview.eventsCard.authFailedTitle"))).not.toBeInTheDocument();
   });
 
+  it("identifies members by ID throughout the service screen when the team cannot load", async () => {
+    getTeamMock.mockRejectedValue(new Error("team unavailable"));
+    getSchedulerStatusMock.mockResolvedValue(
+      runtimeStatus({
+        scheduler: runtimeUnit("scheduler", { state: "running", running: true }),
+        events: runtimeUnit("events", {
+          state: "running",
+          running: true,
+          events_auth_failed_count: 1,
+          events_auth_failed_persons: ["chat-auth"],
+          events_missing_credential_count: 1,
+          events_missing_credential_persons: ["chat-token"],
+        }),
+        active_works: [
+          {
+            id: "work-1",
+            source: "manual",
+            person_id: "working-agent",
+            command: "demo",
+            started_at: "2026-07-05T00:00:00Z",
+          },
+          {
+            id: "work-2",
+            source: "manual",
+            person_id: "",
+            command: "anonymous-demo",
+            started_at: "2026-07-05T00:00:00Z",
+          },
+        ],
+      }),
+    );
+    getMemberPullRequestsMock.mockResolvedValue({
+      "pr-author": { count: 1, limit: 2, deferred: false },
+    });
+
+    renderApp("/service");
+
+    const count = await screen.findByText("1 / 2 open PRs");
+    expect.soft(count.closest("section")).toContainElement(screen.queryByText("pr-author"));
+    const eventSection = within(panelFor(t("overview.eventsCard.title")));
+    expect.soft(eventSection.queryByText("chat-auth")).toBeInTheDocument();
+    expect.soft(eventSection.queryByText("chat-token")).toBeInTheDocument();
+    const activeWork = screen.getByText(t("overview.activeWork.title")).closest("section");
+    expect.soft(activeWork).toContainElement(screen.queryByText("working-agent"));
+    expect(within(activeWork!).getAllByText(t("overview.unknown"))).toHaveLength(1);
+  });
+
   it("shows the stop-timeout pending warning instead of an error", async () => {
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
@@ -908,7 +955,7 @@ it("shows each member's counted PRs only while running and saves the shared limi
   expect(await card.findByText("Alice")).toBeInTheDocument();
   expect(card.getByText("2 / 2 open PRs")).toBeInTheDocument();
   expect(card.getByText(t("service.pullRequestDeferred"))).toBeInTheDocument();
-  expect(card.getByText("Bob")).toBeInTheDocument();
+  expect(card.getByText("bob", { exact: true })).toBeInTheDocument();
   expect(card.getByText("1 / 2 open PRs")).toBeInTheDocument();
   expect(card.getByText(t("service.pullRequestAvailable"))).toBeInTheDocument();
   expect(card.getByText("Carol")).toBeInTheDocument();

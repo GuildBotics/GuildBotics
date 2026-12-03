@@ -1159,7 +1159,7 @@ function ServicePage() {
                 ) : (
                   Object.entries(memberPullRequests.data).map(([personId, load]) => (
                     <Stack key={personId} gap={4}>
-                      <ServiceMember member={members.get(personId)} />
+                      <ServiceMember id={personId} members={members} />
                       {"error" in load ? (
                         <ServiceError
                           title={t("service.pullRequestCountError")}
@@ -3256,9 +3256,10 @@ function FragmentRow({ label, value }: { label: string; value: ReactNode }) {
 type ServiceMemberDetails = TeamSummary["members"][number];
 type ServiceMembersById = ReadonlyMap<string, ServiceMemberDetails>;
 
-function ServiceMember({ member }: { member?: ServiceMemberDetails }) {
+function ServiceMember({ id, members }: { id?: string; members: ServiceMembersById }) {
   const { t } = useTranslation();
-  const name = member ? shownName(member.name) : t("overview.unknown");
+  const member = id ? members.get(id) : undefined;
+  const name = member?.name.trim() ? shownName(member.name) : id || t("overview.unknown");
   return (
     <Group gap="xs" wrap="nowrap">
       <MemberAvatar
@@ -3278,9 +3279,9 @@ function ServiceMembers({ ids, members }: { ids?: string[]; members: ServiceMemb
   return (
     <Stack gap={4} mt="xs">
       {ids?.length ? (
-        ids.map((id) => <ServiceMember key={id} member={members.get(id)} />)
+        ids.map((id) => <ServiceMember key={id} id={id} members={members} />)
       ) : (
-        <ServiceMember />
+        <ServiceMember members={members} />
       )}
     </Stack>
   );
@@ -3299,7 +3300,7 @@ function ActiveWorkNotice({
       <Header order={4} grow title={t("overview.activeWork.title")} />
       {works.map((work) => (
         <Group key={work.id} gap="xs">
-          <ServiceMember member={members.get(work.person_id)} />
+          <ServiceMember id={work.person_id} members={members} />
           <Text size="sm" style={{ overflowWrap: "anywhere" }}>
             {t("overview.activeWork.item", {
               source: t(`overview.activeWork.sources.${work.source}`),
