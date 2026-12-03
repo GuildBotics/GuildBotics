@@ -192,6 +192,10 @@ for (const colorScheme of ["light", "dark"] as const) {
         await page.goto(pagePath + "/pulls/3");
         const heading = page.getByRole("heading", { name: `!3 ${title}` });
         await expect(heading).toBeVisible();
+        const journey = page.getByRole("region", { name: "mainに入るまで" });
+        await expect(journey).toBeInViewport({ ratio: 1 });
+        const actions = page.getByRole("region", { name: "PRの操作" });
+        await expect(actions.getByRole("button", { name: "クローズ" })).toBeInViewport();
         const checks = page.getByRole("region", { name: "チェック", exact: true });
         const rows = checks.getByRole("button");
         await expect(rows).toHaveCount(3);
@@ -217,7 +221,6 @@ for (const colorScheme of ["light", "dark"] as const) {
         };
         if (colorScheme === "light") await capture("pull");
 
-        const journey = page.getByRole("region", { name: "mainに入るまで" });
         await expect(journey.getByRole("button", { name: "レビュー可能にする" })).toBeVisible();
         const reviewLink = journey.getByRole("link", { name: "レビューを書く" });
         await reviewLink.focus();
@@ -243,6 +246,13 @@ for (const colorScheme of ["light", "dark"] as const) {
         });
         await expect(publishedLink).toBeInViewport();
         await expect(publishedLink).toHaveAttribute("href", publishedUrl);
+        const reviewer = page.getByRole("button", { name: /^レビュアー:/ });
+        const draft = actions.getByRole("button", { name: "ドラフトに戻す" });
+        await expect(draft).toBeInViewport();
+        const reviewerBox = (await reviewer.boundingBox())!;
+        const draftBox = (await draft.boundingBox())!;
+        expect(draftBox.x).toBeGreaterThanOrEqual(reviewerBox.x + reviewerBox.width);
+        expect(draftBox.y).toBe(reviewerBox.y);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
