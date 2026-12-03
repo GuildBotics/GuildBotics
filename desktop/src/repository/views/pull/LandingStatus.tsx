@@ -397,7 +397,13 @@ export function JourneyBadge({
   return (
     <Stack component="span" gap={2} align="flex-start">
       {badge}
-      <Text span size="xs" c="dimmed" truncate className="unmet-requirements" title={title}>
+      <Text
+        span
+        c="dimmed"
+        truncate
+        className="state-badge-description unmet-requirements"
+        title={title}
+      >
         {unmet.map((b) => t(blockerName(b.code))).join(t("landing.badge.and"))}
       </Text>
     </Stack>
