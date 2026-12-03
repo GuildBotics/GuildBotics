@@ -1972,6 +1972,8 @@ impl Ci {
         Ok(serde_json::json!({
             "state": state,
             "detail": detail,
+            "absent_secs": absent.as_secs(),
+            "stopping_until": self.inner.stopping.get(),
             "version_mismatch": version_mismatch,
             "runners": rows,
             "queue": {
@@ -2616,6 +2618,8 @@ CI: runner connected runner="runner-1" runner_id=runner-1 version="older\nbuild"
             .seen -= Duration::from_secs(ci.config().runner_absent_secs + 1);
         let view = ci.diagnostics().await;
         assert_eq!(view["state"], "no_runner");
+        assert_eq!(view["absent_secs"], ci.config().runner_absent_secs);
+        assert!(view["stopping_until"].is_null());
         assert_eq!(view["runners"][0]["name"], "expired");
         assert_eq!(view["runners"][0]["connection"], "offline");
         assert!(view["runners"][0]["last_seen_at"].is_string());

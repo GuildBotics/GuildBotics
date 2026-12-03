@@ -629,6 +629,8 @@ export interface CiSettings {
   runner: {
     state: "ready" | "no_runner" | "executor_unavailable" | "stopping" | "disabled";
     detail: string;
+    absent_secs: number;
+    stopping_until: string | null;
     version_mismatch?: RunnerVersionMismatch | null;
     runners: CiRunner[];
   };

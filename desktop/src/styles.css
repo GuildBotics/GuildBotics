@@ -292,6 +292,42 @@ body {
   min-width: 0;
 }
 
+.ci-runner-row .mantine-Radio-label,
+.setting-row-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ci-runner-row .mantine-Radio-body,
+.ci-runner-row .mantine-Radio-labelWrapper {
+  min-width: 0;
+}
+
+.ci-runner-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: 4px;
+  min-height: 48px;
+}
+
+.ci-runner-row-state {
+  grid-column: 1 / -1;
+  padding-inline-start: 24px;
+}
+
+.setting-editor-header {
+  background: var(--color-bg-panel-subtle);
+  padding-block: var(--mantine-spacing-xs);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.setting-editor-header h4 {
+  overflow-wrap: anywhere;
+}
+
 .secret {
   user-select: all;
   word-break: break-all;

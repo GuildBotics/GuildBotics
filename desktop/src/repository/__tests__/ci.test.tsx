@@ -97,6 +97,8 @@ const CI = {
   runner: {
     state: "ready",
     detail: "1 runner(s) connected.",
+    absent_secs: 30,
+    stopping_until: null,
     runners: [HUB_RUNNER],
   },
   executor: {
@@ -151,10 +153,12 @@ describe("CI settings", () => {
       }),
     });
     renderApp("/settings/repositories/ci");
-    expect(await screen.findByText("Machine capacity is unknown")).toBeInTheDocument();
+    const user = userEvent.setup();
     expect(
-      screen.getByText("8 logical CPUs, 16384 MiB memory, 1024 MiB available"),
+      await screen.findByText("8 logical CPUs, 16384 MiB memory, 1024 MiB available"),
     ).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: REMOTE_RUNNER.name }));
+    expect(screen.getByText("Machine capacity is unknown")).toBeInTheDocument();
     const queue = screen.getByRole("region", { name: "CI jobs waiting for capacity" });
     expect(within(queue).getByRole("link", { name: "acme/demo · rust-test" })).toHaveAttribute(
       "href",
@@ -212,7 +216,7 @@ describe("CI settings", () => {
       "acme/demo · rust-test — hub-runner is short by 4096 MiB of commit headroom",
     );
   });
-  it("shows each part of the settings in its own card to the owner", async () => {
+  it("places one editor under the selected runner and keeps shared settings outside the list", async () => {
     fakeApi({ ...SHELL, "GET /api/v1/admin/ci": json(200, CI) });
     renderApp("/settings/repositories/ci");
     const sections = await screen.findByRole("navigation", { name: "Settings sections" });
@@ -227,7 +231,7 @@ describe("CI settings", () => {
 
     const runner = await screen.findByRole("region", { name: "Runner" });
     expect(within(runner).getByText("Ready")).toBeInTheDocument();
-    expect(within(runner).getByText("1 runner(s) connected.")).toBeInTheDocument();
+    expect(within(runner).getByText("Connected runners: 1")).toBeInTheDocument();
     const configuration = within(runner).getByRole("region", { name: "hub-runner settings" });
     expect(within(configuration).getByRole("switch", { name: "CI" })).toBeChecked();
     expect(
@@ -243,20 +247,25 @@ describe("CI settings", () => {
     ).toHaveAttribute("href", "/workspaces/acme/setup?section=environment#agent-environment-image");
     expect(screen.queryByRole("region", { name: "Images" })).not.toBeInTheDocument();
 
-    const limits = within(configuration).getByRole("form", { name: "Job resources" });
-    const naming = screen.getByRole("region", { name: "Display name" });
-    expect(await within(naming).findByRole("button", { name: "Save" })).toBeInTheDocument();
+    const row = within(runner).getByRole("listitem");
+    expect(row.firstElementChild?.nextElementSibling).toBe(configuration);
+    const editor = within(configuration);
+    for (const section of ["Display name", "CI and member runs", "Job resources", "Tokens"]) {
+      expect(editor.getByRole("region", { name: section })).toBeInTheDocument();
+    }
+    expect(editor.getByRole("button", { name: "Delete runner hub-runner" })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Save" })).toEqual([
-      within(limits).getByRole("button", { name: "Save" }),
-      within(naming).getByRole("button", { name: "Save" }),
+      editor.getByRole("button", { name: "Save" }),
     ]);
+    expect(screen.getByRole("region", { name: "Shared CI settings" })).toContainElement(executor);
+    expect(runner).not.toContainElement(executor);
 
     // Each repository links to its editor on the CI tab.
     const network = within(screen.getByRole("region", { name: "Network" })).getByRole("list", {
       name: "Network",
     });
     const [demo, web] = within(network).getAllByRole("listitem") as [HTMLElement, HTMLElement];
-    expect(within(demo).getByRole("link", { name: "acme/demo" })).toHaveAttribute(
+    expect(within(demo).getByRole("link", { name: "CI settings for acme/demo" })).toHaveAttribute(
       "href",
       "/workspaces/acme/repos/demo/settings",
     );
@@ -522,7 +531,7 @@ describe("CI settings", () => {
     });
     const user = userEvent.setup();
     renderApp("/settings/repositories/ci");
-    await user.click(await screen.findByRole("link", { name: "acme/demo" }));
+    await user.click(await screen.findByRole("link", { name: "CI settings for acme/demo" }));
     expect(window.location.pathname).toBe("/workspaces/acme/repos/demo/settings");
     expect(await screen.findByRole("tab", { name: "CI", selected: true })).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: /^Network for jobs/ })).not.toBeChecked();
@@ -550,9 +559,68 @@ describe("CI settings", () => {
     const toggle = screen.getByRole("switch", { name: "Member runs" });
     expect(toggle).not.toBeChecked();
     await user.click(toggle);
-    await waitFor(() => expect(toggle).toBeChecked());
+    expect(fake.calls("PUT", path)).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved.");
+    expect(toggle).toBeChecked();
     expect(fake.calls("PUT", path)[0]?.body).toEqual({ enabled: true });
     expect(screen.getByRole("switch", { name: "CI" })).toBeChecked();
+  });
+
+  it("retries only edits still pending after a partial save", async () => {
+    const base = "/api/v1/admin/ci/runners/hub-runner";
+    const afterLimits = { ...HUB_RUNNER, limits: { ...LIMITS, max_cpus: 3 } };
+    const afterCi = { ...afterLimits, ci_state: "disabled" };
+    const afterRuns = { ...afterCi, member_runs_enabled: false };
+    const settings = (runner: unknown) =>
+      json(200, { ...CI, runner: { ...CI.runner, runners: [runner] } });
+    const member = (display_name: string) => ({
+      name: HUB_RUNNER.name,
+      display_name,
+      kind: "runner",
+      accounts: [],
+      reviewers: [],
+    });
+    const fake = fakeApi({
+      ...SHELL,
+      "GET /api/v1/admin/ci": json(200, CI),
+      "GET /api/v1/members": [page([member("Studio")]), page([member("Build Studio")])],
+      "PATCH /api/v1/members/hub-runner": json(200, member("Build Studio")),
+      "GET /api/v1/members/hub-runner/tokens": page([]),
+      [`PUT ${base}/limits`]: settings(afterLimits),
+      [`PUT ${base}/ci`]: settings(afterCi),
+      [`PUT ${base}/member-runs`]: [apiError(500, "internal", "Save failed"), settings(afterRuns)],
+    });
+    const user = userEvent.setup();
+    renderApp("/settings/repositories/ci");
+    const name = await screen.findByRole("textbox", { name: "Display name" });
+    await user.clear(name);
+    await user.type(name, "Build Studio");
+    const cpus = screen.getByRole("textbox", { name: "CPUs" });
+    await user.clear(cpus);
+    await user.type(cpus, "3");
+    await user.click(screen.getByRole("switch", { name: "CI" }));
+    await user.click(screen.getByRole("switch", { name: "Member runs" }));
+    const save = screen.getByRole("button", { name: "Save" });
+    await user.click(save);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(name).toHaveValue("Build Studio");
+    expect(cpus).toHaveValue("3");
+    expect(screen.getByText("CI stopped")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Member runs" })).not.toBeChecked();
+    await user.click(save);
+    await screen.findByText("Saved.");
+    expect(fake.calls("PATCH", "/api/v1/members/hub-runner")).toHaveLength(1);
+    expect(fake.calls("PUT", `${base}/limits`)).toHaveLength(1);
+    expect(fake.calls("PUT", `${base}/ci`)).toHaveLength(1);
+    expect(fake.calls("PUT", `${base}/member-runs`)).toHaveLength(2);
+  });
+
+  it("localizes server status on a Japanese screen", async () => {
+    fakeApi({ ...SHELL, "GET /api/v1/admin/ci": json(200, CI) });
+    renderApp("/settings/repositories/ci", "ja");
+    expect(await screen.findByText("接続中のランナー 1 台")).toBeInTheDocument();
+    expect(screen.queryByText(CI.runner.detail)).not.toBeInTheDocument();
   });
 
   it.each([
@@ -679,12 +747,15 @@ describe("CI settings", () => {
     const toggle = panel(remote.name).getByRole("switch", { name: "CI" });
     expect(toggle).toBeChecked();
     await user.click(toggle);
+    expect(fake.calls("PUT", path)).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Save" }));
     expect(fake.calls("PUT", path)[0]?.body).toEqual({ enabled: false });
     expect(await within(list).findByText("Waiting for CI to stop")).toBeInTheDocument();
     expect(toggle).not.toBeChecked();
     expect(await within(list).findByText("CI stopped")).toBeInTheDocument();
     expect(within(list).getByText("Contact lost")).toBeInTheDocument();
     await user.click(toggle);
+    await user.click(screen.getByRole("button", { name: "Save" }));
     expect(fake.calls("PUT", path)[1]?.body).toEqual({ enabled: true });
     await waitFor(() => expect(toggle).toBeChecked());
   });
@@ -780,7 +851,7 @@ describe("CI settings", () => {
     expect(field).toHaveValue("Mac mini");
     await user.clear(field);
     await user.type(field, "  Studio ");
-    await user.click(within(naming).getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
     expect(fake.calls("PATCH", `/api/v1/members/${HUB_RUNNER.name}`)[0]?.body).toEqual({
       display_name: "Studio",
     });
@@ -818,8 +889,8 @@ describe("CI settings", () => {
     const user = userEvent.setup();
     renderApp("/settings/repositories/ci");
     const section = await screen.findByRole("region", { name: "Tokens" });
-    // The section says which runner its tokens are.
-    expect(within(section).getByText(REMOTE_RUNNER.name)).toBeInTheDocument();
+    const editor = screen.getByRole("region", { name: `${REMOTE_RUNNER.name} settings` });
+    expect(editor).toContainElement(section);
     await user.type(within(section).getByRole("textbox", { name: "Label" }), "spare");
     await user.click(within(section).getByRole("button", { name: "Issue token" }));
     expect(await within(section).findByText("fixture-token-value")).toBeInTheDocument();
@@ -830,11 +901,11 @@ describe("CI settings", () => {
       { timeout: 10_000 },
     );
     expect(within(list).getByRole("radio", { name: REMOTE_RUNNER.name })).toBeChecked();
-    expect(within(section).getByText(REMOTE_RUNNER.name)).toBeInTheDocument();
+    expect(editor).toContainElement(section);
     expect(within(section).getByText("fixture-token-value")).toBeInTheDocument();
-    expect(
-      within(screen.getByRole("region", { name: "Display name" })).getByText(REMOTE_RUNNER.name),
-    ).toBeInTheDocument();
+    expect(within(editor).getByRole("textbox", { name: "Display name" })).toHaveValue(
+      REMOTE_RUNNER.name,
+    );
   });
 
   it("shows runner reports and saves the selected offline runner's resources without a global warning", async () => {
@@ -844,6 +915,8 @@ describe("CI settings", () => {
     const path = "/api/v1/admin/ci/runners/desktop-runner/limits";
     const fake = fakeApi({
       ...SHELL,
+      [`GET /api/v1/members/${offlineMatch.name}/tokens`]: page([]),
+      [`GET /api/v1/members/${NEW_RUNNER.name}/tokens`]: page([]),
       "GET /api/v1/admin/ci": json(200, { ...CI, runner }),
       "GET /api/v1/admin/diagnostics": json(200, { runner }),
       "GET /api/v1/members/hub-runner/tokens": page([]),
@@ -862,34 +935,33 @@ describe("CI settings", () => {
           .getAllByRole("listitem")
           .find((item) => within(item).queryByRole("radio", { name }))!,
       );
-    const online = row(HUB_RUNNER.name);
-    const stopped = row(offlineMatch.name);
     const tone = (label: HTMLElement) =>
       label.closest<HTMLElement>(".mantine-Badge-root")?.style.getPropertyValue("--badge-bg");
-    expect(tone(online.getByText("Hub version (hub-build)"))).toContain("success");
-    expect(online.getByText("1 / 1 running attempts")).toBeInTheDocument();
-    for (const offline of [row(REMOTE_RUNNER.name), stopped]) {
-      expect(tone(offline.getByText("Contact lost"))).toContain("warning");
-      expect(tone(offline.getByText("microsandbox · Ready"))).toBe("var(--color-bg-hover)");
-      expect(offline.getByText("Last report")).toBeInTheDocument();
+    expect(tone(row(HUB_RUNNER.name).getByText("Hub version (hub-build)"))).toContain("success");
+    expect(row(HUB_RUNNER.name).getByText("1 / 1 running attempts")).toBeInTheDocument();
+    for (const offline of [REMOTE_RUNNER, offlineMatch]) {
+      await user.click(within(list).getByRole("radio", { name: offline.name }));
+      expect(tone(row(offline.name).getByText("Contact lost"))).toContain("warning");
+      expect(tone(row(offline.name).getByText("microsandbox · Ready"))).toBe(
+        "var(--color-bg-hover)",
+      );
+      expect(row(offline.name).getByText("Last report")).toBeInTheDocument();
     }
-    expect(tone(stopped.getByText("Hub version (hub-build)"))).toBe("var(--color-bg-hover)");
+    expect(tone(row(offlineMatch.name).getByText("Hub version (hub-build)"))).toBe(
+      "var(--color-bg-hover)",
+    );
+    expect(within(list).getByText("No contact since the Hub started")).toBeInTheDocument();
+    await waitFor(() => expect(fake.calls("GET", "/api/v1/admin/diagnostics")).toHaveLength(1));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    const limits = () => screen.getByRole("region", { name: "Job resources" });
+    expect(within(limits()).getByRole("textbox", { name: "CPUs" })).toHaveValue("4");
+    expect(screen.getByText("Hub defaults")).toBeInTheDocument();
+    await user.click(within(list).getByRole("radio", { name: "desktop-runner" }));
     expect(
       within(list).getByText("Version differs from the Hub (older-build)"),
     ).toBeInTheDocument();
     expect(within(list).getByText("Missing images for amd64: debian:bookworm")).toBeInTheDocument();
-    expect(within(list).getByText("No contact since the Hub started")).toBeInTheDocument();
-    await waitFor(() => expect(fake.calls("GET", "/api/v1/admin/diagnostics")).toHaveLength(1));
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByText("guildbotics runner join")).toBeInTheDocument();
-    expect(
-      screen.getByRole("link", { name: "Set up SSH forwarding before joining" }),
-    ).toHaveAttribute("href");
-
-    const limits = () => screen.getByRole("form", { name: "Job resources" });
-    expect(within(limits()).getByRole("textbox", { name: "CPUs" })).toHaveValue("4");
-    expect(screen.getByText("Hub defaults")).toBeInTheDocument();
-    await user.click(within(list).getByRole("radio", { name: "desktop-runner" }));
     const config = within(screen.getByRole("region", { name: "desktop-runner settings" }));
     const machine = within(config.getByRole("region", { name: "Whole machine" }));
     const job = within(config.getByRole("region", { name: "One CI job" }));
@@ -912,8 +984,8 @@ describe("CI settings", () => {
     expect(screen.getByText("Saved for this runner")).toBeInTheDocument();
     await user.clear(cpus);
     await user.type(cpus, "8");
-    await user.click(within(limits()).getByRole("button", { name: "Save" }));
-    expect(await within(limits()).findByText("Saved.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
     expect(fake.calls("PUT", path)[0]?.body).toEqual(saved.limits);
     await user.click(within(list).getByRole("radio", { name: "new-runner" }));
     expect(within(limits()).getByRole("textbox", { name: "CPUs" })).toHaveValue("4");
@@ -924,6 +996,7 @@ describe("CI settings", () => {
     const path = (name: string) => `/api/v1/admin/ci/runners/${name}`;
     const fake = fakeApi({
       ...SHELL,
+      [`GET /api/v1/members/${NEW_RUNNER.name}/tokens`]: page([]),
       "GET /api/v1/admin/ci": json(200, { ...CI, runner }),
       "GET /api/v1/admin/diagnostics": json(200, { runner }),
       // Named as the list names it: by its display name, with its member name.
@@ -956,16 +1029,19 @@ describe("CI settings", () => {
     const remove = (name: string) =>
       user.click(within(list).getByRole("button", { name: `Delete runner ${name}` }));
 
+    await user.click(within(list).getByRole("radio", { name: "Gaming PC (desktop-runner)" }));
     await remove("Gaming PC (desktop-runner)");
     expect(confirm).toHaveBeenLastCalledWith(
       "Delete the runner Gaming PC (desktop-runner)? All its tokens are revoked, and it leaves the list and the job resource settings. Past jobs keep its name.",
     );
     expect(fake.calls("DELETE", path("desktop-runner"))).toHaveLength(0);
 
+    await user.click(within(list).getByRole("radio", { name: "hub-runner" }));
     await remove("hub-runner");
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "This runner is running (it reported recently). Stop it on its machine before deleting it.",
     );
+    await user.click(within(list).getByRole("radio", { name: "new-runner" }));
     await remove("new-runner");
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(
@@ -1031,7 +1107,9 @@ describe("CI settings", () => {
     const runner = await screen.findByRole("region", { name: "Runner" });
     expect(within(runner).getByText("Stopping")).toBeInTheDocument();
     expect(
-      within(runner).getByText("Branvil is stopping (an update or a restart)."),
+      within(runner).getByText(
+        "The Hub is stopping for an update or restart. New jobs stay queued and running jobs can finish.",
+      ),
     ).toBeInTheDocument();
   });
 
