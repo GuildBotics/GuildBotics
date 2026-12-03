@@ -28,11 +28,12 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
     hub.workspace("acme").await;
     hub.repository("acme/demo").await;
     f.api.branvil.set(hub.data()).ok().unwrap();
+    let alice = hub.member("alice").await;
     let ticket = hub
         .ticket(
             "acme/demo",
             json!({"title":"Timeline"}),
-            None,
+            Some("alice"),
             "in_progress",
         )
         .await;
@@ -49,7 +50,6 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
         .await;
     let main = hub.commit("acme/demo", "main", None, "a.txt", "main");
     let first = hub.commit_check_pipeline("acme/demo", "ticket/1", Some(&main));
-    let alice = hub.member("alice").await;
     let pull = hub
         .pull(
             &alice,
@@ -340,11 +340,13 @@ async fn a_tickets_runs_reviews_and_attempts_are_bars_and_its_waits_are_left_ope
     );
     let by_url = |url: &str| tickets.iter().find(|t| t["url"] == url).unwrap();
     let ci_ticket = by_url(&ci_only);
+    assert_eq!(ci_ticket.get("assignee_person_id"), Some(&Value::Null));
     let ci_pull = &ci_ticket["pulls"][0];
     assert_eq!(ci_pull["jobs"][0]["attempts"][0]["sha"], ci_head);
     assert!(ci_ticket["work"].as_array().unwrap().is_empty());
     let first_ticket = by_url(&ticket);
     assert_eq!(first_ticket["label"], "#1");
+    assert_eq!(first_ticket["assignee_person_id"], "alice");
     // Its work started when it moved into progress. What ran before the
     // window is not read for its first wait: the focus view shows it.
     assert!(first_ticket["started_at"].is_string(), "{first_ticket}");

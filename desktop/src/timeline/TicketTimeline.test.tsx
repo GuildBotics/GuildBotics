@@ -2,10 +2,10 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getTicketTimeline, type TicketTimelineResponse } from "../api/client";
+import { getTicketTimeline, memberAvatarUrl, type TicketTimelineResponse } from "../api/client";
 import i18n from "../i18n";
 import { renderWithProviders } from "../test/render";
-import { memberRows, TicketTimelinePage, workModes } from "./TicketTimeline";
+import { memberRows, TicketTimelinePage } from "./TicketTimeline";
 
 vi.mock("../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/client")>();
@@ -43,6 +43,7 @@ const TIMELINE: TicketTimelineResponse = {
     {
       url: `${HUB}/tickets/445`,
       label: "#445",
+      assignee_person_id: "aiko",
       title: "Timeline",
       state: "open",
       created_at: new Date(2026, 5, 30).toISOString(),
@@ -122,6 +123,7 @@ const TIMELINE: TicketTimelineResponse = {
     {
       url: `${HUB}/tickets/446`,
       label: "#446",
+      assignee_person_id: null,
       title: "Other work",
       state: "closed",
       created_at: at(8),
@@ -145,6 +147,7 @@ const TIMELINE: TicketTimelineResponse = {
     {
       url: `${HUB}/tickets/447`,
       label: "#447",
+      assignee_person_id: "yuki",
       title: "Talked about",
       state: "open",
       created_at: at(8),
@@ -290,12 +293,31 @@ describe("TicketTimelinePage", () => {
     await user.click(await screen.findByRole("button", { name: "#445 Timeline を開く" }));
     await user.click(screen.getByRole("button", { name: "!7 Draw the timeline を開く" }));
     const host = within(screen.getByTestId(`track-${pull.url}:upstream`));
-    expect(screen.getByText("上流のチェック")).toBeVisible();
+    const legend = screen.getByRole("group", { name: "作業の種類" });
+    expect([...legend.children].map((item) => item.textContent)).toEqual([
+      "ワークフロー・対話",
+      "レビュー",
+      "CI",
+      "GitHub のチェック",
+    ]);
+    expect(
+      within(screen.getByTestId(`track-${ticket.url}`))
+        .getAllByRole("img")
+        .map((bar) => bar.getAttribute("data-kind")),
+    ).toEqual([
+      "work",
+      "work",
+      "job",
+      "job",
+      "review",
+      "upstreamCheck",
+      "upstreamCheck",
+      "upstreamCheck",
+    ]);
     const work = within(screen.getByTestId(`track-${pull.url}:work`));
     expect(work.getAllByRole("img", { name: /^Aiko のワークフロー/ })).toHaveLength(2);
     for (const bar of work.getAllByRole("img")) {
-      expect(bar).not.toHaveAttribute("data-outcome");
-      expect(bar.style.background).toBe("");
+      expect(bar).toHaveAttribute("data-kind", "work");
     }
     expect(screen.getByText("GitHub", { selector: ".timeline-label-text" })).toBeInTheDocument();
     expect(host.getByRole("img", { name: /clippy-macos.*取り消し/ })).toHaveTextContent(
@@ -327,8 +349,7 @@ describe("TicketTimelinePage", () => {
       expect(screen.getByText(row, { selector: ".timeline-label-text" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "!7 CI を開く" }));
     expect(screen.getByText("test", { selector: ".timeline-label-text" })).toBeInTheDocument();
-    // Rows that lay the bars under them over each other leave them unlabelled;
-    // the rows of their own show whose they are.
+    // Summaries have accessible descriptions and leave their bars unlabelled.
     for (const summary of [`${HUB}/tickets/445`, `${HUB}/pulls/7`, `${HUB}/pulls/7:ci`]) {
       const bars = within(screen.getByTestId(`track-${summary}`)).getAllByRole("img");
       expect(bars.map((bar) => bar.textContent)).toEqual(bars.map(() => ""));
@@ -338,7 +359,7 @@ describe("TicketTimelinePage", () => {
       within(screen.getByTestId(`track-${HUB}/pulls/7:work`))
         .getAllByRole("img")
         .map((bar) => bar.textContent),
-    ).toEqual(["Aiko", "Aiko"]);
+    ).toEqual(["", ""]);
     const job = screen.getByTestId(`track-${HUB}/pulls/7:ci:test`);
     expect(within(job).getByRole("img", { name: /CI のジョブ test（r1、/ })).toBeInTheDocument();
     // Its time in the queue is blank like any wait; its text tells when it began.
@@ -400,6 +421,15 @@ describe("TicketTimelinePage", () => {
 
     // What its reviewer did meanwhile, on another ticket.
     expect(screen.getByText("同じ時間のメンバーの動き")).toBeInTheDocument();
+    for (const [track, person, label] of [
+      [`track-${HUB}/pulls/7:work`, "aiko", "Aiko (aiko)"],
+      [`track-${HUB}/pulls/7:reviews`, "yuki", "Yuki (yuki)"],
+      ["track-members:yuki", "yuki", "Yuki (yuki)"],
+    ]) {
+      const row = screen.getByTestId(track).parentElement!;
+      const icon = within(row).getByRole("img", { name: label });
+      expect(icon.querySelector("img")).toHaveAttribute("src", memberAvatarUrl(person));
+    }
     const yuki = screen.getByTestId("track-members:yuki");
     // Its runs only: a conversation elsewhere does not keep a member from reviewing.
     expect(
@@ -441,32 +471,34 @@ describe("TicketTimelinePage", () => {
     expect(within(screen.getByTestId("track-members:aiko")).queryAllByRole("img")).toEqual([]);
   });
 
-  it("marks each ticket with how its own work went on", async () => {
+  it("shows the assignee and preserves the interactive badge on ticket rows", async () => {
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });
-    const mode = async (key: string) => {
-      const row = (await screen.findByTestId(`track-${HUB}/tickets/${key}`)).parentElement!;
-      return within(row)
-        .queryAllByRole("img", { name: /で進めた$/ })
-        .map((icon) => icon.getAttribute("aria-label"));
-    };
-    // #445's reviews are runs too, but only its own work counts.
-    expect(await mode("445")).toEqual(["ワークフローで進めた"]);
-    expect(await mode("447")).toEqual([]);
-    const interactive = (await screen.findByTestId(`track-${HUB}/tickets/447`)).parentElement!;
-    expect(within(interactive).getByText("対話")).toHaveClass("mantine-Badge-label");
-    const workflow = screen.getByTestId(`track-${HUB}/tickets/445`).parentElement!;
-    expect(within(workflow).queryByText("対話")).not.toBeInTheDocument();
+    const row = async (key: string) =>
+      within((await screen.findByTestId(`track-${HUB}/tickets/${key}`)).parentElement!);
+    const assigned = await row("445");
+    const avatar = assigned.getByRole("img", { name: "Aiko (aiko)" });
+    expect(avatar.querySelector("img")).toHaveAttribute("src", memberAvatarUrl("aiko"));
+    expect(assigned.queryByRole("img", { name: /で進めた$/ })).not.toBeInTheDocument();
+    expect(assigned.queryByText("対話")).not.toBeInTheDocument();
+    const interactive = await row("447");
+    expect(interactive.getByRole("img", { name: "Yuki (yuki)" })).toBeInTheDocument();
+    expect(interactive.getByText("対話")).toHaveClass("mantine-Badge-label");
+    expect((await row("446")).queryByRole("img", { name: "Yuki (yuki)" })).not.toBeInTheDocument();
   });
 
-  it("shows both marks for a ticket worked on both ways, and none where only CI ran", () => {
-    const [first, second] = TIMELINE.tickets;
-    const day = { start: DAY.getTime(), end: new Date(2026, 6, 2).getTime() };
-    expect(
-      workModes({ ...first, work: second.work.concat(TIMELINE.tickets[2].work) }, day),
-    ).toEqual(["workflow", "interactive"]);
-    expect(
-      workModes({ ...first, work: [], pulls: first.pulls.map((p) => ({ ...p, work: [] })) }, day),
-    ).toEqual([]);
+  it("shows only the kinds and participants in the focused span", async () => {
+    const url = `${HUB}/tickets/445`;
+    const search = new URLSearchParams({ ticket: url, start: at(9), end: at(10) });
+    renderWithProviders(<TicketTimelinePage />, { router: "memory", initialPath: `/?${search}` });
+    const legend = await screen.findByRole("group", { name: "作業の種類" });
+    expect(legend).toHaveTextContent(/^ワークフロー・対話$/);
+    const work = await screen.findByTestId(`track-${HUB}/pulls/7:work`);
+    expect(within(work).getByRole("img", { name: /Aiko のワークフロー/ })).toBeEmptyDOMElement();
+    expect(within(work.parentElement!).getAllByRole("img", { name: "Aiko (aiko)" })).toHaveLength(
+      1,
+    );
+    const review = await screen.findByTestId(`track-${HUB}/pulls/7:reviews`);
+    expect(within(review.parentElement!).queryByRole("img")).not.toBeInTheDocument();
   });
 
   it("keeps a span that reaches now up to date, but not a past one", async () => {
@@ -488,12 +520,9 @@ describe("TicketTimelinePage", () => {
   });
 
   it("counts only the work shown in the span", async () => {
-    const [first, second, third] = TIMELINE.tickets;
+    const [first] = TIMELINE.tickets;
     // The run on #446 and the talk on #447 ended before the morning shown.
     const morning = { start: DAY.getTime(), end: new Date(2026, 6, 1, 10, 45).getTime() };
-    expect(workModes({ ...first, work: second.work.concat(third.work) }, morning)).toEqual([
-      "workflow",
-    ]);
     // Yuki's review is after the morning: it is not among the ticket's members then.
     const t = i18n.getFixedT("ja");
     expect(memberRows(t, TIMELINE, first, morning).map((row) => row.key)).toEqual([

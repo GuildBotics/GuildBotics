@@ -80,6 +80,11 @@
   --color-info-border: light-dark(var(--literal-purple-100), oklch(0.35 0.08 290));
   --color-info-text: light-dark(var(--literal-purple-700), var(--literal-purple-100));
 
+  --color-timeline-work: light-dark(oklch(0.72 0.12 175), oklch(0.52 0.11 175));
+  --color-timeline-review: light-dark(oklch(0.74 0.12 310), oklch(0.52 0.13 310));
+  --color-timeline-ci: light-dark(oklch(0.8 0.14 80), oklch(0.53 0.11 80));
+  --color-timeline-github: light-dark(oklch(0.74 0.12 245), oklch(0.51 0.12 245));
+
   /* Application specificity */
   color: var(--color-text-main);
   background: var(--color-bg-base);
@@ -1652,10 +1657,9 @@ pre {
   }
 
   .timeline-time-tick {
-    height: 100%;
     position: absolute;
-    top: 0;
-    transform: translateX(-50%);
+    top: 50%;
+    transform: translate(-50%, -50%);
   }
 
   .member-status-list {
@@ -1841,7 +1845,7 @@ pre {
     font-size: var(--mantine-font-size-sm);
     gap: 4px;
     min-width: 0;
-    padding-right: 8px;
+    padding-inline: 8px;
   }
 
   .timeline-label-text {
@@ -1852,17 +1856,29 @@ pre {
     white-space: nowrap;
   }
 
-  .timeline-modes {
-    align-items: center;
-    display: grid;
-    grid-template-columns: 14px 5.4rem;
-    gap: 4px;
-    justify-items: start;
+  .timeline-assignee {
+    flex: 0 0 22px;
   }
 
-  .timeline-mode-workflow {
-    color: var(--color-text-subtle);
+  .timeline-label-text:has(+ .timeline-people) {
+    flex: 0 1 auto;
+  }
+
+  .timeline-people {
     display: flex;
+    gap: 4px;
+    max-width: 50%;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  .timeline-avatar {
+    display: inline-flex;
+    flex-shrink: 0;
+  }
+
+  .timeline-label > .mantine-Badge-root {
+    flex-shrink: 0;
   }
 
   .timeline-member {
@@ -1954,10 +1970,8 @@ pre {
 
   .timeline-bar {
     align-items: center;
-    background: var(--color-bg-panel-subtle);
     border-radius: 4px;
     bottom: 6px;
-    box-shadow: inset 0 0 0 1px var(--color-text-muted);
     color: var(--color-text-main);
     display: flex;
     font-size: var(--mantine-font-size-xs);
@@ -1974,8 +1988,14 @@ pre {
     margin-inline: 4px;
   }
 
+  .timeline-bar:focus-visible,
+  .timeline-avatar:focus-visible {
+    outline: 2px solid var(--color-text-main);
+    outline-offset: -2px;
+  }
+
   .timeline-bar:focus-visible {
-    outline: 2px solid var(--color-brand);
+    z-index: 3;
   }
 
   .timeline-legend,
@@ -1996,35 +2016,25 @@ pre {
     width: 14px;
   }
 
-  .timeline-check[data-outcome="success"] {
-    background: var(--color-success-bg);
-    box-shadow: inset 0 0 0 1px var(--color-success);
-    color: var(--color-success-text);
-  }
-
-  .timeline-check:is(
-    [data-outcome="failure"],
-    [data-outcome="timed_out"],
-    [data-outcome="action_required"]
-  ) {
-    background: var(--color-danger-bg);
-    box-shadow: inset 0 0 0 1px var(--color-danger);
-    color: var(--color-danger-text);
-  }
-
-  .timeline-check[data-outcome="cancelled"] {
-    background: repeating-linear-gradient(
-      135deg,
-      var(--color-bg-panel-subtle) 0 5px,
-      var(--color-border) 5px 10px
-    );
+  .timeline-bar,
+  .timeline-legend-swatch {
     box-shadow: inset 0 0 0 1px var(--color-text-muted);
   }
 
-  .timeline-check[data-outcome="in_progress"] {
-    background: var(--color-info-bg);
-    box-shadow: inset 0 0 0 1px var(--color-info);
-    color: var(--color-info-text);
+  :is(.timeline-bar, .timeline-legend-swatch)[data-kind="work"] {
+    background: var(--color-timeline-work);
+  }
+
+  :is(.timeline-bar, .timeline-legend-swatch)[data-kind="review"] {
+    background: var(--color-timeline-review);
+  }
+
+  :is(.timeline-bar, .timeline-legend-swatch)[data-kind="job"] {
+    background: var(--color-timeline-ci);
+  }
+
+  :is(.timeline-bar, .timeline-legend-swatch)[data-kind="upstreamCheck"] {
+    background: var(--color-timeline-github);
   }
 
   /* A moment without length, such as a merge: a diamond on its time. */
