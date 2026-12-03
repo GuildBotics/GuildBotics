@@ -1834,7 +1834,7 @@ or a session. It returns the release rule of the default branch's tip
 `problem`, the reason when its pipeline is invalid), `next_name` (the default
 name of a release made now), `points` (the unreleased release points, newest
 first: `[{"sha","notes":[{"job","attempt_id","message"}]}]`), and `releases`
-(`[{"name","sha","title","authored_at"}]`, newest first: the releases Branvil
+(`[{"name","sha","title","author","authored_at"}]`, newest first: the releases Branvil
 made, under any prefix). With `since`, a full
 SHA, `releases` holds only the releases newer than that commit and
 `since_on_main` says whether it is in the first-parent history (otherwise

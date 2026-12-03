@@ -770,6 +770,7 @@ export interface Release {
   name: string;
   sha: string;
   title: string;
+  author: string;
   authored_at: string;
 }
 export interface Releases {
