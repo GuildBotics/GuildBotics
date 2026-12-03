@@ -636,10 +636,11 @@ export const ja: Record<MessageKey, string> = {
     "CI のランナーが接続されていません。チェックは実行されず、ジョブは起動失敗で終わります。Hub で、ランナーの状態を確かめてください。",
   "alert.streamLost":
     "サーバーとの接続が切れています。画面は最新でないかもしれません。再接続しています…",
-  "alert.executorUnavailable": "CI のランナーがジョブを実行できません: {{detail}}",
+  "alert.executorUnavailable":
+    "CI ランナーがジョブを実行できません。ランナーの状態とログを確認してください。",
   "alert.stopping":
     "GuildBotics は更新か再起動のため、実行中の CI ジョブが終わったら止まります。新しいジョブは待って、起動し直してから始まります。",
-  "alert.upstream": "{{repository}} の上流を追従できていません: {{problem}}",
+  "alert.upstream": "{{repository}} の上流を追従できていません。リポジトリ設定を確認してください。",
   "alert.openSettings": "リポジトリの設定を開く",
   "board.summary": "{{workspace}} · オープン {{count}} 件",
   "board.filterTextPlaceholder": "タイトル・#番号で絞り込み",

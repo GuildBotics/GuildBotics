@@ -6,7 +6,6 @@ import { useQuery } from "@tanstack/react-query";
 import { Bot, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import {
   Fragment,
-  useEffect,
   useMemo,
   useState,
   type CSSProperties,
@@ -78,13 +77,6 @@ export function focusSearch(ticket: TicketTimelineTicket, now: number): string {
 export function TicketTimelinePage() {
   const { t, i18n } = useTranslation();
   const title = t("app.nav.timeline");
-  useEffect(() => {
-    const previousTitle = document.title;
-    document.title = title;
-    return () => {
-      document.title = previousTitle;
-    };
-  }, [title]);
   const [params] = useSearchParams();
   const [day, setDay] = useState(() => startOfLocalDay(new Date()));
   // A ticket's name focuses the chart on that ticket, over the span of its work.

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import {
   ActionIcon,
   Alert,
+  Anchor,
   Avatar,
   Badge,
   Button,
@@ -27,7 +28,7 @@ import {
 } from "../api/types";
 import { useT, type Translate } from "../i18n";
 import { useMemberAvatar, useSession } from "../query/hooks";
-import { Link, useFragmentTarget } from "../router/Router";
+import { Link, ServiceLink, useFragmentTarget } from "../router/Router";
 import { href } from "../router/routes";
 import { Markdown } from "./Markdown";
 import { MarkdownField } from "./MarkdownField";
@@ -45,7 +46,17 @@ export function Loading() {
 }
 
 /** Shows an API error; a 404 of an optional endpoint reads "not available yet". */
-export function ErrorMessage({ error, optional }: { error: unknown; optional?: boolean }) {
+export function ErrorMessage({
+  error,
+  optional,
+  message,
+}:
+  | { error: unknown; optional?: boolean; message?: never }
+  | {
+      message: string;
+      error?: never;
+      optional?: never;
+    }) {
   const t = useT();
   if (optional && (isApiError(error, undefined, 404) || isApiError(error, undefined, 501))) {
     return (
@@ -54,7 +65,7 @@ export function ErrorMessage({ error, optional }: { error: unknown; optional?: b
       </Text>
     );
   }
-  return <Refusal>{errorText(error, t)}</Refusal>;
+  return <Refusal>{message ?? errorText(error, t)}</Refusal>;
 }
 
 /** Shared guidance, including the places that embed an error in a notice. */
@@ -123,28 +134,40 @@ export function Time({ value, date }: { value: string | null | undefined; date?:
   );
 }
 
-/** Every displayed commit ID opens that repository's commit page. */
+/** Shows a commit ID and links to its commit page when available. */
 export function Sha({
   repo,
+  url,
   value,
   full = false,
   label,
-}: {
-  repo: string;
+}: ({ repo: string; url?: never } | { repo?: never; url?: string | null }) & {
   value: string;
   full?: boolean;
   label?: string;
 }) {
   if (!value) return <code>—</code>;
-  return (
-    <Link
-      to={href.commit(repo, value)}
-      aria-label={label ? `${value.slice(0, 10)} ${label}` : undefined}
-    >
-      <code className="sha" title={value}>
-        {full ? value : value.slice(0, 10)}
-      </code>
-    </Link>
+  const hash = (
+    <code className="sha" title={value}>
+      {full ? value : value.slice(0, 10)}
+    </code>
+  );
+  if (repo !== undefined) {
+    return (
+      <Link
+        to={href.commit(repo, value)}
+        aria-label={label ? `${value.slice(0, 10)} ${label}` : undefined}
+      >
+        {hash}
+      </Link>
+    );
+  }
+  return url ? (
+    <Anchor component={ServiceLink} url={url}>
+      {hash}
+    </Anchor>
+  ) : (
+    hash
   );
 }
 
@@ -195,27 +218,38 @@ const isSystemActor = (name: string) => name.toLowerCase() === "branvil";
 export const shownName = (name: string) => (isSystemActor(name) ? "GuildBotics" : name);
 
 /** A member's avatar: their initial, teal for agents as GuildBotics shows members. */
-export function MemberAvatar({
-  name,
-  kind,
-  size = 22,
-  avatarUrl,
-}: {
+type MemberAvatarProps = {
   name: string;
   kind?: MemberKind;
   size?: number;
-  avatarUrl?: string;
-}) {
+  avatarUrl?: string | null;
+  decorative?: boolean;
+};
+
+export function MemberAvatar(props: MemberAvatarProps) {
+  return props.avatarUrl === undefined ? (
+    <RepositoryMemberAvatar {...props} />
+  ) : (
+    <MemberAvatarImage {...props} />
+  );
+}
+
+function RepositoryMemberAvatar(props: MemberAvatarProps) {
+  const src = useMemberAvatar(props.name);
+  return <MemberAvatarImage {...props} avatarUrl={src} />;
+}
+
+function MemberAvatarImage({ name, kind, size = 22, avatarUrl, decorative }: MemberAvatarProps) {
   // The initial stands in while the picture loads, or when there is none.
-  const src = useMemberAvatar(name);
   return (
     <Avatar
-      src={avatarUrl ?? src}
+      src={avatarUrl}
       size={size}
       radius="xl"
       color={kind === "agent" ? "teal" : "gray"}
       variant="light"
-      alt={shownName(name)}
+      aria-hidden={decorative || undefined}
+      alt={decorative ? "" : shownName(name)}
     >
       {isSystemActor(name) ? (
         <Anvil size={Math.round(size * 0.7)} role="img" aria-label={shownName(name)} />

@@ -53,6 +53,9 @@ export const resources = {
         },
       },
       session: {
+        pageTitle: "Sign in to GuildBotics",
+        entryFailed:
+          "Could not sign in to GuildBotics. Check that the server is running, then retry.",
         guide: {
           title: "Open GuildBotics from the server machine",
           run: "Run this on the machine the GuildBotics server runs on. It opens GuildBotics in that machine's browser.",
@@ -65,6 +68,8 @@ export const resources = {
           body: "The GuildBotics server does not answer. Check that it is running, then retry. What is on the screen stays as it is.",
         },
         authorize: {
+          pageTitle: "App authorization",
+          failed: "Could not authorize this app. Try again.",
           title: "Allow {{client}} to use GuildBotics?",
           runner:
             "Allow this machine to execute CI jobs as a runner. It does not receive owner access.",
@@ -80,6 +85,10 @@ export const resources = {
       },
       systemAlerts: {
         region: "System health alerts",
+        workspaceProblem:
+          "Could not read the workspace registry. Check workspaces.json in the server data directory.",
+        inputStoreProblem:
+          "Command uploads are unavailable. Check access to the upload directory on the server.",
         severity: {
           critical: "System action required",
           warning: "System warning",
@@ -95,11 +104,13 @@ export const resources = {
           scheduler_failed: "The scheduler stopped because of an unexpected error.",
           events_failed: "Chat reception stopped because of an unexpected error.",
           worker_stopped: "One or more member workers stopped after repeated errors.",
-          agent_environment_unavailable: "{{machine}} cannot run AI CLI turns: {{reason}}",
-          agent_environment_tool_unavailable: "Check this AI CLI tool: {{reason}}",
+          agent_environment_unavailable: "{{machine}} cannot run AI CLI turns.",
+          agent_environment_tool_unavailable:
+            "Check the status of the AI CLI tool {{command}} in Settings.",
           agent_environment_slot_blocked:
-            "The AI CLI slot {{command}} of {{person}} cannot start on {{machine}}: {{reason}}",
-          agent_environment_image_differs: "{{reason}}",
+            "The AI CLI slot {{command}} of {{person}} cannot start on {{machine}}. Check the directory permissions.",
+          agent_environment_image_differs:
+            "The execution environment uses a different base image from the one declared.",
         },
         keyRefusals: {
           authentication:
@@ -115,9 +126,15 @@ export const resources = {
           image:
             'Load the declared base image on {{machine}} with the command under "Agent execution environment".',
           snapshot: 'Press "Build" under "Agent execution environment".',
+          building: "Wait for the environment build to finish.",
+          filesystem: "Check the machine's directory permissions in Agent execution environment.",
         },
         actions: {
           diagnostics: "Run diagnostics",
+          diagnosticsComplete: "Diagnostics completed successfully.",
+          diagnosticsFailed:
+            "Diagnostics found problems or could not finish. Open Verification in Settings for details.",
+          dismissFailed: "Could not dismiss this warning. Try again.",
           setup: "Open setup",
           trace: "Open trace",
           service: "Open service",
@@ -1563,6 +1580,9 @@ export const resources = {
         },
       },
       session: {
+        pageTitle: "GuildBotics にサインイン",
+        entryFailed:
+          "GuildBotics にサインインできませんでした。サーバーを確認してから、再試行してください。",
         guide: {
           title: "サーバーのマシンから GuildBotics を開いてください",
           run: "GuildBotics のサーバーが動くマシンで、次のコマンドを実行してください。そのマシンのブラウザで GuildBotics が開きます。",
@@ -1575,6 +1595,8 @@ export const resources = {
           body: "GuildBotics のサーバーが応答しません。サーバーが動いていることを確かめてから再試行してください。画面の内容はそのまま残ります。",
         },
         authorize: {
+          pageTitle: "アプリの認可",
+          failed: "このアプリを認可できませんでした。もう一度お試しください。",
           title: "{{client}} に GuildBotics の使用を許可しますか？",
           runner:
             "このマシンがランナーとして CI ジョブを実行することを許可します。オーナー権限は付与しません。",
@@ -1591,6 +1613,10 @@ export const resources = {
       },
       systemAlerts: {
         region: "システム健全性アラート",
+        workspaceProblem:
+          "ワークスペースの登録簿を読み込めません。サーバーのデータディレクトリで workspaces.json を確認してください。",
+        inputStoreProblem:
+          "コマンド用のファイルをアップロードできません。サーバーのアップロード先のアクセス権を確認してください。",
         severity: {
           critical: "システムへの対応が必要です",
           warning: "システム警告",
@@ -1606,12 +1632,12 @@ export const resources = {
           scheduler_failed: "想定外エラーによりスケジューラが停止しました。",
           events_failed: "想定外エラーによりチャットの受信が停止しました。",
           worker_stopped: "連続エラーによりメンバーワーカーが停止しました。",
-          agent_environment_unavailable:
-            "{{machine}} では AI CLI の turn を実行できません: {{reason}}",
-          agent_environment_tool_unavailable: "AI CLIツールの状態を確認してください: {{reason}}",
+          agent_environment_unavailable: "{{machine}} では AI CLI のターンを実行できません。",
+          agent_environment_tool_unavailable:
+            "設定で AI CLI ツール {{command}} の状態を確認してください。",
           agent_environment_slot_blocked:
-            "{{person}} の AI CLI スロット {{command}} は {{machine}} では起動できません: {{reason}}",
-          agent_environment_image_differs: "{{reason}}",
+            "{{person}} の AI CLI スロット {{command}} は {{machine}} では起動できません。ディレクトリのアクセス権を確認してください。",
+          agent_environment_image_differs: "実行環境が宣言と異なるベースイメージを使用しています。",
         },
         keyRefusals: {
           authentication:
@@ -1627,9 +1653,16 @@ export const resources = {
           image:
             "「エージェント実行環境」に表示されるコマンドで、宣言されたベースイメージを {{machine}} に読み込んでください。",
           snapshot: "「エージェント実行環境」で「ビルド」を押してください。",
+          building: "実行環境のビルドが完了するまでお待ちください。",
+          filesystem:
+            "「エージェント実行環境」でこの端末のディレクトリのアクセス権を確認してください。",
         },
         actions: {
           diagnostics: "診断を実行",
+          diagnosticsComplete: "診断が正常に完了しました。",
+          diagnosticsFailed:
+            "診断で問題が見つかったか、診断を完了できませんでした。設定の「検証」で詳細を確認してください。",
+          dismissFailed: "警告を閉じられませんでした。もう一度お試しください。",
           setup: "設定を開く",
           trace: "trace を開く",
           service: "サービスを開く",

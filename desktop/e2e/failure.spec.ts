@@ -53,7 +53,10 @@ test("warns on a lost event stream and refreshes the screen after the server res
   await expect(streamWarning).toBeHidden();
   await expect(unreachable).toHaveCount(0, { timeout: 60_000 });
   await expect(page.getByRole("navigation", { name: "Main", exact: true })).toBeVisible();
-  await expect(page.getByRole("alert").filter({ hasText: "workspace registry" })).toHaveCount(1);
+  const registryWarning = page
+    .getByRole("alert")
+    .filter({ hasText: "Could not read the workspace registry." });
+  await expect(registryWarning).toBeVisible();
   await expect(page.getByRole("link", { name: "Settings" })).toBeVisible();
 
   const preparing = await ownerApi(ctx, "/hub-status", {
@@ -96,7 +99,10 @@ test("warns on a lost event stream and refreshes the screen after the server res
   const recovered = await ownerApi(ctx, "/config/status");
   expect(recovered.ok).toBe(true);
   expect((await recovered.json()).input_store_problem).toBe("");
+  await expect(registryWarning).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("navigation", { name: "Main", exact: true })).toBeVisible();
-  await expect(page.getByText(/Cannot read the workspace registry/)).toHaveCount(0);
+  // The shell appears before the browser has read the recovered device configuration.
+  await expect(page.getByRole("textbox", { name: "Workspace", exact: true })).toHaveValue(/\S/);
+  await expect(registryWarning).toHaveCount(0);
 });

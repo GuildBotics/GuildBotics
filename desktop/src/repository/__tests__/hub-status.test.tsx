@@ -34,7 +34,7 @@ it.each([true, false])(
     renderApp("/", "en");
     if (embedded) {
       expect(await screen.findByText(/3 running tasks and 2 CI jobs/)).toBeInTheDocument();
-      expect(screen.getByRole("link", { name: "abcdef01" })).toHaveAttribute(
+      expect(screen.getByRole("link", { name: "abcdef0123" })).toHaveAttribute(
         "href",
         "https://example.com/commit/abcdef012345",
       );

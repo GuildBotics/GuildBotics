@@ -164,7 +164,6 @@ describe("member status", () => {
       router: "memory",
       initialPath: "/workspaces/acme/members",
     });
-    expect(document.title).toBe("Member status");
     const table = await screen.findByRole("table");
     expect(
       within(table)

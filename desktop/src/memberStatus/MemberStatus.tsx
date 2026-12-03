@@ -35,13 +35,6 @@ const POLL_MS = 5000;
 export function MemberStatusPage({ workspace }: { workspace?: string }) {
   const { t } = useTranslation();
   const title = t("memberStatus.title");
-  useEffect(() => {
-    const previous = document.title;
-    document.title = title;
-    return () => {
-      document.title = previous;
-    };
-  }, [title]);
   const team = useQuery({ queryKey: ["team"], queryFn: getTeam });
   const status = useQuery({
     queryKey: ["member-status", workspace],

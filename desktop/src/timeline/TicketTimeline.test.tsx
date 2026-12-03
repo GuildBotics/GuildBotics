@@ -581,7 +581,6 @@ describe("TicketTimelinePage", () => {
     vi.mocked(getTicketTimeline).mockRejectedValue(new Error("Unavailable"));
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });
     expect(screen.getByRole("heading", { name: "タイムライン" })).toBeInTheDocument();
-    expect(document.title).toBe("タイムライン");
     const loading = screen.getByRole("status");
     expect(loading).toHaveTextContent("読み込");
     const alert = await screen.findByRole("alert");

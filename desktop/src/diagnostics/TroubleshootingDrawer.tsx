@@ -1,5 +1,5 @@
 import { useStored } from "../ui/storage";
-import { Alert, Badge, Button, Drawer, Group, Switch, Text } from "@mantine/core";
+import { Alert, Button, Drawer, Group, Switch, Text } from "@mantine/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,6 +13,7 @@ import {
 } from "../api/client";
 import { AssistantChatPanel, type AssistantReference } from "../assistant/AssistantChatPanel";
 import { useAssistantConversation } from "../assistant/useAssistantConversation";
+import { StateBadge, shownName } from "../repository/components/common";
 import { MemberSelector } from "../MemberSelector";
 import { tracePresentationMessage } from "../tracePresentation";
 
@@ -106,8 +107,7 @@ export function TroubleshootingDrawer({
 
   const header = (
     <>
-      <Group gap="xs" justify="space-between">
-        <Badge variant="light">{activeLabel}</Badge>
+      <Group gap="xs">
         <Switch
           checked={followTarget}
           label={t("diagnostics.troubleshooting.followTarget")}
@@ -121,6 +121,7 @@ export function TroubleshootingDrawer({
             setFollowTarget(next);
           }}
         />
+        <StateBadge>{activeLabel}</StateBadge>
       </Group>
       {effectivePerson ? null : (
         <Alert color="warning">{t("diagnostics.troubleshooting.noMember")}</Alert>
@@ -146,7 +147,9 @@ export function TroubleshootingDrawer({
       title={
         <Group gap="xs" wrap="nowrap">
           <MemberSelector
-            ariaLabel={t("diagnostics.troubleshooting.runner", { person: person?.name ?? "" })}
+            ariaLabel={t("diagnostics.troubleshooting.runner", {
+              person: person ? shownName(person.name) : "",
+            })}
             member={person}
             members={activeMembers}
             onChange={setPersonId}

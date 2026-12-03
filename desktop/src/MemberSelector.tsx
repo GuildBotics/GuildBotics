@@ -1,9 +1,9 @@
 import { MemberMenu, MemberMenuItem } from "./ui/MemberMenu";
-import { Avatar } from "@mantine/core";
+import { MemberAvatar, shownName } from "./repository/components/common";
 
 import { memberAvatarUrl, type TeamSummary } from "./api/client";
 
-type SelectableMember = Pick<TeamSummary["members"][number], "person_id" | "name">;
+type SelectableMember = Pick<TeamSummary["members"][number], "person_id" | "name" | "person_type">;
 
 type MemberSelectorProps = {
   ariaLabel: string;
@@ -28,25 +28,27 @@ export function MemberSelector({
       disabled={!members.length}
       position="bottom-start"
       avatar={
-        <Avatar
-          src={member ? memberAvatarUrl(member.person_id) : undefined}
+        <MemberAvatar
+          name={member?.name ?? ""}
+          avatarUrl={member ? memberAvatarUrl(member.person_id) : null}
+          kind={member?.person_type === "agent" ? "agent" : undefined}
           size={28}
-          radius="xl"
-          alt={member?.name ?? ""}
-        >
-          {member?.name.slice(0, 1) ?? ""}
-        </Avatar>
+        />
       }
     >
       {members.map((candidate) => (
         <MemberMenuItem
           key={candidate.person_id}
           avatar={
-            <Avatar src={memberAvatarUrl(candidate.person_id)} size={20} radius="xl">
-              {candidate.name.slice(0, 1)}
-            </Avatar>
+            <MemberAvatar
+              name={candidate.name}
+              avatarUrl={memberAvatarUrl(candidate.person_id)}
+              kind={candidate.person_type === "agent" ? "agent" : undefined}
+              size={20}
+              decorative
+            />
           }
-          name={candidate.name}
+          name={shownName(candidate.name)}
           onChoose={() => onChange(candidate.person_id)}
         />
       ))}

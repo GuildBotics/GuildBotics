@@ -65,9 +65,8 @@ test("keeps warning bands at their content height on a long page and preserves t
 }) => {
   // Supply exceptional notices without stopping or corrupting the real stack.
   // The service page and its content still come from the seeded backend.
-  const workspaceProblem = "The selected workspace cannot be opened. Choose another workspace.";
-  const inputProblem =
-    "The input store cannot be read. Repair the configuration before continuing.";
+  const workspaceProblem = "Raw workspace registry error";
+  const inputProblem = "Raw upload directory error";
   await page.route("**/api/config/status", async (route) => {
     const response = await route.fetch();
     await route.fulfill({
@@ -98,8 +97,20 @@ test("keeps warning bands at their content height on a long page and preserves t
   const workspace = page.locator(".workspace");
   const bands = workspace.locator(":scope > .mantine-Alert-root");
   await expect(bands).toHaveCount(3);
-  await expect(bands.filter({ hasText: workspaceProblem })).toHaveCount(1);
-  await expect(bands.filter({ hasText: inputProblem })).toHaveCount(1);
+  await expect(
+    bands.getByText(
+      "Could not read the workspace registry. Check workspaces.json in the server data directory.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    bands.getByText(
+      "Command uploads are unavailable. Check access to the upload directory on the server.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(workspace).not.toContainText(workspaceProblem);
+  await expect(workspace).not.toContainText(inputProblem);
   await expect(bands.filter({ hasText: "Hub maintenance" })).toHaveCount(1);
   expect(await workspace.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   for (const band of await bands.all()) {
@@ -113,6 +124,7 @@ test("keeps warning bands at their content height on a long page and preserves t
   const fill = workspace.locator(":scope > .workspace-fill");
   await expect(fill).toBeVisible();
   await expect(page.locator(".cm-content")).toBeVisible();
+  await expect(bands).toHaveCount(3);
   // With notices above it, the editor must take exactly the remaining space.
   const remainingSpace = () =>
     fill.evaluate((el) => {

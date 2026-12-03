@@ -667,7 +667,7 @@ pre {
 .nav-status-indicator {
   background: var(--color-success);
   border-radius: 999px;
-  box-shadow: 0 0 0 2px light-dark(rgba(16, 185, 129, 0.18), rgba(16, 185, 129, 0.3));
+  box-shadow: 0 0 0 2px var(--color-success-bg);
   display: inline-block;
   flex: 0 0 auto;
   height: 9px;
@@ -678,7 +678,7 @@ pre {
 .nav-status-indicator.stopping {
   animation: nav-status-pulse 1s ease-in-out infinite;
   background: var(--color-warning);
-  box-shadow: 0 0 0 2px light-dark(rgba(245, 158, 11, 0.18), rgba(245, 158, 11, 0.3));
+  box-shadow: 0 0 0 2px var(--color-warning-bg);
 }
 
 .nav-item.active:hover {
@@ -2802,11 +2802,6 @@ pre {
     .memory-grid {
       grid-template-columns: 1fr;
     }
-  }
-
-  .app-center {
-    min-height: 100vh;
-    padding: 24px;
   }
 
   .status {

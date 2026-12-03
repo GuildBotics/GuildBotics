@@ -1,4 +1,6 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import { usePageTitle } from "../usePageTitle";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { onConnectionLost, type ConnectionLoss } from "../api/client";
@@ -17,12 +19,26 @@ type Props = { children: ReactNode; contentClient?: QueryClient };
 export function EntryPage({ children, contentClient }: Props) {
   const [page] = useState(() => window.location.pathname);
   if (page === ENTER_PATH) {
-    return <EnterView />;
+    return (
+      <EntryTitle>
+        <EnterView />
+      </EntryTitle>
+    );
   }
   if (page === AUTHORIZE_PATH) {
-    return <AuthorizeView />;
+    return (
+      <EntryTitle authorize>
+        <AuthorizeView />
+      </EntryTitle>
+    );
   }
   return <AppSession contentClient={contentClient}>{children}</AppSession>;
+}
+
+function EntryTitle({ children, authorize }: { children: ReactNode; authorize?: boolean }) {
+  const { t } = useTranslation();
+  usePageTitle(t(authorize ? "session.authorize.pageTitle" : "session.pageTitle"));
+  return children;
 }
 
 /**
@@ -54,7 +70,11 @@ function AppSession({ children, contentClient }: Props) {
   );
 
   if (lost === "signed_out" || session.data === false) {
-    return <NoSessionGuide />;
+    return (
+      <EntryTitle>
+        <NoSessionGuide />
+      </EntryTitle>
+    );
   }
   const retry = async () => {
     if ((await session.refetch()).data) {
@@ -67,7 +87,7 @@ function AppSession({ children, contentClient }: Props) {
       <UnreachableNotice retrying={session.isFetching} onRetry={() => void retry()} />
     ) : null;
   if (!session.data) {
-    return notice ?? <Connecting />;
+    return <EntryTitle>{notice ?? <Connecting />}</EntryTitle>;
   }
   return (
     <ChangeStreamLost.Provider value={streamLost}>

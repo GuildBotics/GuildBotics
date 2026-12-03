@@ -7,6 +7,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { HubUpdateNotice, useHubStatus } from "./HubStatus";
 import { request } from "./api/client";
+import { tickets } from "./repository/api/endpoints";
+import { MemoryRouter } from "react-router";
 vi.mock("./api/client", async (original) => ({
   ...(await original<typeof import("./api/client")>()),
   request: vi.fn(),
@@ -31,10 +33,10 @@ describe("Hub maintenance banner", () => {
     );
     const { rerender } = render(view(status));
     expect(screen.getByText(/Preparing an automatic/)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "12345678" }).getAttribute("href")).toBe(
+    expect(screen.getByRole("link", { name: "1234567890" }).getAttribute("href")).toBe(
       status.current?.url,
     );
-    expect(screen.queryByRole("link", { name: "abcdef01" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "abcdef0123" })).toBeNull();
     expect(screen.getByText(/Next title/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button"));
     expect(screen.queryByText(/Preparing an automatic/)).toBeNull();
@@ -74,10 +76,10 @@ it.each(["en", "ja"])("delimits version subjects inside the banner in %s", (lang
   );
   const banner = screen.getByText(/Current title/);
   expect(banner.textContent).toContain(
-    language === "ja" ? "12345678（Current title）" : '12345678 ("Current title")',
+    language === "ja" ? "1234567890（Current title）" : '1234567890 ("Current title")',
   );
   expect(banner.textContent).toContain(
-    language === "ja" ? "abcdef01（Next title）" : 'abcdef01 ("Next title")',
+    language === "ja" ? "abcdef0123（Next title）" : 'abcdef0123 ("Next title")',
   );
 });
 
@@ -129,22 +131,30 @@ it("links every manual step and records completion for the displayed release", a
     release: "release/2",
     steps: [1, 2].map((version) => ({
       version,
-      ticket: `https://hub.example/tickets/${version}`,
+      ticket: `/workspaces/demo/repos/hub/tickets/${version}`,
     })),
     confirmed: false,
   } as const;
   vi.mocked(request).mockReset().mockResolvedValue({});
+  const getTicket = vi.spyOn(tickets, "get").mockImplementation(async (_repo, key) => {
+    return { title: `Update step ${key}` } as Awaited<ReturnType<typeof tickets.get>>;
+  });
   render(
     <QueryClientProvider client={client}>
       <TestMantineProvider>
-        <HubUpdateNotice update={update} />
+        <MemoryRouter>
+          <HubUpdateNotice update={update} />
+        </MemoryRouter>
       </TestMantineProvider>
     </QueryClientProvider>,
   );
   expect(await screen.findByText("Manual work is required for release/2")).toBeTruthy();
-  for (const { ticket } of update.steps) {
-    expect(screen.getByRole("link", { name: ticket }).getAttribute("href")).toBe(ticket);
+  for (const { ticket, version } of update.steps) {
+    expect(
+      await screen.findByRole("link", { name: `#${version} Update step ${version}` }),
+    ).toHaveAttribute("href", ticket);
   }
+  getTicket.mockRestore();
   fireEvent.click(screen.getByRole("button", { name: "Manual work is complete. Update the Hub" }));
   expect(await screen.findByRole("status")).toHaveTextContent("Completion recorded");
   expect(request).toHaveBeenCalledWith("/hub-status/confirm", {
@@ -159,7 +169,7 @@ it.each([
   ["ja", "update", "Hub の自動更新に失敗しました", "止まった段階：更新の適用"],
   ["ja", "requirements", "Hub の自動更新に失敗しました", "止まった段階：保存形式と手作業の確認"],
 ] as const)(
-  "shows the translated stage and log details for a failed update in %s",
+  "shows the translated stage and log guidance for a failed update in %s",
   async (language, stageCode, title, stage) => {
     await i18n.changeLanguage(language);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -179,9 +189,14 @@ it.each([
     );
     expect(await screen.findByText(title)).toBeTruthy();
     expect(screen.getByText(stage)).toBeTruthy();
-    expect(screen.getByText(update.reason)).toBeTruthy();
-    expect(screen.getByText(i18n.t("hub.failureNext", { next: update.next }))).toBeTruthy();
-    expect(screen.getByText(i18n.t("hub.failureDetails"))).toBeTruthy();
+    expect(
+      screen.getByText(
+        i18n.t(`hub.recovery.${stageCode}`, { defaultValue: i18n.t("hub.recovery.default") }),
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(update.reason)).not.toBeInTheDocument();
+    expect(screen.queryByText(update.next, { exact: false })).not.toBeInTheDocument();
+    expect(screen.getByText(update.sha.slice(0, 10))).toHaveClass("sha");
     client.clear();
   },
 );

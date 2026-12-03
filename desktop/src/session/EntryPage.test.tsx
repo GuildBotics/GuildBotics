@@ -290,7 +290,8 @@ describe("the entry page", () => {
 
     renderPage("/enter#code-1");
 
-    expect(await screen.findByText("Failed to fetch")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent(t("session.entryFailed"));
+    expect(document.title).toBe(t("session.pageTitle"));
     answer = SESSION;
     await user.click(screen.getByRole("button", { name: t("common.retry") }));
     await waitFor(() => expect(replacePage).toHaveBeenCalledWith("/"));
@@ -395,7 +396,7 @@ describe("the consent page", () => {
     renderPage(AUTHORIZE);
     await user.click(await screen.findByRole("button", { name: t("session.authorize.allow") }));
 
-    expect(await screen.findByText("refused: invalid")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent(t("session.authorize.failed"));
     expect(leavePage).not.toHaveBeenCalled();
   });
 
