@@ -1295,6 +1295,7 @@ export type TicketTimelinePull = {
 };
 
 export type TicketTimelineTicket = {
+  assignee_person_id: string | null;
   url: string;
   label: string;
   title: string;

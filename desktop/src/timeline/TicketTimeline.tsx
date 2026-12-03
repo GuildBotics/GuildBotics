@@ -3,7 +3,7 @@
 import { Card, Stack, Text, Tooltip } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { useQuery } from "@tanstack/react-query";
-import { Bot, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import {
   Fragment,
   useMemo,
@@ -18,6 +18,7 @@ import type { TFunction } from "i18next";
 
 import {
   getTicketTimeline,
+  memberAvatarUrl,
   type TicketTimelineAttempt,
   type TicketTimelineBar,
   type TicketTimelineResponse,
@@ -44,17 +45,25 @@ import {
 } from "./gaps";
 import { focusSpan, ticks, tickLabel } from "./scale";
 
-const CHECK_LEGEND = ["success", "failure", "in_progress", "cancelled"] as const;
+const BAR_KINDS = ["work", "review", "job", "upstreamCheck"] as const;
+
+function barKind(bar: TimedBar) {
+  return bar.kind === "interactive" || bar.kind === "workflow" ? "work" : bar.kind;
+}
 const MIN_BAR_WIDTH = 8;
 
 type Names = Map<string, string>;
+type TimelineMember = TicketTimelineResponse["members"][number];
+type Members = Map<string, TimelineMember>;
 type Selection = { row: string; ticket: string; start: number };
 type Row = {
   key: string;
   ticket: number;
   depth: number;
   label: ReactNode;
-  modes?: TicketTimelineBar["mode"][];
+  assignee?: string | null;
+  interactive?: boolean;
+  showPeople?: boolean;
   bars: TimedBar[];
   toggle?: { open: boolean; name: string; onToggle: () => void };
   /** The bars of the rows under it laid over each other: unlabelled, as they overlap. */
@@ -315,7 +324,12 @@ function TimelineChart({
   focus: string | null;
 }) {
   const { t } = useTranslation();
+  const repoT = useT();
   const { ref: trackHead, width: trackWidth } = useElementSize<HTMLDivElement>();
+  const members: Members = useMemo(
+    () => new Map(data.members.map((member) => [member.person_id, member])),
+    [data.members],
+  );
   const names: Names = useMemo(
     () => new Map(data.members.map((member) => [member.person_id, member.name])),
     [data.members],
@@ -380,7 +394,8 @@ function TimelineChart({
           {name}
         </Link>
       ),
-      modes: workModes(ticket, day),
+      assignee: ticket.assignee_person_id,
+      interactive: bars.some((bar) => bar.kind === "interactive" && shows(bar, day)),
       bars,
       toggle: toggle(key, name),
       summary: true,
@@ -394,6 +409,7 @@ function TimelineChart({
         ticket: index,
         depth: 1,
         label: t("timeline.rows.work"),
+        showPeople: Boolean(focus),
         bars: work,
       });
     for (const pull of ticket.pulls) {
@@ -417,12 +433,20 @@ function TimelineChart({
       const workLabel =
         modes.size === 1 ? t(`timeline.rows.${[...modes][0]}`) : t("timeline.rows.work");
       rows.push(
-        { key: `${pull.url}:work`, ticket: index, depth: 2, label: workLabel, bars: work },
+        {
+          key: `${pull.url}:work`,
+          ticket: index,
+          depth: 2,
+          label: workLabel,
+          showPeople: Boolean(focus),
+          bars: work,
+        },
         {
           key: `${pull.url}:reviews`,
           ticket: index,
           depth: 2,
           label: t("timeline.rows.reviews"),
+          showPeople: Boolean(focus),
           bars: reviews,
         },
         {
@@ -488,8 +512,8 @@ function TimelineChart({
     : undefined;
   const activeGap = hovered ? tickets[hovered.ticket]?.gaps[hovered.gap] : selectedGap;
   const activeTicket = hovered?.ticket ?? selectedTicket;
-  const hasChecks = tickets.some(({ bars }) =>
-    bars.some((bar) => bar.kind === "upstreamCheck" && shows(bar, day)),
+  const visibleKinds = new Set(
+    rows.flatMap(({ bars }) => bars.filter((bar) => shows(bar, day)).map(barKind)),
   );
 
   /** The gap of `gaps` under the pointer: the gap button it is on, or the one at its time. */
@@ -508,26 +532,23 @@ function TimelineChart({
     );
   return (
     <Stack gap="sm">
-      {hasChecks && (
-        <div className="timeline-legend">
-          <Text size="xs" c="dimmed">
-            {t("timeline.checkLegend")}
-          </Text>
-          {CHECK_LEGEND.map((outcome) => (
-            <Text key={outcome} component="span" size="xs">
-              <span
-                className="timeline-check timeline-legend-swatch"
-                data-outcome={outcome}
-                aria-hidden
-              />
-              {t(`timeline.outcome.${outcome}`)}
+      {visibleKinds.size > 0 && (
+        <div className="timeline-legend" role="group" aria-label={t("timeline.legend.label")}>
+          {BAR_KINDS.filter((kind) => visibleKinds.has(kind)).map((kind) => (
+            <Text key={kind} component="span" size="xs">
+              <span className="timeline-legend-swatch" data-kind={kind} aria-hidden />
+              {t(`timeline.legend.${kind}`)}
             </Text>
           ))}
         </div>
       )}
       <div className="timeline-chart">
         <div className="timeline-row timeline-row-head">
-          <div className="timeline-label">{t("timeline.ticketColumn")}</div>
+          <div className="timeline-label">
+            <span className="timeline-toggle-space" />
+            <span className="timeline-assignee" />
+            {t("timeline.ticketColumn")}
+          </div>
           <div className="timeline-track timeline-track-head" ref={trackHead}>
             {scale.times.map((time) => (
               <span
@@ -544,6 +565,9 @@ function TimelineChart({
           const item = tickets[row.ticket];
           const gaps = item?.gaps ?? [];
           const visible = row.bars.filter((bar) => shows(bar, day));
+          const people = row.showPeople
+            ? [...new Set(visible.map((bar) => bar.person_id).filter(Boolean))]
+            : [];
           const lanes = row.stack ? barLanes(visible, day, trackWidth) : [visible];
           const hasDetail = row.ticket === selectedTicket && row.key === selected?.row;
           const selectGap = (gap: Gap) => {
@@ -571,8 +595,24 @@ function TimelineChart({
                   ) : (
                     <span className="timeline-toggle-space" />
                   )}
+                  {item && row.depth === 0 && (
+                    <span className="timeline-assignee">
+                      {row.assignee && (
+                        <TimelineAvatar person={row.assignee} member={members.get(row.assignee)} />
+                      )}
+                    </span>
+                  )}
                   <span className="timeline-label-text">{row.label}</span>
-                  {row.modes && <ModeMarks t={t} modes={row.modes} />}
+                  {people.length > 0 && (
+                    <span className="timeline-people">
+                      {people.map((person) => (
+                        <TimelineAvatar key={person} person={person} member={members.get(person)} />
+                      ))}
+                    </span>
+                  )}
+                  {row.interactive && (
+                    <StateBadge tone="info">{repoT("board.interactive")}</StateBadge>
+                  )}
                 </div>
                 <div
                   className="timeline-track"
@@ -642,42 +682,29 @@ function TimelineChart({
                       const key =
                         bar.checkId ?? `${bar.kind}:${bar.start}:${bar.person_id}:${bar.job ?? ""}`;
                       const { left, width } = spanStyle(bar, day, 0);
-                      const mark = (
-                        <div
-                          key={key}
-                          className={`timeline-bar${bar.kind === "upstreamCheck" ? " timeline-check" : ""}`}
-                          data-outcome={bar.kind === "upstreamCheck" ? bar.outcome : undefined}
-                          style={{
-                            left: `min(${left}, 100% - ${MIN_BAR_WIDTH}px)`,
-                            minWidth: MIN_BAR_WIDTH,
-                            width,
-                            ...(row.stack
-                              ? { top: 6 + 24 * index, height: 20, bottom: "auto" }
-                              : {}),
-                          }}
-                          title={row.summary ? label : undefined}
-                          aria-label={label}
-                          tabIndex={row.summary ? undefined : 0}
-                          role="img"
-                        >
-                          {row.summary ? null : (
-                            <span>
-                              {bar.job
-                                ? (bar.runner ?? bar.job)
-                                : (names.get(bar.person_id) ?? bar.person_id)}
-                            </span>
-                          )}
-                        </div>
-                      );
-                      return row.summary ? (
-                        mark
-                      ) : (
+                      return (
                         <Tooltip
                           key={key}
                           label={label}
                           events={{ hover: true, focus: true, touch: true }}
                         >
-                          {mark}
+                          <div
+                            className="timeline-bar"
+                            data-kind={barKind(bar)}
+                            style={{
+                              left: `min(${left}, 100% - ${MIN_BAR_WIDTH}px)`,
+                              minWidth: MIN_BAR_WIDTH,
+                              width,
+                              ...(row.stack
+                                ? { top: 6 + 24 * index, height: 20, bottom: "auto" }
+                                : {}),
+                            }}
+                            aria-label={label}
+                            tabIndex={0}
+                            role="img"
+                          >
+                            {!row.summary && bar.job && <span>{bar.runner ?? bar.job}</span>}
+                          </div>
                         </Tooltip>
                       );
                     }),
@@ -755,10 +782,7 @@ export function memberRows(
         depth: 1,
         label: (
           <span className="timeline-member">
-            <MemberAvatar
-              name={name}
-              kind={member?.person_type === "agent" ? "agent" : undefined}
-            />
+            <TimelineAvatar person={person} member={member} />
             <span className="timeline-label-text" title={name}>
               {t("timeline.rows.elsewhere", { name })}
             </span>
@@ -794,34 +818,20 @@ function jobBars(attempts: TicketTimelineAttempt[], now: number): TimedBar[] {
     .filter((bar): bar is TimedBar => bar !== null);
 }
 
-/**
- * How the ticket's own work went on in `day`: by workflow runs, in
- * conversations, or both. Reviews are always runs, so they do not count.
- */
-export function workModes(ticket: TicketTimelineTicket, day: Span): TicketTimelineBar["mode"][] {
-  const own = sessionBars([ticket.work, ...ticket.pulls.map((pull) => pull.work)].flat()).filter(
-    (bar) => shows(bar, day),
-  );
-  return (["workflow", "interactive"] as const).filter((mode) =>
-    own.some((bar) => bar.kind === mode),
-  );
-}
-
-function ModeMarks({ t, modes }: { t: TFunction; modes: TicketTimelineBar["mode"][] }) {
-  const repoT = useT();
-  const workflow = t("timeline.mode.workflow");
+function TimelineAvatar({ person, member }: { person: string; member?: TimelineMember }) {
+  const name = member?.name ?? person;
+  const label = name === person ? person : `${name} (${person})`;
   return (
-    <span className="timeline-modes">
-      <span
-        className="timeline-mode-workflow"
-        title={modes.includes("workflow") ? workflow : undefined}
-      >
-        {modes.includes("workflow") && <Bot size={14} role="img" aria-label={workflow} />}
+    <Tooltip label={label} events={{ hover: true, focus: true, touch: true }}>
+      <span className="timeline-avatar" role="img" aria-label={label} tabIndex={0}>
+        <MemberAvatar
+          name={name}
+          kind={member?.person_type === "agent" ? "agent" : undefined}
+          avatarUrl={member ? memberAvatarUrl(person) : null}
+          decorative
+        />
       </span>
-      {modes.includes("interactive") && (
-        <StateBadge tone="info">{repoT("board.interactive")}</StateBadge>
-      )}
-    </span>
+    </Tooltip>
   );
 }
 

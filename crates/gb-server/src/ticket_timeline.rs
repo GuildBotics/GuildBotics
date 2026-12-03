@@ -531,7 +531,8 @@ impl Join<'_> {
         Ok(Some(
             json!({"url":view.url,"label":format!("#{}", view.key),"title":view.title,
             "state":view.state,"created_at":view.created_at,"closed_at":view.closed_at,
-            "started_at":view.started_at,"work":work,"pulls":pulls,"events":events}),
+            "started_at":view.started_at,"work":work,"pulls":pulls,"events":events,
+            "assignee_person_id":view.assignee.as_ref().map(|assignee| self.person(&assignee.name))}),
         ))
     }
 

@@ -8,6 +8,7 @@ const at = (day: number, hours: number, minutes = 0) =>
 
 function ticket(overrides: Partial<TicketTimelineTicket>): TicketTimelineTicket {
   return {
+    assignee_person_id: null,
     url: "http://hub.test/workspaces/w/repos/r/tickets/1",
     label: "#1",
     title: "Ticket",

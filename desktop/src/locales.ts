@@ -148,7 +148,13 @@ export const resources = {
         next: "Next period",
         date: "Date",
         ticketColumn: "Ticket",
-        checkLegend: "Upstream checks",
+        legend: {
+          label: "Work types",
+          work: "Workflow / interactive",
+          review: "Review",
+          job: "CI",
+          upstreamCheck: "GitHub checks",
+        },
         empty: "No ticket moved on this day.",
         expand: "Open {{name}}",
         collapse: "Close {{name}}",
@@ -182,9 +188,6 @@ export const resources = {
         },
         milestone: {
           merged: "{{pull}} merged ({{time}})",
-        },
-        mode: {
-          workflow: "Worked on in workflow runs",
         },
         focus: {
           select: "Focus on {{name}}",
@@ -1705,7 +1708,13 @@ export const resources = {
         next: "次の期間",
         date: "日付",
         ticketColumn: "チケット",
-        checkLegend: "上流のチェック",
+        legend: {
+          label: "作業の種類",
+          work: "ワークフロー・対話",
+          review: "レビュー",
+          job: "CI",
+          upstreamCheck: "GitHub のチェック",
+        },
         empty: "この日に動いたチケットはありません。",
         expand: "{{name}} を開く",
         collapse: "{{name}} を閉じる",
@@ -1739,9 +1748,6 @@ export const resources = {
         },
         milestone: {
           merged: "{{pull}} のマージ（{{time}}）",
-        },
-        mode: {
-          workflow: "ワークフローで進めた",
         },
         focus: {
           select: "{{name}} に絞って見る",

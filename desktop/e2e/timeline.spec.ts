@@ -32,8 +32,9 @@ for (const width of [1440, 1024]) {
           label: "#1",
           title: "Follow GitHub checks",
           state: "closed",
+          assignee_person_id: "demo-agent",
           created_at: start,
-          started_at: at("07:53"),
+          started_at: start,
           closed_at: at("08:22"),
           work: [
             {
@@ -41,8 +42,8 @@ for (const width of [1440, 1024]) {
               person_id: "demo-owner",
               mode: "interactive",
               title: "Discuss the checks",
-              started_at: at("07:53"),
-              ended_at: at("08:00"),
+              started_at: start,
+              ended_at: at("07:53"),
               outcome: null,
             },
           ],
@@ -64,13 +65,42 @@ for (const width of [1440, 1024]) {
                   person_id: "demo-agent",
                   mode: "workflow",
                   title: "Run the tests",
-                  started_at: at("07:55"),
+                  started_at: at("07:53"),
+                  ended_at: at("07:55"),
+                  outcome: "done",
+                },
+              ],
+              reviews: [
+                {
+                  trace_id: "review",
+                  person_id: "demo-owner",
+                  mode: "workflow",
+                  title: "Review the changes",
+                  started_at: at("07:59"),
                   ended_at: at("08:03"),
                   outcome: "done",
                 },
               ],
-              reviews: [],
-              jobs: [],
+              jobs: [
+                {
+                  name: "test",
+                  attempts: [
+                    {
+                      id: "test-1",
+                      job: "test",
+                      sha: "abc",
+                      attempt: 1,
+                      runner: "demo-runner",
+                      status: "completed",
+                      conclusion: "success",
+                      created_at: at("07:55"),
+                      started_at: at("07:55"),
+                      finished_at: at("07:57"),
+                      url: `${repo}/jobs/test-1`,
+                    },
+                  ],
+                },
+              ],
               upstream: {
                 host: "GitHub",
                 checks: [
@@ -79,7 +109,7 @@ for (const width of [1440, 1024]) {
                     name: "clippy-macos",
                     status: "completed",
                     conclusion: "cancelled",
-                    started_at: at("07:58"),
+                    started_at: at("08:03"),
                     completed_at: at("08:08"),
                   },
                   {
@@ -96,7 +126,7 @@ for (const width of [1440, 1024]) {
                     status: "completed",
                     conclusion: "success",
                     started_at: at("07:57"),
-                    completed_at: at("08:03"),
+                    completed_at: at("07:59"),
                   },
                 ],
                 merge_wait: { started_at: at("08:15"), ended_at: at("08:19") },
@@ -109,6 +139,13 @@ for (const width of [1440, 1024]) {
     // Feed a fixed wire response to the real browser. The Rust integration test
     // covers the same response with a pull stored in Branvil.
     await page.route("**/ticket-timeline?*", (route) => route.fulfill({ json: timeline }));
+    await page.route("**/config/members/demo-*/avatar", (route) => {
+      const color = route.request().url().includes("demo-agent") ? "#165a74" : "#684090";
+      return route.fulfill({
+        contentType: "image/svg+xml",
+        body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="${color}"/><circle cx="12" cy="8" r="4" fill="white"/><circle cx="12" cy="23" r="8" fill="white"/></svg>`,
+      });
+    });
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`/workspaces/acme/timeline?${new URLSearchParams({ ticket, start, end })}`);
 
@@ -140,22 +177,71 @@ for (const width of [1440, 1024]) {
     const memberBar = page
       .getByTestId(`track-${pull}:work`)
       .getByRole("img", { name: /Demo Agent/ });
-    const runningSwatch = page.locator('.timeline-legend-swatch[data-outcome="in_progress"]');
+    const legend = page.getByRole("group", { name: "Work types" });
+    await expect(legend.locator(":scope > span")).toHaveText([
+      "Workflow / interactive",
+      "Review",
+      "CI",
+      "GitHub checks",
+    ]);
+    await expect(memberBar).toBeEmpty();
+    for (const [track, name] of [
+      [ticket, "Demo Agent (demo-agent)"],
+      [`${pull}:work`, "Demo Agent (demo-agent)"],
+      [`${pull}:reviews`, "Demo Owner (demo-owner)"],
+      ["members:demo-owner", "Demo Owner (demo-owner)"],
+    ]) {
+      const image = page
+        .getByTestId(`track-${track}`)
+        .locator("..")
+        .getByRole("img", { name })
+        .locator("img");
+      await expect(image).toBeVisible();
+      await expect
+        .poll(() => image.evaluate((element) => (element as HTMLImageElement).naturalWidth))
+        .toBeGreaterThan(0);
+    }
+    const headLabel = page.getByText("Ticket", { exact: true });
+    const rowLabel = ticketRow.locator(".timeline-label-text");
+    const headTick = page.locator(".timeline-time-tick").first();
+    const middle = (box: { y: number; height: number }) => box.y + box.height / 2;
+    const headText = await headLabel.evaluate((label) => {
+      const range = document.createRange();
+      range.selectNode(label.lastChild!);
+      const { x, y, height } = range.getBoundingClientRect();
+      return { x, y, height };
+    });
+    expect(headText.x).toBeCloseTo((await rowLabel.boundingBox())!.x, 0);
+    expect(Math.abs(middle(headText) - middle((await headTick.boundingBox())!))).toBeLessThan(1);
+
     const ink = (element: Element) => getComputedStyle(element).backgroundColor;
     for (const colorScheme of ["dark", "light"] as const) {
       await page.emulateMedia({ colorScheme });
       await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
-      const workColor = await memberBar.evaluate(ink);
-      expect(workColor).not.toBe(await success.evaluate(ink));
-      expect(workColor).not.toBe(await runningSwatch.evaluate(ink));
+      const colors = [];
+      for (const kind of ["work", "review", "job", "upstreamCheck"]) {
+        const swatch = legend.locator(`[data-kind="${kind}"]`);
+        const color = await swatch.evaluate(ink);
+        colors.push(color);
+        for (const track of [ticket, pull]) {
+          const bar = page.getByTestId(`track-${track}`).locator(`[data-kind="${kind}"]`).first();
+          expect(await bar.evaluate(ink)).toBe(color);
+        }
+      }
+      expect(new Set(colors).size).toBe(4);
+      expect(await host.getByRole("img", { name: /clippy-macos.*cancelled/ }).evaluate(ink)).toBe(
+        await success.evaluate(ink),
+      );
     }
     await page.mouse.move(0, 0);
     await memberBar.focus();
     await page.keyboard.press("Shift+Tab");
     await page.keyboard.press("Tab");
     await expect(memberBar).toBeFocused();
-    await expect(page.getByRole("tooltip")).toContainText("Demo Agent");
+    const description = page.getByRole("tooltip", { name: /^Demo Agent's workflow/ });
+    await expect(description).toBeVisible();
     await wait.focus();
+    await expect(description).not.toBeVisible();
 
     const directory = process.env.GUILDBOTICS_SCREENSHOT_DIR;
     if (directory) {
@@ -166,10 +252,18 @@ for (const width of [1440, 1024]) {
           '[aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
         mask: [page.locator(".secret, .mantine-PasswordInput-input")],
       };
-      await page.screenshot({
-        ...screenshotOptions,
-        path: join(directory, `timeline-${width}.png`),
-      });
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await expect(page.locator("html")).toHaveAttribute(
+          "data-mantine-color-scheme",
+          colorScheme,
+        );
+        await page.screenshot({
+          ...screenshotOptions,
+          path: join(directory, `timeline-${width}-${colorScheme}.png`),
+        });
+      }
+      await page.emulateMedia({ colorScheme: "light" });
       const card: Card = {
         url: ticket,
         key: "1",
