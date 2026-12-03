@@ -1602,7 +1602,6 @@ pre {
     display: flex;
     flex-wrap: wrap;
     gap: 12px;
-    margin-bottom: 14px;
   }
 
   .timeline-date-nav {
@@ -1638,7 +1637,7 @@ pre {
     border-radius: 4px;
     cursor: pointer;
     display: inline-flex;
-    font-size: 13px;
+    font-size: var(--mantine-font-size-sm);
     font-weight: 700;
     justify-content: center;
     min-height: 30px;
@@ -1812,19 +1811,6 @@ pre {
     white-space: normal;
   }
 
-  .timeline-loading {
-    align-items: center;
-    display: flex;
-    gap: 8px;
-  }
-
-  /* The chart scrolls sideways by itself, so the card never scrolls and
-     the gap detail can stay in view. */
-  .timeline-card {
-    min-width: 0;
-    overflow: visible;
-  }
-
   .timeline-chart {
     background: var(--color-bg-panel);
     border: 1px solid var(--color-border);
@@ -1835,15 +1821,15 @@ pre {
   .timeline-row {
     border-top: 1px solid var(--color-border-subtle);
     display: grid;
-    grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+    grid-template-columns: 320px minmax(0, 1fr);
     min-height: 32px;
-    min-width: 720px;
+    min-width: 640px;
   }
 
   .timeline-row-head {
     border-top: 0;
     color: var(--color-text-subtle);
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
     min-height: 28px;
   }
 
@@ -1855,32 +1841,38 @@ pre {
     align-items: center;
     border-right: 1px solid var(--color-border-subtle);
     display: flex;
-    font-size: 13px;
+    font-size: var(--mantine-font-size-sm);
     gap: 4px;
     min-width: 0;
     padding-right: 8px;
   }
 
   .timeline-label-text {
+    flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  /* How a ticket's work went on, in the colours of the activity screen's modes. */
-  .timeline-mode {
-    display: inline-flex;
-    margin-right: 4px;
-    vertical-align: -2px;
+  .timeline-modes {
+    align-items: center;
+    display: grid;
+    grid-template-columns: 14px 5.4rem;
+    gap: 4px;
+    justify-items: start;
   }
 
   .timeline-mode-workflow {
-    color: var(--color-info);
+    color: var(--color-text-subtle);
+    display: flex;
   }
 
-  .timeline-mode-interactive {
-    color: var(--mantine-color-teal-filled);
+  .timeline-member {
+    align-items: center;
+    display: flex;
+    gap: 4px;
+    min-width: 0;
   }
 
   .timeline-label-text a {
@@ -1942,14 +1934,7 @@ pre {
     gap: 6px;
   }
 
-  .timeline-summary dt {
-    color: var(--color-text-subtle);
-    font-size: 13px;
-  }
-
   .timeline-summary dd {
-    font-size: 16px;
-    font-weight: 700;
     margin: 0;
   }
 
@@ -1957,12 +1942,13 @@ pre {
     align-items: center;
     color: inherit;
     display: inline-flex;
-    font-size: 13px;
+    font-size: var(--mantine-font-size-sm);
     gap: 2px;
   }
 
   .timeline-focus-title {
-    font-size: 15px;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .timeline-focus-title a {
@@ -1971,15 +1957,14 @@ pre {
 
   .timeline-bar {
     align-items: center;
-    background: var(--color-brand);
+    background: var(--color-bg-panel-subtle);
     border-radius: 4px;
     bottom: 6px;
-    color: var(--mantine-color-white);
+    box-shadow: inset 0 0 0 1px var(--color-text-muted);
+    color: var(--color-text-main);
     display: flex;
-    font-size: 11px;
-    min-width: 2px;
+    font-size: var(--mantine-font-size-xs);
     overflow: hidden;
-    padding: 0 4px;
     position: absolute;
     top: 6px;
     white-space: nowrap;
@@ -1989,34 +1974,60 @@ pre {
   .timeline-bar span {
     overflow: hidden;
     text-overflow: ellipsis;
+    margin-inline: 4px;
   }
 
-  .timeline-bar-job {
-    background: var(--mantine-color-gray-filled);
+  .timeline-bar:focus-visible {
+    outline: 2px solid var(--color-brand);
   }
 
-  .timeline-bar-upstream[data-outcome="success"] {
-    background: var(--mantine-color-green-filled);
+  .timeline-legend,
+  .timeline-legend > span {
+    align-items: center;
+    display: flex;
+    gap: 6px;
   }
 
-  .timeline-bar-upstream:is(
+  .timeline-legend {
+    flex-wrap: wrap;
+    column-gap: 12px;
+  }
+
+  .timeline-legend-swatch {
+    border-radius: 3px;
+    height: 10px;
+    width: 14px;
+  }
+
+  .timeline-check[data-outcome="success"] {
+    background: var(--color-success-bg);
+    box-shadow: inset 0 0 0 1px var(--color-success);
+    color: var(--color-success-text);
+  }
+
+  .timeline-check:is(
     [data-outcome="failure"],
     [data-outcome="timed_out"],
     [data-outcome="action_required"]
   ) {
-    background: var(--mantine-color-red-filled);
+    background: var(--color-danger-bg);
+    box-shadow: inset 0 0 0 1px var(--color-danger);
+    color: var(--color-danger-text);
   }
 
-  .timeline-bar-upstream[data-outcome="cancelled"] {
+  .timeline-check[data-outcome="cancelled"] {
     background: repeating-linear-gradient(
       135deg,
-      var(--mantine-color-gray-8) 0 5px,
-      var(--mantine-color-gray-7) 5px 10px
+      var(--color-bg-panel-subtle) 0 5px,
+      var(--color-border) 5px 10px
     );
+    box-shadow: inset 0 0 0 1px var(--color-text-muted);
   }
 
-  .timeline-bar-upstream[data-outcome="in_progress"] {
-    background: var(--mantine-color-blue-filled);
+  .timeline-check[data-outcome="in_progress"] {
+    background: var(--color-info-bg);
+    box-shadow: inset 0 0 0 1px var(--color-info);
+    color: var(--color-info-text);
   }
 
   /* A moment without length, such as a merge: a diamond on its time. */
@@ -2072,16 +2083,14 @@ pre {
     box-shadow: inset 0 0 0 1px var(--color-info);
   }
 
-  /* Kept in view at the bottom: a day of many tickets is longer than the screen. */
+  /* Keep the detail inside the visible width when the tracks scroll sideways. */
   .timeline-gap-detail {
     background: var(--color-bg-panel);
     border-top: 1px solid var(--color-border-subtle);
-    /* Cover the workspace padding only while stuck. */
-    bottom: calc(-1 * var(--workspace-bottom-padding));
-    min-height: 4.5em;
+    left: 0;
+    overflow-wrap: anywhere;
     padding: 10px 12px;
     position: sticky;
-    z-index: 3;
   }
 
   /* Execution history (実行履歴) UI. Namespaced as exec-* to avoid colliding

@@ -202,9 +202,10 @@ describe("TicketTimelinePage", () => {
       start: DAY.toISOString(),
       end: new Date(2026, 6, 2).toISOString(),
     });
-    expect(detail()).toBeEmptyDOMElement();
+    expect(screen.queryByRole("status", { name: "選んだ待ち" })).not.toBeInTheDocument();
 
     await user.click(wait);
+    expect(wait.closest(".timeline-row")?.nextElementSibling).toBe(detail());
     expect(
       within(detail())
         .getAllByText(/./)
@@ -245,7 +246,7 @@ describe("TicketTimelinePage", () => {
     );
     expect(detail()).toHaveTextContent("前：Yuki のレビュー（13:30〜13:40、完了で終了）");
     await user.keyboard("{Escape}");
-    expect(detail()).toBeEmptyDOMElement();
+    expect(screen.queryByRole("status", { name: "選んだ待ち" })).not.toBeInTheDocument();
   });
 
   it("shows cancelled and retried GitHub checks and distinguishes the merge wait", async () => {
@@ -289,6 +290,13 @@ describe("TicketTimelinePage", () => {
     await user.click(await screen.findByRole("button", { name: "#445 Timeline を開く" }));
     await user.click(screen.getByRole("button", { name: "!7 Draw the timeline を開く" }));
     const host = within(screen.getByTestId(`track-${pull.url}:upstream`));
+    expect(screen.getByText("上流のチェック")).toBeVisible();
+    const work = within(screen.getByTestId(`track-${pull.url}:work`));
+    expect(work.getAllByRole("img", { name: /^Aiko のワークフロー/ })).toHaveLength(2);
+    for (const bar of work.getAllByRole("img")) {
+      expect(bar).not.toHaveAttribute("data-outcome");
+      expect(bar.style.background).toBe("");
+    }
     expect(screen.getByText("GitHub", { selector: ".timeline-label-text" })).toBeInTheDocument();
     expect(host.getByRole("img", { name: /clippy-macos.*取り消し/ })).toHaveTextContent(
       "clippy-macos",
@@ -349,7 +357,7 @@ describe("TicketTimelinePage", () => {
     const reviews = screen.getByTestId(`track-${HUB}/pulls/7:reviews`);
     minuteWide(reviews);
     fireEvent.mouseMove(reviews, { clientX: 11 * 60 });
-    expect(detail()).toHaveTextContent("#445 待ち 2 時間 14 分（10:05〜12:19）");
+    expect(screen.queryByRole("status", { name: "選んだ待ち" })).not.toBeInTheDocument();
     const bands = document.querySelectorAll(".timeline-gap-band");
     const strong = document.querySelectorAll(".timeline-gap-band-strong");
     // Every row of the chart gets the band; only the ticket's own rows strongly.
@@ -358,14 +366,19 @@ describe("TicketTimelinePage", () => {
     expect(strong.length).toBe(bands.length - 2);
     // Where a bar of the ticket runs, there is no gap to show.
     fireEvent.mouseMove(reviews, { clientX: 13 * 60 + 35 });
-    expect(detail()).toBeEmptyDOMElement();
+    expect(document.querySelector(".timeline-gap-band")).toBeNull();
     fireEvent.mouseMove(reviews, { clientX: 11 * 60 });
     fireEvent.mouseLeave(reviews);
-    expect(detail()).toBeEmptyDOMElement();
+    expect(document.querySelector(".timeline-gap-band")).toBeNull();
 
     // A click on a child row keeps the gap selected.
     fireEvent.click(reviews, { clientX: 11 * 60 });
+    expect(reviews.parentElement?.nextElementSibling).toBe(detail());
     expect(detail()).toHaveTextContent("#445 待ち 2 時間 14 分（10:05〜12:19）");
+    const other = screen.getByTestId(`track-${HUB}/tickets/446`);
+    await user.click(within(other).getByRole("button", { name: /^待ち 30 分/ }));
+    expect(other.parentElement?.nextElementSibling).toBe(detail());
+    expect(detail()).toHaveTextContent("#446 待ち 30 分（10:30〜11:00）");
   });
 
   it("focuses on a ticket over the span of its work, open down to its jobs, and goes back", async () => {
@@ -381,7 +394,7 @@ describe("TicketTimelinePage", () => {
     // The ticket itself is linked from the heading; only it is charted.
     const heading = await screen.findByRole("link", { name: "#445 Timeline" });
     expect(heading).toHaveAttribute("href", `${HUB}/tickets/445`);
-    expect(screen.queryByText("Other work")).not.toBeInTheDocument();
+    expect(screen.queryByText("#446 Other work")).not.toBeInTheDocument();
     for (const row of ["ワークフロー", "レビュー", "CI", "test"])
       expect(screen.getByText(row, { selector: ".timeline-label-text" })).toBeInTheDocument();
 
@@ -397,7 +410,7 @@ describe("TicketTimelinePage", () => {
     expect(within(screen.getByTestId("track-members:aiko")).queryAllByRole("img")).toEqual([]);
 
     await user.click(screen.getByRole("link", { name: "1 日全体へ戻る" }));
-    expect(await screen.findByText("Other work")).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "#446 Other work" })).toBeInTheDocument();
   });
 
   it("excludes the focused ticket's runs from other work when a pull is shared", async () => {
@@ -438,7 +451,11 @@ describe("TicketTimelinePage", () => {
     };
     // #445's reviews are runs too, but only its own work counts.
     expect(await mode("445")).toEqual(["ワークフローで進めた"]);
-    expect(await mode("447")).toEqual(["対話で進めた"]);
+    expect(await mode("447")).toEqual([]);
+    const interactive = (await screen.findByTestId(`track-${HUB}/tickets/447`)).parentElement!;
+    expect(within(interactive).getByText("対話")).toHaveClass("mantine-Badge-label");
+    const workflow = screen.getByTestId(`track-${HUB}/tickets/445`).parentElement!;
+    expect(within(workflow).queryByText("対話")).not.toBeInTheDocument();
   });
 
   it("shows both marks for a ticket worked on both ways, and none where only CI ran", () => {
@@ -455,7 +472,7 @@ describe("TicketTimelinePage", () => {
   it("keeps a span that reaches now up to date, but not a past one", async () => {
     const past = `?ticket=${encodeURIComponent(`${HUB}/tickets/446`)}&start=${at(10)}&end=${at(16)}`;
     renderWithProviders(<TicketTimelinePage />, { router: "memory", initialPath: `/${past}` });
-    await screen.findAllByText("Other work");
+    await screen.findAllByText("#446 Other work");
     vi.mocked(getTicketTimeline).mockClear();
     await vi.advanceTimersByTimeAsync(61000);
     expect(getTicketTimeline).not.toHaveBeenCalled();
@@ -464,7 +481,7 @@ describe("TicketTimelinePage", () => {
   it("refreshes the day that is still going on", async () => {
     vi.setSystemTime(new Date(2026, 6, 1, 15));
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });
-    await screen.findByText("Other work");
+    await screen.findByRole("link", { name: "#446 Other work" });
     vi.mocked(getTicketTimeline).mockClear();
     await vi.advanceTimersByTimeAsync(31000);
     expect(getTicketTimeline).toHaveBeenCalled();
@@ -558,5 +575,17 @@ describe("TicketTimelinePage", () => {
     vi.mocked(getTicketTimeline).mockResolvedValue({ ...TIMELINE, tickets: [] });
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });
     expect(await screen.findByText("この日に動いたチケットはありません。")).toBeInTheDocument();
+  });
+
+  it("uses the navigation name and shows loading and failure in the card", async () => {
+    vi.mocked(getTicketTimeline).mockRejectedValue(new Error("Unavailable"));
+    renderWithProviders(<TicketTimelinePage />, { router: "memory" });
+    expect(screen.getByRole("heading", { name: "タイムライン" })).toBeInTheDocument();
+    expect(document.title).toBe("タイムライン");
+    const loading = screen.getByRole("status");
+    expect(loading).toHaveTextContent("読み込");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Unavailable");
+    expect(alert.closest(".mantine-Card-root")).toBeInTheDocument();
   });
 });

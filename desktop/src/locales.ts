@@ -130,11 +130,9 @@ export const resources = {
         previous: "Previous period",
         next: "Next period",
         date: "Date",
-        title: "Ticket timeline",
         ticketColumn: "Ticket",
-        loading: "Loading the timeline...",
+        checkLegend: "Upstream checks",
         empty: "No ticket moved on this day.",
-        loadError: "Could not load the timeline",
         expand: "Open {{name}}",
         collapse: "Close {{name}}",
         rows: {
@@ -170,7 +168,6 @@ export const resources = {
         },
         mode: {
           workflow: "Worked on in workflow runs",
-          interactive: "Worked on interactively",
         },
         focus: {
           select: "Focus on {{name}}",
@@ -1645,11 +1642,9 @@ export const resources = {
         previous: "前の期間",
         next: "次の期間",
         date: "日付",
-        title: "チケットのタイムライン",
         ticketColumn: "チケット",
-        loading: "タイムラインを読み込んでいます...",
+        checkLegend: "上流のチェック",
         empty: "この日に動いたチケットはありません。",
-        loadError: "タイムラインの読み込みに失敗しました",
         expand: "{{name}} を開く",
         collapse: "{{name}} を閉じる",
         rows: {
@@ -1685,7 +1680,6 @@ export const resources = {
         },
         mode: {
           workflow: "ワークフローで進めた",
-          interactive: "対話で進めた",
         },
         focus: {
           select: "{{name}} に絞って見る",
