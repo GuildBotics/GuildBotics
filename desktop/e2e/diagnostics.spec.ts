@@ -187,7 +187,7 @@ test("sends a troubleshooting question through the real backend and reports the 
   expect(readFileSync(ctx.cliStubLog, "utf-8")).toBe("");
 });
 
-test("shows a recorded execution place on the list and detail cards", async ({ page }) => {
+test("keeps executions and their records readable at both widths", async ({ page }) => {
   // Earlier journeys leave system alerts whose bands push the card out of view once they load.
   await page.route("**/api/system-alerts", (route) => route.fulfill({ json: { alerts: [] } }));
   await page.setViewportSize({ width: 1280, height: 1000 });
@@ -211,28 +211,144 @@ test("shows a recorded execution place on the list and detail cards", async ({ p
       attributes: { runner: "hub-runner" },
     }),
   );
-  appendFileSync(
-    join(diagnosticsDir, "diagnostics.jsonl"),
-    JSON.stringify({
-      kind: "event",
-      type: "command.started",
-      trace_id: traceId,
-      source: "routine",
-      person_id: ctx.memberId,
-      command,
-      timestamp: startedAt,
-      attributes: {},
-      payload: {},
-    }) + "\n",
+  const longMessage =
+    "Compare the recorded command output with the previous execution before retrying the operation.";
+  const trace = {
+    trace_id: traceId,
+    source: "routine",
+    person_id: ctx.memberId,
+    command,
+  };
+  const started = {
+    ...trace,
+    kind: "event",
+    type: "command.started",
+    timestamp: startedAt,
+    attributes: { "target.label": "#42" },
+    payload: {},
+  };
+  const request = {
+    ...trace,
+    kind: "io",
+    type: "llm.request",
+    timestamp: new Date(Date.parse(startedAt) + 1000).toISOString(),
+    message: longMessage,
+    attributes: {},
+    payload: { effort: { resolved: "high" } },
+  };
+  appendFileSync(join(diagnosticsDir, "diagnostics.jsonl"), JSON.stringify(started) + "\n");
+  const sessions = join(diagnosticsDir, "sessions");
+  mkdirSync(sessions, { recursive: true });
+  writeFileSync(
+    join(sessions, `${traceId}.jsonl`),
+    [started, request].map((record) => JSON.stringify(record)).join("\n") + "\n",
   );
 
   await page.goto("/diagnostics?tab=executions");
-  const card = page.getByRole("button", { name: new RegExp(command) });
+  const card = page.locator(".diagnostics-list").getByRole("button", { name: new RegExp(command) });
   await expect(card.getByText("Hub", { exact: true })).toBeInViewport();
+  await expect(card.getByText("Local Agent", { exact: true })).toBeVisible();
   const detail = page.waitForResponse((response) =>
     response.url().endsWith(`/diagnostics/traces/${traceId}`),
   );
   await card.click();
   expect((await detail).ok()).toBe(true);
-  await expect(page.locator(".exec-summary").getByText("Hub", { exact: true })).toBeInViewport();
+  const summary = page.locator(".exec-summary");
+  await expect(summary.getByText("Hub", { exact: true })).toBeInViewport();
+  await expect(summary.getByText("Local Agent", { exact: true })).toBeVisible();
+
+  const timeline = page.locator(".exec-timeline");
+  const effort = timeline.getByRole("button", { name: /Effort High/ });
+  await expect(effort.getByText(longMessage)).toBeVisible();
+  const directory = process.env.GUILDBOTICS_SCREENSHOT_DIR;
+  const capture = async (screen: string, width: number) => {
+    if (!directory) return;
+    mkdirSync(directory, { recursive: true });
+    await page.screenshot({
+      path: join(directory, `diagnostics-${screen}-${width}.png`),
+      animations: "disabled",
+      caret: "hide",
+      style:
+        '[aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
+      mask: [
+        page.locator(".secret, .mantine-PasswordInput-input"),
+        page.getByLabel("Private key (PEM)", { exact: true }),
+      ],
+    });
+  };
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    const listBounds = (await card.boundingBox())!;
+    const detailBounds = (await summary.boundingBox())!;
+    if (width === 1024) {
+      expect(detailBounds.y).toBeGreaterThan(listBounds.y + listBounds.height);
+    } else {
+      expect(detailBounds.x).toBeGreaterThan(listBounds.x + listBounds.width);
+    }
+    const rows = await timeline.getByRole("button").evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const message = button.children[3].getBoundingClientRect();
+        const chevron = button.children[4].getBoundingClientRect();
+        return {
+          height: button.getBoundingClientRect().height,
+          x: message.x,
+          width: message.width,
+          chevronX: chevron.x,
+        };
+      }),
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toEqual(rows[1]);
+    expect(rows[0].width).toBeGreaterThan(190);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await capture("executions", width);
+  }
+  if (directory) {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "dark");
+    await capture("executions-dark", 1024);
+    await page.emulateMedia({ colorScheme: "light" });
+  }
+  await effort.press("Enter");
+  await expect(page.getByRole("dialog").getByText(longMessage)).toBeVisible();
+
+  if (directory) {
+    const documents = join(ctx.workspaceDir, ".guildbotics", "state", "documents");
+    const audits = join(documents, "memory_events");
+    mkdirSync(audits, { recursive: true });
+    writeFileSync(
+      join(audits, "layout.jsonl"),
+      ["record", "touch"]
+        .map((action, index) =>
+          JSON.stringify({
+            kind: "memory",
+            type: `memory.${action}`,
+            timestamp: new Date(Date.parse(startedAt) - 1000 * index).toISOString(),
+            person_id: ctx.memberId,
+            attributes: {
+              "memory.action": action,
+              "memory.doc_id": "test-note",
+              "memory.scope": "team",
+            },
+            payload: {
+              title: "Check the deployment report",
+              summary: "Compare the report with the verified build.",
+            },
+          }),
+        )
+        .join("\n") + "\n",
+    );
+    await page.goto("/diagnostics?tab=memory");
+    await expect(page.getByRole("heading", { name: "Check the deployment report" })).toBeVisible();
+    for (const width of [1440, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      await capture("memory", width);
+    }
+    await page.getByRole("tab", { name: "Settings" }).click();
+    await expect(page.getByRole("combobox", { name: "Detail", exact: true })).toBeVisible();
+    for (const width of [1440, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      await capture("settings", width);
+    }
+  }
 });
