@@ -824,8 +824,12 @@ export const en = {
   "ci.settings.versionMatches": "Hub version ({{version}})",
   "ci.settings.versionMismatch": "Version differs from the Hub ({{version}})",
   "ci.settings.runnerMissingImages": "Missing images for {{cpu}}: {{images}}",
+  "ci.settings.hostKey": "On the runner machine, first connect once with",
+  "ci.settings.hostKeyCommand": "ssh <SSH destination>",
+  "ci.settings.hostKeyAccept":
+    "and accept the Hub's host key. Use an unencrypted key or an unlocked ssh-agent.",
   "ci.settings.forwarding":
-    "First, forward this Hub's port over SSH. From a checkout on the runner machine, run",
+    "Then forward this Hub's port over SSH. From a checkout on the runner machine, run",
   "ci.settings.forwardingCommand":
     "sh scripts/hub-forward.sh install --hub <SSH destination> --port <port>",
   "ci.settings.forwardingWindows":

@@ -133,6 +133,24 @@ const RUNNING = {
 };
 
 describe("CI settings", () => {
+  it.each([
+    ["en", "Add runner", "ssh <SSH destination>", "host key", "--hub <SSH destination>"],
+    ["ja", "ランナーを追加", "ssh <SSH の接続先>", "ホスト鍵", "--hub <SSH の接続先>"],
+  ] as const)(
+    "lists the host key step before forwarding when adding a runner in %s",
+    async (language, button, ssh, hostKey, forward) => {
+      fakeApi({ ...SHELL, "GET /api/v1/admin/ci": json(200, CI) });
+      renderApp("/settings/repositories/ci", language);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: button }));
+      const steps = within(screen.getByRole("dialog", { name: button })).getAllByRole("listitem");
+      expect(steps).toHaveLength(4);
+      expect(within(steps[0]).getByText(ssh)).toBeInTheDocument();
+      expect(steps[0]).toHaveTextContent(hostKey);
+      expect(steps[1]).toHaveTextContent(`sh scripts/hub-forward.sh install ${forward}`);
+      expect(steps[2]).toHaveTextContent("guildbotics runner join");
+    },
+  );
   it("shows the blocked job, runner and resource shortfall, and reports unknown capacity", async () => {
     const resource_wait = {
       attempt_id: "att_waiting",

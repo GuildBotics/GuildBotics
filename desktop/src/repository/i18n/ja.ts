@@ -828,8 +828,12 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.versionMatches": "Hub と同じ版（{{version}}）",
   "ci.settings.versionMismatch": "Hub と版が異なる（{{version}}）",
   "ci.settings.runnerMissingImages": "{{cpu}} 向けの不足イメージ: {{images}}",
+  "ci.settings.hostKey": "先に、ランナーにするマシンで一度",
+  "ci.settings.hostKeyCommand": "ssh <SSH の接続先>",
+  "ci.settings.hostKeyAccept":
+    "で接続し、Hub のホスト鍵を受け入れる。鍵は暗号化していないものか、ロックを解除した ssh-agent を使う。",
   "ci.settings.forwarding":
-    "先に、この Hub のポートを SSH で転送する。ランナーにするマシンのチェックアウトで実行",
+    "次に、この Hub のポートを SSH で転送する。ランナーにするマシンのチェックアウトで実行",
   "ci.settings.forwardingCommand":
     "sh scripts/hub-forward.sh install --hub <SSH の接続先> --port <ポート>",
   "ci.settings.forwardingWindows":

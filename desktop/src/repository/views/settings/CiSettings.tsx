@@ -283,6 +283,10 @@ function RunnerList({ runner }: { runner: Settings["runner"] }) {
       >
         <Stack component="ol" gap="sm" ps="lg" my={0}>
           <Text component="li" size="sm">
+            {t("ci.settings.hostKey")} <code>{t("ci.settings.hostKeyCommand")}</code>{" "}
+            {t("ci.settings.hostKeyAccept")}
+          </Text>
+          <Text component="li" size="sm">
             {t("ci.settings.forwarding")} <code>{t("ci.settings.forwardingCommand")}</code>{" "}
             {t("ci.settings.forwardingWindows")}
           </Text>
