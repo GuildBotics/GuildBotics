@@ -1,11 +1,13 @@
 // The ticket timeline: each ticket that moved on a day as a Gantt chart, its
 // waits left as the blank between bars and spelled out when selected.
-import { Alert, Card, Group, Loader, Stack, Text, Title } from "@mantine/core";
+import { Card, Stack, Text, Tooltip } from "@mantine/core";
+import { useElementSize } from "@mantine/hooks";
 import { useQuery } from "@tanstack/react-query";
-import { Bot, ChevronDown, ChevronLeft, ChevronRight, MessageSquare } from "lucide-react";
+import { Bot, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import {
+  Fragment,
+  useEffect,
   useMemo,
-  useRef,
   useState,
   type CSSProperties,
   type MouseEvent,
@@ -23,7 +25,10 @@ import {
   type TicketTimelineTicket,
 } from "../api/client";
 import { DateNav, addDays, startOfLocalDay } from "./DateNav";
+import { ErrorMessage, Loading, MemberAvatar, StateBadge } from "../repository/components/common";
+import { useT } from "../repository/i18n";
 import { inAppPath } from "../repository/router/routes";
+import { Header } from "../ui/Header";
 import { WorkspaceLink } from "../ui/workspaceLinks";
 import {
   attemptBar,
@@ -40,15 +45,17 @@ import {
 } from "./gaps";
 import { focusSpan, ticks, tickLabel } from "./scale";
 
-const MEMBER_COLORS = ["blue", "grape", "teal", "orange", "pink", "cyan", "lime", "indigo"];
+const CHECK_LEGEND = ["success", "failure", "in_progress", "cancelled"] as const;
+const MIN_BAR_WIDTH = 8;
 
 type Names = Map<string, string>;
-type Selection = { ticket: number; gap: number };
+type Selection = { row: string; ticket: string; start: number };
 type Row = {
   key: string;
   ticket: number;
   depth: number;
   label: ReactNode;
+  modes?: TicketTimelineBar["mode"][];
   bars: TimedBar[];
   toggle?: { open: boolean; name: string; onToggle: () => void };
   /** The bars of the rows under it laid over each other: unlabelled, as they overlap. */
@@ -70,6 +77,14 @@ export function focusSearch(ticket: TicketTimelineTicket, now: number): string {
 
 export function TicketTimelinePage() {
   const { t, i18n } = useTranslation();
+  const title = t("app.nav.timeline");
+  useEffect(() => {
+    const previousTitle = document.title;
+    document.title = title;
+    return () => {
+      document.title = previousTitle;
+    };
+  }, [title]);
   const [params] = useSearchParams();
   const [day, setDay] = useState(() => startOfLocalDay(new Date()));
   // A ticket's name focuses the chart on that ticket, over the span of its work.
@@ -96,61 +111,67 @@ export function TicketTimelinePage() {
   const ticket = focused ? timeline.data?.tickets.find((item) => item.url === focus) : undefined;
   return (
     <Stack className="timeline-page" gap="lg">
-      <Title order={2}>{t("timeline.title")}</Title>
-      <Card className="timeline-card" withBorder radius="md" p="lg">
-        {focused ? (
-          <div className="timeline-header">
-            <Link to="?" className="timeline-back">
-              <ChevronLeft size={16} aria-hidden />
-              {t("timeline.focus.back")}
-            </Link>
-            {ticket ? (
-              <span className="timeline-focus-title">
-                <ItemLink url={ticket.url} label={ticket.label} title={ticket.title} />
-              </span>
-            ) : null}
-            <Text size="sm" c="dimmed">
-              {t("timeline.focus.period", {
-                start: clock(span.start, 0),
-                end: clock(span.end, 0),
-              })}
-            </Text>
-          </div>
-        ) : (
-          <div className="timeline-header">
-            <DateNav
-              label={day.toLocaleDateString(locale, {
-                year: "numeric",
-                month: "short",
-                day: "numeric",
-                weekday: "short",
-              })}
-              value={day}
-              onShift={(direction) => setDay((current) => addDays(current, direction))}
-              onSelect={(next) => setDay(startOfLocalDay(next))}
-            />
-            {timeline.data?.summary ? (
-              <dl className="timeline-summary">
-                {(
-                  [
-                    ["moved", timeline.data.tickets.length],
-                    ["closed", timeline.data.summary.closed_tickets],
-                    ["merged", timeline.data.summary.merged_pulls],
-                  ] as const
-                ).map(([key, count]) => (
-                  <div key={key}>
-                    <dt>{t(`timeline.summary.${key}`)}</dt>
-                    <dd>{count}</dd>
-                  </div>
-                ))}
-              </dl>
-            ) : null}
-          </div>
-        )}
+      <Header
+        title={title}
+        meta={
+          focused ? (
+            <div className="timeline-header">
+              <Link to="?" className="timeline-back">
+                <ChevronLeft size={16} aria-hidden />
+                {t("timeline.focus.back")}
+              </Link>
+              {ticket ? (
+                <Text size="sm" className="timeline-focus-title">
+                  <ItemLink url={ticket.url} label={ticket.label} title={ticket.title} />
+                </Text>
+              ) : null}
+              <Text size="sm" c="dimmed">
+                {t("timeline.focus.period", {
+                  start: clock(span.start, 0),
+                  end: clock(span.end, 0),
+                })}
+              </Text>
+            </div>
+          ) : (
+            <div className="timeline-header">
+              <DateNav
+                label={day.toLocaleDateString(locale, {
+                  year: "numeric",
+                  month: "short",
+                  day: "numeric",
+                  weekday: "short",
+                })}
+                value={day}
+                onShift={(direction) => setDay((current) => addDays(current, direction))}
+                onSelect={(next) => setDay(startOfLocalDay(next))}
+              />
+              {timeline.data?.summary ? (
+                <dl className="timeline-summary">
+                  {(
+                    [
+                      ["moved", timeline.data.tickets.length],
+                      ["closed", timeline.data.summary.closed_tickets],
+                      ["merged", timeline.data.summary.merged_pulls],
+                    ] as const
+                  ).map(([key, count]) => (
+                    <div key={key}>
+                      <Text component="dt" size="xs" c="dimmed">
+                        {t(`timeline.summary.${key}`)}
+                      </Text>
+                      <Text component="dd" size="sm" fw={600}>
+                        {count}
+                      </Text>
+                    </div>
+                  ))}
+                </dl>
+              ) : null}
+            </div>
+          )
+        }
+      />
+      <Card p="lg">
         {timeline.error ? (
-          <Alert color="danger" title={t("timeline.loadError")}>
-            {timeline.error.message}
-          </Alert>
+          <ErrorMessage error={timeline.error} />
         ) : timeline.data ? (
           <TimelineChart
             key={`${range.start.toISOString()}/${focus ?? ""}`}
@@ -160,10 +181,7 @@ export function TicketTimelinePage() {
             focus={focused ? focus : null}
           />
         ) : (
-          <Group>
-            <Loader size="sm" />
-            <Text size="sm">{t("timeline.loading")}</Text>
-          </Group>
+          <Loading />
         )}
       </Card>
     </Stack>
@@ -286,9 +304,9 @@ function percent(time: number, day: Span): number {
   return Math.min(100, Math.max(0, ratio * 100));
 }
 
-function spanStyle(span: Span, day: Span): CSSProperties {
+function spanStyle(span: Span, day: Span, minPercent = 0.2): CSSProperties {
   const left = percent(span.start, day);
-  return { left: `${left}%`, width: `${Math.max(0.2, percent(span.end, day) - left)}%` };
+  return { left: `${left}%`, width: `${Math.max(minPercent, percent(span.end, day) - left)}%` };
 }
 
 function TimelineChart({
@@ -305,18 +323,9 @@ function TimelineChart({
   focus: string | null;
 }) {
   const { t } = useTranslation();
+  const { ref: trackHead, width: trackWidth } = useElementSize<HTMLDivElement>();
   const names: Names = useMemo(
     () => new Map(data.members.map((member) => [member.person_id, member.name])),
-    [data.members],
-  );
-  const colors = useMemo(
-    () =>
-      new Map(
-        data.members.map((member, index) => [
-          member.person_id,
-          MEMBER_COLORS[index % MEMBER_COLORS.length],
-        ]),
-      ),
     [data.members],
   );
   const tickets = useMemo(
@@ -340,10 +349,7 @@ function TimelineChart({
       ),
   );
   const [selected, setSelected] = useState<Selection | null>(null);
-  const [hovered, setHovered] = useState<Selection | null>(null);
-  const chart = useRef<HTMLDivElement>(null);
-  const active = hovered ?? selected;
-  const activeGap = active ? tickets[active.ticket]?.gaps[active.gap] : undefined;
+  const [hovered, setHovered] = useState<{ ticket: number; gap: number } | null>(null);
 
   const toggle = (key: string, name: string): Row["toggle"] => ({
     open: open.has(key),
@@ -375,20 +381,14 @@ function TimelineChart({
       key,
       ticket: index,
       depth: 0,
-      label: (
-        <>
-          <ModeIcons t={t} ticket={ticket} day={day} />
-          {focus ? (
-            <>
-              <strong>{ticket.label}</strong> {ticket.title}
-            </>
-          ) : (
-            <Link to={`?${focusSearch(ticket, now)}`} title={t("timeline.focus.select", { name })}>
-              <strong>{ticket.label}</strong> {ticket.title}
-            </Link>
-          )}
-        </>
+      label: focus ? (
+        name
+      ) : (
+        <Link to={`?${focusSearch(ticket, now)}`} title={t("timeline.focus.select", { name })}>
+          {name}
+        </Link>
       ),
+      modes: workModes(ticket, day),
       bars,
       toggle: toggle(key, name),
       summary: true,
@@ -490,26 +490,58 @@ function TimelineChart({
 
   if (focus && tickets.length) rows.push(...memberRows(t, data, tickets[0].ticket, day));
 
+  const selectedTicket = tickets.findIndex(({ ticket }) => ticket.url === selected?.ticket);
+  const selectedGap = rows.some((row) => row.ticket === selectedTicket && row.key === selected?.row)
+    ? tickets[selectedTicket]?.gaps.find((gap) => gap.start === selected?.start)
+    : undefined;
+  const activeGap = hovered ? tickets[hovered.ticket]?.gaps[hovered.gap] : selectedGap;
+  const activeTicket = hovered?.ticket ?? selectedTicket;
+  const hasChecks = tickets.some(({ bars }) =>
+    bars.some((bar) => bar.kind === "upstreamCheck" && shows(bar, day)),
+  );
+
   /** The gap of `gaps` under the pointer: the gap button it is on, or the one at its time. */
   const gapUnder = (event: MouseEvent<HTMLDivElement>, gaps: Gap[]) => {
     const own = (event.target as HTMLElement).dataset.gap;
-    if (own) return Number(own.split(":")[1]);
+    if (own !== undefined) return Number(own);
     const box = event.currentTarget.getBoundingClientRect();
     const ratio = (event.clientX - box.left) / Math.max(1, box.width);
     return gapAt(gaps, day.start + ratio * (day.end - day.start));
   };
-  if (!tickets.length) return <Text c="dimmed">{t("timeline.empty")}</Text>;
+  if (!tickets.length)
+    return (
+      <Text size="sm" c="dimmed">
+        {t("timeline.empty")}
+      </Text>
+    );
   return (
-    <>
-      <div className="timeline-chart" ref={chart}>
+    <Stack gap="sm">
+      {hasChecks && (
+        <div className="timeline-legend">
+          <Text size="xs" c="dimmed">
+            {t("timeline.checkLegend")}
+          </Text>
+          {CHECK_LEGEND.map((outcome) => (
+            <Text key={outcome} component="span" size="xs">
+              <span
+                className="timeline-check timeline-legend-swatch"
+                data-outcome={outcome}
+                aria-hidden
+              />
+              {t(`timeline.outcome.${outcome}`)}
+            </Text>
+          ))}
+        </div>
+      )}
+      <div className="timeline-chart">
         <div className="timeline-row timeline-row-head">
           <div className="timeline-label">{t("timeline.ticketColumn")}</div>
-          <div className="timeline-track timeline-track-head">
+          <div className="timeline-track timeline-track-head" ref={trackHead}>
             {scale.times.map((time) => (
               <span
                 key={time}
                 className="timeline-time-tick"
-                style={{ left: `${percent(time, day)}%` }}
+                style={{ left: `clamp(3ch, ${percent(time, day)}%, 100% - 3ch)` }}
               >
                 {tickLabel(time, scale.step)}
               </span>
@@ -517,156 +549,172 @@ function TimelineChart({
           </div>
         </div>
         {rows.map((row) => {
-          const gaps = tickets[row.ticket]?.gaps ?? [];
+          const item = tickets[row.ticket];
+          const gaps = item?.gaps ?? [];
           const visible = row.bars.filter((bar) => shows(bar, day));
-          const lanes = row.stack ? barLanes(visible) : [visible];
+          const lanes = row.stack ? barLanes(visible, day, trackWidth) : [visible];
+          const hasDetail = row.ticket === selectedTicket && row.key === selected?.row;
+          const selectGap = (gap: Gap) => {
+            setHovered(null);
+            setSelected({ row: row.key, ticket: item.ticket.url, start: gap.start });
+          };
           return (
-            <div
-              key={row.key}
-              className={row.depth === 0 ? "timeline-row timeline-row-ticket" : "timeline-row"}
-            >
-              <div className="timeline-label" style={{ paddingLeft: 8 + row.depth * 16 }}>
-                {row.toggle ? (
-                  <button
-                    type="button"
-                    className="timeline-toggle"
-                    aria-expanded={row.toggle.open}
-                    aria-label={t(row.toggle.open ? "timeline.collapse" : "timeline.expand", {
-                      name: row.toggle.name,
-                    })}
-                    onClick={row.toggle.onToggle}
-                  >
-                    {row.toggle.open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                  </button>
-                ) : (
-                  <span className="timeline-toggle-space" />
-                )}
-                <span className="timeline-label-text">{row.label}</span>
-              </div>
+            <Fragment key={`${item?.ticket.url ?? ""}:${row.key}`}>
               <div
-                className="timeline-track"
-                style={row.stack ? { minHeight: 12 + 24 * lanes.length } : undefined}
-                data-testid={`track-${row.key}`}
-                onMouseMove={(event) => {
-                  const gap = gapUnder(event, gaps);
-                  setHovered(gap < 0 ? null : { ticket: row.ticket, gap });
-                }}
-                onMouseLeave={() => setHovered(null)}
-                onClick={(event) => {
-                  const gap = gapUnder(event, gaps);
-                  if (gap >= 0) setSelected({ ticket: row.ticket, gap });
-                }}
+                className={row.depth === 0 ? "timeline-row timeline-row-ticket" : "timeline-row"}
               >
-                {scale.times.map((time) => (
-                  <span
-                    key={time}
-                    className="timeline-grid"
-                    style={{ left: `${percent(time, day)}%` }}
-                  />
-                ))}
-                {activeGap ? (
-                  <div
-                    className={`timeline-gap-band${active?.ticket === row.ticket ? " timeline-gap-band-strong" : ""}${activeGap.mergeHost ? " timeline-gap-merge" : ""}`}
-                    style={spanStyle(activeGap, day)}
-                  />
-                ) : null}
-                {row.depth === 0
-                  ? gaps.map((gap, index) => (
-                      <button
-                        type="button"
-                        key={gap.start}
-                        className={
-                          gap.mergeHost ? "timeline-gap timeline-gap-merge" : "timeline-gap"
-                        }
-                        data-gap={`${row.ticket}:${index}`}
-                        style={spanStyle(gap, day)}
-                        aria-pressed={selected?.ticket === row.ticket && selected.gap === index}
-                        aria-label={gapLines(
-                          t,
-                          gap,
-                          tickets[row.ticket].ticket,
-                          names,
-                          tickets[row.ticket].bars,
-                        ).join(" ")}
-                        onFocus={() => {
-                          // Tab moves the selection away from a resting pointer.
-                          setHovered(null);
-                          setSelected({ ticket: row.ticket, gap: index });
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key !== "Escape") return;
-                          setSelected(null);
-                          event.currentTarget.blur();
-                        }}
-                      />
-                    ))
-                  : null}
-                {row.milestones
-                  ?.filter((milestone) => shows({ start: milestone.at, end: milestone.at }, day))
-                  .map((milestone) => (
+                <div className="timeline-label" style={{ paddingLeft: 8 + row.depth * 16 }}>
+                  {row.toggle ? (
+                    <button
+                      type="button"
+                      className="timeline-toggle"
+                      aria-expanded={row.toggle.open}
+                      aria-label={t(row.toggle.open ? "timeline.collapse" : "timeline.expand", {
+                        name: row.toggle.name,
+                      })}
+                      onClick={row.toggle.onToggle}
+                    >
+                      {row.toggle.open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    </button>
+                  ) : (
+                    <span className="timeline-toggle-space" />
+                  )}
+                  <span className="timeline-label-text">{row.label}</span>
+                  {row.modes && <ModeMarks t={t} modes={row.modes} />}
+                </div>
+                <div
+                  className="timeline-track"
+                  style={row.stack ? { minHeight: 12 + 24 * lanes.length } : undefined}
+                  data-testid={`track-${row.key}`}
+                  onMouseMove={(event) => {
+                    const gap = gapUnder(event, gaps);
+                    setHovered(gap < 0 ? null : { ticket: row.ticket, gap });
+                  }}
+                  onMouseLeave={() => setHovered(null)}
+                  onClick={(event) => {
+                    const gap = gapUnder(event, gaps);
+                    if (gap >= 0) selectGap(gaps[gap]);
+                  }}
+                >
+                  {scale.times.map((time) => (
                     <span
-                      key={milestone.at}
-                      className="timeline-milestone"
-                      role="img"
-                      aria-label={milestone.label}
-                      title={milestone.label}
-                      style={{ left: `${percent(milestone.at, day)}%` }}
+                      key={time}
+                      className="timeline-grid"
+                      style={{ left: `${percent(time, day)}%` }}
                     />
                   ))}
-                {/* Only what the span shows: earlier work stays for the gaps' words. */}
-                {lanes.flatMap((lane, index) =>
-                  lane.map((bar) => {
-                    const label = barText(t, bar, names, day.start);
-                    const color = colors.get(bar.person_id);
-                    return (
-                      <div
-                        key={
-                          bar.checkId ??
-                          `${bar.kind}:${bar.start}:${bar.person_id}:${bar.job ?? ""}`
-                        }
-                        className={`timeline-bar${bar.job ? " timeline-bar-job" : ""}${bar.kind === "upstreamCheck" ? " timeline-bar-upstream" : ""}`}
-                        data-outcome={bar.kind === "upstreamCheck" ? bar.outcome : undefined}
-                        style={{
-                          ...spanStyle(bar, day),
-                          ...(row.stack ? { top: 6 + 24 * index, height: 20, bottom: "auto" } : {}),
-                          ...(color ? { background: `var(--mantine-color-${color}-filled)` } : {}),
-                        }}
-                        title={label}
-                        aria-label={label}
+                  {activeGap ? (
+                    <div
+                      className={`timeline-gap-band${activeTicket === row.ticket ? " timeline-gap-band-strong" : ""}${activeGap.mergeHost ? " timeline-gap-merge" : ""}`}
+                      style={spanStyle(activeGap, day)}
+                    />
+                  ) : null}
+                  {row.depth === 0
+                    ? gaps.map((gap, index) => (
+                        <button
+                          type="button"
+                          key={gap.start}
+                          className={
+                            gap.mergeHost ? "timeline-gap timeline-gap-merge" : "timeline-gap"
+                          }
+                          data-gap={index}
+                          style={spanStyle(gap, day)}
+                          aria-pressed={selectedTicket === row.ticket && selectedGap === gap}
+                          aria-label={gapLines(t, gap, item.ticket, names, item.bars).join(" ")}
+                          onFocus={() => selectGap(gap)}
+                          onKeyDown={(event) => {
+                            if (event.key !== "Escape") return;
+                            setHovered(null);
+                            setSelected(null);
+                            event.currentTarget.blur();
+                          }}
+                        />
+                      ))
+                    : null}
+                  {row.milestones
+                    ?.filter((milestone) => shows({ start: milestone.at, end: milestone.at }, day))
+                    .map((milestone) => (
+                      <span
+                        key={milestone.at}
+                        className="timeline-milestone"
                         role="img"
-                      >
-                        {row.summary ? null : (
-                          <span>
-                            {bar.job
-                              ? (bar.runner ?? bar.job)
-                              : (names.get(bar.person_id) ?? bar.person_id)}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  }),
-                )}
+                        aria-label={milestone.label}
+                        title={milestone.label}
+                        style={{ left: `${percent(milestone.at, day)}%` }}
+                      />
+                    ))}
+                  {/* Only what the span shows: earlier work stays for the gaps' words. */}
+                  {lanes.flatMap((lane, index) =>
+                    lane.map((bar) => {
+                      const label = barText(t, bar, names, day.start);
+                      const key =
+                        bar.checkId ?? `${bar.kind}:${bar.start}:${bar.person_id}:${bar.job ?? ""}`;
+                      const { left, width } = spanStyle(bar, day, 0);
+                      const mark = (
+                        <div
+                          key={key}
+                          className={`timeline-bar${bar.kind === "upstreamCheck" ? " timeline-check" : ""}`}
+                          data-outcome={bar.kind === "upstreamCheck" ? bar.outcome : undefined}
+                          style={{
+                            left: `min(${left}, 100% - ${MIN_BAR_WIDTH}px)`,
+                            minWidth: MIN_BAR_WIDTH,
+                            width,
+                            ...(row.stack
+                              ? { top: 6 + 24 * index, height: 20, bottom: "auto" }
+                              : {}),
+                          }}
+                          title={row.summary ? label : undefined}
+                          aria-label={label}
+                          tabIndex={row.summary ? undefined : 0}
+                          role="img"
+                        >
+                          {row.summary ? null : (
+                            <span>
+                              {bar.job
+                                ? (bar.runner ?? bar.job)
+                                : (names.get(bar.person_id) ?? bar.person_id)}
+                            </span>
+                          )}
+                        </div>
+                      );
+                      return row.summary ? (
+                        mark
+                      ) : (
+                        <Tooltip
+                          key={key}
+                          label={label}
+                          events={{ hover: true, focus: true, touch: true }}
+                        >
+                          {mark}
+                        </Tooltip>
+                      );
+                    }),
+                  )}
+                </div>
               </div>
-            </div>
+              {hasDetail && selectedGap && (
+                <div
+                  className="timeline-gap-detail"
+                  role="status"
+                  aria-label={t("timeline.gap.region")}
+                >
+                  {gapLines(t, selectedGap, item.ticket, names, item.bars).map((line, index) => (
+                    <Text
+                      key={index}
+                      size={index === 0 ? "sm" : "xs"}
+                      c={index === 0 ? undefined : "dimmed"}
+                      fw={index === 0 ? 600 : undefined}
+                    >
+                      {index === 0 ? `${item.ticket.label} ${line}` : line}
+                    </Text>
+                  ))}
+                </div>
+              )}
+            </Fragment>
           );
         })}
       </div>
-      <div className="timeline-gap-detail" role="status" aria-label={t("timeline.gap.region")}>
-        {activeGap && active
-          ? gapLines(
-              t,
-              activeGap,
-              tickets[active.ticket].ticket,
-              names,
-              tickets[active.ticket].bars,
-            ).map((line, index) => (
-              <Text key={index} size="sm" fw={index === 0 ? 700 : undefined}>
-                {index === 0 ? `${tickets[active.ticket].ticket.label} ${line}` : line}
-              </Text>
-            ))
-          : null}
-      </div>
-    </>
+    </Stack>
   );
 }
 
@@ -703,28 +751,49 @@ export function memberRows(
         ]),
       ].map((bar) => ({ ...bar, on: other.label })),
     );
-  const names = new Map(data.members.map((member) => [member.person_id, member.name]));
+  const members = new Map(data.members.map((member) => [member.person_id, member]));
   return [
     { key: "members", ticket: -1, depth: 0, label: t("timeline.rows.others"), bars: [] },
-    ...people.map((person) => ({
-      key: `members:${person}`,
-      ticket: -1,
-      depth: 1,
-      label: t("timeline.rows.elsewhere", { name: names.get(person) ?? person }),
-      bars: elsewhere.filter((bar) => bar.person_id === person),
-    })),
+    ...people.map((person) => {
+      const member = members.get(person);
+      const name = member?.name ?? person;
+      return {
+        key: `members:${person}`,
+        ticket: -1,
+        depth: 1,
+        label: (
+          <span className="timeline-member">
+            <MemberAvatar
+              name={name}
+              kind={member?.person_type === "agent" ? "agent" : undefined}
+            />
+            <span className="timeline-label-text" title={name}>
+              {t("timeline.rows.elsewhere", { name })}
+            </span>
+          </span>
+        ),
+        bars: elsewhere.filter((bar) => bar.person_id === person),
+      };
+    }),
   ];
 }
 
-/** Give overlapping upstream runs their own lanes so each remains visible. */
-function barLanes(bars: TimedBar[]): TimedBar[][] {
-  const lanes: TimedBar[][] = [];
+/** Allow room for the minimum rendered width when stacking upstream checks. */
+function barLanes(bars: TimedBar[], day: Span, trackWidth: number): TimedBar[][] {
+  const minimum = trackWidth ? (100 * MIN_BAR_WIDTH) / trackWidth : 0;
+  const lanes: { bars: TimedBar[]; end: number }[] = [];
   for (const bar of [...bars].sort((a, b) => a.start - b.start || a.end - b.end)) {
-    const lane = lanes.find((lane) => lane.at(-1)!.end < bar.start);
-    if (lane) lane.push(bar);
-    else lanes.push([bar]);
+    const start = Math.min(percent(bar.start, day), 100 - minimum);
+    const end = Math.max(start + minimum, percent(bar.end, day));
+    const lane = lanes.find((lane) => lane.end < start);
+    if (lane) {
+      lane.bars.push(bar);
+      lane.end = end;
+    } else {
+      lanes.push({ bars: [bar], end });
+    }
   }
-  return lanes;
+  return lanes.map((lane) => lane.bars);
 }
 
 function jobBars(attempts: TicketTimelineAttempt[], now: number): TimedBar[] {
@@ -746,31 +815,27 @@ export function workModes(ticket: TicketTimelineTicket, day: Span): TicketTimeli
   );
 }
 
-function ModeIcons({ t, ticket, day }: { t: TFunction; ticket: TicketTimelineTicket; day: Span }) {
-  return workModes(ticket, day).map((mode) => {
-    const label = t(`timeline.mode.${mode}`);
-    const Icon = mode === "interactive" ? MessageSquare : Bot;
-    return (
+function ModeMarks({ t, modes }: { t: TFunction; modes: TicketTimelineBar["mode"][] }) {
+  const repoT = useT();
+  const workflow = t("timeline.mode.workflow");
+  return (
+    <span className="timeline-modes">
       <span
-        key={mode}
-        role="img"
-        aria-label={label}
-        title={label}
-        className={`timeline-mode timeline-mode-${mode}`}
+        className="timeline-mode-workflow"
+        title={modes.includes("workflow") ? workflow : undefined}
       >
-        <Icon size={14} aria-hidden />
+        {modes.includes("workflow") && <Bot size={14} role="img" aria-label={workflow} />}
       </span>
-    );
-  });
+      {modes.includes("interactive") && (
+        <StateBadge tone="info">{repoT("board.interactive")}</StateBadge>
+      )}
+    </span>
+  );
 }
 
 function ItemLink({ url, label, title }: { url: string; label: string; title: string }) {
   const path = inAppPath(url);
-  const text = (
-    <>
-      <strong>{label}</strong> {title}
-    </>
-  );
+  const text = `${label} ${title}`;
   return path ? (
     <WorkspaceLink to={path} title={`${label} ${title}`}>
       {text}
