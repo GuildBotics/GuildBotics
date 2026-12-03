@@ -65,7 +65,7 @@ for (const width of [1440, 1024]) {
                   mode: "workflow",
                   title: "Run the tests",
                   started_at: at("07:55"),
-                ended_at: at("08:03"),
+                  ended_at: at("08:03"),
                   outcome: "done",
                 },
               ],
@@ -210,5 +210,52 @@ for (const width of [1440, 1024]) {
         path: join(directory, `task-flow-${width}.png`),
       });
     }
+
+    // A normal work session is only a few pixels wide at the scale of a day.
+    // A check can also finish instantaneously at the edge of the selected span.
+    const dayEnd = at("08:15");
+    const dayStart = "2026-10-15T08:15:00Z";
+    timeline.tickets[0].pulls[0].upstream!.checks.push(
+      {
+        id: "44",
+        name: "cached",
+        status: "completed",
+        conclusion: "skipped",
+        started_at: at("08:10"),
+        completed_at: at("08:10"),
+      },
+      {
+        id: "45",
+        name: "docs-only",
+        status: "completed",
+        conclusion: "skipped",
+        started_at: dayEnd,
+        completed_at: dayEnd,
+      },
+    );
+    await page.goto(
+      `/workspaces/acme/timeline?${new URLSearchParams({ ticket, start: dayStart, end: dayEnd })}`,
+    );
+    const shortChecks = [
+      success,
+      ...["cached", "docs-only"].map((name) =>
+        host.getByRole("img", { name: new RegExp(`${name}.*skipped`) }),
+      ),
+    ];
+    for (const bar of [memberBar, ...shortChecks]) {
+      await expect(bar).toBeVisible();
+      const bounds = (await bar.boundingBox())!;
+      const trackRight = await bar.evaluate(
+        (mark) => mark.closest(".timeline-track")!.getBoundingClientRect().right,
+      );
+      expect.soft(bounds.width).toBeGreaterThanOrEqual(8);
+      expect.soft(bounds.x + bounds.width).toBeLessThanOrEqual(trackRight);
+    }
+    for (const check of shortChecks) {
+      await check.click({ trial: true, timeout: 5000 });
+    }
+    expect(await chart.evaluate((element) => element.scrollWidth)).toBe(
+      await chart.evaluate((element) => element.clientWidth),
+    );
   });
 }

@@ -1,6 +1,7 @@
 // The ticket timeline: each ticket that moved on a day as a Gantt chart, its
 // waits left as the blank between bars and spelled out when selected.
 import { Card, Stack, Text, Tooltip } from "@mantine/core";
+import { useElementSize } from "@mantine/hooks";
 import { useQuery } from "@tanstack/react-query";
 import { Bot, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import {
@@ -45,6 +46,7 @@ import {
 import { focusSpan, ticks, tickLabel } from "./scale";
 
 const CHECK_LEGEND = ["success", "failure", "in_progress", "cancelled"] as const;
+const MIN_BAR_WIDTH = 8;
 
 type Names = Map<string, string>;
 type Selection = { row: string; ticket: string; start: number };
@@ -302,9 +304,9 @@ function percent(time: number, day: Span): number {
   return Math.min(100, Math.max(0, ratio * 100));
 }
 
-function spanStyle(span: Span, day: Span): CSSProperties {
+function spanStyle(span: Span, day: Span, minPercent = 0.2): CSSProperties {
   const left = percent(span.start, day);
-  return { left: `${left}%`, width: `${Math.max(0.2, percent(span.end, day) - left)}%` };
+  return { left: `${left}%`, width: `${Math.max(minPercent, percent(span.end, day) - left)}%` };
 }
 
 function TimelineChart({
@@ -321,6 +323,7 @@ function TimelineChart({
   focus: string | null;
 }) {
   const { t } = useTranslation();
+  const { ref: trackHead, width: trackWidth } = useElementSize<HTMLDivElement>();
   const names: Names = useMemo(
     () => new Map(data.members.map((member) => [member.person_id, member.name])),
     [data.members],
@@ -533,7 +536,7 @@ function TimelineChart({
       <div className="timeline-chart">
         <div className="timeline-row timeline-row-head">
           <div className="timeline-label">{t("timeline.ticketColumn")}</div>
-          <div className="timeline-track timeline-track-head">
+          <div className="timeline-track timeline-track-head" ref={trackHead}>
             {scale.times.map((time) => (
               <span
                 key={time}
@@ -549,7 +552,7 @@ function TimelineChart({
           const item = tickets[row.ticket];
           const gaps = item?.gaps ?? [];
           const visible = row.bars.filter((bar) => shows(bar, day));
-          const lanes = row.stack ? barLanes(visible) : [visible];
+          const lanes = row.stack ? barLanes(visible, day, trackWidth) : [visible];
           const hasDetail = row.ticket === selectedTicket && row.key === selected?.row;
           const selectGap = (gap: Gap) => {
             setHovered(null);
@@ -646,13 +649,16 @@ function TimelineChart({
                       const label = barText(t, bar, names, day.start);
                       const key =
                         bar.checkId ?? `${bar.kind}:${bar.start}:${bar.person_id}:${bar.job ?? ""}`;
+                      const { left, width } = spanStyle(bar, day, 0);
                       const mark = (
                         <div
                           key={key}
                           className={`timeline-bar${bar.kind === "upstreamCheck" ? " timeline-check" : ""}`}
                           data-outcome={bar.kind === "upstreamCheck" ? bar.outcome : undefined}
                           style={{
-                            ...spanStyle(bar, day),
+                            left: `min(${left}, 100% - ${MIN_BAR_WIDTH}px)`,
+                            minWidth: MIN_BAR_WIDTH,
+                            width,
                             ...(row.stack
                               ? { top: 6 + 24 * index, height: 20, bottom: "auto" }
                               : {}),
@@ -772,15 +778,22 @@ export function memberRows(
   ];
 }
 
-/** Give overlapping upstream runs their own lanes so each remains visible. */
-function barLanes(bars: TimedBar[]): TimedBar[][] {
-  const lanes: TimedBar[][] = [];
+/** Allow room for the minimum rendered width when stacking upstream checks. */
+function barLanes(bars: TimedBar[], day: Span, trackWidth: number): TimedBar[][] {
+  const minimum = trackWidth ? (100 * MIN_BAR_WIDTH) / trackWidth : 0;
+  const lanes: { bars: TimedBar[]; end: number }[] = [];
   for (const bar of [...bars].sort((a, b) => a.start - b.start || a.end - b.end)) {
-    const lane = lanes.find((lane) => lane.at(-1)!.end < bar.start);
-    if (lane) lane.push(bar);
-    else lanes.push([bar]);
+    const start = Math.min(percent(bar.start, day), 100 - minimum);
+    const end = Math.max(start + minimum, percent(bar.end, day));
+    const lane = lanes.find((lane) => lane.end < start);
+    if (lane) {
+      lane.bars.push(bar);
+      lane.end = end;
+    } else {
+      lanes.push({ bars: [bar], end });
+    }
   }
-  return lanes;
+  return lanes.map((lane) => lane.bars);
 }
 
 function jobBars(attempts: TicketTimelineAttempt[], now: number): TimedBar[] {
