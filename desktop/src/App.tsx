@@ -2995,42 +2995,44 @@ function ServiceRuntimeSection({
   const { t } = useTranslation();
   const status = state ?? unit?.state ?? "stopped";
   return (
-    <Stack component="section" aria-label={title} gap="sm">
-      <Header
-        order={4}
-        grow
-        title={title}
-        badge={<RuntimeStateBadge state={isStopTimeoutPending(unit) ? "stopping" : status} />}
-        action={
-          onEnabledChange && (
-            <Switch
-              checked={enabled ?? false}
-              disabled={disabled}
-              label={switchLabel}
-              labelPosition="left"
-              onChange={(event) => onEnabledChange(event.currentTarget.checked)}
-            />
-          )
-        }
-      />
-      <ServiceSaveError error={switchError} />
-      <Text c="dimmed" size="sm">
-        {description}
-      </Text>
-      {children}
-      <Text component="dl" size="sm" className="status-list" m={0}>
-        {rows.map(([label, value]) => (
-          <FragmentRow key={label} label={label} value={value || t("overview.unknown")} />
-        ))}
-      </Text>
-      {isStopTimeoutPending(unit) ? (
-        <Text c="dimmed" size="xs">
-          {t("overview.stopDelayHint")}
+    <Card component="section" aria-label={title} p="lg">
+      <Stack gap="sm">
+        <Header
+          order={4}
+          grow
+          title={title}
+          badge={<RuntimeStateBadge state={isStopTimeoutPending(unit) ? "stopping" : status} />}
+          action={
+            onEnabledChange && (
+              <Switch
+                checked={enabled ?? false}
+                disabled={disabled}
+                label={switchLabel}
+                labelPosition="left"
+                onChange={(event) => onEnabledChange(event.currentTarget.checked)}
+              />
+            )
+          }
+        />
+        <ServiceSaveError error={switchError} />
+        <Text c="dimmed" size="sm">
+          {description}
         </Text>
-      ) : (
-        <ServiceError title={t("overview.runtimeError")} error={unit?.error} />
-      )}
-    </Stack>
+        {children}
+        <Text component="dl" size="sm" className="status-list" m={0}>
+          {rows.map(([label, value]) => (
+            <FragmentRow key={label} label={label} value={value || t("overview.unknown")} />
+          ))}
+        </Text>
+        {isStopTimeoutPending(unit) ? (
+          <Text c="dimmed" size="xs">
+            {t("overview.stopDelayHint")}
+          </Text>
+        ) : (
+          <ServiceError title={t("overview.runtimeError")} error={unit?.error} />
+        )}
+      </Stack>
+    </Card>
   );
 }
 
@@ -3052,24 +3054,26 @@ function ServiceSwitchSetting({
   error?: Error;
 }) {
   return (
-    <Stack component="section" aria-label={title} gap="xs">
-      <Header
-        order={4}
-        grow
-        title={title}
-        badge={serverMachine ? <ServerMachineBadge /> : null}
-        description={description}
-        action={
-          <Switch
-            aria-label={title}
-            checked={enabled}
-            disabled={disabled}
-            onChange={(event) => onChange(event.currentTarget.checked)}
-          />
-        }
-      />
-      <ServiceSaveError error={error} />
-    </Stack>
+    <Card component="section" aria-label={title} p="lg">
+      <Stack gap="xs">
+        <Header
+          order={4}
+          grow
+          title={title}
+          badge={serverMachine ? <ServerMachineBadge /> : null}
+          description={description}
+          action={
+            <Switch
+              aria-label={title}
+              checked={enabled}
+              disabled={disabled}
+              onChange={(event) => onChange(event.currentTarget.checked)}
+            />
+          }
+        />
+        <ServiceSaveError error={error} />
+      </Stack>
+    </Card>
   );
 }
 
