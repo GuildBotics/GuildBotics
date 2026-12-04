@@ -170,12 +170,12 @@ describe("relations graph", () => {
   it.each([
     { ...NO_FILTER, assignees: ["agent-one"] },
     { ...NO_FILTER, assignees: ["agent-two", "agent-one"] },
-    { ...NO_FILTER, interactive: true },
+    { ...NO_FILTER, mode: "interactive" },
     { ...NO_FILTER, label: "bug" },
     { ...NO_FILTER, text: "  NEEDLE  " },
     { ...NO_FILTER, text: "acme/demo#R" },
-    { ...NO_FILTER, assignees: ["agent-one"], interactive: true, label: "bug", text: "needle" },
-  ])("uses the board's filter semantics to find descendants: %j", (filter) => {
+    { ...NO_FILTER, assignees: ["agent-one"], mode: "interactive", label: "bug", text: "needle" },
+  ] satisfies CardFilter[])("finds descendants with the board filter: %j", (filter) => {
     const cards = board({ P: {}, Q: { parent: "P" }, R: { parent: "Q" }, S: { parent: "P" } });
     Object.assign(
       cards.find((c) => c.key === "R")!,

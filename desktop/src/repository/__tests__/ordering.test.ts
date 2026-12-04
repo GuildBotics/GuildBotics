@@ -38,10 +38,13 @@ describe("card helpers", () => {
       cards.filter((c) => matchesFilter(c, filter)).map((c) => c.key);
     expect(keys({ ...NO_FILTER, assignees: ["yuki", "aiko"] })).toEqual(["a", "y"]);
     expect(keys({ ...NO_FILTER, assignees: ["-", "yuki"] })).toEqual(["y", "n"]);
-    expect(keys({ ...NO_FILTER, interactive: true })).toEqual(["y", "n"]);
-    expect(keys({ ...NO_FILTER, assignees: ["aiko"], interactive: true })).toEqual([]);
+    expect(keys({ ...NO_FILTER, mode: "interactive" })).toEqual(["y", "n"]);
+    expect(keys({ ...NO_FILTER, mode: "nonInteractive" })).toEqual(["a"]);
+    expect(keys({ ...NO_FILTER, assignees: ["aiko"], mode: "interactive" })).toEqual([]);
+    expect(keys({ ...NO_FILTER, assignees: ["yuki", "-"], mode: "nonInteractive" })).toEqual([]);
     expect(hasFilter({ ...NO_FILTER, assignees: ["-"] })).toBe(true);
-    expect(hasFilter({ ...NO_FILTER, interactive: true })).toBe(true);
+    expect(hasFilter({ ...NO_FILTER, mode: "interactive" })).toBe(true);
+    expect(hasFilter({ ...NO_FILTER, mode: "nonInteractive" })).toBe(true);
   });
 
   it("never reports success for missing or unfinished checks", () => {

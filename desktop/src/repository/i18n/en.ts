@@ -561,7 +561,11 @@ export const en = {
   "token.revoke": "Revoke",
   "token.confirmRevoke": "Revoke the token {{label}}?",
 
-  "board.filterInteractive": "Interactive tickets only",
+  "board.filterMode": "Mode",
+  "board.mode.interactive": "Interactive only",
+  "board.mode.nonInteractive": "Non-interactive only",
+  "board.clearAssignees": "Clear assignee filter",
+  "board.removeAssignee": "Remove {{name}} from assignee filter",
   "board.includeClosed": "Include closed tickets",
   "commit.author": "Author",
   "commit.authoredAt": "Authored",

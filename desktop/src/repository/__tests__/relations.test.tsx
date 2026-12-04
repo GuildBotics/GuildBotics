@@ -835,8 +835,10 @@ describe("relations", () => {
     await user.click(document.querySelector(".relations-content") as HTMLElement);
     expect(screen.queryByRole("article", { name: /^acme\/demo#3 / })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("checkbox", { name: "Interactive tickets only" }));
+    await choose(user, "Mode", "Interactive only");
     expect(screen.getAllByRole("article")).toEqual([article("5")]);
+    await choose(user, "Mode", "Non-interactive only");
+    expect(screen.getAllByRole("article")).toEqual([article("4"), article("1"), article("2")]);
   });
 
   it("filters by each status between assignee and label and keeps matching descendants visible", async () => {
@@ -850,6 +852,7 @@ describe("relations", () => {
       within(filters).getByRole("combobox", { name: "Assignee" }),
       within(filters).getByRole("combobox", { name: "Status" }),
       within(filters).getByRole("combobox", { name: "Label" }),
+      within(filters).getByRole("combobox", { name: "Mode" }),
     ]);
     await choose(user, "Status", "New");
     expect(screen.getAllByRole("article")).toEqual([article("4"), article("1"), article("2")]);

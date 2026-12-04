@@ -10,7 +10,7 @@ const at = "2026-11-06T09:00:00Z";
 const workspace = { name: "acme", lanes: ["new", "ready", "in_progress", "done"] };
 const pageOf = (items: unknown[]) => ({ items, next_cursor: null });
 
-async function fixture(page: Page) {
+async function fixture(page: Page, withFilters = false) {
   const origin = new URL(page.url()).origin;
   const ticket = {
     url: origin + repoPage + "/tickets/1",
@@ -67,14 +67,29 @@ async function fixture(page: Page) {
       pull_requests: [],
     },
   ];
-  let cards = ready;
+  let cards = withFilters
+    ? [
+        ...ready.slice(0, 2),
+        {
+          ...ready[2],
+          assignee: { name: "sample-agent", assigned_at: at },
+          interactive: true,
+        },
+      ]
+    : ready;
   const repo = { path: repository, labels: ["UI"], upstream: null, default_branch: "main" };
   const reads = new Map<string, unknown>([
     ["/session", { me: { name: "demo-owner", kind: "owner" }, csrf: "fixture-only" }],
     ["/workspaces", pageOf([workspace])],
     ["/workspaces/acme", workspace],
     ["/repos", pageOf([repo])],
-    ["/members", pageOf([{ name: "demo-agent", display_name: "Demo Agent", kind: "agent" }])],
+    [
+      "/members",
+      pageOf([
+        { name: "demo-agent", display_name: "Demo Agent", kind: "agent" },
+        { name: "sample-agent", display_name: "サンプルエージェント", kind: "agent" },
+      ]),
+    ],
     ["/admin/diagnostics", {}],
     [`/repos/${repository}`, repo],
     [`/repos/${repository}/tickets/1`, ticket],
@@ -143,7 +158,70 @@ async function fixture(page: Page) {
 
 test.use({ locale: "ja-JP", colorScheme: "light" });
 
+async function screenshot(page: Page, name: string, width: number) {
+  const dir = process.env.GUILDBOTICS_SCREENSHOT_DIR;
+  if (!dir) return;
+  mkdirSync(dir, { recursive: true });
+  await page.screenshot({
+    path: join(dir, `${name}-${width}.png`),
+    animations: "disabled",
+    style:
+      '[aria-label="警告"], [aria-label="システム健全性アラート"], [aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
+    mask: [page.locator(".secret, .mantine-PasswordInput-input")],
+  });
+}
+
 for (const width of [1440, 1024]) {
+  test(`identifies selected assignees and filters by ticket mode at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 1100 });
+    await fixture(page, true);
+    await page.goto(flowPage + "?assignee=demo-agent&assignee=sample-agent");
+    const toolbar = page.getByRole("search");
+    const ordinary = page.getByRole("article", { name: /^acme\/demo#1 / });
+    const interactive = page.getByRole("article", { name: /^acme\/demo#3 / });
+    await expect(ordinary).toBeVisible();
+    await expect(interactive).toBeVisible();
+    await screenshot(page, "flow-filters", width);
+
+    const demo = toolbar.getByRole("img", { name: "Demo Agent (demo-agent)" });
+    const sample = toolbar.getByRole("img", { name: "サンプルエージェント (sample-agent)" });
+    await expect(demo).toBeVisible();
+    await expect(sample).toBeVisible();
+    await demo.focus();
+    await expect(page.getByRole("tooltip")).toHaveText("Demo Agent (demo-agent)");
+    await demo.press("Escape");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+
+    const mode = toolbar.getByRole("combobox", { name: "進め方" });
+    for (const [option, visible, hidden] of [
+      ["対話以外", ordinary, interactive],
+      ["対話のみ", interactive, ordinary],
+    ] as const) {
+      await mode.click();
+      await page.getByRole("option", { name: option, exact: true }).click();
+      await expect(visible).toBeVisible();
+      await expect(hidden).toHaveCount(0);
+    }
+    await mode.click();
+    await page.getByRole("option", { name: "進め方: すべて" }).click();
+    await expect(ordinary).toBeVisible();
+    await expect(interactive).toBeVisible();
+
+    await toolbar
+      .getByRole("button", { name: "サンプルエージェントを絞り込みから外す" })
+      .press("Enter");
+    await expect(sample).toHaveCount(0);
+    await expect(interactive).toHaveCount(0);
+    await expect(ordinary).toBeVisible();
+
+    await toolbar.getByRole("combobox", { name: "担当者" }).fill("サンプル");
+    await page.getByRole("option", { name: "サンプルエージェント" }).click();
+    await expect(sample).toBeVisible();
+    await expect(interactive).toBeVisible();
+  });
+
   test(`keeps ticket and task-flow controls close to their results at ${width}px`, async ({
     page,
   }) => {
@@ -151,18 +229,6 @@ for (const width of [1440, 1024]) {
     await fixture(page);
     const fitsViewport = async () =>
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    const screenshot = async (name: string) => {
-      const dir = process.env.GUILDBOTICS_SCREENSHOT_DIR;
-      if (!dir) return;
-      mkdirSync(dir, { recursive: true });
-      await page.screenshot({
-        path: join(dir, `${name}-${width}.png`),
-        animations: "disabled",
-        style:
-          '[aria-label="警告"], [aria-label="システム健全性アラート"], [aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
-        mask: [page.locator(".secret, .mantine-PasswordInput-input")],
-      });
-    };
 
     await page.goto(repoPage + "/tickets/1");
     await expect(page.getByText("コメントはまだありません。")).toBeVisible();
@@ -173,14 +239,14 @@ for (const width of [1440, 1024]) {
       "完了としてクローズできません",
     );
     await fitsViewport();
-    await screenshot("ticket-detail");
+    await screenshot(page, "ticket-detail", width);
 
     await page.getByRole("heading", { name: /検索結果の件数と絞り込み/ }).click();
     await expect(page.getByRole("textbox", { name: "タイトル" })).toBeVisible();
     const save = page.getByRole("button", { name: "保存", exact: true });
     await expect(save).toBeInViewport();
     await fitsViewport();
-    await screenshot("ticket-title-edit");
+    await screenshot(page, "ticket-title-edit", width);
     await page.getByRole("button", { name: "キャンセル", exact: true }).click();
     await page.locator(".page-crumb").getByRole("link", { name: "タスクフロー" }).click();
 
@@ -200,7 +266,7 @@ for (const width of [1440, 1024]) {
     await page.getByRole("menuitem", { name: "作業中" }).click();
     const cardUndo = card.locator("..").getByRole("button", { name: "元に戻す" });
     await expect(cardUndo).toBeInViewport();
-    await screenshot("flow-card-move");
+    await screenshot(page, "flow-card-move", width);
     await cardUndo.click();
     await expect(lane).toHaveText("着手可");
 
@@ -224,7 +290,7 @@ for (const width of [1440, 1024]) {
     await page.keyboard.press("Space");
     await expect(panel.getByRole("button", { name: "元に戻す" })).toBeInViewport();
     await fitsViewport();
-    await screenshot("flow-pickup-order");
+    await screenshot(page, "flow-pickup-order", width);
 
     const waiting = rows.filter({ hasText: "acme/demo#2" });
     await waiting.press("Enter");
