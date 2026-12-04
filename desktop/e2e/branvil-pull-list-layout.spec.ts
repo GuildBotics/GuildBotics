@@ -111,9 +111,10 @@ for (const locale of ["en-US", "ja-JP"]) {
     const headers = japanese
       ? ["リポジトリ", "PR", "タイトル", "状態", "CI", "作成者", "レビュアー", "更新"]
       : ["Repository", "PR", "Title", "State", "CI", "Author", "Reviewers", "Updated"];
+    // Each unmet condition by name; approvals are named with their count.
     const details = japanese
-      ? ["ドラフト", "衝突", "必須チェック", "承認"]
-      : ["Draft", "Conflicts", "Required checks", "Approvals"];
+      ? ["ドラフト", "衝突", "必須チェック", "承認：0 / 1"]
+      : ["Draft", "Conflicts", "Required checks", "Approvals: 0 / 1"];
     for (const width of [800, 1024, 1440, 1600]) {
       test(`keeps PR rows aligned and opens full details at ${width}px`, async ({ page }, info) => {
         await page.setViewportSize({ width, height: 1000 });
