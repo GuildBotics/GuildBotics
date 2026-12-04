@@ -311,6 +311,34 @@ it("shows unavailable evidence on merges that predate merge check recording", as
 });
 
 describe("pull request detail actions", () => {
+  it.each([
+    { action: "markDraft", method: "PATCH", suffix: "", state: "open" },
+    { action: "close", method: "POST", suffix: "/close", state: "open" },
+    { action: "reopen", method: "POST", suffix: "/reopen", state: "closed" },
+  ] as const)("shows the $action error below its button in the header", async (scenario) => {
+    const { action, method, suffix, state } = scenario;
+    fakeApi(
+      pullRoutes({
+        [`GET ${P}`]: json(200, pull({ state, draft: false, body: "Details" })),
+        [`${method} ${P}${suffix}`]: apiError(409, "conflict", "Could not change the PR."),
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp("/workspaces/acme/repos/demo/pulls/3");
+    const controls = await screen.findByRole("region", {
+      name: dictionaries.en["pull.otherActions"],
+    });
+    const button = within(controls).getByRole("button", {
+      name: dictionaries.en[`pull.${action}`],
+    });
+    const description = screen.getByRole("region", { name: "Description" });
+    expect(controls.compareDocumentPosition(description)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    await user.click(button);
+    const error = await within(controls).findByRole("alert");
+    expect(error).toHaveTextContent("Could not change the PR.");
+    expect(button.nextElementSibling).toBe(error);
+  });
+
   it.each(["title", "body", "reviewer"] as const)(
     "saves an open text editor after changing the %s on the same page",
     async (first) => {
@@ -462,7 +490,10 @@ describe("pull request detail actions", () => {
     );
     const user = userEvent.setup();
     renderApp("/workspaces/acme/repos/demo/pulls/3");
-    const journey = within(await screen.findByRole("region", { name: "On the way into main" }));
+    const status = await screen.findByRole("region", { name: "On the way into main" });
+    const description = screen.getByRole("region", { name: "Description" });
+    expect(status.compareDocumentPosition(description)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const journey = within(status);
     const review = journey.getByRole("link", { name: "Write a review" });
     expect(document.getElementById(review.getAttribute("href")!.slice(1))).toContainElement(
       screen.getByRole("button", { name: "Approve" }),
