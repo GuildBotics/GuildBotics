@@ -1,8 +1,9 @@
-import { Badge, Tooltip } from "@mantine/core";
+import { Tooltip } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { Server } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { StateBadge } from "./repository/components/common";
 import { getServerMachineName } from "./api/client";
 
 /**
@@ -33,18 +34,12 @@ export function ServerMachineBadge() {
   if (!machine) {
     return null;
   }
+  const label = t("app.serverMachine.tooltip", { machine });
   return (
-    <Tooltip label={t("app.serverMachine.tooltip", { machine })}>
-      <Badge
-        color="gray"
-        variant="light"
-        size="sm"
-        tt="none"
-        leftSection={<Server size={12} />}
-        aria-label={t("app.serverMachine.tooltip", { machine })}
-      >
-        {machine}
-      </Badge>
+    <Tooltip label={label}>
+      <span aria-label={label}>
+        <StateBadge leftSection={<Server size={12} />}>{machine}</StateBadge>
+      </span>
     </Tooltip>
   );
 }

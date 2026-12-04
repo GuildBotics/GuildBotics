@@ -13,9 +13,8 @@ import {
 } from "../api/client";
 import i18n from "../i18n";
 import "../i18n";
-import type { CachedImage } from "../repository/api/types";
-import { keys } from "../repository/query/keys";
 import { AgentEnvironmentCard } from "./AgentEnvironmentCard";
+import { theme } from "../ui/theme";
 import { TestMantineProvider } from "../test/TestMantineProvider";
 
 vi.mock("../api/client", async (importOriginal) => ({
@@ -109,21 +108,13 @@ function status(
   };
 }
 
-function renderCard(focusElement?: string, cachedImage?: CachedImage) {
+function renderCard(focusElement?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  if (cachedImage) {
-    client.setQueryDefaults(keys.ci(), { staleTime: Infinity });
-    client.setQueryData(keys.ci(), {
-      runner: { state: "disabled", runners: [] },
-      images: { cached: [cachedImage], missing: [], error: null },
-      operation: null,
-    });
-  }
   const rendered = render(
-    <TestMantineProvider>
+    <TestMantineProvider theme={theme}>
       <QueryClientProvider client={client}>
         <MemoryRouter>
-          <AgentEnvironmentCard focusElement={focusElement} manageImages={Boolean(cachedImage)} />
+          <AgentEnvironmentCard focusElement={focusElement} />
         </MemoryRouter>
       </QueryClientProvider>
     </TestMantineProvider>,
@@ -146,15 +137,11 @@ describe("AgentEnvironmentCard", () => {
       }),
     );
     renderCard();
-    expect(
-      await screen.findByText(
-        t("setup.intelligence.environment.nextRetry", {
-          time: new Date(at).toLocaleString("en"),
-        }),
-      ),
-    ).toBeInTheDocument();
+    await screen.findByText("Next automatic build:");
+    expect(document.querySelector("time")).toHaveAttribute("datetime", new Date(at).toISOString());
   });
-  beforeEach(() => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
     vi.mocked(getAgentEnvironmentStatus).mockReset();
     vi.mocked(buildAgentEnvironment).mockReset();
     vi.mocked(getCliAgentUsage).mockReset();
@@ -178,23 +165,14 @@ describe("AgentEnvironmentCard", () => {
           }),
         ),
       ).toBeVisible();
-      expect(
-        screen
-          .getAllByRole("columnheader")
-          .slice(0, 5)
-          .map((header) => header.textContent),
-      ).toEqual([
+      expect(screen.getAllByRole("rowheader").map((header) => header.textContent)).toEqual([
         tr("setup.intelligence.environment.runtime"),
+        tr("setup.intelligence.environment.image"),
         tr("setup.intelligence.environment.snapshot"),
         tr("setup.intelligence.environment.resources"),
         tr("setup.intelligence.environment.network"),
         tr("setup.intelligence.environment.dns"),
       ]);
-      expect(
-        within(
-          screen.getByRole("region", { name: language === "en" ? "Images" : "イメージ" }),
-        ).getByText(tr("setup.intelligence.environment.image")),
-      ).toBeVisible();
     },
   );
 
@@ -216,9 +194,12 @@ describe("AgentEnvironmentCard", () => {
     },
   );
 
-  it.each(["en", "ja"])(
-    "shows a failed usage check and verifies recovery in %s",
-    async (language) => {
+  it.each([
+    { language: "en", used: false },
+    { language: "ja", used: true },
+  ])(
+    "shows a failed usage check and verifies recovery in $language (used: $used)",
+    async ({ language, used }) => {
       await i18n.changeLanguage(language);
       const tr = i18n.getFixedT(language);
       const user = userEvent.setup();
@@ -230,6 +211,7 @@ describe("AgentEnvironmentCard", () => {
       };
       data.tools[0] = {
         ...data.tools[0],
+        members: used ? [{ person_id: "aiko", name: "Aiko", slot: "default" }] : [],
         usage_supported: true,
         usage_check: check,
         problem: "Usage retrieval failed.",
@@ -243,7 +225,10 @@ describe("AgentEnvironmentCard", () => {
           }),
       );
       const { client } = renderCard("agent-environment-tool-codex");
-      await screen.findByText(tr("setup.intelligence.environment.usageFailed"));
+      const failed = await screen.findByText(tr("setup.intelligence.environment.usageFailed"));
+      expect(failed.closest(".mantine-Badge-root")).toHaveStyle({
+        "--badge-bg": used ? "var(--color-danger-bg)" : "var(--color-bg-hover)",
+      });
       const row = within(document.getElementById("agent-environment-tool-codex")!);
       expect(
         await row.findByText(
@@ -254,11 +239,20 @@ describe("AgentEnvironmentCard", () => {
       expect(
         row.getByRole("link", { name: tr("setup.intelligence.environment.errorDetails") }),
       ).toHaveAttribute("href", "/diagnostics?tab=executions&trace_id=system%3Ausage-test");
+      expect(document.querySelector("#agent-environment-tool-codex time")).toHaveAttribute(
+        "datetime",
+        check.checked_at,
+      );
+      const login = row.getByRole("button", { name: tr("setup.intelligence.environment.login") });
+      const recheck = row.getByRole("button", {
+        name: tr("setup.intelligence.environment.recheck"),
+      });
       expect(
-        row.getByText(
-          tr("setup.intelligence.environment.lastChecked", {
-            time: new Date(check.checked_at).toLocaleString(language),
-          }),
+        login.compareDocumentPosition(recheck) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        within(recheck.parentElement!).getByText(
+          tr("setup.intelligence.environment.loginRecheckHint"),
         ),
       ).toBeVisible();
       // Rereading saved state must not be presented as a new provider check.
@@ -270,7 +264,11 @@ describe("AgentEnvironmentCard", () => {
         row.getByRole("button", { name: tr("setup.intelligence.environment.recheck") }),
       );
       expect(getCliAgentUsage).toHaveBeenCalledWith("codex", true);
-      expect(row.getByText(tr("setup.intelligence.environment.usageChecking"))).toBeVisible();
+      expect(
+        row
+          .getByText(tr("setup.intelligence.environment.usageChecking"))
+          .closest(".mantine-Badge-root"),
+      ).toHaveStyle({ "--badge-bg": used ? "var(--color-warning-bg)" : "var(--color-bg-hover)" });
       expect(
         row.getByRole("button", { name: tr("setup.intelligence.environment.recheck") }),
       ).toBeDisabled();
@@ -326,6 +324,24 @@ describe("AgentEnvironmentCard", () => {
       t("setup.intelligence.environment.recheckError"),
     );
     expect(screen.getByText("Previous failure")).toBeVisible();
+  });
+
+  it("marks an authentication failure on an in-use tool as danger", async () => {
+    const data = status();
+    data.tools[0] = {
+      ...data.tools[0],
+      members: [{ person_id: "aiko", name: "Aiko", slot: "default" }],
+      authentication_failed: true,
+    };
+    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(data);
+    renderCard();
+
+    const failed = await screen.findByText(
+      t("setup.intelligence.environment.toolAuthenticationFailed"),
+    );
+    expect(failed.closest(".mantine-Badge-root")).toHaveStyle({
+      "--badge-bg": "var(--color-danger-bg)",
+    });
   });
 
   it("shows the runtime, the snapshot, the resolvers, and each tool's login on this device", async () => {
@@ -384,13 +400,16 @@ describe("AgentEnvironmentCard", () => {
     vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(data);
     renderCard();
     expect(
-      await screen.findByText(
-        tr("setup.intelligence.environment.toolMembers", {
+      await screen.findByRole("button", {
+        name: tr("setup.intelligence.environment.toolMembers", {
           members:
-            "Aiko, " +
-            tr("setup.intelligence.environment.toolMemberSlot", { name: "Aiko", slot: "review" }),
+            "Aiko (aiko), " +
+            tr("setup.intelligence.environment.toolMemberSlot", {
+              name: "Aiko (aiko)",
+              slot: "review",
+            }),
         }),
-      ),
+      }),
     ).toBeVisible();
     const unused = within(document.getElementById("agent-environment-tool-claude")!);
     expect(unused.getByText(tr("setup.intelligence.environment.toolNoMembers"))).toBeVisible();
@@ -398,7 +417,7 @@ describe("AgentEnvironmentCard", () => {
       tr("setup.intelligence.environment.toolCredentialsMissing", { machine: "studio" }),
     );
     const badge = badgeText.closest(".mantine-Badge-root");
-    expect(badge).toHaveStyle({ "--badge-bg": "var(--mantine-color-gray-light)" });
+    expect(badge).toHaveStyle({ "--badge-bg": "var(--color-bg-hover)" });
     await i18n.changeLanguage("en");
   });
 
@@ -456,7 +475,12 @@ describe("AgentEnvironmentCard", () => {
       ];
       vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(data);
       renderCard();
-      await screen.findByText(tr("setup.intelligence.environment.toolAuthenticationFailed"));
+      const failed = await screen.findByText(
+        tr("setup.intelligence.environment.toolAuthenticationFailed"),
+      );
+      expect(failed.closest(".mantine-Badge-root")).toHaveStyle({
+        "--badge-bg": "var(--color-bg-hover)",
+      });
       for (const tool of data.tools) {
         const row = within(document.getElementById(`agent-environment-tool-${tool.name}`)!);
         if (["codex", "claude", "grok"].includes(tool.name)) {
@@ -506,12 +530,12 @@ describe("AgentEnvironmentCard", () => {
       problem,
     };
     vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(data);
-    renderCard("agent-environment-image");
+    renderCard("agent-environment-image-status");
 
     expect(
       await screen.findByText(t("setup.intelligence.environment.imageMissing")),
     ).toBeInTheDocument();
-    const row = within(document.getElementById("agent-environment-image")!);
+    const row = within(document.getElementById("agent-environment-image-status")!);
     expect(row.getByText("local/agent:1 arm64")).toBeInTheDocument();
     expect(
       row.getByText(
@@ -538,36 +562,6 @@ describe("AgentEnvironmentCard", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows a shared cached image once with both its base image status and its CI usage", async () => {
-    await i18n.changeLanguage("en");
-    const data = status();
-    const reference = "local/agent:1";
-    const digest = "sha256:" + "c".repeat(64);
-    data.image = {
-      ...data.image,
-      reference,
-      digest,
-      digests: { arm64: digest },
-      held: digest,
-      present: true,
-    };
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(data);
-    renderCard(undefined, {
-      reference,
-      digest,
-      used_by: [{ repository: "acme/demo", jobs: ["test"] }],
-      size_bytes: 10485760,
-      created_at: "2026-10-18T12:00:00Z",
-    });
-
-    const images = await screen.findByRole("region", { name: "Images" });
-    const image = within(images).getByRole("listitem");
-    expect(await within(image).findByText("Base image")).toBeInTheDocument();
-    expect(image).toHaveTextContent("Used by: acme/demo (test)");
-    expect(images).toHaveTextContent("local/agent:1");
-    expect(images.textContent?.split(reference)).toHaveLength(2);
-  });
-
   it("says when turns run on a loaded image the declaration did not name", async () => {
     const held = "sha256:" + "e".repeat(64);
     const data = status({ warning: "runs on e..." });
@@ -586,7 +580,7 @@ describe("AgentEnvironmentCard", () => {
     expect(
       await screen.findByText(t("setup.intelligence.environment.imageUndeclared")),
     ).toBeInTheDocument();
-    const row = within(document.getElementById("agent-environment-image")!);
+    const row = within(document.getElementById("agent-environment-image-status")!);
     expect(row.getByText(`local/agent:1 arm64 ${held.slice(0, 19)}`)).toBeInTheDocument();
     expect(row.getByText("runs on e...")).toBeInTheDocument();
     // The snapshot can be built from what is held.

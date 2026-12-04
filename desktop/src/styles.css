@@ -275,12 +275,6 @@ body {
   background: var(--color-bg-hover);
 }
 
-.setup-nav-item.active {
-  background: var(--color-brand-bg-subtle);
-  color: var(--color-brand-hover);
-  font-weight: 600;
-}
-
 .setup-nav-item > svg {
   margin-inline: 2px;
 }
@@ -331,6 +325,48 @@ body {
 
 .setting-editor-header h4 {
   overflow-wrap: anywhere;
+}
+
+@media (min-width: 901px) {
+  .setup-layout-environment .setup-nav {
+    position: sticky;
+    top: 0;
+  }
+}
+
+.agent-environment-settings {
+  overflow-wrap: anywhere;
+}
+
+.agent-environment-settings :is([id^="agent-environment"], [id^="grants-"]) {
+  scroll-margin-top: 8rem;
+}
+
+.agent-environment-settings [data-focused] {
+  outline: 1px solid var(--color-brand-hover);
+  outline-offset: -1px;
+}
+
+.environment-tool-row {
+  display: grid;
+  gap: var(--mantine-spacing-xs);
+}
+
+.environment-tool-row[data-warning] {
+  background: var(--color-warning-bg);
+}
+
+.environment-grant-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 30%) minmax(0, 8rem) 22px;
+}
+
+.list > :is(.environment-tool-row, .environment-grant-row, .environment-image-row) {
+  padding: var(--mantine-spacing-xs);
+}
+
+.list > :is(.environment-tool-row, .environment-grant-row, .environment-image-row) + .setting-row {
+  border-top: 1px solid var(--color-border);
 }
 
 .secret {
@@ -508,7 +544,8 @@ body {
   background: var(--color-bg-hover);
 }
 
-.nav-item.active {
+.nav-item.active,
+.setup-nav-item.active {
   background: var(--color-brand-bg-subtle);
   border-top-left-radius: 2px;
   border-bottom-left-radius: 2px;

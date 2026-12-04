@@ -58,7 +58,9 @@ function Harness({
 }) {
   const [shared, setShared] = useState(initialShared);
   const [local, setLocal] = useState(initialLocal);
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const [client] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  );
   return (
     <QueryClientProvider client={client}>
       <TestMantineProvider>
@@ -84,6 +86,16 @@ function Harness({
       </TestMantineProvider>
     </QueryClientProvider>
   );
+}
+
+const addLabel = t("setup.intelligence.grants.add");
+
+async function openGrantDialog(
+  user: ReturnType<typeof userEvent.setup>,
+  scope: ReturnType<typeof within>,
+) {
+  await user.click(scope.getByRole("button", { name: addLabel }));
+  return within(screen.getByRole("dialog", { name: addLabel }));
 }
 
 function evaluation(overrides: Partial<GrantEvaluation>): GrantEvaluation {
@@ -182,13 +194,14 @@ describe("directory access cards", () => {
     const onLocal = vi.fn();
     render(<Harness onLocal={onLocal} />);
     const device = within(screen.getByTestId("grants:device"));
-    const path = device.getByRole("textbox", { name: t("setup.intelligence.grants.path") });
-    const kind = device.getByRole("combobox", { name: t("setup.intelligence.grants.access") });
-    const add = device.getByRole("button", { name: t("setup.intelligence.grants.add") });
+    const dialog = await openGrantDialog(user, device);
+    const path = dialog.getByRole("textbox", { name: t("setup.intelligence.grants.path") });
+    const kind = dialog.getByRole("combobox", { name: t("setup.intelligence.grants.access") });
+    const add = dialog.getByRole("button", { name: t("setup.intelligence.grants.add") });
 
     await user.type(path, "..");
     await settle();
-    await device.findByText("'..' must name a directory");
+    await dialog.findByText("'..' must name a directory");
     expect(add).toBeDisabled();
 
     await user.clear(path);
@@ -208,16 +221,23 @@ describe("directory access cards", () => {
     });
     expect(screen.queryByText(t("setup.intelligence.grants.duplicate"))).not.toBeInTheDocument();
 
-    await user.type(path, "/opt/homebrew/etc");
-    await user.click(kind);
+    const denyDialog = await openGrantDialog(user, device);
+    const denyAdd = denyDialog.getByRole("button", { name: addLabel });
+    await user.type(
+      denyDialog.getByRole("textbox", { name: t("setup.intelligence.grants.path") }),
+      "/opt/homebrew/etc",
+    );
+    await user.click(
+      denyDialog.getByRole("combobox", { name: t("setup.intelligence.grants.access") }),
+    );
     await user.click(
       await screen.findByRole("option", { name: t("setup.intelligence.deviceAccess.deny") }),
     );
     await settle();
-    await waitFor(() => expect(add).toBeEnabled());
+    await waitFor(() => expect(denyAdd).toBeEnabled());
     const judged = vi.mocked(evaluateGrant).mock.calls.map(([args]) => [args.scope, args.path]);
     expect(judged.filter(([, p]) => p.startsWith("/opt"))).toEqual([["deny", "/opt/homebrew/etc"]]);
-    await user.click(add);
+    await user.click(denyAdd);
     expect(onLocal).toHaveBeenLastCalledWith({
       paths: [{ path: ".cache/uv", access: "read_write" }],
       deny: ["/opt/homebrew/etc"],
@@ -260,12 +280,9 @@ describe("directory access cards", () => {
   it("starts the path field of the card another screen pointed at with the directory it sent", () => {
     render(<Harness prefill={{ card: "grants-device", path: "/Volumes/data" }} />);
 
-    const documents = within(screen.getByTestId("grants:document"));
-    const device = within(screen.getByTestId("grants:device"));
-    expect(
-      documents.getByRole("textbox", { name: t("setup.intelligence.grants.path") }),
-    ).toHaveValue("");
-    expect(device.getByRole("textbox", { name: t("setup.intelligence.grants.path") })).toHaveValue(
+    expect(screen.getAllByRole("dialog", { name: addLabel })).toHaveLength(1);
+    const dialog = within(screen.getByRole("dialog", { name: addLabel }));
+    expect(dialog.getByRole("textbox", { name: t("setup.intelligence.grants.path") })).toHaveValue(
       "/Volumes/data",
     );
   });
@@ -299,7 +316,8 @@ describe("directory access cards", () => {
     const user = userEvent.setup();
     render(<Harness />);
     const device = within(screen.getByTestId("grants:device"));
-    const path = device.getByRole("textbox", { name: t("setup.intelligence.grants.path") });
+    const dialog = await openGrantDialog(user, device);
+    const path = dialog.getByRole("textbox", { name: t("setup.intelligence.grants.path") });
 
     await user.type(path, ".cache/pnpm");
     expect(path).toHaveValue(".cache/pnpm");
@@ -312,7 +330,9 @@ describe("directory access cards", () => {
 
     // Shown first in the device's spelling, with its access as a label rather
     // than a control, and no remove button.
-    const row = within(documents.getByText("Documents/GuildBotics").closest("tr") as HTMLElement);
+    const row = within(
+      documents.getByText("Documents/GuildBotics").closest(".setting-row") as HTMLElement,
+    );
     expect(row.getByText(t("setup.intelligence.documents.builtin"))).toBeInTheDocument();
     expect(
       row.getByText(t("setup.intelligence.grants.accessLabels.read_write")),
@@ -329,16 +349,13 @@ describe("directory access cards", () => {
     ).not.toBeInTheDocument();
 
     // Typing it again is a duplicate, not a second row.
+    const dialog = await openGrantDialog(user, documents);
     await user.type(
-      documents.getByRole("textbox", { name: t("setup.intelligence.grants.path") }),
+      dialog.getByRole("textbox", { name: t("setup.intelligence.grants.path") }),
       "Documents/GuildBotics",
     );
-    expect(
-      await documents.findByText(t("setup.intelligence.grants.duplicate")),
-    ).toBeInTheDocument();
-    expect(
-      documents.getByRole("button", { name: t("setup.intelligence.grants.add") }),
-    ).toBeDisabled();
+    expect(await dialog.findByText(t("setup.intelligence.grants.duplicate"))).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: addLabel })).toBeDisabled();
   });
 
   it("rejects a protected path and adds an ordinary document path", async () => {
@@ -346,17 +363,18 @@ describe("directory access cards", () => {
     const onShared = vi.fn();
     render(<Harness onShared={onShared} />);
     const documents = within(screen.getByTestId("grants:document"));
-    const path = documents.getByRole("textbox", { name: t("setup.intelligence.grants.path") });
-    const add = documents.getByRole("button", { name: t("setup.intelligence.grants.add") });
+    const dialog = await openGrantDialog(user, documents);
+    const path = dialog.getByRole("textbox", { name: t("setup.intelligence.grants.path") });
+    const add = dialog.getByRole("button", { name: addLabel });
 
     await user.type(path, "..");
     await settle();
-    await documents.findByText("'..' must name a directory");
+    await dialog.findByText("'..' must name a directory");
 
     await user.clear(path);
     await user.type(path, ".ssh");
     await settle();
-    await documents.findByText("Protected path: ~/.ssh");
+    await dialog.findByText("Protected path: ~/.ssh");
     expect(add).toBeDisabled();
     expect(onShared).not.toHaveBeenCalled();
     await user.clear(path);
@@ -368,8 +386,11 @@ describe("directory access cards", () => {
     expect(onShared).toHaveBeenLastCalledWith({
       documents: [{ path: "Documents/notes", access: "read" }],
     });
-    // The emptied field does not flash "already added" while the old text settles.
-    expect(path).toHaveValue("");
+    expect(screen.queryByRole("dialog", { name: addLabel })).not.toBeInTheDocument();
+    const reopened = await openGrantDialog(user, documents);
+    expect(
+      reopened.getByRole("textbox", { name: t("setup.intelligence.grants.path") }),
+    ).toHaveValue("");
     expect(screen.queryByText(t("setup.intelligence.grants.duplicate"))).not.toBeInTheDocument();
   });
 });
