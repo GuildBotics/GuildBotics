@@ -122,7 +122,7 @@ git grep -nIE '(^|[^0-9.])[0-9]+\.[0-9]+\.[0-9]+([^0-9.]|$)|_[0-9]+_[0-9]+_[0-9]
   -- guildbotics/intelligences/cli_agents.py guildbotics/guest \
      guildbotics/templates/environment crates/gb-environment \
      guildbotics/templates/intelligences/cli_agents tests/guildbotics/guest \
-     'docs/native_agent_runtime.*.md' | grep -v 'node:'
+     | grep -v 'node:'
 ```
 
 The catalog contains generated copies of the pins. The `node:` lines name a
@@ -149,7 +149,7 @@ Treat each hit by what it claims:
 
 Also check by hand:
 
-- The limitations `docs/native_agent_runtime.*.md` attributes to a tool's
+- The limitations the adapters and their comments attribute to a tool's
   version (no `usage_update`, no context size, failures reported as prose, an
   unverified capability): read the official release notes for relevant
   changes. Attribute new behavior to those notes; keep the previous measured
@@ -272,10 +272,8 @@ After the npm changes, read `npm audit` in `desktop` to confirm that the raised
 packages are no longer reported. It exits non-zero while any finding remains,
 including the alerts left open; its exit status is not a check result.
 
-## 4. Documentation and non-device quality checks
+## 4. Non-device quality checks
 
-- `docs/native_agent_runtime.ja.md` and `.en.md` carry most of the hits above;
-  keep ja and en in step, then run `lychee` as `AGENTS.md` says.
 - Use Python 3.15. After changing `uv.lock`, run
   `uv sync --extra test --extra dev` so that the checks use the new lock;
   otherwise use the repository's existing dependencies. Run these checks:
@@ -366,12 +364,6 @@ pending task or a condition for creating this PR. Do not call the new pins
 "verified" on the strength of unit tests.
 Immediately after the unverified statement, add: **For optional real-device
 verification during review, request `$verify-ai-cli-tools` on this PR.**
-
-Before merging a recipe-changing PR, a human must prebuild its snapshot on the
-Hub host with the executable built from the PR head, using the Hub's machine
-root and production workspace. Load the declared custom base image first when
-applicable. Follow [the Hub prebuild procedure](../../../docs/hub-server.md#レシピ変更のマージ前にスナップショットを用意する).
-This is a human pre-merge step, not an unattended real-device action.
 
 After the merge, each device's snapshot turns `stale` when a pin, Node.js, or
 `requirements.txt` changed: a running service rebuilds it once it runs the new

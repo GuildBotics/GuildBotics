@@ -3,7 +3,7 @@
 Provides a single, contextvars-based source of truth for correlation IDs so
 events, logs, spans, and I/O can be aggregated under the same execution unit.
 
-Design (see ``docs/ARCHITECTURE.md`` "Observability and Diagnostics"):
+Design:
 
 - ``trace_id`` identifies one bounded unit of work (one manual command run, one
   scheduler routine/scheduled command run, one received event-listener event,

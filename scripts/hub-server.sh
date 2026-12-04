@@ -21,8 +21,7 @@ auto-install    Register automatic updates that follow releases, using this PATH
 auto-uninstall  Stop and unregister automatic updates.
 auto-once       Run one automatic update inspection (also used by tests).
 
-Run install and update from the Hub owner's macOS desktop session. See
-docs/hub-server.md for Keychain prompts, backup locations, and recovery.
+Run install and update from the Hub owner's macOS desktop session.
 Set GUILDBOTICS_HUB_INSTANCE to run a separate Hub copy beside the Hub.
 EOF
 }
@@ -79,7 +78,7 @@ if [ "$action" = auto-once ]; then exec "$current" server hub-auto-update --chec
 # Use one lock for the build pointer, backup rotation and LaunchAgent changes.
 mkdir -p "$builds"
 lock=$hub/operation
-mkdir "$lock" 2>/dev/null || fail "Another Hub operation holds $lock. See docs/hub-server.md."
+mkdir "$lock" 2>/dev/null || fail "Another Hub operation holds $lock."
 stage=setup
 finish() {
     if [ "$1" -ne 0 ]; then
@@ -224,7 +223,7 @@ build_head() {
     # Match the whole SHA-1 or the whole quoted name of a valid identity.
     security find-identity -v -p codesigning |
         awk -v id="$identity" '$2 == id || index($0, "\"" id "\"") { found = 1 } END { exit !found }' ||
-        fail "\"$identity\" is not a valid code signing identity in the Keychain. See docs/hub-server.md."
+        fail "\"$identity\" is not a valid code signing identity in the Keychain."
     stage=build
     revision=$(git -C "$repo" rev-parse --verify HEAD)
     source=$sources/$revision
@@ -260,9 +259,9 @@ build_head() {
     # only while that Team ID stays the same.
     team=$(team_of "$candidate.new")
     printf '%s\n' "$team" | grep -Eq '^[0-9A-Z]{10}$' ||
-        fail "\"$identity\" has no Team ID, so macOS would ask for Keychain access after every update. See docs/hub-server.md."
+        fail "\"$identity\" has no Team ID, so macOS would ask for Keychain access after every update."
     [ "$team" = "${running_team-$team}" ] ||
-        fail "\"$identity\" signs for Team ID $team, but the running build is signed for $running_team. To change teams, $(reinstall_hint). See docs/hub-server.md."
+        fail "\"$identity\" signs for Team ID $team, but the running build is signed for $running_team. To change teams, $(reinstall_hint)."
     mv -f "$candidate.new" "$candidate"
     "$candidate" server hub-build-info --checkout "$repo" --to "$source"
 }
@@ -336,7 +335,7 @@ read_plist() {
     # machine root, code host data directory and port as the installed agent.
     agent_path=$(setting EnvironmentVariables.PATH)
     GUILDBOTICS_CODE_HOST_DATA_DIR=$(setting EnvironmentVariables.GUILDBOTICS_CODE_HOST_DATA_DIR) ||
-        fail "The LaunchAgent has no GUILDBOTICS_CODE_HOST_DATA_DIR. See docs/hub-server.md."
+        fail "The LaunchAgent has no GUILDBOTICS_CODE_HOST_DATA_DIR."
     GUILDBOTICS_HOME=$(setting EnvironmentVariables.GUILDBOTICS_HOME)
     GUILDBOTICS_SERVER_PORT=$(setting EnvironmentVariables.GUILDBOTICS_SERVER_PORT || true)
     GUILDBOTICS_IDENTITY_ROOT=$(setting EnvironmentVariables.GUILDBOTICS_IDENTITY_ROOT || true)
@@ -401,7 +400,7 @@ rollback() {
     # place and stay stopped for the operator to decide how to restore it.
     if ! "$current" server hub-data check; then
         launchctl disable "$target" || return
-        printf 'The previous build cannot check the live data. Backups: %s. See docs/hub-server.md before restarting.\n' "$backups" >&2
+        printf 'The previous build cannot check the live data. Backups: %s. Decide what to restore before restarting.\n' "$backups" >&2
         return 1
     fi
     start_agent && rm -f "$pending" "$builds/update-to"
@@ -428,7 +427,7 @@ case "$action" in
         case "${GUILDBOTICS_HUB_STORAGE:-}" in ''|/*) ;; *) fail "GUILDBOTICS_HUB_STORAGE must be an absolute path." ;; esac
         identity=${GUILDBOTICS_HUB_SIGNING_IDENTITY:-}
         [ -n "$identity" ] ||
-            fail "Set GUILDBOTICS_HUB_SIGNING_IDENTITY to the code signing identity. See docs/hub-server.md."
+            fail "Set GUILDBOTICS_HUB_SIGNING_IDENTITY to the code signing identity."
         case "$HOME$PATH$GUILDBOTICS_HOME$GUILDBOTICS_CODE_HOST_DATA_DIR${GUILDBOTICS_IDENTITY_ROOT:-}${GUILDBOTICS_SERVER_PORT:-}${GUILDBOTICS_HUB_STORAGE:-}$identity" in
             *'
 '*) fail "Paths and environment settings must not contain line breaks." ;;
@@ -461,7 +460,7 @@ case "$action" in
         stage="installing the agent"
         point_current "$candidate"
         printf '%s\n' "$identity" >"$signing"
-        printf 'Allow Keychain access and Documents folder access if macOS asks. See docs/hub-server.md for details.\n'
+        printf 'Allow Keychain access and Documents folder access if macOS asks.\n'
         if ! start_agent; then
             unload
             exit 1
@@ -474,7 +473,7 @@ case "$action" in
         agent_ready ||
             fail "Start the installed LaunchAgent before updating. Run: $self restart"
         [ -f "$signing" ] ||
-            fail "No signing identity is recorded: $(reinstall_hint). See docs/hub-server.md."
+            fail "No signing identity is recorded: $(reinstall_hint)."
         identity=$(cat "$signing")
         running_team=$(team_of "$current")
         # Fetch releases explicitly: the commit may already have been fetched

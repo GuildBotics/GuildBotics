@@ -1,5 +1,4 @@
 //! Public member context and the canonical data-file reference.
-use crate::{MemberError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -7,30 +6,6 @@ use unicode_casefold::UnicodeCaseFold;
 
 pub fn help() -> &'static str {
     include_str!("../../../guildbotics/templates/member/reference.md")
-}
-pub fn command_summary(command: &str) -> Result<String> {
-    help()
-        .lines()
-        .filter_map(|line| {
-            line.strip_prefix("- `guildbotics member ")?
-                .split_once("` — ")
-        })
-        .find(|(usage, _)| {
-            usage
-                .split_whitespace()
-                .take_while(|token| {
-                    let mut bytes = token.bytes();
-                    bytes.next().is_some_and(|b| b.is_ascii_lowercase())
-                        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-                })
-                .collect::<Vec<_>>()
-                .join(" ")
-                == command
-        })
-        .map(|(_, summary)| summary.to_owned())
-        .ok_or(MemberError::Capability(
-            "cli.member.catalog_command_missing",
-        ))
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PublicMember {

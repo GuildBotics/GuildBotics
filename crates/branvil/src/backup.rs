@@ -1,5 +1,5 @@
 //! Consistent backups of a running service and restores into a new data
-//! directory (`docs/backup-restore.md`).
+//! directory.
 //!
 //! A backup holds every repository lock (so no merge, push recording, sync
 //! fetch, or repository creation runs), copies the database as of one read

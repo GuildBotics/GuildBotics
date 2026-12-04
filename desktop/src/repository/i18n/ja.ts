@@ -828,9 +828,18 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.versionMatches": "Hub と同じ版（{{version}}）",
   "ci.settings.versionMismatch": "Hub と版が異なる（{{version}}）",
   "ci.settings.runnerMissingImages": "{{cpu}} 向けの不足イメージ: {{images}}",
-  "ci.settings.forwarding": "参加の前に SSH 転送を設定",
-  "ci.settings.forwardingUrl":
-    "https://github.com/GuildBotics/GuildBotics/blob/main/docs/code_host.ja.md#hub-以外のマシンで-ssh-転送を設定する",
+  "ci.settings.hostKey": "先に、ランナーにするマシンで一度",
+  "ci.settings.hostKeyCommand": "ssh <SSH の接続先>",
+  "ci.settings.hostKeyAccept":
+    "で接続し、Hub のホスト鍵を受け入れる。鍵は暗号化していないものか、ロックを解除した ssh-agent を使う。",
+  "ci.settings.forwarding":
+    "次に、この Hub のポートを SSH で転送する。ランナーにするマシンのチェックアウトで実行",
+  "ci.settings.forwardingCommand":
+    "sh scripts/hub-forward.sh install --hub <SSH の接続先> --port <ポート>",
+  "ci.settings.forwardingAgent":
+    "Linux で ssh-agent 経由の鍵を使う場合は --agent-socket <エージェントのソケットの固定の絶対パス> を付ける。",
+  "ci.settings.forwardingWindows":
+    "（Windows では scripts/hub-forward.ps1 -Action install -Hub <SSH の接続先> -Port <ポート>）",
   "ci.settings.lastReport": "最後の報告",
   "ci.settings.lastSeen": "最終接続",
   "ci.settings.executor": "実行環境",

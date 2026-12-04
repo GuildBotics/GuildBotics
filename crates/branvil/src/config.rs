@@ -19,7 +19,7 @@ pub struct ConfigFile {
     pub upstream: UpstreamConfig,
 }
 
-/// The upstream code host (`docs/architecture.md`, "Upstream").
+/// The upstream code host.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields, default)]
 pub struct UpstreamConfig {

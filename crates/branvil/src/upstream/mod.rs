@@ -1,4 +1,4 @@
-//! The upstream code host above Branvil (`docs/architecture.md`, "Upstream"):
+//! The upstream code host above Branvil:
 //! following its default branch, publishing pull requests to it, and carrying
 //! changes both ways. Everything host-specific is behind `host::Host`.
 

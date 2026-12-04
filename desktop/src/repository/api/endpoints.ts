@@ -1,4 +1,4 @@
-// Typed calls of the Branvil HTTP API v1 used by the GUI (docs/api.md).
+// Typed calls of the Branvil HTTP API v1 used by the GUI.
 
 import {
   enc,

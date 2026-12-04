@@ -51,7 +51,6 @@ ja:
   attachment_name: "添付ファイルに安全な名前または ID がありません。"
   attachment_upload_read: "画像を読み取れませんでした。--file に読み取り可能なファイルを指定してください。"
   attachment_upload_size: "チケットに添付できる画像は 10 MiB までです。"
-  catalog_command_missing: "member capability カタログにこのコマンドの項目がありません。"
   chat_channel_missing: "チャットのチャンネルが見つかりません。 %{name}"
   chat_channel_required: "channel_id または channel_name が必要です。"
   chat_message_required: "メッセージ ID またはメッセージ URL が必要です。"

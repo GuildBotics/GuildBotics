@@ -1,6 +1,6 @@
 //! Releases: tags with the pipeline's release prefix on verified commits of
 //! the default branch, made on request or at the pipeline's release times
-//! (`docs/ci.md`, "Releases"). Branvil records each release it makes; only
+//! Branvil records each release it makes; only
 //! those are releases. A verified commit whose verification jobs printed a
 //! release point is released before any newer commit.
 //! Git reads happen outside short store writes; the repository lock
