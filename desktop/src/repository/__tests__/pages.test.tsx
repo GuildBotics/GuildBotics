@@ -272,7 +272,12 @@ describe("pages", () => {
     });
     const fake = fakeApi({
       ...SHELL,
-      "GET /api/v1/repos": page([repo("acme/demo"), repo("acme/web"), repo("beta/x")]),
+      "GET /api/v1/repos": page([
+        repo("acme/demo"),
+        { ...repo("acme/old"), archived: true },
+        repo("acme/web"),
+        repo("beta/x"),
+      ]),
       "GET /api/v1/repos/acme/demo/pulls": page([older]),
       "GET /api/v1/repos/acme/web/pulls": page([newer]),
       "GET /api/v1/repos/acme/demo/pulls/3/checks": json(200, {
@@ -321,8 +326,9 @@ describe("pages", () => {
       ).toBeInTheDocument();
       expect(within(row).queryByRole("button")).not.toBeInTheDocument();
     }
-    // Another workspace's repository is not read.
+    // Another workspace's repository is not read, nor an archived one.
     expect(fake.calls("GET", "/api/v1/repos/beta/x/pulls")).toHaveLength(0);
+    expect(fake.calls("GET", "/api/v1/repos/acme/old/pulls")).toHaveLength(0);
 
     // A repository's page is this list for that repository.
     await choose(user, "Repository", "acme/demo");
@@ -341,6 +347,16 @@ describe("pages", () => {
           .some((c) => c.search.includes("state=closed")),
       ).toBe(true),
     );
+  });
+
+  it("names an archived repository in the filter of its own page", async () => {
+    fakeApi({
+      ...SHELL,
+      "GET /api/v1/repos": page([repo("acme/demo"), { ...repo("acme/old"), archived: true }]),
+      "GET /api/v1/repos/acme/old/pulls": page([]),
+    });
+    renderApp("/workspaces/acme/repos/old");
+    expect(await screen.findByRole("combobox", { name: "Repository" })).toHaveValue("acme/old");
   });
 
   it("says when no pull request is open", async () => {

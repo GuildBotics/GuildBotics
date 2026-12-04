@@ -75,6 +75,8 @@ export interface Repository {
   labels: string[];
   /** The upstream host it follows and publishes to. */
   upstream: Upstream | null;
+  /** Read-only, and out of every choice and roll-up. */
+  archived: boolean;
   revision: number;
 }
 

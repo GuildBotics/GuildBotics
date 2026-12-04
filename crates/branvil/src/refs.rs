@@ -254,6 +254,7 @@ pub fn check_push(
     if member.kind == MemberKind::Runner {
         return Err(format!("{} cannot push to {}.", member.name, repo.path));
     }
+    crate::domain::writable(repo).map_err(|e| e.message)?;
     let owner = member.kind == MemberKind::Owner;
     for u in updates {
         let creating = u.old == ZERO_SHA;
@@ -321,6 +322,7 @@ mod tests {
             responder: None,
             labels: vec![],
             upstream: None,
+            archived: false,
             revision: 1,
             created_at: String::new(),
         }

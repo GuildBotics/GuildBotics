@@ -225,6 +225,14 @@ impl RunnerSeen {
 // stop relying on free memory samples well before a runner is considered absent.
 const RAM_REPORT_MAX_AGE: Duration = Duration::from_secs(15);
 
+/// Ends the CI work of a repository being archived, in its archiving
+/// transaction: unfinished attempts stop, waiting runs leave the queue and
+/// failure narrowings are abandoned. Nothing new registers (`Ci::register`).
+pub fn stop_archived(w: &crate::store::Wtx, repo: &Repo, now: &str) -> AppResult<()> {
+    queue::stop_repo(w, &repo.id, "The repository was archived.", now)?;
+    narrow::abandon(w, &repo.id, now)
+}
+
 #[derive(Clone)]
 pub struct Ci {
     inner: Arc<Inner>,
@@ -850,6 +858,9 @@ impl Ci {
     }
 
     async fn register(&self, repo: &Repo, sha: &str, mut reg: Registration) -> AppResult<bool> {
+        if repo.archived {
+            return Ok(false);
+        }
         let snapshot = (
             repo.id.clone(),
             sha.to_string(),
@@ -2249,6 +2260,7 @@ mod tests {
             responder: None,
             labels: vec![],
             upstream: None,
+            archived: false,
             revision: 1,
             created_at: String::new(),
         };

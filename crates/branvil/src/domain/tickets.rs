@@ -322,6 +322,14 @@ pub fn ticket_by_key(r: &impl Rd, repo: &Repo, key: &str) -> AppResult<(Repo, Ti
     }
 }
 
+/// `ticket_by_key` for a change: refused when the repository the ticket is
+/// in now is archived (the old address of a moved ticket still changes it).
+fn writable_ticket(r: &impl Rd, repo: &Repo, key: &str) -> AppResult<(Repo, Ticket)> {
+    let (repo, t) = ticket_by_key(r, repo, key)?;
+    domain::writable(&repo)?;
+    Ok((repo, t))
+}
+
 /// Resolves a ticket URL of this Branvil. `None` when the URL is not ours.
 pub fn resolve_ticket_url(
     r: &impl Rd,
@@ -442,6 +450,7 @@ pub async fn create_ticket(
         .store
         .write(move |w| {
             let repo = repo_by_id(w, &repo.id)?;
+            domain::writable(&repo)?;
             undefined_labels(&repo, &input.labels)?;
             let mut labels: Vec<String> = Vec::new();
             for l in input.labels {
@@ -683,7 +692,7 @@ pub async fn delete_ticket(
     let view = app
         .store
         .write(move |w| {
-            let (repo, t) = ticket_by_key(w, &repo, &key)?;
+            let (repo, t) = writable_ticket(w, &repo, &key)?;
             let id = id_of(&t);
             let pull_prefix = Key::new().s(&t.repo).u(t.number).bytes();
             for (present, code, reason) in [
@@ -865,7 +874,7 @@ pub async fn update_ticket(
         .store
         .write(move |w| {
             let repo = repo_by_id(w, &repo.id)?;
-            let (repo, old) = ticket_by_key(w, &repo, &key)?;
+            let (repo, old) = writable_ticket(w, &repo, &key)?;
             if let Some(ready) = &patch.ready
                 && let Some(url) = &ready.current_ticket
                 && let Some(current) = resolve_ticket_url(w, &base_url, url)
@@ -1083,8 +1092,9 @@ pub async fn move_ticket(
     let (moved, before, pull_paths, descendants) = app
         .store
         .write(move |w| {
-            let (from, old) = ticket_by_key(w, &repo, &key)?;
+            let (from, old) = writable_ticket(w, &repo, &key)?;
             let to = repo_by_id(w, &to.id)?;
+            domain::writable(&to)?;
             if let Some(rev) = input.revision
                 && rev != old.revision
             {
@@ -1266,7 +1276,7 @@ pub async fn set_assignee(
                 .map(|n| domain::member_by_name(w, &n))
                 .transpose()?
                 .map(|m| m.name);
-            let (repo, old) = ticket_by_key(w, &repo, &key)?;
+            let (repo, old) = writable_ticket(w, &repo, &key)?;
             let mut t = old.clone();
             if t.assignee.as_ref().map(|a| fold(&a.name)) == assignee.as_deref().map(fold) {
                 return Ok((ticket_view(w, &base_url, &repo, &t)?, false));
@@ -1483,7 +1493,7 @@ pub async fn put_on_board(
     let view = app
         .store
         .write(move |w| {
-            let (repo, old) = ticket_by_key(w, &repo, &key)?;
+            let (repo, old) = writable_ticket(w, &repo, &key)?;
             if p.lane == "in_progress" && old.lane != "in_progress" && any_open(w, &old.blocked_by)?
             {
                 return Err(AppError::new(
@@ -1620,7 +1630,7 @@ pub async fn add_comment(
     let (view, path, k) = app
         .store
         .write(move |w| {
-            let (repo, old) = ticket_by_key(w, &repo, &key)?;
+            let (repo, old) = writable_ticket(w, &repo, &key)?;
             let c = insert_comment(w, &ticket_target(&old), &author, input.body, input.meta)?;
             let mut t = old.clone();
             t.updated_at = c.created_at.clone();
@@ -1655,7 +1665,7 @@ pub async fn change_comment(
     let (view, path, key) = app
         .store
         .write(move |w| {
-            let (repo, old) = ticket_by_key(w, &repo, &key)?;
+            let (repo, old) = writable_ticket(w, &repo, &key)?;
             let target = ticket_target(&old);
             let not_found = || AppError::not_found(format!("Comment {id} was not found on {key}."));
             let entry = domain::entry(w, &id, &target.owner())?
@@ -1728,7 +1738,7 @@ pub async fn react(
     let (added, path, key) = app
         .store
         .write(move |w| {
-            let (repo, t) = ticket_by_key(w, &repo, &key)?;
+            let (repo, t) = writable_ticket(w, &repo, &key)?;
             let not_found = || {
                 AppError::not_found(format!(
                     "Comment {} was not found on {key}.",
@@ -1890,7 +1900,7 @@ pub async fn mentioned(
             let prefixes = r
                 .prefix_all::<Repo>(store::REPOS, &[])?
                 .into_iter()
-                .filter(|repo| repo.workspace == workspace.id)
+                .filter(|repo| repo.workspace == workspace.id && !repo.archived)
                 .map(|repo| Key::new().s(&me).s(&repo.id).bytes())
                 .collect::<Vec<_>>();
             // Skip the same ticket's other sources, including on the next page.
@@ -1998,7 +2008,8 @@ pub async fn cards(
                     let t: Ticket = r
                         .get(store::TICKETS, &Ticket::key(&repo.id, parts[4].u()))?
                         .ok_or_else(|| AppError::internal("card index names a missing ticket"))?;
-                    if !matches(&t, &filter, caller.name())
+                    if repo.archived
+                        || !matches(&t, &filter, caller.name())
                         || q.repair.is_some_and(|repair| repair != t.repair.is_some())
                     {
                         return Ok(None);
@@ -2176,6 +2187,7 @@ mod tests {
             responder: None,
             labels: Vec::new(),
             upstream: None,
+            archived: false,
             revision: 1,
             created_at: util::now(),
         };

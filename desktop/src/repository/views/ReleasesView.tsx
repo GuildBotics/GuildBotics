@@ -30,7 +30,7 @@ import {
 import { Header } from "../../ui/Header";
 import { InfoCallout } from "../../ui/formParts";
 import { useT, type Translate } from "../i18n";
-import { useMemberKinds, useRepos, useSession } from "../query/hooks";
+import { useMemberKinds, useSession, useWorkspaceRepos } from "../query/hooks";
 import { keys } from "../query/keys";
 import { Link } from "../router/Router";
 import { href } from "../router/routes";
@@ -44,10 +44,8 @@ import { href } from "../router/routes";
 export function ReleasesView({ workspace, repo }: { workspace: string; repo: string | null }) {
   const t = useT();
   const navigate = useNavigate();
-  const repos = useRepos();
-  const paths = (repos.data?.items ?? [])
-    .map((r) => r.path)
-    .filter((p) => p.startsWith(`${workspace}/`));
+  const { query: repos, repos: active } = useWorkspaceRepos(workspace);
+  const paths = active.map((r) => r.path);
   const shown = repo ?? paths[0] ?? null;
   return (
     <Stack gap="lg">

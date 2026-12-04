@@ -72,6 +72,7 @@ export function ErrorMessage({
 export function errorText(error: unknown, t: Translate): string {
   if (isApiError(error, "session_changed")) return t("common.sessionChanged");
   if (isApiError(error, "network")) return t("common.networkError");
+  if (isApiError(error, "repo_archived")) return t("common.repoArchived");
   if (error instanceof ApiError) {
     const { code } = error;
     if (

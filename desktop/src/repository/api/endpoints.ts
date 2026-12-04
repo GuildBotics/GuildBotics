@@ -103,6 +103,7 @@ export interface RepoPatch {
   responder?: string | null;
   protected_branches?: string[];
   labels?: string[];
+  archived?: boolean;
 }
 
 export const repos = {

@@ -315,6 +315,10 @@ pub fn error(e: AppError, operation: &str) -> ServiceError {
             "integrations.branvil.api.label_undefined",
             [("message", message)],
         ),
+        "repo_archived" => diagnostic(
+            "integrations.branvil.api.repo_archived",
+            [("message", message)],
+        ),
         "invalid_cursor" => ServiceError::InvalidContinuation,
         _ => classified_diagnostic(
             if e.code == "unavailable" {

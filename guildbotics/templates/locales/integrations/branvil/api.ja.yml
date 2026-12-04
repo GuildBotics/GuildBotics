@@ -9,6 +9,7 @@ ja:
   retry_runner_ineligible: "ジョブのイメージを持ち、Hub と同じ版のランナーを選んでください。"
   retry_runner_excluded: "指定したランナーが除外にも含まれています。"
   label_undefined: "リポジトリに定義されていないラベルです。%{message} 新しいラベルを作らず、人にラベルの追加を依頼してください。"
+  repo_archived: "アーカイブしたリポジトリは変更できません。%{message} 使うリポジトリが別にあればそちらで作業し、なければ人に解除を依頼してください。"
   refused: "GuildBotics のサーバーが %{operation} を拒否しました（%{status} %{code}）: %{message}"
   timeout: "%{base_url} の GuildBotics のサーバーが時間内に応答しませんでした。しばらくしてから再試行してください。"
   unreachable: "%{base_url} の GuildBotics のサーバーに届きません。このマシンで GuildBotics が動いているか確認してください。"

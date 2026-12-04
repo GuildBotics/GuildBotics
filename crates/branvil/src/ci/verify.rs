@@ -238,6 +238,9 @@ impl Ci {
         repo: &Repo,
         recover: bool,
     ) -> AppResult<usize> {
+        if repo.archived {
+            return Ok(0);
+        }
         let id = repo.id.clone();
         let mut record = self.inner.store.read(move |r| get(r, &id)).await?;
         let dir = self.inner.git.repo_dir(&repo.path);

@@ -60,7 +60,7 @@ to remain unchanged when the version stays at the verified version. It runs
 only on default-branch verification and skips the comparison when no verified
 commit exists.
 
-`meta["schema_version"]` is written on creation (currently `55`). The current
+`meta["schema_version"]` is written on creation (currently `56`). The current
 format includes per-pull landing conditions, each merged pull request's original
 reviewed head distinct from its merge commit, and per-head notification and
 automatic failure state. Workspaces record the execution root they are bound
@@ -121,7 +121,7 @@ check did not change stored records or raise the version.
 | `members` | `(fold(name))` | member, kind (`owner`, `agent`, `runner`), accounts on upstream hosts (provider, login; the token is a file), reviewers of the pull requests it opens | owner API, `init`, automatic runner | auth, kind checks, upstream |
 | `tokens` | `(token id)` | member, label, SHA-256 of the secret, last use | token API | auth (by id, constant-time hash compare) |
 | `workspaces` | `(workspace id)` | name, execution root (optional) | workspace API, execution registration, upgrade | repository creation, cards, closed |
-| `repos` | `(repo id)` | path, workspace id, default branch, protected branches, required approvals, `auto_land`, `hold_while_failing` (boolean, defaults to false on creation and upgrade), `review_rounds` (1–20, 3 on creation and upgrade), `ci_network`, `responder` (explicit agent name or null for automatic), labels, upstream (provider, repository), revision | repo API | everything under a repository |
+| `repos` | `(repo id)` | path, workspace id, default branch, protected branches, required approvals, `auto_land`, `hold_while_failing` (boolean, defaults to false on creation and upgrade), `review_rounds` (1–20, 3 on creation and upgrade), `ci_network`, `responder` (explicit agent name or null for automatic), labels, upstream (provider, repository), `archived` (false on creation and upgrade), revision | repo API | everything under a repository |
 | `tickets` | `(repo id, n)` | ticket incl. its workspace id, its one assignee with `assigned_at` (or none), labels, whether it is interactive, upstream issue (or none), lane/rank on the workspace's board, when it first moved into `in_progress` (`started_at`), its parent (or none) and the tickets it is blocked by, as (repo id, n), state, revision | ticket API, merge | `read(tickets)`, candidates |
 | `ticket_moves` | `(repo id, n)` of a ticket moved to another repository | the `(repo id, n)` it moved to | ticket move | ticket lookups by number or URL, which follow each move (numbers are never reused, so the chain ends) |
 | `comments` | `("ticket", repo id, n, seq)` / `("pull", repo id, n, seq)` | comment with its reactions | comment and reaction API, landing conflicts and failed host checks | comments, cards, activity |
@@ -237,7 +237,8 @@ random bytes made at each start: a restart ends the cursors handed out before
 ## Files, retention, backups
 
 - Git objects live only in Git. Repositories are never deleted by the API
-  (there is no delete endpoint yet).
+  (there is no delete endpoint yet); one no longer used is archived
+  (`repos.archived`, `docs/api.md`).
 - The data directory (0700), `ci/logs`, `ci/artifacts`, `attachments`, and
   `secrets/` (0700, for the owner's token alone) are created at start.
 - Tickets' attachments: `attachments/<attachment id>` (written to a temporary
@@ -316,6 +317,8 @@ existing CI attempts.
 
 The 54 → 55 upgrade initializes `check_history` on published pull requests.
 The existing `checks` list remains the latest check results for landing.
+
+The 55 → 56 upgrade adds `archived: false` to every repository.
 
 The 35 → 36 upgrade revokes the tokens GuildBotics kept: those labelled
 `guildbotics` and those labelled `app:<client>`.

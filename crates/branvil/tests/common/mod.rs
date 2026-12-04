@@ -822,7 +822,7 @@ pub fn edit_records(db: &Path, table: &str, mut f: impl FnMut(&mut Value)) {
     txn.commit().unwrap();
 }
 
-pub const PREVIOUS_SCHEMA_VERSION: u64 = 54;
+pub const PREVIOUS_SCHEMA_VERSION: u64 = 55;
 
 /// Makes the database look written by the previous schema version.
 pub fn as_previous_schema(db: &Path) {
@@ -831,17 +831,8 @@ pub fn as_previous_schema(db: &Path) {
             *v = json!(PREVIOUS_SCHEMA_VERSION);
         }
     });
-    edit_records(db, "pulls", |pull| {
-        if let Some(upstream) = pull["upstream"].as_object_mut() {
-            upstream.remove("check_history");
-            upstream.remove("merged_at");
-            upstream.remove("merged_head");
-            for check in upstream["checks"].as_array_mut().unwrap() {
-                let check = check.as_object_mut().unwrap();
-                check.remove("started_at");
-                check.remove("completed_at");
-            }
-        }
+    edit_records(db, "repos", |repo| {
+        repo.as_object_mut().unwrap().remove("archived");
     });
 }
 

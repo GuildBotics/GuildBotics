@@ -395,6 +395,7 @@ pub(crate) async fn data_job_retry(
     id: &str,
     mut selection: RunnerSelection,
 ) -> AppResult<AttemptView> {
+    crate::domain::repos::writable(app, c, repo).await?;
     let (repo, a) = attempt_of(app, c, repo, id).await?;
     // Ref cleanup may still be cancelling work after its landing state
     // became visible. A new explicit retry must follow that cleanup.
@@ -1331,6 +1332,7 @@ mod tests {
             responder: None,
             labels: vec![],
             upstream: None,
+            archived: false,
             revision: 1,
             created_at: util::now(),
         }

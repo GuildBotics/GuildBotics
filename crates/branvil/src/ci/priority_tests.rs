@@ -21,6 +21,7 @@ fn repo(w: &Wtx, approvals: u64) -> AppResult<()> {
             responder: None,
             labels: vec![],
             upstream: None,
+            archived: false,
             revision: 1,
             created_at: T0.into(),
         },

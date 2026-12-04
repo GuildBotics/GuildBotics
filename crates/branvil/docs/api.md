@@ -167,6 +167,7 @@ repository, and upstream events, including changes in another repository.
 | 403 | `csrf_mismatch` | A cookie-authenticated write has a missing or mismatched CSRF header. Nothing was written; read the current session and retry once. |
 | 404 | `not_found` | The item, entry, or path is not there. |
 | 409 | `conflict` | A revision or expected value did not match. |
+| 409 | `repo_archived` | The repository is archived (see "Archived repositories"). Nothing was written. |
 | 409 | `head_moved` | The pull request head is no longer the `commit` sent. Nothing was written. |
 | 409 | `base_moved` | The base moved during a merge. Nothing was written. |
 | 409 | `not_mergeable` | Merge preconditions are not met (message says which). |
@@ -281,6 +282,7 @@ A workspace holds repositories (`<workspace>/<name>`) and has one board.
   "responder": {"member": "aiko", "chosen": false, "automatic": "aiko"},
   "labels": ["bug", "feature"],
   "upstream": null,
+  "archived": false,
   "revision": 4
 }
 ```
@@ -294,10 +296,42 @@ member reviews before its automatic re-review stops and the pull request
 becomes a draft (1–20; 3 for a new repository; the CI tab of the repository's
 settings). `upstream` is the repository on
 a code host it follows and publishes to, or `null` (see "Upstream").
+`archived` says the repository is archived (see "Archived repositories").
 
 - `GET /api/v1/repos` → items (every repository), by path.
 - `POST /api/v1/repos` (owner) `{"path","default_branch"?,"labels"?}` (default `main`, no labels) → repository. `path` is `<workspace>/<name>` of an existing workspace (`404 not_found` otherwise). An empty bare repository is created.
-- `PATCH /api/v1/repos/{repo}` (owner) `{"revision", "default_branch"?, "required_approvals"?, "auto_land"?, "hold_while_failing"?, "review_rounds"?, "protected_branches"?, "ci_network"?, "responder"?, "labels"?}` → `409 conflict` when `revision` is stale; `400 invalid` for `review_rounds` outside 1–20. Removing a label leaves it on the tickets that carry it. `ci_network` is the network access of CI jobs (`docs/ci.md`; the CI tab of the repository's settings). With an upstream, the default branch follows the upstream's and cannot be changed (`409 conflict`).
+- `PATCH /api/v1/repos/{repo}` (owner) `{"revision", "default_branch"?, "required_approvals"?, "auto_land"?, "hold_while_failing"?, "review_rounds"?, "protected_branches"?, "ci_network"?, "responder"?, "labels"?, "archived"?}` → `409 conflict` when `revision` is stale; `400 invalid` for `review_rounds` outside 1–20. Removing a label leaves it on the tickets that carry it. `ci_network` is the network access of CI jobs (`docs/ci.md`; the CI tab of the repository's settings). With an upstream, the default branch follows the upstream's and cannot be changed (`409 conflict`). `archived` archives (`true`) or unarchives (`false`) the repository; an archived repository takes only a patch that unarchives it (`409 repo_archived` otherwise), which may change other settings too.
+
+### Archived repositories
+
+A repository no longer used is archived rather than deleted: its history, the
+old addresses of the tickets moved out of it, and the images those tickets
+show stay readable. While it is archived:
+
+- Every change of it is refused with `409 repo_archived` and writes nothing:
+  pushes (the server's pre-receive hook gives the reason), its settings other
+  than unarchiving, its upstream, releases, retrying its CI jobs, and creating,
+  changing, commenting on, reacting to, or deleting its tickets, pull requests,
+  and attachments. A ticket moves neither out of it nor into it. A ticket that
+  moved out of it changes in the repository it is in now, by its old address
+  too.
+- What stays correct across repositories still updates it: a ticket moved
+  between two other repositories is renamed in its tickets' parent and blocker
+  links and its pull requests' ticket links, and removing a member's account
+  hands its upstream to another reader.
+- Reads answer as before: the repository, its tickets, pull requests, commits,
+  checks, and attachments, and the old addresses of tickets moved out of it.
+- Archiving stops its CI work: queued attempts are cancelled, running ones
+  are asked to stop, waiting runs leave the queue, and failure narrowings are
+  abandoned. CI then registers no new run for it, its default branch is not
+  verified, no repair ticket is opened, no scheduled release is made, its
+  upstream is not polled, and its pull requests do not land automatically.
+  Cancelling one of its CI attempts stays possible.
+- The board's cards, the mentions, and the patrol's pull requests
+  (`involves=me`) leave it out. The GUI leaves it out of the repository choices
+  (new tickets, moving a ticket, the board's and the task flow's filters, the
+  pull request and release lists) and lists it as archived in the settings,
+  where it is unarchived.
 
 ### `GET /api/v1/repos/{repo}/branches/{branch}`
 
@@ -642,7 +676,7 @@ and comments do not keep an attachment.
   No lane or assignee filter applies, so unassigned tickets in `new` are also
   returned. Branvil keeps every ticket on its repository's workspace board;
   discovery does not depend on the board's currently displayed lanes.
-  Only repositories of the named workspace are included. `state` is `open`
+  Only repositories of the named workspace that are not archived are included. `state` is `open`
   by default, or `closed` / `all`; `comments` is `all` by default, or `none`.
   Multiple mentions return one ticket, including across page boundaries.
   Items are ordered by repository id, then ticket number, and use the usual
@@ -656,7 +690,7 @@ and comments do not keep an attachment.
    "pull_requests": [{"url", "label", "title", "state", "merged", "updated_at"}]}
   ```
 
-  Every condition is optional: no `lane` is every lane, no `state` is `open`, `comments=none` leaves
+  Cards of archived repositories are left out. Every condition is optional: no `lane` is every lane, no `state` is `open`, `comments=none` leaves
   `comments` empty (the GUI uses it; the default is `all`). `assignee=me` means the requesting member. Cards are ordered by lane (as in
   `lanes`) then rank. Pagination follows the conventions; a client that needs
   every card follows `next_cursor` to the end.
@@ -779,7 +813,7 @@ or last departure, or `null` before it first joins (see "Landing").
   open pull request the member authored, is a requested reviewer of, has
   reviewed, or wrote an inline comment or thread reply on. The owner reviews and
   merges every pull request, so for the owner it is every open pull request of
-  every repository. Ordered so that what waits for least once the member's work is
+  every repository. Archived repositories are left out. Ordered so that what waits for least once the member's work is
   done comes first: the member is the author or, otherwise, a reviewer; the head
   is approved (its approvals reach `required_approvals`) or not; its required
   checks failed (one completed without succeeding, or its queue entry left for

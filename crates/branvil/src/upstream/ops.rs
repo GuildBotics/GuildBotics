@@ -60,7 +60,7 @@ pub async fn set(
     input: UpstreamInput,
 ) -> AppResult<RepoView> {
     caller.require_owner()?;
-    let repo = repos::visible(app, caller, path).await?;
+    let repo = repos::writable(app, caller, path).await?;
     let host = app.upstream.hosts.get(&input.provider)?;
     host.validate_repository(&input.repository)?;
     let provider = host.name().to_string();
@@ -155,7 +155,7 @@ pub async fn set(
 
 pub async fn delete(app: &App, caller: &Caller, path: &str) -> AppResult<RepoView> {
     caller.require_owner()?;
-    let repo = repos::visible(app, caller, path).await?;
+    let repo = repos::writable(app, caller, path).await?;
     // One operation (`App::finish`), so that a closed request cannot let the
     // write happen after the setting's lock is gone.
     let updated = app
@@ -183,7 +183,7 @@ pub async fn delete(app: &App, caller: &Caller, path: &str) -> AppResult<RepoVie
 
 /// Polls the repository now ("Check now") and answers with what it found.
 pub async fn refresh(app: &App, caller: &Caller, path: &str) -> AppResult<RepoView> {
-    let repo = repos::visible(app, caller, path).await?;
+    let repo = repos::writable(app, caller, path).await?;
     if repo.upstream.is_none() {
         return Err(AppError::conflict(format!(
             "{} has no upstream.",
@@ -415,7 +415,7 @@ pub async fn publish(
     input: MergeInput,
 ) -> AppResult<PullView> {
     caller.require_owner()?;
-    let repo = repos::visible(app, caller, path).await?;
+    let repo = repos::writable(app, caller, path).await?;
     publish_pull(app, &repo, number, input, false).await
 }
 

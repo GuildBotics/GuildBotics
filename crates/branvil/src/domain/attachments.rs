@@ -82,7 +82,7 @@ pub async fn upload(
     name: Option<String>,
     bytes: Vec<u8>,
 ) -> AppResult<AttachmentView> {
-    let repo = repos::visible(app, caller, repo_path).await?;
+    let repo = repos::writable(app, caller, repo_path).await?;
     if bytes.len() > MAX_BYTES {
         return Err(AppError::too_large(format!(
             "An image may be at most {} MiB.",

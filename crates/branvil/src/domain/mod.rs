@@ -184,6 +184,22 @@ pub fn repo_by_path(r: &impl Rd, path: &str) -> AppResult<Repo> {
     r.get(store::REPOS, &Repo::key(&id))?.ok_or_else(not_found)
 }
 
+/// Refuses a change to an archived repository: its records, its Git refs,
+/// and its CI stay as they are until it is unarchived (`docs/api.md`,
+/// "Archived repositories").
+pub fn writable(repo: &Repo) -> AppResult<()> {
+    if repo.archived {
+        return Err(AppError::conflict_code(
+            "repo_archived",
+            format!(
+                "Repository {} is archived; unarchive it in its settings to change it.",
+                repo.path
+            ),
+        ));
+    }
+    Ok(())
+}
+
 pub fn repo_by_id(r: &impl Rd, id: &str) -> AppResult<Repo> {
     r.get(store::REPOS, &Repo::key(id))?
         .ok_or_else(|| AppError::internal(format!("repository {id} is missing")))

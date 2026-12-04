@@ -59,6 +59,8 @@ export const en = {
   "common.notProvided": "Not provided",
   "common.notAvailableYet": "Not available yet on this server.",
   "common.forbidden": "You do not have permission.",
+  "common.repoArchived":
+    "An archived repository cannot be changed. Unarchive it in the settings to change it.",
   "common.sessionChanged":
     "This change was not saved. Copy what you entered, then reload the page and try again.",
   "common.networkError":
@@ -714,6 +716,14 @@ export const en = {
   "repo.copyCloneUrl": "Copy the clone URL",
   "repo.createSubmit": "Add",
   "settings.noRepos": "No repositories yet.",
+  "settings.archived": "Archived",
+  "settings.archive": "Archive",
+  "settings.archiveHelp":
+    "Makes it read-only and takes it out of the repository choices for new and moved tickets, and out of the board, the task flow, and the pull request list. The URLs of its tickets, pull requests, and images still open.",
+  "settings.archiveConfirm": "Archive {{repository}}?",
+  "settings.archivedHelp":
+    "Archived: read-only, and out of the repository choices for new and moved tickets, the board, the task flow, and the pull request list. Unarchive it to change its settings.",
+  "settings.unarchive": "Unarchive",
   "settings.repoName": "Name",
   "settings.tagsHelp": "Type one and press Enter.",
   "settings.tabBasic": "Basics",

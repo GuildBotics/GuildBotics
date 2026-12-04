@@ -885,7 +885,10 @@ describe("relations", () => {
 
   it("filters by repository when the workspace has more than one", async () => {
     const user = userEvent.setup();
-    const repos = ["acme/demo", "acme/other", "beta/x"].map((path) => ({ path, labels: [] }));
+    const repos = [
+      ...["acme/demo", "acme/other", "beta/x"].map((path) => ({ path, labels: [] })),
+      { path: "acme/old", labels: [], archived: true },
+    ];
     fakeApi(
       routes(
         { open: [...CARDS, card("9", "ready", { repository: "acme/other" })] },
@@ -895,7 +898,7 @@ describe("relations", () => {
     await shown();
     const filters = screen.getByRole("search");
     await user.click(within(filters).getByRole("combobox", { name: "Repository" }));
-    // Only the repositories of the workspace are offered.
+    // Only the repositories of the workspace are offered, archived ones left out.
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
       "Repository: Any",
       "acme/demo",
@@ -914,7 +917,10 @@ describe("relations", () => {
     fakeApi(
       routes(undefined, {
         "GET /api/v1/repos": json(200, {
-          items: [{ path: "acme/demo", labels: [] }],
+          items: [
+            { path: "acme/demo", labels: [] },
+            { path: "acme/old", labels: [], archived: true },
+          ],
           next_cursor: null,
         }),
       }),

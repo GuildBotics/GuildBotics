@@ -242,7 +242,7 @@ async fn token_of(app: &App, member: &Member, host: &Host) -> Result<String, Str
 fn upstream_repos(r: &redb::ReadTransaction) -> AppResult<Vec<Repo>> {
     Ok(r.prefix_all::<Repo>(store::REPOS, &[])?
         .into_iter()
-        .filter(|x| x.upstream.is_some())
+        .filter(|x| x.upstream.is_some() && !x.archived)
         .collect())
 }
 

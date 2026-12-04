@@ -302,6 +302,9 @@ pub(crate) async fn advance_at(app: &App, repo: &Repo, now: DateTime<Utc>) -> Ap
             .store
             .read(move |r| crate::domain::repo_by_id(r, &id))
             .await?;
+        if repo.archived {
+            return Ok(());
+        }
         let dir = app.git.repo_dir(&repo.path);
         let tips = app.git.branch_tips(&dir).await?;
         let Some(tip) = tips.get(&repo.default_branch) else {
@@ -392,7 +395,7 @@ pub async fn request(
     if !util::is_sha(&sha) {
         return Err(AppError::invalid("sha must be a full commit SHA."));
     }
-    let repo = crate::domain::repos::visible(app, caller, path).await?;
+    let repo = crate::domain::repos::writable(app, caller, path).await?;
     start(app, repo, sha, name, Utc::now()).await
 }
 

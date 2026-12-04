@@ -129,7 +129,7 @@ async fn sweep(app: &App, dirty: &Dirty) {
     let affected = || {
         repos
             .iter()
-            .filter(|r| dirty.all || dirty.paths.contains(&r.path))
+            .filter(|r| !r.archived && (dirty.all || dirty.paths.contains(&r.path)))
     };
     for repo in affected() {
         if let Err(e) = crate::ci::collection::advance(app, repo).await {

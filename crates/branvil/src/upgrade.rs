@@ -1,4 +1,4 @@
-//! 54 → 55: published pull requests retain upstream check history.
+//! 55 → 56: repositories can be archived (`Repo::archived`); none is yet.
 //! Every upgrade also binds the GuildBotics workspaces' execution roots.
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -6,7 +6,7 @@ use crate::config::Layout;
 use crate::error::AppError;
 use crate::store::{self, Rd, Store, Upgraded, Upgrading, Wtx};
 
-pub const FROM: u64 = 54;
+pub const FROM: u64 = 55;
 const _: () = assert!(FROM + 1 == store::SCHEMA_VERSION);
 
 pub fn upgrade(layout: &Layout) -> anyhow::Result<Option<Upgraded>> {
@@ -26,20 +26,16 @@ pub(crate) fn upgrade_with_roots(
     };
     db.finish(|w| {
         execution_roots(w, roots)?;
-        for key in w.prefix_keys(store::PULLS, &[])? {
-            let mut pull: serde_json::Value = w
-                .get(store::PULLS, &key)?
-                .ok_or_else(|| AppError::internal("pull disappeared during upgrade"))?;
-            if let Some(upstream) = pull
-                .get_mut("upstream")
-                .and_then(serde_json::Value::as_object_mut)
-            {
-                // Version 54 has no observed times. Keep the latest checks for landing.
-                upstream.insert("check_history".into(), serde_json::json!({}));
-                w.put(store::PULLS, &key, &pull)?;
-            }
+        for key in w.prefix_keys(store::REPOS, &[])? {
+            let mut repo: serde_json::Value = w
+                .get(store::REPOS, &key)?
+                .ok_or_else(|| AppError::internal("repository disappeared during upgrade"))?;
+            repo.as_object_mut()
+                .ok_or_else(|| AppError::internal("invalid repository"))?
+                .insert("archived".into(), serde_json::Value::Bool(false));
+            w.put(store::REPOS, &key, &repo)?;
         }
-        Ok("initialized upstream check history on published pulls".into())
+        Ok("marked every repository as not archived".into())
     })
     .map(Some)
 }
@@ -92,20 +88,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn upgrade_initializes_upstream_check_history_and_binds_roots() {
-        use crate::model::Workspace;
+    fn upgrade_marks_repositories_not_archived_and_binds_roots() {
+        use crate::model::{Repo, Workspace};
         let temporary = tempfile::tempdir().unwrap();
         let layout = Layout::new(temporary.path());
         let db = Store::open(&layout.db(), 1 << 20, 1).unwrap();
-        let pull = serde_json::json!({"number": 1, "upstream": {"checks": [{
-            "id": "41", "name": "test", "status": "completed", "conclusion": "success",
-        }]}});
-        let local = serde_json::json!({"number": 2, "upstream": null});
+        let repo = serde_json::json!({
+            "id": "repo_1", "path": "acme/demo", "workspace": "ws_1",
+            "default_branch": "main", "protected_branches": [], "required_approvals": 1,
+            "auto_land": false, "hold_while_failing": false, "review_rounds": 3,
+            "ci_network": false, "responder": null, "labels": [], "upstream": null,
+            "revision": 4, "created_at": "2026-01-01T00:00:00Z",
+        });
         let workspace = db
             .write_sync(|w| {
                 let workspace = crate::domain::repos::insert_workspace(w, "acme".into(), None)?;
-                w.put(store::PULLS, b"published", &pull)?;
-                w.put(store::PULLS, b"local", &local)?;
+                w.put(store::REPOS, &Repo::key("repo_1"), &repo)?;
                 w.put(
                     store::META,
                     &store::Key::new().s("schema_version").bytes(),
@@ -124,17 +122,12 @@ mod tests {
         assert!(upgrade(&layout).unwrap().is_none());
         let db = Store::open(&layout.db(), 1 << 20, 1).unwrap();
         let upgraded: serde_json::Value = db
-            .read_sync(|r| r.get(store::PULLS, b"published"))
+            .read_sync(|r| r.get(store::REPOS, &Repo::key("repo_1")))
             .unwrap()
             .unwrap();
-        let mut expected = pull;
-        expected["upstream"]["check_history"] = serde_json::json!({});
+        let mut expected = repo;
+        expected["archived"] = serde_json::json!(false);
         assert_eq!(upgraded, expected);
-        let unchanged: serde_json::Value = db
-            .read_sync(|r| r.get(store::PULLS, b"local"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(unchanged, local);
         let record: Workspace = db
             .read_sync(|r| r.get(store::WORKSPACES, &Workspace::key(&workspace)))
             .unwrap()

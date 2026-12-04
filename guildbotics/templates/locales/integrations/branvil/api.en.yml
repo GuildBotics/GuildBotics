@@ -9,6 +9,7 @@ en:
   retry_runner_ineligible: "Select a runner with the job's image and the Hub version."
   retry_runner_excluded: "The selected runner is also excluded."
   label_undefined: "A label is not defined in the repository. %{message} Ask a human to add the label instead of introducing a new one."
+  repo_archived: "An archived repository cannot be changed. %{message} Work in the repository in use instead, or ask a human to unarchive it."
   refused: "The GuildBotics server refused %{operation} (%{status} %{code}): %{message}"
   timeout: "The GuildBotics server at %{base_url} did not answer in time. Retry later."
   unreachable: "The GuildBotics server is not reachable at %{base_url}. Check that GuildBotics is running on this machine."

@@ -442,6 +442,18 @@ pub(crate) async fn visible(
     Ok((repo, p))
 }
 
+/// `visible` for a change: refused when the repository is archived.
+pub(crate) async fn writable(
+    app: &App,
+    caller: &Caller,
+    repo_path: &str,
+    number: u64,
+) -> AppResult<(Repo, Pull)> {
+    let (repo, p) = visible(app, caller, repo_path, number).await?;
+    domain::writable(&repo)?;
+    Ok((repo, p))
+}
+
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct LinkInput {
@@ -520,7 +532,7 @@ pub async fn create(
     input: NewPull,
 ) -> AppResult<PullCreated> {
     let event_actor = Some(caller.member.kind);
-    let repo = domain::repos::visible(app, caller, repo_path).await?;
+    let repo = domain::repos::writable(app, caller, repo_path).await?;
     domain::check_title(&input.title)?;
     domain::check_text("body", &input.body, domain::MAX_TEXT)?;
     let base = if input.base.is_empty() {
@@ -1014,7 +1026,8 @@ pub async fn patrol(
             let mut out = Vec::new();
             for (repo_id, number) in involved {
                 let repo = repo_by_id(r, &repo_id)?;
-                if let Some(p) = r.get::<Pull>(store::PULLS, &Pull::key(&repo.id, number))?
+                if !repo.archived
+                    && let Some(p) = r.get::<Pull>(store::PULLS, &Pull::key(&repo.id, number))?
                     && p.state == "open"
                     && draft.is_none_or(|d| p.draft == d)
                 {
@@ -1132,7 +1145,7 @@ pub async fn update(
     patch: PullPatch,
 ) -> AppResult<PullView> {
     let event_actor = Some(caller.member.kind);
-    let (repo, _) = visible(app, caller, repo_path, number).await?;
+    let (repo, _) = writable(app, caller, repo_path, number).await?;
     if let Some(t) = &patch.title {
         domain::check_title(t)?;
     }
@@ -1209,7 +1222,7 @@ pub async fn set_reviewer(
     add: bool,
 ) -> AppResult<PullView> {
     let event_actor = Some(caller.member.kind);
-    let (repo, _) = visible(app, caller, repo_path, number).await?;
+    let (repo, _) = writable(app, caller, repo_path, number).await?;
     let name = name.to_string();
     let r2 = repo.clone();
     let p = app
@@ -1252,7 +1265,7 @@ pub async fn set_open(
     open: bool,
 ) -> AppResult<PullView> {
     let event_actor = Some(caller.member.kind);
-    let (repo, _) = visible(app, caller, repo_path, number).await?;
+    let (repo, _) = writable(app, caller, repo_path, number).await?;
     let r2 = repo.clone();
     let p = app
         .locked(&repo.id, move |app| async move {
@@ -1397,7 +1410,7 @@ pub async fn add_comment(
 ) -> AppResult<CommentView> {
     let event_actor = Some(caller.member.kind);
     tickets::check_comment(&input)?;
-    let (repo, _) = visible(app, caller, repo_path, number).await?;
+    let (repo, _) = writable(app, caller, repo_path, number).await?;
     let author = caller.name().to_string();
     let url = app.pull_url(&repo.path, number);
     let r2 = repo.clone();
@@ -1489,7 +1502,7 @@ pub async fn review(
         ));
     }
     domain::check_text("body", &input.body, domain::MAX_TEXT)?;
-    let (repo, p) = visible(app, caller, repo_path, number).await?;
+    let (repo, p) = writable(app, caller, repo_path, number).await?;
     if input.verdict != "comment" && fold(caller.name()) == fold(&p.author) {
         return Err(AppError::invalid(
             "The author cannot approve or request changes on their own pull request; only comment.",
@@ -1629,7 +1642,7 @@ pub async fn inline_comment(
             "line must be at least 1 and start_line at most line.",
         ));
     }
-    let (repo, p) = visible(app, caller, repo_path, number).await?;
+    let (repo, p) = writable(app, caller, repo_path, number).await?;
     require_head(app, &repo, &p, &input.commit).await?;
     let tips_now = tips(app, &repo).await?;
     if let Some(range) = diff_range(&p, &tips_now) {
@@ -1759,7 +1772,7 @@ pub async fn reply(
         return Err(AppError::invalid("body must not be empty."));
     }
     domain::check_text("body", &input.body, domain::MAX_TEXT)?;
-    let (repo, _) = visible(app, caller, repo_path, number).await?;
+    let (repo, _) = writable(app, caller, repo_path, number).await?;
     let author = caller.name().to_string();
     let url = app.pull_url(&repo.path, number);
     let id = id.to_string();
@@ -1814,7 +1827,7 @@ pub async fn resolve(
     input: Resolution,
 ) -> AppResult<ThreadView> {
     let event_actor = Some(caller.member.kind);
-    let (repo, p) = visible(app, caller, repo_path, number).await?;
+    let (repo, p) = writable(app, caller, repo_path, number).await?;
     let head_sha = head_of(&p, &tips(app, &repo).await?).unwrap_or_default();
     let url = app.pull_url(&repo.path, number);
     let id = id.to_string();
@@ -1855,7 +1868,7 @@ pub async fn react(
 ) -> AppResult<Option<ReactionAdded>> {
     let event_actor = Some(caller.member.kind);
     domain::check_reaction(&input.reaction)?;
-    let (repo, _) = visible(app, caller, repo_path, number).await?;
+    let (repo, _) = writable(app, caller, repo_path, number).await?;
     let author = caller.name().to_string();
     let r2 = repo.clone();
     let added = app
@@ -2358,6 +2371,7 @@ async fn merge_locked(
         let id = repo_id.to_string();
         app.store.read(move |r| repo_by_id(r, &id)).await?
     };
+    domain::writable(&repo)?;
     let r2 = repo.clone();
     let p = app.store.read(move |r| load_pull(r, &r2, number)).await?;
     if let Some(up) = &repo.upstream

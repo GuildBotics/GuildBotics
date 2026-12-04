@@ -616,6 +616,42 @@ async fn narrowing_outside_inconsistent_undetermined_dedup_and_abandonment() {
 }
 
 #[tokio::test]
+async fn archiving_abandons_a_running_narrowing_and_cancels_its_probe() {
+    let (f, commits) = failed_narrowing().await;
+    f.ci.advance_narrowings(&f.repo).await.unwrap();
+    let scheduled = |f: &Fixture| {
+        f.ci.inner
+            .store
+            .read_sync(|r| queue::scheduled(r, false))
+            .unwrap()
+    };
+    let probe = scheduled(&f)[0].0.clone();
+    assert_eq!(probe.purpose, queue::Purpose::Probe);
+    let mut repo = f.repo.clone();
+    repo.archived = true;
+    f.ci.inner
+        .store
+        .write_sync(|w| stop_archived(w, &repo, &util::now()))
+        .unwrap();
+    let n =
+        f.ci.inner
+            .store
+            .read_sync(|r| narrow::concluded(r, &f.repo.id, &commits[0], "test"))
+            .unwrap()
+            .unwrap();
+    assert_eq!(n.conclusion, "abandoned");
+    let probe =
+        f.ci.inner
+            .store
+            .read_sync(|r| queue::get_attempt(r, &probe.id))
+            .unwrap()
+            .unwrap();
+    assert_eq!(probe.conclusion.as_deref(), Some("cancelled"));
+    f.ci.advance_narrowings(&repo).await.unwrap();
+    assert!(scheduled(&f).is_empty());
+}
+
+#[tokio::test]
 async fn narrowing_missing_job_is_not_run_and_boundary_disagreement_keeps_attempts() {
     for missing in [false, true] {
         let f = Fixture::new(&["test"]).await;

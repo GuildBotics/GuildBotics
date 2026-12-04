@@ -5,7 +5,7 @@ import * as api from "../../api/endpoints";
 import type { Ticket } from "../../api/types";
 import { ErrorMessage, Refusal } from "../../components/common";
 import { useT } from "../../i18n";
-import { useRepos } from "../../query/hooks";
+import { useWorkspaceRepos } from "../../query/hooks";
 
 /** Why the service refuses to move a ticket, each with its own message. */
 const REFUSALS = ["move_upstream_issue", "move_closing_pull", "move_repair", "conflict"] as const;
@@ -25,16 +25,15 @@ export function RepositoryField({
 }) {
   const t = useT();
   const client = useQueryClient();
-  const repos = useRepos();
-  const workspace = ticket.repository.split("/")[0];
-  const choices = (repos.data?.items ?? []).filter((r) => r.path.startsWith(`${workspace}/`));
+  const { repos: choices } = useWorkspaceRepos(ticket.repository.split("/")[0]);
   const move = useMutation({
     mutationFn: (repository: string) =>
       api.tickets.move(ticket.repository, ticket.key, { repository, revision: ticket.revision }),
     onSuccess: (res) => onMoved(res.ticket),
     onSettled: () => void client.invalidateQueries({ queryKey: ["board"] }),
   });
-  if (choices.length < 2) return null;
+  // A ticket of an archived repository stays where it is.
+  if (choices.length < 2 || !choices.some((r) => r.path === ticket.repository)) return null;
   const choose = (path: string | null) => {
     const to = choices.find((r) => r.path === path);
     if (!to || to.path === ticket.repository) return;

@@ -115,6 +115,29 @@ async fn member_identity_scope_and_resource_boundaries() {
     TicketAgent::add_reaction(&tickets, &t.target.url, &c.view.id, SemanticReaction::Ack)
         .await
         .unwrap();
+    // An archived repository refuses the member's writes with its own
+    // guidance and still answers reads.
+    let archive = |revision: u64, archived: bool| {
+        decode(json!({"revision": revision, "archived": archived})).unwrap()
+    };
+    let revision = m.repos_get("test/repo").await.unwrap().revision;
+    m.repos_update("test/repo", archive(revision, true))
+        .await
+        .unwrap();
+    let refused = TicketAgent::comment(&tickets, &t.target.url, "late", None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused.translation_key(),
+        "integrations.branvil.api.repo_archived"
+    );
+    assert!(refused.translation_args()["message"].contains("test/repo"));
+    TicketAgent::read(&tickets, Resource::Tickets, &t.target.url, None, "")
+        .await
+        .unwrap();
+    m.repos_update("test/repo", archive(revision + 1, false))
+        .await
+        .unwrap();
     assert!(
         TicketAgent::read(
             &tickets,
