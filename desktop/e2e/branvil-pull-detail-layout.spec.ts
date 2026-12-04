@@ -45,7 +45,8 @@ const ticket = {
 const title = "検索結果の件数を表示する";
 const pageOf = (items: unknown[]) => ({ items, next_cursor: null });
 
-async function fixture(page: Page, origin: string, published = false) {
+async function fixture(page: Page, origin: string, published = false, merged = false) {
+  const reviewed = published || merged;
   const repository = { ...repo, upstream: published ? upstream : null };
   const linked = { ...ticket, url: origin + pagePath + "/tickets/12" };
   const pull = {
@@ -58,9 +59,9 @@ async function fixture(page: Page, origin: string, published = false) {
     public_text: published
       ? { title: "検索結果の件数表示", body: "絞り込みのたびに件数を更新します。" }
       : null,
-    state: "open",
-    merged: false,
-    draft: !published,
+    state: merged ? "closed" : "open",
+    merged,
+    draft: !reviewed,
     head: "search-count",
     head_sha: head,
     base: "main",
@@ -69,7 +70,14 @@ async function fixture(page: Page, origin: string, published = false) {
     created_at: at,
     updated_at: at,
     changed_files: 2,
-    review_states: [],
+    review_states: [
+      {
+        member: "ken",
+        requested: !reviewed,
+        verdict: reviewed ? "approve" : null,
+        outdated: false,
+      },
+    ],
     tickets: [{ url: linked.url, closes: true }],
     unanswered: [],
     upstream: published
@@ -90,13 +98,28 @@ async function fixture(page: Page, origin: string, published = false) {
       : null,
     revision: 1,
     landing: published
-      ? { next: "host_checks", host_url: publishedUrl, blockers: [] }
+      ? {
+          next: "host_checks",
+          host_url: publishedUrl,
+          blockers: [],
+          met: [
+            { code: "draft", jobs: [] },
+            { code: "conflict", jobs: [] },
+            { code: "head_checks", jobs: ["browser-tests"] },
+            { code: "approvals", jobs: [], count: 1, required: 1 },
+            { code: "unanswered", jobs: [] },
+          ],
+        }
       : {
           next: "conditions",
           blockers: [
             { code: "draft", jobs: [] },
             { code: "approvals", jobs: [], count: 0, required: 1 },
             { code: "head_checks", jobs: ["browser-tests"] },
+          ],
+          met: [
+            { code: "conflict", jobs: [] },
+            { code: "unanswered", jobs: [] },
           ],
         },
   };
@@ -209,19 +232,89 @@ for (const colorScheme of ["light", "dark"] as const) {
         await expect(heading).toBeVisible();
         const journey = page.getByRole("region", { name: "mainに入るまで" });
         await expect(journey).toBeInViewport({ ratio: 1 });
+        // Unmet conditions run left to right on their own row, met ones below them.
+        const panel = journey.getByRole("group", { name: "条件" });
+        const conditions = panel.getByRole("listitem");
+        await expect(conditions).toHaveCount(5);
+        const [unmetRow, metRow] = [panel.getByRole("list").nth(0), panel.getByRole("list").nth(1)];
+        await expect(unmetRow.getByRole("listitem")).toHaveCount(3);
+        await expect(metRow.getByRole("listitem")).toHaveCount(2);
+        const [first, second] = [
+          (await conditions.nth(0).boundingBox())!,
+          (await conditions.nth(1).boundingBox())!,
+        ];
+        expect(second.y).toBe(first.y);
+        expect(second.x).toBeGreaterThan(first.x);
+        expect((await metRow.boundingBox())!.y).toBeGreaterThan(
+          (await unmetRow.boundingBox())!.y + (await unmetRow.boundingBox())!.height - 1,
+        );
+        // Conditions on one line share their top and bottom edges, and their actions one baseline.
+        const lines = (selector: string) =>
+          conditions.evaluateAll((items, selector) => {
+            const rows = new Map<number, Set<number>>();
+            for (const li of items) {
+              const target = selector ? li.querySelector(selector) : li;
+              if (!target) continue;
+              const top = Math.round(li.getBoundingClientRect().top);
+              const row = rows.get(top) ?? new Set();
+              rows.set(top, row.add(Math.round(target.getBoundingClientRect().bottom)));
+            }
+            return [...rows.values()].every((bottoms) => bottoms.size === 1);
+          }, selector);
+        expect(await lines("")).toBe(true);
+        expect(await lines(".condition-actions")).toBe(true);
+        await expect(
+          journey.locator('[data-stop="conditions"]').getByText("5 件中 2 件を満たしています"),
+        ).toHaveCount(1);
+        // The panel's caret points at the conditions stop's dot.
+        expect(
+          await journey.evaluate((card) => {
+            const list = card.querySelector<HTMLElement>(".conditions")!;
+            const caret = getComputedStyle(list, "::before");
+            const caretCenter =
+              list.getBoundingClientRect().left +
+              list.clientLeft +
+              parseFloat(caret.left) +
+              parseFloat(caret.width) / 2;
+            const dot = card
+              .querySelector('[data-stop="conditions"] .journey-dot')!
+              .getBoundingClientRect();
+            return Math.abs(caretCenter - (dot.left + dot.width / 2));
+          }),
+        ).toBeLessThan(1.5);
+        // Each condition holds its links and buttons, and a failed required check is marked failed.
+        expect(
+          await conditions.evaluateAll((items) =>
+            items.every((li) => li.scrollWidth <= li.clientWidth),
+          ),
+        ).toBe(true);
+        await expect(conditions.filter({ hasText: "必須チェック" })).toHaveAttribute(
+          "data-state",
+          "failed",
+        );
+        expect(
+          await page
+            .locator(".page-meta")
+            .getByText("search-count")
+            .evaluate((head) => head.parentElement!.textContent),
+        ).toBe("search-count → main");
         const actions = page.getByRole("region", { name: "PRの操作" });
         await expect(actions.getByRole("button", { name: "クローズ" })).toBeInViewport();
         const checks = page.getByRole("region", { name: "チェック", exact: true });
         const rows = checks.getByRole("button");
         await expect(rows).toHaveCount(3);
         expect(await rows.evaluateAll(aligned)).toBe(true);
+        // A row's chevron, with the row's gap and padding, fits without a horizontal scrollbar.
+        expect(
+          await checks.getByRole("list").evaluate((list) => list.scrollWidth <= list.clientWidth),
+        ).toBe(true);
         const link = page.getByRole("link", { name: `#12 ${ticket.title}` });
         await expect(link).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
 
-        const capture = async (screen: "pull" | "ticket" | "published") => {
+        const capture = async (screen: "pull" | "ticket" | "published" | "merged") => {
           const file = `detail-${screen}-${width}.png`;
           await page.screenshot({
             path: process.env.GUILDBOTICS_SCREENSHOT_DIR
@@ -261,13 +354,17 @@ for (const colorScheme of ["light", "dark"] as const) {
         });
         await expect(publishedLink).toBeInViewport();
         await expect(publishedLink).toHaveAttribute("href", publishedUrl);
-        const reviewer = page.getByRole("button", { name: /^レビュアー:/ });
-        const draft = actions.getByRole("button", { name: "ドラフトに戻す" });
-        await expect(draft).toBeInViewport();
-        const reviewerBox = (await reviewer.boundingBox())!;
-        const draftBox = (await draft.boundingBox())!;
-        expect(draftBox.x).toBeGreaterThanOrEqual(reviewerBox.x + reviewerBox.width);
-        expect(draftBox.y).toBe(reviewerBox.y);
+        // Reviewers stand with the requirements they approve, not where the author would be.
+        const approvals = journey
+          .getByRole("group", { name: "条件" })
+          .getByRole("listitem")
+          .filter({ hasText: "承認：1 / 1" });
+        await expect(
+          approvals.getByRole("button", { name: /^レビュアー: ken · 承認/ }),
+        ).toBeInViewport();
+        await expect(actions.getByRole("button", { name: /^レビュアー:/ })).toHaveCount(0);
+        await expect(actions.getByRole("button", { name: "ドラフトに戻す" })).toBeInViewport();
+        await expect(page.locator(".page-lead")).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
@@ -285,6 +382,20 @@ for (const colorScheme of ["light", "dark"] as const) {
         await expect(
           page.getByText("検索結果を更新すると、フォームの下に一致した項目の件数を表示します。"),
         ).toBeVisible();
+
+        await page.unroute("**/api/v1/**");
+        await fixture(page, baseURL!, false, true);
+        await page.goto(pagePath + "/pulls/3");
+        // A merged PR keeps who approved it beside its state, and no picker.
+        await expect(page.locator(".page-meta").getByText("マージ済み")).toBeInViewport();
+        await expect(
+          page.locator(".page-meta").getByRole("img", { name: "ken · 承認" }),
+        ).toBeInViewport();
+        await expect(page.getByRole("button", { name: /^レビュアー:/ })).toHaveCount(0);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+        if (colorScheme === "light") await capture("merged");
       });
     }
   });

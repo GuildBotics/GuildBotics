@@ -1483,6 +1483,60 @@ describe("pull request review", () => {
     );
   });
 
+  it.each([
+    { state: "open", merged: false },
+    { state: "closed", merged: true },
+    { state: "closed", merged: false },
+  ] as const)(
+    "leads the header with the author and keeps reviewers by the review outcome (state=$state merged=$merged)",
+    async ({ state, merged }) => {
+      fakeApi(
+        pullRoutes({
+          "GET /api/v1/members": json(200, {
+            items: [
+              { name: "aiko", display_name: "Aiko", kind: "agent", accounts: [], reviewers: [] },
+              { name: "ken", display_name: "Ken", kind: "agent", accounts: [], reviewers: [] },
+            ],
+            next_cursor: null,
+          }),
+          [`GET ${P}`]: json(
+            200,
+            pull({
+              state,
+              merged,
+              review_states: [
+                { member: "ken", requested: false, verdict: "approve", outdated: false },
+              ],
+            }),
+          ),
+        }),
+      );
+      renderApp("/workspaces/acme/repos/demo/pulls/3");
+      await screen.findByText("Fix login");
+      const meta = document.querySelector<HTMLElement>(".page-meta")!;
+      expect(await within(meta).findByText("Aiko")).toBeInTheDocument();
+      expect(document.querySelector(".page-lead .mantine-Avatar-root")).not.toBeNull();
+      const actions = screen.queryByRole("region", { name: "Pull request actions" });
+      if (actions)
+        expect(within(actions).queryByRole("button", { name: /^Reviewers:/ })).toBeNull();
+      if (state === "open") {
+        const conditions = within(
+          await screen.findByRole("region", { name: "On the way into main" }),
+        )
+          .getByRole("group", { name: "Requirements" })
+          .querySelector("li")!;
+        expect(conditions.querySelector("p")).toHaveTextContent("Approvals");
+        expect(
+          within(conditions).getByRole("button", { name: /^Reviewers: Ken \(ken\) · Approved/ }),
+        ).toBeInTheDocument();
+        expect(within(meta).queryByRole("img", { name: /Approved/ })).toBeNull();
+      } else {
+        expect(screen.queryByRole("button", { name: /^Reviewers:/ })).toBeNull();
+        expect(within(meta).getByRole("img", { name: "Ken (ken) · Approved" })).toBeInTheDocument();
+      }
+    },
+  );
+
   it.each(["en", "ja"] as const)(
     "uses a reviewer-specific empty label in the picker in %s",
     async (language) => {

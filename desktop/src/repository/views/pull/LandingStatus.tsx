@@ -6,9 +6,19 @@ import {
   REVIEW_FORM_FRAGMENT,
   workspacePath,
 } from "../../router/routes";
-import { Anchor, Button, Card, Group, Stack, Text } from "@mantine/core";
-import { Check, Cloud, GitBranch, GitMerge, ListChecks, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { Button, Card, Group, Stack, Text, VisuallyHidden } from "@mantine/core";
+import {
+  Check,
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  Cloud,
+  GitBranch,
+  GitMerge,
+  ListChecks,
+  X,
+} from "lucide-react";
+import type { CSSProperties, ReactNode } from "react";
 import { Header } from "../../../ui/Header";
 import type { Check as PullCheck, PullRequest, Repository } from "../../api/types";
 import { useT, type MessageKey } from "../../i18n";
@@ -139,22 +149,99 @@ function useBlockerDetails(pull: PullRequest, load = true) {
   });
 }
 
+/** Conditions that failed rather than wait for something to happen. */
+const FAILED_CONDITIONS = new Set(["conflict", "host_failed", "base_checks_failed", "held"]);
+const conditionIcons = { met: CircleCheck, unmet: CircleDashed, failed: CircleX };
+
+/** One landing condition: whether it is met, its name, and what to see or do about it. */
+function Condition({
+  state,
+  title,
+  children,
+  action,
+}: {
+  state?: "met" | "unmet" | "failed";
+  title: string;
+  children?: ReactNode;
+  action?: ReactNode;
+}) {
+  const t = useT();
+  const Icon = state && conditionIcons[state];
+  return (
+    <li className="condition" data-state={state}>
+      {Icon && (
+        <Icon
+          size={16}
+          className="condition-icon"
+          role="img"
+          aria-label={t(state === "met" ? "landing.condition.met" : "landing.condition.unmet")}
+        />
+      )}
+      <Stack gap={2} miw={0} align="flex-start" className="condition-body">
+        <Text size="sm" fw={state === "met" ? 400 : 700}>
+          {title}
+        </Text>
+        {children}
+        {action && (
+          <Group gap="xs" className="condition-actions">
+            {action}
+          </Group>
+        )}
+      </Stack>
+    </li>
+  );
+}
+
 export function LandingJourney({
   pull,
   repo,
   readyAction,
+  reviewers,
+  reviewersError,
   onOpenFiles,
   onOpenCheck,
 }: {
   pull: PullRequest;
   repo: Repository;
   readyAction?: ReactNode;
+  /** Shown in the approvals condition, where approvals are counted. */
+  reviewers?: ReactNode;
+  reviewersError?: ReactNode;
   onOpenFiles?: (path: string | null) => void;
   onOpenCheck?: (check: PullCheck) => void;
 }) {
   const t = useT();
   const l = pull.landing;
   const details = useBlockerDetails(pull);
+  const headChecks = useRequiredChecks(
+    pull,
+    l?.blockers.find((b) => b.code === "head_checks")?.jobs ?? [],
+  );
+  const headChecksFailed = headChecks.some((c) => c.state === "check.failure");
+  // However many checks are left, the condition counts them by state; the checks card lists them.
+  const headChecksSummary = (
+    ["check.failure", "check.missing", "check.running", "checking"] as const
+  )
+    .map((state) => ({
+      state,
+      count: headChecks.filter(
+        (c) => (c.state === "checking" || satisfied(c.state) ? "checking" : c.state) === state,
+      ).length,
+    }))
+    .filter(({ count }) => count > 0)
+    .map(({ state, count }) =>
+      t("landing.checkCount", {
+        count,
+        state: t(state === "checking" ? "landing.check.checking" : `landing.${state}`),
+      }),
+    )
+    .join(" · ");
+  const failed = (code: string) =>
+    FAILED_CONDITIONS.has(code) || (code === "head_checks" && headChecksFailed);
+  const showReviewersApart =
+    !!reviewers &&
+    !l?.blockers.some((b) => b.code === "approvals") &&
+    !l?.met.some((m) => m.code === "approvals");
   const { stops, at, mark } = whereabouts(pull, repo, pull.unanswered.length > 0);
   const HeadingIcon = mark === "failed" ? X : stopIcons[at];
   const checkQuery = useChecks(pull.repository, pull.number, !!onOpenCheck);
@@ -163,41 +250,59 @@ export function LandingJourney({
       ? checkQuery.data.checks
       : [];
   const reviewLink = (
-    <Anchor href={`#${REVIEW_FORM_FRAGMENT}`} size="sm">
+    <Button component="a" href={`#${REVIEW_FORM_FRAGMENT}`} size="compact-xs" variant="default">
       {t("landing.writeReview")}
-    </Anchor>
+    </Button>
   );
   const checksLink = (
-    <Anchor href={`#${PULL_CHECKS_FRAGMENT}`} size="sm">
+    <Button component="a" href={`#${PULL_CHECKS_FRAGMENT}`} size="compact-xs" variant="default">
       {t("landing.viewChecks")}
-    </Anchor>
+    </Button>
   );
   const publishes = !!repo.upstream && pull.base === repo.default_branch;
   const landingLink = (
-    <Anchor href={`#${LANDING_ACTION_FRAGMENT}`} size="sm">
+    <Button component="a" href={`#${LANDING_ACTION_FRAGMENT}`} size="compact-xs" variant="default">
       {publishes ? t("publish.title", { host: repo.upstream?.host ?? "" }) : t("merge.title")}
-    </Anchor>
+    </Button>
   );
   const hostUrl = l?.host_url ?? pull.upstream?.url;
   const hostLink = hostUrl && (
-    <Anchor href={hostUrl} target="_blank" rel="noopener noreferrer" size="sm">
+    <Button
+      component="a"
+      href={hostUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      size="compact-xs"
+      variant="default"
+    >
       {t("landing.action")}
-    </Anchor>
+    </Button>
   );
   const unanswered = pull.unanswered.map((u) => (
-    <Anchor key={u.id} href={`#${encodeURIComponent(u.id)}`} size="sm">
+    <Button
+      component="a"
+      key={u.id}
+      href={`#${encodeURIComponent(u.id)}`}
+      size="compact-xs"
+      variant="default"
+    >
       {t(`landing.statement.${u.kind}`, { author: u.author })}
-    </Anchor>
+    </Button>
   ));
   const closeLink = (
-    <Anchor href={`#${PULL_ACTIONS_FRAGMENT}`} size="sm">
+    <Button component="a" href={`#${PULL_ACTIONS_FRAGMENT}`} size="compact-xs" variant="default">
       {t("pull.close")}
-    </Anchor>
+    </Button>
   );
   const repoSettingsLink = (
-    <Anchor href={href.repoSettings(pull.repository)} size="sm">
+    <Button
+      component="a"
+      href={href.repoSettings(pull.repository)}
+      size="compact-xs"
+      variant="default"
+    >
       {t("landing.repositorySettings")}
-    </Anchor>
+    </Button>
   );
 
   const blockerAction = ({
@@ -223,7 +328,7 @@ export function LandingJourney({
             !(c.conclusion === "skipped" && c.path_skip),
         );
         return (
-          <Group gap="xs">
+          <>
             {checksLink}
             {onOpenCheck &&
               failedChecks.map((c) => (
@@ -236,7 +341,7 @@ export function LandingJourney({
                   {t("ci.open", { name: c.name })}
                 </Button>
               ))}
-          </Group>
+          </>
         );
       }
       case "base_checks_failed":
@@ -260,12 +365,14 @@ export function LandingJourney({
         return landingLink;
       case "publish_requirements":
         return (
-          <Anchor
+          <Button
+            component="a"
             href={`${workspacePath(pull.repository.split("/")[0]!)}/setup?section=members`}
-            size="sm"
+            size="compact-xs"
+            variant="default"
           >
             {t("landing.memberSettings")}
-          </Anchor>
+          </Button>
         );
       case "host_failed":
         return hostLink || checksLink;
@@ -312,35 +419,101 @@ export function LandingJourney({
                   : stop === "base"
                     ? pull.base
                     : t(`landing.stop.${stop}`)}
+                {stop === "conditions" && l && (
+                  <span className="journey-count">
+                    <span aria-hidden="true">
+                      {l.met.length} / {l.met.length + l.blockers.length}
+                    </span>
+                    <VisuallyHidden>
+                      {t("landing.conditionsMet", {
+                        count: l.met.length,
+                        total: l.met.length + l.blockers.length,
+                      })}
+                    </VisuallyHidden>
+                  </span>
+                )}
               </li>
             );
           })}
         </ol>
-        {l?.blockers.map((b, i) => (
-          <Stack key={b.code} gap={2}>
-            <Text size="sm" fw={700}>
-              {t(blockerName(b.code))}
-            </Text>
-            {details[i]?.map((text, j) => (
-              <Text key={j} size="sm" style={{ overflowWrap: "anywhere" }}>
-                {text}
-              </Text>
-            ))}
-            {blockerAction(b)}
-            {b.held && (
-              <>
-                <Anchor href={href.ticket(pull.repository, String(b.held.number))} size="sm">
-                  {t("landing.repairLink", { number: b.held.number })}
-                </Anchor>
-                {b.code === "held" && l.host_url && (
-                  <Text size="sm">
-                    {t("landing.heldPublished", { host: repo.upstream?.host ?? "" })}
-                  </Text>
-                )}
-              </>
-            )}
-          </Stack>
-        ))}
+        {/* The conditions hang from their stop, so they don't read as notes on the other stops. */}
+        <div
+          className="conditions"
+          role="group"
+          aria-label={t("landing.stop.conditions")}
+          style={{ "--stop-center": `${50 / stops.length}%` } as CSSProperties}
+        >
+          {/* What is left reads on its own row, apart from what is done. */}
+          {(!!l?.blockers.length || showReviewersApart) && (
+            <ul className="condition-row">
+              {l?.blockers.map((b, i) => (
+                <Condition
+                  key={b.code}
+                  state={failed(b.code) ? "failed" : "unmet"}
+                  title={
+                    b.code === "approvals"
+                      ? t("merge.approvals", { count: b.count!, required: b.required! })
+                      : t(blockerName(b.code))
+                  }
+                  action={
+                    (blockerAction(b) || b.held) && (
+                      <>
+                        {blockerAction(b)}
+                        {b.held && (
+                          <Button
+                            component="a"
+                            href={href.ticket(pull.repository, String(b.held.number))}
+                            size="compact-xs"
+                            variant="default"
+                          >
+                            {t("landing.repairLink", { number: b.held.number })}
+                          </Button>
+                        )}
+                      </>
+                    )
+                  }
+                >
+                  {b.code !== "approvals" &&
+                    (b.code === "head_checks" && headChecksSummary
+                      ? [headChecksSummary]
+                      : details[i]
+                    )?.map((text, j) => (
+                      <Text key={j} size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
+                        {text}
+                      </Text>
+                    ))}
+                  {b.code === "approvals" && reviewers}
+                  {b.code === "held" && b.held && l.host_url && (
+                    <Text size="xs">
+                      {t("landing.heldPublished", { host: repo.upstream?.host ?? "" })}
+                    </Text>
+                  )}
+                </Condition>
+              ))}
+              {showReviewersApart && (
+                <Condition title={t("landing.met.approvals")}>{reviewers}</Condition>
+              )}
+            </ul>
+          )}
+          {!!l?.met.length && (
+            <ul className="condition-row">
+              {l?.met.map((m) => (
+                <Condition
+                  key={m.code}
+                  state="met"
+                  title={
+                    m.code === "approvals" && m.required
+                      ? t("merge.approvals", { count: m.count!, required: m.required })
+                      : t(`landing.met.${m.code}` as MessageKey)
+                  }
+                >
+                  {m.code === "approvals" && reviewers}
+                </Condition>
+              ))}
+            </ul>
+          )}
+        </div>
+        {reviewersError}
         {!l?.blockers.some((b) => b.code === "draft") && readyAction && (
           <Stack gap={4} align="flex-start">
             <Text size="sm">{t("landing.detail.draft")}</Text>

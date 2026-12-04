@@ -19,6 +19,9 @@ pub struct LandingView {
     #[serde(flatten)]
     pub entry: Landing,
     pub blockers: Vec<LandingReason>,
+    /// The conditions every pull is held to that this head meets, under their blocker codes.
+    /// Conditions that only apply when something fails appear only as blockers.
+    pub met: Vec<LandingReason>,
     pub next: String,
     pub host_url: Option<String>,
     pub next_detail: Option<String>,
@@ -131,7 +134,7 @@ pub async fn view(
         .read(move |r| current(r, &id, number))
         .await?
         .unwrap_or_else(|| blank(repo, number));
-    let blockers = blockers(app, repo, &p, head, base, &entry).await?;
+    let Conditions { blockers, met, .. } = conditions(app, repo, &p, head, base, &entry).await?;
     let (next, next_detail) = next(
         repo,
         &p,
@@ -143,6 +146,7 @@ pub async fn view(
     Ok(Some(LandingView {
         entry,
         blockers,
+        met,
         next,
         next_detail,
         host_url: published(repo, &p).and_then(|x| x.url.clone()),
@@ -157,7 +161,14 @@ pub async fn blockers(
     base: &str,
     e: &Landing,
 ) -> AppResult<Vec<LandingReason>> {
-    Ok(conditions(app, repo, p, head, base, e).await?.0)
+    Ok(conditions(app, repo, p, head, base, e).await?.blockers)
+}
+
+/// One evaluation of a pull's landing conditions.
+pub(crate) struct Conditions {
+    pub blockers: Vec<LandingReason>,
+    pub met: Vec<LandingReason>,
+    pub checks: Vec<Check>,
 }
 
 pub(crate) async fn conditions(
@@ -167,7 +178,7 @@ pub(crate) async fn conditions(
     head: &str,
     base: &str,
     e: &Landing,
-) -> AppResult<(Vec<LandingReason>, Vec<Check>)> {
+) -> AppResult<Conditions> {
     let hold = if repo.hold_while_failing {
         let (r2, p2) = (repo.clone(), p.clone());
         app.store.read(move |r| held(r, &r2, &p2)).await?
@@ -175,6 +186,7 @@ pub(crate) async fn conditions(
         None
     };
     let mut out = vec![];
+    let mut met = vec![];
     if let Some(hold) = hold {
         let mut why = reason(
             "held",
@@ -223,6 +235,8 @@ pub(crate) async fn conditions(
     }
     if p.draft {
         out.push(reason("draft", "The pull request is a draft."));
+    } else {
+        met.push(reason("draft", "The pull request is ready for review."));
     }
     if e.head_sha != head || e.base_sha != base {
         out.push(reason(
@@ -251,6 +265,8 @@ pub(crate) async fn conditions(
             "already_in_base",
             "The head adds nothing to the base.",
         ));
+    } else {
+        met.push(reason("conflict", "The head merges into the base cleanly."));
     }
     if let Some(up) = &repo.upstream
         && p.base == repo.default_branch
@@ -302,15 +318,22 @@ pub(crate) async fn conditions(
     } else {
         evaluate_head_checks(app, repo, p, head, &required).await?
     };
-    if head.is_empty() || check_state != HeadChecks::Passed {
-        let mut why = reason(
+    let passed = !head.is_empty() && check_state == HeadChecks::Passed;
+    let mut why = if passed {
+        reason("head_checks", "Required head checks succeeded.")
+    } else {
+        reason(
             "head_checks",
             format!(
                 "Required head checks have not succeeded: {}.",
                 names.join(", ")
             ),
-        );
-        why.jobs = jobs;
+        )
+    };
+    why.jobs = jobs;
+    if passed {
+        met.push(why);
+    } else {
         out.push(why);
     }
     let unaccepted = unaccepted_removals(app, p, head, required.removed).await?;
@@ -326,22 +349,29 @@ pub(crate) async fn conditions(
         out.push(why);
     }
     let approved = pulls::approvals(&pulls::read_review_states(app, p, head).await?);
+    let mut why = reason(
+        "approvals",
+        format!(
+            "Approvals of {head}: {approved} / {} required.",
+            repo.required_approvals
+        ),
+    );
+    why.count = Some(approved);
+    why.required = Some(repo.required_approvals);
     if approved < repo.required_approvals {
-        let mut why = reason(
-            "approvals",
-            format!(
-                "Approvals of {head}: {approved} / {} required.",
-                repo.required_approvals
-            ),
-        );
-        why.count = Some(approved);
-        why.required = Some(repo.required_approvals);
         out.push(why);
+    } else {
+        met.push(why);
     }
     if awaits_answer(app, repo, p).await? {
         out.push(reason(
             "unanswered",
             "A statement awaits the author's answer.",
+        ));
+    } else {
+        met.push(reason(
+            "unanswered",
+            "No statement awaits the author's answer.",
         ));
     }
     if let Some(x) =
@@ -359,7 +389,11 @@ pub(crate) async fn conditions(
             out.push(why);
         }
     }
-    Ok((out, checks))
+    Ok(Conditions {
+        blockers: out,
+        met,
+        checks,
+    })
 }
 
 fn blank(repo: &Repo, number: u64) -> Landing {

@@ -2378,7 +2378,9 @@ pub async fn check_landable(
         ));
     }
     let e = crate::landing::refresh_locked(app, repo, p, &head, &base, true).await?;
-    let (blockers, checks) = crate::landing::conditions(app, repo, p, &head, &base, &e).await?;
+    let crate::landing::Conditions {
+        blockers, checks, ..
+    } = crate::landing::conditions(app, repo, p, &head, &base, &e).await?;
     if !blockers.is_empty() {
         return Err(not_mergeable(
             blockers

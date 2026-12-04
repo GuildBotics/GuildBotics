@@ -6,7 +6,16 @@ import { useState } from "react";
 import { isApiError } from "../../api/client";
 import * as api from "../api/endpoints";
 import { saveText, type TextSnapshot } from "../api/saveText";
-import { ErrorMessage, Loading, Post, PostHead, Refusal, StateBadge } from "../components/common";
+import {
+  ErrorMessage,
+  Loading,
+  MemberAvatar,
+  Post,
+  PostHead,
+  Refusal,
+  StateBadge,
+  usePersonLabel,
+} from "../components/common";
 import { BodyEditor, EditableTitle, EditPencil } from "../components/Editable";
 import { Markdown } from "../components/Markdown";
 import { Header } from "../../ui/Header";
@@ -31,6 +40,7 @@ import { FilesDrawer } from "./pull/FilesDrawer";
 import { MergeCard, PublishCard } from "./pull/Landing";
 import { LandingJourney } from "./pull/LandingStatus";
 import { Tickets } from "./pull/Tickets";
+import { ReviewersCell } from "./pulls/ReviewersCell";
 
 export function PullView({
   repo,
@@ -56,6 +66,7 @@ export function PullView({
   const [check, setCheck] = useState<CheckTarget | null>(openJob ? { attemptId: openJob } : null);
   const refresh = () => void client.invalidateQueries({ queryKey: keys.pull(repo, number) });
   const people = usePeople();
+  const personLabel = usePersonLabel();
 
   const updateText = useMutation({
     mutationFn: ({
@@ -122,6 +133,7 @@ export function PullView({
     <Stack gap="lg">
       <Header
         back={<Link to={href.pulls(workspace)}>{t("nav.pulls")}</Link>}
+        lead={<MemberAvatar name={pr.author} kind={kindOf(pr.author)} size={36} decorative />}
         title={
           <EditableTitle
             prefix={pr.label}
@@ -139,10 +151,20 @@ export function PullView({
         }
         meta={
           <>
+            <Text span size="sm" fw={500} c="var(--mantine-color-text)">
+              {personLabel(pr.author)}
+            </Text>
+            <Text span c="dimmed">
+              ·
+            </Text>
             <StateBadge tone={state === "closed" ? "neutral" : "success"}>
               {t(`pull.state.${state}`)}
             </StateBadge>
+            {!isOpen && pr.review_states.length > 0 && <ReviewersCell pull={pr} />}
             {pr.draft && <StateBadge tone="warning">{t("pull.draft")}</StateBadge>}
+            <Text span c="dimmed">
+              ·
+            </Text>
             <Anchor component={Link} to={href.repo(repo)} size="sm" title={t("pull.repoPulls")}>
               {repo}
             </Anchor>
@@ -166,7 +188,9 @@ export function PullView({
             <Text span c="dimmed">
               ·
             </Text>
-            <code>{pr.head}</code> → <code>{pr.base}</code>
+            <span style={{ whiteSpace: "nowrap" }}>
+              <code>{pr.head}</code> → <code>{pr.base}</code>
+            </span>
             {!pr.head_sha && (
               <Text span size="sm" c="var(--color-danger-text)">
                 ({t("pull.branchGone")})
@@ -195,57 +219,46 @@ export function PullView({
           </>
         }
         action={
-          <Group gap="xs" justify="flex-end" align="flex-start" maw="min(24rem, 50vw)">
-            <Stack gap="xs" align="flex-end" maw="10rem">
-              <ReviewersPicker
-                people={people}
-                states={pr.review_states}
-                author={pr.author}
-                disabled={!isOpen || reviewer.isPending}
-                onToggle={(name, request) => reviewer.mutate({ name, request })}
-              />
-              {reviewer.isError && <ErrorMessage error={reviewer.error} />}
-            </Stack>
-            {!pr.merged && (
-              <Group
-                gap="xs"
-                justify="flex-end"
-                align="flex-start"
-                component="section"
-                aria-label={t("pull.otherActions")}
-                id={PULL_ACTIONS_FRAGMENT}
-                tabIndex={-1}
-              >
-                {isOpen && !pr.draft && (
-                  <Stack gap="xs" align="flex-end" maw="10rem">
-                    <Button
-                      variant="default"
-                      onClick={() => setDraft.mutate(true)}
-                      disabled={setDraft.isPending}
-                    >
-                      {t("pull.markDraft")}
-                    </Button>
-                    {setDraft.isError && setDraft.variables === true && (
-                      <ErrorMessage error={setDraft.error} />
-                    )}
-                  </Stack>
-                )}
+          !pr.merged && (
+            <Group
+              gap="xs"
+              justify="flex-end"
+              align="flex-start"
+              maw="min(24rem, 50vw)"
+              component="section"
+              aria-label={t("pull.otherActions")}
+              id={PULL_ACTIONS_FRAGMENT}
+              tabIndex={-1}
+            >
+              {isOpen && !pr.draft && (
                 <Stack gap="xs" align="flex-end" maw="10rem">
                   <Button
-                    color={isOpen ? "danger" : undefined}
-                    variant={isOpen ? undefined : "default"}
-                    onClick={() => closeReopen.mutate(isOpen)}
-                    disabled={closeReopen.isPending}
+                    variant="default"
+                    onClick={() => setDraft.mutate(true)}
+                    disabled={setDraft.isPending}
                   >
-                    {isOpen ? t("pull.close") : t("pull.reopen")}
+                    {t("pull.markDraft")}
                   </Button>
-                  {closeReopen.isError && closeReopen.variables === isOpen && (
-                    <ErrorMessage error={closeReopen.error} />
+                  {setDraft.isError && setDraft.variables === true && (
+                    <ErrorMessage error={setDraft.error} />
                   )}
                 </Stack>
-              </Group>
-            )}
-          </Group>
+              )}
+              <Stack gap="xs" align="flex-end" maw="10rem">
+                <Button
+                  color={isOpen ? "danger" : undefined}
+                  variant={isOpen ? undefined : "default"}
+                  onClick={() => closeReopen.mutate(isOpen)}
+                  disabled={closeReopen.isPending}
+                >
+                  {isOpen ? t("pull.close") : t("pull.reopen")}
+                </Button>
+                {closeReopen.isError && closeReopen.variables === isOpen && (
+                  <ErrorMessage error={closeReopen.error} />
+                )}
+              </Stack>
+            </Group>
+          )
         }
       />
 
@@ -256,6 +269,16 @@ export function PullView({
             repo={repository.data}
             onOpenFiles={(focus) => setFilesOpen({ focus })}
             onOpenCheck={(c) => setCheck(drawerTarget(c))}
+            reviewers={
+              <ReviewersPicker
+                people={people}
+                states={pr.review_states}
+                author={pr.author}
+                disabled={reviewer.isPending}
+                onToggle={(name, request) => reviewer.mutate({ name, request })}
+              />
+            }
+            reviewersError={reviewer.isError && <ErrorMessage error={reviewer.error} />}
             readyAction={
               pr.draft && (
                 <Stack gap={4} align="flex-start">

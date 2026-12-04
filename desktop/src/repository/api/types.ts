@@ -306,6 +306,15 @@ export type LandingNext =
   | "owner_fix_auto"
   | "auto_merge"
   | "owner_merge";
+export interface LandingCondition {
+  held?: { number: number; assignee: string | null } | null;
+  code: string;
+  message: string;
+  jobs: string[];
+  files: string[];
+  count?: number;
+  required?: number;
+}
 export interface Landing {
   number: number;
   head_sha: string;
@@ -314,15 +323,9 @@ export interface Landing {
   told: string[];
   notified_at: string | null;
   error: string | null;
-  blockers: {
-    held?: { number: number; assignee: string | null } | null;
-    code: string;
-    message: string;
-    jobs: string[];
-    files: string[];
-    count?: number;
-    required?: number;
-  }[];
+  blockers: LandingCondition[];
+  /** The conditions every pull is held to that this head meets, under their blocker codes. */
+  met: LandingCondition[];
   next: LandingNext;
   host_url: string | null;
   next_detail: string | null;
