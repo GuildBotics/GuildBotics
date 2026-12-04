@@ -259,7 +259,13 @@ fn main() -> ExitCode {
         || matches!(&command, Command::Runner(args) if !args.is_join())
         || matches!(&command, Command::GitCredential { action } if credential_input.as_ref().unwrap().needs_hub(action));
     if needs_update {
-        match block(gb_server::client::update::prepare()) {
+        let prepared = match &command {
+            Command::Runner(args) if args.serves() => {
+                block(gb_server::client::runner::prepare_update(args))
+            }
+            _ => block(gb_server::client::update::prepare()),
+        };
+        match prepared {
             Ok(Some(executable)) => {
                 let result = (|| -> anyhow::Result<u8> {
                     let install = std::process::Command::new(&executable)

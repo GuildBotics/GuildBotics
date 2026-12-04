@@ -85,9 +85,21 @@ impl RunnerArgs {
             None | Some(RunnerCommand::Pull { .. } | RunnerCommand::Doctor)
         )
     }
+    /// Whether this command serves claims rather than a maintenance subcommand.
+    pub fn serves(&self) -> bool {
+        self.command.is_none()
+    }
     /// Only serving claims needs a runner credential; maintenance commands do not.
     pub fn needs_token(&self) -> bool {
-        self.command.is_none() && self.token.is_none()
+        self.serves() && self.token.is_none()
+    }
+    /// The server given on the command line or in the environment.
+    pub fn url(&self) -> Option<&str> {
+        self.url.as_deref()
+    }
+    /// The token given on the command line or in the environment.
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
     }
     pub fn default_token(mut self, token: Option<String>) -> Self {
         if self.token.is_none() {

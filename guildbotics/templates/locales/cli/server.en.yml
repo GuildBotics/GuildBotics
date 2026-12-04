@@ -1,5 +1,6 @@
 en:
   unreachable: "This machine has no credential that the GuildBotics server on this port accepts, or nothing proves to be that server there. On the server machine, start GuildBotics; on another machine, forward the port to the server and run `guildbotics connect` first. If forwarding is not installed, connect once with `ssh <SSH destination>` to accept the host key (with an unencrypted key or an unlocked ssh-agent), then run `sh scripts/hub-forward.sh install --hub <SSH destination> --port <port>` from a checkout; on Linux, to use the key through ssh-agent, add `--agent-socket <stable absolute path of the agent socket>` (scripts/hub-forward.ps1 on Windows)."
+  keychain_locked: "The OS keychain (the login keyring) is locked, so the saved credential cannot be read. It opens when you sign in to this machine's desktop; sign in, then run the command again."
   health_timeout: "The status request timed out after the GuildBotics server responded to the identity check. The server may be busy. Try again shortly."
   health_http_error: "Could not read the GuildBotics server status (/health). HTTP %{reason}"
   health_failed: "The GuildBotics server status request (/health) failed with %{reason}"
@@ -34,3 +35,5 @@ en:
   runner_runtime_invalid: "Runner runtime integrity or version verification failed."
   runner_join_unsupported: "Runner join supports Windows x86_64 and Linux x86_64 with glibc. On other platforms, run guildbotics runner with an explicit --token or GUILDBOTICS_RUNNER_TOKEN."
   runner_kvm_unavailable: "Runner join needs read and write access to /dev/kvm: %{reason}. Enable KVM and grant your desktop user access, then sign in again."
+  runner_credential_unavailable: "The runner token cannot be kept as an encrypted systemd credential: %{reason}. Linux runners need systemd 256 or later for `systemd-creds --user`."
+  runner_linger_failed: "Lingering for this user (`loginctl enable-linger`) could not be enabled, so the runner would start only at a login. Ask an administrator to run `sudo loginctl enable-linger <user>`, then run guildbotics runner join again."

@@ -712,3 +712,24 @@ async fn the_owner_deletes_a_stopped_runner_and_it_can_join_again() {
     assert_eq!(again["connection"], "never_seen");
     assert_eq!(again["limits_source"], "default");
 }
+
+#[tokio::test]
+async fn only_a_runner_reaches_the_hosts_client_release() {
+    let w = World::new().await;
+    let runner = w.server.member(&w.owner, "client-runner", "runner").await;
+    for (path, binary) in [
+        ("/runner/clients/fixture-target", false),
+        ("/runner/clients/fixture-target/binary", true),
+    ] {
+        let (status, v) = w.server.get(path, &runner).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert_eq!(v, json!({"target": "fixture-target", "binary": binary}));
+        for caller in [&w.owner, &w.aiko] {
+            assert_eq!(w.server.get(path, caller).await.0, StatusCode::FORBIDDEN);
+        }
+        assert_eq!(
+            w.server.get(path, "bvt_unknown").await.0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+}

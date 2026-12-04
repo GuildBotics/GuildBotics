@@ -1034,36 +1034,15 @@ async fn client_manifest(
     headers: HeaderMap,
     axum::extract::Path(target): axum::extract::Path<String>,
 ) -> Response {
-    let release = crate::client_release::target(&target).and_then(|target| {
-        crate::client_release::load(&api.data, gb_base::BUILD_VERSION, target).ok()
-    });
-    match release {
-        Some(bytes) => Json(json!({"version": gb_base::BUILD_VERSION, "target": target, "sha256": crate::client_release::digest(&bytes)})).into_response(),
-        None => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"message": crate::i18n::t(i18n::language(headers.get(LANGUAGE_HEADER).and_then(|v| v.to_str().ok()).unwrap_or("en")), "cli.server.update_unavailable", &[])}))).into_response(),
-    }
+    crate::client_release::response(&api.data, &target, false, &headers)
 }
 
 async fn client_binary(
     State(api): State<Shared>,
+    headers: HeaderMap,
     axum::extract::Path(target): axum::extract::Path<String>,
 ) -> Response {
-    let Some(target) = crate::client_release::target(&target) else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    };
-    match crate::client_release::load(&api.data, gb_base::BUILD_VERSION, target) {
-        Ok(bytes) => (
-            [
-                ("content-type", "application/octet-stream".to_owned()),
-                (
-                    "content-disposition",
-                    format!("attachment; filename=\"{}\"", target.binary),
-                ),
-            ],
-            bytes,
-        )
-            .into_response(),
-        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-    }
+    crate::client_release::response(&api.data, &target, true, &headers)
 }
 
 /// The server, the workspace it opened by the identity a client compares
@@ -1358,7 +1337,8 @@ mod tests {
         let code = url.fragment().unwrap();
         let (cookie, _) = api.auth.start_session(code).unwrap().unwrap();
         let cookie = format!("{}={cookie}", api.auth.cookie);
-        let app = router(Arc::new(api));
+        let api = Arc::new(api);
+        let app = router(api.clone());
         let request = |path: &str| {
             axum::http::Request::builder()
                 .uri(format!("/-/guildbotics/api/clients/{path}"))
@@ -1389,6 +1369,24 @@ mod tests {
             .unwrap();
         let manifest: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(manifest["version"], gb_base::BUILD_VERSION);
+        // A runner's update reads the same release through Branvil's runner API.
+        for binary in [false, true] {
+            let runner = branvil::host::Host::runner_client(
+                &*api.auth,
+                target,
+                binary,
+                request(target).headers(),
+            );
+            assert_eq!(runner.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(runner.into_body(), 4096)
+                .await
+                .unwrap();
+            if binary {
+                client_release::verify(&bytes, manifest["sha256"].as_str().unwrap()).unwrap();
+            } else {
+                assert_eq!(bytes, body);
+            }
+        }
         let mut anonymous = request(&format!("{target}/binary"));
         anonymous.headers_mut().remove("cookie");
         assert_eq!(

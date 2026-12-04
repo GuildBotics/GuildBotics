@@ -879,6 +879,35 @@ async fn member_heartbeat(
     .await
 }
 
+async fn runner_client_manifest(
+    State(app): State<Shared>,
+    Path(target): Path<String>,
+    request: axum::extract::Request,
+) -> R {
+    runner_client(&app, &target, false, request).await
+}
+
+async fn runner_client_binary(
+    State(app): State<Shared>,
+    Path(target): Path<String>,
+    request: axum::extract::Request,
+) -> R {
+    runner_client(&app, &target, true, request).await
+}
+
+async fn runner_client(
+    app: &Shared,
+    target: &str,
+    binary: bool,
+    request: axum::extract::Request,
+) -> R {
+    member_runner_caller(app, request.method(), request.headers()).await?;
+    Ok(match app.host.get() {
+        Some(host) => host.runner_client(target, binary, request.headers()),
+        None => StatusCode::NOT_FOUND.into_response(),
+    })
+}
+
 async fn member_runner_caller(
     app: &Shared,
     method: &axum::http::Method,
@@ -1280,6 +1309,8 @@ loopback_auth::classified_routes!(pub fn routes() -> Router<Shared>, ROUTES,
     ("/runner/health", (get, runner_health, MemberSession)),
     ("/runner/cache", (post, runner_cache, MemberSession)),
     ("/runner/claim", (post, claim, MemberSession)),
+    ("/runner/clients/{target}", (get, runner_client_manifest, RunnerBearer)),
+    ("/runner/clients/{target}/binary", (get, runner_client_binary, RunnerBearer)),
     ("/runner/member-runs/preparation", (get, member_preparation, RunnerBearer)),
     ("/runner/member-runs/package", (get, member_package, RunnerBearer)),
     ("/runner/member-runs/{id}/stream", (get, member_stream, RunnerBearer)),

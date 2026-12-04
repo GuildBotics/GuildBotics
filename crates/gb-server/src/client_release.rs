@@ -133,6 +133,50 @@ pub fn load(data: &Path, version: &str, target: Target) -> anyhow::Result<Vec<u8
     Ok(bytes)
 }
 
+/// This build's client for `triple`: its manifest, or with `binary` the
+/// executable. CLI consent and runner tokens reach the same answer.
+#[cfg(feature = "server")]
+pub fn response(
+    data: &Path,
+    triple: &str,
+    binary: bool,
+    headers: &axum::http::HeaderMap,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let Some((target, bytes)) = target(triple).and_then(|target| {
+        load(data, gb_base::BUILD_VERSION, target)
+            .ok()
+            .map(|bytes| (target, bytes))
+    }) else {
+        let language = crate::api::request_language(headers);
+        let message = crate::i18n::t(language, "cli.server.update_unavailable", &[]);
+        return (
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(serde_json::json!({ "message": message })),
+        )
+            .into_response();
+    };
+    if !binary {
+        return axum::Json(serde_json::json!({
+            "version": gb_base::BUILD_VERSION,
+            "target": target.triple,
+            "sha256": digest(&bytes),
+        }))
+        .into_response();
+    }
+    (
+        [
+            ("content-type", "application/octet-stream".to_owned()),
+            (
+                "content-disposition",
+                format!("attachment; filename=\"{}\"", target.binary),
+            ),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
 #[cfg(test)]
 pub(crate) fn fixture_archive(target: Target, commit: &str, bytes: &[u8], hash: &str) -> Vec<u8> {
     use std::io::Write;
