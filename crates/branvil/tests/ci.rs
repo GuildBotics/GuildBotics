@@ -675,16 +675,10 @@ async fn previous_schema_upgrade_preserves_records() {
     assert!(!upgraded["ix_ci_pull"].is_empty());
     let unchanged = |mut snapshot: Tables| {
         snapshot.remove("meta");
+        snapshot.remove("repos");
         snapshot
     };
-    let mut after = unchanged(upgraded.clone());
-    // This fixture's unpublished pull still has no public text after upgrading.
-    for (_, value) in after.get_mut("pulls").unwrap() {
-        let mut pull: serde_json::Map<String, Value> = serde_json::from_slice(value).unwrap();
-        assert_eq!(pull.remove("public_text"), Some(Value::Null));
-        assert_eq!(pull.remove("public_text_imported"), Some(Value::Null));
-        *value = serde_json::to_vec(&pull).unwrap();
-    }
+    let after = unchanged(upgraded.clone());
     let expected = unchanged(before.clone());
     assert_eq!(
         after.keys().collect::<Vec<_>>(),
@@ -694,6 +688,7 @@ async fn previous_schema_upgrade_preserves_records() {
         assert!(after[&name] == rows, "upgrade changed table {name}");
     }
     assert_eq!(records(&db, "repos")[0]["responder"], "aiko");
+    assert_eq!(records(&db, "repos")[0]["archived"], false);
     let runs = records(&db, "ci_runs");
     let run = runs.iter().find(|r| r["sha"] == head).unwrap();
     assert_eq!(run["protected_branches"], json!(["main"]));
@@ -1055,6 +1050,40 @@ async fn a_closed_pulls_attempts_leave_out_later_work_on_its_branch() {
     let list = w.server.ok(&url, &w.aiko).await;
     let shas: Vec<_> = list.as_array().unwrap().iter().map(|a| &a["sha"]).collect();
     assert_eq!(shas, [own.as_str()], "{list}");
+}
+
+#[tokio::test]
+async fn archiving_a_repository_stops_its_queued_and_running_ci_work() {
+    let w = World::new().await;
+    let runner = Runner::new(&w, "runner1").await;
+    w.push_change("feature", ".guildbotics-ci.toml", &pipeline(&["a", "b"]));
+    let pull = w.open_pull("feature", json!([])).await;
+    let running = runner.next_claim().await;
+    let repo = w.server.ok(&w.repo_path(), &w.owner).await;
+    let (status, body) = w
+        .server
+        .patch(
+            &w.repo_path(),
+            &w.owner,
+            json!({"revision": repo["revision"], "archived": true}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, beat) = runner.heartbeat(&running).await;
+    assert_eq!(status, 200, "{beat}");
+    assert_eq!(beat["cancel"], true, "{beat}");
+    assert!(runner.claim().await.is_none(), "the queued job still runs");
+    let queued = if running["job"]["name"] == "a" {
+        "b"
+    } else {
+        "a"
+    };
+    let report = checks(&w, pull["number"].as_u64().unwrap()).await;
+    assert_eq!(
+        check(&report, queued)["conclusion"],
+        "cancelled",
+        "{report}"
+    );
 }
 
 pub(crate) fn pipeline(jobs: &[&str]) -> String {

@@ -375,7 +375,12 @@ describe("ticket view", () => {
     const routes = (extra: Parameters<typeof ticketRoutes>[0]) =>
       ticketRoutes({
         "GET /api/v1/repos": json(200, {
-          items: [REPO, OTHER, { ...REPO, path: "beta/x" }],
+          items: [
+            REPO,
+            OTHER,
+            { ...REPO, path: "acme/old", archived: true },
+            { ...REPO, path: "beta/x" },
+          ],
           next_cursor: null,
         }),
         "GET /api/v1/repos/acme/other": json(200, OTHER),
@@ -454,6 +459,40 @@ describe("ticket view", () => {
         confirm.mockRestore();
       },
     );
+
+    it("says, in the shown language, that an archived repository takes no ticket", async () => {
+      fakeApi(
+        routes({
+          [`GET ${TICKET}`]: json(200, card("1", "new")),
+          [`PUT ${TICKET}/repository`]: apiError(
+            409,
+            "repo_archived",
+            "Repository acme/other is archived; unarchive it in its settings to change it.",
+          ),
+        }),
+      );
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      const user = userEvent.setup();
+      renderApp("/workspaces/acme/repos/demo/tickets/1", "ja");
+      await choose(user, "リポジトリ", "acme/other");
+      expect(await screen.findByText(dictionaries.ja["common.repoArchived"])).toBeInTheDocument();
+      confirm.mockRestore();
+    });
+
+    it("offers no choice for a ticket of an archived repository", async () => {
+      fakeApi(
+        ticketRoutes({
+          "GET /api/v1/repos": json(200, {
+            items: [{ ...REPO, archived: true }, OTHER],
+            next_cursor: null,
+          }),
+          [`GET ${TICKET}`]: json(200, card("1", "new")),
+        }),
+      );
+      renderApp("/workspaces/acme/repos/demo/tickets/1");
+      await screen.findByRole("combobox", { name: "Lane" });
+      expect(screen.queryByRole("combobox", { name: "Repository" })).not.toBeInTheDocument();
+    });
 
     it("offers no choice in a workspace with one repository", async () => {
       fakeApi(

@@ -134,6 +134,8 @@ pub struct Repo {
     /// The code host its default branch follows and its pull requests are
     /// published to.
     pub upstream: Option<Upstream>,
+    /// Read-only and out of every choice and roll-up (`domain::writable`).
+    pub archived: bool,
     pub revision: u64,
     pub created_at: String,
 }

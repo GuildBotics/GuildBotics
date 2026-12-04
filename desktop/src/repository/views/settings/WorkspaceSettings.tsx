@@ -19,7 +19,14 @@ import { useState } from "react";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
 import type { Repository } from "../../api/types";
-import { CopyButton, ErrorMessage, Loading, Notice, Refusal } from "../../components/common";
+import {
+  CopyButton,
+  ErrorMessage,
+  Loading,
+  Notice,
+  Refusal,
+  StateBadge,
+} from "../../components/common";
 import { Header } from "../../../ui/Header";
 import { useT } from "../../i18n";
 import { useMembers, useRepos } from "../../query/hooks";
@@ -80,6 +87,7 @@ export function WorkspaceSettings({
                 <strong className="setting-row-name" style={{ overflowWrap: "anywhere" }}>
                   {r.path}
                 </strong>
+                {r.archived && <StateBadge>{t("settings.archived")}</StateBadge>}
                 <Button
                   size="xs"
                   variant="default"
@@ -89,7 +97,14 @@ export function WorkspaceSettings({
                   {t("common.edit")}
                 </Button>
               </div>
-              {editing === r.path && <RepoEditor repo={r} tab={r.path === open ? "ci" : "basic"} />}
+              {editing === r.path && (
+                // Remounted on (un)archiving, so the form starts from the new revision.
+                <RepoEditor
+                  key={String(r.archived)}
+                  repo={r}
+                  tab={r.path === open ? "ci" : "basic"}
+                />
+              )}
             </div>
           ))}
         </Stack>
@@ -234,6 +249,13 @@ function RepoEditor({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) {
     },
   });
   const stale = form.revision !== repo.revision;
+  if (repo.archived) {
+    return (
+      <Card p="md" mt="sm" mb="sm" withBorder>
+        <ArchiveControl repo={repo} />
+      </Card>
+    );
+  }
   const footer = (
     <Stack gap="xs" mt="md">
       {save.isError &&
@@ -298,6 +320,10 @@ function RepoEditor({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) {
             />
           </Stack>
           {footer}
+          <Stack gap={0} mt="xl">
+            <Header order={4} title={t("settings.archive")} />
+            <ArchiveControl repo={repo} />
+          </Stack>
         </Tabs.Panel>
         <Tabs.Panel value="upstream" pt="md">
           <UpstreamTab repo={repo} />
@@ -380,5 +406,51 @@ function RepoEditor({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) {
         </Tabs.Panel>
       </Tabs>
     </Card>
+  );
+}
+
+/**
+ * Archives the repository (read-only, out of every choice and roll-up; its
+ * URLs still open) or unarchives it.
+ */
+function ArchiveControl({ repo }: { repo: Repository }) {
+  const t = useT();
+  const client = useQueryClient();
+  const change = useMutation({
+    mutationFn: (archived: boolean) =>
+      api.repos.update(repo.path, { revision: repo.revision, archived }),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: keys.repos() });
+      void client.invalidateQueries({ queryKey: keys.repo(repo.path) });
+      void client.invalidateQueries({ queryKey: ["board"] });
+    },
+  });
+  const archive = () => {
+    if (window.confirm(t("settings.archiveConfirm", { repository: repo.path }))) {
+      change.mutate(true);
+    }
+  };
+  return (
+    <Stack gap="xs">
+      <Text size="sm" c="dimmed">
+        {t(repo.archived ? "settings.archivedHelp" : "settings.archiveHelp")}
+      </Text>
+      <Group>
+        <Button
+          size="xs"
+          variant="default"
+          loading={change.isPending}
+          onClick={() => (repo.archived ? change.mutate(false) : archive())}
+        >
+          {t(repo.archived ? "settings.unarchive" : "settings.archive")}
+        </Button>
+      </Group>
+      {change.isError &&
+        (isApiError(change.error, "conflict") ? (
+          <Refusal>{t("settings.conflict")}</Refusal>
+        ) : (
+          <ErrorMessage error={change.error} />
+        ))}
+    </Stack>
   );
 }

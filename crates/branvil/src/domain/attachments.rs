@@ -124,6 +124,7 @@ pub async fn upload(
     let record = a.clone();
     app.store
         .write(move |w| {
+            crate::domain::writable_by_id(w, &record.repo)?;
             w.put(
                 store::ATTACHMENTS,
                 &Attachment::key(&record.repo, &record.id),

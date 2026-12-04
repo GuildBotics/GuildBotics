@@ -27,6 +27,7 @@ pub struct RepoView {
     pub labels: Vec<String>,
     /// The upstream it follows and publishes to, with what the last poll found.
     pub upstream: Option<crate::upstream::UpstreamView>,
+    pub archived: bool,
     pub revision: u64,
 }
 
@@ -50,6 +51,7 @@ pub async fn repo_view(app: &App, r: &Repo) -> AppResult<RepoView> {
         responder,
         labels: r.labels.clone(),
         upstream: crate::upstream::upstream_view(app, r),
+        archived: r.archived,
         revision: r.revision,
     })
 }
@@ -170,6 +172,7 @@ async fn create_locked(
         responder: None,
         labels,
         upstream: None,
+        archived: false,
         revision: 1,
         created_at: util::now(),
     };
@@ -214,6 +217,7 @@ pub struct RepoPatch {
     #[serde(default, deserialize_with = "crate::domain::double_option")]
     pub responder: Option<Option<String>>,
     pub labels: Option<Vec<String>>,
+    pub archived: Option<bool>,
 }
 
 pub async fn update(
@@ -277,6 +281,16 @@ async fn update_record(app: &App, id: String, patch: RepoPatch) -> AppResult<Rep
                     "Repository {} is at revision {}, not {}.",
                     r.path, r.revision, patch.revision
                 )));
+            }
+            // An archived repository changes only by being unarchived.
+            if patch.archived != Some(false) {
+                super::writable(&r)?;
+            }
+            if let Some(a) = patch.archived {
+                r.archived = a;
+                if a {
+                    crate::ci::stop_archived(w, &r, &util::now())?;
+                }
             }
             if let Some(b) = patch.default_branch
                 && b != r.default_branch

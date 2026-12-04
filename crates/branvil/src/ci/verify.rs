@@ -238,6 +238,9 @@ impl Ci {
         repo: &Repo,
         recover: bool,
     ) -> AppResult<usize> {
+        if repo.archived {
+            return Ok(0);
+        }
         let id = repo.id.clone();
         let mut record = self.inner.store.read(move |r| get(r, &id)).await?;
         let dir = self.inner.git.repo_dir(&repo.path);
@@ -449,6 +452,12 @@ pub fn start(app: crate::app::Shared) {
                     let repo_path = repo.path.clone();
                     if let Err(e) = app
                         .locked(&id, move |app| async move {
+                            // Read again under the lock, which archiving takes.
+                            let id = repo.id.clone();
+                            let repo = app
+                                .store
+                                .read(move |r| crate::domain::repo_by_id(r, &id))
+                                .await?;
                             let count = app.ci.advance_verification(&repo, false).await?;
                             app.ci.advance_narrowings(&repo).await?;
                             Ok::<_, crate::error::AppError>(count)
@@ -473,6 +482,10 @@ mod tests {
     async fn main_state_precedence_distance_and_nulls() {
         let (temp, ci, repo) = setup();
         let app = app(&temp, &ci);
+        let stored = repo.clone();
+        app.store
+            .write_sync(move |w| w.put(store::REPOS, &Repo::key(&stored.id), &stored))
+            .unwrap();
         let dir = app.git.repo_dir(&repo.path);
         app.git.init_bare(&dir, "main").await.unwrap();
         let empty = main_state(&app, &repo).await.unwrap();

@@ -27,6 +27,7 @@ const REPO: Repository = {
   review_rounds: 3,
   ci_network: false,
   labels: [],
+  archived: false,
   revision: 1,
   upstream: {
     provider: "github",

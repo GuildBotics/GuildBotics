@@ -34,6 +34,17 @@ export function useSession(enabled = true) {
 
 export const useRepos = () => useQuery({ queryKey: keys.repos(), queryFn: () => api.repos.list() });
 
+/** The workspace's repositories to choose among and roll up: those not archived. */
+export function useWorkspaceRepos(workspace: string) {
+  const query = useRepos();
+  const repos = useMemo(
+    () =>
+      (query.data?.items ?? []).filter((r) => !r.archived && r.path.startsWith(`${workspace}/`)),
+    [query.data, workspace],
+  );
+  return { query, repos };
+}
+
 export const useMarkdown = (repo: string, source: string) =>
   useQuery({
     queryKey: keys.markdown(repo, source),

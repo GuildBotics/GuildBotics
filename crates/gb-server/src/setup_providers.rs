@@ -219,6 +219,12 @@ mod refusal_tests {
             (409, "head_moved", "stale head", "head_moved"),
             (400, "label_undefined", "label absent", "label_undefined"),
             (
+                409,
+                "repo_archived",
+                "acme/old is archived",
+                "repo_archived",
+            ),
+            (
                 503,
                 "unavailable",
                 "integrations.branvil.api.stopped",

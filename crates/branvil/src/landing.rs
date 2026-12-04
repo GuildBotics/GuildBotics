@@ -416,6 +416,9 @@ pub async fn sweep_repo(app: &App, repo: &Repo) -> AppResult<()> {
     app.locked(&repo.id, move |app| async move {
         let id = r2.id.clone();
         let repo = app.store.read(move |r| domain::repo_by_id(r, &id)).await?;
+        if repo.archived {
+            return Ok(());
+        }
         let r2 = repo.clone();
         let pulls = app.store.read(move |r| pulls::open_pulls(r, &r2)).await?;
         let tips = pulls::tips(&app, &repo).await?;
@@ -715,7 +718,7 @@ mod tests {
     fn fixture() -> (Repo, Pull, Landing) {
         let repo = serde_json::from_value(json!({
             "id":"r", "path":"acme/demo", "workspace":"w", "default_branch":"main", "protected_branches":[],
-             "required_approvals":0, "auto_land":true,"hold_while_failing":false,"review_rounds":3, "ci_network":false, "labels":[],
+             "required_approvals":0, "auto_land":true,"hold_while_failing":false,"review_rounds":3, "ci_network":false,"archived":false, "labels":[],
             "upstream":null, "revision":1, "created_at":"now"
         })).unwrap();
         let pull = serde_json::from_value(json!({

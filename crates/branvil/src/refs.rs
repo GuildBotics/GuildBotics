@@ -53,8 +53,13 @@ pub async fn record_refs_as(
     repo: &Repo,
     actor: Option<MemberKind>,
 ) -> AppResult<Vec<RefChange>> {
-    let r = repo.clone();
+    let id = repo.id.clone();
     app.locked(&repo.id, move |app| async move {
+        // Read again under the lock, which archiving takes.
+        let r = app
+            .store
+            .read(move |r| crate::domain::repo_by_id(r, &id))
+            .await?;
         record_refs_locked_as(&app, &r, actor).await
     })
     .await
@@ -254,6 +259,7 @@ pub fn check_push(
     if member.kind == MemberKind::Runner {
         return Err(format!("{} cannot push to {}.", member.name, repo.path));
     }
+    crate::domain::writable(repo).map_err(|e| e.message)?;
     let owner = member.kind == MemberKind::Owner;
     for u in updates {
         let creating = u.old == ZERO_SHA;
@@ -321,6 +327,7 @@ mod tests {
             responder: None,
             labels: vec![],
             upstream: None,
+            archived: false,
             revision: 1,
             created_at: String::new(),
         }

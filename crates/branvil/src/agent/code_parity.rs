@@ -40,6 +40,11 @@ fn frozen_error_classifications_preserve_branvil_guidance_and_arguments() {
             vec![("message", "Label bug.")],
         ),
         (
+            AppError::conflict_code("repo_archived", "Repository acme/old is archived."),
+            "integrations.branvil.api.repo_archived",
+            vec![("message", "Repository acme/old is archived.")],
+        ),
+        (
             AppError::forbidden("Permission denied."),
             "integrations.branvil.api.refused",
             vec![

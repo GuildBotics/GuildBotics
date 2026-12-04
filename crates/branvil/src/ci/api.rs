@@ -405,6 +405,7 @@ pub(crate) async fn data_job_retry(
             let ci = app.ci.clone();
             app.store
                 .write(move |w| {
+                    crate::domain::writable_by_id(w, &a.repo)?;
                     if !selection.is_empty() {
                         let names = ci.matching_runners(w, &a.job.image)?;
                         let canonical = |name: &str| {
@@ -1331,6 +1332,7 @@ mod tests {
             responder: None,
             labels: vec![],
             upstream: None,
+            archived: false,
             revision: 1,
             created_at: util::now(),
         }

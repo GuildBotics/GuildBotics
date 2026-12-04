@@ -129,7 +129,7 @@ async fn sweep(app: &App, dirty: &Dirty) {
     let affected = || {
         repos
             .iter()
-            .filter(|r| dirty.all || dirty.paths.contains(&r.path))
+            .filter(|r| !r.archived && (dirty.all || dirty.paths.contains(&r.path)))
     };
     for repo in affected() {
         if let Err(e) = crate::ci::collection::advance(app, repo).await {
@@ -216,7 +216,8 @@ async fn sweep_repo(app: &App, repo: &Repo, webhook_ok: &mut bool) -> AppResult<
                 tracing::info!("autoland: {what} {done}");
                 None
             }
-            Err(e) if ["head_moved", "base_moved"].contains(&e.code) => continue,
+            // Archived since the sweep listed it: nothing to record there.
+            Err(e) if ["head_moved", "base_moved", "repo_archived"].contains(&e.code) => continue,
             Err(e) => Some(format!("{}: {}", e.code, e.message)),
         };
         crate::landing::record_auto_result(
@@ -285,10 +286,9 @@ async fn notify(app: &App, repo: &Repo, number: u64) -> AppResult<bool> {
         .await?;
     // Read again under the locks: the owner may have published it by hand,
     // or turned automatic landing off, since the sweep listed it.
-    let Some(landing) = landing
-        .filter(awaits_notice)
-        .filter(|_| repo.auto_land && p.upstream.as_ref().is_some_and(|x| x.auto))
-    else {
+    let Some(landing) = landing.filter(awaits_notice).filter(|_| {
+        !repo.archived && repo.auto_land && p.upstream.as_ref().is_some_and(|x| x.auto)
+    }) else {
         return Ok(true);
     };
     // A statement written since the sweep's reconcile takes it out of the

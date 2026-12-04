@@ -2,7 +2,7 @@ import { en } from "../i18n/en";
 import { ja } from "../i18n/ja";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fakeApi, json, ME, renderApp, SESSION } from "../test/fakeApi";
 import { fill } from "../../test/fill";
 import { choose } from "../test/mantine";
@@ -227,6 +227,43 @@ describe("settings", () => {
     await addPills(user, "Ticket labels", ["x y"]);
     await user.click(screen.getAllByRole("button", { name: "Save" })[0] as HTMLElement);
     expect((await screen.findAllByText("'x y' is not a valid label.")).length).toBeGreaterThan(0);
+  });
+
+  it("archives a repository once confirmed, keeps it listed as archived, and unarchives it", async () => {
+    let current = { ...REPO, archived: false };
+    const fake = fakeApi({
+      ...SHELL,
+      "GET /api/v1/repos": () => page([current]),
+      "PATCH /api/v1/repos/acme/demo": (rec) => {
+        const { archived } = rec.body as { archived: boolean };
+        current = { ...current, archived, revision: current.revision + 1 };
+        return json(200, current);
+      },
+    });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    const user = userEvent.setup();
+    renderApp("/settings/repositories");
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Archive" }));
+    expect(confirm).toHaveBeenCalledWith("Archive acme/demo?");
+    // Declined, nothing is sent.
+    expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Archive" }));
+    // The row stays, marked; its editor offers only to unarchive.
+    const row = (await screen.findByText("Archived")).closest('[role="listitem"]') as HTMLElement;
+    expect(within(row).getByText("acme/demo")).toBeInTheDocument();
+    expect(within(row).queryByRole("tab")).not.toBeInTheDocument();
+    expect(within(row).getByText(en["settings.archivedHelp"])).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Unarchive" }));
+    await waitFor(() => expect(within(row).queryByText("Archived")).not.toBeInTheDocument());
+    expect(fake.calls("PATCH", "/api/v1/repos/acme/demo").map((c) => c.body)).toEqual([
+      { revision: 4, archived: true },
+      { revision: 5, archived: false },
+    ]);
+    expect(within(row).getByRole("tab", { name: "Basics" })).toBeInTheDocument();
+    // The editor starts from the unarchived revision, not the one it was opened at.
+    expect(within(row).queryByText(en["settings.changedElsewhere"])).not.toBeInTheDocument();
+    confirm.mockRestore();
   });
 
   it("saves a repository's branches, CI and approvals, and labels with the revision the form was filled from", async () => {

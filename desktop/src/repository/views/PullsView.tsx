@@ -6,7 +6,7 @@ import type { PullRequest } from "../api/types";
 import { Header } from "../../ui/Header";
 import { ErrorMessage, Loading, Person, StateBadge, Time } from "../components/common";
 import { useT } from "../i18n";
-import { useChecks, useRepos } from "../query/hooks";
+import { useChecks, useRepos, useWorkspaceRepos } from "../query/hooks";
 import { usePullList } from "../query/pullList";
 import { Link } from "../router/Router";
 import { href } from "../router/routes";
@@ -41,10 +41,8 @@ export function PullsView({ workspace, repo }: { workspace: string; repo: string
   const [state, setState] = useState<State>("open");
   const [text, setText] = useState("");
   const repoOf = (path: string) => repos.data?.items.find((r) => r.path === path);
-  const paths = useMemo(
-    () => (repos.data?.items ?? []).map((r) => r.path).filter((p) => p.startsWith(`${workspace}/`)),
-    [repos.data, workspace],
-  );
+  const active = useWorkspaceRepos(workspace).repos;
+  const paths = useMemo(() => active.map((r) => r.path), [active]);
   const shown = repo ? [repo] : paths;
   const list = usePullList(shown, state, !repos.isPending);
   const pending = repos.isPending || list.isPending;
@@ -91,7 +89,11 @@ export function PullsView({ workspace, repo }: { workspace: string; repo: string
             onChange={(v) => v && navigate(v === ALL_REPOS ? href.pulls(workspace) : href.repo(v))}
             data={[
               { value: ALL_REPOS, label: `${t("pulls.repository")}: ${t("board.any")}` },
-              ...paths.map((p) => ({ value: p, label: p })),
+              // An archived repository's own page still names it.
+              ...(repo && !paths.includes(repo) ? [repo, ...paths] : paths).map((p) => ({
+                value: p,
+                label: p,
+              })),
             ]}
           />
           <Select

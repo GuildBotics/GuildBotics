@@ -1,22 +1,18 @@
 import { Button, Chip, Group, Modal, Select, Stack, Text, TextInput } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import * as api from "../../api/endpoints";
 import type { CreateLane, Lane, Repository, Ticket } from "../../api/types";
 import { ErrorMessage } from "../../components/common";
 import { hasAttachment, MarkdownField } from "../../components/MarkdownField";
 import { useT } from "../../i18n";
-import { useRepos } from "../../query/hooks";
+import { useWorkspaceRepos } from "../../query/hooks";
 import { keys } from "../../query/keys";
 import { useStored } from "../../../ui/storage";
 
 /** The workspace's repositories, and the one new tickets go to by default: the last one chosen in this workspace. */
 export function useTicketRepos(workspace: string) {
-  const query = useRepos();
-  const repos = useMemo(
-    () => (query.data?.items ?? []).filter((r) => r.path.startsWith(`${workspace}/`)),
-    [query.data, workspace],
-  );
+  const { query, repos } = useWorkspaceRepos(workspace);
   const [chosen, choose] = useStored(`branvil.repo.${workspace}`);
   return {
     query,

@@ -60,6 +60,8 @@ export const ja: Record<MessageKey, string> = {
   "common.notProvided": "未記入",
   "common.notAvailableYet": "このサーバーではまだ利用できません。",
   "common.forbidden": "権限がありません。",
+  "common.repoArchived":
+    "アーカイブしたリポジトリは変更できません。変更するには、設定でアーカイブを解除してください。",
   "common.sessionChanged":
     "今回の書き込みは保存されていません。入力した内容を控えてから、ページを再読み込みしてもう一度お試しください。",
   "common.networkError":
@@ -725,6 +727,14 @@ export const ja: Record<MessageKey, string> = {
   "repo.copyCloneUrl": "クローン URL をコピー",
   "repo.createSubmit": "追加",
   "settings.noRepos": "リポジトリはまだありません。",
+  "settings.archived": "アーカイブ済み",
+  "settings.archive": "アーカイブ",
+  "settings.archiveHelp":
+    "読み取り専用にし、チケットの作成やリポジトリの変更の選択肢と、ボード・タスクフロー・プルリクエストの一覧から外します。チケット・プルリクエスト・画像の URL はそのまま開けます。",
+  "settings.archiveConfirm": "{{repository}} をアーカイブしますか？",
+  "settings.archivedHelp":
+    "アーカイブ済みです。読み取り専用で、チケットの作成やリポジトリの変更の選択肢と、ボード・タスクフロー・プルリクエストの一覧に出ません。設定を変えるには、アーカイブを解除してください。",
+  "settings.unarchive": "アーカイブを解除",
   "settings.repoName": "名前",
   "settings.tagsHelp": "入力して Enter で追加します。",
   "settings.tabBasic": "基本",

@@ -225,6 +225,14 @@ impl RunnerSeen {
 // stop relying on free memory samples well before a runner is considered absent.
 const RAM_REPORT_MAX_AGE: Duration = Duration::from_secs(15);
 
+/// Ends the CI work of a repository being archived, in its archiving
+/// transaction: unfinished attempts stop, waiting runs leave the queue and
+/// failure narrowings are abandoned. Nothing new registers (`Ci::register`).
+pub fn stop_archived(w: &crate::store::Wtx, repo: &Repo, now: &str) -> AppResult<()> {
+    queue::stop_repo(w, &repo.id, "The repository was archived.", now)?;
+    narrow::abandon(w, &repo.id, now)
+}
+
 #[derive(Clone)]
 pub struct Ci {
     inner: Arc<Inner>,
@@ -882,11 +890,21 @@ impl Ci {
         }
         let queue_max = self.inner.config.queue_max;
         let now = util::now();
-        let changed = self
+        let id = repo.id.clone();
+        let Some(changed) = self
             .inner
             .store
-            .write(move |w| queue::register(w, reg, queue_max, &now))
-            .await?;
+            .write(move |w| {
+                // Read here: archiving commits in a transaction of its own.
+                if crate::domain::repo_by_id(w, &id)?.archived {
+                    return Ok(None);
+                }
+                queue::register(w, reg, queue_max, &now).map(Some)
+            })
+            .await?
+        else {
+            return Ok(false);
+        };
         self.write_skip_logs(repo, sha).await?;
         Ok(changed)
     }
@@ -993,6 +1011,12 @@ impl Ci {
             let id = repo.id.clone();
             let result = app
                 .locked(&id, move |app| async move {
+                    // Read again under the lock, which archiving takes.
+                    let id = repo.id.clone();
+                    let repo = app
+                        .store
+                        .read(move |r| crate::domain::repo_by_id(r, &id))
+                        .await?;
                     app.ci.reconcile_locked(&repo).await
                 })
                 .await;
@@ -2249,6 +2273,7 @@ mod tests {
             responder: None,
             labels: vec![],
             upstream: None,
+            archived: false,
             revision: 1,
             created_at: String::new(),
         };

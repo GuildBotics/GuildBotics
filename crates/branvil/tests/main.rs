@@ -5,6 +5,7 @@
 
 mod common;
 
+mod archive;
 mod attachments;
 mod autoland;
 mod backup;

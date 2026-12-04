@@ -19,7 +19,7 @@ import {
   StateBadge,
   Time,
 } from "../repository/components/common";
-import { useRepos } from "../repository/query/hooks";
+import { useWorkspaceRepos } from "../repository/query/hooks";
 import { keys } from "../repository/query/keys";
 import { Link, ServiceLink } from "../repository/router/Router";
 import { href, routeOfUrl } from "../repository/router/routes";
@@ -63,10 +63,8 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
   const loading = team.isPending || status.isPending || (Boolean(workspace) && cards.isPending);
   const members = team.data?.members.filter((m) => m.person_type === "agent" && m.is_active) ?? [];
   const inProgress = cards.data?.items ?? [];
-  const repositories = useRepos().data?.items.filter((repo) =>
-    repo.path.startsWith(`${workspace}/`),
-  );
-  const onlyRepo = repositories?.length === 1 ? repositories[0].path : undefined;
+  const repositories = useWorkspaceRepos(workspace ?? "").repos;
+  const onlyRepo = repositories.length === 1 ? repositories[0].path : undefined;
 
   return (
     <Stack gap="lg">

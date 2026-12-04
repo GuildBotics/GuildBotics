@@ -302,6 +302,9 @@ pub(crate) async fn advance_at(app: &App, repo: &Repo, now: DateTime<Utc>) -> Ap
             .store
             .read(move |r| crate::domain::repo_by_id(r, &id))
             .await?;
+        if repo.archived {
+            return Ok(());
+        }
         let dir = app.git.repo_dir(&repo.path);
         let tips = app.git.branch_tips(&dir).await?;
         let Some(tip) = tips.get(&repo.default_branch) else {
@@ -405,6 +408,11 @@ pub(crate) async fn start(
 ) -> AppResult<View> {
     let id = repo.id.clone();
     app.locked(&id, move |app| async move {
+        let id = repo.id.clone();
+        let repo = app
+            .store
+            .read(move |r| crate::domain::writable_by_id(r, &id))
+            .await?;
         let id = repo.id.clone();
         let mut state = app.store.read(move |r| get(r, &id)).await?;
         let mut main = Main::read(&app, &repo, state.released.clone())

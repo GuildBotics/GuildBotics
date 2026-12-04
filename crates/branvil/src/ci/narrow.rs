@@ -265,6 +265,9 @@ impl Ci {
             .collect())
     }
     pub(super) async fn advance_narrowings(&self, repo: &Repo) -> AppResult<()> {
+        if repo.archived {
+            return Ok(());
+        }
         let id = repo.id.clone();
         let ns = self.inner.store.read(move |r| running(r, &id)).await?;
         for mut n in ns {

@@ -242,7 +242,7 @@ async fn token_of(app: &App, member: &Member, host: &Host) -> Result<String, Str
 fn upstream_repos(r: &redb::ReadTransaction) -> AppResult<Vec<Repo>> {
     Ok(r.prefix_all::<Repo>(store::REPOS, &[])?
         .into_iter()
-        .filter(|x| x.upstream.is_some())
+        .filter(|x| x.upstream.is_some() && !x.archived)
         .collect())
 }
 
@@ -463,11 +463,6 @@ pub async fn compose(at: Place<'_>, p: &Pull) -> AppResult<(String, String)> {
     Ok((title, body))
 }
 
-pub(crate) fn has_imported_issue_footer(body: &str, source: &str, lines: &[String]) -> bool {
-    let prefix = without_imported_issue_lines(body, lines);
-    prefix != body && prefix == source.trim_end()
-}
-
 /// Strip the old generated block only if it still matches the final paragraph
 /// in the text that was sent. The old store did not mark its ownership.
 fn without_imported_issue_lines<'a>(body: &'a str, lines: &[String]) -> &'a str {
@@ -621,14 +616,6 @@ pub(crate) async fn checked_text(at: Place<'_>, p: &Pull) -> AppResult<(String, 
 #[cfg(test)]
 mod public_text_tests {
     use super::*;
-
-    #[test]
-    fn migration_only_replaces_a_footer_the_old_source_did_not_contain() {
-        let lines = ["Refs #7".into()];
-        let sent = "Summary\n\nRefs #7";
-        assert!(has_imported_issue_footer(sent, "Summary", &lines));
-        assert!(!has_imported_issue_footer(sent, sent, &lines));
-    }
 
     #[test]
     fn public_text_only_blocks_the_hub_origin_and_relative_hub_links() {

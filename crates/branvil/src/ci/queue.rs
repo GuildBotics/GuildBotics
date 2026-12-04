@@ -1221,6 +1221,33 @@ fn stop(w: &Wtx, a: &Attempt, why: &str, superseded: bool, now: &str) -> AppResu
     Ok(true)
 }
 
+/// Ends the CI work of the repository `repo` (its id): every unfinished
+/// attempt stops (`stop`) and its waiting runs leave the waiting queue.
+pub fn stop_repo(w: &Wtx, repo: &str, why: &str, now: &str) -> AppResult<()> {
+    let mut ids: Vec<String> = w
+        .prefix_raw(store::IX_CI_PENDING, &[], None, usize::MAX)?
+        .into_iter()
+        .map(|(_, id)| String::from_utf8_lossy(&id).into_owned())
+        .collect();
+    ids.extend(active(w)?.into_iter().map(|a| a.id));
+    for id in ids {
+        if let Some(a) = get_attempt(w, &id)?
+            && a.repo == repo
+        {
+            stop(w, &a, why, false, now)?;
+        }
+    }
+    for (_, key) in w.prefix_raw(store::IX_CI_WAITING, &[], None, usize::MAX)? {
+        if let Some(mut run) = w.get::<Run>(store::CI_RUNS, &key)?
+            && run.repo == repo
+        {
+            run.waiting = false;
+            put_run(w, &run)?;
+        }
+    }
+    Ok(())
+}
+
 /// Queues `jobs` of `run` when they all fit, else marks the run waiting.
 /// Returns whether it queued any.
 fn admit_jobs(
@@ -4071,6 +4098,7 @@ mod tests {
             responder: None,
             labels: vec![],
             upstream: None,
+            archived: false,
             revision: 1,
             created_at: T0.into(),
         };
