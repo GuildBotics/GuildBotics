@@ -296,8 +296,8 @@ async fn notify(app: &App, repo: &Repo, number: u64) -> AppResult<bool> {
     if crate::landing::awaits_answer(app, &repo, &p).await? {
         return Ok(true);
     }
-    // Only once it is the owner's turn: the head is on the host and the
-    // host's checks of it have finished.
+    // Only once it is the owner's turn: the host has confirmed that the
+    // current head can merge.
     let tips = pulls::tips(app, &repo).await?;
     let head = tips.get(&p.head).map(String::as_str).unwrap_or_default();
     let following = app.upstream.following(&repo.id);

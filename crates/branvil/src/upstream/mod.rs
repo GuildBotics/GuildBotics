@@ -948,6 +948,8 @@ async fn sync_pull(
     });
     let login = login_of(&account, host);
     let mut open = None;
+    // Only a successful PR read can renew the readiness evidence.
+    x.mergeable_head = None;
     match (x.number, &reader_token) {
         (_, Err(why)) => x.error = Some(why.clone()),
         (None, Ok(_)) => {
@@ -1019,6 +1021,7 @@ async fn sync_pull(
                 Ok(hp) => {
                     x.error = None;
                     x.state = hp.state.as_str().into();
+                    x.mergeable_head = hp.head_sha.filter(|_| hp.can_merge);
                     let here = p.state.as_str();
                     if x.state != x.sent_state {
                         // The host closed or reopened it: so does Branvil.

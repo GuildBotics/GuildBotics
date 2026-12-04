@@ -733,6 +733,7 @@ async fn a_first_publish_replaces_only_what_branvil_pushed_and_survives_a_lost_a
             open: true,
             merge_sha: None,
             merged_head_sha: None,
+            reported_head: None,
             author: "someone".into(),
         })
     });
@@ -965,7 +966,10 @@ async fn retained_publication_problems(condition: &str) {
                 commit_on_github(&gh, "feature", "Host-side suggestion");
                 head = w.push_change("feature", "f.txt", "two\n");
             }
-            "failed" => gh.check(&head, 51, "host-test", "failure", "failed\n"),
+            "failed" => {
+                gh.check(&head, 51, "host-test", "failure", "failed\n");
+                gh.merge_state(&head, Some("blocked"));
+            }
             _ => {}
         }
         refresh(&w).await;

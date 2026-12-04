@@ -59,6 +59,8 @@ pub struct HostPull {
     pub state: PullState,
     /// The head the host reports for this pull request.
     pub head_sha: Option<String>,
+    /// Whether the host reports this pull and head as ready to merge.
+    pub can_merge: bool,
     /// The commit the merge made, once merged.
     pub merge_sha: Option<String>,
     pub merged_at: Option<String>,

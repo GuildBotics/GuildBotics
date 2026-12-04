@@ -472,6 +472,10 @@ impl GitHub {
                 PullState::Open
             },
             head_sha: v["head"]["sha"].as_str().map(str::to_string),
+            can_merge: v["state"] == "open"
+                && v["draft"].as_bool() == Some(false)
+                && v["mergeable"].as_bool() == Some(true)
+                && v["mergeable_state"] == "clean",
             merged_at: v["merged_at"].as_str().map(str::to_owned),
             merge_sha: merged
                 .then(|| v["merge_commit_sha"].as_str().map(str::to_string))
