@@ -15,7 +15,6 @@ import {
 } from "./repository/components/common";
 import { Header } from "./ui/Header";
 import { InfoCallout } from "./ui/formParts";
-import { MemberPullRequestLoad, useMemberPullRequestLoad } from "./service/MemberPullRequestLoad";
 import { AppShell, useSidebarCompact } from "./ui/AppShell";
 import {
   ActionIcon,
@@ -826,8 +825,6 @@ function ServicePage() {
     queryFn: getSchedulerStatus,
     refetchInterval: 5000,
   });
-  const schedulerStatus = scheduler.data?.scheduler;
-  const memberPullRequests = useMemberPullRequestLoad(schedulerStatus);
   const hasProjectConfig = Boolean(config.data?.project_file_exists);
 
   const startMutation = useMutation({
@@ -1144,33 +1141,6 @@ function ServicePage() {
                 }}
               />
               <ServiceSaveError error={saveErrors.get("max_open_pull_requests")} />
-              {schedulerStatus?.state === "running" &&
-                (memberPullRequests.isError ? (
-                  <ServiceError
-                    title={t("service.pullRequestsLoadError")}
-                    error={memberPullRequests.error}
-                  />
-                ) : memberPullRequests.isPending ? (
-                  <Loading />
-                ) : Object.keys(memberPullRequests.data).length === 0 ? (
-                  <Text size="xs" c="dimmed">
-                    {t("overview.none")}
-                  </Text>
-                ) : (
-                  Object.entries(memberPullRequests.data).map(([personId, load]) => (
-                    <Stack key={personId} gap={4}>
-                      <ServiceMember id={personId} members={members} />
-                      {"error" in load ? (
-                        <ServiceError
-                          title={t("service.pullRequestCountError")}
-                          error={load.error}
-                        />
-                      ) : (
-                        <MemberPullRequestLoad load={load} />
-                      )}
-                    </Stack>
-                  ))
-                ))}
             </ServiceRuntimeSection>
           </SimpleGrid>
           <ServiceSwitchSetting

@@ -746,18 +746,12 @@ describe("Service Runtime screen", () => {
         ],
       }),
     );
-    getMemberPullRequestsMock.mockResolvedValue({
-      "pr-author": { count: 1, limit: 2, deferred: false },
-    });
-
     renderApp("/service");
 
-    const count = await screen.findByText("1 / 2 open PRs");
-    expect.soft(count.closest("section")).toContainElement(screen.queryByText("pr-author"));
+    const activeWork = (await screen.findByText(t("overview.activeWork.title"))).closest("section");
     const eventSection = within(panelFor(t("overview.eventsCard.title")));
     expect.soft(eventSection.queryByText("chat-auth")).toBeInTheDocument();
     expect.soft(eventSection.queryByText("chat-token")).toBeInTheDocument();
-    const activeWork = screen.getByText(t("overview.activeWork.title")).closest("section");
     expect.soft(activeWork).toContainElement(screen.queryByText("working-agent"));
     expect(within(activeWork!).getAllByText(t("overview.unknown"))).toHaveLength(1);
   });
@@ -972,35 +966,22 @@ function runtimeStatus(overrides: Partial<RuntimeStatus> = {}): RuntimeStatus {
   };
 }
 
-it("shows each member's counted PRs only while running and saves the shared limit", async () => {
+it("saves the shared PR limit without fetching member counts while running", async () => {
   getSchedulerStatusMock.mockResolvedValue(
     runtimeStatus({
       scheduler: runtimeUnit("scheduler", { state: "running", running: true }),
     }),
   );
-  getMemberPullRequestsMock.mockResolvedValue({
-    alice: { count: 2, limit: 2, deferred: true },
-    bob: { count: 1, limit: 2, deferred: false },
-    carol: { error: "No connection was made to the service." },
-  });
   const user = userEvent.setup();
   renderApp("/service");
-  await screen.findByText(t("overview.workerCard.title"));
+  await screen.findByRole("button", { name: t("overview.stop") });
   const card = within(panelFor(t("overview.workerCard.title")));
-  expect(await card.findByText("Alice")).toBeInTheDocument();
-  expect(card.getByText("2 / 2 open PRs")).toBeInTheDocument();
-  expect(card.getByText(t("service.pullRequestDeferred"))).toBeInTheDocument();
-  expect(card.getByText("bob", { exact: true })).toBeInTheDocument();
-  expect(card.getByText("1 / 2 open PRs")).toBeInTheDocument();
-  expect(card.getByText(t("service.pullRequestAvailable"))).toBeInTheDocument();
-  expect(card.getByText("Carol")).toBeInTheDocument();
-  expect(card.getByText("No connection was made to the service.")).toBeInTheDocument();
-  const input = screen.getByRole("textbox", { name: t("service.openPullRequestLimit") });
-  expect(panelFor(t("overview.workerCard.title"))).toContainElement(input);
+  const input = card.getByRole("textbox", { name: t("service.openPullRequestLimit") });
   expect(input).toHaveAccessibleDescription(t("service.openPullRequestLimitDescription"));
   await user.clear(input);
   await user.type(input, "4");
   await waitFor(() => expect(saved.max_open_pull_requests).toBe(4));
+  expect(getMemberPullRequestsMock).not.toHaveBeenCalled();
 });
 it("does not fetch PR counts while the service is stopped", async () => {
   renderApp("/service");
