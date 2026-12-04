@@ -1,20 +1,17 @@
 import {
-  Alert,
-  Badge,
   Button,
-  Card,
   Code,
   CopyButton,
   Group,
-  Loader,
   Modal,
   Radio,
   Stack,
   Text,
   TextInput,
 } from "@mantine/core";
-import { Check, Copy, Plus, TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import { Check, Copy, Plus } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { isApiError, type EnvironmentImageStatus } from "../api/client";
 import * as api from "../repository/api/endpoints";
@@ -36,6 +33,7 @@ import { useT, type MessageKey } from "../repository/i18n";
 import { useCiChange, useCiSettings } from "../repository/query/hooks";
 import { useFragmentTarget } from "../repository/router/Router";
 import { formatBinarySize } from "../ui/binarySize";
+import { InfoCallout } from "../ui/formParts";
 import { Header } from "../ui/Header";
 import { EnvironmentCommand } from "./EnvironmentCommand";
 
@@ -47,47 +45,36 @@ function shorten(digest: string): string {
 export const IMAGE_SECTION_ID = "agent-environment-image";
 
 export function EnvironmentImages({
-  baseImage,
-  focusElement,
   manageImages,
   workspace,
 }: {
-  baseImage?: EnvironmentImageStatus;
-  focusElement?: string;
   manageImages: boolean;
   workspace: string | null;
 }) {
   const repoT = useT();
   const settings = useCiSettings(manageImages);
   const { images, operation, executor } = (manageImages ? settings.data : undefined) ?? {};
+  const client = useQueryClient();
+  const imageLoadFinished = operation?.state === "succeeded" ? operation.finished_at : null;
+  useEffect(() => {
+    if (imageLoadFinished) {
+      void client.invalidateQueries({ queryKey: ["agent-environment-images"] });
+      void client.invalidateQueries({ queryKey: ["agent-environment-status"] });
+    }
+  }, [client, imageLoadFinished]);
   const [adding, setAdding] = useState(false);
   const fragment = useFragmentTarget(IMAGE_SECTION_ID);
-  const baseReference = baseImage?.reference || baseImage?.default;
   const belongsHere = ({ repository }: { repository: string }) =>
     workspace === null || repository.startsWith(`${workspace}/`);
   const missing = (images?.missing ?? [])
     .map((image) => ({ ...image, repositories: image.repositories.filter(belongsHere) }))
     .filter((image) => image.repositories.length > 0);
-  const baseCached = images?.cached.some((image) => image.reference === baseReference);
-  const baseListed = baseCached || missing.some((image) => image.image === baseReference);
   const added = new Set(
     operation?.state === "succeeded" ? operation.loaded.map((image) => image.reference) : [],
   );
 
   return (
-    <Card
-      withBorder
-      p="md"
-      component="section"
-      id={IMAGE_SECTION_ID}
-      aria-label={repoT("ci.settings.images")}
-      style={{
-        scrollMarginTop: 24,
-        outline:
-          focusElement === IMAGE_SECTION_ID ? "1px solid var(--mantine-color-teal-6)" : undefined,
-      }}
-      {...fragment}
-    >
+    <section id={IMAGE_SECTION_ID} aria-label={repoT("ci.settings.images")} {...fragment}>
       <Header
         order={4}
         title={repoT("ci.settings.images")}
@@ -107,7 +94,6 @@ export function EnvironmentImages({
         }
       />
       <Stack gap="md">
-        {baseImage && !baseListed && <BaseImage image={baseImage} showReference />}
         {manageImages && settings.isPending && <Loading />}
         {manageImages && settings.isError && <ErrorMessage error={settings.error} />}
         {executor && (
@@ -122,82 +108,55 @@ export function EnvironmentImages({
           </Text>
         )}
         {missing.map((image) => (
-          <Missing
-            key={image.image}
-            image={image}
-            baseImage={!baseCached && image.image === baseReference ? baseImage : undefined}
-          />
+          <Missing key={image.image} image={image} />
         ))}
         {images && images.cached.length > 0 ? (
-          <Stack gap="sm" role="list" aria-label={repoT("ci.settings.cached")}>
+          <div className="list" role="list" aria-label={repoT("ci.settings.cached")}>
             {images.cached.map((image) => (
               <Cached
                 key={image.reference}
                 image={{ ...image, used_by: image.used_by.filter(belongsHere) }}
                 added={added.has(image.reference)}
-                baseImage={image.reference === baseReference ? baseImage : undefined}
               />
             ))}
-          </Stack>
+          </div>
         ) : (
           images &&
           !images.error && (
-            <Stack gap={4} align="center" ta="center" py="lg">
-              <Text fw={600}>{repoT("ci.settings.emptyTitle")}</Text>
-              <Text size="sm" c="dimmed">
-                {repoT("ci.settings.emptyHelp")}
-              </Text>
-            </Stack>
+            <div className="list">
+              <div className="empty-row">{repoT("ci.settings.emptyTitle")}</div>
+            </div>
           )
         )}
       </Stack>
       {manageImages && (
         <AddImage operation={operation ?? null} opened={adding} onClose={() => setAdding(false)} />
       )}
-    </Card>
+    </section>
   );
 }
 
 /** An image pipelines name that the cache does not hold. */
-function Missing({
-  image: m,
-  baseImage,
-}: {
-  image: MissingImage;
-  baseImage?: EnvironmentImageStatus;
-}) {
+function Missing({ image: m }: { image: MissingImage }) {
   const repoT = useT();
   const users = m.repositories
     .map((r) => repoT("ci.settings.jobsOf", { jobs: r.jobs.join(", "), repository: r.repository }))
     .join(" · ");
   return (
-    <Alert
-      color="warning"
-      icon={<TriangleAlert size={18} />}
-      title={repoT("ci.settings.missingTitle", { users })}
-    >
+    <InfoCallout title={repoT("ci.settings.missingTitle", { users })}>
       <Stack gap={4}>
         <code className="secret">{m.image}</code>
         <Text size="sm">{repoT("ci.settings.missingAbsent")}</Text>
-        {baseImage && <BaseImage image={baseImage} showReference={false} />}
       </Stack>
-    </Alert>
+    </InfoCallout>
   );
 }
 
-function Cached({
-  image: c,
-  added,
-  baseImage,
-}: {
-  image: CachedImage;
-  added: boolean;
-  baseImage?: EnvironmentImageStatus;
-}) {
+function Cached({ image: c, added }: { image: CachedImage; added: boolean }) {
   const repoT = useT();
   const users = c.used_by.map((u) => `${u.repository} (${u.jobs.join(", ")})`).join(" · ");
   return (
-    <div role="listitem" className="setting-row">
+    <div role="listitem" className="setting-row environment-image-row">
       <div className="setting-row-name">
         <Group gap="xs" wrap="nowrap">
           <Text size="sm" fw={600} title={c.reference} truncate style={{ minWidth: 0 }}>
@@ -212,7 +171,6 @@ function Cached({
         <Text size="xs" c="dimmed" className="mono" title={c.digest} truncate>
           {shorten(c.digest)}
         </Text>
-        {baseImage && <BaseImage image={baseImage} showReference={false} />}
       </div>
       <CopyReference value={c.reference} />
     </div>
@@ -359,7 +317,6 @@ function Outcome({ operation: op }: { operation: ImageOperation }) {
   if (op.state === "running") {
     return (
       <Group gap="xs" role="status" wrap="nowrap">
-        <Loader size="xs" />
         <Text size="sm">{repoT("ci.settings.adding", { target: op.target })}</Text>
       </Group>
     );
@@ -380,28 +337,15 @@ function Outcome({ operation: op }: { operation: ImageOperation }) {
 }
 
 /** The declared base image on this device, with the command that loads it. */
-function BaseImage({
-  image,
-  showReference,
-}: {
-  image: EnvironmentImageStatus;
-  showReference: boolean;
-}) {
+export function BaseImageStatus({ image }: { image: EnvironmentImageStatus }) {
   const { t } = useTranslation();
   if (!image.reference) {
     return (
       <Group gap="xs">
-        <Text size="sm" fw={600}>
-          {t("setup.intelligence.environment.image")}
+        <StateBadge>{t("setup.intelligence.environment.imageDefault")}</StateBadge>
+        <Text size="xs" c="dimmed" ff="monospace">
+          {image.default}
         </Text>
-        <Badge color="gray" variant="light" size="sm">
-          {t("setup.intelligence.environment.imageDefault")}
-        </Badge>
-        {showReference && (
-          <Text size="xs" c="dimmed" ff="monospace">
-            {image.default}
-          </Text>
-        )}
       </Group>
     );
   }
@@ -417,20 +361,15 @@ function BaseImage({
   return (
     <Stack gap="xs" py={4}>
       <Group gap="xs">
-        <Text size="sm" fw={600}>
-          {t("setup.intelligence.environment.image")}
-        </Text>
-        <Badge
-          color={
+        <StateBadge
+          tone={
             state === "imagePresent" ? "success" : state === "imageMissing" ? "danger" : "warning"
           }
-          variant="light"
-          size="sm"
         >
           {t(`setup.intelligence.environment.${state}`)}
-        </Badge>
+        </StateBadge>
         <Text size="xs" c="dimmed" ff="monospace">
-          {showReference && `${image.reference} `}
+          {`${image.reference} `}
           {image.architecture}
           {image.held ? ` ${image.held.slice(0, "sha256:".length + 12)}` : ""}
         </Text>

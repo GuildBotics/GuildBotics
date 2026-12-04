@@ -209,13 +209,15 @@ export function StateBadge({
   children,
   tone = "neutral",
   title,
+  leftSection,
 }: {
   children: ReactNode;
   tone?: Tone;
   title?: string;
+  leftSection?: ReactNode;
 }) {
   return (
-    <Badge color={tone} variant="light" size="sm" title={title}>
+    <Badge color={tone} variant="light" size="sm" title={title} leftSection={leftSection}>
       {children}
     </Badge>
   );

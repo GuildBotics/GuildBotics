@@ -614,14 +614,14 @@ export function systemAlertSetupTarget(alert: SystemAlert): string {
     // The device's environment card, at the row that is the problem: the
     // runtime, the base image, or the snapshot for the device, the tool's
     // own row for a tool.
-    const focus =
-      alert.code === "agent_environment_tool_unavailable" && alert.command
-        ? `agent-environment-tool-${alert.command}`
-        : alert.code === "agent_environment_image_differs" ||
-            alert.setting === "runtime" ||
-            alert.setting === "image"
-          ? `agent-environment-${alert.code === "agent_environment_image_differs" ? "image" : alert.setting}`
-          : "agent-environment-snapshot";
+    let focus = "agent-environment-snapshot";
+    if (alert.code === "agent_environment_tool_unavailable" && alert.command) {
+      focus = `agent-environment-tool-${alert.command}`;
+    } else if (alert.code === "agent_environment_image_differs" || alert.setting === "image") {
+      focus = "agent-environment-image-status";
+    } else if (alert.setting === "runtime") {
+      focus = "agent-environment-runtime";
+    }
     return `/setup?${new URLSearchParams({ section: "environment", focus }).toString()}`;
   }
   if (KEY_ALERTS.has(alert.code)) {

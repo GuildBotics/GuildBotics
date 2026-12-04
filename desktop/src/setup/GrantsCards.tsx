@@ -1,12 +1,12 @@
 import {
   ActionIcon,
-  Badge,
   Button,
-  Card,
+  Modal,
+  Popover,
   Group,
   Select,
   Stack,
-  Table,
+  UnstyledButton,
   Text,
   TextInput,
 } from "@mantine/core";
@@ -25,6 +25,9 @@ import {
   type EnvironmentAccessStatus,
 } from "../api/client";
 import { useServerMachineLabel } from "../serverMachine";
+import { StateBadge } from "../repository/components/common";
+import { useT } from "../repository/i18n";
+import { Header } from "../ui/Header";
 
 /** What a row or a new entry may be granted: the two accesses, or closed. */
 type Access = GrantAccess | "deny";
@@ -53,6 +56,7 @@ export function DocumentsCard({
   const builtin = status?.documents.filter((row) => row.builtin) ?? [];
   return (
     <AccessCard
+      key={initialPath}
       id="grants-documents"
       testId="grants:document"
       initialPath={initialPath}
@@ -70,18 +74,7 @@ export function DocumentsCard({
         ...builtin.map((row) => ({
           key: `builtin:${row.grant}`,
           name: row.grant,
-          path: (
-            <Group gap="xs">
-              <Text size="sm" ff="monospace" c="dimmed">
-                {row.grant}
-              </Text>
-              <Badge color="gray" variant="light" size="xs">
-                {t("setup.intelligence.documents.builtin")}
-              </Badge>
-            </Group>
-          ),
-          // Plain text, not a badge: the access column is as narrow as its
-          // content, and a badge in it would truncate the label to "Read...".
+          state: <StateBadge>{t("setup.intelligence.documents.builtin")}</StateBadge>,
           access: (
             <Text size="sm" c="dimmed" style={{ whiteSpace: "nowrap" }}>
               {accessLabel(t, row.access as Access)}
@@ -91,14 +84,7 @@ export function DocumentsCard({
         ...documents.map((grant) => ({
           key: grant.path,
           name: grant.path,
-          path: (
-            <Group gap="xs">
-              <Text size="sm" ff="monospace">
-                {grant.path}
-              </Text>
-              <PresenceBadge present={present(grant.path)} />
-            </Group>
-          ),
+          state: <PresenceBadge present={present(grant.path)} />,
           access: (
             <AccessSelect
               path={grant.path}
@@ -163,14 +149,10 @@ export function DeviceAccessCard({
     path: d.path,
     note: t("setup.intelligence.deviceAccess.builtin"),
   }));
-  const mono = (text: string, dimmed = false) => (
-    <Text size="sm" ff="monospace" c={dimmed ? "dimmed" : undefined}>
-      {text}
-    </Text>
-  );
 
   return (
     <AccessCard
+      key={initialPath}
       id="grants-device"
       testId="grants:device"
       initialPath={initialPath}
@@ -186,16 +168,12 @@ export function DeviceAccessCard({
         ...own.map((row) => ({
           key: `own:${row.path}`,
           name: row.path,
-          path: (
-            <Group gap="xs">
-              {mono(row.path)}
-              {status?.paths.find((g) => g.grant === row.path)?.present === false ? (
-                <Badge color="danger" variant="light" size="xs">
-                  {t("setup.intelligence.grants.absentHere", { machine })}
-                </Badge>
-              ) : null}
-            </Group>
-          ),
+          state:
+            status?.paths.find((g) => g.grant === row.path)?.present === false ? (
+              <StateBadge tone="danger">
+                {t("setup.intelligence.grants.absentHere", { machine })}
+              </StateBadge>
+            ) : undefined,
           access: (
             <AccessSelect
               path={row.path}
@@ -209,18 +187,11 @@ export function DeviceAccessCard({
         ...closed.map((row) => ({
           key: `closed:${row.path}`,
           name: row.path,
-          path: (
-            <Group gap="xs">
-              {mono(row.path, true)}
-              <Badge color="gray" variant="light" size="xs">
-                {row.note}
-              </Badge>
-            </Group>
-          ),
+          state: <StateBadge>{row.note}</StateBadge>,
           access: (
-            <Badge color="gray" variant="light" size="sm">
+            <Text size="sm" c="dimmed">
               {t("setup.intelligence.deviceAccess.deny")}
-            </Badge>
+            </Text>
           ),
         })),
       ]}
@@ -232,16 +203,14 @@ type AccessRow = {
   key: string;
   /** The path as saved, naming the row's controls. */
   name: string;
-  path: ReactNode;
+  state?: ReactNode;
   access: ReactNode;
   /** Absent for rows the user cannot remove (derived or built in). */
   onRemove?: () => void;
 };
 
 /**
- * One card of the settings: a description, a form that judges a path before
- * it is added, and the table of rows. Both cards are this, so they cannot
- * drift apart in layout.
+ * Both directory scopes use the same list and path validation dialog.
  */
 function AccessCard({
   id,
@@ -275,107 +244,131 @@ function AccessCard({
 }) {
   const { t } = useTranslation();
   const machine = useServerMachineLabel();
+  const [adding, setAdding] = useState(Boolean(initialPath));
   const [path, setPath] = useState(initialPath);
   const [access, setAccess] = useState<Access>("read");
   const scope = scopeOf(access);
   const { typed, judged } = useGrantJudgement(scope, path, access);
-  // Judged against what the field shows now, not the debounced text: right
-  // after an add the field is empty while the old text is still settling.
   const duplicate = taken(path.trim());
   const canAdd = Boolean(typed) && !duplicate && judged?.valid === true;
-  const narrow = { whiteSpace: "nowrap" as const, width: 1 };
+  const addLabel = t("setup.intelligence.grants.add");
+  const repoT = useT();
+  const close = () => {
+    setAdding(false);
+    setPath("");
+    setAccess("read");
+  };
 
   return (
-    <Card id={id} withBorder radius="sm" p="md" data-testid={testId}>
-      <Stack gap="md">
-        <div>
-          <Text fw={700} size="sm">
-            {title}
-          </Text>
-          <Text size="sm" c="dimmed">
-            {description}
-          </Text>
-        </div>
-        <Group align="flex-end" gap="xs" wrap="wrap">
-          <TextInput
-            label={t("setup.intelligence.grants.path")}
-            placeholder={placeholder}
-            size="xs"
-            value={path}
-            onChange={(event) => setPath(event.currentTarget.value)}
-            style={{ flex: 1, minWidth: 220 }}
-            error={
-              duplicate
-                ? t("setup.intelligence.grants.duplicate")
-                : judged && !judged.valid
-                  ? judged.reason
-                  : undefined
-            }
-          />
-          <Select
-            label={t("setup.intelligence.grants.access")}
-            size="xs"
-            data={accesses.map((value) => ({ value, label: accessLabel(t, value) }))}
-            value={access}
-            onChange={(value) => setAccess((value as Access) ?? "read")}
-            allowDeselect={false}
-            style={{ width: 160 }}
-          />
+    <Stack gap="sm" id={id} data-testid={testId}>
+      <Header
+        order={4}
+        grow
+        title={title}
+        description={description}
+        action={
           <Button
             size="xs"
+            variant="default"
             leftSection={<Plus size={14} />}
-            disabled={!canAdd}
-            onClick={() => {
-              onAdd(typed, access);
-              setPath("");
-            }}
+            onClick={() => setAdding(true)}
           >
-            {t("setup.intelligence.grants.add")}
+            {addLabel}
           </Button>
-        </Group>
-        {judged?.valid && !judged.present && scope === "document" ? (
-          <Text size="xs" c="dimmed">
-            {t("setup.intelligence.grants.absentHere", { machine })}
-          </Text>
-        ) : null}
+        }
+      />
+      <div className="list" role={rows.length ? "list" : undefined} aria-label={title}>
         {rows.length === 0 ? (
-          <Text size="sm" c="dimmed">
-            {empty}
-          </Text>
+          <div className="empty-row">{empty}</div>
         ) : (
-          <Table withTableBorder={false} verticalSpacing="xs">
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>{t("setup.intelligence.grants.path")}</Table.Th>
-                <Table.Th style={narrow}>{t("setup.intelligence.grants.access")}</Table.Th>
-                <Table.Th style={narrow} />
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {rows.map((row) => (
-                <Table.Tr key={row.key}>
-                  <Table.Td>{row.path}</Table.Td>
-                  <Table.Td style={narrow}>{row.access}</Table.Td>
-                  <Table.Td style={narrow}>
-                    {row.onRemove ? (
-                      <ActionIcon
-                        aria-label={t("setup.intelligence.grants.remove", { path: row.name })}
-                        color="danger"
-                        variant="subtle"
-                        size="sm"
-                        onClick={row.onRemove}
-                      >
-                        <Trash2 size={14} />
-                      </ActionIcon>
-                    ) : null}
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
+          rows.map((row) => (
+            <div key={row.key} className="setting-row environment-grant-row" role="listitem">
+              <Popover position="bottom-start" width="target">
+                <Popover.Target>
+                  <UnstyledButton
+                    className="setting-row-name setting-row-summary"
+                    fz="sm"
+                    ff="monospace"
+                  >
+                    {row.name}
+                  </UnstyledButton>
+                </Popover.Target>
+                <Popover.Dropdown>
+                  <Text size="sm" ff="monospace" style={{ overflowWrap: "anywhere" }}>
+                    {row.name}
+                  </Text>
+                </Popover.Dropdown>
+              </Popover>
+              <div>{row.state}</div>
+              <div>{row.access}</div>
+              <div>
+                {row.onRemove && (
+                  <ActionIcon
+                    aria-label={t("setup.intelligence.grants.remove", { path: row.name })}
+                    color="danger"
+                    size="sm"
+                    onClick={row.onRemove}
+                  >
+                    <Trash2 size={14} />
+                  </ActionIcon>
+                )}
+              </div>
+            </div>
+          ))
         )}
-      </Stack>
-    </Card>
+      </div>
+      <Modal
+        opened={adding}
+        onClose={close}
+        title={addLabel}
+        centered
+        closeButtonProps={{ "aria-label": repoT("common.close") }}
+      >
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (canAdd) {
+              onAdd(typed, access);
+              close();
+            }
+          }}
+        >
+          <Stack gap="sm">
+            <TextInput
+              label={t("setup.intelligence.grants.path")}
+              placeholder={placeholder}
+              value={path}
+              data-autofocus
+              onChange={(event) => setPath(event.currentTarget.value)}
+              error={
+                duplicate
+                  ? t("setup.intelligence.grants.duplicate")
+                  : judged && !judged.valid
+                    ? judged.reason
+                    : undefined
+              }
+            />
+            <Select
+              label={t("setup.intelligence.grants.access")}
+              data={accesses.map((value) => ({ value, label: accessLabel(t, value) }))}
+              value={access}
+              onChange={(value) => setAccess((value as Access) ?? "read")}
+              allowDeselect={false}
+            />
+            {judged?.valid && !judged.present && scope === "document" && (
+              <Text size="xs" c="dimmed">
+                {t("setup.intelligence.grants.absentHere", { machine })}
+              </Text>
+            )}
+            <Group justify="flex-end">
+              <Button type="submit" size="xs" disabled={!canAdd}>
+                {addLabel}
+              </Button>
+            </Group>
+          </Stack>
+        </form>
+      </Modal>
+    </Stack>
   );
 }
 
@@ -405,7 +398,7 @@ function AccessSelect({
       value={value}
       onChange={(next) => next && onChange(next as Access)}
       allowDeselect={false}
-      style={{ width: 130 }}
+      w="100%"
     />
   );
 }
@@ -430,12 +423,10 @@ function PresenceBadge({ present }: { present: boolean | undefined }) {
   const machine = useServerMachineLabel();
   if (present === undefined) return null;
   return present ? (
-    <Badge color="success" variant="light" size="xs">
+    <StateBadge tone="success">
       {t("setup.intelligence.grants.presentHere", { machine })}
-    </Badge>
+    </StateBadge>
   ) : (
-    <Badge color="gray" variant="light" size="xs">
-      {t("setup.intelligence.grants.absentHere", { machine })}
-    </Badge>
+    <StateBadge tone="warning">{t("setup.intelligence.grants.absentHere", { machine })}</StateBadge>
   );
 }

@@ -1,31 +1,42 @@
 import { WorkspaceLink } from "../ui/workspaceLinks";
 import {
-  Badge,
+  Anchor,
   Button,
-  Card,
   Code,
   Group,
-  Loader,
+  Popover,
   ScrollArea,
   Stack,
   Table,
   Text,
+  UnstyledButton,
 } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Hammer, RefreshCw } from "lucide-react";
 import { useEffect } from "react";
 
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 
 import { EnvironmentCommand } from "./EnvironmentCommand";
-import { EnvironmentImages } from "./EnvironmentImages";
+import { BaseImageStatus } from "./EnvironmentImages";
+import {
+  ErrorMessage,
+  Loading,
+  MemberAvatar,
+  shownName,
+  StateBadge,
+  Time,
+  type Tone,
+} from "../repository/components/common";
+import { Header } from "../ui/Header";
 import { BrowserToolLogin } from "./BrowserToolLogin";
-import { cliToolStatusColor, cliToolStatusKey } from "../cliAgent";
+import { cliToolStatusKey, cliToolStatusTone } from "../cliAgent";
 
 import {
   buildAgentEnvironment,
   getAgentEnvironmentStatus,
   getCliAgentUsage,
+  memberAvatarUrl,
   type AgentEnvironmentStatusResponse,
   type EnvironmentToolStatus,
   type SnapshotState,
@@ -39,30 +50,25 @@ const STATUS_REFRESH_MS = 10000;
 const BUILDING_REFRESH_MS = 2000;
 /** The snapshot states in which pressing "build" does something. */
 const BUILDABLE: SnapshotState[] = ["missing", "stale", "failed"];
-const STATE_COLORS: Record<SnapshotState, string> = {
+const SNAPSHOT_TONES: Record<SnapshotState, Tone> = {
   ready: "success",
-  building: "info",
+  building: "warning",
   stale: "warning",
-  missing: "gray",
+  missing: "warning",
   failed: "danger",
 };
 
-/**
- * What this device holds of the isolated agent environment: whether it can
- * run one at all, the snapshot the declaration asks for, the resolvers, and
- * each tool's login. Image management and snapshot builds run on this device.
- */
-export function AgentEnvironmentCard({
-  focusElement,
-  workspace = null,
-  manageImages = false,
-}: {
-  /** The element id a system alert asked to bring into view. */
-  focusElement?: string;
-  workspace?: string | null;
-  manageImages?: boolean;
-}) {
-  const { t, i18n } = useTranslation();
+export function agentToolLoginId(tool: string) {
+  return `${AGENT_ENVIRONMENT_CARD_ID}-tool-${tool}`;
+}
+
+export function cliToolSettingId(tool: string) {
+  return `intelligence-tool-${tool}`;
+}
+
+/** What this device holds of the workspace's agent environment. */
+export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const status = useQuery({
     queryKey: ["agent-environment-status"],
@@ -92,57 +98,50 @@ export function AgentEnvironmentCard({
 
   const data = status.data;
   const narrow = { whiteSpace: "nowrap" as const, width: 1, verticalAlign: "top" as const };
-  const runtime = (
-    <Card
-      id={AGENT_ENVIRONMENT_CARD_ID}
-      withBorder
-      radius="sm"
-      p="md"
-      data-testid="agent-environment"
-    >
-      <Stack gap="sm">
-        <div>
-          <Text size="sm" fw={700}>
-            {t("setup.intelligence.environment.title")}
-          </Text>
-          <Text size="sm" c="dimmed">
-            {t("setup.intelligence.environment.description")}
-          </Text>
-        </div>
-        <Button
-          size="compact-xs"
-          variant="subtle"
-          leftSection={<RefreshCw size={12} />}
-          onClick={() => {
-            void status.refetch();
-            void queryClient.invalidateQueries({ queryKey: ["system-alerts"] });
-          }}
-        >
-          {t("setup.intelligence.environment.refresh")}
-        </Button>
-        {status.isError ? (
-          <Text size="sm" c="danger">
-            {t("setup.intelligence.environment.loadError")}
-          </Text>
-        ) : null}
-        {data ? (
-          <Table withTableBorder={false} verticalSpacing="xs">
+  return (
+    <>
+      <Stack gap="sm" id={AGENT_ENVIRONMENT_CARD_ID} data-testid="agent-environment">
+        <Header
+          order={4}
+          grow
+          title={t("setup.agentEnvironment.currentDevice.title")}
+          description={t("setup.agentEnvironment.currentDevice.description")}
+          action={
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              leftSection={<RefreshCw size={12} />}
+              onClick={() => {
+                void status.refetch();
+                void queryClient.invalidateQueries({ queryKey: ["system-alerts"] });
+              }}
+            >
+              {t("setup.intelligence.environment.refresh")}
+            </Button>
+          }
+        />
+        {status.isPending && <Loading />}
+        {status.isError && <ErrorMessage message={t("setup.intelligence.environment.loadError")} />}
+        {data && (
+          <Table verticalSpacing="xs">
             <Table.Tbody>
               <Table.Tr id={`${AGENT_ENVIRONMENT_CARD_ID}-runtime`}>
-                <Table.Th style={narrow}>{t("setup.intelligence.environment.runtime")}</Table.Th>
+                <Table.Th scope="row" style={narrow}>
+                  {t("setup.intelligence.environment.runtime")}
+                </Table.Th>
                 <Table.Td>
                   <Group gap="xs">
                     {data.runtime.available ? (
-                      <Badge color="success" variant="light" size="sm">
+                      <StateBadge tone="success">
                         {t("setup.intelligence.environment.runtimeAvailable", {
                           version: data.runtime.version,
                         })}
-                      </Badge>
+                      </StateBadge>
                     ) : (
                       <>
-                        <Badge color="danger" variant="light" size="sm">
+                        <StateBadge tone="danger">
                           {t("setup.intelligence.environment.runtimeUnavailable")}
-                        </Badge>
+                        </StateBadge>
                         <Text size="sm">{data.runtime.reason}</Text>
                       </>
                     )}
@@ -154,15 +153,29 @@ export function AgentEnvironmentCard({
                   </Group>
                 </Table.Td>
               </Table.Tr>
+              <Table.Tr
+                id={`${AGENT_ENVIRONMENT_CARD_ID}-image-status`}
+                data-focused={
+                  focusElement === `${AGENT_ENVIRONMENT_CARD_ID}-image-status` || undefined
+                }
+              >
+                <Table.Th scope="row" style={narrow}>
+                  {t("setup.intelligence.environment.image")}
+                </Table.Th>
+                <Table.Td>
+                  <BaseImageStatus image={data.image} />
+                </Table.Td>
+              </Table.Tr>
               <Table.Tr id={`${AGENT_ENVIRONMENT_CARD_ID}-snapshot`}>
-                <Table.Th style={narrow}>{t("setup.intelligence.environment.snapshot")}</Table.Th>
+                <Table.Th scope="row" style={narrow}>
+                  {t("setup.intelligence.environment.snapshot")}
+                </Table.Th>
                 <Table.Td>
                   <Stack gap="xs">
                     <Group gap="xs">
-                      <Badge color={STATE_COLORS[data.snapshot.state]} variant="light" size="sm">
+                      <StateBadge tone={SNAPSHOT_TONES[data.snapshot.state]}>
                         {t(`setup.intelligence.environment.snapshotStates.${data.snapshot.state}`)}
-                      </Badge>
-                      {data.snapshot.state === "building" ? <Loader size="xs" /> : null}
+                      </StateBadge>
                       {data.snapshot.name ? (
                         <Text size="xs" c="dimmed" ff="monospace">
                           {data.snapshot.name}
@@ -189,17 +202,24 @@ export function AgentEnvironmentCard({
                     ) : null}
                     {data.snapshot.next_retry_at != null ? (
                       <Text size="sm">
-                        {t("setup.intelligence.environment.nextRetry", {
-                          time: new Date(data.snapshot.next_retry_at).toLocaleString(i18n.language),
-                        })}
+                        <Trans
+                          i18nKey="setup.intelligence.environment.nextRetry"
+                          components={{
+                            timestamp: (
+                              <Time value={new Date(data.snapshot.next_retry_at).toISOString()} />
+                            ),
+                          }}
+                        />
                       </Text>
                     ) : null}
                     {build.isError ? (
-                      <Text size="sm" c="danger">
-                        {build.error instanceof Error
-                          ? build.error.message
-                          : t("setup.intelligence.environment.buildError")}
-                      </Text>
+                      <ErrorMessage
+                        message={
+                          build.error instanceof Error
+                            ? build.error.message
+                            : t("setup.intelligence.environment.buildError")
+                        }
+                      />
                     ) : null}
                     {data.snapshot.output.length > 0 &&
                     ["building", "failed"].includes(data.snapshot.state) ? (
@@ -213,7 +233,9 @@ export function AgentEnvironmentCard({
                 </Table.Td>
               </Table.Tr>
               <Table.Tr>
-                <Table.Th style={narrow}>{t("setup.intelligence.environment.resources")}</Table.Th>
+                <Table.Th scope="row" style={narrow}>
+                  {t("setup.intelligence.environment.resources")}
+                </Table.Th>
                 <Table.Td>
                   <Text size="sm">
                     {data.resources
@@ -226,7 +248,9 @@ export function AgentEnvironmentCard({
                 </Table.Td>
               </Table.Tr>
               <Table.Tr>
-                <Table.Th style={narrow}>{t("setup.intelligence.environment.network")}</Table.Th>
+                <Table.Th scope="row" style={narrow}>
+                  {t("setup.intelligence.environment.network")}
+                </Table.Th>
                 <Table.Td>
                   <Stack gap={2}>
                     <Text size="sm">
@@ -253,7 +277,9 @@ export function AgentEnvironmentCard({
                 </Table.Td>
               </Table.Tr>
               <Table.Tr>
-                <Table.Th style={narrow}>{t("setup.intelligence.environment.dns")}</Table.Th>
+                <Table.Th scope="row" style={narrow}>
+                  {t("setup.intelligence.environment.dns")}
+                </Table.Th>
                 <Table.Td>
                   <Text size="sm">
                     {data.dns.declared === "host"
@@ -273,71 +299,106 @@ export function AgentEnvironmentCard({
                   ) : null}
                 </Table.Td>
               </Table.Tr>
-              {data.tools.map((tool) => (
-                <Table.Tr
-                  key={tool.name}
-                  id={`${AGENT_ENVIRONMENT_CARD_ID}-tool-${tool.name}`}
-                  style={{
-                    background:
-                      tool.members.length > 0 && tool.problem
-                        ? "var(--mantine-color-yellow-light)"
-                        : undefined,
-                    outline:
-                      focusElement === `${AGENT_ENVIRONMENT_CARD_ID}-tool-${tool.name}`
-                        ? "1px solid var(--mantine-color-teal-6)"
-                        : undefined,
-                    scrollMarginTop: 24,
-                  }}
-                >
-                  <Table.Th style={narrow}>{tool.label}</Table.Th>
-                  <Table.Td>
-                    <Stack gap="xs">
-                      <Text size="xs" c="dimmed">
-                        {tool.members.length
-                          ? t("setup.intelligence.environment.toolMembers", {
-                              members: tool.members
-                                .map((member) =>
-                                  member.slot === "default"
-                                    ? member.name
-                                    : t("setup.intelligence.environment.toolMemberSlot", {
-                                        name: member.name,
-                                        slot: member.slot,
-                                      }),
-                                )
-                                .join(", "),
-                            })
-                          : t("setup.intelligence.environment.toolNoMembers")}
-                      </Text>
-                      <ToolLogin tool={tool} />
-                    </Stack>
-                  </Table.Td>
-                </Table.Tr>
-              ))}
             </Table.Tbody>
           </Table>
-        ) : null}
+        )}
       </Stack>
-    </Card>
-  );
-  return (
-    <>
-      {(data || manageImages) && (
-        <EnvironmentImages
-          baseImage={data?.image}
-          focusElement={focusElement}
-          workspace={workspace}
-          manageImages={manageImages}
-        />
+      {data && (
+        <Stack gap="sm">
+          <Header order={4} grow title={t("setup.intelligence.environment.toolLoginTitle")} />
+          {data.tools.length === 0 ? (
+            <div className="empty-row">{t("setup.intelligence.environment.noTools")}</div>
+          ) : (
+            <div className="list">
+              {data.tools.map((tool) => (
+                <div
+                  className="setting-row environment-tool-row"
+                  key={tool.name}
+                  id={agentToolLoginId(tool.name)}
+                  data-focused={focusElement === agentToolLoginId(tool.name) || undefined}
+                  data-warning={(tool.members.length > 0 && Boolean(tool.problem)) || undefined}
+                >
+                  <Group align="start" justify="space-between" gap="xs">
+                    <Text size="sm" fw={600}>
+                      {tool.label}
+                    </Text>
+                    <Anchor
+                      component={WorkspaceLink}
+                      to={`/setup?section=intelligence&focus=${encodeURIComponent(cliToolSettingId(tool.name))}`}
+                      size="sm"
+                      aria-label={t("setup.intelligence.environment.toolSettingsLink", {
+                        tool: tool.label,
+                      })}
+                    >
+                      {t("setup.intelligence.environment.toolSettings")}
+                    </Anchor>
+                  </Group>
+                  <ToolMembers members={tool.members} />
+                  <ToolLogin tool={tool} />
+                </div>
+              ))}
+            </div>
+          )}
+        </Stack>
       )}
-      {runtime}
     </>
   );
 }
 
-/** A terminal command to run on this device, with a button that copies it. */
+function ToolMembers({ members }: { members: EnvironmentToolStatus["members"] }) {
+  const { t } = useTranslation();
+  if (members.length === 0) {
+    return (
+      <Text size="xs" c="dimmed">
+        {t("setup.intelligence.environment.toolNoMembers")}
+      </Text>
+    );
+  }
+  const names = members.map((member) => {
+    const name = member.name ? shownName(member.name) : member.person_id;
+    const identity = name === member.person_id ? name : `${name} (${member.person_id})`;
+    return member.slot === "default"
+      ? identity
+      : t("setup.intelligence.environment.toolMemberSlot", { name: identity, slot: member.slot });
+  });
+  const label = t("setup.intelligence.environment.toolMembers", { members: names.join(", ") });
+
+  return (
+    <Group gap="xs">
+      <Text size="xs" c="dimmed">
+        {t("setup.intelligence.environment.toolMembersLabel")}
+      </Text>
+      <Popover position="bottom-start" width={260}>
+        <Popover.Target>
+          <UnstyledButton aria-label={label}>
+            <Group gap={4}>
+              {[...new Map(members.map((member) => [member.person_id, member])).values()].map(
+                (member) => (
+                  <MemberAvatar
+                    key={member.person_id}
+                    name={shownName(member.name || member.person_id)}
+                    kind="agent"
+                    avatarUrl={memberAvatarUrl(member.person_id)}
+                    decorative
+                  />
+                ),
+              )}
+            </Group>
+          </UnstyledButton>
+        </Popover.Target>
+        <Popover.Dropdown>
+          <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+            {label}
+          </Text>
+        </Popover.Dropdown>
+      </Popover>
+    </Group>
+  );
+}
+
 /** One tool's login on this device, with the command that performs it. */
 function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const machine = useServerMachineLabel();
   const queryClient = useQueryClient();
   const recheck = useMutation({
@@ -350,11 +411,7 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
     },
   });
   if (!tool.provisioned) {
-    return (
-      <Badge color="gray" variant="light" size="sm">
-        {t("setup.intelligence.environment.toolNotProvisioned")}
-      </Badge>
-    );
+    return <StateBadge>{t("setup.intelligence.environment.toolNotProvisioned")}</StateBadge>;
   }
   const command = tool.login_command;
   const check = tool.usage_check;
@@ -365,36 +422,34 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
       : check?.status === "succeeded"
         ? "usageSucceeded"
         : null;
+  const browserLogin = ["codex", "claude", "grok"].includes(tool.name);
+  const tone = recheck.isPending
+    ? "warning"
+    : tool.authentication_failed || check?.status === "failed"
+      ? "danger"
+      : tool.members.length === 0
+        ? "neutral"
+        : resultKey
+          ? tool.problem
+            ? "warning"
+            : "success"
+          : cliToolStatusTone(tool);
+
   return (
-    <Stack gap="xs" py={4}>
+    <Stack gap="xs">
       <Group gap="xs">
-        <Badge
-          color={
-            tool.members.length === 0
-              ? "gray"
-              : recheck.isPending
-                ? "info"
-                : tool.authentication_failed
-                  ? "danger"
-                  : resultKey
-                    ? tool.problem
-                      ? "warning"
-                      : "success"
-                    : cliToolStatusColor(tool)
-          }
-          variant="light"
-          size="sm"
-        >
+        <StateBadge tone={tone}>
           {t(
             `setup.intelligence.environment.${recheck.isPending ? "usageChecking" : (resultKey ?? cliToolStatusKey(tool))}`,
             { machine },
           )}
-        </Badge>
+        </StateBadge>
         {check && (
-          <Text size="xs" c="dimmed">
-            {t("setup.intelligence.environment.lastChecked", {
-              time: new Date(check.checked_at).toLocaleString(i18n.language),
-            })}
+          <Text span c="dimmed" className="state-badge-description">
+            <Trans
+              i18nKey="setup.intelligence.environment.lastChecked"
+              components={{ timestamp: <Time value={check.checked_at} /> }}
+            />
           </Text>
         )}
       </Group>
@@ -407,16 +462,20 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
         </Text>
       )}
       {tool.problem && <Text size="sm">{tool.problem}</Text>}
-      {recheck.isError && (
-        <Text size="sm" c="danger" role="alert">
-          {t("setup.intelligence.environment.recheckError")}
-        </Text>
+      {!browserLogin && (
+        <>
+          <Text size="xs" c="dimmed">
+            {t("setup.intelligence.environment.loginHint")}
+          </Text>
+          <EnvironmentCommand command={command} />
+        </>
       )}
       <Group gap="xs">
+        {browserLogin && <BrowserToolLogin tool={tool.name} />}
         {tool.usage_supported && (
           <Button
             size="compact-xs"
-            variant={tool.problem ? "light" : "subtle"}
+            variant="default"
             loading={recheck.isPending}
             disabled={!tool.credentials_saved}
             leftSection={<RefreshCw size={12} />}
@@ -435,19 +494,15 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
             {t("setup.intelligence.environment.errorDetails")}
           </Button>
         )}
+        {tool.usage_supported && (
+          <Text size="xs" c="dimmed">
+            {t("setup.intelligence.environment.loginRecheckHint")}
+          </Text>
+        )}
       </Group>
-      {["codex", "claude", "grok"].includes(tool.name) && <BrowserToolLogin tool={tool.name} />}
-      {!["codex", "claude", "grok"].includes(tool.name) && (
-        <Text size="xs" c="dimmed">
-          {t("setup.intelligence.environment.loginHint")}
-        </Text>
+      {recheck.isError && (
+        <ErrorMessage message={t("setup.intelligence.environment.recheckError")} />
       )}
-      {tool.usage_supported && (
-        <Text size="xs" c="dimmed">
-          {t("setup.intelligence.environment.loginRecheckHint")}
-        </Text>
-      )}
-      {!["codex", "claude", "grok"].includes(tool.name) && <EnvironmentCommand command={command} />}
     </Stack>
   );
 }

@@ -1,10 +1,11 @@
-import { Card, Group, NumberInput, Select, Stack, TagsInput, Text } from "@mantine/core";
+import { Group, NumberInput, Select, Stack, TagsInput, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { getAgentEnvironmentImages, type AgentEnvironmentDeclaration } from "../api/client";
 import { useServerMachineLabel } from "../serverMachine";
+import { Header } from "../ui/Header";
 import { NetworkPolicyField } from "./NetworkPolicyField";
 
 /** Anchor for a system alert to scroll to. */
@@ -33,12 +34,14 @@ export function AgentEnvironmentDeclarationCard({
   defaultImage,
   onChange,
   onValidityChange,
+  children,
 }: {
   value: AgentEnvironmentDeclaration;
   /** The image GuildBotics builds from when the declaration names none. */
   defaultImage: string;
   onChange: (value: AgentEnvironmentDeclaration) => void;
   onValidityChange?: (valid: boolean) => void;
+  children?: ReactNode;
 }) {
   const { t } = useTranslation();
   const machine = useServerMachineLabel();
@@ -118,143 +121,138 @@ export function AgentEnvironmentDeclarationCard({
   };
 
   return (
-    <Card
+    <Stack
+      gap="md"
       id={AGENT_ENVIRONMENT_DECLARATION_ID}
-      withBorder
-      radius="sm"
-      p="md"
       data-testid="agent-environment-declaration"
     >
-      <Stack gap="md">
-        <div>
-          <Text fw={700} size="sm">
-            {t("setup.intelligence.environment.declaration.title")}
-          </Text>
-          <Text size="sm" c="dimmed">
-            {t("setup.intelligence.environment.declaration.description")}
-          </Text>
-        </div>
-        <Select
-          size="xs"
-          label={t("setup.intelligence.environment.declaration.image")}
-          description={t("setup.intelligence.environment.declaration.imageHint", { machine })}
-          data={imageOptions}
-          value={selected}
-          onChange={setImage}
-          error={
-            images.data?.problem
-              ? t("setup.intelligence.environment.declaration.imageUnavailable", {
-                  problem: images.data.problem,
+      <Header
+        order={4}
+        grow
+        title={t("setup.intelligence.environment.declaration.title")}
+        description={t("setup.intelligence.environment.declaration.description")}
+      />
+      <Select
+        size="xs"
+        label={t("setup.intelligence.environment.declaration.image")}
+        description={t("setup.intelligence.environment.declaration.imageHint", { machine })}
+        data={imageOptions}
+        value={selected}
+        onChange={setImage}
+        error={
+          images.data?.problem
+            ? t("setup.intelligence.environment.declaration.imageUnavailable", {
+                problem: images.data.problem,
+                machine,
+              })
+            : declared && architecture && !declaredHere
+              ? t("setup.intelligence.environment.declaration.imageNotDeclaredHere", {
+                  reference: declared.reference,
+                  architecture,
+                  declared: Object.keys(declared.digests).sort().join(", "),
                   machine,
                 })
-              : declared && architecture && !declaredHere
-                ? t("setup.intelligence.environment.declaration.imageNotDeclaredHere", {
-                    reference: declared.reference,
-                    architecture,
-                    declared: Object.keys(declared.digests).sort().join(", "),
-                    machine,
-                  })
-                : undefined
-          }
-          allowDeselect={false}
-        />
-        {declared ? (
-          <Text size="xs" c="dimmed">
-            {t("setup.intelligence.environment.declaration.imageDeclared", {
-              digests: Object.entries(declared.digests)
-                .sort(([a], [b]) => a.localeCompare(b))
-                .map(([arch, digest]) => `${arch}=${shortDigest(digest)}`)
-                .join(" "),
-            })}
-          </Text>
-        ) : null}
-        <Group grow align="start">
-          <NumberInput
-            size="xs"
-            label={t("setup.intelligence.environment.declaration.memory")}
-            description={t("setup.intelligence.environment.declaration.memoryHint")}
-            value={memory}
-            min={1}
-            allowDecimal={false}
-            allowNegative={false}
-            error={
-              typeof memory === "number" && memory >= 1
-                ? undefined
-                : t("setup.intelligence.environment.declaration.positiveInteger")
-            }
-            onChange={(memory_mib) => {
-              if (typeof memory_mib === "number" && memory_mib >= 1) {
-                setMemoryDraft(undefined);
-                onChange({ ...value, resources: { ...value.resources, memory_mib } });
-              } else {
-                setMemoryDraft(memory_mib);
-              }
-            }}
-          />
-          <NumberInput
-            size="xs"
-            label={t("setup.intelligence.environment.declaration.cpus")}
-            description={t("setup.intelligence.environment.declaration.cpusHint")}
-            value={cpus}
-            min={1}
-            allowDecimal={false}
-            allowNegative={false}
-            error={
-              typeof cpus === "number" && cpus >= 1
-                ? undefined
-                : t("setup.intelligence.environment.declaration.positiveInteger")
-            }
-            onChange={(next) => {
-              if (typeof next === "number" && next >= 1) {
-                setCpusDraft(undefined);
-                onChange({ ...value, resources: { ...value.resources, cpus: next } });
-              } else {
-                setCpusDraft(next);
-              }
-            }}
-          />
-        </Group>
-        <NetworkPolicyField
-          value={value.network}
-          onChange={(network) => onChange({ ...value, network })}
-          onValidityChange={setNetworkValid}
-        />
-        <Select
+              : undefined
+        }
+        allowDeselect={false}
+      />
+      {declared ? (
+        <Text size="xs" c="dimmed">
+          {t("setup.intelligence.environment.declaration.imageDeclared", {
+            digests: Object.entries(declared.digests)
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([arch, digest]) => `${arch}=${shortDigest(digest)}`)
+              .join(" "),
+          })}
+        </Text>
+      ) : null}
+      {children}
+      <Group grow align="start">
+        <NumberInput
           size="xs"
-          label={t("setup.intelligence.environment.declaration.nameservers")}
-          data={[
-            {
-              value: "host",
-              label: t("setup.intelligence.environment.declaration.nameserversHost", { machine }),
-            },
-            {
-              value: "list",
-              label: t("setup.intelligence.environment.declaration.nameserversList"),
-            },
-          ]}
-          value={useHost ? "host" : "list"}
-          onChange={(mode) =>
-            onChange({ ...value, dns: { nameservers: mode === "host" ? "host" : nameservers } })
+          label={t("setup.intelligence.environment.declaration.memory")}
+          description={t("setup.intelligence.environment.declaration.memoryHint")}
+          value={memory}
+          min={1}
+          allowDecimal={false}
+          allowNegative={false}
+          error={
+            typeof memory === "number" && memory >= 1
+              ? undefined
+              : t("setup.intelligence.environment.declaration.positiveInteger")
           }
-          allowDeselect={false}
-        />
-        {useHost ? null : (
-          <TagsInput
-            size="xs"
-            aria-label={t("setup.intelligence.environment.declaration.nameserversList")}
-            placeholder={t("setup.intelligence.environment.declaration.nameserversPlaceholder")}
-            value={nameservers}
-            onChange={setNameservers}
-            error={
-              rejectedDns ??
-              (emptyList
-                ? t("setup.intelligence.environment.declaration.emptyNameservers")
-                : undefined)
+          onChange={(memory_mib) => {
+            if (typeof memory_mib === "number" && memory_mib >= 1) {
+              setMemoryDraft(undefined);
+              onChange({ ...value, resources: { ...value.resources, memory_mib } });
+            } else {
+              setMemoryDraft(memory_mib);
             }
-            splitChars={[",", " "]}
-          />
-        )}
-      </Stack>
-    </Card>
+          }}
+        />
+        <NumberInput
+          size="xs"
+          label={t("setup.intelligence.environment.declaration.cpus")}
+          description={t("setup.intelligence.environment.declaration.cpusHint")}
+          value={cpus}
+          min={1}
+          allowDecimal={false}
+          allowNegative={false}
+          error={
+            typeof cpus === "number" && cpus >= 1
+              ? undefined
+              : t("setup.intelligence.environment.declaration.positiveInteger")
+          }
+          onChange={(next) => {
+            if (typeof next === "number" && next >= 1) {
+              setCpusDraft(undefined);
+              onChange({ ...value, resources: { ...value.resources, cpus: next } });
+            } else {
+              setCpusDraft(next);
+            }
+          }}
+        />
+      </Group>
+      <NetworkPolicyField
+        value={value.network}
+        onChange={(network) => onChange({ ...value, network })}
+        onValidityChange={setNetworkValid}
+      />
+      <Select
+        size="xs"
+        label={t("setup.intelligence.environment.declaration.nameservers")}
+        data={[
+          {
+            value: "host",
+            label: t("setup.intelligence.environment.declaration.nameserversHost", { machine }),
+          },
+          {
+            value: "list",
+            label: t("setup.intelligence.environment.declaration.nameserversList"),
+          },
+        ]}
+        value={useHost ? "host" : "list"}
+        onChange={(mode) =>
+          onChange({ ...value, dns: { nameservers: mode === "host" ? "host" : nameservers } })
+        }
+        allowDeselect={false}
+      />
+      {useHost ? null : (
+        <TagsInput
+          size="xs"
+          aria-label={t("setup.intelligence.environment.declaration.nameserversList")}
+          placeholder={t("setup.intelligence.environment.declaration.nameserversPlaceholder")}
+          value={nameservers}
+          onChange={setNameservers}
+          error={
+            rejectedDns ??
+            (emptyList
+              ? t("setup.intelligence.environment.declaration.emptyNameservers")
+              : undefined)
+          }
+          splitChars={[",", " "]}
+        />
+      )}
+    </Stack>
   );
 }
