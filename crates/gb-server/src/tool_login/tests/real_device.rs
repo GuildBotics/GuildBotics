@@ -13,7 +13,10 @@ mod device_disk {
 use super::*;
 use axum::{Router, extract::Request, routing::any};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use device_disk::{OutputMarker, assert_private_disk, disk_matches, sandboxes};
+use device_disk::{
+    OutputMarker, assert_private_disk, disk_matches, disk_matches_any, hold_exec_log, log_text,
+    sandboxes,
+};
 use gb_environment::{
     Mount,
     runtime::{self, Boot, Network, Process},
@@ -540,64 +543,391 @@ async fn real_device_provider_turn_keeps_the_login_on_the_host() {
 async fn real_device_private_login_keeps_synthetic_credentials_in_memory() {
     let device = Device::new();
     let runtime_home = device.runtime_home();
-    for catalog in device.catalog() {
-        let provision = &catalog["provision"];
-        let refresh = provision["credential_broker"]["refresh"]
-            .as_array()
+    // A probe or refresh, then a login from the screen or the terminal.
+    for interactive in [false, true] {
+        for catalog in device.catalog() {
+            let name = catalog["name"].as_str().unwrap();
+            let provision = &catalog["provision"];
+            let refresh = provision["credential_broker"]["refresh"]
+                .as_array()
+                .unwrap();
+            let mut plan = private_plan(
+                &device.vm,
+                &catalog,
+                credentials_for(&catalog),
+                vec![],
+                interactive,
+            )
             .unwrap();
-        let mut plan = private_plan(
-            &device.vm,
-            &catalog,
-            credentials_for(&catalog),
-            vec![],
-            false,
-        )
-        .unwrap();
-        plan.network = Network::default();
-        plan.argv =
-            vec![
-            "sh".into(), "-ec".into(),
-            concat!(
-                "test -s \"$1\"; shift; test \"$(stat -f -c %T \"$HOME\")\" = tmpfs; ",
-                "command -v \"$1\" >/dev/null; timeout 30 \"$@\" </dev/null >/dev/null 2>&1 || :; ",
-                "printf %s \"$GB_DISK_CANARY\" > /var/tmp/real-device-positive-control; ",
-                "sync; printf 'scan-ready\n'",
-            ).into(),
-            "probe".into(),
-            format!("{}/{}", plan.root, provision["auth"].as_str().unwrap()),
-        ];
-        plan.env.push(("GB_DISK_CANARY".into(), DISK_CANARY.into()));
-        plan.argv
-            .extend(refresh.iter().map(|arg| arg.as_str().unwrap().to_owned()));
-        let ready = OutputMarker::new(b"scan-ready\n");
-        let scanned = Mutex::new(None);
-        let result = runtime::run_private_session(
-            &plan.boot(&device.vm, &runtime_home),
-            &plan.process(),
-            &plan.injection,
-            &plan.capture,
-            |chunk| {
+            plan.network = Network::default();
+            plan.argv = vec![
+                "sh".into(), "-ec".into(),
+                concat!(
+                    "test -s \"$1\"; shift; test \"$(stat -f -c %T \"$HOME\")\" = tmpfs; ",
+                    "command -v \"$1\" >/dev/null; timeout 30 \"$@\" </dev/null >/dev/null 2>&1 || :; ",
+                    "printf %s \"$GB_DISK_CANARY\" > /var/tmp/real-device-positive-control; ",
+                    "sync; printf 'scan-ready\n'",
+                ).into(),
+                "probe".into(),
+                format!("{}/{}", plan.root, provision["auth"].as_str().unwrap()),
+            ];
+            plan.env.push(("GB_DISK_CANARY".into(), DISK_CANARY.into()));
+            plan.argv
+                .extend(refresh.iter().map(|arg| arg.as_str().unwrap().to_owned()));
+            // Hard links on the same disk keep the logs after the VM is removed.
+            let held = tempfile::tempdir_in(device.dir.path()).unwrap();
+            let held_dir = held.path().to_owned();
+            let marks = login_marks(plan.injection.values());
+            let ready = OutputMarker::new(b"scan-ready");
+            let scanned = Mutex::new(None);
+            let on_output = |chunk: &[u8]| {
                 if ready.observed(chunk) {
                     *scanned.lock().unwrap() = Some(std::panic::catch_unwind(|| {
-                        assert_private_disk(&runtime_home, DISK_CANARY, CANARY);
+                        assert_private_disk(&runtime_home, DISK_CANARY, &marks);
+                        hold_exec_log(&runtime_home, &held_dir, &Default::default())
+                            .expect("the live VM has an exec log")
                     }));
                 }
-            },
-        )
-        .await
-        .unwrap();
-        let ended = result.ended.unwrap();
-        assert_eq!(ended.code, 0, "{}", catalog["name"]);
-        assert_eq!(ended.reply, b"scan-ready\n");
-        if let Err(failure) = scanned
-            .into_inner()
-            .unwrap()
-            .expect("the live VM was not scanned")
-        {
-            std::panic::resume_unwind(failure);
+            };
+            let (boot, process) = (plan.boot(&device.vm, &runtime_home), plan.process());
+            let result = if interactive {
+                let (_, input) = tokio::sync::mpsc::channel(1);
+                runtime::run_private_login_remote(
+                    &boot,
+                    &process,
+                    &plan.injection,
+                    &plan.capture,
+                    &on_output,
+                    input,
+                    std::future::pending(),
+                )
+                .await
+            } else {
+                runtime::run_private_session(
+                    &boot,
+                    &process,
+                    &plan.injection,
+                    &plan.capture,
+                    &on_output,
+                )
+                .await
+            }
+            .unwrap();
+            let ended = result.ended.unwrap();
+            assert_eq!(ended.code, 0, "{name}");
+            assert_eq!(String::from_utf8_lossy(&ended.reply).trim(), "scan-ready");
+            let log = match scanned
+                .into_inner()
+                .unwrap()
+                .expect("the live VM was not scanned")
+            {
+                Ok(log) => log,
+                Err(failure) => std::panic::resume_unwind(failure),
+            };
+            assert!(sandboxes(&runtime_home).is_empty(), "the login VM survived");
+            assert!(disk_matches_any(&device.vm.data, &marks).is_empty());
+            // What the runtime recorded until the VM stopped, including the
+            // capture after the provider, holds neither the login nor its
+            // base64 form: the whole files, or the canary at any alignment.
+            let files = result.files.unwrap();
+            assert!(!files.is_empty(), "{name}: nothing was captured");
+            let text = log_text(&log, None);
+            assert!(
+                text.contains("scan-ready"),
+                "{name}: the exec log recorded nothing"
+            );
+            let marks = login_marks(files.values().chain(plan.injection.values()));
+            assert_no_login(&text, &marks, name);
         }
-        assert!(sandboxes(&runtime_home).is_empty(), "the login VM survived");
-        assert!(disk_matches(&device.vm.data, CANARY).is_empty());
+    }
+}
+
+/// The forms of the synthetic login a record must not hold: the canary, its
+/// base64 at any alignment, and the base64 of the whole files.
+fn login_marks<'a>(files: impl Iterator<Item = &'a Vec<u8>>) -> Vec<String> {
+    use base64::engine::general_purpose::STANDARD;
+
+    let encoded = files
+        .filter(|value| !value.is_empty())
+        .map(|value| STANDARD.encode(value))
+        .chain((0..3).map(|offset| {
+            // Characters that depend only on the canary's own bytes.
+            let shifted = STANDARD.encode(format!("{}{CANARY}", "x".repeat(offset)));
+            shifted[(offset * 4).div_ceil(3)..(offset + CANARY.len()) * 4 / 3].to_owned()
+        }));
+    std::iter::once(CANARY.to_owned()).chain(encoded).collect()
+}
+
+fn assert_no_login(text: &str, marks: &[String], name: &str) {
+    for mark in marks {
+        assert!(
+            !text.contains(mark),
+            "{name}: a login reached the runtime's log"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "real_device: owner approval and disposable snapshot"]
+async fn real_device_production_commands_record_no_login() {
+    let device = Device::new();
+    let runtime_home = device.runtime_home();
+    for catalog in device.catalog() {
+        let tool = catalog["name"].as_str().unwrap();
+        // The commands the usage probe, the token refresh and a login from
+        // the screen run, with the network denied.
+        for (path, argv, login) in [
+            ("usage", private_argv(&catalog, tool, true).unwrap(), false),
+            ("refresh", refresh_argv(&catalog), false),
+            ("login", private_argv(&catalog, tool, false).unwrap(), true),
+        ] {
+            let name = format!("{tool} {path}");
+            let mut plan =
+                private_plan(&device.vm, &catalog, credentials_for(&catalog), argv, login).unwrap();
+            plan.network = Network::default();
+            let held = tempfile::tempdir_in(device.dir.path()).unwrap();
+            let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let holder = {
+                let (home, into, ended) =
+                    (runtime_home.clone(), held.path().to_owned(), ended.clone());
+                std::thread::spawn(move || hold_exec_log(&home, &into, &ended))
+            };
+            let (boot, process) = (plan.boot(&device.vm, &runtime_home), plan.process());
+            let result = if login {
+                let (_, input) = tokio::sync::mpsc::channel(1);
+                runtime::run_private_login_remote(
+                    &boot,
+                    &process,
+                    &plan.injection,
+                    &plan.capture,
+                    |_: &[u8]| {},
+                    input,
+                    // The login's time starts once the command runs.
+                    async { tokio::time::sleep(Duration::from_secs(20)).await },
+                )
+                .await
+            } else {
+                runtime::run_private_session(
+                    &boot,
+                    &process,
+                    &plan.injection,
+                    &plan.capture,
+                    |_: &[u8]| {},
+                )
+                .await
+            };
+            ended.store(true, std::sync::atomic::Ordering::Release);
+            let log = holder
+                .join()
+                .unwrap_or_else(|failure| std::panic::resume_unwind(failure))
+                .expect("the VM wrote no exec log");
+            let result = result.unwrap();
+            assert!(
+                sandboxes(&runtime_home).is_empty(),
+                "{name}: the VM survived"
+            );
+            let files = result.files.unwrap();
+            assert!(
+                // A fresh or a restored boot marks the guest as up.
+                log_text(&log, Some("system")).starts_with("--- sandbox "),
+                "{name}: the exec log was not held"
+            );
+            // Each command ran: the probe and the refresh were found and
+            // started, and the login printed to its terminal.
+            if login {
+                assert!(!log_text(&log, Some("output")).is_empty(), "{name}");
+            } else {
+                let ended = result.ended.unwrap();
+                assert!(!matches!(ended.code, 126 | 127), "{name}: {}", ended.code);
+                if path == "refresh" {
+                    assert_eq!(log_text(&log, Some("stdout")), "", "{name}");
+                } else {
+                    assert_eq!(
+                        log_text(&log, Some("stdout")).as_bytes(),
+                        ended.reply,
+                        "{name}: only the reply is recorded"
+                    );
+                }
+                assert_eq!(log_text(&log, Some("stderr")), "", "{name}");
+            }
+            let marks = login_marks(files.values().chain(plan.injection.values()));
+            assert!(
+                disk_matches_any(&device.vm.data, &marks).is_empty(),
+                "{name}"
+            );
+            assert_no_login(&log_text(&log, None), &marks, &name);
+        }
+    }
+}
+
+/// A synthetic provider login: it asks for a code, then makes the login out
+/// of a seed put in the VM over standard input, and waits for the host's scan.
+const SYNTHETIC_LOGIN: &str = r#"
+import os, sys
+print('Paste the code:', flush=True)
+assert input() == 'synthetic-answer'
+os.makedirs(os.path.dirname(sys.argv[2]), exist_ok=True)
+os.replace(sys.argv[1], sys.argv[2])
+with open('/var/tmp/real-device-positive-control', 'w') as out:
+    out.write(sys.argv[3])
+os.sync()
+print('logged-in', flush=True)
+assert input() == 'scanned'
+"#;
+
+/// How the owner types into a login.
+type Typing = Box<dyn Fn(&[u8]) + Send>;
+
+/// Waits until the held log's terminal output holds `text`; false when the
+/// run ended first.
+fn printed(log: &Path, text: &str, ended: &std::sync::atomic::AtomicBool) -> bool {
+    loop {
+        let finished = ended.load(std::sync::atomic::Ordering::Acquire);
+        if log_text(log, Some("output")).contains(text) {
+            return true;
+        }
+        if finished {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[tokio::test]
+#[ignore = "real_device: owner approval and disposable snapshot"]
+async fn real_device_logins_from_the_screen_and_terminal_are_saved_unrecorded() {
+    use std::{io::Write, os::fd::AsRawFd};
+
+    let device = Device::new();
+    let runtime_home = device.runtime_home();
+    let key = DeviceKey {
+        machine_root: device.dir.path().into(),
+        keychain: &FakeKeychain,
+    };
+    for catalog in device.catalog() {
+        let tool = catalog["name"].as_str().unwrap();
+        let provision = &catalog["provision"];
+        let root = state_root(provision).unwrap();
+        let login = credentials_for(&catalog);
+        let marks = Arc::new(login_marks(login.values()));
+        let seed = Files::from([(
+            "synthetic-seed".into(),
+            login.values().next().unwrap().clone(),
+        )]);
+        let argv = vec![
+            PYTHON.into(),
+            "-c".into(),
+            SYNTHETIC_LOGIN.into(),
+            format!("{root}/synthetic-seed"),
+            format!("{root}/{}", provision["auth"].as_str().unwrap()),
+            DISK_CANARY.into(),
+        ];
+        for screen in [true, false] {
+            let name = format!("{tool} {}", if screen { "screen" } else { "terminal" });
+            // Each path seals its own login.
+            let _ = fs::remove_file(path(&device.vm.data, tool));
+            let held = tempfile::tempdir_in(device.dir.path()).unwrap();
+            let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            // The screen types through its channel; the terminal through the
+            // server's standard input, which a pipe stands in for.
+            let (input, io, saved) = if screen {
+                let (input, receiver) = tokio::sync::mpsc::channel(8);
+                let (output, mut chunks) = tokio::sync::mpsc::channel(64);
+                tokio::spawn(async move { while chunks.recv().await.is_some() {} });
+                let typed: Typing =
+                    Box::new(move |text| input.blocking_send(text.to_vec()).unwrap());
+                (
+                    typed,
+                    Some(LoginIo {
+                        input: receiver,
+                        output,
+                    }),
+                    None,
+                )
+            } else {
+                // Close-on-exec, so that no runtime process keeps the pipe.
+                let (reader, writer) = std::io::pipe().unwrap();
+                let saved = unsafe { libc::fcntl(0, libc::F_DUPFD_CLOEXEC, 0) };
+                assert!(saved >= 0 && unsafe { libc::dup2(reader.as_raw_fd(), 0) } == 0);
+                drop(reader);
+                let writer = Mutex::new(writer);
+                let typed: Typing =
+                    Box::new(move |text| writer.lock().unwrap().write_all(text).unwrap());
+                (typed, None, Some(saved))
+            };
+            let owner = {
+                let (home, into, ended, marks) = (
+                    runtime_home.clone(),
+                    held.path().to_owned(),
+                    ended.clone(),
+                    marks.clone(),
+                );
+                std::thread::spawn(move || {
+                    let log = hold_exec_log(&home, &into, &ended)?;
+                    if !printed(&log, "Paste the code:", &ended) {
+                        return Some((log, None));
+                    }
+                    input(b"synthetic-answer\n");
+                    if !printed(&log, "logged-in", &ended) {
+                        return Some((log, None));
+                    }
+                    // While the login lives in the VM, before its capture.
+                    let scanned = std::panic::catch_unwind(|| {
+                        assert_private_disk(&home, DISK_CANARY, &marks)
+                    });
+                    input(b"scanned\n");
+                    Some((log, Some(scanned)))
+                })
+            };
+            let login_run =
+                login_operation(&key, &device.vm.data, &catalog, tool, false, "en", |_| {
+                    private_run_io(
+                        device.vm.clone(),
+                        catalog.clone(),
+                        seed.clone(),
+                        argv.clone(),
+                        true,
+                        tokio_util::sync::CancellationToken::new(),
+                        io,
+                    )
+                });
+            let outcome = tokio::time::timeout(Duration::from_secs(180), login_run)
+                .await
+                .unwrap_or_else(|_| Err("The login did not end.".into()));
+            ended.store(true, std::sync::atomic::Ordering::Release);
+            if let Some(saved) = saved {
+                assert_eq!(unsafe { libc::dup2(saved, 0) }, 0);
+                unsafe { libc::close(saved) };
+            }
+            let (log, scanned) = owner
+                .join()
+                .unwrap_or_else(|failure| std::panic::resume_unwind(failure))
+                .unwrap_or_else(|| panic!("{name}: the VM wrote no exec log: {outcome:?}"));
+            match scanned.unwrap_or_else(|| {
+                panic!("{name}: the login did not reach its prompts: {outcome:?}")
+            }) {
+                Ok(()) => {}
+                Err(failure) => std::panic::resume_unwind(failure),
+            }
+            assert_eq!(
+                outcome.unwrap(),
+                json!({"tool": tool, "saved": true}),
+                "{name}"
+            );
+            let format = provision["credential_broker"]["format"].as_str().unwrap();
+            let sealed =
+                credential_vault::unseal(&key, &path(&device.vm.data, tool), &label(tool, format));
+            assert_eq!(sealed.unwrap().unwrap(), login, "{name}: the saved login");
+            assert!(
+                sandboxes(&runtime_home).is_empty(),
+                "{name}: the VM survived"
+            );
+            assert!(
+                disk_matches_any(&device.vm.data, &marks).is_empty(),
+                "{name}"
+            );
+            assert_no_login(&log_text(&log, None), &marks, &name);
+        }
     }
 }
 
@@ -801,12 +1131,7 @@ async fn real_device_codex_refreshes_an_expired_synthetic_login() {
             axum::serve(listener, app).await.unwrap();
         })
     };
-    let argv = catalog["provision"]["credential_broker"]["refresh"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|arg| arg.as_str().unwrap().to_owned())
-        .collect();
+    let argv = refresh_argv(&catalog);
     let mut plan = private_plan(&device.vm, &catalog, expired, argv, false).unwrap();
     plan.network = Network {
         host_ports: vec![port],

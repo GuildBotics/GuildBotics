@@ -285,16 +285,70 @@ fn the_disk_scan_detects_a_planted_login() {
     let sandbox = home.path().join("sandboxes/guildbotics-probe");
     std::fs::create_dir_all(&sandbox).unwrap();
     std::fs::write(sandbox.join("upper.ext4"), CANARY).unwrap();
-    device_disk::assert_private_disk(home.path(), CANARY, LOGIN);
+    device_disk::assert_private_disk(home.path(), CANARY, &[LOGIN.into()]);
     let log = sandbox.join("probe.log");
     std::fs::write(&log, LOGIN).unwrap();
     assert_eq!(device_disk::disk_matches(home.path(), LOGIN), [log]);
     assert!(
         std::panic::catch_unwind(|| {
-            device_disk::assert_private_disk(home.path(), CANARY, LOGIN);
+            device_disk::assert_private_disk(home.path(), CANARY, &[LOGIN.into()]);
         })
         .is_err()
     );
+}
+
+#[test]
+fn the_disk_scan_reads_sparse_data_and_marks_across_its_blocks() {
+    use std::io::{Seek, SeekFrom};
+
+    let root = tempfile::tempdir().unwrap();
+    let path = |name: &str| root.path().join(name);
+    // A large sparse disk with the mark in its data.
+    let mut sparse = std::fs::File::create(path("sparse.raw")).unwrap();
+    sparse.set_len(4 << 30).unwrap();
+    sparse.seek(SeekFrom::Start(3 << 30)).unwrap();
+    write!(sparse, "{LOGIN}").unwrap();
+    // A mark split across the scan's 64 MiB blocks.
+    let mut dense = vec![b'x'; 65 << 20];
+    let split = (64 << 20) - LOGIN.len() / 2;
+    dense[split..split + LOGIN.len()].copy_from_slice(LOGIN.as_bytes());
+    std::fs::write(path("dense.raw"), dense).unwrap();
+    std::fs::write(path("clean.raw"), "nothing").unwrap();
+    std::os::unix::fs::symlink(path("sparse.raw"), path("link.raw")).unwrap();
+    let mut found = device_disk::disk_matches(root.path(), LOGIN);
+    found.sort();
+    assert_eq!(found, [path("dense.raw"), path("sparse.raw")]);
+    // Any of several marks, of any length.
+    let marks = ["absent-mark".into(), "nothing".into()];
+    assert_eq!(
+        device_disk::disk_matches_any(root.path(), &marks),
+        [path("clean.raw")]
+    );
+}
+
+#[test]
+fn a_held_exec_log_keeps_what_is_appended_until_the_vm_is_removed() {
+    let home = tempfile::tempdir().unwrap();
+    let held = tempfile::tempdir().unwrap();
+    let logs = home.path().join("sandboxes/guildbotics-probe/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let line = |s: &str, d: &str| format!("{}\n", serde_json::json!({"t": "0", "s": s, "d": d}));
+    std::fs::write(logs.join("exec.log"), line("stdout", "ready\n")).unwrap();
+    let ended = std::sync::atomic::AtomicBool::new(true);
+    let log = device_disk::hold_exec_log(home.path(), held.path(), &ended).unwrap();
+    // The runtime appends a value in output chunks, then the VM is removed.
+    let (first, second) = LOGIN.split_at(LOGIN.len() / 2);
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(logs.join("exec.log"))
+        .unwrap();
+    write!(file, "{}{}", line("stderr", first), line("stderr", second)).unwrap();
+    drop(file);
+    std::fs::remove_dir_all(home.path().join("sandboxes")).unwrap();
+    assert!(device_disk::hold_exec_log(home.path(), held.path(), &ended).is_none());
+    assert_eq!(device_disk::log_text(&log, None), format!("ready\n{LOGIN}"));
+    assert_eq!(device_disk::log_text(&log, Some("stderr")), LOGIN);
+    assert_eq!(device_disk::log_text(&log, Some("stdout")), "ready\n");
 }
 
 #[tokio::test]
@@ -333,8 +387,9 @@ async fn real_device_owner_exit_stops_the_vm() {
     .await
     .expect("the owner did not start a VM");
     assert!(name.starts_with(NAME_PREFIX));
-    let scanned =
-        std::panic::catch_unwind(|| device_disk::assert_private_disk(&home, CANARY, LOGIN));
+    let scanned = std::panic::catch_unwind(|| {
+        device_disk::assert_private_disk(&home, CANARY, &[LOGIN.into()])
+    });
     owner.kill().await.unwrap();
     let status = owner.wait().await.unwrap();
     backend(&home).await.unwrap();

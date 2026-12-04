@@ -26,6 +26,8 @@ const SCRATCH_MIB: u32 = 64;
 const PRIVATE_HOME_MIB: u32 = 512;
 /// The most of the entry's reply the host reads.
 const REPLY_LIMIT: usize = 10 * 1024 * 1024;
+/// How long reading a private session's files back may take.
+const CAPTURE_TIMEOUT: Duration = Duration::from_secs(90);
 /// How long the entry's log is read after its reply: a process the command
 /// left running holds it open, and ends with the microVM.
 const LOG_DRAIN: Duration = Duration::from_secs(2);
@@ -2598,7 +2600,9 @@ mod volume_tests {
     }
 }
 
-/// Login/probe output is private and is never passed to the host's logger.
+/// Login/probe output reaches only the caller, never the host's logger. The
+/// microVM runtime still copies it into its exec log on the host's disk, so it
+/// must carry no credential.
 /// State mounts remain owned by the caller through shutdown and resealing.
 pub async fn run_private(boot: &Boot<'_>, process: &Process<'_>) -> Result<Ended, Failure> {
     let sandbox = create_vm(boot, SCRATCH_MIB).await?;
@@ -2919,38 +2923,113 @@ pub struct PrivateSession {
     pub ended: Result<Ended, Failure>,
     pub files: Result<std::collections::BTreeMap<String, Vec<u8>>, Failure>,
 }
+/// Writes the files on its standard input, which the runtime does not record.
 const PRIVATE_FILES: &str = r#"
-import base64,json,os,stat,sys
+import base64,json,os,sys
 from pathlib import Path
-request=json.load(sys.stdin)
-def checked(name):
+for name,data in json.load(sys.stdin).items():
  p=Path(name)
  if not p.is_absolute() or '..' in p.parts: raise ValueError('invalid private path')
  for parent in [p,*p.parents]:
   if parent.is_symlink(): raise ValueError('private path is a link')
- return p
-if sys.argv[1]=='put':
- for name,data in request.items():
-  p=checked(name);p.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
-  fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600)
-  with os.fdopen(fd,'wb') as out: out.write(base64.b64decode(data,validate=True))
-else:
- result={}
- for name in request:
-  p=checked(name)
-  candidates=[p] if p.is_file() else p.rglob('*') if p.exists() else []
-  for entry in candidates:
-   entry=checked(str(entry))
-   if entry.is_dir(): continue
-   info=entry.stat(follow_symlinks=False)
-   if not stat.S_ISREG(info.st_mode): raise ValueError('private path is not regular')
-   fd=os.open(entry,os.O_RDONLY|os.O_NOFOLLOW)
-   with os.fdopen(fd,'rb') as source: result[str(entry)]=base64.b64encode(source.read()).decode()
- print(json.dumps(result))
+ p.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+ fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600)
+ with os.fdopen(fd,'wb') as out: out.write(base64.b64decode(data,validate=True))
 "#;
 
-/// Private credentials cross the host/guest boundary only in memory. Capture
-/// precedes shutdown even when the provider fails or reaches its time limit.
+/// A guest path as capture sees it, without following a link.
+enum GuestEntry {
+    Missing,
+    Link,
+    File { size: u64 },
+    Other,
+}
+trait GuestFiles: Sync {
+    fn entry<'a>(
+        &'a self,
+        path: &'a str,
+    ) -> impl Future<Output = Result<GuestEntry, Failure>> + Send + 'a;
+    /// Reads the file, refusing more than `size` bytes.
+    fn read<'a>(
+        &'a self,
+        path: &'a str,
+        size: u64,
+    ) -> impl Future<Output = Result<Vec<u8>, Failure>> + Send + 'a;
+}
+fn capture_failed() -> Failure {
+    Failure::Runtime(Sentence::Text("Private credential transfer failed".into()))
+}
+impl GuestFiles for Sandbox {
+    async fn entry<'a>(&'a self, path: &'a str) -> Result<GuestEntry, Failure> {
+        use microsandbox::sandbox::FsEntryKind;
+        match self.fs().stat_with_follow(path, false).await {
+            Ok(entry) => Ok(match entry.kind {
+                FsEntryKind::File => GuestEntry::File { size: entry.size },
+                FsEntryKind::Symlink => GuestEntry::Link,
+                _ => GuestEntry::Other,
+            }),
+            // The agent reports a missing path as a failed file operation.
+            Err(microsandbox::MicrosandboxError::SandboxFsOps(_)) => Ok(GuestEntry::Missing),
+            Err(_) => Err(capture_failed()),
+        }
+    }
+    async fn read<'a>(&'a self, path: &'a str, size: u64) -> Result<Vec<u8>, Failure> {
+        // What is read is bounded: the file may have become a link to a device.
+        let mut stream = self
+            .fs()
+            .read_stream(path)
+            .await
+            .map_err(|_| capture_failed())?;
+        let mut data = Vec::new();
+        while let Some(chunk) = stream.recv().await.map_err(|_| capture_failed())? {
+            data.extend_from_slice(&chunk);
+            if data.len() as u64 > size {
+                return Err(capture_failed());
+            }
+        }
+        Ok(data)
+    }
+}
+
+/// Reads the regular files at `names`, skipping missing ones, through the
+/// guest agent's file operations: the runtime copies every command's output
+/// into its exec log on the host's disk, but not a file read.
+async fn capture_files(
+    guest: &impl GuestFiles,
+    names: &[String],
+) -> Result<std::collections::BTreeMap<String, Vec<u8>>, Failure> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut total = 0;
+    'names: for name in names {
+        if !name.starts_with('/') || name.split('/').any(|part| part == "..") {
+            return Err(capture_failed());
+        }
+        let mut path = String::new();
+        let mut entry = GuestEntry::Other;
+        for part in name.split('/').filter(|part| !part.is_empty()) {
+            path = format!("{path}/{part}");
+            entry = guest.entry(&path).await?;
+            match entry {
+                GuestEntry::Missing => continue 'names,
+                GuestEntry::Link => return Err(capture_failed()),
+                _ => {}
+            }
+        }
+        let GuestEntry::File { size } = entry else {
+            return Err(capture_failed());
+        };
+        total += size;
+        if total > REPLY_LIMIT as u64 {
+            return Err(capture_failed());
+        }
+        files.insert(name.clone(), guest.read(name, size).await?);
+    }
+    Ok(files)
+}
+
+/// Credentials enter the guest on standard input and leave it through file
+/// reads, neither of which the runtime records. Capture precedes shutdown
+/// even when the provider fails or reaches its time limit.
 pub async fn run_private_session(
     boot: &Boot<'_>,
     process: &Process<'_>,
@@ -3043,19 +3122,17 @@ async fn private_session_inner(
     let (interactive, remote_input) = dialogue;
     use base64::{Engine, engine::general_purpose::STANDARD};
     let vm = create_vm(boot, PRIVATE_HOME_MIB).await?;
-    let failed = || Failure::Runtime(Sentence::Text("Private credential transfer failed".into()));
     let argv = vec![
         "/opt/guildbotics/venv/bin/python".into(),
         "-B".into(),
         "-c".into(),
         PRIVATE_FILES.into(),
-        "put".into(),
     ];
     let encoded: std::collections::BTreeMap<_, _> = files
         .iter()
         .map(|(name, data)| (name.clone(), STANDARD.encode(data)))
         .collect();
-    let input = serde_json::to_vec(&encoded).map_err(|_| failed())?;
+    let input = serde_json::to_vec(&encoded).map_err(|_| capture_failed())?;
     let setup = execute_private(
         &vm,
         &Process {
@@ -3069,49 +3146,17 @@ async fn private_session_inner(
     .await;
     if !setup.is_ok_and(|ended| ended.code == 0) {
         vm.close().await;
-        return Err(failed());
+        return Err(capture_failed());
     }
     let execute = async |vm: &OwnedVm| {
         execute_private_io(vm, process, on_output, interactive, remote_input, cancelled).await
     };
+    // A process the provider left running cannot hold the capture, nor the
+    // microVM's shutdown after it, open.
     let capture = async |vm: &OwnedVm| {
-        let argv = vec![
-            "/opt/guildbotics/venv/bin/python".into(),
-            "-B".into(),
-            "-c".into(),
-            PRIVATE_FILES.into(),
-            "get".into(),
-        ];
-        let input = serde_json::to_vec(capture).map_err(|_| failed())?;
-        match execute_private(
-            vm,
-            &Process {
-                argv: &argv,
-                cwd: "/",
-                env: &[],
-                stdin: &input,
-            },
-            |_| {},
-        )
-        .await
-        {
-            Ok(output) if output.code == 0 => {
-                serde_json::from_slice::<std::collections::BTreeMap<String, String>>(&output.reply)
-                    .map_err(|_| failed())
-                    .and_then(|files| {
-                        files
-                            .into_iter()
-                            .map(|(name, data)| {
-                                STANDARD
-                                    .decode(data)
-                                    .map(|value| (name, value))
-                                    .map_err(|_| failed())
-                            })
-                            .collect()
-                    })
-            }
-            _ => Err(failed()),
-        }
+        tokio::time::timeout(CAPTURE_TIMEOUT, capture_files(&**vm, capture))
+            .await
+            .unwrap_or_else(|_| Err(capture_failed()))
     };
     Ok(private_transaction(vm, execute, capture, OwnedVm::close).await)
 }
@@ -3180,6 +3225,85 @@ mod private_transaction_tests {
     }
 }
 
+/// Whether `id` follows [`NAME_PREFIX`] in the name of a microVM
+/// [`create_vm`] made.
+fn own_id(id: &str) -> bool {
+    id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Removes the runtime's exec logs from GuildBotics' microVM directories,
+/// which a crash leaves behind: an earlier release captured logins through a
+/// command's output, which the runtime copies into them. A running microVM
+/// keeps writing to its unlinked log, which goes with it.
+pub fn remove_exec_logs(home: &Path) {
+    let vms = match std::fs::read_dir(home.join("sandboxes")) {
+        Ok(vms) => vms,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            tracing::warn!("Cannot list the microVM directories: {error}");
+            return;
+        }
+    };
+    for vm in vms.flatten() {
+        let name = vm.file_name();
+        if !name
+            .to_str()
+            .and_then(|name| name.strip_prefix(NAME_PREFIX))
+            .is_some_and(own_id)
+        {
+            continue;
+        }
+        let Ok(logs) = std::fs::read_dir(vm.path().join("logs")) else {
+            continue;
+        };
+        for log in logs.flatten() {
+            let name = log.file_name();
+            let name = name.to_string_lossy();
+            if (name == "exec.log" || name.starts_with("exec.log."))
+                && let Err(error) = std::fs::remove_file(log.path())
+            {
+                tracing::warn!("Cannot remove {}: {error}", log.path().display());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod exec_log_tests {
+    #[test]
+    fn startup_removes_only_the_exec_logs_of_guildbotics_microvms() {
+        let home = tempfile::tempdir().unwrap();
+        let logs = |vm: &str| {
+            let dir = home.path().join("sandboxes").join(vm).join("logs");
+            std::fs::create_dir_all(&dir).unwrap();
+            for name in ["exec.log", "exec.log.1", "runtime.log"] {
+                std::fs::write(dir.join(name), "synthetic").unwrap();
+            }
+            dir
+        };
+        let ours = logs("guildbotics-0123456789ab");
+        let others = [
+            logs("bv-job-att_01"),
+            logs("guildbotics-shared-test-1"),
+            logs("guildbotics-0123456789abcd"),
+        ];
+        super::remove_exec_logs(home.path());
+        let names = |dir: &std::path::Path| {
+            let mut names: Vec<_> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(&ours), ["runtime.log"]);
+        for dir in others {
+            assert_eq!(names(&dir), ["exec.log", "exec.log.1", "runtime.log"]);
+        }
+        super::remove_exec_logs(&home.path().join("missing"));
+    }
+}
+
 async fn remove_stale_disks() {
     let age = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -3192,11 +3316,7 @@ async fn remove_stale_disks() {
             let ours = name
                 .strip_prefix(NAME_PREFIX)
                 .and_then(|n| n.split_once('-'))
-                .is_some_and(|(id, index)| {
-                    id.len() == 12
-                        && id.bytes().all(|b| b.is_ascii_hexdigit())
-                        && index.parse::<u32>().is_ok()
-                });
+                .is_some_and(|(id, index)| own_id(id) && index.parse::<u32>().is_ok());
             if ours
                 && volume.kind() == microsandbox::VolumeKind::Disk
                 && volume
@@ -3314,21 +3434,52 @@ impl Drop for InputBridge {
     }
 }
 
-// This test runs the Linux guest script directly with the host's Python.
+// These tests run the guest's side on the host: the Python script with the
+// host's Python, and capture against the host's own files.
 #[cfg(all(test, unix))]
 mod private_files_tests {
-    use super::PRIVATE_FILES;
+    use super::*;
     use std::io::Write;
-    #[test]
-    fn credential_transport_is_stdin_stdout_only_and_refuses_links() {
+
+    struct HostFiles;
+    impl GuestFiles for HostFiles {
+        async fn entry<'a>(&'a self, path: &'a str) -> Result<GuestEntry, Failure> {
+            Ok(match std::fs::symlink_metadata(path) {
+                Ok(meta) if meta.is_symlink() => GuestEntry::Link,
+                Ok(meta) if meta.is_file() => GuestEntry::File { size: meta.len() },
+                Ok(_) => GuestEntry::Other,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => GuestEntry::Missing,
+                Err(_) => return Err(capture_failed()),
+            })
+        }
+        async fn read<'a>(&'a self, path: &'a str, size: u64) -> Result<Vec<u8>, Failure> {
+            let data = std::fs::read(path).map_err(|_| capture_failed())?;
+            if data.len() as u64 > size {
+                return Err(capture_failed());
+            }
+            Ok(data)
+        }
+    }
+    async fn capture(
+        names: &[&std::path::Path],
+    ) -> Result<std::collections::BTreeMap<String, Vec<u8>>, Failure> {
+        let names: Vec<_> = names
+            .iter()
+            .map(|p| p.to_str().unwrap().to_owned())
+            .collect();
+        capture_files(&HostFiles, &names).await
+    }
+
+    #[tokio::test]
+    async fn credentials_enter_on_stdin_and_leave_only_as_regular_unlinked_files() {
         let dir = tempfile::tempdir().unwrap();
-        // The transport refuses any linked ancestor; macOS temporary directories have one.
+        // Both directions refuse any linked ancestor; macOS temporary directories have one.
         let root = dir.path().canonicalize().unwrap();
         let path = root.join("tool/auth.json");
-        let request = serde_json::json!({path.to_str().unwrap():"Zml4dHVyZQ=="});
-        let invoke = |operation: &str, request: serde_json::Value| {
+        let put = |path: &std::path::Path| {
+            let request = serde_json::json!({path.to_str().unwrap(): "Zml4dHVyZQ=="});
             let mut child = std::process::Command::new("python3")
-                .args(["-I", "-c", PRIVATE_FILES, operation])
+                .args(["-I", "-c", PRIVATE_FILES])
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
@@ -3342,15 +3493,41 @@ mod private_files_tests {
                 .unwrap();
             child.wait_with_output().unwrap()
         };
-        assert!(invoke("put", request).status.success());
+        let written = put(&path);
+        assert!(written.status.success());
+        assert!(written.stdout.is_empty());
         assert_eq!(std::fs::read(&path).unwrap(), b"fixture");
-        let result = invoke("get", serde_json::json!([path.parent().unwrap()]));
-        assert!(result.status.success());
-        let files: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-        assert_eq!(files[path.to_str().unwrap()], "Zml4dHVyZQ==");
+        let missing = root.join("tool/missing.json");
+        let files = capture(&[&path, &missing]).await.unwrap();
+        assert_eq!(
+            files,
+            [(path.to_str().unwrap().to_owned(), b"fixture".to_vec())].into()
+        );
+
+        // Only a regular file at an absolute path without `..` is captured.
+        let relative = std::path::Path::new("tool/auth.json");
+        let parent = root.join("tool/../tool/auth.json");
+        for refused in [relative, &parent, &root.join("tool")] {
+            assert!(capture(&[refused]).await.is_err(), "{refused:?}");
+        }
+        // A capture larger than a reply refuses the whole capture.
+        let large = root.join("tool/large");
+        std::fs::File::create(&large)
+            .unwrap()
+            .set_len(REPLY_LIMIT as u64 + 1)
+            .unwrap();
+        assert!(capture(&[&path, &large]).await.is_err());
+        std::fs::remove_file(&large).unwrap();
+
+        // A link at the file or at any ancestor refuses both directions.
+        let linked = root.join("linked");
+        std::os::unix::fs::symlink(root.join("tool"), &linked).unwrap();
+        assert!(capture(&[&linked.join("auth.json")]).await.is_err());
+        assert!(!put(&linked.join("other.json")).status.success());
         std::fs::remove_file(&path).unwrap();
-        std::os::unix::fs::symlink(&root, &path).unwrap();
-        assert!(!invoke("get", serde_json::json!([path])).status.success());
+        std::os::unix::fs::symlink(&missing, &path).unwrap();
+        assert!(capture(&[&path]).await.is_err());
+        assert!(!put(&path).status.success());
     }
 }
 
