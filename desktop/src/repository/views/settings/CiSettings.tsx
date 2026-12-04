@@ -288,7 +288,7 @@ function RunnerList({ runner }: { runner: Settings["runner"] }) {
           </Text>
           <Text component="li" size="sm">
             {t("ci.settings.forwarding")} <code>{t("ci.settings.forwardingCommand")}</code>{" "}
-            {t("ci.settings.forwardingWindows")}
+            {t("ci.settings.forwardingAgent")} {t("ci.settings.forwardingWindows")}
           </Text>
           <Text component="li" size="sm">
             {t("ci.settings.joinCommand")} <code>guildbotics runner join</code>

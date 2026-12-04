@@ -134,11 +134,18 @@ const RUNNING = {
 
 describe("CI settings", () => {
   it.each([
-    ["en", "Add runner", "ssh <SSH destination>", "host key", "--hub <SSH destination>"],
-    ["ja", "ランナーを追加", "ssh <SSH の接続先>", "ホスト鍵", "--hub <SSH の接続先>"],
+    [
+      "en",
+      "Add runner",
+      "ssh <SSH destination>",
+      "host key",
+      "--hub <SSH destination>",
+      "On Linux",
+    ],
+    ["ja", "ランナーを追加", "ssh <SSH の接続先>", "ホスト鍵", "--hub <SSH の接続先>", "Linux で"],
   ] as const)(
     "lists the host key step before forwarding when adding a runner in %s",
-    async (language, button, ssh, hostKey, forward) => {
+    async (language, button, ssh, hostKey, forward, linux) => {
       fakeApi({ ...SHELL, "GET /api/v1/admin/ci": json(200, CI) });
       renderApp("/settings/repositories/ci", language);
       const user = userEvent.setup();
@@ -148,6 +155,8 @@ describe("CI settings", () => {
       expect(within(steps[0]).getByText(ssh)).toBeInTheDocument();
       expect(steps[0]).toHaveTextContent(hostKey);
       expect(steps[1]).toHaveTextContent(`sh scripts/hub-forward.sh install ${forward}`);
+      expect(steps[1]).toHaveTextContent(linux);
+      expect(steps[1]).toHaveTextContent("--agent-socket");
       expect(steps[2]).toHaveTextContent("guildbotics runner join");
     },
   );

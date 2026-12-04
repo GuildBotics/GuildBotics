@@ -832,6 +832,8 @@ export const en = {
     "Then forward this Hub's port over SSH. From a checkout on the runner machine, run",
   "ci.settings.forwardingCommand":
     "sh scripts/hub-forward.sh install --hub <SSH destination> --port <port>",
+  "ci.settings.forwardingAgent":
+    "On Linux, to use the key through ssh-agent, add --agent-socket <stable absolute path of the agent socket>.",
   "ci.settings.forwardingWindows":
     "(on Windows: scripts/hub-forward.ps1 -Action install -Hub <SSH destination> -Port <port>)",
   "ci.settings.lastReport": "Last report",

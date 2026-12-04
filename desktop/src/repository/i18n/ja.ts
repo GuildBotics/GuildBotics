@@ -836,6 +836,8 @@ export const ja: Record<MessageKey, string> = {
     "次に、この Hub のポートを SSH で転送する。ランナーにするマシンのチェックアウトで実行",
   "ci.settings.forwardingCommand":
     "sh scripts/hub-forward.sh install --hub <SSH の接続先> --port <ポート>",
+  "ci.settings.forwardingAgent":
+    "Linux で ssh-agent 経由の鍵を使う場合は --agent-socket <エージェントのソケットの固定の絶対パス> を付ける。",
   "ci.settings.forwardingWindows":
     "（Windows では scripts/hub-forward.ps1 -Action install -Hub <SSH の接続先> -Port <ポート>）",
   "ci.settings.lastReport": "最後の報告",
