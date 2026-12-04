@@ -54,7 +54,8 @@ test("saves runner settings together and opens the repository CI editor from Net
   await page.getByRole("button", { name: "Add runner" }).click();
   const steps = page.getByRole("dialog", { name: "Add runner" }).getByRole("listitem");
   await expect(steps).toHaveText([
-    "Set up SSH forwarding before joining",
+    /ssh <SSH destination>.*host key/,
+    /scripts\/hub-forward\.sh install/,
     /guildbotics runner join/,
     /Approve the runner.*token/,
   ]);

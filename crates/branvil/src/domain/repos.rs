@@ -374,6 +374,7 @@ pub struct CommitView {
     pub sha: String,
     pub message: String,
     pub author: String,
+    pub author_member: Option<String>,
     pub authored_at: String,
     pub parents: Vec<String>,
 }
@@ -387,17 +388,19 @@ async fn commit_of(app: &App, repo: &Repo, sha: &str) -> AppResult<CommitView> {
     if !util::is_sha(sha) {
         return Err(not_found());
     }
-    let (sha, author, date, parents, message) = app
+    let info = app
         .git
         .commit_info(&app.git.repo_dir(&repo.path), sha)
         .await?
         .ok_or_else(not_found)?;
+    let authors = crate::upstream::CommitAuthors::load(app).await?;
     Ok(CommitView {
-        sha,
-        message,
-        author,
-        authored_at: util::parse_time(&date).unwrap_or(date),
-        parents,
+        sha: info.sha,
+        message: info.message,
+        author: info.author,
+        author_member: authors.member(&info.author_email),
+        authored_at: util::parse_time(&info.authored_at).unwrap_or(info.authored_at),
+        parents: info.parents,
     })
 }
 
@@ -408,8 +411,7 @@ pub struct CommitChecksView {
     pub checks: crate::ci::Checks,
 }
 
-/// The checks of a commit, as a pull request's head has them (`docs/api.md`,
-/// "Checks").
+/// The checks of a commit, as a pull request's head has them.
 pub async fn commit_checks(
     app: &App,
     caller: &Caller,
@@ -584,6 +586,7 @@ pub struct VerificationCommit {
     pub sha: String,
     pub title: String,
     pub author: String,
+    pub author_member: Option<String>,
     pub authored_at: String,
     pub mark: Option<&'static str>,
 }
@@ -620,7 +623,7 @@ pub async fn verification_commits(
             "log",
             &max_count,
             "--first-parent",
-            "--format=%H%x00%s%x00%an%x00%aI",
+            "--format=%H%x00%s%x00%an%x00%ae%x00%aI",
             &start,
             "--",
         ];
@@ -630,7 +633,7 @@ pub async fn verification_commits(
                 .git
                 .commit_info(&dir, sha)
                 .await?
-                .is_none_or(|c| c.3.is_empty())
+                .is_none_or(|c| c.parents.is_empty())
             {
                 String::new()
             } else {
@@ -639,6 +642,7 @@ pub async fn verification_commits(
         } else {
             app.git.run_ok(Some(&dir), &args).await?
         };
+        let authors = crate::upstream::CommitAuthors::load(&app).await?;
         let mut items = Vec::new();
         let mut more = false;
         for line in text.lines() {
@@ -646,8 +650,8 @@ pub async fn verification_commits(
                 more = true;
                 break;
             }
-            let fields: Vec<_> = line.splitn(4, '\0').collect();
-            if fields.len() != 4 {
+            let fields: Vec<_> = line.splitn(5, '\0').collect();
+            if fields.len() != 5 {
                 return Err(AppError::internal("Invalid Git log record"));
             }
             let sha = fields[0];
@@ -676,7 +680,8 @@ pub async fn verification_commits(
                 sha: sha.into(),
                 title: fields[1].into(),
                 author: fields[2].into(),
-                authored_at: util::parse_time(fields[3])?,
+                author_member: authors.member(fields[3]),
+                authored_at: util::parse_time(fields[4])?,
                 mark,
             });
         }

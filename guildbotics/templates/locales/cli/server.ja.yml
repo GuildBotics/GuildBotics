@@ -1,5 +1,5 @@
 ja:
-  unreachable: "このポートの GuildBotics サーバーが受け付ける資格情報がこのマシンにないか、そこで待ち受けているものがそのサーバーであることを確かめられませんでした。サーバーのマシンでは GuildBotics を起動してください。他のマシンでは、ポートをサーバーへ転送してから、先に `guildbotics connect` を実行してください。 転送が未設定の場合は、docs/code_host.ja.md の「Hub 以外のマシンで SSH 転送を設定する」に従って初回設定を行ってください。Windows では scripts/hub-forward.ps1 を使います。"
+  unreachable: "このポートの GuildBotics サーバーが受け付ける資格情報がこのマシンにないか、そこで待ち受けているものがそのサーバーであることを確かめられませんでした。サーバーのマシンでは GuildBotics を起動してください。他のマシンでは、ポートをサーバーへ転送してから、先に `guildbotics connect` を実行してください。 転送が未設定の場合は、一度 `ssh <SSH の接続先>` で接続してホスト鍵を受け入れ（鍵は暗号化していないものか、ロックを解除した ssh-agent を使う）、チェックアウトで `sh scripts/hub-forward.sh install --hub <SSH の接続先> --port <ポート>` を実行してください。Linux で ssh-agent 経由の鍵を使う場合は `--agent-socket <エージェントのソケットの固定の絶対パス>` を付けてください（Windows では scripts/hub-forward.ps1）。"
   health_timeout: "GuildBotics サーバーが本人確認に応答した後、状態の取得が時間切れになりました。混雑している可能性があります。しばらくしてから再試行してください。"
   health_http_error: "GuildBotics サーバーの状態 (/health) を取得できませんでした。HTTP %{reason}"
   health_failed: "GuildBotics サーバーの状態取得 (/health) に失敗しました（%{reason}）。"

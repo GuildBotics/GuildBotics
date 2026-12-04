@@ -97,6 +97,7 @@ impl<'a> Fixture<'a> {
         let url = if own {
             self.code
                 .create_pull_request(CreatePullRequest {
+                    public_text: None,
                     repository: REPOSITORY.into(),
                     head: branch.clone(),
                     base: "main".into(),
@@ -836,6 +837,7 @@ async fn body_updates_preserve_or_drop_links_before_validation() {
             .update_pull_request(
                 &p.url,
                 UpdatePullRequest {
+                    public_text: None,
                     title: Some("Changed".into()),
                     body: Some("Changed".into()),
                     tickets: Some(vec![
@@ -867,6 +869,7 @@ async fn body_updates_preserve_or_drop_links_before_validation() {
         let error = f
             .code
             .create_pull_request(CreatePullRequest {
+                public_text: None,
                 repository: REPOSITORY.into(),
                 head: "foreign-close".into(),
                 base: "main".into(),
@@ -1037,6 +1040,7 @@ async fn ticket_base_uses_nearest_draft_ancestor_and_create_reports_it() {
         parent_branch
     );
     let request = |base: &str| CreatePullRequest {
+        public_text: None,
         repository: REPOSITORY.into(),
         head: child_branch.clone(),
         base: base.into(),
@@ -1370,6 +1374,7 @@ async fn collecting_branch_failure_runs_repair_and_holds_only_its_children() {
     git.push(&remote, &fixed, &fix, "owner", owner_token.trim());
     let pr = c
         .create_pull_request(CreatePullRequest {
+            public_text: None,
             repository: REPO.into(),
             head: fix,
             base: String::new(),

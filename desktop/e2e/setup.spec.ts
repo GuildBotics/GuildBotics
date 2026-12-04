@@ -5,13 +5,10 @@ import { expect } from "@playwright/test";
 
 import { ownerApi, readStackContext, test } from "./stack-context";
 
-// Follow Initial Setup in README.md and README.ja.md starting at the browser
-// entry from `guildbotics open`. The fixture starts the real Rust backend with
+// Follow First setup starting at the browser entry from `guildbotics open`. The fixture starts the real Rust backend with
 // an empty workspace and uses test credentials without contacting providers.
 
-test("follows the README's initial setup, saves the workspace, and opens Service", async ({
-  page,
-}) => {
+test("follows the first setup, saves the workspace, and opens Service", async ({ page }) => {
   const ctx = readStackContext("setup");
   const projectFile = join(ctx.workspaceDir, ".guildbotics", "config", "team", "project.yml");
   const readProject = () => JSON.parse(readFileSync(projectFile, "utf-8"));
@@ -55,7 +52,7 @@ test("follows the README's initial setup, saves the workspace, and opens Service
     await page.getByRole("option", { name: "product" }).click();
     await page.getByRole("button", { name: "Add member" }).click();
     const members = page.getByRole("list", { name: "Members", exact: true });
-    await expect(members.getByText("Local Agent (local-agent)", { exact: true })).toBeVisible();
+    await expect(members.getByText("Local Agent", { exact: true })).toBeVisible();
   });
 
   await test.step("5. Create the initial settings and open Service", async () => {

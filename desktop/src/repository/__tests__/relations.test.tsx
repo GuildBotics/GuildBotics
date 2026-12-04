@@ -674,7 +674,7 @@ describe("relations", () => {
     await pickFromMenu(user, "Lane of acme/demo#4: New — click to change", "New", article("4"));
     expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/4/board")).toHaveLength(2);
 
-    await pickFromMenu(user, /^Assignee of acme\/demo#4: /, "aiko", article("4"));
+    await pickFromMenu(user, /^Assignee of acme\/demo#4: /, "Aiko", article("4"));
     await waitFor(() =>
       expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/4/assignee")[0]?.body).toEqual({
         name: "aiko",
@@ -794,7 +794,7 @@ describe("relations", () => {
       }),
     );
     await shown();
-    await choose(user, "Assignee", "owner");
+    await choose(user, "Assignee", "Owner");
     // #4, which #2 waits for, stays faint beside it.
     expect(screen.getAllByRole("article")).toEqual([article("4"), article("1"), article("2")]);
     expect(article("4")).toHaveClass("dim");
@@ -819,9 +819,9 @@ describe("relations", () => {
       }),
     );
     await shown();
-    await choose(user, "Assignee", "owner");
+    await choose(user, "Assignee", "Owner");
     // The list stays open for another assignee.
-    await user.click(await screen.findByRole("option", { name: "aiko" }));
+    await user.click(await screen.findByRole("option", { name: "Aiko" }));
     expect(screen.getAllByRole("article")).toEqual([
       article("4"),
       article("5"),
@@ -1603,7 +1603,7 @@ describe("relations: order and new tickets", () => {
         }),
       );
       await shown();
-      await choose(user, "Assignee", "owner");
+      await choose(user, "Assignee", "Owner");
       await choose(user, "Label", "bug");
       await fill(user, screen.getByRole("textbox", { name: "Text" }), `Title of ${on}`);
       if (item === "Add ticket") {

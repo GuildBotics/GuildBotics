@@ -1,4 +1,4 @@
-//! 55 → 56: repositories can be archived (`Repo::archived`); none is yet.
+//! 56 → 57: repositories can be archived (`Repo::archived`); none is yet.
 //! Every upgrade also binds the GuildBotics workspaces' execution roots.
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -6,7 +6,7 @@ use crate::config::Layout;
 use crate::error::AppError;
 use crate::store::{self, Rd, Store, Upgraded, Upgrading, Wtx};
 
-pub const FROM: u64 = 55;
+pub const FROM: u64 = 56;
 const _: () = assert!(FROM + 1 == store::SCHEMA_VERSION);
 
 pub fn upgrade(layout: &Layout) -> anyhow::Result<Option<Upgraded>> {

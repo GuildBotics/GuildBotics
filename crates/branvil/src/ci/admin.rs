@@ -1,7 +1,6 @@
 //! The owner's CI settings (`/api/v1/admin/ci`, Settings → CI): the runner,
 //! the job resources, the runner's image cache, and which repositories let jobs
-//! use the network. See `settings.rs` for what is stored where, and
-//! `docs/api.md` ("CI settings").
+//! use the network. See `settings.rs` for what is stored where.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

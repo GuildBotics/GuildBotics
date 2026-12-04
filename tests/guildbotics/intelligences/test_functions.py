@@ -173,38 +173,6 @@ def test_handle_chat_event_prompt_keeps_only_trigger_specific_contract():
     assert "secret" not in body.lower()
 
 
-def test_guildbotics_skill_keeps_only_interactive_envelope():
-    skill = load_markdown_with_frontmatter(Path("skills/guildbotics/SKILL.md"))
-
-    body = skill["body"]
-    assert skill["name"] == "guildbotics"
-    # Interactive envelope: member context first, active member session, shared
-    # workspace with --workspace-mode current, interactive DOD, marker guardrail.
-    assert "member context" in body
-    assert "persona" in body
-    assert "Active Member Session Rules" in body
-    assert "active GuildBotics member for the rest of the conversation/session" in body
-    assert "communication_style.interactive_replies" in body
-    # The active member voice must persist across the whole interactive session,
-    # including intermediate progress updates (not only the final reply) — this
-    # is interactive-only and must stay in the skill envelope.
-    assert "progress updates" in body
-    assert "not neutral task summaries" in body
-    assert "shared pair-programming workspace" in body
-    assert "--workspace-mode current" in body
-    assert "Do not run `member git prepare`" in body
-    assert "Definition of Done" in body
-    assert "standard work procedure" in body
-    assert "required_checks=passed" in body
-    assert "guildbotics_execution_mode=workflow" in body
-    # Shared procedure, memory contracts, and command details live in the member
-    # capability reference; the skill no longer restates per-domain flows.
-    assert "GitHub Issue Flow" not in body
-    assert "PR Review Flow" not in body
-    assert "Slack Chat Flow" not in body
-    assert "--pr <pr_url>" not in body
-
-
 @pytest.mark.asyncio
 async def test_get_content_variants(monkeypatch, fake_context, stub_brain):
     # use fake_context and stub_brain instead of real LLM

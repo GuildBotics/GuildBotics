@@ -1,6 +1,6 @@
 //! Releases: tags with the pipeline's release prefix on verified commits of
 //! the default branch, made on request or at the pipeline's release times
-//! (`docs/ci.md`, "Releases"). Branvil records each release it makes; only
+//! Branvil records each release it makes; only
 //! those are releases. A verified commit whose verification jobs printed a
 //! release point is released before any newer commit.
 //! Git reads happen outside short store writes; the repository lock
@@ -481,6 +481,7 @@ pub struct Released {
     pub sha: String,
     pub title: String,
     pub author: String,
+    pub author_member: Option<String>,
     pub authored_at: String,
 }
 
@@ -568,20 +569,21 @@ async fn view_of(
             "show",
             "-s",
             "--no-color",
-            "--format=%H%x00%s%x00%an%x00%aI",
+            "--format=%H%x00%s%x00%an%x00%ae%x00%aI",
         ];
         args.extend(released.iter().map(|(sha, _)| *sha));
         args.push("--");
         let text = app.git.run_ok(Some(&dir), &args).await?;
         let mut info = BTreeMap::new();
         for line in text.lines() {
-            let fields: Vec<_> = line.splitn(4, '\0').collect();
-            if let [sha, title, author, at] = fields.as_slice() {
-                info.insert(*sha, (*title, *author, util::parse_time(at)?));
+            let fields: Vec<_> = line.splitn(5, '\0').collect();
+            if let [sha, title, author, email, at] = fields.as_slice() {
+                info.insert(*sha, (*title, *author, *email, util::parse_time(at)?));
             }
         }
+        let authors = crate::upstream::CommitAuthors::load(app).await?;
         for (sha, names) in &released {
-            let (title, author, at) = info
+            let (title, author, email, at) = info
                 .get(sha)
                 .cloned()
                 .ok_or_else(|| AppError::internal("Invalid Git log record"))?;
@@ -591,6 +593,7 @@ async fn view_of(
                     sha: (*sha).to_owned(),
                     title: title.to_owned(),
                     author: author.to_owned(),
+                    author_member: authors.member(email),
                     authored_at: at.clone(),
                 });
             }

@@ -1,4 +1,4 @@
-//! The upstream code host above Branvil (`docs/architecture.md`, "Upstream"):
+//! The upstream code host above Branvil:
 //! following its default branch, publishing pull requests to it, and carrying
 //! changes both ways. Everything host-specific is behind `host::Host`.
 
@@ -287,9 +287,12 @@ fn live_pulls(r: &impl Rd, repo_id: &str) -> AppResult<Vec<Pull>> {
 /// The issues a pull request's ticket links name: `(URL, closes)`, from the
 /// linked Branvil tickets' `upstream_issue` and links that are URLs
 /// themselves. A link closes there only when it closes the Branvil ticket.
-pub fn linked_issues(r: &impl Rd, p: &Pull) -> AppResult<Vec<(String, bool)>> {
+pub(crate) fn linked_issues(
+    r: &impl Rd,
+    tickets: &[crate::model::TicketLink],
+) -> AppResult<Vec<(String, bool)>> {
     let mut out = Vec::new();
-    for link in &p.tickets {
+    for link in tickets {
         let issue = match &link.local {
             Some((repo, n)) => r
                 .get::<Ticket>(store::TICKETS, &Ticket::key(repo, *n))?
@@ -300,6 +303,22 @@ pub fn linked_issues(r: &impl Rd, p: &Pull) -> AppResult<Vec<(String, bool)>> {
         out.extend(issue);
     }
     Ok(out)
+}
+
+pub(crate) fn issue_lines(
+    host: &Host,
+    repository: &str,
+    issues: Vec<(String, bool)>,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (url, closes) in issues {
+        if let Some(line) = host.issue_line(repository, &url, closes)
+            && !lines.contains(&line)
+        {
+            lines.push(line);
+        }
+    }
+    lines
 }
 
 /// What one of Branvil's references stands for on the host.
@@ -360,20 +379,40 @@ fn targets(
     Ok(out)
 }
 
-/// The title and body a pull request has on the host: its own, with
-/// Branvil's references rewritten for the host, plus a line for every linked
-/// issue of the host.
+/// The public title and description with code-host references rewritten for
+/// the upstream and a line for each linked issue there. With no public text,
+/// the preview returns empty strings.
 pub async fn compose(at: Place<'_>, p: &Pull) -> AppResult<(String, String)> {
+    let Some(text) = &p.public_text else {
+        return Ok((String::new(), String::new()));
+    };
+    let imported = p.public_text_imported.as_ref();
+    let imported_title = imported.is_some_and(|text| text.title);
+    let imported_body = imported.and_then(|text| text.body.as_ref());
+    let rewrite_body = imported_body.is_none();
     let (p2, base_url) = (p.clone(), at.app.base_url.clone());
     let (issues, targets) = at
         .app
         .store
         .read(move |r| {
-            let texts = [p2.title.as_str(), p2.body.as_str()];
-            Ok((linked_issues(r, &p2)?, targets(r, &p2, &texts, &base_url)?))
+            let mut texts = p2
+                .public_text
+                .as_ref()
+                .map_or(["", ""], |text| [text.title.as_str(), text.body.as_str()]);
+            if imported_title {
+                texts[0] = "";
+            }
+            if !rewrite_body {
+                texts[1] = "";
+            }
+            Ok((
+                linked_issues(r, &p2.tickets)?,
+                targets(r, &p2, &texts, &base_url)?,
+            ))
         })
         .await?;
     let (host, here) = (at.host, at.setting.repository.as_str());
+    let lines = issue_lines(host, here, issues);
     let replace = |reference: &references::Reference| {
         let literal = |name: &str| host.literal(name);
         Some(match targets.get(reference)? {
@@ -394,16 +433,27 @@ pub async fn compose(at: Place<'_>, p: &Pull) -> AppResult<(String, String)> {
             Target::Branvil(name) => literal(name),
         })
     };
-    let title = references::rewrite(&p.title, &at.app.base_url, replace);
-    let mut body = references::rewrite(p.body.trim_end(), &at.app.base_url, replace);
-    let mut lines: Vec<String> = Vec::new();
-    for (url, closes) in issues {
-        if let Some(line) = at.host.issue_line(here, &url, closes)
-            && !lines.contains(&line)
-        {
-            lines.push(line);
+    let title = if imported_title {
+        text.title.clone()
+    } else {
+        references::rewrite(&text.title, &at.app.base_url, replace)
+    };
+    let mut body = if let Some(imported) = imported_body {
+        if imported.issue_lines == lines {
+            return Ok((title, text.body.clone()));
         }
-    }
+        if imported.has_generated_footer {
+            without_imported_issue_lines(&text.body, &imported.issue_lines).to_owned()
+        } else {
+            text.body.clone()
+        }
+    } else {
+        references::rewrite(text.body.trim_end(), &at.app.base_url, replace)
+    };
+    let lines: Vec<_> = lines
+        .into_iter()
+        .filter(|line| !body.lines().any(|existing| existing == line))
+        .collect();
     if !lines.is_empty() {
         if !body.is_empty() {
             body.push_str("\n\n");
@@ -411,6 +461,194 @@ pub async fn compose(at: Place<'_>, p: &Pull) -> AppResult<(String, String)> {
         body.push_str(&lines.join("\n"));
     }
     Ok((title, body))
+}
+
+/// Strip the old generated block only if it still matches the final paragraph
+/// in the text that was sent. The old store did not mark its ownership.
+fn without_imported_issue_lines<'a>(body: &'a str, lines: &[String]) -> &'a str {
+    if lines.is_empty() {
+        return body;
+    }
+    let footer = lines.join("\n");
+    if body == footer {
+        ""
+    } else {
+        body.strip_suffix(&format!("\n\n{footer}")).unwrap_or(body)
+    }
+}
+
+pub(crate) fn public_text_missing() -> AppError {
+    AppError::new(
+        axum::http::StatusCode::BAD_REQUEST,
+        "public_text_missing",
+        "Provide a public title and description.",
+    )
+}
+
+fn contains_hub_link(text: &str, base_url: &str) -> bool {
+    use pulldown_cmark::{Event, Parser, Tag};
+    use reqwest::Url;
+
+    static ABSOLUTE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?i)(?:https?:)?//[^\s<>"')`]+"#).expect("absolute URL pattern")
+    });
+    static HTML_LINK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?i)\s(href|src|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#)
+            .expect("HTML link attribute pattern")
+    });
+    let Ok(hub) = Url::parse(base_url) else {
+        return false;
+    };
+    let loopback = |url: &Url| {
+        url.domain()
+            .is_some_and(|host| host.eq_ignore_ascii_case("localhost"))
+            || url.host_str().is_some_and(|host| {
+                host.trim_matches(['[', ']'])
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+            })
+    };
+    let hub_url = |url: &Url| {
+        url.origin() == hub.origin()
+            || (url.scheme() == hub.scheme()
+                && url.port_or_known_default() == hub.port_or_known_default()
+                && loopback(&hub)
+                && loopback(url))
+    };
+    let hub_link = |target: &str| {
+        let Ok(url) = hub.join(target) else {
+            return false;
+        };
+        if target.starts_with("//") || Url::parse(target).is_ok() {
+            return hub_url(&url);
+        }
+        let path = percent_encoding::percent_decode_str(url.path()).decode_utf8_lossy();
+        hub_url(&url)
+            && ["/api/v1", "/workspaces", "/-/guildbotics"]
+                .iter()
+                .any(|prefix| {
+                    path.strip_prefix(prefix)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+                })
+    };
+
+    ABSOLUTE.find_iter(text).any(|url| {
+        hub.join(url.as_str().trim_end_matches(['.', ',', ';', '!', '?']))
+            .is_ok_and(|url| hub_url(&url))
+    }) || Parser::new(text).any(|event| match event {
+        Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
+            hub_link(&dest_url)
+        }
+        Event::Html(html) | Event::InlineHtml(html) => HTML_LINK.captures_iter(&html).any(|attr| {
+            attr.iter().skip(2).flatten().any(|target| {
+                let target = decode_link_attribute(target.as_str());
+                if attr[1].eq_ignore_ascii_case("srcset") {
+                    target
+                        .split(',')
+                        .any(|candidate| candidate.split_whitespace().next().is_some_and(hub_link))
+                } else {
+                    hub_link(&target)
+                }
+            })
+        }),
+        _ => false,
+    })
+}
+
+fn decode_link_attribute(value: &str) -> std::borrow::Cow<'_, str> {
+    static ENTITY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"&(?:#([0-9]+);?|#[xX]([0-9a-fA-F]+);?|(sol|colon|period|amp);)")
+            .expect("HTML URL entity pattern")
+    });
+    ENTITY.replace_all(value, |entity: &regex::Captures<'_>| {
+        entity
+            .get(1)
+            .and_then(|digits| digits.as_str().parse().ok())
+            .or_else(|| {
+                entity
+                    .get(2)
+                    .and_then(|digits| u32::from_str_radix(digits.as_str(), 16).ok())
+            })
+            .and_then(char::from_u32)
+            .or_else(|| match entity.get(3)?.as_str() {
+                "sol" => Some('/'),
+                "colon" => Some(':'),
+                "period" => Some('.'),
+                "amp" => Some('&'),
+                _ => None,
+            })
+            .map_or_else(|| entity[0].to_string(), |character| character.to_string())
+    })
+}
+
+pub(crate) fn check_composed_text(
+    p: &Pull,
+    title: &str,
+    body: &str,
+    base_url: &str,
+) -> AppResult<()> {
+    if p.public_text
+        .as_ref()
+        .is_none_or(|text| text.title.trim().is_empty() || text.body.trim().is_empty())
+    {
+        return Err(public_text_missing());
+    }
+    if [title, body]
+        .iter()
+        .any(|text| contains_hub_link(text, base_url))
+    {
+        return Err(AppError::new(
+            axum::http::StatusCode::BAD_REQUEST,
+            "public_text_hub_links",
+            "Remove links to Hub pages and attachments from the public text.",
+        ));
+    }
+    Ok(())
+}
+
+/// The shared publication gate rejects missing text and any Hub links left after rewriting.
+pub(crate) async fn checked_text(at: Place<'_>, p: &Pull) -> AppResult<(String, String)> {
+    let (title, body) = compose(at, p).await?;
+    check_composed_text(p, &title, &body, &at.app.base_url)?;
+    Ok((title, body))
+}
+
+#[cfg(test)]
+mod public_text_tests {
+    use super::*;
+
+    #[test]
+    fn public_text_only_blocks_the_hub_origin_and_relative_hub_links() {
+        let hub = "http://127.0.0.1:7878";
+        for link in [
+            "See http://127.0.0.1:7878/workspaces/demo.",
+            "Visit http://localhost:7878.",
+            "![Avatar](/api/v1/members/alice/avatar?v=1)",
+            "![Avatar](/%61pi/v1/members/alice/avatar?v=1)",
+            "<picture><source srcset='public.png 1x, /api/v1/members/alice/avatar 2x'><img src='public.png'></picture>",
+            "[Workspaces](/api/v1/workspaces)",
+            "<img src='&#47;api/v1/repos/demo/attachments/1'>",
+            "[Review](http://localhost:7878/workspaces/demo)",
+            "<http://[::1]:7878/workspaces/demo>",
+            "[Review](/workspaces/demo/repos/project/pulls/1)",
+            "![Screenshot](/api/v1/repos/demo%2Fproject/attachments/1)",
+            "<img src='/api/v1/repos/demo%2Fproject/attachments/1'>",
+            "[Review][1]\n\n[1]: /workspaces/demo/repos/project/pulls/1",
+        ] {
+            assert!(contains_hub_link(link, hub), "{link}");
+        }
+
+        for text in [
+            "Run the app at http://localhost:3000.",
+            "[Dev app](http://127.0.0.1:3000/workspaces/demo)",
+            "[IPv6 dev app](http://[::1]:3000/workspaces/demo)",
+            "[External](https://example.test/workspaces/demo)",
+            "[Docs](docs/README.md)",
+            "The `workspaces/` directory",
+        ] {
+            assert!(!contains_hub_link(text, hub), "{text}");
+        }
+    }
 }
 
 // ---------------------------------------------------------------- the poller
@@ -755,7 +993,7 @@ pub async fn open_on_host(at: Place<'_>, writer: As<'_>, login: &str, p: &Pull, 
             return;
         }
     };
-    let (title, body) = match compose(at, p).await {
+    let (title, body) = match checked_text(at, p).await {
         Ok(x) => x,
         Err(e) => {
             x.error = Some(e.message);
@@ -795,6 +1033,111 @@ pub fn login_of<'a>(member: &'a Member, host: &Host) -> &'a str {
         .find(|a| a.provider == host.name())
         .map(|a| a.login.as_str())
         .unwrap_or_default()
+}
+
+/// A snapshot of GitHub logins for one response, shared by all of its commit rows.
+pub(crate) struct CommitAuthors {
+    github_logins: HashMap<String, Option<String>>,
+    local_names: HashMap<String, String>,
+}
+
+impl CommitAuthors {
+    pub(crate) async fn load(app: &App) -> AppResult<Self> {
+        let host = app.upstream.hosts.get("github")?;
+        let members = app
+            .store
+            .read(|r| r.prefix_all(store::MEMBERS, &[]))
+            .await?;
+        Ok(Self::new(host, members))
+    }
+
+    fn new(host: &Host, members: Vec<Member>) -> Self {
+        let mut logins = HashMap::new();
+        let mut local_names = HashMap::new();
+        for member in members {
+            let login = fold(login_of(&member, host));
+            local_names.insert(fold(&member.name), member.name.clone());
+            if !login.is_empty() {
+                logins
+                    .entry(login)
+                    .and_modify(|name| *name = None)
+                    .or_insert(Some(member.name));
+            }
+        }
+        Self {
+            github_logins: logins,
+            local_names,
+        }
+    }
+
+    pub(crate) fn member(&self, email: &str) -> Option<String> {
+        // Git publish uses person_id@guildbotics.local when no Git email is configured.
+        // Matching the local part assumes the person ID is also the Branvil member name.
+        // Agents use that name, while a human's owner account can have a different name.
+        if let Some((name, "guildbotics.local")) = email.rsplit_once('@') {
+            return self.local_names.get(&fold(name)).cloned();
+        }
+        self.github_logins
+            .get(&fold(github::noreply_login(email)?))?
+            .clone()
+    }
+}
+
+#[cfg(test)]
+mod commit_author_tests {
+    use super::*;
+    use crate::model::{Account, AccountKind};
+
+    #[test]
+    fn resolves_commit_authors_from_configured_accounts_and_local_member_emails() {
+        let hosts = Hosts::new(&UpstreamConfig::default());
+        let member = |name: &str, login: &str| Member {
+            name: name.into(),
+            display_name: format!("Display name for {name}"),
+            kind: MemberKind::Agent,
+            accounts: vec![Account {
+                provider: "github".into(),
+                login: login.into(),
+                kind: AccountKind::Token,
+                set_at: String::new(),
+            }],
+            reviewers: vec![],
+            created_at: String::new(),
+            avatar: None,
+        };
+        let authors = CommitAuthors::new(
+            hosts.get("github").unwrap(),
+            vec![
+                member("example-agent", "Example-app[bot]"),
+                member("example-human", "ExampleLogin"),
+                member("duplicate-one", "shared-login"),
+                member("duplicate-two", "shared-login"),
+            ],
+        );
+
+        for (email, account) in [
+            (
+                "123+example-app[bot]@users.noreply.github.com",
+                "example-agent",
+            ),
+            ("EXAMPLELOGIN@USERS.NOREPLY.GITHUB.COM", "example-human"),
+            ("example-human@guildbotics.local", "example-human"),
+        ] {
+            assert_eq!(authors.member(email).as_deref(), Some(account), "{email}");
+        }
+        for email in [
+            "example-login@users.noreply.github.com",
+            "example-human@users.noreply.github.com",
+            "examplelogin@example.invalid",
+            "examplelogin@users.noreply.github.com.example.invalid",
+            "bad+examplelogin@users.noreply.github.com",
+            "+examplelogin@users.noreply.github.com",
+            "shared-login@users.noreply.github.com",
+            "unknown@guildbotics.local",
+        ] {
+            assert_eq!(authors.member(email), None, "{email}");
+        }
+    }
 }
 
 /// One poll of one published pull request, against the host repository it
@@ -843,6 +1186,8 @@ async fn sync_pull(
     });
     let login = login_of(&account, host);
     let mut open = None;
+    // Only a successful PR read can renew the readiness evidence.
+    x.mergeable_head = None;
     match (x.number, &reader_token) {
         (_, Err(why)) => x.error = Some(why.clone()),
         (None, Ok(_)) => {
@@ -914,6 +1259,7 @@ async fn sync_pull(
                 Ok(hp) => {
                     x.error = None;
                     x.state = hp.state.as_str().into();
+                    x.mergeable_head = hp.head_sha.filter(|_| hp.can_merge);
                     let here = p.state.as_str();
                     if x.state != x.sent_state {
                         // The host closed or reopened it: so does Branvil.
@@ -1021,7 +1367,6 @@ async fn send_changes(
     p: &Pull,
     x: &mut Published,
 ) {
-    let Place { host, setting, .. } = at;
     if let Some(w) = writer {
         let tips = match pulls::tips(at.app, at.repo).await {
             Ok(tips) => tips,
@@ -1051,29 +1396,43 @@ async fn send_changes(
                 Pushed::Failed(why) => x.error = Some(why),
             }
         }
-        match compose(at, p).await {
-            Ok((title, body)) if title != x.sent_title || body != x.sent_body => {
-                let change = PullChange {
-                    title: (title != x.sent_title).then(|| title.clone()),
-                    body: (body != x.sent_body).then(|| body.clone()),
-                    open: None,
-                };
-                let n = x.number.unwrap_or_default();
-                match host.change_pull(w, &setting.repository, n, &change).await {
-                    Ok(_) => {
-                        x.sent_title = title;
-                        x.sent_body = body;
-                        // An edit runs the host's checks of edits.
-                        x.await_checks(at.app.upstream.config.checks_registration_secs);
-                    }
-                    Err(e) => x.error = Some(e.message),
-                }
-            }
-            Ok(_) => {}
-            Err(e) => x.error = Some(e.message),
-        }
+        sync_public_text(at, w, p, x).await;
     }
     read_checks(at, reader, x).await;
+}
+
+async fn sync_public_text(at: Place<'_>, writer: As<'_>, p: &Pull, x: &mut Published) {
+    let (title, body) = match compose(at, p).await {
+        Ok(text) => text,
+        Err(e) => {
+            x.error = Some(e.message);
+            return;
+        }
+    };
+    if title != x.sent_title || body != x.sent_body {
+        if let Err(e) = check_composed_text(p, &title, &body, &at.app.base_url) {
+            x.error = Some(e.message);
+            return;
+        }
+        let change = PullChange {
+            title: (title != x.sent_title).then(|| title.clone()),
+            body: (body != x.sent_body).then(|| body.clone()),
+            open: None,
+        };
+        let n = x.number.unwrap_or_default();
+        if let Err(e) = at
+            .host
+            .change_pull(writer, &at.setting.repository, n, &change)
+            .await
+        {
+            x.error = Some(e.message);
+            return;
+        }
+        x.sent_title = title;
+        x.sent_body = body;
+        // An edit runs the host's checks of edits.
+        x.await_checks(at.app.upstream.config.checks_registration_secs);
+    }
 }
 
 async fn read_checks(at: Place<'_>, reader: As<'_>, x: &mut Published) {

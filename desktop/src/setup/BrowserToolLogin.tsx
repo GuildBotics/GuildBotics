@@ -59,7 +59,7 @@ export function BrowserToolLogin({ tool }: { tool: string }) {
   }
   return (
     <>
-      <Button size="compact-xs" onClick={start}>
+      <Button size="compact-xs" variant="light" onClick={start}>
         {t("setup.intelligence.environment.login")}
       </Button>
       <Modal

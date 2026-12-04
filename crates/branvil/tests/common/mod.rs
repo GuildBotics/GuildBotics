@@ -776,7 +776,10 @@ impl World {
             .post(
                 &format!("{}/pulls", self.repo_path()),
                 &self.aiko,
-                json!({"head": head, "title": format!("PR {head}"), "body": "body", "tickets": tickets}),
+                json!({
+                    "head": head, "title": format!("PR {head}"), "body": "body", "tickets": tickets,
+                    "public_text": {"title": format!("PR {head}"), "body": "body"},
+                }),
             )
             .await;
         assert_eq!(st, StatusCode::CREATED, "{v}");
@@ -822,7 +825,7 @@ pub fn edit_records(db: &Path, table: &str, mut f: impl FnMut(&mut Value)) {
     txn.commit().unwrap();
 }
 
-pub const PREVIOUS_SCHEMA_VERSION: u64 = 55;
+pub const PREVIOUS_SCHEMA_VERSION: u64 = 56;
 
 /// Makes the database look written by the previous schema version.
 pub fn as_previous_schema(db: &Path) {

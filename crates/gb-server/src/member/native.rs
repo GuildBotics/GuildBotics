@@ -2069,6 +2069,7 @@ pub(crate) mod tests {
                     .as_ref()
                     .unwrap()
                     .create_pull_request(branvil::agent::port::CreatePullRequest {
+                        public_text: None,
                         repository: "acme/demo".into(),
                         head: "feature".into(),
                         base: "main".into(),

@@ -15,14 +15,13 @@ import { Ellipsis, Info, Tag } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import * as api from "../api/endpoints";
-import type { MemberKind, ReleasePoint, Releases, VerificationCommit } from "../api/types";
+import type { ReleasePoint, Releases, VerificationCommit } from "../api/types";
 import {
   ErrorMessage,
   Loading,
-  MemberAvatar,
+  CommitAuthor,
   Refusal,
   Sha,
-  shownName,
   StateBadge,
   Time,
   type Tone,
@@ -30,7 +29,7 @@ import {
 import { Header } from "../../ui/Header";
 import { InfoCallout } from "../../ui/formParts";
 import { useT, type Translate } from "../i18n";
-import { useMemberKinds, useSession, useWorkspaceRepos } from "../query/hooks";
+import { useSession, useWorkspaceRepos } from "../query/hooks";
 import { keys } from "../query/keys";
 import { Link } from "../router/Router";
 import { href } from "../router/routes";
@@ -260,7 +259,7 @@ function ReleaseRow({
   sha,
   title,
   author,
-  authorKind,
+  authorMember,
   at,
   tags,
   status,
@@ -270,7 +269,7 @@ function ReleaseRow({
   sha: string;
   title: string;
   author: string;
-  authorKind?: MemberKind;
+  authorMember?: string | null;
   at: string;
   tags: string[];
   status?: ReactNode;
@@ -291,10 +290,7 @@ function ReleaseRow({
         <ReleaseTags names={tags} />
       </div>
       <Group gap={6} wrap="nowrap" role="cell">
-        {author && <MemberAvatar name={author} kind={authorKind} size={24} />}
-        <Text span size="sm" truncate miw={0} title={shownName(author)}>
-          {shownName(author)}
-        </Text>
+        {author && <CommitAuthor author={author} author_member={authorMember} iconOnly />}
       </Group>
       <Text span size="xs" c="dimmed" className="list-line" role="cell">
         <Time value={at} />
@@ -316,7 +312,6 @@ function CandidatesCard({
   onRelease: (commit: VerificationCommit) => void;
 }) {
   const t = useT();
-  const kindOf = useMemberKinds();
   const query = useInfiniteQuery({
     queryKey: keys.verificationCommits(repo),
     initialPageParam: null as string | null,
@@ -364,7 +359,7 @@ function CandidatesCard({
                 sha={commit.sha}
                 title={commit.title}
                 author={commit.author}
-                authorKind={kindOf(commit.author)}
+                authorMember={commit.author_member}
                 at={commit.authored_at}
                 tags={names}
                 status={
@@ -414,7 +409,6 @@ function CandidatesCard({
 
 function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
   const t = useT();
-  const kindOf = useMemberKinds();
   return (
     <Card p="lg" component="section" aria-label={t("release.history")}>
       <Stack gap="xs">
@@ -428,7 +422,7 @@ function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
               sha={release.sha}
               title={release.title}
               author={release.author}
-              authorKind={kindOf(release.author)}
+              authorMember={release.author_member}
               at={release.authored_at}
               tags={[release.name]}
             />

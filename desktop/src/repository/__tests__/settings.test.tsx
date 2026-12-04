@@ -165,13 +165,10 @@ describe("settings", () => {
         .getAllByRole("listitem")
         .map((li) => li.textContent);
     const others = await screen.findByRole("list", { name: "Members outside this workspace" });
-    expect(rows(others)).toEqual([
-      expect.stringContaining("Aiko (aiko)"),
-      expect.stringContaining("Ken (ken)"),
-    ]);
+    expect(rows(others)).toEqual([expect.stringContaining("Aiko"), expect.stringContaining("Ken")]);
     // The owner is the team's human.
     expect(rows(screen.getByRole("list", { name: "Members" }))).toEqual([
-      expect.stringContaining("Otota (otota)"),
+      expect.stringContaining("Otota"),
     ]);
   });
 
@@ -567,7 +564,9 @@ describe("settings", () => {
     });
     const user = userEvent.setup();
     renderApp(MEMBERS_PATH);
-    const row = (await screen.findByText("Aiko (aiko)")).closest("[role=listitem]") as HTMLElement;
+    const row = (await screen.findByText("Aiko", { exact: true })).closest(
+      "[role=listitem]",
+    ) as HTMLElement;
     await user.click(within(row).getByRole("button", { name: "Edit" }));
     await fill(user, within(row).getByLabelText("GitHub token"), "gh-secret");
     await user.click(within(row).getByRole("button", { name: "Save account" }));
@@ -602,22 +601,24 @@ describe("settings", () => {
     });
     const user = userEvent.setup();
     renderApp(MEMBERS_PATH);
-    const row = (await screen.findByText("Aiko (aiko)")).closest("[role=listitem]") as HTMLElement;
+    const row = (await screen.findByText("Aiko", { exact: true })).closest(
+      "[role=listitem]",
+    ) as HTMLElement;
     await user.click(within(row).getByRole("button", { name: "Edit" }));
     expect(within(row).getByText("No one is asked yet.")).toBeInTheDocument();
     await user.click(
       within(row).getByRole("button", {
-        name: "Reviewers of aiko's pull requests: no one — click to change",
+        name: "Reviewers of Aiko's pull requests: no one — click to change",
       }),
     );
     // The member itself and runners are not offered.
-    expect(await screen.findByRole("menuitem", { name: /^owner/ })).toHaveAttribute(
+    expect(await screen.findByRole("menuitem", { name: /^owner/i })).toHaveAttribute(
       "aria-checked",
       "false",
     );
-    expect(screen.queryByRole("menuitem", { name: /^aiko/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: /^ci/ })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("menuitem", { name: /^ken/ }));
+    expect(screen.queryByRole("menuitem", { name: /^aiko/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^ci/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("menuitem", { name: /^ken/i }));
     await waitFor(() =>
       expect(fake.calls("PUT", "/api/v1/members/aiko/reviewers/ken")).toHaveLength(1),
     );
@@ -626,15 +627,14 @@ describe("settings", () => {
     ).toBe("csrf-123");
     expect(
       await within(row).findByRole("button", {
-        name: "Reviewers of aiko's pull requests: ken — click to change",
+        name: "Reviewers of Aiko's pull requests: Ken (ken) — click to change",
       }),
     ).toBeInTheDocument();
-    expect(within(row).getByText("ken", { selector: "p" })).toBeInTheDocument();
-    expect(await screen.findByRole("menuitem", { name: /^ken/ })).toHaveAttribute(
+    expect(await screen.findByRole("menuitem", { name: /^ken/i })).toHaveAttribute(
       "aria-checked",
       "true",
     );
-    await user.click(screen.getByRole("menuitem", { name: /^ken/ }));
+    await user.click(screen.getByRole("menuitem", { name: /^ken/i }));
     await waitFor(() =>
       expect(fake.calls("DELETE", "/api/v1/members/aiko/reviewers/ken")).toHaveLength(1),
     );
@@ -668,7 +668,9 @@ describe("settings", () => {
     });
     const user = userEvent.setup();
     renderApp(MEMBERS_PATH);
-    const row = (await screen.findByText("Aiko (aiko)")).closest("[role=listitem]") as HTMLElement;
+    const row = (await screen.findByText("Aiko", { exact: true })).closest(
+      "[role=listitem]",
+    ) as HTMLElement;
     await user.click(within(row).getByRole("button", { name: "Edit" }));
     // The account's kind is shown and the form starts on it.
     expect(within(row).getAllByText("Token").length).toBeGreaterThan(0);
@@ -803,16 +805,16 @@ describe("settings", () => {
     await user.click(screen.getByRole("tab", { name: "Upstream" }));
 
     // Who reads it, and changing it explicitly (only members with an account are offered).
-    expect(screen.getByText("aiko", { selector: "strong" })).toBeInTheDocument();
-    expect(screen.getByText("(picked)")).toBeInTheDocument();
+    const reader = screen.getByText("(picked)").closest("dd")!;
+    expect(within(reader).getByText("Aiko", { exact: true })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Change" })).toBeDisabled();
     await user.click(screen.getByRole("combobox", { name: "Change the reading account" }));
     expect((await screen.findAllByRole("option")).map((o) => o.textContent)).toEqual([
-      "aiko (x)",
-      "ken (x)",
+      "Aiko",
+      "Ken",
       "Pick again",
     ]);
-    await user.click(screen.getByRole("option", { name: "ken (x)" }));
+    await user.click(screen.getByRole("option", { name: "Ken" }));
     await user.click(screen.getByRole("button", { name: "Change" }));
     await waitFor(() =>
       expect(fake.calls("PUT", "/api/v1/repos/acme/demo/upstream")).toHaveLength(3),

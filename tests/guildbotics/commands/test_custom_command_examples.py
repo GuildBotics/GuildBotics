@@ -1,4 +1,4 @@
-"""The guide examples execute through the Python guest command runner."""
+"""Custom command examples execute through the Python guest command runner."""
 
 import asyncio
 import inspect
@@ -578,20 +578,52 @@ async def test_member_selection_with_person_identifier(tmp_path, monkeypatch):
     assert "ID: yuki" in out
 
 
-@pytest.mark.parametrize("language", ["en", "ja"])
+SCHEMA_EXAMPLE = """---
+schema: |
+    class Ranking:
+        package: str
+        detail: str
+        line_rate: float
+        reason: str
+
+    class Rankings:
+        items: list[Ranking]
+
+    class Task:
+        title: str
+        description: str
+        priority: int
+
+    class TaskList:
+        tasks: list[Task]
+commands:
+  - script: |
+      printf '%s\\n' \\
+        'utils,guildbotics/utils/fileio.py,0.52' \\
+        'commands,guildbotics/commands/runner.py,0.63' \\
+        'intelligences,guildbotics/intelligences/functions.py,0.81'
+  - prompt: |
+      Each row lists a package, file, and line coverage rate. Rank the packages by lowest coverage and return Rankings.
+    response_class: Rankings
+  - name: task_list
+    prompt: |
+      Based on this analysis, please propose up to 5 immediately actionable test implementation tasks in JSON format as TaskList, sorted by priority.
+    response_class: TaskList
+template_engine: jinja2
+brain: none
+---
+{% for task in task_list.tasks %}
+- [ ] {{ task.title }} (priority: {{ task.priority }})
+{% endfor %}
+"""
+
+
 @pytest.mark.asyncio
-async def test_schema_defined_prompt_pipeline(tmp_path, monkeypatch, language):
-    """Run the published schema example with deterministic model results."""
+async def test_schema_defined_prompt_pipeline(tmp_path, monkeypatch):
+    """Run a schema example with deterministic model results."""
     monkeypatch.setenv("GUILDBOTICS_CONFIG_DIR", str(tmp_path))
 
-    guide = (
-        Path(__file__).resolve().parents[3]
-        / "docs"
-        / f"custom_command_guide.{language}.md"
-    ).read_text(encoding="utf-8")
-    section = guide.split("### 5.2.", 1)[1].split("### 5.3.", 1)[0]
-    example = section.split("```markdown\n", 1)[1].split("```", 1)[0]
-    _write(tmp_path / "commands/coverage.md", example)
+    _write(tmp_path / "commands/coverage.md", SCHEMA_EXAMPLE)
 
     ctx = _make_context("")
 

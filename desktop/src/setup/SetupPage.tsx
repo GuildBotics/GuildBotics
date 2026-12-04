@@ -1,6 +1,6 @@
 import { href as repositoryHref, workspacePath, type Route } from "../repository/router/routes";
 import { useT } from "../repository/i18n";
-import { ErrorMessage, Loading } from "../repository/components/common";
+import { ErrorMessage, Loading, Notice, Person, Refusal } from "../repository/components/common";
 import { useMembers } from "../repository/query/hooks";
 import { keys as hostKeys } from "../repository/query/keys";
 import {
@@ -159,8 +159,11 @@ import type { MemberContext } from "./providers/types";
 import { DeviceSettings } from "./DeviceSettings";
 import { isBusyConfigSave, isStaleConfigSave } from "./configRevisions";
 import { EffortSettingsField, ToolSettingsField } from "./EffortSettingsField";
-import { AgentEnvironmentCard } from "./AgentEnvironmentCard";
-import { AgentEnvironmentDeclarationCard } from "./AgentEnvironmentDeclarationCard";
+import { AgentEnvironmentCard, agentToolLoginId, cliToolSettingId } from "./AgentEnvironmentCard";
+import {
+  AGENT_ENVIRONMENT_DECLARATION_ID,
+  AgentEnvironmentDeclarationCard,
+} from "./AgentEnvironmentDeclarationCard";
 import { EnvironmentImages } from "./EnvironmentImages";
 import { DeviceAccessCard, DocumentsCard } from "./GrantsCards";
 import { normalizeLanguage } from "../i18n";
@@ -482,13 +485,11 @@ export function SetupPage({
       : undefined,
   );
   const [focusMemberId] = useState(searchParams.get("person_id")?.trim() || undefined);
-  // The slot and card a system alert points at; each is a mount-time copy for
-  // the same reason as the member focus above. Whether the advanced settings
-  // open is read live, so a second alert link on the same page still opens them.
+  // Keep the initial slot while it is being edited. Section links can update
+  // the element or directory to reveal without remounting the settings page.
   const [focusSlot] = useState(searchParams.get("slot")?.trim() || undefined);
-  const [focusElement] = useState(searchParams.get("focus")?.trim() || undefined);
-  // A directory another screen sent here to be granted, for the focused card.
-  const [focusGrant] = useState(searchParams.get("grant")?.trim() || undefined);
+  const focusElement = searchParams.get("focus")?.trim() || undefined;
+  const focusGrant = searchParams.get("grant")?.trim() || undefined;
   const openAdvanced = searchParams.get("advanced") === "intelligence";
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [workspaceSwitching, setWorkspaceSwitching] = useState(false);
@@ -759,7 +760,9 @@ export function SetupPage({
         />
       )}
 
-      <div className="setup-layout">
+      <div
+        className={`setup-layout${!repositorySettings && activeSection === "environment" ? " setup-layout-environment" : ""}`}
+      >
         <SetupSectionNav
           active={repositorySettings ? null : activeSection}
           sections={coreSections}
@@ -794,6 +797,7 @@ export function SetupPage({
                 saving={saveMutation.isPending}
                 onSave={saveNow}
                 tools={cliTools}
+                focusElement={focusElement}
                 storedProviderKeys={storedProviderKeys}
                 providers={llmProviders.data ?? []}
               />
@@ -808,11 +812,9 @@ export function SetupPage({
                   manageImages={repository.owner}
                 />
               ) : (
-                <EnvironmentImages
-                  focusElement={focusElement}
-                  workspace={workspace}
-                  manageImages={repository.owner}
-                />
+                <Card p="lg">
+                  <EnvironmentImages workspace={workspace} manageImages={repository.owner} />
+                </Card>
               ))}
             {activeSection === "integrations" ? (
               <IntegrationsSection
@@ -1186,6 +1188,7 @@ function IntelligenceSection({
   saving,
   onSave,
   tools,
+  focusElement,
   storedProviderKeys,
   providers,
 }: {
@@ -1196,12 +1199,15 @@ function IntelligenceSection({
   saving: boolean;
   onSave: () => Promise<ConfigRevisions | null>;
   tools: EnvironmentToolStatus[];
+  focusElement?: string;
   storedProviderKeys: Record<string, boolean> | undefined;
   providers: LlmProviderInfo[];
 }) {
   const { t } = useTranslation();
-  const machine = useServerMachineLabel();
-  const selectedTool = tools.find((tool) => tool.name === form.values.cliAgent);
+  const hasFocusedTool = tools.some((tool) => cliToolSettingId(tool.name) === focusElement);
+  useEffect(() => {
+    if (focusElement && hasFocusedTool) scrollToElement(focusElement);
+  }, [focusElement, hasFocusedTool]);
   // The advanced editor writes different files from the basic settings above
   // it, but they are one screen to the user, so one button saves both.
   const saveAdvanced = useRef<AdvancedSave | null>(null);
@@ -1334,19 +1340,8 @@ function IntelligenceSection({
               tools={tools}
               isActive={(tool) => form.values.cliAgent === tool.name}
               onSelect={(tool) => form.setFieldValue("cliAgent", tool.name)}
+              linkToLogin={persisted}
             />
-            {persisted && selectedTool ? (
-              <Group justify="space-between" mt="xs">
-                <Badge color={cliToolStatusColor(selectedTool)} variant="light">
-                  {t(`setup.intelligence.environment.${cliToolStatusKey(selectedTool)}`, {
-                    machine,
-                  })}
-                </Badge>
-                <Anchor component={WorkspaceLink} to="/setup?section=environment" size="sm">
-                  {t("setup.intelligence.openEnvironment")}
-                </Anchor>
-              </Group>
-            ) : null}
           </Stack>
         </Card>
 
@@ -1428,7 +1423,7 @@ function AgentEnvironmentSection({
   } | null>(null);
   const draft = draftState?.key === sourceKey ? draftState.settings : source;
   const [declarationValid, setDeclarationValid] = useState(true);
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [invalidSave, setInvalidSave] = useState(false);
   const mutation = useMutation({
     mutationFn: updateIntelligenceConfig,
     onSuccess: (written, submitted) => {
@@ -1447,26 +1442,24 @@ function AgentEnvironmentSection({
       queryClient.invalidateQueries({ queryKey: ["project-config"] });
       queryClient.invalidateQueries({ queryKey: ["agent-environment-status"] });
       queryClient.invalidateQueries({ queryKey: ["system-alerts"] });
-      setSaveState("saved");
     },
-    onError: () => setSaveState("error"),
   });
   const updateDraft = (recipe: (current: AgentEnvironmentSettings) => AgentEnvironmentSettings) => {
-    setSaveState("idle");
+    if (!mutation.isPending) mutation.reset();
     setDraftState((current) => {
       const currentSettings = current?.key === sourceKey ? current.settings : source;
       return currentSettings ? { key: sourceKey, settings: recipe(currentSettings) } : current;
     });
   };
   const save = async () => {
-    if (!query.data || !draft) {
+    if (!query.data || !draft || mutation.isPending) {
       return;
     }
     if (!declarationValid) {
-      notifyInvalidAdvancedSave(t);
+      setInvalidSave(true);
       return;
     }
-    setSaveState("saving");
+    setInvalidSave(false);
     try {
       await mutation.mutateAsync({
         config_dir: query.data.config_dir,
@@ -1480,124 +1473,117 @@ function AgentEnvironmentSection({
     }
   };
 
+  const hasDraft = Boolean(draft);
   useEffect(() => {
-    if (focusElement && (status || draft)) {
+    if (
+      hasDraft &&
+      focusElement &&
+      (focusElement === AGENT_ENVIRONMENT_DECLARATION_ID || focusElement.startsWith("grants-"))
+    ) {
       scrollToElement(focusElement);
     }
-  }, [draft, focusElement, status]);
+  }, [focusElement, hasDraft]);
+
+  const images = manageImages ? <EnvironmentImages workspace={workspace} manageImages /> : null;
 
   return (
-    <Card withBorder radius="md" p="lg">
-      <PanelHeader
-        title={t("setup.agentEnvironment.title")}
-        subtitle={t("setup.agentEnvironment.subtitle", { machine })}
-        save={
-          draft
-            ? {
-                state: saveState,
-                saving: mutation.isPending,
-                onSave: () => void save(),
-              }
-            : undefined
-        }
-      />
-      <Stack mt="lg" gap="lg">
-        <EnvironmentScopeHeader
-          title={t("setup.agentEnvironment.currentDevice.title")}
-          description={t("setup.agentEnvironment.currentDevice.description")}
-          badge={t("setup.agentEnvironment.scope.device")}
-          device
+    <Stack gap="lg" className="agent-environment-settings">
+      <div className="setting-editor-header">
+        <Header
+          order={3}
+          grow
+          title={t("setup.agentEnvironment.title")}
+          description={t("setup.agentEnvironment.subtitle", { machine })}
+          action={
+            draft && (
+              <Group gap="xs" align="center" justify="flex-end">
+                {mutation.isSuccess && <Notice>{t("setup.save.saved")}</Notice>}
+                <Button size="xs" loading={mutation.isPending} onClick={() => void save()}>
+                  {t("setup.save.action")}
+                </Button>
+              </Group>
+            )
+          }
         />
-        <AgentEnvironmentCard
-          focusElement={focusElement}
-          workspace={workspace}
-          manageImages={manageImages}
-        />
+        {(mutation.isError || (invalidSave && !declarationValid)) && (
+          <Box mt="xs">
+            <Refusal>
+              {mutation.error
+                ? `${t("setup.agentEnvironment.saveError")} · ${mutation.error.message}`
+                : t("setup.agentEnvironment.invalidSave")}
+            </Refusal>
+          </Box>
+        )}
+      </div>
+      <Card p="lg" component="section" aria-labelledby="agent-environment-workspace-scope">
+        <Stack gap="lg">
+          <Header
+            order={3}
+            grow
+            title={
+              <span id="agent-environment-workspace-scope">
+                {t("setup.agentEnvironment.workspace.title")}
+              </span>
+            }
+            description={t("setup.agentEnvironment.workspace.description")}
+          />
+          {query.isLoading ? (
+            <Loading />
+          ) : query.error ? (
+            <ErrorMessage error={query.error} />
+          ) : draft ? (
+            <>
+              <AgentEnvironmentDeclarationCard
+                value={draft.declaration}
+                defaultImage={status?.image.default ?? ""}
+                onChange={(declaration) => updateDraft((current) => ({ ...current, declaration }))}
+                onValidityChange={setDeclarationValid}
+              >
+                {images}
+              </AgentEnvironmentDeclarationCard>
+              <DocumentsCard
+                documents={draft.shared.documents}
+                status={status?.access}
+                initialPath={focusElement === "grants-documents" ? focusGrant : undefined}
+                onChange={(documents) =>
+                  updateDraft((current) => ({
+                    ...current,
+                    shared: { ...current.shared, documents },
+                  }))
+                }
+              />
+            </>
+          ) : (
+            <Refusal>{t("setup.agentEnvironment.declarationMissing")}</Refusal>
+          )}
+          {!draft && images}
+        </Stack>
+      </Card>
 
-        <Divider />
-        <EnvironmentScopeHeader
-          title={t("setup.agentEnvironment.workspace.title")}
-          description={t("setup.agentEnvironment.workspace.description")}
-          badge={t("setup.agentEnvironment.scope.workspace")}
-        />
-        {query.isLoading ? (
-          <Text size="sm" c="dimmed">
-            {t("setup.agentEnvironment.loading")}
-          </Text>
-        ) : query.error ? (
-          <Alert color="danger" title={t("setup.agentEnvironment.loadError")}>
-            {query.error.message}
-          </Alert>
-        ) : draft ? (
-          <>
-            <AgentEnvironmentDeclarationCard
-              value={draft.declaration}
-              defaultImage={status?.image.default ?? ""}
-              onChange={(declaration) => updateDraft((current) => ({ ...current, declaration }))}
-              onValidityChange={setDeclarationValid}
-            />
-            <DocumentsCard
-              documents={draft.shared.documents}
-              status={status?.access}
-              initialPath={focusElement === "grants-documents" ? focusGrant : undefined}
-              onChange={(documents) =>
-                updateDraft((current) => ({
-                  ...current,
-                  shared: { ...current.shared, documents },
-                }))
-              }
-            />
-
-            <Divider />
-            <EnvironmentScopeHeader
-              title={t("setup.agentEnvironment.device.title")}
-              description={t("setup.agentEnvironment.device.description")}
-              badge={t("setup.agentEnvironment.scope.device")}
-              device
-            />
+      <Card p="lg" component="section" aria-labelledby="agent-environment-device-scope">
+        <Stack gap="lg">
+          <Header
+            order={3}
+            grow
+            title={
+              <span id="agent-environment-device-scope">
+                {t("setup.agentEnvironment.scope.device")}
+              </span>
+            }
+            badge={<ServerMachineBadge />}
+          />
+          <AgentEnvironmentCard focusElement={focusElement} />
+          {draft && (
             <DeviceAccessCard
               local={draft.local}
               status={status?.access}
               initialPath={focusElement === "grants-device" ? focusGrant : undefined}
               onChange={(local) => updateDraft((current) => ({ ...current, local }))}
             />
-          </>
-        ) : (
-          <Alert color="danger" title={t("setup.agentEnvironment.declarationMissing")} />
-        )}
-        {mutation.error ? (
-          <Alert color="danger" title={t("setup.agentEnvironment.saveError")}>
-            {mutation.error.message}
-          </Alert>
-        ) : null}
-      </Stack>
-    </Card>
-  );
-}
-
-function EnvironmentScopeHeader({
-  title,
-  description,
-  badge,
-  device = false,
-}: {
-  title: string;
-  description: string;
-  badge: string;
-  /** Whether the scope is the server machine's own, which the header names. */
-  device?: boolean;
-}) {
-  return (
-    <div>
-      <Group gap="xs">
-        <Title order={4}>{title}</Title>
-        <Badge variant="light">{badge}</Badge>
-        {device ? <ServerMachineBadge /> : null}
-      </Group>
-      <Text size="sm" c="dimmed">
-        {description}
-      </Text>
-    </div>
+          )}
+        </Stack>
+      </Card>
+    </Stack>
   );
 }
 
@@ -1844,11 +1830,13 @@ function DefaultCliAgentCards({
   isActive,
   onSelect,
   personId,
+  linkToLogin,
 }: {
   tools: EnvironmentToolStatus[];
   isActive: (tool: EnvironmentToolStatus) => boolean;
   onSelect?: (tool: EnvironmentToolStatus) => void;
   personId?: string;
+  linkToLogin?: boolean;
 }) {
   const { t } = useTranslation();
   const machine = useServerMachineLabel();
@@ -1856,25 +1844,36 @@ function DefaultCliAgentCards({
   return (
     <div className="option-card-grid">
       {tools.map((tool) => (
-        <OptionCard
-          key={tool.name}
-          label={tool.label}
-          active={isActive(tool)}
-          enabled={tool.provisioned}
-          statusColor={cliToolStatusColor(tool)}
-          statusText={t(`setup.intelligence.environment.${cliToolStatusKey(tool)}`, { machine })}
-          disabledTooltip={t("setup.intelligence.toolNotProvisionedTooltip")}
-          onSelect={onSelect ? () => onSelect(tool) : undefined}
-          detail={
-            personId && turns.data ? (
-              <CliAgentLastTurnDetails
-                turn={turns.data.find(
-                  (turn) => turn.person_id === personId && turn.agent === tool.name,
-                )}
-              />
-            ) : null
-          }
-        />
+        <div key={tool.name} id={linkToLogin ? cliToolSettingId(tool.name) : undefined}>
+          <OptionCard
+            label={tool.label}
+            active={isActive(tool)}
+            enabled={tool.provisioned}
+            statusColor={cliToolStatusColor(tool)}
+            statusText={t(`setup.intelligence.environment.${cliToolStatusKey(tool)}`, { machine })}
+            disabledTooltip={t("setup.intelligence.toolNotProvisionedTooltip")}
+            onSelect={onSelect ? () => onSelect(tool) : undefined}
+            detail={
+              personId && turns.data ? (
+                <CliAgentLastTurnDetails
+                  turn={turns.data.find(
+                    (turn) => turn.person_id === personId && turn.agent === tool.name,
+                  )}
+                />
+              ) : null
+            }
+          />
+          {linkToLogin && (
+            <Anchor
+              component={WorkspaceLink}
+              to={`/setup?section=environment&focus=${encodeURIComponent(agentToolLoginId(tool.name))}`}
+              size="sm"
+              aria-label={t("setup.intelligence.toolLoginLink", { tool: tool.label })}
+            >
+              {t("setup.intelligence.openEnvironment")}
+            </Anchor>
+          )}
+        </div>
       ))}
     </div>
   );
@@ -3899,16 +3898,13 @@ function MembersSection({
             {displayedMembers.map((member) => (
               <Group key={member.person_id} role="listitem" justify="space-between" gap="xs">
                 <Group gap="xs" align="center">
-                  <Avatar
-                    src={memberAvatarUrl(member.person_id, avatarTimestamp)}
-                    size="sm"
-                    radius="xl"
-                  >
-                    {member.name.substring(0, 2).toUpperCase()}
-                  </Avatar>
-                  <Text size="sm" truncate>
-                    {member.name} ({member.person_id})
-                  </Text>
+                  <Person
+                    name={member.person_id}
+                    displayName={member.name}
+                    avatarUrl={memberAvatarUrl(member.person_id, avatarTimestamp)}
+                    kind={member.person_type === "agent" ? "agent" : undefined}
+                    size={26}
+                  />
                   <AccountBadges member={hostMemberOf(member)} />
                   {member.person_type !== "human" ? (
                     <MemberEnvironmentBadge

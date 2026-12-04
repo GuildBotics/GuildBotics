@@ -442,7 +442,7 @@ describe("App", () => {
         setting,
       });
     expect(device("runtime")).toBe("/setup?section=environment&focus=agent-environment-runtime");
-    expect(device("image")).toBe("/setup?section=environment&focus=agent-environment-image");
+    expect(device("image")).toBe("/setup?section=environment&focus=agent-environment-image-status");
     expect(device("snapshot")).toBe("/setup?section=environment&focus=agent-environment-snapshot");
     expect(device("building")).toBe("/setup?section=environment&focus=agent-environment-snapshot");
     expect(device("filesystem")).toBe("/setup?section=environment&focus=grants-device");
@@ -459,7 +459,7 @@ describe("App", () => {
         command: "",
         setting: "image_differs",
       }),
-    ).toBe("/setup?section=environment&focus=agent-environment-image");
+    ).toBe("/setup?section=environment&focus=agent-environment-image-status");
     // One tool: its own row in the card.
     expect(
       systemAlertSetupTarget({

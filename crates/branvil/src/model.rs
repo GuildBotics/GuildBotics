@@ -356,12 +356,37 @@ pub struct TicketLink {
     pub local: Option<(String, u64)>,
 }
 
+/// The upstream PR's single-line title and nonblank Markdown description.
+/// Publication rewrites references and appends linked issues before sending.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PublicPullText {
+    pub title: String,
+    pub body: String,
+}
+
+/// Provenance of the already-composed fields copied from a published PR.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ImportedPublicText {
+    pub title: bool,
+    pub body: Option<ImportedPublicBody>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ImportedPublicBody {
+    pub issue_lines: Vec<String>,
+    /// The last sent body matches the old source with these lines appended.
+    pub has_generated_footer: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Pull {
     pub repo: String,
     pub number: u64,
     pub title: String,
     pub body: String,
+    pub public_text: Option<PublicPullText>,
+    pub public_text_imported: Option<ImportedPublicText>,
     pub state: String,
     pub merged: bool,
     pub draft: bool,
@@ -467,7 +492,7 @@ pub struct LandingReason {
 }
 
 /// A pull request published to the upstream host, and what Branvil last sent
-/// to it (`docs/architecture.md`, "Upstream").
+/// to it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Published {
     /// Where it was published: the provider and the repository there. It stays
@@ -484,6 +509,9 @@ pub struct Published {
     pub state: String,
     /// The commit Branvil last pushed to the host's branch.
     pub pushed: Option<String>,
+    /// The head the host last confirmed was ready to merge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mergeable_head: Option<String>,
     /// The publication gate or the base used when sending a revised head.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pushed_checks: Option<PushedChecks>,
@@ -540,8 +568,14 @@ impl HostCheck {
 }
 
 impl Published {
-    /// Gives the host `secs` from now to register checks of `pushed`.
+    pub fn can_merge(&self) -> bool {
+        self.state == "open" && self.pushed.is_some() && self.pushed == self.mergeable_head
+    }
+
+    /// Invalidates the last merge verdict after a PR event and gives the host
+    /// `secs` from now to register checks of `pushed` for display.
     pub fn await_checks(&mut self, secs: u64) {
+        self.mergeable_head = None;
         self.checks_registered_by = Some(crate::util::format_time(
             chrono::Utc::now() + chrono::Duration::seconds(secs as i64),
         ));

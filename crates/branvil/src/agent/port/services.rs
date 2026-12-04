@@ -216,12 +216,14 @@ pub struct CreatePullRequest {
     pub base: String,
     pub title: String,
     pub body: String,
+    pub public_text: Option<crate::api::pulls::PublicPullText>,
     pub draft: bool,
     pub tickets: Vec<TicketLink>,
 }
 #[derive(Clone, Debug, Default)]
 pub struct UpdatePullRequest {
     pub body: Option<String>,
+    pub public_text: Option<crate::api::pulls::PublicPullText>,
     pub title: Option<String>,
     pub tickets: Option<Vec<TicketLink>>,
 }

@@ -109,6 +109,7 @@ export function PullView({
   if (pull.isPending) return <Loading />;
   if (pull.isError) return <ErrorMessage error={pull.error} />;
   const pr = pull.data;
+  const isOpen = pr.state === "open";
   const checkContext = repository.data
     ? { base: pr.base, defaultBranch: repository.data.default_branch }
     : undefined;
@@ -194,18 +195,89 @@ export function PullView({
           </>
         }
         action={
-          <Stack gap="xs" align="flex-end">
-            <ReviewersPicker
-              people={people}
-              states={pr.review_states}
-              author={pr.author}
-              disabled={pr.state !== "open" || reviewer.isPending}
-              onToggle={(name, request) => reviewer.mutate({ name, request })}
-            />
-            {reviewer.isError && <ErrorMessage error={reviewer.error} />}
-          </Stack>
+          <Group gap="xs" justify="flex-end" align="flex-start" maw="min(24rem, 50vw)">
+            <Stack gap="xs" align="flex-end" maw="10rem">
+              <ReviewersPicker
+                people={people}
+                states={pr.review_states}
+                author={pr.author}
+                disabled={!isOpen || reviewer.isPending}
+                onToggle={(name, request) => reviewer.mutate({ name, request })}
+              />
+              {reviewer.isError && <ErrorMessage error={reviewer.error} />}
+            </Stack>
+            {!pr.merged && (
+              <Group
+                gap="xs"
+                justify="flex-end"
+                align="flex-start"
+                component="section"
+                aria-label={t("pull.otherActions")}
+                id={PULL_ACTIONS_FRAGMENT}
+                tabIndex={-1}
+              >
+                {isOpen && !pr.draft && (
+                  <Stack gap="xs" align="flex-end" maw="10rem">
+                    <Button
+                      variant="default"
+                      onClick={() => setDraft.mutate(true)}
+                      disabled={setDraft.isPending}
+                    >
+                      {t("pull.markDraft")}
+                    </Button>
+                    {setDraft.isError && setDraft.variables === true && (
+                      <ErrorMessage error={setDraft.error} />
+                    )}
+                  </Stack>
+                )}
+                <Stack gap="xs" align="flex-end" maw="10rem">
+                  <Button
+                    color={isOpen ? "danger" : undefined}
+                    variant={isOpen ? undefined : "default"}
+                    onClick={() => closeReopen.mutate(isOpen)}
+                    disabled={closeReopen.isPending}
+                  >
+                    {isOpen ? t("pull.close") : t("pull.reopen")}
+                  </Button>
+                  {closeReopen.isError && closeReopen.variables === isOpen && (
+                    <ErrorMessage error={closeReopen.error} />
+                  )}
+                </Stack>
+              </Group>
+            )}
+          </Group>
         }
       />
+
+      {isOpen &&
+        (repository.data ? (
+          <LandingJourney
+            pull={pr}
+            repo={repository.data}
+            onOpenFiles={(focus) => setFilesOpen({ focus })}
+            onOpenCheck={(c) => setCheck(drawerTarget(c))}
+            readyAction={
+              pr.draft && (
+                <Stack gap={4} align="flex-start">
+                  <Button
+                    size="xs"
+                    onClick={() => setDraft.mutate(false)}
+                    loading={setDraft.isPending}
+                  >
+                    {t("pull.markReady")}
+                  </Button>
+                  {setDraft.isError && setDraft.variables === false && (
+                    <ErrorMessage error={setDraft.error} />
+                  )}
+                </Stack>
+              )
+            }
+          />
+        ) : repository.isError ? (
+          <ErrorMessage error={repository.error} />
+        ) : (
+          <Loading />
+        ))}
 
       <Post
         head={
@@ -247,73 +319,14 @@ export function PullView({
         <Tickets key={pr.url} pull={pr} />
       </Post>
 
-      {pr.state === "open" &&
-        (repository.data ? (
-          <LandingJourney
-            pull={pr}
-            repo={repository.data}
-            onOpenFiles={(focus) => setFilesOpen({ focus })}
-            onOpenCheck={(c) => setCheck(drawerTarget(c))}
-            readyAction={
-              pr.draft && (
-                <Stack gap={4} align="flex-start">
-                  <Button
-                    size="xs"
-                    onClick={() => setDraft.mutate(false)}
-                    loading={setDraft.isPending}
-                  >
-                    {t("pull.markReady")}
-                  </Button>
-                  {setDraft.isError && <ErrorMessage error={setDraft.error} />}
-                </Stack>
-              )
-            }
-          />
-        ) : repository.isError ? (
-          <ErrorMessage error={repository.error} />
-        ) : (
-          <Loading />
-        ))}
-
       <ChecksCard repo={repo} pull={pr} onOpen={(c) => setCheck(drawerTarget(c))} />
 
-      {pr.state === "open" &&
+      {isOpen &&
         (repository.data?.upstream && pr.base === repository.data.default_branch ? (
           <PublishCard pull={pr} repo={repository.data} upstream={repository.data.upstream} />
         ) : repository.data ? (
           <MergeCard pull={pr} repo={repository.data} />
         ) : null)}
-
-      {!pr.merged && (
-        <Group
-          justify="flex-end"
-          gap="xs"
-          component="section"
-          aria-label={t("pull.otherActions")}
-          id={PULL_ACTIONS_FRAGMENT}
-          tabIndex={-1}
-        >
-          {closeReopen.isError && <ErrorMessage error={closeReopen.error} />}
-          {!pr.draft && setDraft.isError && <ErrorMessage error={setDraft.error} />}
-          {pr.state === "open" && !pr.draft && (
-            <Button
-              variant="default"
-              onClick={() => setDraft.mutate(true)}
-              disabled={setDraft.isPending}
-            >
-              {t("pull.markDraft")}
-            </Button>
-          )}
-          <Button
-            color={pr.state === "open" ? "danger" : undefined}
-            variant={pr.state === "open" ? undefined : "default"}
-            onClick={() => closeReopen.mutate(pr.state === "open")}
-            disabled={closeReopen.isPending}
-          >
-            {pr.state === "open" ? t("pull.close") : t("pull.reopen")}
-          </Button>
-        </Group>
-      )}
 
       <Conversation
         pull={pr}

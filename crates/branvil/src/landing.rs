@@ -98,14 +98,11 @@ pub(crate) fn next(
             None,
         )
     } else if let Some(x) = x.filter(|x| x.number.is_some() && x.pushed.as_deref() == Some(head)) {
-        (
-            if x.checks_passed() {
-                "owner_merge_host"
-            } else {
-                "host_checks"
-            },
-            detail,
-        )
+        if x.can_merge() && following.error.is_none() {
+            ("owner_merge_host", detail)
+        } else {
+            ("host_checks", detail.or_else(|| following.error.clone()))
+        }
     } else {
         ("publishing", detail)
     };
@@ -258,6 +255,25 @@ pub(crate) async fn conditions(
     if let Some(up) = &repo.upstream
         && p.base == repo.default_branch
     {
+        let at = crate::upstream::Place {
+            app,
+            repo,
+            host: app.upstream.hosts.get(&up.provider)?,
+            setting: up,
+        };
+        let (title, body) = crate::upstream::compose(at, p).await?;
+        let already_sent = published(repo, p).is_some_and(|x| {
+            x.number.is_some()
+                && x.stopped.is_none()
+                && x.sent_title == title
+                && x.sent_body == body
+        });
+        if !already_sent
+            && let Err(error) =
+                crate::upstream::check_composed_text(p, &title, &body, &app.base_url)
+        {
+            out.push(reason(error.code, error.message));
+        }
         let (author, provider) = (p.author.clone(), up.provider.clone());
         let account = app
             .store
@@ -328,7 +344,9 @@ pub(crate) async fn conditions(
             "A statement awaits the author's answer.",
         ));
     }
-    if let Some(x) = published(repo, p).filter(|x| x.pushed.as_deref() == Some(head)) {
+    if let Some(x) =
+        published(repo, p).filter(|x| x.pushed.as_deref() == Some(head) && !x.can_merge())
+    {
         let jobs: Vec<_> = x
             .checks
             .iter()
@@ -410,7 +428,7 @@ pub async fn sweep_repo(app: &App, repo: &Repo) -> AppResult<()> {
                 e.told.push("conflict".into());
                 save(&app, &repo, e.clone(), Some(body)).await?;
             }
-            if let Some(x) = published(&repo, &p).filter(|x| x.pushed.as_deref() == Some(head)) {
+            if let Some(x) = published(&repo, &p).filter(|x| x.pushed.as_deref() == Some(head) && !x.can_merge()) {
                 let failed: Vec<_> = x.checks.iter().filter(|c| c.status == "completed" && !c.succeeded() && !e.told.contains(&format!("host:{}", c.name))).collect();
                 if !failed.is_empty() {
                     let body = format!("Checks on {} failed.\n\nHead: `{head}`\n\n{}\n\nPush a head that fixes them. If a failure was intermittent, the owner can re-run it on the host.", app.upstream.host_name(&x.provider), failed.iter().map(|c| format!("- {}: {}", c.name, c.url.as_deref().unwrap_or("no log available"))).collect::<Vec<_>>().join("\n"));
@@ -823,7 +841,12 @@ mod tests {
             "conditions"
         );
         p.upstream = Some(publication());
+        assert_eq!(n(&r, &p, &e, &f, &[]), "host_checks");
+        p.upstream.as_mut().unwrap().mergeable_head = Some("head".into());
         assert_eq!(n(&r, &p, &e, &f, &[]), "owner_merge_host");
+        f.error = Some("could not read the upstream".into());
+        assert_eq!(n(&r, &p, &e, &f, &[]), "host_checks");
+        f.error = None;
         p.upstream.as_mut().unwrap().await_checks(60);
         assert_eq!(n(&r, &p, &e, &f, &[]), "host_checks");
         p.upstream.as_mut().unwrap().stopped = Some("stopped".into());

@@ -1,12 +1,13 @@
 // How a pull request lands: merged here, or, in a repository with an upstream,
 // published to the upstream host and merged there by people.
 
-import { Button, Card, Group, Stack, Text } from "@mantine/core";
+import { Button, Card, Group, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CloudUpload, GitMerge, Users } from "lucide-react";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
-import type { Published, PullRequest, Repository, Upstream } from "../../api/types";
+import type { Published, PublicPullText, PullRequest, Repository, Upstream } from "../../api/types";
 import {
   ErrorMessage,
   errorText,
@@ -17,7 +18,8 @@ import {
   StateBadge,
 } from "../../components/common";
 import { useT, type Translate } from "../../i18n";
-import { usePublishPreview } from "../../query/hooks";
+import { usePublishPreview, useSession } from "../../query/hooks";
+import { EditPencil } from "../../components/Editable";
 import { keys } from "../../query/keys";
 import { Header } from "../../../ui/Header";
 
@@ -117,6 +119,91 @@ function PublishedState({ publication: x }: { publication: Published }) {
   );
 }
 
+function PublicTextEditor({ pull }: { pull: PullRequest }) {
+  const t = useT();
+  const me = useSession().data?.me;
+  const canEdit = me?.kind === "owner" || me?.name === pull.author;
+  const client = useQueryClient();
+  const [draft, setDraft] = useState<(PublicPullText & { revision: number }) | null>(null);
+  const update = useMutation({
+    mutationFn: ({ revision, ...public_text }: PublicPullText & { revision: number }) =>
+      api.pulls.update(pull.repository, pull.number, { revision, public_text }),
+    onSuccess: (updated) => {
+      client.setQueryData(keys.pull(pull.repository, pull.number), updated);
+      void client.invalidateQueries({ queryKey: keys.pull(pull.repository, pull.number) });
+      setDraft(null);
+    },
+  });
+  const start = () => {
+    update.reset();
+    setDraft({
+      title: pull.public_text?.title ?? "",
+      body: pull.public_text?.body ?? "",
+      revision: pull.revision,
+    });
+  };
+  return (
+    <Stack gap="xs">
+      <Group justify="space-between">
+        <Text component="h5" size="sm" fw={700}>
+          {t("publish.publicText")}
+        </Text>
+        {canEdit && !draft && <EditPencil label={t("publish.editPublicText")} onClick={start} />}
+      </Group>
+      {draft ? (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (draft.title.trim() && draft.body.trim() && !update.isPending) update.mutate(draft);
+          }}
+        >
+          <Stack gap="xs">
+            <TextInput
+              label={t("publish.publicTitle")}
+              value={draft.title}
+              onChange={(event) => setDraft({ ...draft, title: event.currentTarget.value })}
+              required
+            />
+            <Textarea
+              label={t("publish.publicBody")}
+              value={draft.body}
+              onChange={(event) => setDraft({ ...draft, body: event.currentTarget.value })}
+              required
+              autosize
+              minRows={3}
+              maxRows={10}
+            />
+            {update.isError && <ErrorMessage error={update.error} />}
+            <Group justify="flex-end">
+              <Button variant="default" onClick={() => setDraft(null)} disabled={update.isPending}>
+                {t("common.cancel")}
+              </Button>
+              <Button
+                type="submit"
+                loading={update.isPending}
+                disabled={!draft.title.trim() || !draft.body.trim()}
+              >
+                {t("common.save")}
+              </Button>
+            </Group>
+          </Stack>
+        </form>
+      ) : pull.public_text ? (
+        <div className="preview">
+          <Text fw={700} style={{ overflowWrap: "anywhere" }}>
+            {pull.public_text.title}
+          </Text>
+          <pre>{pull.public_text.body || t("common.notProvided")}</pre>
+        </div>
+      ) : (
+        <Text size="sm" c="dimmed">
+          {t("common.notProvided")}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
 /**
  * Pull requests targeting the default branch of an upstream repository merge on the host:
  * this says why, shows exactly what publishing posts there and as whom, and
@@ -168,16 +255,23 @@ export function PublishCard({
           })}
         </Text>
         {x && <PublishedState publication={x} />}
+        <PublicTextEditor key={pull.url} pull={pull} />
         {!published &&
           (preview.isError ? (
             <ErrorMessage error={preview.error} />
           ) : p ? (
             <figure className="preview" aria-label={t("publish.preview")} style={{ margin: 0 }}>
-              <Text size="xs" c="dimmed">
-                {t("publish.preview")}
-              </Text>
-              <Text fw={700}>{p.title}</Text>
-              <pre>{p.body || t("common.notProvided")}</pre>
+              {pull.public_text && (
+                <>
+                  <Text size="xs" c="dimmed">
+                    {t("publish.preview")}
+                  </Text>
+                  <Text fw={700} style={{ overflowWrap: "anywhere" }}>
+                    {p.title}
+                  </Text>
+                  <pre>{p.body || t("common.notProvided")}</pre>
+                </>
+              )}
               {p.login ? (
                 <Group gap={6}>
                   <Users size={14} color="var(--mantine-color-dimmed)" />

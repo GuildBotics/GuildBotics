@@ -1,6 +1,6 @@
 //! The provider boundary: everything that knows an upstream code host. The
 //! rest of `upstream/` talks to a host only through `Host` and the neutral
-//! types here (`docs/architecture.md`, "The provider boundary").
+//! types here.
 
 use std::fmt;
 
@@ -59,6 +59,8 @@ pub struct HostPull {
     pub state: PullState,
     /// The head the host reports for this pull request.
     pub head_sha: Option<String>,
+    /// Whether the host reports this pull and head as ready to merge.
+    pub can_merge: bool,
     /// The commit the merge made, once merged.
     pub merge_sha: Option<String>,
     pub merged_at: Option<String>,
@@ -73,8 +75,7 @@ pub enum AlertState {
     Dismissed,
 }
 
-/// A dependency vulnerability the host reports for a repository
-/// (`docs/api.md`, "Dependency alerts").
+/// A dependency vulnerability the host reports for a repository.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DependencyAlert {
     pub id: String,

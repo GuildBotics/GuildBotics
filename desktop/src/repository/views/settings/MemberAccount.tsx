@@ -19,7 +19,8 @@ import {
   ErrorMessage,
   Loading,
   MASKED_SECRET,
-  MemberAvatar,
+  Person,
+  usePersonLabel,
   StateBadge,
   Time,
 } from "../../components/common";
@@ -86,10 +87,14 @@ export function OtherAccounts({ members }: { members: Member[] }) {
         {members.map((m) => (
           <div key={m.name} role="listitem">
             <div className="setting-row">
-              <MemberAvatar name={m.name} kind={m.kind} size={26} />
-              <Text span size="sm" className="setting-row-name">
-                {m.display_name ? `${m.display_name} (${m.name})` : m.name}
-              </Text>
+              <Person
+                name={m.name}
+                displayName={m.display_name}
+                kind={m.kind}
+                avatarUrl={m.avatar_url ?? null}
+                size={26}
+                className="setting-row-name"
+              />
               <AccountBadges member={m} />
               <StateBadge>{t(`member.kind.${m.kind}`)}</StateBadge>
               <Button
@@ -123,11 +128,13 @@ function Reviewers({ member }: { member: Member }) {
       api.members.setReviewer(member.name, name, on),
     onSettled: () => void client.invalidateQueries({ queryKey: keys.members(), exact: true }),
   });
-  const names = member.reviewers.join(", ");
+  const personLabel = usePersonLabel();
+  const names = member.reviewers.map((name) => personLabel(name, true)).join(", ");
+  const label = personLabel(member.name);
   return (
     <Stack gap="sm">
       <Text size="sm" c="var(--color-text-subtle)">
-        {t("member.reviewersExplain", { name: member.name })}
+        {t("member.reviewersExplain", { name: label })}
       </Text>
       <Group gap="sm">
         <PeopleToggle
@@ -136,17 +143,19 @@ function Reviewers({ member }: { member: Member }) {
           shown={member.reviewers}
           on={(name) => member.reviewers.includes(name)}
           label={t("member.reviewersTrigger", {
-            name: member.name,
+            name: label,
             names: names || t("member.reviewersNobody"),
           })}
-          help={t("member.reviewersHelp", { name: member.name })}
+          help={t("member.reviewersHelp", { name: label })}
           onToggle={(name, on) => toggle.mutate({ name, on })}
           disabled={toggle.isPending}
           position="bottom-start"
         />
-        <Text size="sm" c={names ? undefined : "dimmed"}>
-          {names || t("member.reviewersNone")}
-        </Text>
+        {!names && (
+          <Text size="sm" c="dimmed">
+            {t("member.reviewersNone")}
+          </Text>
+        )}
       </Group>
       {toggle.isError && <ErrorMessage error={toggle.error} />}
     </Stack>

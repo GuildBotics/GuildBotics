@@ -25,3 +25,6 @@ ja:
   stopped: コードホストは停止しています。
   start_failed: コードホストを起動できませんでした。
   ambiguous_base: "同じ head の open PR が複数あります。--base で対象を選んでください。"
+  public_text_missing: "上流があるリポジトリでプルリクエストを作成するには、公開用のタイトルと本文を指定してください。"
+  public_title_invalid: "公開用のタイトルは1行で入力してください。"
+  public_text_author: "公開用の文面を編集できるのは、プルリクエストの作者かオーナーです。"

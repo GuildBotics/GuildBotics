@@ -239,6 +239,7 @@ impl Context {
         let next = self
             .c
             .create_pull_request(CreatePullRequest {
+                public_text: None,
                 repository: REPO.into(),
                 head: "next".into(),
                 base: String::new(),
@@ -296,6 +297,7 @@ async fn merge_closes_ticket() {
     let ticket = create(t.as_ref(), "Merge closes this").await;
     let pr = c
         .create_pull_request(CreatePullRequest {
+            public_text: None,
             repository: REPO.into(),
             head: "feature".into(),
             base: String::new(),
@@ -380,6 +382,71 @@ async fn dependency_alerts() {
     f.stop().await;
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn member_pr_creation_requires_public_text_for_an_upstream_repository() {
+    use branvil::api::pulls::PublicPullText;
+
+    let f = Context::new().await;
+    let (git, main, remote) = f.git().await;
+    alerts::set_upstream(&f.alert_host, &f.base, &f.owner_token, &main).await;
+    let head = git.commit(&main, "feature", "change");
+    git.push(&remote, &head, "topic", "owner", &f.owner_token);
+    let mut request = CreatePullRequest {
+        repository: REPO.into(),
+        head: "topic".into(),
+        base: "main".into(),
+        title: "Internal title".into(),
+        body: "Private review notes".into(),
+        public_text: None,
+        draft: true,
+        tickets: vec![],
+    };
+    let error = f.c.create_pull_request(request.clone()).await.unwrap_err();
+    assert_eq!(
+        error.translation_key(),
+        "integrations.branvil.api.public_text_missing"
+    );
+    assert!(
+        f.c.open_pull_requests(REPO, "topic")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let mut public_text = PublicPullText {
+        title: "Public title".into(),
+        body: "Explain the change.".into(),
+    };
+    request.public_text = Some(public_text.clone());
+    let created = f.c.create_pull_request(request.clone()).await.unwrap();
+    assert!(created.created);
+    assert_eq!(created.written.view.public_text, Some(public_text.clone()));
+
+    public_text.body = "Explain the fix.".into();
+    let url = created.written.target.url;
+    let update = UpdatePullRequest {
+        public_text: Some(public_text.clone()),
+        ..Default::default()
+    };
+    assert_eq!(
+        f.other_code
+            .update_pull_request(&url, update.clone())
+            .await
+            .unwrap_err()
+            .translation_key(),
+        "integrations.branvil.api.public_text_author",
+    );
+    let edited = f.c.update_pull_request(&url, update).await.unwrap();
+    assert_eq!(edited.view.public_text, Some(public_text.clone()));
+    assert_eq!(edited.view.body, "Private review notes");
+
+    request.public_text = None;
+    let reused = f.c.create_pull_request(request).await.unwrap();
+    assert!(!reused.created);
+    assert_eq!(reused.written.view.public_text, Some(public_text));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn empty_runner_queue() {
     let f = Context::new().await;
     let Context { base, runner, .. } = &f;
@@ -413,6 +480,7 @@ async fn artifacts_and_stale_head() {
     );
     let next = c
         .create_pull_request(CreatePullRequest {
+            public_text: None,
             repository: REPO.into(),
             head: "next".into(),
             base: String::new(),
@@ -589,6 +657,7 @@ async fn code_open_order() {
     );
     let first = c
         .create_pull_request(CreatePullRequest {
+            public_text: None,
             repository: REPO.into(),
             head: "contract-order".into(),
             base: "main".into(),

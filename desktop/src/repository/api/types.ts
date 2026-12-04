@@ -1,4 +1,4 @@
-// Shapes of the Branvil HTTP API v1 (docs/api.md). Only the fields the GUI
+// Shapes of the Branvil HTTP API v1. Only the fields the GUI
 // reads are typed; the service may send more.
 
 export interface Page<T> {
@@ -101,6 +101,7 @@ export interface Commit {
   sha: string;
   message: string;
   author: string;
+  author_member?: string | null;
   authored_at: string;
   parents: string[];
 }
@@ -109,6 +110,7 @@ export interface Commit {
 export interface PullCommit {
   sha: string;
   author: string;
+  author_member?: string | null;
   committed_at: string;
   subject: string;
 }
@@ -241,6 +243,11 @@ export interface Unanswered {
   url: string;
 }
 
+export interface PublicPullText {
+  title: string;
+  body: string;
+}
+
 export interface PullRequest {
   repair: boolean;
   url: string;
@@ -249,6 +256,7 @@ export interface PullRequest {
   label: string;
   title: string;
   body: string;
+  public_text: PublicPullText | null;
   state: "open" | "closed";
   merged: boolean;
   draft: boolean;
@@ -481,7 +489,7 @@ export interface Check {
   expected_secs?: number;
 }
 
-/** The checks of one commit (docs/api.md, "Checks"). */
+/** The checks of one commit. */
 export interface CheckSet {
   checks: Check[];
   checks_expected: boolean;
@@ -775,6 +783,7 @@ export interface Release {
   sha: string;
   title: string;
   author: string;
+  author_member?: string | null;
   authored_at: string;
 }
 export interface Releases {
@@ -793,6 +802,7 @@ export interface VerificationCommit {
   sha: string;
   title: string;
   author: string;
+  author_member?: string | null;
   authored_at: string;
   mark: "verified" | "verifying" | "failed" | null;
 }

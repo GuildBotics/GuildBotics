@@ -255,6 +255,9 @@ export function LandingJourney({
         );
       case "already_in_base":
         return closeLink;
+      case "public_text_missing":
+      case "public_text_hub_links":
+        return landingLink;
       case "publish_requirements":
         return (
           <Anchor

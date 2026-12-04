@@ -26,8 +26,7 @@
 # newer than any restored output, so
 # Cargo rebuilds the workspace's crates and reuses only the dependencies.
 # Incremental data would save little of that rebuild and fill the cache
-# (CARGO_INCREMENTAL=0; measured in crates/branvil/docs/performance.md,
-# "Branvil's own pipeline").
+# (CARGO_INCREMENTAL=0).
 # Every job that builds with Cargo empties the image's RUSTC_WRAPPER: the jobs
 # build without sccache, which only the members' commands use, until ticket
 # #123's measurements decide otherwise.
@@ -38,10 +37,10 @@
 # units across all Cargo builds in the job, and crates absent from Cargo.lock.
 
 # Releases are tags Branvil makes on verified commits of main; the Hub's
-# automatic update follows them (docs/hub-server.md). At each time below,
+# automatic update follows them. At each time below,
 # Branvil releases every commit schema-raise marked as a release point, oldest
 # first, then the newest verified commit, so the Hub upgrades its storage one
-# step at a time (crates/branvil/docs/ci.md, "Releases").
+# step at a time.
 [release]
 schedule = ["08:00", "12:00", "18:00"]
 time_zone = "Asia/Tokyo"
@@ -52,7 +51,7 @@ required = true
 paths = [
   "guildbotics/**", "tests/**", "scripts/**", ".cargo/**", "wire/**",
   "records/golden/**", "skills/guildbotics/**", ".agents/skills/**", ".claude/skills/**",
-  "docs/custom_command_guide.*.md", "docker/agent-environment/cargo-wrapper.sh",
+  "docker/agent-environment/cargo-wrapper.sh",
   "rust-toolchain.toml",
   "pyproject.toml", "uv.lock", ".python-version", "AGENTS.md", "README.md",
   "LICENSE", "third_party_licenses/**", ".gitattributes", ".gitignore", ".guildbotics-ci.toml",
@@ -101,7 +100,7 @@ timeout_secs = 300
 name = "markdown-links"
 required = true
 image = "guildbotics/agent-environment:dev"
-commands = ["lychee --no-progress --scheme file --include-fragments --extensions md './*.md' docs desktop skills crates"]
+commands = ["lychee --no-progress --scheme file --include-fragments --extensions md './*.md' desktop skills crates"]
 timeout_secs = 300
 
 [[jobs]]
@@ -260,7 +259,7 @@ post_merge = true
 # 1024 MiB of command headroom, this requires an 8224 MiB VM, so only the
 # Linux runner uses RAM. The black-box tests already peak near 6 GiB on disk.
 ram_workspace = { paths = ["target"], max_mib = 7200 }
-paths = ["crates/**", "guildbotics/**", "skills/guildbotics/**", "tests/blackbox/**", "tests/integration/**", "tests/conftest.py", "docs/cli_reference.md", "pyproject.toml", "uv.lock", "Cargo.toml", "Cargo.lock", "rust-toolchain*", ".cargo/**"]
+paths = ["crates/**", "guildbotics/**", "skills/guildbotics/**", "tests/blackbox/**", "tests/integration/**", "tests/conftest.py", "pyproject.toml", "uv.lock", "Cargo.toml", "Cargo.lock", "rust-toolchain*", ".cargo/**"]
 image = "guildbotics/agent-environment:dev"
 commands = ['''
 set -eu
@@ -271,7 +270,6 @@ python3 .cargo/ci-cache.py run cargo build --locked -p gb-server --example brows
 python3 .cargo/ci-cache.py run cargo build --locked -p gb-environment --example worktree-transfer
 python3 .cargo/ci-cache.py run cargo build --locked -p gb-base --example worktree-list
 python3 .cargo/ci-cache.py run cargo build --locked -p guildbotics
-target/debug/guildbotics generate-cli-reference --check
 export GUILDBOTICS_BLACKBOX_CLI="$PWD/target/debug/guildbotics"
 export GUILDBOTICS_BLACKBOX_MEMBER_CLI="$PWD/target/debug/examples/browser-test-server"
 export GUILDBOTICS_BLACKBOX_SERVER="$PWD/target/debug/examples/browser-test-server"

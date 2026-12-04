@@ -51,7 +51,6 @@ en:
   attachment_name: "Attachment has no safe file name."
   attachment_upload_read: "Could not read the image. Pass a readable file with --file."
   attachment_upload_size: "A ticket image may be at most 10 MiB."
-  catalog_command_missing: "No entry in the member capability catalog for this command."
   chat_channel_missing: "Chat channel was not found. %{name}"
   chat_channel_required: "Either channel_id or channel_name is required."
   chat_message_required: "A message id or message URL is required."
@@ -116,3 +115,5 @@ en:
   ticket_order: "Changing the ticket order"
   ticket_order_conflict: "Use only one of --before and --after."
   ticket_order_workflow: "Ticket order can only be changed in an interactive session."
+  public_content_json: "With --content-json, pass a JSON object with body and/or public_body strings."
+  public_content_pair: "Provide --public-title and public_body together. Use --content-json to pass public_body."

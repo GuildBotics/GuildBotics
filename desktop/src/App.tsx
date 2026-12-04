@@ -6,7 +6,7 @@ import {
   ErrorMessage,
   errorText,
   Loading,
-  MemberAvatar,
+  Person,
   Notice,
   Refusal,
   shownName,
@@ -614,14 +614,14 @@ export function systemAlertSetupTarget(alert: SystemAlert): string {
     // The device's environment card, at the row that is the problem: the
     // runtime, the base image, or the snapshot for the device, the tool's
     // own row for a tool.
-    const focus =
-      alert.code === "agent_environment_tool_unavailable" && alert.command
-        ? `agent-environment-tool-${alert.command}`
-        : alert.code === "agent_environment_image_differs" ||
-            alert.setting === "runtime" ||
-            alert.setting === "image"
-          ? `agent-environment-${alert.code === "agent_environment_image_differs" ? "image" : alert.setting}`
-          : "agent-environment-snapshot";
+    let focus = "agent-environment-snapshot";
+    if (alert.code === "agent_environment_tool_unavailable" && alert.command) {
+      focus = `agent-environment-tool-${alert.command}`;
+    } else if (alert.code === "agent_environment_image_differs" || alert.setting === "image") {
+      focus = "agent-environment-image-status";
+    } else if (alert.setting === "runtime") {
+      focus = "agent-environment-runtime";
+    }
     return `/setup?${new URLSearchParams({ section: "environment", focus }).toString()}`;
   }
   if (KEY_ALERTS.has(alert.code)) {
@@ -1428,22 +1428,25 @@ type MemoryEventFilters = {
 
 type DiagnosticsMember = { person_id: string; name: string; person_type?: string };
 
-function DiagnosticsPerson({ id, members }: { id: string; members: DiagnosticsMember[] }) {
+function DiagnosticsPerson({
+  id,
+  members,
+  iconOnly,
+}: {
+  id: string;
+  members: DiagnosticsMember[];
+  iconOnly?: boolean;
+}) {
   if (!id) return null;
   const member = members.find((candidate) => candidate.person_id === id);
-  const name = member?.name.trim() ? shownName(member.name) : id;
   return (
-    <span className="list-line-group">
-      <MemberAvatar
-        name={name}
-        kind={member?.person_type === "agent" ? "agent" : undefined}
-        avatarUrl={member ? memberAvatarUrl(id) : null}
-        decorative
-      />
-      <span className="list-line" title={name}>
-        {name}
-      </span>
-    </span>
+    <Person
+      name={id}
+      displayName={member?.name}
+      kind={member?.person_type === "agent" ? "agent" : undefined}
+      avatarUrl={member ? memberAvatarUrl(id) : null}
+      iconOnly={iconOnly}
+    />
   );
 }
 
@@ -1616,7 +1619,7 @@ function MemoryEventsPanel({
                 <Text span className="list-line" c="dimmed" size="xs" title={event.summary}>
                   {event.summary}
                 </Text>
-                <DiagnosticsPerson id={event.person_id} members={members} />
+                <DiagnosticsPerson id={event.person_id} members={members} iconOnly />
               </button>
             ))
           )}
@@ -2085,7 +2088,7 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
                     {subtitle}
                   </Text>
                   <span className="diagnostics-execution-member">
-                    <DiagnosticsPerson id={trace.person_id} members={members} />
+                    <DiagnosticsPerson id={trace.person_id} members={members} iconOnly />
                     <Text span className="list-line" c="dimmed" size="xs">
                       {trace.runner ? executionPlace(trace.runner) : null}
                     </Text>
@@ -2995,42 +2998,44 @@ function ServiceRuntimeSection({
   const { t } = useTranslation();
   const status = state ?? unit?.state ?? "stopped";
   return (
-    <Stack component="section" aria-label={title} gap="sm">
-      <Header
-        order={4}
-        grow
-        title={title}
-        badge={<RuntimeStateBadge state={isStopTimeoutPending(unit) ? "stopping" : status} />}
-        action={
-          onEnabledChange && (
-            <Switch
-              checked={enabled ?? false}
-              disabled={disabled}
-              label={switchLabel}
-              labelPosition="left"
-              onChange={(event) => onEnabledChange(event.currentTarget.checked)}
-            />
-          )
-        }
-      />
-      <ServiceSaveError error={switchError} />
-      <Text c="dimmed" size="sm">
-        {description}
-      </Text>
-      {children}
-      <Text component="dl" size="sm" className="status-list" m={0}>
-        {rows.map(([label, value]) => (
-          <FragmentRow key={label} label={label} value={value || t("overview.unknown")} />
-        ))}
-      </Text>
-      {isStopTimeoutPending(unit) ? (
-        <Text c="dimmed" size="xs">
-          {t("overview.stopDelayHint")}
+    <Card component="section" aria-label={title} p="lg">
+      <Stack gap="sm">
+        <Header
+          order={4}
+          grow
+          title={title}
+          badge={<RuntimeStateBadge state={isStopTimeoutPending(unit) ? "stopping" : status} />}
+          action={
+            onEnabledChange && (
+              <Switch
+                checked={enabled ?? false}
+                disabled={disabled}
+                label={switchLabel}
+                labelPosition="left"
+                onChange={(event) => onEnabledChange(event.currentTarget.checked)}
+              />
+            )
+          }
+        />
+        <ServiceSaveError error={switchError} />
+        <Text c="dimmed" size="sm">
+          {description}
         </Text>
-      ) : (
-        <ServiceError title={t("overview.runtimeError")} error={unit?.error} />
-      )}
-    </Stack>
+        {children}
+        <Text component="dl" size="sm" className="status-list" m={0}>
+          {rows.map(([label, value]) => (
+            <FragmentRow key={label} label={label} value={value || t("overview.unknown")} />
+          ))}
+        </Text>
+        {isStopTimeoutPending(unit) ? (
+          <Text c="dimmed" size="xs">
+            {t("overview.stopDelayHint")}
+          </Text>
+        ) : (
+          <ServiceError title={t("overview.runtimeError")} error={unit?.error} />
+        )}
+      </Stack>
+    </Card>
   );
 }
 
@@ -3052,24 +3057,26 @@ function ServiceSwitchSetting({
   error?: Error;
 }) {
   return (
-    <Stack component="section" aria-label={title} gap="xs">
-      <Header
-        order={4}
-        grow
-        title={title}
-        badge={serverMachine ? <ServerMachineBadge /> : null}
-        description={description}
-        action={
-          <Switch
-            aria-label={title}
-            checked={enabled}
-            disabled={disabled}
-            onChange={(event) => onChange(event.currentTarget.checked)}
-          />
-        }
-      />
-      <ServiceSaveError error={error} />
-    </Stack>
+    <Card component="section" aria-label={title} p="lg">
+      <Stack gap="xs">
+        <Header
+          order={4}
+          grow
+          title={title}
+          badge={serverMachine ? <ServerMachineBadge /> : null}
+          description={description}
+          action={
+            <Switch
+              aria-label={title}
+              checked={enabled}
+              disabled={disabled}
+              onChange={(event) => onChange(event.currentTarget.checked)}
+            />
+          }
+        />
+        <ServiceSaveError error={error} />
+      </Stack>
+    </Card>
   );
 }
 
@@ -3259,19 +3266,13 @@ type ServiceMembersById = ReadonlyMap<string, ServiceMemberDetails>;
 function ServiceMember({ id, members }: { id?: string; members: ServiceMembersById }) {
   const { t } = useTranslation();
   const member = id ? members.get(id) : undefined;
-  const name = member?.name.trim() ? shownName(member.name) : id || t("overview.unknown");
   return (
-    <Group gap="xs" wrap="nowrap">
-      <MemberAvatar
-        name={name}
-        kind={member?.person_type === "agent" ? "agent" : undefined}
-        avatarUrl={member ? memberAvatarUrl(member.person_id) : null}
-        decorative
-      />
-      <Text size="sm" style={{ overflowWrap: "anywhere" }}>
-        {name}
-      </Text>
-    </Group>
+    <Person
+      name={id || t("overview.unknown")}
+      displayName={member?.name}
+      kind={member?.person_type === "agent" ? "agent" : undefined}
+      avatarUrl={member ? memberAvatarUrl(member.person_id) : null}
+    />
   );
 }
 

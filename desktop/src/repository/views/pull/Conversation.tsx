@@ -21,6 +21,9 @@ import type {
 } from "../../api/types";
 import {
   CommentView,
+  CommitAuthor,
+  Person,
+  usePersonLabel,
   ComposeForm,
   ErrorMessage,
   Loading,
@@ -46,13 +49,10 @@ type Entry =
   | { at: string; commit: PullCommit };
 
 function CommitLine({ repo, commit }: { repo: string; commit: PullCommit }) {
-  const t = useT();
   return (
     <div className="timeline-commit">
       <GitCommitHorizontal size={16} color="var(--mantine-color-dimmed)" />
-      <Text span size="xs" c="dimmed">
-        {t("commit.by", { author: commit.author })}
-      </Text>
+      <CommitAuthor {...commit} />
       <Text span size="sm" lineClamp={1} style={{ flex: 1, minWidth: 0 }}>
         {commit.subject}
       </Text>
@@ -80,13 +80,14 @@ function ReviewView({
   onReact: OnReact;
 }) {
   const t = useT();
+  const personLabel = usePersonLabel();
   const target = useFragmentTarget(review.id);
   return (
     <article
       {...target}
       className={`comment ${review.verdict}`}
       id={review.id}
-      aria-label={t("review.by", { author: review.author })}
+      aria-label={t("review.by", { author: personLabel(review.author) })}
     >
       <PostHead
         author={review.author}
@@ -186,7 +187,7 @@ function ThreadView({
         </StateBadge>
         {!open && first && (
           <Text span size="sm" c="dimmed" lineClamp={1} style={{ flex: 1, minWidth: 0 }}>
-            {first.author}: {first.body}
+            <Person name={first.author} size={20} /> {first.body}
           </Text>
         )}
         <Group gap={6} ml="auto">

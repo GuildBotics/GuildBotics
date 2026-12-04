@@ -24,3 +24,6 @@ en:
   stopped: "The code host is stopped."
   start_failed: "The code host could not start."
   ambiguous_base: "Multiple open pull requests use this head. Specify --base to select one."
+  public_text_missing: "Provide a public title and description when creating a pull request for a repository with an upstream."
+  public_title_invalid: "The public title must be a single line."
+  public_text_author: "Only the pull request author or owner can edit the public text."

@@ -52,20 +52,22 @@ describe("pull request list reviewers", () => {
       }),
     );
     const summary = screen.getByRole("img", {
-      name: "Reviewers: approved-agent (Approved), comment-agent (Commented (older revision)), changes-agent (Changes requested), again-agent (Requested again), pending-agent (Requested)",
+      name: "again-agent · Requested again, pending-agent · Requested",
     });
-    expect(summary).toHaveAttribute("title", summary.getAttribute("aria-label"));
+    expect(screen.getByRole("img", { name: "approved-agent · Approved" })).toHaveAttribute(
+      "tabindex",
+      "0",
+    );
     expect(container.querySelectorAll(".review-mark.approve")).toHaveLength(1);
     expect(container.querySelectorAll(".review-mark.comment.stale")).toHaveLength(1);
     expect(container.querySelectorAll(".review-mark.request_changes")).toHaveLength(1);
     expect(container.querySelectorAll(".review-mark.stale")).toHaveLength(1);
     expect(container.querySelectorAll(".review-mark-anchor")).toHaveLength(3);
     expect(summary).toHaveTextContent("+2");
-    // The row is the only navigation target; avatars add no interactive controls.
+    // Avatars can explain their reviewer without adding nested links or buttons.
     const link = screen.getByRole("link");
     expect(within(link).queryByRole("button")).not.toBeInTheDocument();
     expect(within(link).queryByRole("link")).not.toBeInTheDocument();
-    expect(container.querySelector("[tabindex]")).not.toBeInTheDocument();
     expect(fake.requests.some((request) => request.path.endsWith("/activity"))).toBe(false);
   });
 
@@ -79,9 +81,7 @@ describe("pull request list reviewers", () => {
     const { container, rerender } = renderReviewers(
       pull({ state: "closed", review_states: [state] }),
     );
-    expect(
-      screen.getByRole("img", { name: "Reviewers: review-agent (Approved)" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "review-agent · Approved" })).toBeInTheDocument();
     expect(container.querySelector(".review-mark.approve")).not.toHaveClass("stale");
     // A head change alone does not override the server's decision.
     rerender(
@@ -104,7 +104,7 @@ describe("pull request list reviewers", () => {
       </a>,
     );
     expect(
-      screen.getByRole("img", { name: "Reviewers: review-agent (Approved (older revision))" }),
+      screen.getByRole("img", { name: "review-agent · Approved (older revision)" }),
     ).toBeInTheDocument();
     expect(container.querySelector(".review-mark.approve")).toHaveClass("stale");
   });

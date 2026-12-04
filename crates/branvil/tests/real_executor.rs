@@ -254,7 +254,7 @@ async fn jobs_run_in_microvms_without_network_or_host_files() {
     assert_eq!(st, 200, "{v}");
 
     let work_dir = w.dir.path().join("runner");
-    // The conditions docs/performance.md records: 1 vCPU, 512 MiB per job.
+    // 1 vCPU, 512 MiB per job.
     let config = w.dir.path().join("runner.toml");
     std::fs::write(
         &config,

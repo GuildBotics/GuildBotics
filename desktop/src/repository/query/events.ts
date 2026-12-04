@@ -47,7 +47,7 @@ const isCheckList = (q: Query) =>
 const pullNumberOf = (q: Query) => (keyOf(q)[2] === "pull" ? String(keyOf(q)[3]) : null);
 
 /**
- * The queries a change event makes stale (docs/api.md, "Events"):
+ * The queries a change event makes stale:
  * `ticket` repository/number, `pull` repository/number, `board` workspace, `check`
  * repository/commit sha, `upstream` repository (what following its upstream
  * found), `repo` repository.

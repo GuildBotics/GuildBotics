@@ -4,16 +4,9 @@ import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { PullRequest } from "../api/types";
 import { Header } from "../../ui/Header";
-import {
-  ErrorMessage,
-  Loading,
-  MemberAvatar,
-  shownName,
-  StateBadge,
-  Time,
-} from "../components/common";
+import { ErrorMessage, Loading, Person, StateBadge, Time } from "../components/common";
 import { useT } from "../i18n";
-import { useChecks, useMemberKinds, useRepos, useWorkspaceRepos } from "../query/hooks";
+import { useChecks, useRepos, useWorkspaceRepos } from "../query/hooks";
 import { usePullList } from "../query/pullList";
 import { Link } from "../router/Router";
 import { href } from "../router/routes";
@@ -45,7 +38,6 @@ export function PullsView({ workspace, repo }: { workspace: string; repo: string
   const navigate = useNavigate();
   const t = useT();
   const repos = useRepos();
-  const kindOf = useMemberKinds();
   const [state, setState] = useState<State>("open");
   const [text, setText] = useState("");
   const repoOf = (path: string) => repos.data?.items.find((r) => r.path === path);
@@ -177,18 +169,9 @@ export function PullsView({ workspace, repo }: { workspace: string; repo: string
                         s === "open" && <CiCell pull={p} load={load} />
                       )}
                     </span>
-                    <Group gap={6} role="cell" wrap="nowrap">
-                      <MemberAvatar name={p.author} kind={kindOf(p.author)} size={24} />
-                      <Text
-                        span
-                        size="sm"
-                        truncate
-                        style={{ minWidth: 0 }}
-                        title={shownName(p.author)}
-                      >
-                        {shownName(p.author)}
-                      </Text>
-                    </Group>
+                    <span role="cell">
+                      <Person name={p.author} size={24} iconOnly />
+                    </span>
                     <span role="cell">
                       <ReviewersCell pull={p} />
                     </span>

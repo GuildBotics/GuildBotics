@@ -15,7 +15,6 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::ci::{Runner, eventually, required_pipeline, sync_main};
-use crate::common::github::Refusal;
 use crate::common::*;
 use crate::pulls::review;
 use crate::upstream::{
@@ -427,6 +426,89 @@ async fn a_head_behind_its_base_lands_through_a_gate_without_changing_its_head()
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn publication_waits_for_public_text_without_hub_links() {
+    let (w, gh) = followed().await;
+    with_aiko_account(&w).await;
+    let other = other_repo(&w, OTHER, true).await;
+    settings(&w, json!({"auto_land": true})).await;
+    w.push_change("public-text", "feature.txt", "feature\n");
+    let (status, result) = w
+        .server
+        .post(
+            &format!("{}/pulls", w.repo_path()),
+            &w.aiko,
+            json!({"head": "public-text", "title": "Internal review"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{result}");
+    let n = number(&result["pull"]);
+    let path = format!("{}/pulls/{n}", w.repo_path());
+    let cases = [
+        (None, "public_text_missing"),
+        (
+            Some(json!({
+                "title": "Public title",
+                "body": "![Screenshot](/api/v1/repos/acme%2Fdemo/attachments/01)"
+            })),
+            "public_text_hub_links",
+        ),
+        (
+            Some(json!({
+                "title": format!("See {}/workspaces/acme/repos/demo/pulls/99", w.server.url),
+                "body": "Summary"
+            })),
+            "public_text_hub_links",
+        ),
+    ];
+    for (text, blocker) in cases {
+        if let Some(text) = text {
+            let (status, result) = w
+                .server
+                .patch(&path, &w.aiko, json!({"public_text": text}))
+                .await;
+            assert_eq!(status, StatusCode::OK, "{result}");
+        }
+        swept(&w, &other).await;
+        let p = pull(&w, n).await;
+        assert_eq!(p["landing"]["next"], "conditions");
+        assert!(
+            p["landing"]["blockers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|b| b["code"] == blocker),
+            "{p}"
+        );
+        let (status, refusal) = publish(&w, n).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refusal}");
+        assert!(
+            refusal["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(blocker),
+            "{refusal}"
+        );
+        assert!(gh.pulls(GH).is_empty());
+        assert_eq!(gh.tip(GH, "public-text"), None);
+    }
+    let (status, updated) = w
+        .server
+        .patch(
+            &path,
+            &w.aiko,
+            json!({
+                "public_text": {"title": "Public title", "body": "Adds the requested feature."}
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    eventually("published after saving public text", || async {
+        pull(&w, n).await["upstream"]["number"].is_u64()
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_pull_request_publishes_itself_as_its_author_and_the_webhook_is_told_once() {
     let (w, gh) = followed().await;
     let hook = Hook::start(&w, &[]).await;
@@ -464,7 +546,11 @@ async fn a_pull_request_publishes_itself_as_its_author_and_the_webhook_is_told_o
     }
 
     // A new head is sent immediately and its next gate pass is notified again.
-    w.push_change("feat", "f.txt", "two\n");
+    let next = w.push_change("feat", "f.txt", "two\n");
+    eventually("the new head was pushed", || async {
+        pull(&w, n).await["upstream"]["pushed"] == next
+    })
+    .await;
     refresh(&w).await;
     swept(&w, &other).await;
     eventually("the new gate notice", || async {
@@ -522,64 +608,41 @@ fn set_registration_window(data: &std::path::Path, seconds: i64) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_registration_deadline_polls_without_waiting_for_the_regular_interval() {
+async fn the_registration_deadline_refreshes_check_display_without_allowing_a_merge() {
     let (w, gh) = followed_with(|data| set_registration_window(data, 5)).await;
     let hook = Hook::start(&w, &[]).await;
     with_aiko_account(&w).await;
     settings(&w, json!({"auto_land": true})).await;
-    let mut n = None;
-    for (i, content) in ["one\n", "two\n"].iter().enumerate() {
-        // The service ends the registration by its wall clock, which this
-        // test shares (a runner's may be stepped): it ends no earlier than
-        // five seconds after now.
-        let earliest = chrono::Utc::now() + chrono::Duration::seconds(5);
-        let head = w.push_change("feat", "f.txt", content);
-        gh.check(&head, 70, "fast", "success", "ok\n");
-        gh.workflow_run(&head, 1, "completed", Some("success"));
-        let number = match n {
-            Some(n) => n,
-            None => {
-                let created = number(&w.open_pull("feat", json!([])).await);
-                n = Some(created);
-                created
-            }
-        };
-        eventually("the head's publish", || async {
-            let p = pull(&w, number).await;
-            p["upstream"]["pushed"] == head && p["upstream"]["number"].is_u64()
+    let head = w.push_change("feat", "f.txt", "one");
+    gh.merge_state(&head, Some("blocked"));
+    let n = number(&w.open_pull("feat", json!([])).await);
+    eventually("the head's publish", || async {
+        let p = pull(&w, n).await;
+        p["upstream"]["pushed"] == head && p["upstream"]["number"].is_u64()
+    })
+    .await;
+    assert!(check_names(&w, n).await.contains(&json!("github")));
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        eventually("the registration row disappears", || async {
+            !check_names(&w, n).await.contains(&json!("github"))
         })
         .await;
-        assert!(check_names(&w, number).await.contains(&json!("github")));
-        assert_eq!(hook.received().len(), i, "{:?}", hook.received());
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            eventually("the deadline's notice", || async {
-                let received = hook.received();
-                if received.len() > i {
-                    assert!(
-                        chrono::Utc::now() >= earliest,
-                        "a notice before registration ends at {earliest}: {received:?}"
-                    );
-                }
-                received.len() == i + 1
-            })
-            .await;
-        })
-        .await
-        .expect("the deadline must not wait for the regular poll");
-        let p = pull(&w, number).await;
-        assert_eq!(p["landing"]["next"], "owner_merge_host", "{p}");
-        assert!(!check_names(&w, number).await.contains(&json!("github")));
-    }
+    })
+    .await
+    .expect("the deadline must not wait for the regular poll");
+    assert_eq!(pull(&w, n).await["landing"]["next"], "host_checks");
+    assert!(hook.received().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_webhook_is_told_only_once_every_host_check_of_the_head_succeeded() {
+async fn the_webhook_waits_for_github_to_confirm_the_current_head_can_merge() {
     let (mut w, gh) = followed_with(|data| set_registration_window(data, 3600)).await;
     let hook = Hook::start(&w, &[]).await;
     let other = other_repo(&w, OTHER, true).await;
     with_aiko_account(&w).await;
     settings(&w, json!({"auto_land": true})).await;
     let head = w.push_change("feat", "f.txt", "one\n");
+    gh.merge_state(&head, Some("blocked"));
     // A check of the push is there before the pull request's own checks; an
     // app that never reports leaves a suite without any.
     gh.check(&head, 70, "push-fast", "success", "ok\n");
@@ -600,17 +663,11 @@ async fn the_webhook_is_told_only_once_every_host_check_of_the_head_succeeded() 
     gh.suite(&head, 2, "in_progress", 1);
     waits_for_host_checks(&w, &other, n, "running").await;
     registration_over(&mut w);
-    // A read that fails decides nothing.
-    gh.set(|st| {
-        st.refusal = Some(Refusal {
-            status: 502,
-            headers: vec![],
-            message: "Server Error",
-        })
-    });
+    // A failed read of the PR cannot decide whether it can merge.
+    gh.set(|st| st.refuse_pull_read = true);
     waits_for_host_checks(&w, &other, n, "a failed read").await;
     assert!(pull(&w, n).await["upstream"]["error"].is_string());
-    gh.set(|st| st.refusal = None);
+    gh.set(|st| st.refuse_pull_read = false);
     gh.check(&head, 71, "pr-slow", "success", "ok\n");
     waits_for_host_checks(&w, &other, n, "a job still to start").await;
     assert!(hook.received().is_empty());
@@ -628,6 +685,29 @@ async fn the_webhook_is_told_only_once_every_host_check_of_the_head_succeeded() 
     gh.check(&head, 74, "waited", "success", "ok\n");
     gh.suite(&head, 3, "completed", 1);
     gh.workflow_run(&head, 3, "completed", Some("success"));
+    waits_for_host_checks(&w, &other, n, "a required check still has not reported").await;
+    gh.merge_state(&head, None);
+    waits_for_host_checks(&w, &other, n, "mergeability is not yet known").await;
+    gh.check(&head, 75, "required", "failure", "failed");
+    gh.merge_state(&head, Some("blocked"));
+    refresh(&w).await;
+    swept(&w, &other).await;
+    let p = pull(&w, n).await;
+    assert_eq!(p["landing"]["next"], "conditions", "{p}");
+    assert!(p["landing"]["notified_at"].is_null(), "{p}");
+    assert!(hook.received().is_empty());
+    // A failed required check can leave a Branvil notice for the author to answer.
+    eventually("the failure is reported", || async {
+        pull(&w, n).await["landing"]["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|reason| reason["code"] == "unanswered")
+    })
+    .await;
+    w.acknowledge(n).await;
+    gh.check(&head, 76, "required", "success", "ok");
+    gh.merge_state(&head, Some("clean"));
     refresh(&w).await;
     eventually("the notice", || async {
         pull(&w, n).await["landing"]["notified_at"].is_string()
@@ -638,17 +718,32 @@ async fn the_webhook_is_told_only_once_every_host_check_of_the_head_succeeded() 
     let text = received[0].1["text"].as_str().unwrap();
     assert!(text.contains("is ready to merge on GitHub"), "{text}");
     let p = pull(&w, n).await;
+    assert!(text.contains(p["url"].as_str().unwrap()), "{text}");
+    assert!(
+        text.contains(p["upstream"]["url"].as_str().unwrap()),
+        "{text}"
+    );
     assert_eq!(p["landing"]["next"], "owner_merge_host");
     assert!(!check_names(&w, n).await.contains(&json!("github")));
 
+    // A failed read must revoke an earlier successful verdict for this head.
+    gh.set(|st| st.refuse_pull_read = true);
+    refresh(&w).await;
+    assert_eq!(pull(&w, n).await["landing"]["next"], "host_checks");
+    gh.set(|st| st.refuse_pull_read = false);
+
     // An edit sent to the host runs the host's checks of edits.
+    gh.merge_state(&head, None);
     let p = pull(&w, n).await;
     let (st, v) = w
         .server
         .patch(
             &format!("{}/pulls/{n}", w.repo_path()),
             &w.aiko,
-            json!({"title": "PR feat, edited", "revision": p["revision"]}),
+            json!({
+                "public_text": {"title": "PR feat, edited", "body": p["public_text"]["body"]},
+                "revision": p["revision"],
+            }),
         )
         .await;
     assert_eq!(st, StatusCode::OK, "{v}");
@@ -660,12 +755,21 @@ async fn the_webhook_is_told_only_once_every_host_check_of_the_head_succeeded() 
         "PR feat, edited"
     );
 
-    // A new head the poller sends waits for its own checks again.
+    // A successful response for the old head cannot admit the newly pushed head.
+    gh.merge_state(&head, Some("clean"));
+    gh.set(|st| st.pulls[0].reported_head = Some(head.clone()));
     let next = w.push_change("feat", "f.txt", "two\n");
     waits_for_host_checks(&w, &other, n, "new head").await;
     assert_eq!(pull(&w, n).await["upstream"]["pushed"], next);
-    gh.check(&next, 73, "push-fast", "success", "ok\n");
     registration_over(&mut w);
+    waits_for_host_checks(&w, &other, n, "only the previous head can merge").await;
+    assert_eq!(hook.received().len(), 1);
+    gh.merge_state(&next, Some("blocked"));
+    gh.set(|st| st.pulls[0].reported_head = None);
+    waits_for_host_checks(&w, &other, n, "the new head's check has not reported").await;
+    gh.check(&next, 73, "required", "success", "ok\n");
+    gh.check(&next, 77, "optional", "failure", "failed");
+    gh.merge_state(&next, Some("clean"));
     refresh(&w).await;
     eventually("the new head's notice", || async {
         hook.received().len() == 2
@@ -1070,12 +1174,13 @@ async fn an_automatic_missing_credential_is_persisted_and_clears_after_repair() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_statement_on_a_published_pull_request_holds_its_notice_until_answered() {
-    let (mut w, _gh) = followed_with(|data| set_registration_window(data, 3600)).await;
+    let (mut w, gh) = followed_with(|data| set_registration_window(data, 3600)).await;
     let hook = Hook::start(&w, &[]).await;
     let other = other_repo(&w, OTHER, true).await;
     with_aiko_account(&w).await;
     settings(&w, json!({"auto_land": true})).await;
-    w.push_change("feat", "f.txt", "one\n");
+    let head = w.push_change("feat", "f.txt", "one\n");
+    gh.merge_state(&head, Some("blocked"));
     let n = number(&w.open_pull("feat", json!([])).await);
     eventually("the publish", || async {
         pull(&w, n).await["upstream"]["number"].is_u64()
@@ -1101,6 +1206,7 @@ async fn a_statement_on_a_published_pull_request_holds_its_notice_until_answered
     .await;
     // The host's checks are over: still no notice while the author has not
     // answered.
+    gh.merge_state(&head, Some("clean"));
     registration_over(&mut w);
     refresh(&w).await;
     swept(&w, &other).await;

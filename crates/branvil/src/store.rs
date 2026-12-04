@@ -1,7 +1,6 @@
 //! redb access: table definitions, order-preserving composite keys, JSON record
 //! encoding, and a bounded blocking executor so database work never blocks the
-//! async runtime. See `docs/storage-design.md` for the tables and why each
-//! exists.
+//! async runtime.
 
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
@@ -24,7 +23,7 @@ pub type Tbl = TableDefinition<'static, &'static [u8], &'static [u8]>;
 /// The schema version this build reads and writes. A database of any other
 /// version is refused instead of being misread; one of the previous version
 /// is upgraded by `upgrade` (`guildbotics server hub-data upgrade` and `restore`).
-pub const SCHEMA_VERSION: u64 = 56;
+pub const SCHEMA_VERSION: u64 = 57;
 
 pub const META: Tbl = TableDefinition::new("meta");
 pub const COUNTERS: Tbl = TableDefinition::new("counters");
@@ -524,7 +523,7 @@ impl Histogram {
 }
 
 /// How storage work queues behind the single writer and the bounded readers
-/// (`GET /api/v1/admin/diagnostics`, `docs/performance.md`).
+/// (`GET /api/v1/admin/diagnostics`).
 pub struct StoreStats {
     /// Write transactions waiting for the writer or running now.
     write_queue: AtomicU64,

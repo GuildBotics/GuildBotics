@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import type { Tone } from "./repository/components/common";
 
 import {
   type CliAgentUsageResponse,
@@ -133,12 +134,17 @@ export function cliToolStatusKey(tool: EnvironmentToolStatus): string {
 }
 
 /** Saved credentials are neutral; only observed problems need warning colors. */
-export function cliToolStatusColor(tool: EnvironmentToolStatus): string {
-  const colors: Record<string, string> = {
-    toolNotProvisioned: "gray",
+export function cliToolStatusTone(tool: EnvironmentToolStatus): Tone {
+  const colors: Record<string, Tone> = {
+    toolNotProvisioned: "neutral",
     toolCredentialsMissing: "warning",
     toolAuthenticationFailed: "danger",
-    toolCredentialsSaved: "gray",
+    toolCredentialsSaved: "neutral",
   };
   return colors[cliToolStatusKey(tool)];
+}
+
+export function cliToolStatusColor(tool: EnvironmentToolStatus): string {
+  const tone = cliToolStatusTone(tool);
+  return tone === "neutral" ? "gray" : tone;
 }

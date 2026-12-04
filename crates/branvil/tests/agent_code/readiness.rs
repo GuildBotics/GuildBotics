@@ -58,6 +58,7 @@ async fn fixture(
     );
     let pull = code
         .create_pull_request(CreatePullRequest {
+            public_text: None,
             repository: repo.clone(),
             head: "feature".into(),
             base: "main".into(),

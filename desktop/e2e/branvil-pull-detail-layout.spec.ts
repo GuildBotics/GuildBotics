@@ -55,6 +55,9 @@ async function fixture(page: Page, origin: string, published = false) {
     repository: repoPath,
     title,
     body: "検索結果を更新すると、フォームの下に一致した項目の件数を表示します。",
+    public_text: published
+      ? { title: "検索結果の件数表示", body: "絞り込みのたびに件数を更新します。" }
+      : null,
     state: "open",
     merged: false,
     draft: !published,
@@ -160,6 +163,18 @@ async function fixture(page: Page, origin: string, published = false) {
     );
     if (path === "/events") {
       await route.fulfill({ contentType: "text/event-stream", body: ": fixture\n\n" });
+    } else if (path === `/repos/${repoPath}/pulls/3` && route.request().method() === "PATCH") {
+      const patch = route.request().postDataJSON();
+      expect(patch).toEqual({
+        revision: 1,
+        public_text: {
+          title: "検索結果の件数を更新する",
+          body: "絞り込み後の件数をフォームの下に表示します。",
+        },
+      });
+      const updated = { ...pull, public_text: patch.public_text, revision: 2 };
+      endpoints.set(path, updated);
+      await route.fulfill({ json: updated });
     } else if (endpoints.has(path)) {
       await route.fulfill({ json: endpoints.get(path) });
     } else {
@@ -192,6 +207,10 @@ for (const colorScheme of ["light", "dark"] as const) {
         await page.goto(pagePath + "/pulls/3");
         const heading = page.getByRole("heading", { name: `!3 ${title}` });
         await expect(heading).toBeVisible();
+        const journey = page.getByRole("region", { name: "mainに入るまで" });
+        await expect(journey).toBeInViewport({ ratio: 1 });
+        const actions = page.getByRole("region", { name: "PRの操作" });
+        await expect(actions.getByRole("button", { name: "クローズ" })).toBeInViewport();
         const checks = page.getByRole("region", { name: "チェック", exact: true });
         const rows = checks.getByRole("button");
         await expect(rows).toHaveCount(3);
@@ -217,7 +236,6 @@ for (const colorScheme of ["light", "dark"] as const) {
         };
         if (colorScheme === "light") await capture("pull");
 
-        const journey = page.getByRole("region", { name: "mainに入るまで" });
         await expect(journey.getByRole("button", { name: "レビュー可能にする" })).toBeVisible();
         const reviewLink = journey.getByRole("link", { name: "レビューを書く" });
         await reviewLink.focus();
@@ -243,10 +261,30 @@ for (const colorScheme of ["light", "dark"] as const) {
         });
         await expect(publishedLink).toBeInViewport();
         await expect(publishedLink).toHaveAttribute("href", publishedUrl);
+        const reviewer = page.getByRole("button", { name: /^レビュアー:/ });
+        const draft = actions.getByRole("button", { name: "ドラフトに戻す" });
+        await expect(draft).toBeInViewport();
+        const reviewerBox = (await reviewer.boundingBox())!;
+        const draftBox = (await draft.boundingBox())!;
+        expect(draftBox.x).toBeGreaterThanOrEqual(reviewerBox.x + reviewerBox.width);
+        expect(draftBox.y).toBe(reviewerBox.y);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
         if (colorScheme === "light") await capture("published");
+        const card = page.getByRole("region", { name: "GitHub に出す" });
+        await expect(card.getByText("絞り込みのたびに件数を更新します。")).toBeVisible();
+        await card.getByRole("button", { name: "公開用の文面を編集" }).click();
+        const publicTitle = card.getByRole("textbox", { name: "公開用のタイトル" });
+        const publicBody = card.getByRole("textbox", { name: "公開用の本文" });
+        await expect(publicTitle).toHaveValue("検索結果の件数表示");
+        await publicTitle.fill("検索結果の件数を更新する");
+        await publicBody.fill("絞り込み後の件数をフォームの下に表示します。");
+        await card.getByRole("button", { name: "保存" }).click();
+        await expect(card.getByText("絞り込み後の件数をフォームの下に表示します。")).toBeVisible();
+        await expect(
+          page.getByText("検索結果を更新すると、フォームの下に一致した項目の件数を表示します。"),
+        ).toBeVisible();
       });
     }
   });

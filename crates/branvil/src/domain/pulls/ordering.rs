@@ -35,6 +35,8 @@ fn order(
                     "host_failed",
                     "already_in_base",
                     "publish_requirements",
+                    "public_text_missing",
+                    "public_text_hub_links",
                 ]
                 .iter()
                 .any(|code| has(code))

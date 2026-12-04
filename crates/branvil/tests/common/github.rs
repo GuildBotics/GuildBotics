@@ -34,6 +34,7 @@ pub struct FakePull {
     pub open: bool,
     pub merge_sha: Option<String>,
     pub merged_head_sha: Option<String>,
+    pub reported_head: Option<String>,
     /// The login that created it.
     pub author: String,
 }
@@ -105,6 +106,8 @@ pub struct State_ {
     /// The installation tokens issued that have not expired.
     pub issued: Vec<String>,
     pub pulls: Vec<FakePull>,
+    pub merge_states: HashMap<String, Option<&'static str>>,
+    pub refuse_pull_read: bool,
     /// commit → check runs (GitHub's JSON)
     pub checks: HashMap<String, Vec<Value>>,
     /// commit → check suites (GitHub's JSON)
@@ -409,6 +412,7 @@ async fn pulls_create(
         open: true,
         merge_sha: None,
         merged_head_sha: None,
+        reported_head: None,
         author: who,
     };
     let v = pull_json(&p, &repo);
@@ -449,7 +453,7 @@ async fn late_answer(
 }
 
 async fn pull_get(
-    State((state, _)): State<S>,
+    State((state, root)): State<S>,
     UrlPath((owner, name, n)): UrlPath<(String, String, u64)>,
     headers: HeaderMap,
 ) -> Response {
@@ -487,7 +491,23 @@ async fn pull_get(
         .find(|p| p.repo == repo && p.number == n)
         .cloned()
     {
-        Some(p) => conditional(&mut st, &headers, pull_json(&p, &repo)),
+        Some(_) if st.refuse_pull_read => StatusCode::BAD_GATEWAY.into_response(),
+        Some(p) => {
+            let mut body = pull_json(&p, &repo);
+            if p.open {
+                let head = p.reported_head.or_else(|| tip(&root, &repo, &p.head));
+                let state = head
+                    .as_ref()
+                    .and_then(|sha| st.merge_states.get(sha))
+                    .copied()
+                    .unwrap_or(Some("clean"));
+                body["head"]["sha"] = json!(head);
+                body["mergeable_state"] = json!(state);
+                body["mergeable"] = json!(state.map(|state| state != "dirty"));
+                body["draft"] = json!(false);
+            }
+            conditional(&mut st, &headers, body)
+        }
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -833,6 +853,12 @@ impl FakeGitHub {
 
     pub fn tip(&self, repo: &str, branch: &str) -> Option<String> {
         tip(self.root.path(), repo, branch)
+    }
+
+    pub fn merge_state(&self, head: &str, state: Option<&'static str>) {
+        self.set(|st| {
+            st.merge_states.insert(head.to_string(), state);
+        });
     }
 
     /// Pull request `number` of `octo/demo`.

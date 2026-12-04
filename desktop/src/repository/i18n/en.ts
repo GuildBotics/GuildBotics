@@ -503,6 +503,15 @@ export const en = {
   "publish.title": "Publish to {{host}}",
   "publish.explain":
     "This repository follows {{repository}} on {{host}}: pull requests are not merged here but published to {{host}} and merged there. Publishing pushes the branch and opens a pull request as its author.",
+  "publish.publicText": "Public PR text",
+  "publish.editPublicText": "Edit public PR text",
+  "publish.publicTitle": "Public title",
+  "publish.publicBody": "Public description",
+  "landing.blocker.public_text_missing": "Public PR text missing",
+  "landing.blocker.public_text_hub_links": "Hub links in public PR text",
+  "landing.detail.public_text_missing": "Enter a public title and description before publishing.",
+  "landing.detail.public_text_hub_links":
+    "Remove Hub page and attachment links from the public title and description.",
   "publish.preview": "What will be posted",
   "publish.postedAs": "Posted on {{host}} as {{login}}.",
   "publish.noAccount": "{{account}} has no {{host}} account; set it under Members.",
@@ -834,9 +843,18 @@ export const en = {
   "ci.settings.versionMatches": "Hub version ({{version}})",
   "ci.settings.versionMismatch": "Version differs from the Hub ({{version}})",
   "ci.settings.runnerMissingImages": "Missing images for {{cpu}}: {{images}}",
-  "ci.settings.forwarding": "Set up SSH forwarding before joining",
-  "ci.settings.forwardingUrl":
-    "https://github.com/GuildBotics/GuildBotics/blob/main/docs/code_host.en.md#set-up-ssh-forwarding-on-another-machine",
+  "ci.settings.hostKey": "On the runner machine, first connect once with",
+  "ci.settings.hostKeyCommand": "ssh <SSH destination>",
+  "ci.settings.hostKeyAccept":
+    "and accept the Hub's host key. Use an unencrypted key or an unlocked ssh-agent.",
+  "ci.settings.forwarding":
+    "Then forward this Hub's port over SSH. From a checkout on the runner machine, run",
+  "ci.settings.forwardingCommand":
+    "sh scripts/hub-forward.sh install --hub <SSH destination> --port <port>",
+  "ci.settings.forwardingAgent":
+    "On Linux, to use the key through ssh-agent, add --agent-socket <stable absolute path of the agent socket>.",
+  "ci.settings.forwardingWindows":
+    "(on Windows: scripts/hub-forward.ps1 -Action install -Hub <SSH destination> -Port <port>)",
   "ci.settings.lastReport": "Last report",
   "ci.settings.lastSeen": "last seen",
   "ci.settings.executor": "Executor",

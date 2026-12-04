@@ -2,7 +2,8 @@ import i18n from "../../i18n";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createQueryClient } from "../query/hooks";
 import { keys } from "../query/keys";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { theme } from "../../ui/theme";
 import { TestMantineProvider } from "../../test/TestMantineProvider";
 import { describe, expect, it } from "vitest";
@@ -488,6 +489,66 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
     ).not.toBeInTheDocument();
     expect(screen.getByText(words["landing.blocker.conflict"])).toBeInTheDocument();
   });
+  it.each(["public_text_missing", "public_text_hub_links"] as const)(
+    "links the publication blocker %s to the card where the text is edited",
+    async (code) => {
+      const blocker = { code, message: "", jobs: [], files: [] };
+      fakeApi(routes(landing({ next: "conditions", blockers: [blocker] })));
+      renderApp("/workspaces/acme/repos/demo/pulls/3", lang);
+      const card = await screen.findByRole("region", {
+        name: words["publish.title"].replace("{{host}}", "GitHub"),
+      });
+      expect(screen.getByText(words[`landing.detail.${code}`])).toBeInTheDocument();
+      const link = screen.getByRole("link", {
+        name: words["publish.title"].replace("{{host}}", "GitHub"),
+      });
+      expect(link).toHaveAttribute("href", `#${card.id}`);
+      expect(
+        within(card).getByRole("button", {
+          name: words["publish.submit"].replace("{{host}}", "GitHub"),
+        }),
+      ).toBeDisabled();
+    },
+  );
+
+  it("saves the public title and body while keeping the internal text", async () => {
+    const l = landing({ next: "conditions" });
+    const p = pull({ landing: l, author: SESSION.me.name, body: "Internal review notes" });
+    const public_text = {
+      title: "Improve search results",
+      body: "Keep the result count up to date.",
+    };
+    const updated = { ...p, public_text, revision: p.revision + 1 };
+    const fake = fakeApi(
+      routes(l, {
+        [`GET ${P}`]: [json(200, p), json(200, updated)],
+        [`PATCH ${P}`]: json(200, updated),
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp("/workspaces/acme/repos/demo/pulls/3", lang);
+    await user.click(await screen.findByRole("button", { name: words["publish.editPublicText"] }));
+    const card = screen.getByRole("region", {
+      name: words["publish.title"].replace("{{host}}", "GitHub"),
+    });
+    const save = within(card).getByRole("button", { name: words["common.save"] });
+    expect(save).toBeDisabled();
+    await user.type(
+      within(card).getByRole("textbox", { name: words["publish.publicTitle"] }),
+      public_text.title,
+    );
+    await user.type(
+      within(card).getByRole("textbox", { name: words["publish.publicBody"] }),
+      public_text.body,
+    );
+    await user.click(save);
+    await waitFor(() =>
+      expect(fake.calls("PATCH", P)[0]?.body).toEqual({ public_text, revision: p.revision }),
+    );
+    expect(await within(card).findByText(public_text.body)).toBeInTheDocument();
+    expect(screen.getByText(p.body)).toBeInTheDocument();
+  });
+
   it("offers direct publication when sending stopped", async () => {
     const l = landing({ next: "owner_publish" });
     const p = pull({

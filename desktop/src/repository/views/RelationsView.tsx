@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import * as api from "../api/endpoints";
 import { ticketRef, type Card, type Lane, type Ticket } from "../api/types";
-import { ErrorMessage, Loading, Notice, Refusal, shownName } from "../components/common";
+import { ErrorMessage, Loading, Notice, Refusal, usePersonLabel } from "../components/common";
 import { Header } from "../../ui/Header";
 import { type Translate, useT } from "../i18n";
 import { useBoard, useCards, useMembers, usePeople, useSession } from "../query/hooks";
@@ -80,8 +80,14 @@ function addingNote(to: Card, as: Addition | undefined, t: Translate): string {
 }
 
 /** A card's tag of its number in its assignee's pickup order, and whether it will not start as things are. */
-function tagOf(row: PickupRow, assignee: string, open: boolean, t: Translate): PickupTag {
-  const place = t("pickup.tagNext", { name: assignee, n: String(row.n) });
+function tagOf(
+  row: PickupRow,
+  assignee: string,
+  displayName: string,
+  open: boolean,
+  t: Translate,
+): PickupTag {
+  const place = t("pickup.tagNext", { name: displayName, n: String(row.n) });
   const detail =
     row.stuck.length > 0
       ? t("pickup.wontStart", { reason: reasonText(row.stuck, t) })
@@ -127,6 +133,7 @@ function cardsOf(level: Level): Card[] {
 /** A workspace's tickets as a figure of their dependencies and parents. */
 export function RelationsView({ workspace }: { workspace: string }) {
   const t = useT();
+  const personLabel = usePersonLabel();
   const client = useQueryClient();
   const boardQuery = useBoard(workspace);
   const [searchParams] = useSearchParams();
@@ -267,11 +274,11 @@ export function RelationsView({ workspace }: { workspace: string }) {
     const tagged = new Map<string, PickupTag>();
     for (const [who, rows] of orders) {
       for (const row of rows) {
-        tagged.set(row.ref, tagOf(row, who, pointedAt === row.ref, t));
+        tagged.set(row.ref, tagOf(row, who, personLabel(who), pointedAt === row.ref, t));
       }
     }
     return tagged;
-  }, [orders, pointedAt, t]);
+  }, [orders, personLabel, pointedAt, t]);
   // Every change of what the panel shows ends a move shown before it is written: its rows are gone.
   const showPanel = useCallback((next: Panel | null | ((prev: Panel | null) => Panel | null)) => {
     setPanel(next);
@@ -627,7 +634,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
                 key={`${panel.assignee}\n${panel.current}`}
                 assignees={[...new Set([...orders.keys(), panel.assignee])].map((value) => ({
                   value,
-                  label: shownName(value),
+                  label: personLabel(value),
                 }))}
                 assignee={panel.assignee}
                 feedback={

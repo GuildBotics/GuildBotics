@@ -120,7 +120,7 @@ export const resources = {
         },
         environmentFix: {
           runtime:
-            '{{machine}} cannot host the agent execution environment; see "What You Need" in the README.',
+            "{{machine}} cannot host the agent execution environment. Members run on the Hub, which needs an Apple Silicon Mac.",
           declaration:
             'Fix the "Environment declaration" under "Agent execution environment", then build again.',
           image:
@@ -771,7 +771,8 @@ export const resources = {
             "This tool is not available in the agent execution environment yet.",
           cliHint:
             "AI CLI tools run inside the agent execution environment. Log in to the selected tool on this machine.",
-          openEnvironment: "Check in Agent execution environment",
+          openEnvironment: "Manage login",
+          toolLoginLink: "Manage login for {{tool}}",
           network: {
             title: "Network",
             description:
@@ -801,7 +802,7 @@ export const resources = {
             resourceValues: "{{memory}} MiB · {{cpus}} vCPU",
             resourcesUnavailable: "The declaration could not be read",
             snapshot: "Environment",
-            nextRetry: "Next automatic build: {{time}}",
+            nextRetry: "Next automatic build: <timestamp/>",
             snapshotStates: {
               missing: "Not built",
               stale: "Older than the declaration",
@@ -828,6 +829,11 @@ export const resources = {
             dns: "DNS resolvers",
             dnsHost: "This device's resolvers",
             toolNotProvisioned: "Not available in the environment yet",
+            toolLoginTitle: "AI CLI tool login",
+            toolSettings: "Select AI CLI tool",
+            toolSettingsLink: "Find {{tool}} in LLM / AI CLI tools",
+            noTools: "No AI CLI tools.",
+            toolMembersLabel: "Used by",
             toolMembers: "Used by: {{members}}",
             toolMemberSlot: "{{name}} ({{slot}})",
             toolNoMembers: "No members use this tool",
@@ -838,7 +844,7 @@ export const resources = {
             usageFailed: "Usage check failed",
             usageSucceeded: "Usage check succeeded",
             usageChecking: "Checking usage…",
-            lastChecked: "Last checked: {{time}}",
+            lastChecked: "Last checked: <timestamp/>",
             errorDetails: "Error details",
             recheckError:
               "Could not complete the check. The previous result is still shown. Try again.",
@@ -860,9 +866,9 @@ export const resources = {
               description:
                 "The base image the environment is built from, the resources assigned at boot, where every turn may connect, and the DNS resolvers the environment uses. Shared by the workspace; only changing the image rebuilds the environment.",
               image: "Base image",
-              imageDefault: "GuildBotics default ({{reference}}: Debian, Node.js, git, uv)",
+              imageDefault: "GuildBotics default ({{reference}})",
               imageHint:
-                "An image loaded on {{machine}} (docker save → guildbotics environment image load), built FROM the default image or one with Debian's apt, Node.js with npm, curl, tar and git. Images are per CPU architecture: the declaration names one digest per architecture, and a device of another architecture builds the same Dockerfile itself and picks its image here too.",
+                "The default includes Debian, Node.js, git, and uv. To use your own, choose an image loaded on {{machine}} (docker save → guildbotics environment image load), built FROM the default image or one with Debian's apt, Node.js with npm, curl, tar and git. Images are per CPU architecture: the declaration names one digest per architecture, and a device of another architecture builds the same Dockerfile itself and picks its image here too.",
               imageUnavailable: "The images on {{machine}} cannot be read: {{problem}}",
               imageNotHere: "declared, not loaded on {{machine}}",
               imageNotDeclaredHere:
@@ -963,7 +969,7 @@ export const resources = {
           currentDevice: {
             title: "Current device readiness",
             description:
-              "Runtime, base image, snapshot, and tool login state on this device. Refresh, Build, and login commands take effect immediately and are not part of Save.",
+              "Refresh and build apply immediately on this device. Save applies the workspace declaration and directory settings.",
           },
           workspace: {
             title: "Workspace-wide settings",
@@ -977,6 +983,7 @@ export const resources = {
           loading: "Loading environment settings...",
           loadError: "Failed to load environment settings",
           saveError: "Failed to save environment settings",
+          invalidSave: "Correct the highlighted environment settings, then save again.",
           declarationMissing: "The environment declaration is unavailable",
         },
         members: {
@@ -1679,7 +1686,7 @@ export const resources = {
         },
         environmentFix: {
           runtime:
-            "{{machine}} ではエージェント実行環境を用意できません。README の「必要なもの」を確認してください。",
+            "{{machine}} ではエージェント実行環境を用意できません。メンバーは Hub で動き、Hub には Apple Silicon の Mac が必要です。",
           declaration:
             "「エージェント実行環境」の「環境の宣言」を直してから、もう一度ビルドしてください。",
           image:
@@ -1975,7 +1982,8 @@ export const resources = {
           toolNotProvisionedTooltip: "このツールはまだエージェント実行環境に導入できません。",
           cliHint:
             "AI CLIツールはエージェント実行環境の中で動きます。このマシンで、選んだツールへログインしてください。",
-          openEnvironment: "エージェント実行環境で確認",
+          openEnvironment: "ログイン設定",
+          toolLoginLink: "{{tool}} のログイン設定",
           network: {
             title: "ネットワーク",
             description:
@@ -2005,7 +2013,7 @@ export const resources = {
             resourceValues: "{{memory}} MiB・{{cpus}} vCPU",
             resourcesUnavailable: "宣言を読み取れません",
             snapshot: "環境",
-            nextRetry: "次の自動作成: {{time}}",
+            nextRetry: "次の自動ビルド：<timestamp/>",
             snapshotStates: {
               missing: "未ビルド",
               stale: "宣言より古い",
@@ -2032,6 +2040,11 @@ export const resources = {
             dns: "DNS リゾルバ",
             dnsHost: "この端末のリゾルバ",
             toolNotProvisioned: "環境への導入は未対応",
+            toolLoginTitle: "AI CLI ツールのログイン",
+            toolSettings: "AI CLI ツールの選択",
+            toolSettingsLink: "LLM・AI CLI ツールで {{tool}} を確認",
+            noTools: "AI CLI ツールはありません。",
+            toolMembersLabel: "利用メンバー",
             toolMembers: "使っているメンバー: {{members}}",
             toolMemberSlot: "{{name}}（{{slot}}）",
             toolNoMembers: "使っているメンバーはいません",
@@ -2042,7 +2055,7 @@ export const resources = {
             usageFailed: "利用レート取得失敗",
             usageSucceeded: "利用レート確認済み",
             usageChecking: "利用レートを確認中…",
-            lastChecked: "最終確認：{{time}}",
+            lastChecked: "最終確認：<timestamp/>",
             errorDetails: "エラー詳細",
             recheckError:
               "確認を完了できませんでした。前回の結果を表示しています。もう一度お試しください。",
@@ -2065,9 +2078,9 @@ export const resources = {
               description:
                 "環境をビルドする元になるベースイメージ、起動時に割り当てるリソース、全 turn の接続先、環境が使う DNS リゾルバです。ワークスペースで共有され、image を変えたときだけ環境が再ビルドされます。",
               image: "ベースイメージ",
-              imageDefault: "GuildBotics 既定（{{reference}}: Debian、Node.js、git、uv）",
+              imageDefault: "GuildBotics 既定（{{reference}}）",
               imageHint:
-                "{{machine}} に読み込み済みの image（docker save → guildbotics environment image load）から選びます。既定 image を FROM にするか、Debian の apt・Node.js と npm・curl と tar・git を備えた image にしてください。image は CPU アーキテクチャごとに別物なので、宣言にはアーキテクチャごとの digest が入ります。別アーキテクチャの端末では同じ Dockerfile を自分で build し、ここで選んでください。",
+                "既定のイメージには Debian、Node.js、git、uv が含まれます。独自のイメージを使う場合は {{machine}} に読み込み済みのイメージ（docker save → guildbotics environment image load）から選びます。既定 image を FROM にするか、Debian の apt・Node.js と npm・curl と tar・git を備えた image にしてください。image は CPU アーキテクチャごとに別物なので、宣言にはアーキテクチャごとの digest が入ります。別アーキテクチャの端末では同じ Dockerfile を自分で build し、ここで選んでください。",
               imageUnavailable: "{{machine}} の image を読めません: {{problem}}",
               imageNotHere: "宣言中。{{machine}} に未読み込み",
               imageNotDeclaredHere:
@@ -2169,7 +2182,7 @@ export const resources = {
           currentDevice: {
             title: "現在の端末の準備状態",
             description:
-              "この端末のランタイム、ベースイメージ、snapshot、ツールのログイン状態です。更新、ビルド、ログインは即時に反映され、「保存」には含まれません。",
+              "表示の更新とビルドはこの端末にすぐ反映されます。「保存」は環境の宣言とディレクトリ設定に適用されます。",
           },
           workspace: {
             title: "ワークスペース共通設定",
@@ -2182,6 +2195,7 @@ export const resources = {
           loading: "実行環境の設定を読み込み中...",
           loadError: "実行環境の設定を読み込めませんでした",
           saveError: "実行環境の設定を保存できませんでした",
+          invalidSave: "エラーが表示された実行環境の設定を修正して、もう一度保存してください。",
           declarationMissing: "環境の宣言を取得できません",
         },
         members: {

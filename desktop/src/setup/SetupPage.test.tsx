@@ -387,47 +387,72 @@ describe("SetupPage", () => {
     expect(await screen.findByTestId("grants:device")).toBeInTheDocument();
   });
 
-  it("places the agent environment directly after intelligence and shows all scopes together", async () => {
+  it("groups shared settings before local status, login, and directories", async () => {
     vi.mocked(getIntelligenceConfig).mockResolvedValue(teamIntelligenceConfig());
     renderSetupPage("/setup?section=environment");
 
+    const shared = await screen.findByRole("region", {
+      name: t("setup.agentEnvironment.workspace.title"),
+    });
+    const device = screen.getByRole("region", { name: t("setup.agentEnvironment.scope.device") });
+    const declaration = within(shared).getByTestId("agent-environment-declaration");
+    const docs = within(shared).getByTestId("grants:document");
+    const status = within(device).getByTestId("agent-environment");
+    const login = within(device).getByRole("heading", {
+      name: t("setup.intelligence.environment.toolLoginTitle"),
+    });
+    const dirs = within(device).getByTestId("grants:device");
+
     expect(
-      await screen.findByRole("heading", { name: t("setup.agentEnvironment.title") }),
-    ).toBeInTheDocument();
-    const nav = document.querySelector<HTMLElement>(".setup-nav");
-    expect(nav).not.toBeNull();
-    const navQueries = within(nav!);
-    const links = navQueries.getAllByRole("link");
-    const intelligence = navQueries.getByRole("link", { name: t("setup.nav.intelligence") });
-    const environment = navQueries.getByRole("link", { name: t("setup.nav.environment") });
-    expect(links.indexOf(environment)).toBe(links.indexOf(intelligence) + 1);
-    expect(
-      screen.getByRole("heading", { name: t("setup.agentEnvironment.currentDevice.title") }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { name: t("setup.agentEnvironment.workspace.title") }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { name: t("setup.agentEnvironment.device.title") }),
-    ).toBeInTheDocument();
-    expect(screen.getAllByText(t("setup.agentEnvironment.scope.device"))).toHaveLength(2);
-    expect(screen.getByText(t("setup.agentEnvironment.scope.workspace"))).toBeInTheDocument();
+      declaration.compareDocumentPosition(docs) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(docs.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(status.compareDocumentPosition(login) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(login.compareDocumentPosition(dirs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("links the selected AI CLI status to the agent environment page", async () => {
+  it("links each AI CLI tool to its own login row and back to its settings", async () => {
     const user = userEvent.setup();
     vi.mocked(getIntelligenceConfig).mockResolvedValue(teamIntelligenceConfig());
     renderSetupPage("/setup?section=intelligence");
 
-    const link = await screen.findByRole("link", {
-      name: t("setup.intelligence.openEnvironment"),
+    const link = (tool: string) =>
+      screen.findByRole("link", {
+        name: t("setup.intelligence.toolLoginLink", { tool }),
+      });
+    expect(await link("OpenAI Codex CLI")).toHaveAttribute(
+      "href",
+      "/setup?section=environment&focus=agent-environment-tool-codex",
+    );
+    await user.click(await link("Claude Code"));
+    const back = await screen.findByRole("link", {
+      name: t("setup.intelligence.environment.toolSettingsLink", { tool: "Claude Code" }),
     });
-    expect(link).toHaveAttribute("href", "/setup?section=environment");
+    expect(back.closest(".environment-tool-row")).toHaveAttribute("data-focused", "true");
+    expect(back).toHaveAttribute(
+      "href",
+      "/setup?section=intelligence&focus=intelligence-tool-claude",
+    );
+    await user.click(back);
+    expect(await link("Claude Code")).toBeVisible();
+  });
 
-    await user.click(link);
-    expect(
-      await screen.findByRole("heading", { name: t("setup.agentEnvironment.title") }),
-    ).toBeInTheDocument();
+  it("shows a failed save beside the save button and retains the draft", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getIntelligenceConfig).mockResolvedValue(teamIntelligenceConfig());
+    vi.mocked(updateIntelligenceConfig).mockRejectedValueOnce(new Error("Revision conflict"));
+    renderSetupPage("/setup?section=environment");
+
+    const memory = await screen.findByRole("textbox", {
+      name: t("setup.intelligence.environment.declaration.memory"),
+    });
+    await user.clear(memory);
+    await user.type(memory, "8192");
+    const save = screen.getByRole("button", { name: t("setup.save.action") });
+    await user.click(save);
+    const header = within(save.closest(".setting-editor-header") as HTMLElement);
+    expect(await header.findByRole("alert")).toHaveTextContent("Revision conflict");
+    expect(memory).toHaveValue("8192");
   });
 
   it("shows on each provider why its key was refused until a call succeeds", async () => {
@@ -541,12 +566,12 @@ describe("SetupPage", () => {
     const user = userEvent.setup();
     renderSetupPage("/setup?section=members&tab=patrol");
 
-    expect(await screen.findByText("Alice (alice)")).toBeInTheDocument();
+    expect(await screen.findByText("Alice", { exact: true })).toBeInTheDocument();
 
     await user.click(screen.getByRole("link", { name: "Workspace" }));
 
     expect(await screen.findByLabelText("Workspace")).toBeInTheDocument();
-    expect(screen.queryByText("Alice (alice)")).not.toBeInTheDocument();
+    expect(screen.queryByText("Alice", { exact: true })).not.toBeInTheDocument();
   });
 
   it("switches from settings mode to first setup mode when the selected workspace is unconfigured", async () => {
@@ -2143,13 +2168,13 @@ describe("MembersSection", () => {
     const members = await screen.findByRole("list", { name: t("setup.members.title") });
     expect(await within(members).findByText("GitHub alice-bot")).toBeInTheDocument();
     const outside = () => screen.queryByRole("list", { name: "Members outside this workspace" });
-    expect(outside()).toHaveTextContent("Bob (bob)");
+    expect(outside()).toHaveTextContent("Bob");
 
     await user.click(within(members).getByRole("button", { name: t("setup.members.editButton") }));
     await user.click(screen.getByRole("tab", { name: "Review and authentication" }));
     expect(
       await screen.findByRole("button", {
-        name: "Reviewers of alice's pull requests: owner — click to change",
+        name: "Reviewers of Alice's pull requests: Owner (owner) — click to change",
       }),
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Accounts on code hosts" })).toBeInTheDocument();
@@ -2166,7 +2191,7 @@ describe("MembersSection", () => {
     expect(screen.getByLabelText("Replace the GitHub token")).toHaveValue("gh-secret");
 
     // The others stay at hand: an open form has no way back to the list alone.
-    expect(outside()).toHaveTextContent("Bob (bob)");
+    expect(outside()).toHaveTextContent("Bob");
 
     // A member being added has nothing on the code host yet.
     await user.click(screen.getByRole("button", { name: t("setup.members.newButton") }));
@@ -2221,7 +2246,7 @@ describe("MembersSection", () => {
 
     const others = await screen.findByRole("list", { name: "Members outside this workspace" });
     const [owner, bob] = within(others).getAllByRole("listitem");
-    expect(owner).toHaveTextContent("Owner (owner)");
+    expect(owner).toHaveTextContent("Owner");
     await user.click(within(bob).getByRole("button", { name: "Edit" }));
     await user.click(await within(bob).findByRole("button", { name: "Revoke" }));
     await waitFor(() =>
@@ -2443,7 +2468,7 @@ describe("MembersSection", () => {
       await queryClient.invalidateQueries();
 
       const list = screen.getByRole("list", { name: t("setup.members.title") });
-      expect(await within(list).findByText("Adopted name (alice)")).toBeInTheDocument();
+      expect(await within(list).findByText("Adopted name", { exact: true })).toBeInTheDocument();
       expect(await screen.findByText(t("setup.members.changedTitle"))).toBeInTheDocument();
       const body = screen.getByText(t("setup.members.changedBody"));
       expect(body).toHaveTextContent(language === "en" ? "all tabs" : "すべてのタブ");
@@ -2689,12 +2714,11 @@ describe("MembersSection", () => {
     renderSetupPage("/setup?section=members");
 
     // Members are rendered in ascending name order (Alice, Bob, Charlie).
-    // Scoped to the row text so the default-executor select options, which
-    // repeat the same labels, do not join the comparison.
-    const labels = (await screen.findAllByText(/\([a-z]+\)$/, { selector: "p" })).map(
-      (el) => el.textContent,
-    );
-    expect(labels).toEqual(["Alice (alice)", "Bob (bob)", "Charlie (charlie)"]);
+    const list = await screen.findByRole("list", { name: "Members" });
+    const labels = within(list)
+      .getAllByText(/^(Alice|Bob|Charlie)$/)
+      .map((el) => el.textContent);
+    expect(labels).toEqual(["Alice", "Bob", "Charlie"]);
 
     // Both agents show the effective AI CLI tool badge; the human member does not.
     expect(screen.getAllByText("OpenAI Codex CLI")).toHaveLength(2);
@@ -3413,14 +3437,14 @@ describe("MembersSection", () => {
     await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
 
     await waitFor(() => expect(addMemberConfig).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText("Carol (carol)")).toBeInTheDocument();
+    expect(await screen.findByText("Carol", { exact: true })).toBeInTheDocument();
     expect(screen.getByText("Input progress: 2 of 4 sections completed")).toBeInTheDocument();
 
     await user.click(screen.getByRole("link", { name: "Workspace" }));
-    expect(screen.queryByText("Carol (carol)")).not.toBeInTheDocument();
+    expect(screen.queryByText("Carol", { exact: true })).not.toBeInTheDocument();
     await user.click(screen.getByRole("link", { name: "Members" }));
 
-    expect(await screen.findByText("Carol (carol)")).toBeInTheDocument();
+    expect(await screen.findByText("Carol", { exact: true })).toBeInTheDocument();
   });
 
   it("loads saved members again after remounting first setup", async () => {
@@ -3440,12 +3464,12 @@ describe("MembersSection", () => {
     });
 
     const firstMount = renderSetupPage("/setup?section=members");
-    expect(await screen.findByText("Carol (carol)")).toBeInTheDocument();
+    expect(await screen.findByText("Carol", { exact: true })).toBeInTheDocument();
     firstMount.unmount();
 
     renderSetupPage("/setup?section=members");
 
-    expect(await screen.findByText("Carol (carol)")).toBeInTheDocument();
+    expect(await screen.findByText("Carol", { exact: true })).toBeInTheDocument();
     expect(getTeam).toHaveBeenCalledTimes(2);
   });
 

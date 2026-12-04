@@ -1,6 +1,6 @@
 //! CI endpoints: attempts, logs, retry/cancel, and artifacts for members
 //! (`/api/v1/repos/{repo}/jobs/...`), and the runner API
-//! (`/api/v1/runner/...`, runner-kind members only). See `docs/api.md`.
+//! (`/api/v1/runner/...`, runner-kind members only).
 
 use axum::Router;
 use axum::body::Body;
