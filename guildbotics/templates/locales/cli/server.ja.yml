@@ -1,5 +1,6 @@
 ja:
   unreachable: "このポートの GuildBotics サーバーが受け付ける資格情報がこのマシンにないか、そこで待ち受けているものがそのサーバーであることを確かめられませんでした。サーバーのマシンでは GuildBotics を起動してください。他のマシンでは、ポートをサーバーへ転送してから、先に `guildbotics connect` を実行してください。 転送が未設定の場合は、一度 `ssh <SSH の接続先>` で接続してホスト鍵を受け入れ（鍵は暗号化していないものか、ロックを解除した ssh-agent を使う）、チェックアウトで `sh scripts/hub-forward.sh install --hub <SSH の接続先> --port <ポート>` を実行してください。Linux で ssh-agent 経由の鍵を使う場合は `--agent-socket <エージェントのソケットの固定の絶対パス>` を付けてください（Windows では scripts/hub-forward.ps1）。"
+  keychain_locked: "OS のキーチェーン（ログインのキーリング）がロックされているため、保存した資格情報を読めません。このマシンのデスクトップにログインすると開きます。ログインしてから、もう一度実行してください。"
   health_timeout: "GuildBotics サーバーが本人確認に応答した後、状態の取得が時間切れになりました。混雑している可能性があります。しばらくしてから再試行してください。"
   health_http_error: "GuildBotics サーバーの状態 (/health) を取得できませんでした。HTTP %{reason}"
   health_failed: "GuildBotics サーバーの状態取得 (/health) に失敗しました（%{reason}）。"
@@ -34,3 +35,5 @@ ja:
   runner_runtime_invalid: "ランナーの runtime のハッシュまたは版の検証に失敗しました。"
   runner_join_unsupported: "runner join は Windows x86_64 と glibc を使う Linux x86_64 に対応しています。他の環境では --token または GUILDBOTICS_RUNNER_TOKEN を明示して guildbotics runner を実行してください。"
   runner_kvm_unavailable: "ランナーの参加には /dev/kvm の読み書きが必要です: %{reason}。KVM を有効にし、デスクトップのユーザーに権限を付けてログインし直してください。"
+  runner_credential_unavailable: "ランナーのトークンを systemd の暗号化した資格情報として保存できません: %{reason}。Linux のランナーには、`systemd-creds --user` を使える systemd 256 以上が必要です。"
+  runner_linger_failed: "このユーザーの常駐（`loginctl enable-linger`）を有効にできなかったため、ランナーはログインするまで起動しません。管理者に `sudo loginctl enable-linger <ユーザー>` を依頼してから、もう一度 guildbotics runner join を実行してください。"

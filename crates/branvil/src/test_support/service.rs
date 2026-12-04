@@ -37,6 +37,17 @@ impl crate::host::Host for TestHost {
     fn owner_token(&self, token: &str) -> bool {
         token == OWNER_TOKEN
     }
+    /// Echo what reached the host, so tests see the delegation.
+    fn runner_client(
+        &self,
+        target: &str,
+        binary: bool,
+        _headers: &axum::http::HeaderMap,
+    ) -> axum::response::Response {
+        axum::response::IntoResponse::into_response(axum::Json(
+            serde_json::json!({ "target": target, "binary": binary }),
+        ))
+    }
 }
 
 /// Creates the data directory `data_dir` with `owner` as its owner, as the

@@ -3,6 +3,21 @@ use super::*;
 use gb_base::files::{FileLock, SHARED_WRITE_TIMEOUT};
 
 pub async fn prepare() -> anyhow::Result<Option<PathBuf>> {
+    prepare_with(async |data, language| Ok(cli_server(data, language).await?.0)).await
+}
+
+/// A serving runner checks with its own token, so its machine needs no CLI
+/// consent credential while nobody is logged in.
+pub async fn prepare_runner(
+    server: &str,
+    token: impl FnOnce(&'static str) -> anyhow::Result<String>,
+) -> anyhow::Result<Option<PathBuf>> {
+    prepare_with(async |_, language| OwnerClient::runner(server, language, token(language)?)).await
+}
+
+async fn prepare_with(
+    client: impl AsyncFnOnce(&Path, &'static str) -> anyhow::Result<OwnerClient>,
+) -> anyhow::Result<Option<PathBuf>> {
     if gb_base::BUILD_VERSION.ends_with(".dev") {
         return Ok(None);
     }
@@ -12,12 +27,8 @@ pub async fn prepare() -> anyhow::Result<Option<PathBuf>> {
     if crate::endpoint::running(&data, language)?.is_some() {
         return Ok(None);
     }
-    let (owner, local) = cli_server(&data, language).await?;
-    if local {
-        return Ok(None);
-    }
     prepare_at(
-        &owner,
+        &client(&data, language).await?,
         std::env::current_exe()?,
         gb_base::BUILD_VERSION,
         target(),
@@ -273,6 +284,28 @@ mod tests {
             );
             server.abort();
         }
+    }
+
+    #[tokio::test]
+    async fn a_runner_reads_the_runner_api_with_its_own_token() {
+        use axum::{Json, Router, http::HeaderMap, routing::get};
+        let app = Router::new().route(
+            "/api/v1/runner/health",
+            get(|headers: HeaderMap| async move {
+                assert_eq!(headers["authorization"], "Bearer bvt_fixture");
+                Json(json!({"version":"same"}))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let serving = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let runner = OwnerClient::runner(&server, "en", "bvt_fixture".into()).unwrap();
+        let exe = tempfile::tempdir().unwrap().path().join("client");
+        assert_eq!(
+            prepare_at(&runner, exe, "same", "test").await.unwrap(),
+            None
+        );
+        serving.abort();
     }
 
     #[cfg(unix)]

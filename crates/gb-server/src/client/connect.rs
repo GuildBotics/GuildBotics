@@ -19,10 +19,28 @@ use crate::i18n;
 const SERVICE: &str = "guildbotics-server";
 const WAIT_FOR_CONSENT: Duration = Duration::from_secs(600);
 
-pub(super) fn credential(port: u16) -> Option<String> {
-    gb_config::secrets::get_os_credential(SERVICE, &format!("127.0.0.1:{port}"))
-        .ok()
-        .flatten()
+pub(super) fn credential(port: u16, language: &str) -> anyhow::Result<Option<String>> {
+    stored(language, || {
+        gb_config::secrets::get_os_credential(SERVICE, &format!("127.0.0.1:{port}"))
+    })
+}
+
+/// A locked keychain is reported as such, since the connection is not at fault.
+/// Other failures leave no usable credential.
+fn stored(
+    language: &str,
+    read: impl FnOnce() -> anyhow::Result<Option<String>>,
+) -> anyhow::Result<Option<String>> {
+    match read() {
+        Ok(credential) => Ok(credential),
+        Err(error)
+            if error.downcast_ref::<gb_config::secrets::KeychainFailure>()
+                == Some(&gb_config::secrets::KeychainFailure::Locked) =>
+        {
+            anyhow::bail!(i18n::t(language, "cli.server.keychain_locked", &[]))
+        }
+        Err(_) => Ok(None),
+    }
 }
 
 pub async fn run(open: impl FnOnce(&str)) -> anyhow::Result<()> {
@@ -203,6 +221,27 @@ mod tests {
     use super::*;
     use axum::{Json, routing::post};
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn a_locked_keychain_is_reported_and_other_failures_mean_no_credential() {
+        use gb_config::secrets::KeychainFailure;
+        for language in ["en", "ja"] {
+            let error = stored(language, || Err(KeychainFailure::Locked.into())).unwrap_err();
+            let expected = i18n::t(language, "cli.server.keychain_locked", &[]);
+            assert_eq!(error.to_string(), expected);
+            assert!(!expected.contains("cli.server."));
+            assert_ne!(expected, i18n::t(language, "cli.server.unreachable", &[]));
+        }
+        assert!(
+            stored("en", || Err(KeychainFailure::Unavailable.into()))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            stored("en", || Ok(Some("fixture".into()))).unwrap(),
+            Some("fixture".into())
+        );
+    }
 
     #[test]
     fn the_machine_name_fits_the_consent_rules() {

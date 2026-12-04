@@ -1,5 +1,5 @@
 //! Remote runner enrollment and per-user services.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const WINDOWS_JOIN: bool = cfg!(all(windows, target_arch = "x86_64"));
 const LINUX_JOIN: bool = cfg!(all(
@@ -8,6 +8,8 @@ const LINUX_JOIN: bool = cfg!(all(
     target_env = "gnu"
 ));
 
+/// The keychain service on Windows, and the credential's name in the systemd
+/// unit and in `$CREDENTIALS_DIRECTORY` on Linux.
 const SERVICE: &str = "guildbotics-runner";
 fn account(port: u16) -> String {
     format!("127.0.0.1:{port}")
@@ -30,35 +32,37 @@ pub async fn join(open: impl FnOnce(&str)) -> anyhow::Result<()> {
     let root = machine_root.join("runner");
     // The credential and task are per OS user/port, even when a development
     // machine root differs. Coordinate replacements in that same scope.
-    let join_lock = gb_base::home::user_home()
-        .ok_or_else(|| {
-            anyhow::anyhow!(crate::i18n::t(
-                language,
-                "cli.server.runner_service_failed",
-                &[]
-            ))
-        })?
-        .join(".guildbotics/runner")
-        .join(format!("join-{port}.lock"));
+    let scope = gb_base::home::user_home()
+        .ok_or_else(|| service_error(language))?
+        .join(".guildbotics/runner");
+    let join_lock = scope.join(format!("join-{port}.lock"));
     let _enrolling = tokio::task::spawn_blocking(move || {
         gb_base::files::FileLock::hold(&join_lock, gb_base::files::SHARED_WRITE_TIMEOUT)
     })
     .await??;
+    // systemd ignores a credential path that is not absolute and normalized.
+    let credential = scope.canonicalize()?.join(format!("{SERVICE}-{port}.cred"));
     let executable = std::env::current_exe()?;
     let unit = if systemd {
-        let unit = service_unit(&executable, port, &machine_root)
+        let unit = service_unit(&executable, port, &machine_root, &credential)
             .ok_or_else(|| service_error(language))?;
         systemctl(&["show", "--property=Version"], language).await?;
+        // Before consent: a token that could not be kept would be issued in vain.
+        encrypt("systemd-creds", b"probe", language).await?;
+        // Without lingering, the user's service manager starts only at a login.
+        linger(language).await?;
         Some(unit)
     } else {
         None
     };
     super::runner_runtime::prepare(&root.join("runtime"), language).await?;
     let token = super::connect::connect_runner(port, &id, language, open).await?;
-    gb_config::secrets::keep_os_credential(SERVICE, &account(port), &token)?;
     if let Some(unit) = unit {
+        let encrypted = encrypt("systemd-creds", token.as_bytes(), language).await?;
+        gb_base::files::atomic_write_mode(&credential, &encrypted, Some(0o600))?;
         install_systemd(port, &unit, language).await?;
     } else {
+        gb_config::secrets::keep_os_credential(SERVICE, &account(port), &token)?;
         let encoded = encode(&service_script(&executable, port, &machine_root));
         let status = tokio::process::Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded])
@@ -103,6 +107,53 @@ fn service_error(language: &str) -> anyhow::Error {
     ))
 }
 
+/// Encrypt `secret` for this user's service manager with systemd's default
+/// key (TPM2 and the host key), which needs no login to decrypt at boot.
+async fn encrypt(program: &str, secret: &[u8], language: &str) -> anyhow::Result<Vec<u8>> {
+    use tokio::io::AsyncWriteExt;
+    let failed = |reason: &str| {
+        anyhow::anyhow!(crate::i18n::t(
+            language,
+            "cli.server.runner_credential_unavailable",
+            &[("reason", reason)]
+        ))
+    };
+    let mut child = tokio::process::Command::new(program)
+        .args(["--user", "encrypt", &format!("--name={SERVICE}"), "-", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|error| failed(&error.to_string()))?;
+    let mut input = child.stdin.take().expect("piped stdin");
+    // A refusal may exit before reading; its status and stderr tell why.
+    let _ = input.write_all(secret).await;
+    drop(input);
+    let output = child.wait_with_output().await?;
+    if !output.status.success() || output.stdout.is_empty() {
+        return Err(failed(String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(output.stdout)
+}
+
+async fn linger(language: &str) -> anyhow::Result<()> {
+    let failed = || {
+        anyhow::anyhow!(crate::i18n::t(
+            language,
+            "cli.server.runner_linger_failed",
+            &[]
+        ))
+    };
+    let status = tokio::process::Command::new("loginctl")
+        .arg("enable-linger")
+        .stdout(std::process::Stdio::null())
+        .status()
+        .await
+        .map_err(|_| failed())?;
+    anyhow::ensure!(status.success(), failed());
+    Ok(())
+}
+
 async fn systemctl(args: &[&str], language: &str) -> anyhow::Result<()> {
     let status = tokio::process::Command::new("systemctl")
         .arg("--user")
@@ -130,9 +181,15 @@ async fn install_systemd(port: u16, unit: &str, language: &str) -> anyhow::Resul
     systemctl(&["restart", &name], language).await
 }
 
-/// The unit carries only the connection coordinates. systemd expands specifiers
-/// in both directives, and expands dollar references only in ExecStart.
-fn service_unit(executable: &Path, port: u16, machine_root: &Path) -> Option<String> {
+/// The unit carries only the connection coordinates and where the encrypted
+/// token is. systemd expands specifiers in every directive, and expands dollar
+/// references only in ExecStart. A credential path is taken unquoted.
+fn service_unit(
+    executable: &Path,
+    port: u16,
+    machine_root: &Path,
+    credential: &Path,
+) -> Option<String> {
     let escape = |path: &Path| {
         let path = path.to_str()?;
         if path.chars().any(char::is_control) {
@@ -146,6 +203,10 @@ fn service_unit(executable: &Path, port: u16, machine_root: &Path) -> Option<Str
     };
     let executable = escape(executable)?.replace('$', "$$");
     let machine_root = escape(machine_root)?;
+    let credential = credential
+        .to_str()
+        .filter(|path| !path.chars().any(char::is_control))?
+        .replace('%', "%%");
     Some(format!(
         r#"[Unit]
 Description=GuildBotics CI runner (port {port})
@@ -157,6 +218,7 @@ Type=exec
 Environment="GUILDBOTICS_SERVER_PORT={port}"
 Environment="GUILDBOTICS_HOME={machine_root}"
 UnsetEnvironment=GUILDBOTICS_RUNNER_TOKEN
+LoadCredentialEncrypted={SERVICE}:{credential}
 ExecStart=/usr/bin/env -- "{executable}" runner
 Restart=always
 RestartSec=15
@@ -171,9 +233,7 @@ pub async fn run(args: gb_runner::RunnerArgs) -> anyhow::Result<u8> {
     let language = super::language().await;
     let port = crate::endpoint::port()?;
     let needs_runtime = args.needs_runtime();
-    let args = resolve_token(args, language, || {
-        gb_config::secrets::get_os_credential(SERVICE, &account(port))
-    })?;
+    let args = resolve_token(args, language, || stored_token(port))?;
     let root = std::path::absolute(gb_base::home::machine_root()?)?.join("runner");
     gb_runner::runner::configured(
         args.default_work(root.join("work")),
@@ -215,6 +275,25 @@ pub async fn run(args: gb_runner::RunnerArgs) -> anyhow::Result<u8> {
     .map_err(|error| localized_error(error, language))
 }
 
+/// The serving runner checks for an update at the server it claims from, with
+/// the token it claims with.
+pub async fn prepare_update(args: &gb_runner::RunnerArgs) -> anyhow::Result<Option<PathBuf>> {
+    let port = crate::endpoint::port()?;
+    let server = runner_server(args, port)?;
+    super::update::prepare_runner(&server, |language| match args.token() {
+        Some(token) => Ok(token.to_owned()),
+        None => required(stored_token(port)?, language),
+    })
+    .await
+}
+
+/// The server the runner claims from, refused before any request as claiming
+/// would refuse it.
+fn runner_server(args: &gb_runner::RunnerArgs, port: u16) -> anyhow::Result<String> {
+    let local = format!("http://127.0.0.1:{port}");
+    gb_runner::config::normalize_base_url(args.url().unwrap_or(&local))
+}
+
 /// Resolve credentials before downloading a runtime or creating runner state.
 fn resolve_token(
     args: gb_runner::RunnerArgs,
@@ -224,12 +303,46 @@ fn resolve_token(
     if !args.needs_token() {
         return Ok(args);
     }
-    let args = args.default_token(stored()?);
-    anyhow::ensure!(
-        !args.needs_token(),
-        crate::i18n::t(language, "cli.server.runner_join_required", &[])
-    );
-    Ok(args)
+    let token = required(stored()?, language)?;
+    Ok(args.default_token(Some(token)))
+}
+
+fn required(token: Option<String>, language: &str) -> anyhow::Result<String> {
+    token.ok_or_else(|| {
+        anyhow::anyhow!(crate::i18n::t(
+            language,
+            "cli.server.runner_join_required",
+            &[]
+        ))
+    })
+}
+
+/// The Linux service reads the token systemd decrypted for it, never the
+/// keyring, which stays locked until someone logs in to the desktop.
+fn stored_token(port: u16) -> anyhow::Result<Option<String>> {
+    stored(
+        LINUX_JOIN,
+        std::env::var_os("CREDENTIALS_DIRECTORY").map(PathBuf::from),
+        || gb_config::secrets::get_os_credential(SERVICE, &account(port)),
+    )
+}
+
+fn stored(
+    systemd: bool,
+    credentials: Option<PathBuf>,
+    keychain: impl FnOnce() -> anyhow::Result<Option<String>>,
+) -> anyhow::Result<Option<String>> {
+    if !systemd {
+        return keychain();
+    }
+    let Some(credentials) = credentials else {
+        return Ok(None);
+    };
+    match std::fs::read_to_string(credentials.join(SERVICE)) {
+        Ok(token) => Ok(Some(token.trim().to_owned())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn literal(text: &str) -> String {
@@ -283,6 +396,7 @@ mod tests {
     fn args(arguments: &[&str]) -> gb_runner::RunnerArgs {
         let matches = Cli::command()
             .mut_arg("token", |arg| arg.env(None::<&str>))
+            .mut_arg("url", |arg| arg.env(None::<&str>))
             .try_get_matches_from(std::iter::once("runner").chain(arguments.iter().copied()))
             .unwrap();
         Cli::from_arg_matches(&matches).unwrap().args
@@ -315,6 +429,28 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(error.to_string(), "credential unavailable");
+    }
+
+    #[test]
+    fn the_update_goes_to_the_server_the_runner_claims_from() {
+        assert_eq!(
+            runner_server(&args(&[]), 7878).unwrap(),
+            "http://127.0.0.1:7878"
+        );
+        assert_eq!(
+            runner_server(&args(&["--url", "http://127.0.0.1:9000/"]), 7878).unwrap(),
+            "http://127.0.0.1:9000"
+        );
+        for refused in [
+            "http://127.0.0.1:9000/path",
+            "ftp://127.0.0.1",
+            "http://u:p@host",
+        ] {
+            assert!(
+                runner_server(&args(&["--url", refused]), 7878).is_err(),
+                "{refused}"
+            );
+        }
     }
 
     #[test]
@@ -371,6 +507,9 @@ mod tests {
             .unwrap_err();
             assert!(error.to_string().contains("/dev/kvm"));
             assert!(!error.to_string().contains("cli.server."));
+            let linger = crate::i18n::t(language, "cli.server.runner_linger_failed", &[]);
+            assert!(linger.contains("loginctl enable-linger"));
+            assert!(!linger.contains("cli.server."));
         }
     }
 
@@ -380,6 +519,7 @@ mod tests {
             Path::new(r#"/home/runner/space 東京 "$%"\guildbotics"#),
             7878,
             Path::new("/home/runner/data $%"),
+            Path::new("/home/runner/.guildbotics/runner/guildbotics-runner-7878 %.cred"),
         )
         .unwrap();
         for setting in [
@@ -390,12 +530,84 @@ mod tests {
             r#"Environment="GUILDBOTICS_SERVER_PORT=7878""#,
             r#"Environment="GUILDBOTICS_HOME=/home/runner/data $%%""#,
             r#"ExecStart=/usr/bin/env -- "/home/runner/space 東京 \"$$%%\"\\guildbotics" runner"#,
+            "LoadCredentialEncrypted=guildbotics-runner:/home/runner/.guildbotics/runner/guildbotics-runner-7878 %%.cred\n",
         ] {
             assert!(unit.contains(setting), "{setting}");
         }
         assert!(!unit.contains("--token"));
         assert!(!unit.contains("GUILDBOTICS_RUNNER_TOKEN="));
-        assert!(service_unit(Path::new("/tmp/bad\npath"), 7878, Path::new("/tmp")).is_none());
+        assert!(!unit.contains("bvt_"));
+        let fine = Path::new("/tmp");
+        let bad = Path::new("/tmp/bad\npath");
+        assert!(service_unit(bad, 7878, fine, fine).is_none());
+        assert!(service_unit(fine, 7878, fine, bad).is_none());
+    }
+
+    #[test]
+    fn the_linux_service_reads_systemd_credentials_and_never_the_keychain() {
+        let credentials = tempfile::tempdir().unwrap();
+        let keychain = || -> anyhow::Result<Option<String>> { panic!("keychain read") };
+        assert_eq!(
+            stored(true, Some(credentials.path().into()), keychain).unwrap(),
+            None
+        );
+        assert_eq!(stored(true, None, keychain).unwrap(), None);
+        std::fs::write(credentials.path().join(SERVICE), "bvt_fixture\n").unwrap();
+        assert_eq!(
+            stored(true, Some(credentials.path().into()), keychain).unwrap(),
+            Some("bvt_fixture".into())
+        );
+        assert_eq!(
+            stored(false, Some(credentials.path().into()), || Ok(Some(
+                "bvt_keychain".into()
+            )))
+            .unwrap(),
+            Some("bvt_keychain".into())
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_token_is_encrypted_through_stdin_or_the_reason_is_reported() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let program = |name: &str, body: &str| {
+            let path = temp.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path.to_str().unwrap().to_owned()
+        };
+        let arguments = temp.path().join("arguments");
+        let encrypting = program(
+            "encrypting",
+            &format!(
+                "printf '%s ' \"$@\" > '{}'\nprintf 'sealed:'\ncat",
+                arguments.display()
+            ),
+        );
+        let sealed = encrypt(&encrypting, b"bvt_fixture", "en").await.unwrap();
+        assert_eq!(sealed, b"sealed:bvt_fixture");
+        assert_eq!(
+            std::fs::read_to_string(&arguments).unwrap().trim(),
+            "--user encrypt --name=guildbotics-runner - -"
+        );
+        let refusing = program("refusing", "echo 'Unknown option --user' >&2\nexit 1");
+        for language in ["en", "ja"] {
+            let error = encrypt(&refusing, b"probe", language).await.unwrap_err();
+            let expected = crate::i18n::t(
+                language,
+                "cli.server.runner_credential_unavailable",
+                &[("reason", "Unknown option --user")],
+            );
+            assert_eq!(error.to_string(), expected);
+            assert!(expected.contains("systemd 256"));
+            assert!(!expected.contains("cli.server."));
+        }
+        let missing = temp.path().join("missing");
+        let error = encrypt(missing.to_str().unwrap(), b"probe", "en")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("systemd 256"));
     }
 
     #[test]

@@ -556,7 +556,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        let owner = crate::client::consent_client(port, "en", |_| Some(consent.clone()))
+        let owner = crate::client::consent_client(port, "en", |_| Ok(Some(consent.clone())))
             .await
             .unwrap();
         let health = owner.health().await.unwrap();
@@ -575,7 +575,7 @@ mod tests {
         }
         assert_eq!(calls.load(Ordering::SeqCst), 4);
         for token in [None, Some("gbt_0123456789abcdef_revoked".into())] {
-            let error = crate::client::consent_client(port, "en", |_| token)
+            let error = crate::client::consent_client(port, "en", |_| Ok(token))
                 .await
                 .err()
                 .unwrap();

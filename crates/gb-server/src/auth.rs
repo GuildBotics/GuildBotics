@@ -101,6 +101,8 @@ pub struct ServerAuth {
     /// The session cookie's name.
     pub cookie: String,
     directory: PathBuf,
+    /// The data directory, which holds the published client releases.
+    data: PathBuf,
     state: Mutex<State>,
     pub(crate) member_runs: std::sync::Arc<crate::runner_member::hub::Hub>,
 }
@@ -119,6 +121,7 @@ impl ServerAuth {
             base_url: format!("http://127.0.0.1:{port}"),
             cookie: format!("{COOKIE_PREFIX}_{port}"),
             directory,
+            data: data.to_path_buf(),
             member_runs: std::sync::Arc::new(crate::runner_member::hub::Hub::open(
                 data.join("member-run-placements.json"),
             )?),
@@ -487,6 +490,15 @@ impl branvil::host::Host for ServerAuth {
 
     fn member_runner_deleted(&self, runner: &str, workspaces: &[PathBuf]) {
         self.member_runs.forget_runner(runner, workspaces);
+    }
+
+    fn runner_client(
+        &self,
+        target: &str,
+        binary: bool,
+        headers: &HeaderMap,
+    ) -> axum::response::Response {
+        crate::client_release::response(&self.data, target, binary, headers)
     }
 
     fn member_runner_request(

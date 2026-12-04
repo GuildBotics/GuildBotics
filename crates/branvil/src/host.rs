@@ -41,6 +41,17 @@ pub trait Host: Send + Sync {
         None
     }
 
+    /// The host's client release for `target`, so a runner updates itself
+    /// with its own token: the manifest, or with `binary` the executable.
+    fn runner_client(
+        &self,
+        _target: &str,
+        _binary: bool,
+        _headers: &axum::http::HeaderMap,
+    ) -> axum::response::Response {
+        axum::response::IntoResponse::into_response(axum::http::StatusCode::NOT_FOUND)
+    }
+
     fn member_runner_request(
         &self,
         _runner: String,

@@ -95,6 +95,17 @@ impl OwnerClient {
         }))
     }
 
+    /// The runner API of the normalized `server` with a runner's token. The
+    /// runner sends this token to its server without a proof, as it does to claim.
+    fn runner(server: &str, language: &'static str, token: String) -> anyhow::Result<Self> {
+        Ok(Self {
+            http: http()?,
+            base: format!("{server}/api/v1/runner"),
+            token,
+            language,
+        })
+    }
+
     pub fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         self.http
             .request(method, format!("{}{path}", self.base))
@@ -718,10 +729,12 @@ pub async fn entry_link() -> Result<String, String> {
     let port = crate::endpoint::port().map_err(|e| e.to_string())?;
     let data = gb_base::home::data().map_err(|e| format!("{e:#}"))?;
     let language = language().await;
-    let owner = entry_client(&data, port, language, connect::credential)
-        .await
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| i18n::t(language, "cli.server.unreachable", &[]))?;
+    let owner = entry_client(&data, port, language, |port| {
+        connect::credential(port, language)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .ok_or_else(|| i18n::t(language, "cli.server.unreachable", &[]))?;
     let refused = |reason: String| i18n::t(language, "cli.server.refused", &[("reason", &reason)]);
     let answer = owner
         .post("/session/links", Some(&json!({"next": "/"})), Some(TIMEOUT))
@@ -737,7 +750,7 @@ async fn entry_client(
     data: &Path,
     port: u16,
     language: &'static str,
-    consent: impl FnOnce(u16) -> Option<String>,
+    consent: impl FnOnce(u16) -> anyhow::Result<Option<String>>,
 ) -> anyhow::Result<Option<OwnerClient>> {
     entry_client_with_timeout(data, port, language, consent, PROOF_TIMEOUT).await
 }
@@ -746,13 +759,13 @@ async fn entry_client_with_timeout(
     data: &Path,
     port: u16,
     language: &'static str,
-    consent: impl FnOnce(u16) -> Option<String>,
+    consent: impl FnOnce(u16) -> anyhow::Result<Option<String>>,
     timeout: Duration,
 ) -> anyhow::Result<Option<OwnerClient>> {
     if let Some(owner) = OwnerClient::connect_with_timeout(data, port, language, timeout).await? {
         return Ok(Some(owner));
     }
-    match consent(port) {
+    match consent(port)? {
         Some(token) => OwnerClient::with_token(port, language, token, timeout).await,
         None => Ok(None),
     }
@@ -768,17 +781,20 @@ async fn cli_server(data: &Path, language: &'static str) -> anyhow::Result<(Owne
             .ok_or_else(unavailable)?;
         return Ok((owner, true));
     }
-    let client = consent_client(crate::endpoint::port()?, language, connect::credential).await?;
+    let client = consent_client(crate::endpoint::port()?, language, |port| {
+        connect::credential(port, language)
+    })
+    .await?;
     Ok((client, false))
 }
 
 pub(crate) async fn consent_client(
     port: u16,
     language: &'static str,
-    consent: impl FnOnce(u16) -> Option<String>,
+    consent: impl FnOnce(u16) -> anyhow::Result<Option<String>>,
 ) -> anyhow::Result<OwnerClient> {
     let unavailable = || anyhow::anyhow!(i18n::t(language, "cli.server.unreachable", &[]));
-    let token = consent(port).ok_or_else(unavailable)?;
+    let token = consent(port)?.ok_or_else(unavailable)?;
     OwnerClient::with_token(port, language, token, PROOF_TIMEOUT)
         .await?
         .ok_or_else(unavailable)
@@ -989,7 +1005,7 @@ mod tests {
                     .unwrap()
                     .is_none()
             );
-            let owner = consent_client(port, "en", |_| Some(token.clone()))
+            let owner = consent_client(port, "en", |_| Ok(Some(token.clone())))
                 .await
                 .unwrap();
             let result = run_at(
@@ -1014,7 +1030,7 @@ mod tests {
                     "before"
                 );
                 assert!(writeback::load(&data, &id).unwrap().is_some());
-                let owner = consent_client(port, "en", |_| Some(token.clone()))
+                let owner = consent_client(port, "en", |_| Ok(Some(token.clone())))
                     .await
                     .unwrap();
                 assert_eq!(
@@ -1036,7 +1052,7 @@ mod tests {
                 "malformed".into(),
             ] {
                 std::fs::write(data.join("workspaces.json"), registry).unwrap();
-                let owner = consent_client(port, "en", |_| Some(token.clone()))
+                let owner = consent_client(port, "en", |_| Ok(Some(token.clone())))
                     .await
                     .unwrap();
                 let refused = run_at(
@@ -1163,14 +1179,14 @@ mod tests {
         std::fs::create_dir_all(token_path.parent().unwrap()).unwrap();
         std::fs::write(&token_path, "gbt_abcdef0123456789_stale").unwrap();
         assert!(
-            entry_client(data.path(), port, "ja", |_| None)
+            entry_client(data.path(), port, "ja", |_| Ok(None))
                 .await
                 .unwrap()
                 .is_none()
         );
         let consent = entry_client(data.path(), port, "ja", |selected| {
             assert_eq!(selected, port);
-            Some(TOKEN.into())
+            Ok(Some(TOKEN.into()))
         })
         .await
         .unwrap()
@@ -1275,7 +1291,7 @@ mod tests {
                     data.path(),
                     port,
                     "ja",
-                    |_| Some(CONSENT.into()),
+                    |_| Ok(Some(CONSENT.into())),
                     timeout
                 )
                 .await
