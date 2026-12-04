@@ -124,7 +124,12 @@ export function EnvironmentImages({
           images &&
           !images.error && (
             <div className="list">
-              <div className="empty-row">{repoT("ci.settings.emptyTitle")}</div>
+              <div className="empty-row">
+                {repoT("ci.settings.emptyTitle")}
+                <Text size="sm" c="dimmed" mt={4}>
+                  {repoT("ci.settings.emptyHelp")}
+                </Text>
+              </div>
             </div>
           )
         )}
