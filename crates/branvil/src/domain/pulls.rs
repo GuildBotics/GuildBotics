@@ -588,6 +588,7 @@ pub async fn create(
                 title: input.title,
                 body: input.body,
                 public_text: input.public_text,
+                public_text_imported: None,
                 state: "open".into(),
                 merged: false,
                 draft: input.draft,
@@ -1214,7 +1215,20 @@ pub async fn update(
             if let Some(b) = patch.body {
                 p.body = b;
             }
-            if let Some(text) = patch.public_text {
+            if let Some(text) = patch.public_text
+                && p.public_text.as_ref() != Some(&text)
+            {
+                if let Some(imported) = &mut p.public_text_imported
+                    && let Some(previous) = &p.public_text
+                {
+                    imported.title &= text.title == previous.title;
+                    if text.body != previous.body {
+                        imported.body = None;
+                    }
+                    if !imported.title && imported.body.is_none() {
+                        p.public_text_imported = None;
+                    }
+                }
                 p.public_text = Some(text);
             }
             // Links are replaced only when `tickets` is given and dropped only
@@ -2724,6 +2738,7 @@ mod tests {
             title: "Serialize closing".into(),
             body: String::new(),
             public_text: None,
+            public_text_imported: None,
             state: "open".into(),
             merged: false,
             draft: false,

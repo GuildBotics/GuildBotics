@@ -363,6 +363,20 @@ pub struct PublicPullText {
     pub body: String,
 }
 
+/// Provenance of the already-composed fields copied from a published PR.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ImportedPublicText {
+    pub title: bool,
+    pub body: Option<ImportedPublicBody>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ImportedPublicBody {
+    pub issue_lines: Vec<String>,
+    /// The last sent body matches the old source with these lines appended.
+    pub has_generated_footer: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Pull {
     pub repo: String,
@@ -370,6 +384,7 @@ pub struct Pull {
     pub title: String,
     pub body: String,
     pub public_text: Option<PublicPullText>,
+    pub public_text_imported: Option<ImportedPublicText>,
     pub state: String,
     pub merged: bool,
     pub draft: bool,
@@ -497,8 +512,6 @@ pub struct Published {
     pub pushed_checks: Option<PushedChecks>,
     pub sent_title: String,
     pub sent_body: String,
-    /// Public text before rewriting references and appending linked issues.
-    pub sent_public_text: Option<PublicPullText>,
     /// `open` or `closed`, as last sent or read.
     pub sent_state: String,
     /// The host's check runs of `pushed`.

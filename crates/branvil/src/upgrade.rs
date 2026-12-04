@@ -24,6 +24,8 @@ pub(crate) fn upgrade_with_roots(
         }
         return Ok(None);
     };
+    let config = crate::config::Config::load(None, &layout.root)?;
+    let hosts = crate::upstream::host::Hosts::new(&config.upstream);
     db.finish(|w| {
         execution_roots(w, roots)?;
         for key in w.prefix_keys(store::PULLS, &[])? {
@@ -31,15 +33,34 @@ pub(crate) fn upgrade_with_roots(
                 .get(store::PULLS, &key)?
                 .ok_or_else(|| AppError::internal("pull disappeared during upgrade"))?;
             let mut public_text = serde_json::Value::Null;
-            if let Some(upstream) = pull.get_mut("upstream").filter(|value| value.is_object()) {
-                if upstream["number"].is_number() {
-                    public_text = serde_json::json!({
-                        "title": upstream["sent_title"],
-                        "body": upstream["sent_body"],
-                    });
-                }
-                upstream["sent_public_text"] = public_text.clone();
+            let mut imported = serde_json::Value::Null;
+            let upstream = &pull["upstream"];
+            if upstream["number"].is_number() {
+                public_text = serde_json::json!({
+                    "title": upstream["sent_title"],
+                    "body": upstream["sent_body"],
+                });
+                let provider = upstream["provider"]
+                    .as_str()
+                    .ok_or_else(|| AppError::internal("published pull has no provider"))?;
+                let repository = upstream["repository"]
+                    .as_str()
+                    .ok_or_else(|| AppError::internal("published pull has no repository"))?;
+                let tickets: Vec<crate::model::TicketLink> =
+                    serde_json::from_value(pull["tickets"].clone()).map_err(AppError::internal)?;
+                let issues = crate::upstream::linked_issues(w, &tickets)?;
+                let lines = crate::upstream::issue_lines(hosts.get(provider)?, repository, issues);
+                let source = pull["body"].as_str().unwrap_or_default();
+                let body = upstream["sent_body"].as_str().unwrap_or_default();
+                imported = serde_json::json!({
+                    "title": true,
+                    "body": {
+                        "has_generated_footer": crate::upstream::has_imported_issue_footer(body, source, &lines),
+                        "issue_lines": lines,
+                    },
+                });
             }
+            pull["public_text_imported"] = imported;
             pull["public_text"] = public_text;
             w.put(store::PULLS, &key, &pull)?;
         }
@@ -102,9 +123,9 @@ mod tests {
         let layout = Layout::new(temporary.path());
         let db = Store::open(&layout.db(), 1 << 20, 1).unwrap();
         let pull = serde_json::json!({
-            "number": 1, "title": "Internal title", "body": "Internal notes",
+            "number": 1, "title": "Internal title", "body": "Internal notes", "tickets": [],
             "upstream": {
-                "number": 9, "sent_title": "Public title", "sent_body": "Summary\n\nCloses #7",
+                "number": 9, "provider": "github", "repository": "acme/demo", "sent_title": "Public title", "sent_body": "Summary\n\nCloses #7",
                 "check_history": {"head": {}},
             }
         });
@@ -137,8 +158,11 @@ mod tests {
             .unwrap();
         let mut expected = pull;
         let sent = serde_json::json!({"title": "Public title", "body": "Summary\n\nCloses #7"});
-        expected["public_text"] = sent.clone();
-        expected["upstream"]["sent_public_text"] = sent;
+        expected["public_text"] = sent;
+        expected["public_text_imported"] = serde_json::json!({
+            "title": true,
+            "body": {"has_generated_footer": false, "issue_lines": []},
+        });
         assert_eq!(upgraded, expected);
         let unchanged: serde_json::Value = db
             .read_sync(|r| r.get(store::PULLS, b"local"))
@@ -146,7 +170,9 @@ mod tests {
             .unwrap();
         assert_eq!(
             unchanged,
-            serde_json::json!({"number": 2, "upstream": null, "public_text": null})
+            serde_json::json!({
+                "number": 2, "upstream": null, "public_text": null, "public_text_imported": null
+            })
         );
         let record: Workspace = db
             .read_sync(|r| r.get(store::WORKSPACES, &Workspace::key(&workspace)))

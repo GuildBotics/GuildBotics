@@ -731,7 +731,10 @@ async fn the_webhook_is_told_only_once_every_host_check_of_the_head_succeeded() 
         .patch(
             &format!("{}/pulls/{n}", w.repo_path()),
             &w.aiko,
-            json!({"title": "PR feat, edited", "revision": p["revision"]}),
+            json!({
+                "public_text": {"title": "PR feat, edited", "body": p["public_text"]["body"]},
+                "revision": p["revision"],
+            }),
         )
         .await;
     assert_eq!(st, StatusCode::OK, "{v}");

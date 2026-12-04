@@ -298,6 +298,240 @@ async fn a_repository_follows_its_upstream_and_its_default_branch_changes_only_t
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn upgraded_publication_preserves_inherited_references_and_updates_issue_lines() {
+    let (mut w, gh) = followed().await;
+    with_aiko_account(&w).await;
+    let (status, ticket) = w.server.post(
+        &format!("{}/tickets", w.repo_path()), &w.aiko,
+        json!({"title": "Local #1", "upstream_issue": "https://github.test/octo/demo/issues/7"}),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{ticket}");
+    w.push_change("feature", "feature.txt", "change");
+    let p = w
+        .open_pull("feature", json!([{"url": ticket["url"], "closes": false}]))
+        .await;
+    let n = p["number"].as_u64().unwrap();
+    let (status, v) = publish(&w, n).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let number = v["upstream"]["number"].as_u64().unwrap();
+    let title = "GitHub title #1";
+    let body = "GitHub body #1.\n\nRefs #7";
+    gh.set(|state| {
+        let pull = state.pulls.iter_mut().find(|p| p.number == number).unwrap();
+        pull.title = title.into();
+        pull.body = body.into();
+    });
+    w.server.stop();
+    let data = w.server.data.clone();
+    let db = data.join("branvil.redb");
+    as_previous_schema(&db);
+    edit_records(&db, "pulls", |p| {
+        p["body"] = json!("GitHub body #1.");
+        p["upstream"]["sent_title"] = json!(title);
+        p["upstream"]["sent_body"] = json!(body);
+    });
+    for command in ["upgrade", "check"] {
+        let output = branvil_command()
+            .args(["admin", command, "--data-dir"])
+            .arg(&data)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
+    w.restart(&[]);
+    let path = format!("{}/pulls/{n}", w.repo_path());
+    let initial = w.server.ok(&path, &w.aiko).await;
+    assert_eq!(
+        initial["public_text"],
+        json!({"title": title, "body": body})
+    );
+    let patches = gh.requests("PATCH", &format!("/pulls/{number}")).len();
+    refresh(&w).await;
+    let hosted = gh.pull(number);
+    assert_eq!(hosted.title, title);
+    assert_eq!(hosted.body, body);
+    assert_eq!(
+        gh.requests("PATCH", &format!("/pulls/{number}")).len(),
+        patches
+    );
+
+    let ticket = w
+        .server
+        .ok(&format!("{}/tickets/1", w.repo_path()), &w.aiko)
+        .await;
+    let (status, v) = w
+        .server
+        .patch(
+            &path,
+            &w.aiko,
+            json!({
+                "tickets": [{"url": ticket["url"], "closes": true}],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    refresh(&w).await;
+    assert_eq!(gh.pull(number).title, title);
+    assert_eq!(gh.pull(number).body, "GitHub body #1.\n\nCloses #7");
+
+    let (status, v) = w
+        .server
+        .patch(
+            &path,
+            &w.aiko,
+            json!({
+                "public_text": {"title": "New title", "body": body},
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    refresh(&w).await;
+    assert_eq!(gh.pull(number).title, "New title");
+    assert_eq!(gh.pull(number).body, "GitHub body #1.\n\nCloses #7");
+
+    let (status, v) = w
+        .server
+        .patch(
+            &path,
+            &w.aiko,
+            json!({
+                "public_text": {"title": "New title", "body": "Explains the change from #1."},
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    refresh(&w).await;
+    let hosted = gh.pull(number);
+    assert_eq!(hosted.title, "New title");
+    assert_eq!(hosted.body, "Explains the change from #7.\n\nCloses #7");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn publication_blocks_a_previously_resolved_hub_url_after_ticket_deletion() {
+    let (w, gh) = followed().await;
+    with_aiko_account(&w).await;
+    let s = &w.server;
+    let ticket = w.ticket("Referenced only from the description").await;
+    let body = format!("Details in {}", ticket["url"].as_str().unwrap());
+    w.push_change("feature", "feature.txt", "change");
+    let p = w.open_pull("feature", json!([])).await;
+    let n = p["number"].as_u64().unwrap();
+    let path = format!("{}/pulls/{n}", w.repo_path());
+    let (status, v) = s
+        .patch(
+            &path,
+            &w.aiko,
+            json!({
+                "public_text": {"title": "Feature", "body": body},
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let (status, v) = publish(&w, n).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let number = v["upstream"]["number"].as_u64().unwrap();
+    let sent = gh.pull(number).body;
+    assert_eq!(sent, "Details in `acme/demo#1`");
+
+    let ticket_path = format!(
+        "{}/tickets/{}",
+        w.repo_path(),
+        ticket["key"].as_str().unwrap()
+    );
+    let (status, v) = s.delete(&ticket_path, &w.owner).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{v}");
+    refresh(&w).await;
+    let after = s.ok(&path, &w.aiko).await;
+    assert!(
+        after["landing"]["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["code"] == "public_text_hub_links"),
+        "{after}",
+    );
+    assert_eq!(gh.pull(number).body, sent);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn publication_syncs_issue_links_and_references_without_public_text_edits() {
+    let (w, gh) = followed().await;
+    with_aiko_account(&w).await;
+    let s = &w.server;
+    let ticket = w.ticket("Track the change").await;
+    let ticket_url = ticket["url"].as_str().unwrap();
+    let key = ticket["key"].as_str().unwrap();
+    let public_body = format!("Explains the change from #{key}.");
+    w.push_change("feature", "feature.txt", "change");
+    let p = w
+        .open_pull("feature", json!([{"url": ticket_url, "closes": false}]))
+        .await;
+    let n = p["number"].as_u64().unwrap();
+    let path = format!("{}/pulls/{n}", w.repo_path());
+    let (status, v) = s
+        .patch(
+            &path,
+            &w.aiko,
+            json!({
+                "public_text": {"title": "Feature", "body": public_body}
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let (status, v) = publish(&w, n).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let number = v["upstream"]["number"].as_u64().unwrap();
+    assert_eq!(
+        gh.pull(number).body,
+        format!("Explains the change from `acme/demo#{key}`.")
+    );
+
+    let ticket_path = format!("{}/tickets/{key}", w.repo_path());
+    let (status, v) = s
+        .patch(
+            &ticket_path,
+            &w.owner,
+            json!({
+                "upstream_issue": "https://github.test/octo/demo/issues/7",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    refresh(&w).await;
+    assert_eq!(
+        gh.pull(number).body,
+        "Explains the change from #7.\n\nRefs #7"
+    );
+
+    let (status, v) = s
+        .patch(
+            &path,
+            &w.aiko,
+            json!({
+                "tickets": [{"url": ticket_url, "closes": true}],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["public_text"]["body"], public_body);
+    refresh(&w).await;
+    assert_eq!(
+        gh.pull(number).body,
+        "Explains the change from #7.\n\nCloses #7"
+    );
+
+    let (status, v) = s.patch(&path, &w.aiko, json!({"tickets": []})).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    refresh(&w).await;
+    assert_eq!(gh.pull(number).body, "Explains the change from #7.");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_pull_request_is_published_as_its_author_and_follows_the_host_to_the_merge() {
     let (w, gh) = followed().await;
     let s = &w.server;

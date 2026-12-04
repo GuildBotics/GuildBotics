@@ -258,24 +258,24 @@ pub(crate) async fn conditions(
     if let Some(up) = &repo.upstream
         && p.base == repo.default_branch
     {
+        let at = crate::upstream::Place {
+            app,
+            repo,
+            host: app.upstream.hosts.get(&up.provider)?,
+            setting: up,
+        };
+        let (title, body) = crate::upstream::compose(at, p).await?;
         let already_sent = published(repo, p).is_some_and(|x| {
-            x.number.is_some() && x.stopped.is_none() && x.sent_public_text == p.public_text
+            x.number.is_some()
+                && x.stopped.is_none()
+                && x.sent_title == title
+                && x.sent_body == body
         });
-        if !already_sent {
-            let at = crate::upstream::Place {
-                app,
-                repo,
-                host: app.upstream.hosts.get(&up.provider)?,
-                setting: up,
-            };
-            if let Err(error) = crate::upstream::checked_text(at, p).await {
-                match error.code {
-                    "public_text_missing" | "public_text_hub_links" => {
-                        out.push(reason(error.code, error.message));
-                    }
-                    _ => return Err(error),
-                }
-            }
+        if !already_sent
+            && let Err(error) =
+                crate::upstream::check_composed_text(p, &title, &body, &app.base_url)
+        {
+            out.push(reason(error.code, error.message));
         }
         let (author, provider) = (p.author.clone(), up.provider.clone());
         let account = app
@@ -737,7 +737,7 @@ mod tests {
         serde_json::from_value(json!({
             "provider":"test-host", "repository":"remote/demo", "account":"test-agent", "number":2,
             "url":"https://host.test/pulls/2", "state":"open", "pushed":"head", "sent_title":"Feature", "sent_body":"",
-            "sent_state":"open", "sent_public_text":null, "checks":[], "check_history":{}, "checks_registered_by":null, "checks_settled":true, "published_at":"now", "error":null, "stopped":null, "auto":true
+            "sent_state":"open", "checks":[], "check_history":{}, "checks_registered_by":null, "checks_settled":true, "published_at":"now", "error":null, "stopped":null, "auto":true
         })).unwrap()
     }
 

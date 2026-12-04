@@ -3195,6 +3195,7 @@ CI: runner connected runner="runner-1" runner_id=runner-1 version="older\nbuild"
             title: "Gate ownership".into(),
             body: String::new(),
             public_text: None,
+            public_text_imported: None,
             state: "open".into(),
             merged: false,
             draft: false,
