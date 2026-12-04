@@ -260,7 +260,7 @@ async fn failures(host: &Host, c: &CodeAgent) {
     }
     host.answers.lock().unwrap().failure = None;
 }
-pub(super) async fn contract(host: &Host, c: &CodeAgent, base: &str, token: &str, head: &str) {
+pub(super) async fn set_upstream(host: &Host, base: &str, token: &str, head: &str) {
     host.answers.lock().unwrap().head = head.into();
     write(
         base,
@@ -276,6 +276,10 @@ pub(super) async fn contract(host: &Host, c: &CodeAgent, base: &str, token: &str
         Some(json!({"provider":"github","repository":REPO})),
     )
     .await;
+}
+
+pub(super) async fn contract(host: &Host, c: &CodeAgent, base: &str, token: &str, head: &str) {
+    set_upstream(host, base, token, head).await;
     state_pages(host, c).await;
     single_id(c).await;
     failures(host, c).await;

@@ -298,6 +298,240 @@ async fn a_repository_follows_its_upstream_and_its_default_branch_changes_only_t
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn upgraded_publication_preserves_inherited_references_and_updates_issue_lines() {
+    let (mut w, gh) = followed().await;
+    with_aiko_account(&w).await;
+    let (status, ticket) = w.server.post(
+        &format!("{}/tickets", w.repo_path()), &w.aiko,
+        json!({"title": "Local #1", "upstream_issue": "https://github.test/octo/demo/issues/7"}),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{ticket}");
+    w.push_change("feature", "feature.txt", "change");
+    let p = w
+        .open_pull("feature", json!([{"url": ticket["url"], "closes": false}]))
+        .await;
+    let n = p["number"].as_u64().unwrap();
+    let (status, v) = publish(&w, n).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let number = v["upstream"]["number"].as_u64().unwrap();
+    let title = "GitHub title #1";
+    let body = "GitHub body #1.\n\nRefs #7";
+    gh.set(|state| {
+        let pull = state.pulls.iter_mut().find(|p| p.number == number).unwrap();
+        pull.title = title.into();
+        pull.body = body.into();
+    });
+    w.server.stop();
+    let data = w.server.data.clone();
+    let db = data.join("branvil.redb");
+    as_previous_schema(&db);
+    edit_records(&db, "pulls", |p| {
+        p["body"] = json!("GitHub body #1.");
+        p["upstream"]["sent_title"] = json!(title);
+        p["upstream"]["sent_body"] = json!(body);
+    });
+    for command in ["upgrade", "check"] {
+        let output = branvil_command()
+            .args(["admin", command, "--data-dir"])
+            .arg(&data)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
+    w.restart(&[]);
+    let path = format!("{}/pulls/{n}", w.repo_path());
+    let initial = w.server.ok(&path, &w.aiko).await;
+    assert_eq!(
+        initial["public_text"],
+        json!({"title": title, "body": body})
+    );
+    let patches = gh.requests("PATCH", &format!("/pulls/{number}")).len();
+    refresh(&w).await;
+    let hosted = gh.pull(number);
+    assert_eq!(hosted.title, title);
+    assert_eq!(hosted.body, body);
+    assert_eq!(
+        gh.requests("PATCH", &format!("/pulls/{number}")).len(),
+        patches
+    );
+
+    let ticket = w
+        .server
+        .ok(&format!("{}/tickets/1", w.repo_path()), &w.aiko)
+        .await;
+    let (status, v) = w
+        .server
+        .patch(
+            &path,
+            &w.aiko,
+            json!({
+                "tickets": [{"url": ticket["url"], "closes": true}],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    refresh(&w).await;
+    assert_eq!(gh.pull(number).title, title);
+    assert_eq!(gh.pull(number).body, "GitHub body #1.\n\nCloses #7");
+
+    let (status, v) = w
+        .server
+        .patch(
+            &path,
+            &w.aiko,
+            json!({
+                "public_text": {"title": "New title", "body": body},
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    refresh(&w).await;
+    assert_eq!(gh.pull(number).title, "New title");
+    assert_eq!(gh.pull(number).body, "GitHub body #1.\n\nCloses #7");
+
+    let (status, v) = w
+        .server
+        .patch(
+            &path,
+            &w.aiko,
+            json!({
+                "public_text": {"title": "New title", "body": "Explains the change from #1."},
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    refresh(&w).await;
+    let hosted = gh.pull(number);
+    assert_eq!(hosted.title, "New title");
+    assert_eq!(hosted.body, "Explains the change from #7.\n\nCloses #7");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn publication_blocks_a_previously_resolved_hub_url_after_ticket_deletion() {
+    let (w, gh) = followed().await;
+    with_aiko_account(&w).await;
+    let s = &w.server;
+    let ticket = w.ticket("Referenced only from the description").await;
+    let body = format!("Details in {}", ticket["url"].as_str().unwrap());
+    w.push_change("feature", "feature.txt", "change");
+    let p = w.open_pull("feature", json!([])).await;
+    let n = p["number"].as_u64().unwrap();
+    let path = format!("{}/pulls/{n}", w.repo_path());
+    let (status, v) = s
+        .patch(
+            &path,
+            &w.aiko,
+            json!({
+                "public_text": {"title": "Feature", "body": body},
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let (status, v) = publish(&w, n).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let number = v["upstream"]["number"].as_u64().unwrap();
+    let sent = gh.pull(number).body;
+    assert_eq!(sent, "Details in `acme/demo#1`");
+
+    let ticket_path = format!(
+        "{}/tickets/{}",
+        w.repo_path(),
+        ticket["key"].as_str().unwrap()
+    );
+    let (status, v) = s.delete(&ticket_path, &w.owner).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{v}");
+    refresh(&w).await;
+    let after = s.ok(&path, &w.aiko).await;
+    assert!(
+        after["landing"]["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["code"] == "public_text_hub_links"),
+        "{after}",
+    );
+    assert_eq!(gh.pull(number).body, sent);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn publication_syncs_issue_links_and_references_without_public_text_edits() {
+    let (w, gh) = followed().await;
+    with_aiko_account(&w).await;
+    let s = &w.server;
+    let ticket = w.ticket("Track the change").await;
+    let ticket_url = ticket["url"].as_str().unwrap();
+    let key = ticket["key"].as_str().unwrap();
+    let public_body = format!("Explains the change from #{key}.");
+    w.push_change("feature", "feature.txt", "change");
+    let p = w
+        .open_pull("feature", json!([{"url": ticket_url, "closes": false}]))
+        .await;
+    let n = p["number"].as_u64().unwrap();
+    let path = format!("{}/pulls/{n}", w.repo_path());
+    let (status, v) = s
+        .patch(
+            &path,
+            &w.aiko,
+            json!({
+                "public_text": {"title": "Feature", "body": public_body}
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let (status, v) = publish(&w, n).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let number = v["upstream"]["number"].as_u64().unwrap();
+    assert_eq!(
+        gh.pull(number).body,
+        format!("Explains the change from `acme/demo#{key}`.")
+    );
+
+    let ticket_path = format!("{}/tickets/{key}", w.repo_path());
+    let (status, v) = s
+        .patch(
+            &ticket_path,
+            &w.owner,
+            json!({
+                "upstream_issue": "https://github.test/octo/demo/issues/7",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    refresh(&w).await;
+    assert_eq!(
+        gh.pull(number).body,
+        "Explains the change from #7.\n\nRefs #7"
+    );
+
+    let (status, v) = s
+        .patch(
+            &path,
+            &w.aiko,
+            json!({
+                "tickets": [{"url": ticket_url, "closes": true}],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["public_text"]["body"], public_body);
+    refresh(&w).await;
+    assert_eq!(
+        gh.pull(number).body,
+        "Explains the change from #7.\n\nCloses #7"
+    );
+
+    let (status, v) = s.patch(&path, &w.aiko, json!({"tickets": []})).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    refresh(&w).await;
+    assert_eq!(gh.pull(number).body, "Explains the change from #7.");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_pull_request_is_published_as_its_author_and_follows_the_host_to_the_merge() {
     let (w, gh) = followed().await;
     let s = &w.server;
@@ -332,12 +566,28 @@ async fn a_pull_request_is_published_as_its_author_and_follows_the_host_to_the_m
         .await;
     let n = p["number"].as_u64().unwrap();
     let pull = format!("{}/pulls/{n}", w.repo_path());
+    let internal_body = format!(
+        "![Internal screenshot](/api/v1/repos/acme%2Fdemo/attachments/example)\n\n- [x] Team checklist\n{}",
+        t["url"].as_str().unwrap(),
+    );
+    let (st, updated) = s
+        .patch(
+            &pull,
+            &w.aiko,
+            json!({
+                "title": "Internal review title", "body": internal_body,
+                "public_text": {"title": "Improves result display", "body": "Explain the change."},
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{updated}");
+    assert_eq!(updated["body"], internal_body);
 
     // The preview shows exactly what will be posted, and as whom.
     let preview = s.ok(&format!("{pull}/publish"), &w.owner).await;
     assert_eq!(preview["host"], "GitHub");
-    assert_eq!(preview["title"], "PR ticket/1");
-    assert_eq!(preview["body"], "body\n\nCloses #7");
+    assert_eq!(preview["title"], "Improves result display");
+    assert_eq!(preview["body"], "Explain the change.\n\nCloses #7");
     assert_eq!(preview["account"], "aiko");
     assert_eq!(preview["login"], Value::Null);
     // The author has no GitHub account yet.
@@ -405,7 +655,10 @@ async fn a_pull_request_is_published_as_its_author_and_follows_the_host_to_the_m
     assert_eq!((hp.author.as_str(), hp.base.as_str()), ("aiko-bot", "main"));
     assert_eq!(
         (hp.title.as_str(), hp.body.as_str()),
-        ("PR ticket/1", "body\n\nCloses #7")
+        (
+            "Improves result display",
+            "Explain the change.\n\nCloses #7"
+        )
     );
     // Publishing again changes nothing.
     let (st, _) = publish(&w, n).await;
@@ -471,15 +724,36 @@ async fn a_pull_request_is_published_as_its_author_and_follows_the_host_to_the_m
             .all(|(_, l)| l == "alice-gh")
     );
 
-    // A fix pushed in Branvil and an edited body reach GitHub as aiko.
+    // Internal edits stay in Branvil, while a new head still reaches GitHub.
+    let pull_route = format!("/pulls/{number}");
+    let patches = gh.requests("PATCH", &pull_route).len();
     let fixed = w.push_change("ticket/1", "f.txt", "fixed\n");
     let (st, _) = s
-        .patch(&pull, &w.aiko, json!({"body": "body, fixed"}))
+        .patch(
+            &pull,
+            &w.aiko,
+            json!({"title": "Internal revision", "body": "New review notes"}),
+        )
         .await;
     assert_eq!(st, StatusCode::OK);
     refresh(&w).await;
     assert_eq!(gh.tip(GH, "ticket/1").as_deref(), Some(fixed.as_str()));
-    assert_eq!(gh.pull(number).body, "body, fixed\n\nCloses #7");
+    assert_eq!(gh.requests("PATCH", &pull_route).len(), patches);
+
+    let (st, updated) = s
+        .patch(
+            &pull,
+            &w.aiko,
+            json!({
+                "public_text": {"title": "Result display", "body": "Describe the fix."}
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{updated}");
+    assert_eq!(updated["body"], "New review notes");
+    refresh(&w).await;
+    assert_eq!(gh.pull(number).title, "Result display");
+    assert_eq!(gh.pull(number).body, "Describe the fix.\n\nCloses #7");
     assert!(
         gh.requests("PATCH", &format!("/pulls/{number}"))
             .iter()
@@ -912,7 +1186,13 @@ async fn a_pull_request_stays_with_the_repository_it_was_published_to() {
         )
         .await;
     assert_eq!(st, StatusCode::OK, "{v}");
-    let (st, _) = s.patch(&pull, &w.aiko, json!({"body": "edited"})).await;
+    let (st, _) = s
+        .patch(
+            &pull,
+            &w.aiko,
+            json!({"public_text": {"title": "PR feature", "body": "edited"}}),
+        )
+        .await;
     assert_eq!(st, StatusCode::OK);
     refresh(&w).await;
     assert_eq!(gh.pull_of(GH, number).body, "edited");
@@ -1725,7 +2005,7 @@ async fn branvils_references_are_written_for_the_host_when_published() {
         .post(
             &format!("{}/pulls", w.repo_path()),
             &w.aiko,
-            json!({"head": "second", "title": "Follow-up to #1", "body": body}),
+            json!({"head": "second", "title": "Internal follow-up", "public_text": {"title": "Follow-up to #1", "body": body}}),
         )
         .await;
     assert_eq!(st, StatusCode::CREATED, "{v}");
@@ -1777,7 +2057,7 @@ async fn a_reference_to_a_moved_ticket_is_written_for_where_it_is_now() {
         .post(
             &format!("{}/pulls", w.repo_path()),
             &w.aiko,
-            json!({"head": "refers", "title": "About #1", "body": "Fixes #1."}),
+            json!({"head": "refers", "title": "Internal", "public_text": {"title": "About #1", "body": "Fixes #1."}}),
         )
         .await;
     assert_eq!(st, StatusCode::CREATED, "{v}");
@@ -1997,7 +2277,7 @@ async fn an_app_account_reads_and_publishes_with_installation_tokens_renewed_bef
         .patch(
             &format!("{}/pulls/{n}", w.repo_path()),
             &w.aiko,
-            json!({"body": "renewed"}),
+            json!({"public_text": {"title": "PR ticket/1", "body": "renewed"}}),
         )
         .await;
     assert_eq!(st, StatusCode::OK);

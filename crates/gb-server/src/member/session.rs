@@ -65,6 +65,37 @@ fn title(value: &str) -> anyhow::Result<String> {
         Ok(value.trim().into())
     }
 }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PullBodies {
+    body: Option<String>,
+    public_body: Option<String>,
+}
+
+fn pull_text(
+    p: &Parsed,
+    body: Option<String>,
+) -> anyhow::Result<(Option<String>, Option<branvil::api::pulls::PublicPullText>)> {
+    let bodies = if p.flag("content-json") {
+        serde_json::from_str::<PullBodies>(body.as_deref().unwrap_or_default())
+            .map_err(|_| invalid("cli.member.public_content_json"))?
+    } else {
+        PullBodies {
+            body,
+            public_body: None,
+        }
+    };
+    let public_text = match (p.optional("public-title"), bodies.public_body) {
+        (None, None) => None,
+        (Some(public_title), Some(body)) => Some(branvil::api::pulls::PublicPullText {
+            title: title(&public_title)?,
+            body,
+        }),
+        _ => return Err(invalid("cli.member.public_content_pair")),
+    };
+    Ok((bodies.body, public_text))
+}
+
 fn iso_time(value: &str) -> anyhow::Result<chrono::DateTime<chrono::Utc>> {
     use chrono::{Local, NaiveDate, NaiveDateTime, TimeZone};
     if let Ok(moment) = chrono::DateTime::parse_from_rfc3339(value) {
@@ -253,12 +284,14 @@ impl Session<'_> {
                 .await?
             }
             "pr create" => {
+                let (body, public_text) = pull_text(&p, body)?;
                 r.pr_create(CreatePullRequest {
                     repository: p.text("repo").into(),
                     head: p.text("head").into(),
                     base: p.text("base").into(),
                     title: title(p.text("title"))?,
-                    body: text.into(),
+                    body: body.unwrap_or_default(),
+                    public_text,
                     draft: p.text("draft") == "true",
                     tickets: links(),
                 })
@@ -271,10 +304,12 @@ impl Session<'_> {
                 if p.flag("closes-issue") && p.list("issue-url").is_empty() {
                     return Err(invalid("cli.member.ticket_links_required"));
                 }
+                let (body, public_text) = pull_text(&p, body)?;
                 r.pr_update(
                     p.text("url"),
                     UpdatePullRequest {
                         body,
+                        public_text,
                         title: p.optional("title").map(|v| title(&v)).transpose()?,
                         tickets: if p.flag("drop-issue-links") || !p.list("issue-url").is_empty() {
                             Some(links())
@@ -601,7 +636,7 @@ impl Session<'_> {
 }
 
 #[cfg(test)]
-mod time_tests {
+mod tests {
     use super::*;
     #[test]
     fn channel_times_accept_local_dates_and_datetimes_and_preserve_offsets() {
@@ -634,12 +669,70 @@ mod time_tests {
         );
     }
     #[test]
+    fn pr_commands_read_internal_and_public_markdown_from_one_utf8_content_source() {
+        for (args, body) in [
+            (
+                vec![
+                    "pr",
+                    "create",
+                    "--repo",
+                    "acme/demo",
+                    "--head",
+                    "topic",
+                    "--title",
+                    "Internal",
+                ],
+                Some("内部向け\n画像"),
+            ),
+            (
+                vec!["pr", "update", "--url", "https://hub.test/pulls/1"],
+                None,
+            ),
+        ] {
+            let args = args.into_iter().chain([
+                "--person",
+                "aiko",
+                "--content-json",
+                "--public-title",
+                "Public title",
+                "--content-stdin",
+            ]);
+            let parsed = command::parse(&args.map(str::to_owned).collect::<Vec<_>>()).unwrap();
+            let input = if let Some(body) = body {
+                json!({"body": body, "public_body": "Explains the change.\n\nSecond paragraph."})
+            } else {
+                json!({"public_body": "Explains the change.\n\nSecond paragraph."})
+            };
+            let (internal, public) =
+                pull_text(&parsed, parsed.content(&input.to_string()).unwrap()).unwrap();
+            assert_eq!(internal.as_deref(), body);
+            let public = public.unwrap();
+            assert_eq!(public.title, "Public title");
+            assert_eq!(public.body, "Explains the change.\n\nSecond paragraph.");
+            assert_eq!(
+                pull_text(&parsed, Some(json!({"body": "Only internal"}).to_string()))
+                    .unwrap_err()
+                    .to_string(),
+                "cli.member.public_content_pair",
+            );
+            assert_eq!(
+                pull_text(&parsed, Some("Not JSON".into()))
+                    .unwrap_err()
+                    .to_string(),
+                "cli.member.public_content_json",
+            );
+        }
+    }
+
+    #[test]
     fn usage_failures_have_the_usage_exit_code() {
         for key in [
             "cli.member.prepare_repo_pr",
             "cli.member.prepare_branch_anchor",
             "cli.member.ticket_update_empty",
             "cli.member.pr_update_empty",
+            "cli.member.public_content_json",
+            "cli.member.public_content_pair",
             "cli.member.time_invalid",
         ] {
             assert_eq!(MemberError::Capability(key).exit_code(), 2, "{key}");

@@ -1829,7 +1829,13 @@ describe("pull request review", () => {
       pullRoutes({
         "GET /api/v1/repos/acme/demo": UPSTREAM_REPO,
         [`GET ${P}`]: [
-          json(200, pull({ landing: landing({ next: "owner_publish" }) })),
+          json(
+            200,
+            pull({
+              landing: landing({ next: "owner_publish" }),
+              public_text: { title: PREVIEW.title, body: "Retain the result count." },
+            }),
+          ),
           json(200, published),
         ],
         [`GET ${P}/publish`]: json(200, PREVIEW),
@@ -2071,15 +2077,20 @@ describe("pull request review", () => {
     expect(fake.calls("GET", "/api/v1/repos/acme/demo/jobs/github-41")).toHaveLength(0);
   });
 
-  it("updates the publication preview after editing the body in place", async () => {
-    let current = pull();
+  it("updates the publication preview only when public text is edited", async () => {
+    const public_text = { title: "Public title", body: "Public words." };
+    let current = pull({ public_text });
     const fake = fakeApi(
       pullRoutes({
         "GET /api/v1/repos/acme/demo": UPSTREAM_REPO,
         [`GET ${P}`]: () => json(200, current),
-        [`GET ${P}/publish`]: () => json(200, { ...PREVIEW, body: current.body }),
+        [`GET ${P}/publish`]: () => json(200, { ...PREVIEW, ...current.public_text }),
         [`PATCH ${P}`]: (req) => {
-          current = { ...current, body: (req.body as { body: string }).body, revision: 2 };
+          current = {
+            ...current,
+            ...(req.body as Partial<typeof current>),
+            revision: current.revision + 1,
+          };
           return json(200, current);
         },
       }),
@@ -2089,10 +2100,22 @@ describe("pull request review", () => {
     const preview = await screen.findByRole("figure", { name: "What will be posted" });
     await user.click(screen.getByRole("button", { name: "Edit the body" }));
     const description = within(screen.getByRole("region", { name: "Description" }));
-    await user.type(description.getByRole("textbox"), "Public words.");
+    await user.type(description.getByRole("textbox"), "Team notes.");
     await user.click(description.getByRole("button", { name: "Save" }));
-    expect(await within(preview).findByText("Public words.")).toBeInTheDocument();
-    expect(fake.calls("PATCH", P)[0]?.body).toEqual({ body: "Public words.", revision: 1 });
+    await waitFor(() => expect(description.queryByRole("textbox")).not.toBeInTheDocument());
+    expect(within(preview).getByText("Public words.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit public PR text" }));
+    const card = within(screen.getByRole("region", { name: "Publish to GitHub" }));
+    const editor = card.getByRole("textbox", { name: "Public description" });
+    await user.clear(editor);
+    await user.type(editor, "Explain the fix.");
+    await user.click(card.getByRole("button", { name: "Save" }));
+    expect(await within(preview).findByText("Explain the fix.")).toBeInTheDocument();
+    expect(fake.calls("PATCH", P).map((call) => call.body)).toEqual([
+      { body: "Team notes.", revision: 1 },
+      { public_text: { ...public_text, body: "Explain the fix." }, revision: 2 },
+    ]);
   });
 
   it("opens a job's address as its pull request with the job's drawer, and closing it leaves the job's address", async () => {

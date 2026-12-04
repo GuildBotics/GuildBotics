@@ -241,6 +241,11 @@ export interface Unanswered {
   url: string;
 }
 
+export interface PublicPullText {
+  title: string;
+  body: string;
+}
+
 export interface PullRequest {
   repair: boolean;
   url: string;
@@ -249,6 +254,7 @@ export interface PullRequest {
   label: string;
   title: string;
   body: string;
+  public_text: PublicPullText | null;
   state: "open" | "closed";
   merged: boolean;
   draft: boolean;

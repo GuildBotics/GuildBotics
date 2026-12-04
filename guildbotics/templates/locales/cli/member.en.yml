@@ -115,3 +115,5 @@ en:
   ticket_order: "Changing the ticket order"
   ticket_order_conflict: "Use only one of --before and --after."
   ticket_order_workflow: "Ticket order can only be changed in an interactive session."
+  public_content_json: "With --content-json, pass a JSON object with body and/or public_body strings."
+  public_content_pair: "Provide --public-title and public_body together. Use --content-json to pass public_body."

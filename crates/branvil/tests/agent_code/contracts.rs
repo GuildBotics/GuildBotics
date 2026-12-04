@@ -13,6 +13,7 @@ pub async fn ticket_search_decoy_contract(
     let title = "Contractneedle-PR-only-match";
     let pr = c
         .create_pull_request(CreatePullRequest {
+            public_text: None,
             repository: repository.into(),
             head: head.into(),
             base: base.into(),
@@ -35,6 +36,7 @@ pub async fn code_contract(service: &CodeAgent, repository: &str, head_branch: &
     // Invalid semantic values stop at the typed port boundary before a provider call.
     assert!(serde_json::from_value::<SemanticReaction>(json!("eyes")).is_err());
     let request = |branch: &str| CreatePullRequest {
+        public_text: None,
         repository: repository.into(),
         head: branch.into(),
         base: base.into(),
@@ -290,6 +292,7 @@ pub async fn code_contract(service: &CodeAgent, repository: &str, head_branch: &
         .update_pull_request(
             url,
             UpdatePullRequest {
+                public_text: None,
                 title: Some("updated".into()),
                 body: Some("updated body".into()),
                 tickets: None,
@@ -694,6 +697,7 @@ pub async fn code_kind_boundary_contract(
         let p = &before.items()[0];
         assert!(matches!(
             code.create_pull_request(CreatePullRequest {
+                public_text: None,
                 repository: p["repository"].as_str().unwrap().into(),
                 head: format!("{}-wrong-kind-{closes}", p["head"].as_str().unwrap()),
                 base: p["base"].as_str().unwrap().into(),
@@ -795,6 +799,7 @@ pub async fn code_link_population(
         };
         let pr = code
             .create_pull_request(CreatePullRequest {
+                public_text: None,
                 repository: repository.into(),
                 head: format!("{head}-links-{i}"),
                 base: base.into(),
@@ -972,6 +977,7 @@ pub async fn code_link_population(
             code.update_pull_request(
                 &pr.written.target.url,
                 UpdatePullRequest {
+                    public_text: None,
                     title: Some("must not land".into()),
                     body: Some("must not land".into()),
                     tickets: Some(vec![
@@ -999,6 +1005,7 @@ pub async fn code_link_population(
         if i == 0 {
             let reference = code
                 .create_pull_request(CreatePullRequest {
+                    public_text: None,
                     repository: repository.into(),
                     head: format!("{head}-links-7"),
                     base: base.into(),
@@ -1077,6 +1084,7 @@ pub async fn code_cross_repo_link_contract(code: &CodeAgent, url: &str, other_ti
         code.update_pull_request(
             url,
             UpdatePullRequest {
+                public_text: None,
                 title: Some("must not land".into()),
                 body: Some("must not land".into()),
                 tickets: Some(vec![TicketLink {

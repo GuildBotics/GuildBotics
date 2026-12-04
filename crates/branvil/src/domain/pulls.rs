@@ -22,7 +22,7 @@ use crate::refs;
 use crate::store::{self, Key, Rd, Wtx};
 use crate::util::{self, fold};
 
-pub use crate::model::HostCheck;
+pub use crate::model::{HostCheck, PublicPullText};
 
 /// Patches are cut at this size (`patch_complete: false`).
 const PATCH_LIMIT: usize = 256 << 10;
@@ -49,6 +49,8 @@ pub struct PullView {
     pub label: String,
     pub title: String,
     pub body: String,
+    /// Null until a public title and description have been saved.
+    pub public_text: Option<PublicPullText>,
     pub state: String,
     pub merged: bool,
     pub draft: bool,
@@ -324,6 +326,7 @@ pub async fn pull_view(app: &App, repo: &Repo, p: &Pull, tips: &Tips) -> AppResu
         label: format!("!{}", p.number),
         title: p.title.clone(),
         body: p.body.clone(),
+        public_text: p.public_text.clone(),
         state: p.state.clone(),
         merged: p.merged,
         draft: p.draft,
@@ -501,6 +504,10 @@ pub struct NewPull {
     pub title: String,
     #[serde(default)]
     pub body: String,
+    pub public_text: Option<PublicPullText>,
+    /// Member creation requires public text for new PRs in upstream repositories.
+    #[serde(skip)]
+    pub(crate) require_public_text: bool,
     #[serde(default)]
     pub draft: bool,
     #[serde(default)]
@@ -523,6 +530,9 @@ pub async fn create(
     let repo = domain::repos::visible(app, caller, repo_path).await?;
     domain::check_title(&input.title)?;
     domain::check_text("body", &input.body, domain::MAX_TEXT)?;
+    if let Some(text) = &input.public_text {
+        check_public_text(text)?;
+    }
     let base = if input.base.is_empty() {
         repo.default_branch.clone()
     } else {
@@ -561,6 +571,12 @@ pub async fn create(
             if let Some(p) = open_pull(w, &r2, &input.head, &base)? {
                 return Ok((false, p));
             }
+            if input.require_public_text
+                && input.public_text.is_none()
+                && repo_by_id(w, &r2.id)?.upstream.is_some()
+            {
+                return Err(crate::upstream::public_text_missing());
+            }
             let links = resolve_links(w, &base_url, &r2, &input.tickets)?;
             let number = w.next(&format!("pull:{}", r2.id))?;
             let now = util::now();
@@ -571,6 +587,8 @@ pub async fn create(
                 number,
                 title: input.title,
                 body: input.body,
+                public_text: input.public_text,
+                public_text_imported: None,
                 state: "open".into(),
                 merged: false,
                 draft: input.draft,
@@ -1113,9 +1131,26 @@ fn patrol_order(author: bool, approved: bool, checks: crate::landing::HeadChecks
 
 // ---------------------------------------------------------------- update
 
+fn check_public_text(text: &PublicPullText) -> AppResult<()> {
+    if text.title.trim().is_empty() || text.body.trim().is_empty() {
+        return Err(crate::upstream::public_text_missing());
+    }
+    if text.title.contains(['\r', '\n']) {
+        return Err(AppError::new(
+            axum::http::StatusCode::BAD_REQUEST,
+            "public_title_invalid",
+            "The public title must be a single line.",
+        ));
+    }
+    domain::check_title(&text.title)?;
+    domain::check_text("public_text.body", &text.body, domain::MAX_TEXT)
+}
+
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct PullPatch {
+    /// The author or owner may replace both fields together. Omit to preserve them.
+    pub public_text: Option<PublicPullText>,
     pub title: Option<String>,
     pub body: Option<String>,
     pub tickets: Option<Vec<LinkInput>>,
@@ -1133,7 +1168,20 @@ pub async fn update(
     patch: PullPatch,
 ) -> AppResult<PullView> {
     let event_actor = Some(caller.member.kind);
-    let (repo, _) = visible(app, caller, repo_path, number).await?;
+    let (repo, pull) = visible(app, caller, repo_path, number).await?;
+    let publication_guard = if let Some(text) = &patch.public_text {
+        if !caller.is_owner() && fold(caller.name()) != fold(&pull.author) {
+            return Err(AppError::new(
+                axum::http::StatusCode::FORBIDDEN,
+                "public_text_author",
+                "Only the author or owner can edit the public text.",
+            ));
+        }
+        check_public_text(text)?;
+        Some(app.upstream.pull_lock(&repo.id, number).await)
+    } else {
+        None
+    };
     if let Some(t) = &patch.title {
         domain::check_title(t)?;
     }
@@ -1168,6 +1216,22 @@ pub async fn update(
             if let Some(b) = patch.body {
                 p.body = b;
             }
+            if let Some(text) = patch.public_text
+                && p.public_text.as_ref() != Some(&text)
+            {
+                if let Some(imported) = &mut p.public_text_imported
+                    && let Some(previous) = &p.public_text
+                {
+                    imported.title &= text.title == previous.title;
+                    if text.body != previous.body {
+                        imported.body = None;
+                    }
+                    if !imported.title && imported.body.is_none() {
+                        p.public_text_imported = None;
+                    }
+                }
+                p.public_text = Some(text);
+            }
             // Links are replaced only when `tickets` is given and dropped only
             // on request; a body change keeps them.
             if let Some(links) = patch.tickets {
@@ -1189,6 +1253,7 @@ pub async fn update(
             Ok(p)
         })
         .await?;
+    drop(publication_guard);
     if reselect {
         app.ci.on_pull_opened(app, &repo, &p.head).await;
     }
@@ -2673,6 +2738,8 @@ mod tests {
             number: 1,
             title: "Serialize closing".into(),
             body: String::new(),
+            public_text: None,
+            public_text_imported: None,
             state: "open".into(),
             merged: false,
             draft: false,

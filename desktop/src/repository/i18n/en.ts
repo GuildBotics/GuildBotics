@@ -501,6 +501,15 @@ export const en = {
   "publish.title": "Publish to {{host}}",
   "publish.explain":
     "This repository follows {{repository}} on {{host}}: pull requests are not merged here but published to {{host}} and merged there. Publishing pushes the branch and opens a pull request as its author.",
+  "publish.publicText": "Public PR text",
+  "publish.editPublicText": "Edit public PR text",
+  "publish.publicTitle": "Public title",
+  "publish.publicBody": "Public description",
+  "landing.blocker.public_text_missing": "Public PR text missing",
+  "landing.blocker.public_text_hub_links": "Hub links in public PR text",
+  "landing.detail.public_text_missing": "Enter a public title and description before publishing.",
+  "landing.detail.public_text_hub_links":
+    "Remove Hub page and attachment links from the public title and description.",
   "publish.preview": "What will be posted",
   "publish.postedAs": "Posted on {{host}} as {{login}}.",
   "publish.noAccount": "{{account}} has no {{host}} account; set it under Members.",

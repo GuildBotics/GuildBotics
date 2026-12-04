@@ -66,6 +66,7 @@ export function pull(extra: Partial<ListedPull> = {}): ListedPull {
     label: "!3",
     title: "Fix login",
     body: "",
+    public_text: null,
     state: "open",
     merged: false,
     draft: false,

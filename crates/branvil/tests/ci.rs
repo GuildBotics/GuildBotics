@@ -677,7 +677,14 @@ async fn previous_schema_upgrade_preserves_records() {
         snapshot.remove("meta");
         snapshot
     };
-    let after = unchanged(upgraded.clone());
+    let mut after = unchanged(upgraded.clone());
+    // This fixture's unpublished pull still has no public text after upgrading.
+    for (_, value) in after.get_mut("pulls").unwrap() {
+        let mut pull: serde_json::Map<String, Value> = serde_json::from_slice(value).unwrap();
+        assert_eq!(pull.remove("public_text"), Some(Value::Null));
+        assert_eq!(pull.remove("public_text_imported"), Some(Value::Null));
+        *value = serde_json::to_vec(&pull).unwrap();
+    }
     let expected = unchanged(before.clone());
     assert_eq!(
         after.keys().collect::<Vec<_>>(),

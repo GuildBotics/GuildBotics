@@ -727,6 +727,7 @@ async fn missing_base_does_not_hide_another_pr_feedback() {
     let other = f
         .code
         .create_pull_request(CreatePullRequest {
+            public_text: None,
             repository: "acme/repo".into(),
             head: "feedback".into(),
             base: "main".into(),

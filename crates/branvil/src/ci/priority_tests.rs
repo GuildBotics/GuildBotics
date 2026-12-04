@@ -52,6 +52,8 @@ fn pull(w: &Wtx, number: u64, head: &str, draft: bool) -> AppResult<Pull> {
         number,
         title: head.into(),
         body: String::new(),
+        public_text: None,
+        public_text_imported: None,
         state: "open".into(),
         merged: false,
         draft,

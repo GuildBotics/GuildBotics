@@ -138,6 +138,7 @@ impl Embedded {
         if by_aiko {
             self.code
                 .create_pull_request(CreatePullRequest {
+                    public_text: None,
                     repository: REPO.into(),
                     head: branch.into(),
                     base: "main".into(),

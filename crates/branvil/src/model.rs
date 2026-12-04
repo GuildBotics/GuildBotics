@@ -354,12 +354,37 @@ pub struct TicketLink {
     pub local: Option<(String, u64)>,
 }
 
+/// The upstream PR's single-line title and nonblank Markdown description.
+/// Publication rewrites references and appends linked issues before sending.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PublicPullText {
+    pub title: String,
+    pub body: String,
+}
+
+/// Provenance of the already-composed fields copied from a published PR.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ImportedPublicText {
+    pub title: bool,
+    pub body: Option<ImportedPublicBody>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ImportedPublicBody {
+    pub issue_lines: Vec<String>,
+    /// The last sent body matches the old source with these lines appended.
+    pub has_generated_footer: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Pull {
     pub repo: String,
     pub number: u64,
     pub title: String,
     pub body: String,
+    pub public_text: Option<PublicPullText>,
+    pub public_text_imported: Option<ImportedPublicText>,
     pub state: String,
     pub merged: bool,
     pub draft: bool,

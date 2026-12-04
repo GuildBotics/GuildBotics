@@ -1192,6 +1192,15 @@
         "flag": true
       },
       {
+        "spelling": "--public-title",
+        "help": "Title for the upstream pull request. Required for new PRs in repositories with an upstream. Use with --content-json and public_body."
+      },
+      {
+        "spelling": "--content-json",
+        "flag": true,
+        "help": "Read a JSON object with optional body (team Markdown) and public_body (upstream Markdown) from --content-file or --content-stdin."
+      },
+      {
         "spelling": "--issue-url",
         "multiple": true,
         "help": "Related ticket URL to link to the PR. May be repeated."
@@ -1247,6 +1256,15 @@
         "spelling": "--title",
         "default": null,
         "help": "Replace the pull request title."
+      },
+      {
+        "spelling": "--public-title",
+        "help": "Title for the upstream pull request. Use with --content-json and public_body."
+      },
+      {
+        "spelling": "--content-json",
+        "flag": true,
+        "help": "Read a JSON object with optional body (team Markdown) and public_body (upstream Markdown) from --content-file or --content-stdin."
       },
       {
         "spelling": "--issue-url",

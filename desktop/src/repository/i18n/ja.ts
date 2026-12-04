@@ -502,6 +502,15 @@ export const ja: Record<MessageKey, string> = {
   "publish.title": "{{host}} に出す",
   "publish.explain":
     "このリポジトリは {{host}} の {{repository}} に従っています。ここではマージせず、PR を {{host}} に出してそちらでマージします。出すと、ブランチを push し、作成者として PR を開きます。",
+  "publish.publicText": "公開用の文面",
+  "publish.editPublicText": "公開用の文面を編集",
+  "publish.publicTitle": "公開用のタイトル",
+  "publish.publicBody": "公開用の本文",
+  "landing.blocker.public_text_missing": "公開用の文面が未入力",
+  "landing.blocker.public_text_hub_links": "公開用の文面に Hub のリンクあり",
+  "landing.detail.public_text_missing": "公開用のタイトルと本文を入力してください。",
+  "landing.detail.public_text_hub_links":
+    "公開用のタイトルと本文から Hub のページや添付へのリンクを取り除いてください。",
   "publish.preview": "投稿される内容",
   "publish.postedAs": "{{host}} には {{login}} として投稿します。",
   "publish.noAccount":

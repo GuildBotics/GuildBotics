@@ -255,6 +255,25 @@ pub(crate) async fn conditions(
     if let Some(up) = &repo.upstream
         && p.base == repo.default_branch
     {
+        let at = crate::upstream::Place {
+            app,
+            repo,
+            host: app.upstream.hosts.get(&up.provider)?,
+            setting: up,
+        };
+        let (title, body) = crate::upstream::compose(at, p).await?;
+        let already_sent = published(repo, p).is_some_and(|x| {
+            x.number.is_some()
+                && x.stopped.is_none()
+                && x.sent_title == title
+                && x.sent_body == body
+        });
+        if !already_sent
+            && let Err(error) =
+                crate::upstream::check_composed_text(p, &title, &body, &app.base_url)
+        {
+            out.push(reason(error.code, error.message));
+        }
         let (author, provider) = (p.author.clone(), up.provider.clone());
         let account = app
             .store
