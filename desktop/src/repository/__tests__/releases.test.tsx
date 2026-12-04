@@ -124,13 +124,27 @@ describe("releases page", () => {
     expect(releaseButton("Old")).toBeNull();
   });
 
-  it("shows the same tags and authors in both lists and keeps full tags available", async () => {
+  it("shows the same tags and author avatars in both lists and keeps full tags available", async () => {
     const user = userEvent.setup();
     const data = releases({ points: [] });
     const tag = data.releases[0]!;
+    const member = { name: "release-agent", display_name: "Release Agent", kind: "agent" };
+    tag.author_member = member.name;
     const secondTag = "release/a-long-secondary-tag-name";
-    data.releases.push({ ...tag, name: secondTag });
-    fakeApi({ ...shell, "GET /api/v1/repos/acme/demo/releases": json(200, data) });
+    const unresolvedCommit = commit(NEWEST, "Newest");
+    data.releases.push(
+      { ...tag, name: secondTag },
+      { ...unresolvedCommit, name: "release/2026-11-26-1" },
+    );
+    fakeApi({
+      ...shell,
+      "GET /api/v1/members": page([member]),
+      "GET /api/v1/repos/acme/demo/releases": json(200, data),
+      "GET /api/v1/repos/acme/demo/verification/commits": page([
+        unresolvedCommit,
+        { ...commit(RELEASED, "Old"), author_member: member.name },
+      ]),
+    });
     renderApp("/workspaces/acme/repos/demo/releases");
     const candidates = within(await screen.findByRole("table", { name: "Verified commits" }));
     const history = within(screen.getByRole("table", { name: "Releases so far" }));
@@ -140,12 +154,28 @@ describe("releases page", () => {
       historyTag.closest(".mantine-Badge-root")?.getAttribute("style"),
     );
     expect(candidates.getByText("+1")).toBeVisible();
-    expect(history.getAllByText("Test")).toHaveLength(2);
+    const authorLabel = "Release Agent (release-agent)";
+    const rowOf = (title: HTMLElement) => title.closest<HTMLElement>('[role="row"]')!;
+    const mappedCandidate = within(rowOf(candidates.getByText("Old")));
+    expect(await mappedCandidate.findByRole("img", { name: authorLabel })).toBeVisible();
+    for (const list of [candidates, history]) {
+      const unresolved = within(rowOf(list.getByText("Newest")));
+      expect(unresolved.getByRole("img", { name: "Test" })).toBeVisible();
+    }
+    const mappedHistoryRows = history.getAllByText("Old").map(rowOf);
+    expect(mappedHistoryRows).toHaveLength(2);
+    for (const row of mappedHistoryRows) {
+      expect(within(row).getByRole("img", { name: authorLabel })).toBeVisible();
+    }
+    expect(screen.queryByText("Release Agent")).not.toBeInTheDocument();
+    expect(screen.queryByText("Test")).not.toBeInTheDocument();
+    await user.click(within(mappedHistoryRows[0]!).getByRole("img", { name: authorLabel }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(authorLabel);
     expect(candidates.getByRole("link", { name: `${RELEASED.slice(0, 10)} Old` })).toHaveAttribute(
       "href",
       `/workspaces/acme/repos/demo/commits/${RELEASED}`,
     );
-    await user.click(candidates.getByRole("button", { name: "Tags" }));
+    await user.click(mappedCandidate.getByRole("button", { name: "Tags" }));
     expect(await within(screen.getByRole("dialog")).findByText(secondTag)).toBeVisible();
   });
 

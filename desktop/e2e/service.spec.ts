@@ -93,6 +93,8 @@ test("keeps warning bands at their content height on a long page and preserves t
       },
     }),
   );
+  // Keep host health alerts from changing the available height mid-measurement.
+  await page.route("**/api/system-alerts", (route) => route.fulfill({ json: { alerts: [] } }));
   await page.setViewportSize({ width: 1000, height: 650 });
   await page.reload();
   const workspace = page.locator(".workspace");
@@ -217,7 +219,7 @@ async function captureScreens(
 ) {
   mkdirSync(directory, { recursive: true });
   for (const width of [1440, 1024]) {
-    await page.setViewportSize({ width, height: 1200 });
+    await page.setViewportSize({ width, height: 1440 });
     await page.emulateMedia({
       colorScheme: width === 1440 ? "light" : "dark",
       reducedMotion: "reduce",

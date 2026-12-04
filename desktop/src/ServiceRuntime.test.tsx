@@ -105,6 +105,40 @@ beforeEach(() => {
 });
 
 describe("Service Runtime screen", () => {
+  it("gives each runtime route and independent setting its own card", async () => {
+    renderApp("/service");
+    await screen.findByRole("heading", { name: t("app.nav.service") });
+
+    const routeTitles = [
+      t("overview.routineSourceCard.title"),
+      t("overview.eventsCard.title"),
+      t("overview.scheduledSourceCard.title"),
+      t("overview.workerCard.title"),
+    ];
+    const settingTitles = [t("service.startWithServer.title"), t("service.keepAwake.title")];
+    const panels = [...routeTitles, ...settingTitles].map(panelFor);
+
+    for (const panel of panels) {
+      expect.soft(panel).toHaveClass("mantine-Card-root");
+      expect(within(panel).queryByRole("region")).not.toBeInTheDocument();
+    }
+    for (const title of routeTitles.slice(0, 3)) {
+      expect(
+        within(panelFor(title)).getByRole("switch", {
+          name: t("service.sourceTarget"),
+        }),
+      ).toBeInTheDocument();
+    }
+    expect(
+      within(panelFor(t("overview.workerCard.title"))).getByRole("textbox", {
+        name: t("service.openPullRequestLimit"),
+      }),
+    ).toBeInTheDocument();
+    for (const title of settingTitles) {
+      expect(within(panelFor(title)).getByRole("switch", { name: title })).toBeInTheDocument();
+    }
+  });
+
   it.each(["release/2026-11-27-1", null])(
     "shows the running build below the language picker on the service screen: %s",
     async (tag) => {
@@ -433,8 +467,9 @@ describe("Service Runtime screen", () => {
     renderApp("/service");
 
     const error = await screen.findByText(t("service.loadError"));
-    const card = panelFor(t("overview.routineSourceCard.title")).closest(".mantine-Card-root");
-    expect(card).toContainElement(error);
+    const card = error.closest(".mantine-Card-root");
+    expect(card).toContainElement(panelFor(t("overview.routineSourceCard.title")));
+    expect(card).toContainElement(panelFor(t("overview.eventsCard.title")));
     expect(screen.getByText("service.yml: broken")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: t("overview.start") })).toBeDisabled();
   });

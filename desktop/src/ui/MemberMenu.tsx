@@ -37,8 +37,8 @@ export function MemberMenuItem({
   note,
   onChoose,
 }: {
-  avatar: ReactNode;
-  name: string;
+  avatar?: ReactNode;
+  name: ReactNode;
   checked?: boolean;
   note?: string | null;
   onChoose: () => void;

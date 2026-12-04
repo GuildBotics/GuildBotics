@@ -3,7 +3,7 @@ import { Search } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { LANES, type Card } from "../../api/types";
 import type { Person } from "../../components/PeoplePicker";
-import { shownName } from "../../components/common";
+import { usePersonLabel } from "../../components/common";
 import { useT } from "../../i18n";
 import type { CardFilter } from "./ordering";
 
@@ -38,6 +38,7 @@ export function CardFilters({
   status: ReactNode;
 }) {
   const t = useT();
+  const personLabel = usePersonLabel();
   const assigneeNames = useMemo(
     () =>
       [
@@ -77,7 +78,7 @@ export function CardFilters({
         onChange={(assignees) => onFilter({ ...filter, assignees })}
         clearable
         data={[
-          ...assigneeNames.map((value) => ({ value, label: shownName(value) })),
+          ...assigneeNames.map((value) => ({ value, label: personLabel(value) })),
           { group: " ", items: [{ value: NOBODY, label: t("board.unassigned") }] },
         ]}
       />

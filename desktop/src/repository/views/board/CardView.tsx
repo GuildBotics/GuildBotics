@@ -9,12 +9,12 @@ import { ticketRef, type Card, type Lane, type PullSummary } from "../../api/typ
 import {
   ErrorMessage,
   errorText,
-  MemberAvatar,
+  Person,
   ReferenceBadge,
-  shownName,
+  usePersonLabel,
   StateBadge,
 } from "../../components/common";
-import { CheckSlot, PeopleItems, type Person } from "../../components/PeoplePicker";
+import { CheckSlot, PeopleItems, type Person as PersonChoice } from "../../components/PeoplePicker";
 import { type Translate, useT } from "../../i18n";
 import { useChecks } from "../../query/hooks";
 import { useDeleteTicket } from "../ticket/useDeleteTicket";
@@ -310,7 +310,7 @@ export function CardView({
   children,
 }: {
   card: Card;
-  people: Person[];
+  people: PersonChoice[];
   /** URLs of the pull requests whose checks this card loads. */
   loadChecks: Set<string>;
   busy: boolean;
@@ -330,7 +330,7 @@ export function CardView({
     onSettled: () => void client.invalidateQueries({ queryKey: ["board"] }),
   });
   const assignee = card.assignee?.name ?? null;
-  const kind = people.find((p) => p.name === assignee)?.kind;
+  const personLabel = usePersonLabel();
 
   return (
     <article
@@ -388,16 +388,13 @@ export function CardView({
               className="card-control card-who"
               aria-label={t("board.assignee", {
                 key: ref,
-                name: assignee ? shownName(assignee) : t("board.unassigned"),
+                name: assignee ? personLabel(assignee) : t("board.unassigned"),
               })}
               onClick={open}
               disabled={busy}
             >
               {assignee ? (
-                <>
-                  <MemberAvatar name={assignee} kind={kind} size={20} />
-                  <span className="assignee">{shownName(assignee)}</span>
-                </>
+                <Person name={assignee} size={20} className="assignee" />
               ) : (
                 t("board.unassigned")
               )}

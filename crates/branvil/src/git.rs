@@ -381,12 +381,8 @@ impl Git {
         Ok(out.ok().then(|| out.text().trim().to_string()))
     }
 
-    /// `(sha, author name, author date, parents, message)` of a commit.
-    pub async fn commit_info(
-        &self,
-        dir: &Path,
-        sha: &str,
-    ) -> AppResult<Option<(String, String, String, Vec<String>, String)>> {
+    /// Metadata of a commit, including its author email for internal identity resolution.
+    pub async fn commit_info(&self, dir: &Path, sha: &str) -> AppResult<Option<CommitInfo>> {
         let spec = format!("{sha}^{{commit}}");
         let out = self
             .run(
@@ -395,7 +391,7 @@ impl Git {
                     "show",
                     "-s",
                     "--no-color",
-                    "--format=%H%x00%an%x00%aI%x00%P%x00%B",
+                    "--format=%H%x00%an%x00%ae%x00%aI%x00%P%x00%B",
                     &spec,
                     "--",
                 ],
@@ -405,17 +401,16 @@ impl Git {
             return Ok(None);
         }
         let text = out.text();
-        let mut parts = text.splitn(5, '\0');
-        let mut next = || parts.next().unwrap_or("").to_string();
-        let (sha, author, date, parents, message) = (next(), next(), next(), next(), next());
-        let parents = parents.split_whitespace().map(str::to_string).collect();
-        Ok(Some((
-            sha,
-            author,
-            date,
-            parents,
-            message.trim_end().to_string(),
-        )))
+        let mut parts = text.splitn(6, '\0');
+        let mut next = || parts.next().unwrap_or_default().to_string();
+        Ok(Some(CommitInfo {
+            sha: next(),
+            author: next(),
+            author_email: next(),
+            authored_at: next(),
+            parents: next().split_whitespace().map(str::to_string).collect(),
+            message: next().trim_end().to_string(),
+        }))
     }
 
     pub async fn merge_base(&self, dir: &Path, a: &str, b: &str) -> AppResult<Option<String>> {
@@ -579,7 +574,7 @@ impl Git {
                     "log",
                     "--reverse",
                     "--no-color",
-                    "--format=%H%x00%an%x00%cI%x00%s",
+                    "--format=%H%x00%an%x00%ae%x00%cI%x00%s",
                     range,
                     "--",
                 ],
@@ -588,11 +583,13 @@ impl Git {
         Ok(text
             .lines()
             .filter_map(|line| {
-                let mut parts = line.splitn(4, '\0');
+                let mut parts = line.splitn(5, '\0');
                 let mut next = || parts.next().map(str::to_string);
                 Some(CommitSummary {
                     sha: next()?,
                     author: next()?,
+                    author_email: next()?,
+                    author_member: None,
                     committed_at: crate::util::parse_time(&next()?).ok()?,
                     subject: next()?,
                 })
@@ -723,10 +720,22 @@ impl Git {
     }
 }
 
+pub struct CommitInfo {
+    pub sha: String,
+    pub author: String,
+    pub author_email: String,
+    pub authored_at: String,
+    pub parents: Vec<String>,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct CommitSummary {
     pub sha: String,
     pub author: String,
+    #[serde(skip)]
+    pub(crate) author_email: String,
+    pub author_member: Option<String>,
     pub committed_at: String,
     pub subject: String,
 }
@@ -1084,8 +1093,9 @@ mod tests {
             panic!("independent changes conflict");
         };
         assert_ne!(sha, head);
-        let (_, author, _, parents, _) = git.commit_info(&dir, &sha).await.unwrap().unwrap();
-        assert_eq!(author, "GuildBotics");
+        let info = git.commit_info(&dir, &sha).await.unwrap().unwrap();
+        assert_eq!(info.author, "GuildBotics");
+        let parents = info.parents;
         assert_eq!(
             git.run_ok(Some(&dir), &["show", "-s", "--format=%s", &sha])
                 .await
