@@ -58,6 +58,16 @@ const landing = (number: number, codes: string[] = []) => ({
     files: [],
     ...(code === "approvals" ? { count: 0, required: 1 } : {}),
   })),
+  // Branvil reports every always-checked condition that is not a blocker as met.
+  met: ["draft", "conflict", "head_checks", "approvals", "unanswered"]
+    .filter((code) => !codes.includes(code))
+    .map((code) => ({
+      code,
+      message: code,
+      jobs: [],
+      files: [],
+      ...(code === "approvals" ? { count: 1, required: 1 } : {}),
+    })),
 });
 const pulls = TITLES.map((title, i) => ({
   number: 100000 + i, label: `!${100000 + i}`, repository: "acme/demo",

@@ -115,7 +115,7 @@ async function fixture(page: Page, withFilters = false) {
         unanswered: [],
         changed_files: 1,
         revision: 1,
-        landing: { next: "conditions", blockers: [] },
+        landing: { next: "conditions", blockers: [], met: [] },
       },
     ],
     [
