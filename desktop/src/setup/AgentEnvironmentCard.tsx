@@ -423,17 +423,18 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
         ? "usageSucceeded"
         : null;
   const browserLogin = ["codex", "claude", "grok"].includes(tool.name);
-  const tone = recheck.isPending
-    ? "warning"
-    : tool.authentication_failed || check?.status === "failed"
-      ? "danger"
-      : tool.members.length === 0
-        ? "neutral"
-        : resultKey
-          ? tool.problem
-            ? "warning"
-            : "success"
-          : cliToolStatusTone(tool);
+  const tone =
+    tool.members.length === 0
+      ? "neutral"
+      : recheck.isPending
+        ? "warning"
+        : tool.authentication_failed || check?.status === "failed"
+          ? "danger"
+          : resultKey
+            ? tool.problem
+              ? "warning"
+              : "success"
+            : cliToolStatusTone(tool);
 
   return (
     <Stack gap="xs">

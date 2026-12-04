@@ -194,9 +194,12 @@ describe("AgentEnvironmentCard", () => {
     },
   );
 
-  it.each(["en", "ja"])(
-    "shows a failed usage check and verifies recovery in %s",
-    async (language) => {
+  it.each([
+    { language: "en", used: false },
+    { language: "ja", used: true },
+  ])(
+    "shows a failed usage check and verifies recovery in $language (used: $used)",
+    async ({ language, used }) => {
       await i18n.changeLanguage(language);
       const tr = i18n.getFixedT(language);
       const user = userEvent.setup();
@@ -208,6 +211,7 @@ describe("AgentEnvironmentCard", () => {
       };
       data.tools[0] = {
         ...data.tools[0],
+        members: used ? [{ person_id: "aiko", name: "Aiko", slot: "default" }] : [],
         usage_supported: true,
         usage_check: check,
         problem: "Usage retrieval failed.",
@@ -221,7 +225,10 @@ describe("AgentEnvironmentCard", () => {
           }),
       );
       const { client } = renderCard("agent-environment-tool-codex");
-      await screen.findByText(tr("setup.intelligence.environment.usageFailed"));
+      const failed = await screen.findByText(tr("setup.intelligence.environment.usageFailed"));
+      expect(failed.closest(".mantine-Badge-root")).toHaveStyle({
+        "--badge-bg": used ? "var(--color-danger-bg)" : "var(--color-bg-hover)",
+      });
       const row = within(document.getElementById("agent-environment-tool-codex")!);
       expect(
         await row.findByText(
@@ -257,7 +264,11 @@ describe("AgentEnvironmentCard", () => {
         row.getByRole("button", { name: tr("setup.intelligence.environment.recheck") }),
       );
       expect(getCliAgentUsage).toHaveBeenCalledWith("codex", true);
-      expect(row.getByText(tr("setup.intelligence.environment.usageChecking"))).toBeVisible();
+      expect(
+        row
+          .getByText(tr("setup.intelligence.environment.usageChecking"))
+          .closest(".mantine-Badge-root"),
+      ).toHaveStyle({ "--badge-bg": used ? "var(--color-warning-bg)" : "var(--color-bg-hover)" });
       expect(
         row.getByRole("button", { name: tr("setup.intelligence.environment.recheck") }),
       ).toBeDisabled();
@@ -313,6 +324,24 @@ describe("AgentEnvironmentCard", () => {
       t("setup.intelligence.environment.recheckError"),
     );
     expect(screen.getByText("Previous failure")).toBeVisible();
+  });
+
+  it("marks an authentication failure on an in-use tool as danger", async () => {
+    const data = status();
+    data.tools[0] = {
+      ...data.tools[0],
+      members: [{ person_id: "aiko", name: "Aiko", slot: "default" }],
+      authentication_failed: true,
+    };
+    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(data);
+    renderCard();
+
+    const failed = await screen.findByText(
+      t("setup.intelligence.environment.toolAuthenticationFailed"),
+    );
+    expect(failed.closest(".mantine-Badge-root")).toHaveStyle({
+      "--badge-bg": "var(--color-danger-bg)",
+    });
   });
 
   it("shows the runtime, the snapshot, the resolvers, and each tool's login on this device", async () => {
@@ -446,7 +475,12 @@ describe("AgentEnvironmentCard", () => {
       ];
       vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(data);
       renderCard();
-      await screen.findByText(tr("setup.intelligence.environment.toolAuthenticationFailed"));
+      const failed = await screen.findByText(
+        tr("setup.intelligence.environment.toolAuthenticationFailed"),
+      );
+      expect(failed.closest(".mantine-Badge-root")).toHaveStyle({
+        "--badge-bg": "var(--color-bg-hover)",
+      });
       for (const tool of data.tools) {
         const row = within(document.getElementById(`agent-environment-tool-${tool.name}`)!);
         if (["codex", "claude", "grok"].includes(tool.name)) {

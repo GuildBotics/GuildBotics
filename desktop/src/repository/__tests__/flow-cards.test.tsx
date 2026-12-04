@@ -314,9 +314,9 @@ describe("task flow cards", () => {
     await user.click(
       screen.getByRole("button", { name: "Assignee of acme/web#2: Unassigned — click to change" }),
     );
-    expect(await screen.findByRole("menuitem", { name: "owner" })).toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: "Owner" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "ci" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("menuitem", { name: "aiko" }));
+    await user.click(screen.getByRole("menuitem", { name: "Aiko" }));
 
     await waitFor(() =>
       expect(fake.calls("PUT", "/api/v1/repos/acme/web/tickets/2/assignee")).toHaveLength(1),
@@ -333,9 +333,9 @@ describe("task flow cards", () => {
     const user = userEvent.setup();
     renderApp("/workspaces/acme/task-flow");
     const card1 = await screen.findByRole("article", { name: "acme/demo#1 Title of 1" });
-    expect(within(card1).getAllByText("aiko", { selector: ".assignee" })).toHaveLength(1);
+    expect(within(card1).getAllByText("Aiko", { exact: true })).toHaveLength(1);
 
-    await pickFromMenu(user, "Assignee of acme/demo#1: aiko — click to change", "No one");
+    await pickFromMenu(user, "Assignee of acme/demo#1: Aiko — click to change", "No one");
 
     await waitFor(() =>
       expect(fake.calls("DELETE", "/api/v1/repos/acme/demo/tickets/1/assignee")).toHaveLength(1),

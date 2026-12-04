@@ -681,13 +681,24 @@ a.reference-badge:hover .mantine-Badge-label {
   position: relative;
 }
 
+.person-avatar {
+  flex: none;
+}
+
+.person-description {
+  cursor: help;
+  display: inline-flex;
+  vertical-align: middle;
+}
+
 .release-sha a::after {
   content: "";
   position: absolute;
   inset: 0;
 }
 
-.release-cols button {
+.release-cols button,
+.release-cols .person-description {
   position: relative;
   z-index: 1;
 }

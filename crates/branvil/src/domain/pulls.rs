@@ -1959,7 +1959,7 @@ pub(crate) async fn all_commits(
 ) -> AppResult<(Repo, Pull, Vec<CommitSummary>)> {
     let (repo, p) = visible(app, caller, repo_path, number).await?;
     let tips = tips(app, &repo).await?;
-    let all = match base_of(&p, &tips).zip(head_of(&p, &tips)) {
+    let mut all = match base_of(&p, &tips).zip(head_of(&p, &tips)) {
         Some((base, head)) => {
             app.git
                 .commits(&app.git.repo_dir(&repo.path), &format!("{base}..{head}"))
@@ -1967,6 +1967,12 @@ pub(crate) async fn all_commits(
         }
         None => Vec::new(),
     };
+    if !all.is_empty() {
+        let authors = crate::upstream::CommitAuthors::load(app).await?;
+        for commit in &mut all {
+            commit.author_member = authors.member(&commit.author_email);
+        }
+    }
     Ok((repo, p, all))
 }
 

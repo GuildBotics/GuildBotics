@@ -1,6 +1,6 @@
 import { href as repositoryHref, workspacePath, type Route } from "../repository/router/routes";
 import { useT } from "../repository/i18n";
-import { ErrorMessage, Loading, Notice, Refusal } from "../repository/components/common";
+import { ErrorMessage, Loading, Notice, Person, Refusal } from "../repository/components/common";
 import { useMembers } from "../repository/query/hooks";
 import { keys as hostKeys } from "../repository/query/keys";
 import {
@@ -3898,16 +3898,13 @@ function MembersSection({
             {displayedMembers.map((member) => (
               <Group key={member.person_id} role="listitem" justify="space-between" gap="xs">
                 <Group gap="xs" align="center">
-                  <Avatar
-                    src={memberAvatarUrl(member.person_id, avatarTimestamp)}
-                    size="sm"
-                    radius="xl"
-                  >
-                    {member.name.substring(0, 2).toUpperCase()}
-                  </Avatar>
-                  <Text size="sm" truncate>
-                    {member.name} ({member.person_id})
-                  </Text>
+                  <Person
+                    name={member.person_id}
+                    displayName={member.name}
+                    avatarUrl={memberAvatarUrl(member.person_id, avatarTimestamp)}
+                    kind={member.person_type === "agent" ? "agent" : undefined}
+                    size={26}
+                  />
                   <AccountBadges member={hostMemberOf(member)} />
                   {member.person_type !== "human" ? (
                     <MemberEnvironmentBadge

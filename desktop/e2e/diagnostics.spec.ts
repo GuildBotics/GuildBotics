@@ -249,7 +249,7 @@ test("keeps executions and their records readable at both widths", async ({ page
   await page.goto("/diagnostics?tab=executions");
   const card = page.locator(".diagnostics-list").getByRole("button", { name: new RegExp(command) });
   await expect(card.getByText("Hub", { exact: true })).toBeInViewport();
-  await expect(card.getByText("Local Agent", { exact: true })).toBeVisible();
+  await expect(card.getByRole("img", { name: "Local Agent (local-agent)" })).toBeVisible();
   const detail = page.waitForResponse((response) =>
     response.url().endsWith(`/diagnostics/traces/${traceId}`),
   );

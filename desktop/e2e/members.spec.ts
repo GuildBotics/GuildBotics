@@ -39,7 +39,7 @@ test("adds a second member through the UI and persists it to the backend", async
   const memberList = page.getByRole("list", { name: "Members", exact: true });
   const memberRow = (label: string) => memberList.getByRole("listitem").filter({ hasText: label });
 
-  await expect(memberRow("Local Agent (local-agent)")).toBeVisible({ timeout: 30_000 });
+  await expect(memberRow("Local Agent")).toBeVisible({ timeout: 30_000 });
 
   // With a member already configured the add form is collapsed behind the
   // "Add new member" toggle; reveal it, then fill the required Basic fields.
@@ -50,11 +50,8 @@ test("adds a second member through the UI and persists it to the backend", async
   await page.getByRole("option", { name: "product" }).click();
 
   // Adding a member is one real `POST /config/members`, and the backend writes
-  // the member's files before it answers. While the request is in flight the form is
-  // still open, and its identity preview shows the same "name (id)" line as a
-  // list row, so a row match alone cannot tell the saved member from the
-  // draft: wait for the wire to answer and the form to close before reading
-  // the list and the disk.
+  // the member's files before it answers. Wait for the wire to answer and
+  // the form to close before reading the list and the disk.
   const saveStarted = page.waitForRequest(
     (request) =>
       new URL(request.url()).pathname === "/-/guildbotics/api/config/members" &&
@@ -67,14 +64,14 @@ test("adds a second member through the UI and persists it to the backend", async
   );
   await page.getByRole("button", { name: "Add member" }).click();
   await saveStarted;
-  await expect(memberRow("Second Agent (local-agent-2)")).toHaveCount(0);
+  await expect(memberRow("Second Agent")).toHaveCount(0);
   releaseSave();
   expect((await saved).status()).toBe(200);
   await expect(page.getByRole("button", { name: "Add new member" })).toBeVisible();
 
   // The reloaded list (driven by the real /team response) now shows BOTH members.
-  await expect(memberRow("Second Agent (local-agent-2)")).toBeVisible({ timeout: 30_000 });
-  await expect(memberRow("Local Agent (local-agent)")).toBeVisible();
+  await expect(memberRow("Second Agent")).toBeVisible({ timeout: 30_000 });
+  await expect(memberRow("Local Agent")).toBeVisible();
 
   // The REAL backend wrote the new member's identity under the temp home, and
   // the workspace's file of it under the temp workspace.
