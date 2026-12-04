@@ -1,5 +1,5 @@
 import { MemberMenu, MemberMenuItem } from "./ui/MemberMenu";
-import { MemberAvatar, shownName } from "./repository/components/common";
+import { MemberAvatar, Person } from "./repository/components/common";
 
 import { memberAvatarUrl, type TeamSummary } from "./api/client";
 
@@ -39,16 +39,15 @@ export function MemberSelector({
       {members.map((candidate) => (
         <MemberMenuItem
           key={candidate.person_id}
-          avatar={
-            <MemberAvatar
-              name={candidate.name}
+          name={
+            <Person
+              name={candidate.person_id}
+              displayName={candidate.name}
               avatarUrl={memberAvatarUrl(candidate.person_id)}
               kind={candidate.person_type === "agent" ? "agent" : undefined}
               size={20}
-              decorative
             />
           }
-          name={shownName(candidate.name)}
           onChoose={() => onChange(candidate.person_id)}
         />
       ))}

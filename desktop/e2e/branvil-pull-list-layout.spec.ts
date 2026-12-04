@@ -113,7 +113,10 @@ for (const locale of ["en-US", "ja-JP"]) {
           let body: unknown;
           if (path.endsWith("/session")) body = { me: { name: "owner", kind: "owner" }, csrf: "fixture-only" };
           else if (path.endsWith("/workspaces")) body = pageOf([{ name: "acme", lanes: [] }]);
-          else if (path.endsWith("/members")) body = pageOf([]);
+          else if (path.endsWith("/members")) body = pageOf([
+            { name: AUTHOR, display_name: "Example Author", kind: "agent" },
+            { name: "review-bot-0", display_name: "Example Reviewer", kind: "agent" },
+          ]);
           else if (path.endsWith("/diagnostics")) body = {};
           else if (path.endsWith("/repos")) body = pageOf([repo]);
           else if (path.endsWith("/repos/acme/demo")) body = repo;
@@ -174,6 +177,21 @@ for (const locale of ["en-US", "ja-JP"]) {
               mask: [page.locator(".secret, .mantine-PasswordInput-input")],
             });
           }
+        }
+        if (width === 1440) {
+          const authorName = `Example Author (${AUTHOR})`;
+          const author = rows.first().getByRole("img", { name: authorName });
+          await page.mouse.move(0, 0);
+          await rows.first().focus();
+          await page.keyboard.press("Tab");
+          await expect(author).toBeFocused();
+          await expect(page.getByRole("tooltip", { name: authorName, exact: true }).first()).toBeVisible();
+          await page.keyboard.press("Tab");
+          const reviewer = rows.nth(1).getByRole("img", {name: /^Example Reviewer \(review-bot-0\)/});
+          await reviewer.tap();
+          await expect(page.getByRole("tooltip", { name: /^Example Reviewer/ }).first()).toBeVisible();
+          await expect(page).toHaveURL(/\/workspaces\/acme\/pulls/);
+          await page.keyboard.press("Tab");
         }
         const issues = await table.evaluate((element) => {
           const issues: string[] = [];

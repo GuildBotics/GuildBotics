@@ -55,7 +55,7 @@ test("follows the README's initial setup, saves the workspace, and opens Service
     await page.getByRole("option", { name: "product" }).click();
     await page.getByRole("button", { name: "Add member" }).click();
     const members = page.getByRole("list", { name: "Members", exact: true });
-    await expect(members.getByText("Local Agent (local-agent)", { exact: true })).toBeVisible();
+    await expect(members.getByText("Local Agent", { exact: true })).toBeVisible();
   });
 
   await test.step("5. Create the initial settings and open Service", async () => {

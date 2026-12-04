@@ -383,8 +383,8 @@ describe("pull request detail actions", () => {
 
       if (first === "reviewer") {
         await user.click(screen.getByRole("button", { name: /^Reviewers:/ }));
-        await user.click(await screen.findByRole("menuitem", { name: /^ken/ }));
-        await screen.findByRole("button", { name: /^Reviewers: ken/ });
+        await user.click(await screen.findByRole("menuitem", { name: /^ken/i }));
+        await screen.findByRole("button", { name: /^Reviewers: ken/i });
         await user.keyboard("{Escape}");
         await user.click(bodySave);
       } else {
@@ -1382,7 +1382,7 @@ describe("pull request review", () => {
     const commit = within(timeline)
       .getByText("Address the review")
       .closest(".timeline-commit") as HTMLElement;
-    expect(within(commit).getByText("aiko committed")).toBeInTheDocument();
+    expect(within(commit).getByText("aiko", { exact: true })).toBeInTheDocument();
     expect(within(commit).getByRole("link", { name: HEAD.slice(0, 10) })).toHaveAttribute(
       "href",
       `/workspaces/acme/repos/demo/commits/${HEAD}`,
@@ -1456,24 +1456,27 @@ describe("pull request review", () => {
     // An open request, the last verdict on the head, and a verdict on an older revision, as the
     // server decided them: the page reads no reviews for them.
     const trigger = await screen.findByRole("button", {
-      name: "Reviewers: ken (Approved), mia (Commented (older revision)), owner (Requested) — click to request or withdraw",
+      name: "Reviewers: Ken (ken) · Approved, Mia (mia) · Commented (older revision), Owner (owner) · Requested — click to request or withdraw",
     });
     expect(trigger.querySelector(".review-mark.approve:not(.stale)")).not.toBeNull();
     expect(trigger.querySelector(".review-mark.comment.stale")).not.toBeNull();
     expect(trigger.querySelector(".review-mark.pending")).not.toBeNull();
     await user.click(trigger);
     // The author and runners are not offered.
-    expect(await screen.findByRole("menuitem", { name: /^owner/ })).toHaveAttribute(
+    expect(await screen.findByRole("menuitem", { name: /^owner/i })).toHaveAttribute(
       "aria-checked",
       "true",
     );
-    expect(screen.getByRole("menuitem", { name: /^ken/ })).toHaveAttribute("aria-checked", "false");
-    expect(screen.queryByRole("menuitem", { name: /^aiko/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: /^ci/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^ken/i })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    expect(screen.queryByRole("menuitem", { name: /^aiko/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^ci/i })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("menuitem", { name: /^mia/ }));
+    await user.click(screen.getByRole("menuitem", { name: /^mia/i }));
     await waitFor(() => expect(fake.calls("PUT", `${P}/reviewers/mia`)).toHaveLength(1));
-    await user.click(screen.getByRole("menuitem", { name: /^owner/ }));
+    await user.click(screen.getByRole("menuitem", { name: /^owner/i }));
     await waitFor(() => expect(fake.calls("DELETE", `${P}/reviewers/owner`)).toHaveLength(1));
     expect(fake.calls("DELETE", `${P}/reviewers/owner`)[0]?.headers["X-GuildBotics-CSRF"]).toBe(
       "csrf-123",

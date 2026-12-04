@@ -316,9 +316,7 @@ describe("pages", () => {
     ).toHaveAttribute("title", "The pull request is a draft.");
     expect(within(table).getByRole("columnheader", { name: "Reviewers" })).toBeInTheDocument();
     for (const row of rows) {
-      expect(
-        within(row).getByRole("img", { name: "Reviewers: owner (Requested)" }),
-      ).toBeInTheDocument();
+      expect(within(row).getByRole("img", { name: "owner · Requested" })).toBeInTheDocument();
       expect(within(row).queryByRole("button")).not.toBeInTheDocument();
     }
     // Another workspace's repository is not read.
@@ -929,11 +927,15 @@ describe("pages", () => {
     expect(await within(row).findByRole("img", { name: "Reviewers: no one" })).toBeInTheDocument();
     act(() => applyChange({ kind: "pull", path: "acme/demo", id: "3" }, client));
     const status = await within(row).findByRole("img", {
-      name: "Reviewers: review-bot (Approved)",
+      name: "review-bot · Approved",
     });
     expect(fake.calls("GET", "/api/v1/repos/acme/demo/pulls")).toHaveLength(2);
     expect(fake.calls("GET", "/api/v1/repos/acme/demo/pulls/3/activity")).toHaveLength(0);
-    await userEvent.setup().click(status);
+    const user = userEvent.setup();
+    await user.click(status);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("review-bot · Approved");
+    expect(window.location.pathname).toBe("/workspaces/acme/pulls");
+    await user.click(within(row).getByText("Fix login"));
     expect(window.location.pathname).toBe("/workspaces/acme/repos/demo/pulls/3");
   });
 

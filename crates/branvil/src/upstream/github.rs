@@ -52,6 +52,22 @@ const IN_QUERY: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'~');
 const IN_PATH: &AsciiSet = &IN_QUERY.remove(b'/');
 
+/// The login in a GitHub noreply address, with or without the numeric ID prefix.
+pub(super) fn noreply_login(email: &str) -> Option<&str> {
+    let (local, domain) = email.split_once('@')?;
+    if !domain.eq_ignore_ascii_case("users.noreply.github.com") {
+        return None;
+    }
+    let login = match local.split_once('+') {
+        Some((id, login)) if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) => login,
+        Some(_) => return None,
+        None => local,
+    };
+    let stem = login.strip_suffix("[bot]").unwrap_or(login);
+    (!stem.is_empty() && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        .then_some(login)
+}
+
 fn branch_in_path(branch: &str) -> String {
     utf8_percent_encode(branch, IN_PATH).to_string()
 }

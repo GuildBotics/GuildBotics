@@ -13,7 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { Header } from "../../../ui/Header";
-import { StateBadge, shownName } from "../../components/common";
+import { StateBadge, usePersonLabel } from "../../components/common";
 import { ticketRef, type Card } from "../../api/types";
 import { type Translate, useT } from "../../i18n";
 import { arrange, nextPickup, stepped, type PickupRow, type Stuck } from "./pickup";
@@ -46,7 +46,7 @@ export interface Drop {
 export const reasonText = (stuck: readonly Stuck[], t: Translate) =>
   stuck.map((r) => t(`pickup.why.${r.why}`, { ticket: r.ticket })).join(t("pickup.and"));
 
-function waitText(row: PickupRow, t: Translate) {
+function waitText(row: PickupRow, t: Translate, personLabel: (name: string) => string) {
   if (row.stuck.length) return t("pickup.stuck", { reason: reasonText(row.stuck, t) });
   if (!row.waits.length) return "";
   return t("pickup.waits", {
@@ -56,7 +56,7 @@ function waitText(row: PickupRow, t: Translate) {
           t("pickup.waitFor", { ticket: w.ticket }) +
           ("lane" in w && w.assignee
             ? t("pickup.waitDetails", {
-                assignee: shownName(w.assignee),
+                assignee: personLabel(w.assignee),
                 lane: t(`lane.${w.lane}`),
               })
             : ""),
@@ -103,6 +103,7 @@ export function PickupPanel({
   onDrop: (drop: Drop) => void;
 }) {
   const t = useT();
+  const personLabel = usePersonLabel();
   const next = nextPickup(rows);
   const [moving, setMovingState] = useState<Moving | null>(null);
   const movingRef = useRef<Moving | null>(null);
@@ -253,7 +254,7 @@ export function PickupPanel({
           }}
         >
           {rows.map((row) => {
-            const wait = waitText(row, t);
+            const wait = waitText(row, t, personLabel);
             const away = hidden(row.ref);
             return (
               <Fragment key={row.ref}>

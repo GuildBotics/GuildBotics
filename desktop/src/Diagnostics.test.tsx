@@ -264,7 +264,7 @@ describe("Diagnostics memory tab", () => {
     expect(screen.getByText("Retry after refreshing the token.")).toBeInTheDocument();
 
     const row = screen.getByRole("button", { name: /Retry note/ });
-    expect(within(row).getByText("Alice")).toBeVisible();
+    expect(within(row).getByRole("img", { name: "Alice (alice)" })).toBeVisible();
     expect(within(row).queryByText("alice")).not.toBeInTheDocument();
     expect(row).toHaveAttribute("aria-pressed", "true");
     expect(within(row).getByText("Record").closest(".mantine-Badge-root")).toHaveStyle(
@@ -472,7 +472,7 @@ describe("Diagnostics executions tab", () => {
     expect(screen.getByText("workflows/ticket_driven_workflow")).toBeInTheDocument();
     expect(screen.getByText("#544")).toBeInTheDocument();
     const row = screen.getByRole("button", { name: /診断ログの実行タイトルに作業対象を表示する/ });
-    expect(within(row).getByText("Alice")).toBeVisible();
+    expect(within(row).getByRole("img", { name: "Alice (alice)" })).toBeVisible();
     await user.click(row);
     const target = await screen.findByRole("link", { name: "#544" });
     expect(target).toHaveAttribute("href", "https://github.com/o/r/issues/544");
@@ -816,13 +816,13 @@ describe("Diagnostics executions tab", () => {
 
     renderApp();
     const run = await screen.findByRole("button", { name: /Archived run/ });
-    expect(within(run).getByText(formerMember)).toBeVisible();
+    expect(within(run).getByRole("img", { name: formerMember })).toBeVisible();
     await user.click(run);
     expect(
       within(screen.getByRole("tabpanel", { name: t("diagnostics.tabs.executions") })).getAllByText(
         formerMember,
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
     await user.click(await screen.findByRole("button", { name: /Archived record/ }));
     const drawer = screen.getByRole("dialog");
     await user.click(within(drawer).getByText(t("diagnostics.executions.developer.title")));
@@ -831,12 +831,12 @@ describe("Diagnostics executions tab", () => {
     await user.keyboard("{Escape}");
     await openTab(user, t("diagnostics.tabs.memory"));
     const note = await screen.findByRole("button", { name: /Archived note/ });
-    expect(within(note).getByText(formerMember)).toBeVisible();
+    expect(within(note).getByRole("img", { name: formerMember })).toBeVisible();
     expect(
       within(screen.getByRole("tabpanel", { name: t("diagnostics.tabs.memory") })).getAllByText(
         formerMember,
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
   });
 
   it("shows the full record message and filters scopes by record name", async () => {

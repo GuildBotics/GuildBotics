@@ -99,6 +99,7 @@ export interface Commit {
   sha: string;
   message: string;
   author: string;
+  author_member?: string | null;
   authored_at: string;
   parents: string[];
 }
@@ -107,6 +108,7 @@ export interface Commit {
 export interface PullCommit {
   sha: string;
   author: string;
+  author_member?: string | null;
   committed_at: string;
   subject: string;
 }
@@ -773,6 +775,7 @@ export interface Release {
   sha: string;
   title: string;
   author: string;
+  author_member?: string | null;
   authored_at: string;
 }
 export interface Releases {
@@ -791,6 +794,7 @@ export interface VerificationCommit {
   sha: string;
   title: string;
   author: string;
+  author_member?: string | null;
   authored_at: string;
   mark: "verified" | "verifying" | "failed" | null;
 }

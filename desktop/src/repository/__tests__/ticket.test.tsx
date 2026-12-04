@@ -53,8 +53,8 @@ describe("ticket view", () => {
       }),
     );
     renderApp("/workspaces/acme/repos/demo/tickets/1");
-    expect(await screen.findByRole("img", { name: "GuildBotics" })).toBeInTheDocument();
-    expect(screen.getByText("GuildBotics", { selector: "strong" })).toBeInTheDocument();
+    const author = await screen.findByText("GuildBotics", { exact: true });
+    expect(author.closest(".post-head")?.querySelector("svg.lucide-anvil")).toBeInTheDocument();
     expect(screen.queryByText(/branvil/i)).not.toBeInTheDocument();
   });
 
@@ -240,7 +240,7 @@ describe("ticket view", () => {
     const user = userEvent.setup();
     renderApp("/workspaces/acme/repos/demo/tickets/1");
     expect(
-      await screen.findByRole("button", { name: "Assignee: aiko — click to change" }),
+      await screen.findByRole("button", { name: "Assignee: Aiko — click to change" }),
     ).toBeInTheDocument();
     // Within its repository a ticket reads #1 and its own page has no copy button.
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("#1 Title of 1");
@@ -251,14 +251,14 @@ describe("ticket view", () => {
     ).toHaveAttribute("href", "/workspaces/acme/task-flow");
     expect(screen.queryByRole("button", { name: "Copy the ticket's URL" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Assignee: aiko — click to change" }));
+    await user.click(screen.getByRole("button", { name: "Assignee: Aiko — click to change" }));
     // Runners take no tickets.
     expect(screen.queryByRole("menuitem", { name: "ci" })).not.toBeInTheDocument();
-    await user.click(await screen.findByRole("menuitem", { name: "mia" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Mia" }));
     await waitFor(() => expect(fake.calls("PUT", `${TICKET}/assignee`)).toHaveLength(1));
     expect(fake.calls("PUT", `${TICKET}/assignee`)[0]?.body).toEqual({ name: "mia" });
 
-    await pickFromMenu(user, "Assignee: mia — click to change", "No one");
+    await pickFromMenu(user, "Assignee: Mia — click to change", "No one");
     await waitFor(() => expect(fake.calls("DELETE", `${TICKET}/assignee`)).toHaveLength(1));
     expect(
       await screen.findByRole("button", { name: "Assignee: No one — click to change" }),
