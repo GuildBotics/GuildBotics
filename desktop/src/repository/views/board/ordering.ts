@@ -27,10 +27,11 @@ export function rollup(checks: CheckSet): CiRollup {
   return "passing";
 }
 
+export const CARD_MODES = ["any", "interactive", "nonInteractive"] as const;
+
 export interface CardFilter {
   assignees: string[]; // [] any; each a member name, or "-" for unassigned
-  /** Only tickets worked on interactively: their own setting or an ancestor's. */
-  interactive: boolean;
+  mode: (typeof CARD_MODES)[number];
   lane: Lane | ""; // "" any
   label: string; // "" any
   repository: string; // "" any, otherwise a repository path
@@ -39,7 +40,7 @@ export interface CardFilter {
 
 export const NO_FILTER: CardFilter = {
   assignees: [],
-  interactive: false,
+  mode: "any",
   lane: "",
   label: "",
   repository: "",
@@ -47,11 +48,19 @@ export const NO_FILTER: CardFilter = {
 };
 
 export const hasFilter = (f: CardFilter): boolean =>
-  !!(f.assignees.length > 0 || f.interactive || f.lane || f.label || f.repository || f.text.trim());
+  !!(
+    f.assignees.length > 0 ||
+    f.mode !== "any" ||
+    f.lane ||
+    f.label ||
+    f.repository ||
+    f.text.trim()
+  );
 
 export function matchesFilter(card: Card, f: CardFilter): boolean {
   if (f.assignees.length > 0 && !f.assignees.includes(card.assignee?.name ?? "-")) return false;
-  if (f.interactive && !card.interactive && !card.interactive_ancestor) return false;
+  const interactive = card.interactive || !!card.interactive_ancestor;
+  if (f.mode !== "any" && interactive !== (f.mode === "interactive")) return false;
   if (f.lane && card.lane !== f.lane) return false;
   if (f.label && !card.labels.includes(f.label)) return false;
   if (f.repository && card.repository !== f.repository) return false;

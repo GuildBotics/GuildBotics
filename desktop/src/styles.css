@@ -2898,12 +2898,29 @@ pre {
   }
 
   .board-select {
-    flex: 1 1 7rem;
+    flex: 1 1 8.5rem;
   }
 
   .board-search,
   .board-select {
     min-width: 0;
+  }
+
+  .board-assignees {
+    flex-basis: 13rem;
+  }
+
+  .board-assignee-pill {
+    flex: none;
+  }
+
+  .board-assignee-option .list-line {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .board-mode {
+    flex-basis: 10rem;
   }
 
   .board-option {

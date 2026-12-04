@@ -563,7 +563,11 @@ export const ja: Record<MessageKey, string> = {
   "token.revoke": "失効",
   "token.confirmRevoke": "トークン {{label}} を失効させますか？",
 
-  "board.filterInteractive": "対話で進めるチケットだけ",
+  "board.filterMode": "進め方",
+  "board.mode.interactive": "対話のみ",
+  "board.mode.nonInteractive": "対話以外",
+  "board.clearAssignees": "担当者の絞り込みを解除",
+  "board.removeAssignee": "{{name}}を絞り込みから外す",
   "board.includeClosed": "クローズしたチケットも表示",
   "commit.author": "作成者",
   "commit.authoredAt": "作成日時",
