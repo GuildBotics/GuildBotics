@@ -183,9 +183,12 @@ test("starts the events target, reaches running via real events, then stops", as
   await expect(patrolPanel.getByText("Running", { exact: true })).toHaveCount(0);
 
   const workerPanel = panel(page, "Member workers");
-  await expect(workerPanel.getByText("Local Agent", { exact: true })).toBeVisible();
-  await expect(workerPanel.getByText("0 / 2 open PRs", { exact: true })).toBeVisible();
-  await expect(workerPanel.getByText("New tickets allowed", { exact: true })).toBeVisible();
+  await expect(workerPanel.getByRole("textbox", { name: "Open PR limit per member" })).toHaveValue(
+    "2",
+  );
+  await expect(workerPanel.getByText("Local Agent", { exact: true })).toHaveCount(0);
+  await expect(workerPanel.getByText("0 / 2 open PRs", { exact: true })).toHaveCount(0);
+  await expect(workerPanel.getByText("New tickets allowed", { exact: true })).toHaveCount(0);
 
   const serviceUrl = page.url();
   await page.getByRole("link", { name: "Member status" }).click();
@@ -232,7 +235,12 @@ async function captureScreens(
     ]) {
       await page.goto(route);
       await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
-      if (screen === "service" || screen === "members") {
+      if (screen === "service") {
+        await expect(
+          panel(page, "Member workers").getByRole("textbox", { name: "Open PR limit per member" }),
+        ).toHaveValue("2");
+      }
+      if (screen === "members") {
         await expect(page.getByText("0 / 2 open PRs", { exact: true })).toBeVisible();
       }
       await expect
