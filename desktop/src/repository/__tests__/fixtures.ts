@@ -49,6 +49,7 @@ export function landing(extra: Partial<Landing> = {}): Landing {
     notified_at: null,
     error: null,
     blockers: [],
+    met: [],
     next: "owner_merge_host",
     host_url: "https://example.test/pulls/3",
     next_detail: null,

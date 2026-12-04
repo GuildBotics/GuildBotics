@@ -58,6 +58,16 @@ const landing = (number: number, codes: string[] = []) => ({
     files: [],
     ...(code === "approvals" ? { count: 0, required: 1 } : {}),
   })),
+  // Branvil reports every always-checked condition that is not a blocker as met.
+  met: ["draft", "conflict", "head_checks", "approvals", "unanswered"]
+    .filter((code) => !codes.includes(code))
+    .map((code) => ({
+      code,
+      message: code,
+      jobs: [],
+      files: [],
+      ...(code === "approvals" ? { count: 1, required: 1 } : {}),
+    })),
 });
 const pulls = TITLES.map((title, i) => ({
   number: 100000 + i, label: `!${100000 + i}`, repository: "acme/demo",
@@ -101,9 +111,10 @@ for (const locale of ["en-US", "ja-JP"]) {
     const headers = japanese
       ? ["リポジトリ", "PR", "タイトル", "状態", "CI", "作成者", "レビュアー", "更新"]
       : ["Repository", "PR", "Title", "State", "CI", "Author", "Reviewers", "Updated"];
+    // Each unmet condition by name; approvals are named with their count.
     const details = japanese
-      ? ["ドラフト", "衝突", "必須チェック", "承認"]
-      : ["Draft", "Conflicts", "Required checks", "Approvals"];
+      ? ["ドラフト", "衝突", "必須チェック", "承認：0 / 1"]
+      : ["Draft", "Conflicts", "Required checks", "Approvals: 0 / 1"];
     for (const width of [800, 1024, 1440, 1600]) {
       test(`keeps PR rows aligned and opens full details at ${width}px`, async ({ page }, info) => {
         await page.setViewportSize({ width, height: 1000 });

@@ -88,6 +88,11 @@ function routes(l: Landing | null, extra: Parameters<typeof fakeApi>[0] = {}) {
 
 describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
   const words = dictionaries[lang];
+  /** A count of required checks in one state, as the journey summarizes them. */
+  const checkCount = (count: number, state: string) =>
+    words["landing.checkCount"]
+      .replace("{{count}}", String(count))
+      .replace("{{state}}", words[`landing.check.${state}` as keyof typeof words]);
   const conditionsBadge = () =>
     screen.getByText(words["landing.badge.conditions"]).closest(".mantine-Badge-root");
   /** The badge of unmet requirements, after checking that every one is named under it. */
@@ -209,16 +214,68 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
       ],
       true,
     );
-    expect(screen.getByText(words["landing.blocker.approvals"])).toBeInTheDocument();
+    // Approvals are named with their count.
     expect(
       screen.getByText(lang === "ja" ? "承認：0 / 1" : "Approvals: 0 / 1"),
     ).toBeInTheDocument();
     expect(screen.queryByText("Two approvals required")).not.toBeInTheDocument();
     expect(screen.getByText(words["landing.blocker.head_checks"])).toBeInTheDocument();
-    expect(
-      screen.getByText(lang === "ja" ? "test · 実行中" : "test · Running"),
-    ).toBeInTheDocument();
+    // Required checks are counted by state, however many there are.
+    expect(screen.getByText(checkCount(1, "running"))).toBeInTheDocument();
+    expect(screen.queryByText(/^test · /)).not.toBeInTheDocument();
     expect(screen.queryByText("test is running")).not.toBeInTheDocument();
+  });
+  it("lists unmet conditions on one row and met ones on the next, and puts reviewers in approvals", () => {
+    const condition = (code: string, extra = {}) => ({
+      code,
+      message: `Server ${code}`,
+      jobs: [],
+      files: [],
+      ...extra,
+    });
+    const p = pull({
+      landing: landing({
+        next: "conditions",
+        blockers: [condition("head_checks"), condition("conflict")],
+        met: [
+          condition("approvals", { count: 1, required: 1 }),
+          ...["draft", "unanswered"].map((code) => condition(code)),
+        ],
+      }),
+    });
+    void i18n.changeLanguage(lang);
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <TestMantineProvider theme={theme}>
+          <LandingJourney pull={p} repo={REPO} reviewers={<button>reviewers</button>} />
+        </TestMantineProvider>
+      </QueryClientProvider>,
+    );
+    // The conditions stop counts what is met.
+    const stop = document.querySelector<HTMLElement>('[data-stop="conditions"]')!;
+    expect(
+      within(stop).getByText(
+        words["landing.conditionsMet"].replace("{{count}}", "3").replace("{{total}}", "5"),
+      ),
+    ).toBeInTheDocument();
+    const rows = within(
+      screen.getByRole("group", { name: words["landing.stop.conditions"] }),
+    ).getAllByRole("list");
+    expect(rows.map((row) => within(row).getAllByRole("listitem").length)).toEqual([2, 3]);
+    const items = rows.flatMap((row) => within(row).getAllByRole("listitem"));
+    const marks = items.map((li) => within(li).getByRole("img").getAttribute("aria-label"));
+    const unmetMark = words["landing.condition.unmet"];
+    const metMark = words["landing.condition.met"];
+    expect(marks).toEqual([unmetMark, unmetMark, metMark, metMark, metMark]);
+    expect(items.map((li) => li.querySelector("p")?.textContent)).toEqual([
+      words["landing.blocker.head_checks"],
+      words["landing.blocker.conflict"],
+      lang === "ja" ? "承認：1 / 1" : "Approvals: 1 / 1",
+      words["landing.met.draft"],
+      words["landing.met.unanswered"],
+    ]);
+    expect(within(items[2]!).getByRole("button", { name: "reviewers" })).toBeInTheDocument();
+    for (const li of items) expect(li.textContent).not.toContain("Server");
   });
   it("uses structured values for every blocker in the journey and badge", () => {
     const blockers = [
@@ -252,10 +309,12 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
         files: [],
       })),
     ];
-    const expected = [
+    const checkDetails = [
       `rust-test · ${words["landing.check.failure"]}`,
       `test · ${words["landing.check.running"]}`,
       `missing · ${words["landing.check.missing"]}`,
+    ];
+    const expected = [
       lang === "ja" ? "承認：0 / 1" : "Approvals: 0 / 1",
       words["landing.requiredRemoval"].replace("{{name}}", "branvil-web"),
       words["landing.unanswered"],
@@ -266,7 +325,13 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
       ),
     ];
     const journey = component("conditions", blockers, true);
-    for (const text of expected) expect(screen.getByText(text)).toBeInTheDocument();
+    // The journey counts the checks by state, failures first; the badge's title names each.
+    const summary = [
+      checkCount(1, "failure"),
+      checkCount(1, "missing"),
+      checkCount(1, "running"),
+    ].join(" · ");
+    for (const text of [summary, ...expected]) expect(screen.getByText(text)).toBeInTheDocument();
     expect(
       screen.getByRole("link", {
         name: words["landing.statement.comment"].replace("{{author}}", "reviewer"),
@@ -277,7 +342,10 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
     for (const b of blockers) expect(journey.container.textContent).not.toContain(b.message);
     journey.unmount();
     component("conditions", blockers);
-    expect(unmet(...blockers.map((b) => b.code))).toHaveAttribute("title", expected.join(" / "));
+    expect(unmet(...blockers.map((b) => b.code))).toHaveAttribute(
+      "title",
+      [...checkDetails, ...expected].join(" / "),
+    );
   });
   it.each([true, false])(
     "shows server-unmet successes and skips as checking (journey=%s)",
@@ -310,7 +378,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
       component("conditions", blockers, journey, REPO, checks);
       const expected = checks.map((c) => `${c.name} · ${words["landing.check.checking"]}`);
       if (journey) {
-        for (const text of expected) expect(screen.getByText(text)).toBeInTheDocument();
+        expect(screen.getByText(checkCount(checks.length, "checking"))).toBeInTheDocument();
         for (const key of ["success", "pathsSkipped", "postMergeSkipped"] as const) {
           expect(
             screen.queryByText(new RegExp(`· ${words[`landing.check.${key}`]}$`)),

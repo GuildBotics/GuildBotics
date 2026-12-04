@@ -2677,6 +2677,12 @@ pre {
     margin-right: 6px;
   }
 
+  .page-lead {
+    display: flex;
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+
   .page-meta {
     align-items: center;
     color: var(--color-text-subtle);
@@ -3536,7 +3542,8 @@ pre {
 
   /* ---- checks, files, logs ---- */
   .check-list {
-    grid-template-columns: minmax(10rem, 1fr) minmax(8rem, max-content) max-content 16px;
+    /* The chevron's column is max-content so it also holds the row's gap and padding. */
+    grid-template-columns: minmax(10rem, 1fr) minmax(8rem, max-content) max-content max-content;
     list-style: none;
     margin: var(--mantine-spacing-xs) 0 0;
     overflow-x: auto;
@@ -3795,6 +3802,105 @@ pre {
       font-size: 11px;
       letter-spacing: -0.02em;
     }
+  }
+
+  .journey-count {
+    font-size: 11px;
+    font-weight: 400;
+  }
+
+  /* A panel whose caret points at the conditions stop (--stop-center across the journey). */
+  .conditions {
+    background: var(--color-bg-panel-subtle);
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 4px 0 0;
+    padding: 10px 12px;
+    position: relative;
+  }
+
+  /* Conditions on one row share their height, so their edges line up. */
+  .condition-row {
+    align-items: stretch;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .conditions::before {
+    background: inherit;
+    border-left: 1px solid var(--color-border);
+    border-top: 1px solid var(--color-border);
+    content: "";
+    height: 12px;
+    left: calc(var(--stop-center) - 6px);
+    position: absolute;
+    top: -7px;
+    transform: rotate(45deg);
+    width: 12px;
+  }
+
+  .condition {
+    align-items: flex-start;
+    background: var(--color-bg-base);
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    display: flex;
+    gap: 6px;
+    max-width: 100%;
+    min-width: 0;
+    padding: 6px 10px;
+  }
+
+  .condition[data-state="met"] {
+    background: none;
+    border-color: transparent;
+    color: var(--color-text-subtle);
+    padding-inline: 4px;
+  }
+
+  /* The body fills its condition so actions sit on one line across a row. */
+  .condition-body {
+    align-self: stretch;
+  }
+
+  .condition-actions {
+    margin-top: auto;
+    padding-top: 6px;
+  }
+
+  .condition-icon {
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+
+  /* A condition's buttons wrap their label within the tile. */
+  .condition .mantine-Button-root {
+    block-size: auto;
+    max-inline-size: 100%;
+    padding-block: 2px;
+  }
+
+  .condition .mantine-Button-label {
+    white-space: normal;
+  }
+
+  .condition[data-state="met"] .condition-icon {
+    color: var(--color-success);
+  }
+
+  .condition[data-state="unmet"] .condition-icon {
+    color: var(--color-warning-text);
+  }
+
+  .condition[data-state="failed"] .condition-icon {
+    color: var(--color-danger-text);
   }
 
   .journey-stop:not(:last-child)::after {

@@ -200,6 +200,45 @@ async fn approvals_and_checks_are_reported_by_the_shared_condition_function() {
     }
 }
 #[tokio::test]
+async fn met_conditions_are_reported_under_the_blocker_codes_they_satisfy() {
+    let w = World::new().await;
+    w.push_change("feature", "1.txt", "feature");
+    w.open_pull("feature", json!([])).await;
+    let codes = |list: &Value| -> Vec<String> {
+        let mut codes: Vec<_> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["code"].as_str().unwrap().to_string())
+            .collect();
+        codes.sort();
+        codes
+    };
+    for (required, blocked) in [(1, true), (0, false)] {
+        settings(&w, json!({ "required_approvals": required })).await;
+        let landing = ready(&w, 1).await["landing"].clone();
+        let mut met = vec!["conflict", "draft", "head_checks", "unanswered"];
+        if !blocked {
+            met.insert(0, "approvals");
+        }
+        assert_eq!(codes(&landing["met"]), met, "{landing}");
+        assert_eq!(
+            codes(&landing["blockers"]),
+            if blocked { vec!["approvals"] } else { vec![] },
+            "{landing}"
+        );
+        let approvals = landing[if blocked { "blockers" } else { "met" }]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["code"] == "approvals")
+            .unwrap()
+            .clone();
+        assert_eq!(approvals["count"], 0);
+        assert_eq!(approvals["required"], required);
+    }
+}
+#[tokio::test]
 async fn head_check_blocker_jobs_only_list_unmet_required_checks() {
     let w = World::new().await;
     let runner = crate::ci::Runner::new(&w, "landing-runner").await;
