@@ -26,7 +26,7 @@ RETIRED_LOG_PREFIX = "[branvil]"
 # the screens and the messages call the code host by GuildBotics and its features.
 PRODUCT_NAME = "Branvil"
 OUTWARD_TEXT = re.compile(
-    r"README\.md|skills/.+\.md"
+    r"README(\.ja)?\.md|skills/.+\.md"
     r"|guildbotics/templates/(member|commands)/.+\.md"
     r"|guildbotics/templates/locales/.+\.yml"
     r"|desktop/src/(repository/i18n/(en|ja)|setup/providers/[^/]+/i18n)\.ts"
