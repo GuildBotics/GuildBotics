@@ -54,12 +54,13 @@ pub fn sandboxes(home: &Path) -> Vec<PathBuf> {
     }
 }
 
-/// Lists the regular files under `root` that hold `mark`. The runtime's disks
+/// Lists the regular files under `root` that hold any of `marks`. The runtime's disks
 /// are large sparse files: their holes read as zeros, so only their data is
-/// read, in blocks overlapping by the mark's length.
+/// read, in blocks overlapping by the longest mark's length.
 const SCAN: &str = r#"
 import errno, os, sys
-mark = sys.argv[1].encode()
+marks = [mark.encode() for mark in sys.argv[1:-1]]
+keep = max(map(len, marks)) - 1
 def holds(path):
     f = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
@@ -79,14 +80,14 @@ def holds(path):
                 if not data:
                     break
                 block = tail + data
-                if mark in block:
+                if any(mark in block for mark in marks):
                     return True
                 start += len(data)
-                tail = block[max(len(block) - len(mark) + 1, 0):]
+                tail = block[max(len(block) - keep, 0):]
         return False
     finally:
         os.close(f)
-for root, _, files in os.walk(sys.argv[2]):
+for root, _, files in os.walk(sys.argv[-1]):
     for name in files:
         path = os.path.join(root, name)
         if os.path.isfile(path) and not os.path.islink(path) and holds(path):
@@ -94,8 +95,14 @@ for root, _, files in os.walk(sys.argv[2]):
 "#;
 
 pub fn disk_matches(root: &Path, mark: &str) -> Vec<PathBuf> {
+    disk_matches_any(root, &[mark.to_owned()])
+}
+
+pub fn disk_matches_any(root: &Path, marks: &[String]) -> Vec<PathBuf> {
+    assert!(marks.iter().all(|mark| !mark.is_empty()));
     let output = Command::new("python3")
-        .args(["-I", "-c", SCAN, mark])
+        .args(["-I", "-c", SCAN])
+        .args(marks)
         .arg(root)
         .output()
         .unwrap();
@@ -153,7 +160,9 @@ pub fn log_text(path: &Path, stream: Option<&str>) -> String {
         .collect()
 }
 
-pub fn assert_private_disk(home: &Path, canary: &str, login: &str) {
+/// While a VM is live, the positive control is on its writable disk alone and
+/// no form of the login is anywhere in the runtime's storage.
+pub fn assert_private_disk(home: &Path, canary: &str, logins: &[String]) {
     let live = sandboxes(home);
     assert_eq!(live.len(), 1, "expected one VM while scanning");
     // The VM's writable disk, which a boot from a checkpoint names after it.
@@ -164,7 +173,7 @@ pub fn assert_private_disk(home: &Path, canary: &str, login: &str) {
         "the disk canary is not on the VM's writable disk alone: {found:?}"
     );
     assert!(
-        disk_matches(home, login).is_empty(),
+        disk_matches_any(home, logins).is_empty(),
         "a login reached the runtime disk"
     );
 }

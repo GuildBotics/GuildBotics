@@ -285,13 +285,13 @@ fn the_disk_scan_detects_a_planted_login() {
     let sandbox = home.path().join("sandboxes/guildbotics-probe");
     std::fs::create_dir_all(&sandbox).unwrap();
     std::fs::write(sandbox.join("upper.ext4"), CANARY).unwrap();
-    device_disk::assert_private_disk(home.path(), CANARY, LOGIN);
+    device_disk::assert_private_disk(home.path(), CANARY, &[LOGIN.into()]);
     let log = sandbox.join("probe.log");
     std::fs::write(&log, LOGIN).unwrap();
     assert_eq!(device_disk::disk_matches(home.path(), LOGIN), [log]);
     assert!(
         std::panic::catch_unwind(|| {
-            device_disk::assert_private_disk(home.path(), CANARY, LOGIN);
+            device_disk::assert_private_disk(home.path(), CANARY, &[LOGIN.into()]);
         })
         .is_err()
     );
@@ -318,6 +318,12 @@ fn the_disk_scan_reads_sparse_data_and_marks_across_its_blocks() {
     let mut found = device_disk::disk_matches(root.path(), LOGIN);
     found.sort();
     assert_eq!(found, [path("dense.raw"), path("sparse.raw")]);
+    // Any of several marks, of any length.
+    let marks = ["absent-mark".into(), "nothing".into()];
+    assert_eq!(
+        device_disk::disk_matches_any(root.path(), &marks),
+        [path("clean.raw")]
+    );
 }
 
 #[test]
@@ -381,8 +387,9 @@ async fn real_device_owner_exit_stops_the_vm() {
     .await
     .expect("the owner did not start a VM");
     assert!(name.starts_with(NAME_PREFIX));
-    let scanned =
-        std::panic::catch_unwind(|| device_disk::assert_private_disk(&home, CANARY, LOGIN));
+    let scanned = std::panic::catch_unwind(|| {
+        device_disk::assert_private_disk(&home, CANARY, &[LOGIN.into()])
+    });
     owner.kill().await.unwrap();
     let status = owner.wait().await.unwrap();
     backend(&home).await.unwrap();
