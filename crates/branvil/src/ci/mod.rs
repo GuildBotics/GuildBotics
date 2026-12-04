@@ -1,6 +1,6 @@
 //! CI. The merge path, the checks endpoint, and ref-change handling talk to CI
 //! only through `Ci`; the runner talks to it through the runner API
-//! (`api.rs`). See `docs/ci.md`.
+//! (`api.rs`).
 //!
 //! - The pipeline (`.guildbotics-ci.toml`) is read from the commit itself, for a
 //!   tip of the default branch and a pull request head alike. What a head
@@ -63,7 +63,7 @@ const ESTIMATE_DEPTH: usize = 20;
 const REQUIRED_CACHE: usize = 4096;
 
 /// What a pull request from a head into a base must pass. The base decides, so
-/// a head cannot exempt itself (`docs/ci.md`, "Required checks").
+/// a head cannot exempt itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PullRequired {
     /// Required of this head. A pipeline that cannot be judged requires the
@@ -85,7 +85,7 @@ pub struct ReusedFrom {
     pub basis: queue::Basis,
 }
 
-/// One check of a commit, in the shape of `docs/api.md` "Checks".
+/// One check of a commit, as the checks endpoint returns it.
 #[derive(Serialize, Clone, Debug, PartialEq, Default)]
 pub struct Check {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -416,7 +416,7 @@ impl Ci {
     }
 
     /// The checks of `sha` in `repo`: the latest attempt of every job of the
-    /// commit's run (see `docs/api.md`, "Checks"). Only attempts of the run's
+    /// commit's run. Only attempts of the run's
     /// current job definitions count. Nothing here ever reports success without a
     /// successful attempt of that commit.
     pub async fn head_checks(&self, repo: &Repo, sha: &str) -> AppResult<Checks> {
@@ -1229,7 +1229,7 @@ impl Ci {
         };
         if !startup_grace && last_contact.elapsed() >= absent_duration {
             let details = format!(
-                "No CI runner has contacted the server for {absent} s (last contact: {}). Start `guildbotics runner` (docs/ci.md)",
+                "No CI runner has contacted the server for {absent} s (last contact: {}). Start `guildbotics runner`",
                 last_text.unwrap_or_else(|| "none since GuildBotics started".into())
             );
             let now = util::now();

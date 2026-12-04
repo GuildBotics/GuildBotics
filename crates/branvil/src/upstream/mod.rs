@@ -1,4 +1,4 @@
-//! The upstream code host above Branvil (`docs/architecture.md`, "Upstream"):
+//! The upstream code host above Branvil:
 //! following its default branch, publishing pull requests to it, and carrying
 //! changes both ways. Everything host-specific is behind `host::Host`.
 
@@ -360,9 +360,9 @@ fn targets(
     Ok(out)
 }
 
-/// The title and body a pull request has on the host: its own, with
-/// Branvil's references rewritten for the host, plus a line for every linked
-/// issue of the host.
+/// The public title and description with code-host references rewritten for
+/// the upstream and a line for each linked issue there. With no public text,
+/// the preview returns empty strings.
 pub async fn compose(at: Place<'_>, p: &Pull) -> AppResult<(String, String)> {
     let Some(text) = &p.public_text else {
         return Ok((String::new(), String::new()));
@@ -456,6 +456,7 @@ fn contains_hub_link(text: &str, base_url: &str) -> bool {
     })
 }
 
+/// The shared publication gate rejects missing text and any Hub links left after rewriting.
 pub(crate) async fn checked_text(at: Place<'_>, p: &Pull) -> AppResult<(String, String)> {
     if p.public_text
         .as_ref()

@@ -413,8 +413,6 @@ def test_python_ci_covers_its_inputs_and_skips_rust_and_desktop_sources() -> Non
         "skills/guildbotics",
         ".agents/skills",
         ".claude/skills",
-        "docs/custom_command_guide.en.md",
-        "docs/custom_command_guide.ja.md",
         "docker/agent-environment/cargo-wrapper.sh",
         "rust-toolchain.toml",
         "pyproject.toml",

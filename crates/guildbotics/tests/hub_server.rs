@@ -308,7 +308,6 @@ fn assert_startup_guidance(out: &Output) {
     let output = text(out);
     assert!(output.contains("Keychain access"));
     assert!(output.contains("Documents folder access"));
-    assert!(output.contains("docs/hub-server.md"));
 }
 
 #[test]

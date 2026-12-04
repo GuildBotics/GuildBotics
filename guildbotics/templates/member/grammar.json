@@ -1193,12 +1193,12 @@
       },
       {
         "spelling": "--public-title",
-        "help": "Title for the upstream pull request. Use with --content-json and public_body."
+        "help": "Title for the upstream pull request. Required for new PRs in repositories with an upstream. Use with --content-json and public_body."
       },
       {
         "spelling": "--content-json",
         "flag": true,
-        "help": "Read a JSON object with optional body (Branvil Markdown) and public_body (upstream Markdown) from --content-file or --content-stdin."
+        "help": "Read a JSON object with optional body (team Markdown) and public_body (upstream Markdown) from --content-file or --content-stdin."
       },
       {
         "spelling": "--issue-url",
@@ -1264,7 +1264,7 @@
       {
         "spelling": "--content-json",
         "flag": true,
-        "help": "Read a JSON object with optional body (Branvil Markdown) and public_body (upstream Markdown) from --content-file or --content-stdin."
+        "help": "Read a JSON object with optional body (team Markdown) and public_body (upstream Markdown) from --content-file or --content-stdin."
       },
       {
         "spelling": "--issue-url",

@@ -1,4 +1,4 @@
-//! The operations of the upstream (`docs/api.md`, "Upstream"): a
+//! The operations of the upstream: a
 //! repository's upstream, members' accounts, publishing a pull request, and
 //! what Branvil reads of the host for clients: check logs and dependency
 //! alerts.

@@ -1,0 +1,60 @@
+---
+name: hub-operations
+description: Use when installing, updating, recovering or troubleshooting the macOS Hub (scripts/hub-server.sh), or when connecting another machine to it as a client or CI runner.
+---
+
+# Hub operations
+
+Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.{sh,ps1}`, `crates/guildbotics/src/hub_update.rs` and `--help`. Below is only what they do not say. `HUB="$HOME/Library/Application Support/GuildBotics/Hub"`.
+
+## Ground rules
+
+- `install`, `update`, `recover`, `restart`, `uninstall`, `auto-*` and answering macOS dialogs are the owner's actions in the Hub's desktop session. Propose them; do not run them unasked.
+- The Hub checkout (the path in `~/Library/LaunchAgents/local.guildbotics.update.plist`) belongs to automatic update: never edit, commit, switch or reset it. It is its own `git clone`, never a linked worktree.
+- Never delete `builds/current`, `builds/update-from` or `builds/update-to` under `$HUB` by hand.
+
+## Signing identity
+
+- Builds are signed so macOS keeps grants across updates: Keychain grants follow the Team ID, the Documents (TCC) grant follows the path and signature.
+- Create an "Apple Development" certificate in Xcode → Settings → Apple Accounts → Manage Certificates (a free Personal Team works). Use the SHA-1 from `security find-identity -v -p codesigning` as `GUILDBOTICS_HUB_SIGNING_IDENTITY`.
+- Not under "Valid identities only": add Apple's "Worldwide Developer Relations Certification Authority G3" intermediate to the login keychain.
+- The first `codesign` asks for the key: login password, then "Always Allow".
+- Certificates expire after 1 year. Renew with the same Apple ID and write the new SHA-1 to `$HUB/signing-identity`; the next `update` uses it without prompts.
+
+## Install
+
+- Run `install` and `auto-install` from a plain shell (Terminal.app, no development venv): its `PATH` (Git, the `rust-toolchain.toml` Rust, Node.js 24, npm) is recorded and used by every later build.
+- `GUILDBOTICS_HOME`, `GUILDBOTICS_SERVER_PORT` and `GUILDBOTICS_HUB_STORAGE` are fixed in the plist at `install`. Changing them or the signing team means `auto-uninstall`, `uninstall`, reinstall.
+- `install` neither backs up nor upgrades data, so reinstall from the running build's commit: `git switch --detach "$(basename "$("$HUB/builds/current" server hub-probe --source)")"`, reinstall, check the plist with `plutil -extract EnvironmentVariables.<KEY> raw`, then back to `main` and `auto-install`.
+- First start: the owner allows Keychain access to service `GuildBotics` / account `agent-environment-credentials` ("Always Allow") and Documents access when workspaces live under `~/Documents`.
+- `GUILDBOTICS_HUB_STORAGE`: an existing APFS directory, not via a symlink, on a disk mounted at login (the running build reads its source there). The old location is not cleaned automatically.
+
+## Update and recovery
+
+- Manual update: fast-forward the Hub checkout to a release commit, then `update`. Advance the stored-format version one release at a time.
+- A manual-step release stops automatic update until the owner does the listed tickets' work and presses the confirm button in the update banner.
+- A failed commit is not retried; a newer suitable release or a manual fix moves on. Look at the terminal, `$HUB/last-failure`, `~/Library/Logs/guildbotics.log` and `guildbotics-update.log`.
+- Previous build cannot check the upgraded data (LaunchAgent disabled): the owner decides what to restore, since writes after the backup may exist. For the code host, put the `branvil-schema-<version>-<time>.redb` copy in place of `branvil.redb`; `backups/` also holds repositories, logs and artifacts. Then `recover`.
+- Leftover `$HUB/operation`: remove it only after `ps` shows no `hub-server.sh`, `cargo` or `hub-auto-update` operation running.
+- To end a normal stop waiting for work or CI, find its process with `status` and send SIGTERM.
+- Recipe-changing PRs need no snapshot prebuilt before merge: the server rebuilds missing or stale snapshots itself.
+
+## Hub copy for update testing
+
+- Set `GUILDBOTICS_HUB_INSTANCE` and a different `GUILDBOTICS_HOME`, `GUILDBOTICS_CODE_HOST_DATA_DIR` and `GUILDBOTICS_SERVER_PORT`; unset `GUILDBOTICS_IDENTITY_ROOT`; use a separate checkout.
+- The copy overwrites the AI CLI user skills. After removing it, run the Hub's `builds/current install`.
+
+## Backup and restore
+
+- `hub-data backup` lacks the Keychain key, upstream credentials and the webhook URL; on another machine the owner re-enters them.
+- Replacing live data is manual: stop, restore into a new directory, start the server on it at the same port so recorded URLs stay valid.
+
+## Other machines
+
+- SSH forwarding: the owner runs `ssh <hub>` once to accept the host key. No `LocalForward` in that host entry; one forwarder per port; forward only the server port (default 7878). Windows needs the OpenSSH Client (and Authentication Agent if used) enabled.
+- Forwarder status is no health check; open `http://127.0.0.1:7878`.
+- Client: on the Hub run `guildbotics open --print`, open the link on the client, download from Settings → This machine, run `install`, then `guildbotics connect` and approve. It updates itself to the Hub's build.
+- Clients pass no `--workspace`; the Hub's selection applies.
+- Keep no credential helper after the one `install` adds for the Hub origin, or the owner token is stored there.
+- CI runner: with forwarding and a connected client, `guildbotics runner join` and approve. Linux x86_64 also needs glibc 2.36+, Git, libcap-ng, an unlocked Secret Service keyring and read/write `/dev/kvm`.
+- GitHub upstream: the reader needs Checks and Actions read-only (classic: `repo`). Point the owner webhook at a channel no member watches.

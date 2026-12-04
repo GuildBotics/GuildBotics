@@ -218,7 +218,7 @@ mod tests {
         for text in [
             r#"{"manual_update_version":-1}"#,
             r#"{"manual_update_version":1}"#,
-            r#"{"manual_update_version":1,"instructions":"docs/hub-server.md"}"#,
+            r#"{"manual_update_version":1,"instructions":"manual-steps.md"}"#,
             r#"{"manual_update_version":1,"instructions":"javascript:alert(1)"}"#,
             "invalid",
         ] {

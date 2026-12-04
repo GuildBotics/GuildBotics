@@ -1,7 +1,6 @@
 //! redb access: table definitions, order-preserving composite keys, JSON record
 //! encoding, and a bounded blocking executor so database work never blocks the
-//! async runtime. See `docs/storage-design.md` for the tables and why each
-//! exists.
+//! async runtime.
 
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
@@ -524,7 +523,7 @@ impl Histogram {
 }
 
 /// How storage work queues behind the single writer and the bounded readers
-/// (`GET /api/v1/admin/diagnostics`, `docs/performance.md`).
+/// (`GET /api/v1/admin/diagnostics`).
 pub struct StoreStats {
     /// Write transactions waiting for the writer or running now.
     write_queue: AtomicU64,

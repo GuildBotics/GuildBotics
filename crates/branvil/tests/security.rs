@@ -1,4 +1,4 @@
-//! Security properties claimed in `docs/security.md` that other tests do not
+//! Security properties that other tests do not
 //! already cover: token revocation (API and Git), the host's owner session
 //! and token, CSRF on cookie writes, what each member kind may do, owner-only
 //! endpoints, replacing a label's tokens and the reserved label, and hook

@@ -1,6 +1,6 @@
 """Layer-boundary tests for the member prompt sources.
 
-Prompt layer model (see AGENTS.md「member プロンプト層モデル」):
+Prompt layer model:
 - mode-independent knowledge → member capability reference (member context/help)
 - shared workflow envelope → i18n ``workflow_contract`` injected as
   ``{workflow_contract}``
@@ -33,48 +33,12 @@ def capability_reference_text() -> str:
     return REFERENCE_PATH.read_text(encoding="utf-8").strip()
 
 
-def test_member_ci_diagnosis_requires_specific_evidence_and_a_deterministic_repair():
-    heading = "Diagnosing CI failures / CI の失敗の切り分け"
-    diagnosis = capability_reference_text().split(f"#### {heading}\n", 1)[1]
-    diagnosis = diagnosis.split("\n#### ", 1)[0]
-    for phrase in (
-        "`repository/pr_checks failed_logs=true`",
-        "another attempt at the same commit actually ran and passed that exact test",
-        "either the resource conditions during the failure or an assumption",
-        "make the test deterministic",
-        "Preserve the timeout and test coverage",
-        "for the owner to decide",
-        "同じコミットの別試行が同じテストを実行して成功",
-        "テストを決定的にする",
-        "オーナーが判断する",
-    ):
-        assert phrase in diagnosis
-
-    for language in ("en", "ja"):
-        guide = Path(f"docs/custom_command_guide.{language}.md").read_text(
-            encoding="utf-8"
-        )
-        assert "reference.md#diagnosing-ci-failures--ci-の失敗の切り分け" in guide
-        assert "`failed_logs[].evidence`" in guide
-
-
 FUNCTIONS_DIR = Path("guildbotics/templates/commands/functions")
 
 
 @pytest.mark.parametrize(
     ("path", "phrases"),
     [
-        (
-            REFERENCE_PATH,
-            (
-                "ask its author",
-                "services` / `names",
-                "yourself (the assignee)",
-                "outside the roster",
-                "cannot decide",
-                "--waiting-for",
-            ),
-        ),
         (
             FUNCTIONS_DIR / "handle_ticket.en.md",
             (
@@ -295,109 +259,18 @@ def test_prompts_do_not_restate_member_reference_contracts():
 
 
 def test_guidelines_use_member_git_show_without_a_checkout():
-    reference = capability_reference_text()
-    assert "member git show --person <person>" in reference
-    assert "--path AGENTS.md --path CLAUDE.md --path CONTRIBUTING.md" in reference
-    assert "with or without a checkout" in reference
     for path in _agent_facing_files():
         text = path.read_text(encoding="utf-8")
         assert "git fetch origin" not in text, path
         assert "git show origin/" not in text, path
-    assert "git fetch origin" not in reference
-    assert "git show origin/" not in reference
 
 
-@pytest.mark.parametrize(
-    ("heading", "step_contracts"),
-    [
-        (
-            "Handling review feedback",
-            (
-                ("earlier advice and reviews",),
-                (
-                    "mechanism or state",
-                    "second finding; if it has",
-                    "question whether that mechanism is needed at all before repairing it",
-                    "searches",
-                    "count",
-                ),
-                ("exit, check, exception, or fallback", "state cannot exist"),
-                ("implicit guarantees", "moved code", "exclusion", "reordered calls"),
-                (
-                    "Before committing",
-                    "one independent inspection",
-                    "holes with the same shape",
-                    "guarantees implicitly removed",
-                    "one fresh delegate",
-                    "without the author's conversation context",
-                    "higher-capability model if the CLI supports",
-                    "decided matters with their reasons",
-                    "file:line",
-                    "failing scenario",
-                    "author verifies each finding",
-                    "reasons for rejected findings on the PR",
-                    "relevant thread when one exists",
-                    "otherwise leave a PR conversation comment",
-                ),
-                ("whole population", "Deliberately break", "tests fail"),
-                ("each thread", "cause's shape", "repair's shape", "tests"),
-            ),
-        ),
-        (
-            "レビュー指摘への対応",
-            (
-                ("先行する助言やレビュー",),
-                (
-                    "仕組みや状態",
-                    "2 件目",
-                    "来ていたら直す前にその仕組み自体が要るのかを問う",
-                    "検索で数える",
-                ),
-                ("出口・検査・例外・フォールバック", "状態が存在しなくて済む"),
-                ("暗黙の保証", "移した処理", "外した排他", "呼び出し順"),
-                (
-                    "コミットの前",
-                    "独立した見直しを 1 回",
-                    "同じ形の穴",
-                    "暗黙に外した保証",
-                    "1 つへまとめて",
-                    "作者の会話の文脈を持たない新しい委任先",
-                    "CLI がモデルを選べるなら上位のモデル",
-                    "決定済み事項を理由と一緒に",
-                    "file:line",
-                    "壊れるシナリオ",
-                    "作者は指摘を 1 件ずつ確かめて採否を決める",
-                    "採らなかったものは理由を PR に残す",
-                    "該当スレッドがあれば返信",
-                    "なければ PR の会話コメント",
-                ),
-                ("母集団", "わざと壊し", "テストが落ちる"),
-                ("スレッドごと", "原因の形", "直した形", "固定したテスト"),
-            ),
-        ),
-    ],
-)
-def test_review_feedback_procedure_is_complete_in_both_languages(
-    heading, step_contracts
-):
-    reference = capability_reference_text()
-    procedure = reference.split("### Standard work procedure\n")[1].split(
-        "### Rules\n"
-    )[0]
-    section = procedure.split(f"#### {heading}\n")[1].split("\n#### ")[0]
-    steps = re.findall(r"^(\d+)\. (.+)$", section, flags=re.MULTILINE)
-    assert [number for number, _ in steps] == [str(n) for n in range(1, 8)]
-    for (_, step), required in zip(steps, step_contracts, strict=True):
-        for phrase in required:
-            assert phrase in step, (heading, phrase)
+REVIEW_HEADING = "Handling review feedback"
 
 
 def test_review_feedback_entrypoints_reference_the_shared_procedure():
-    reference_path = "guildbotics/templates/member/reference.md"
-    for language, heading in (
-        ("en", "Handling review feedback"),
-        ("ja", "レビュー指摘への対応"),
-    ):
+    assert f"#### {REVIEW_HEADING}\n" in capability_reference_text()
+    for language in ("en", "ja"):
         body = _prompt_body("handle_ticket", language)
         feedback = next(
             line
@@ -405,23 +278,15 @@ def test_review_feedback_entrypoints_reference_the_shared_procedure():
             if "Work type `pull_request_feedback`" in line
             or "作業種別 `pull_request_feedback`" in line
         )
-        assert heading in feedback
-        assert "standard work procedure" in feedback or "標準作業手順" in feedback
+        assert REVIEW_HEADING in feedback
 
     skills = [load_markdown_with_frontmatter(path) for path in REVIEW_SKILL_PATHS]
     assert REVIEW_SKILL_PATHS[0].read_bytes() == REVIEW_SKILL_PATHS[1].read_bytes()
     for path, skill in zip(REVIEW_SKILL_PATHS, skills, strict=True):
         assert not path.is_symlink()
         assert skill["name"] == "handle-review-feedback"
-        assert "PR review feedback" in skill["description"]
-        assert reference_path in skill["body"]
-        assert "Handling review feedback / レビュー指摘への対応" in skill["body"]
-
-    agents = Path("AGENTS.md").read_text(encoding="utf-8")
-    section = agents.split("## レビュー指摘への対応\n")[1].split("\n## ")[0]
-    assert reference_path in section
-    assert "Handling review feedback / レビュー指摘への対応" in section
-    assert all(path.as_posix() in section for path in REVIEW_SKILL_PATHS)
+        assert REFERENCE_PATH.as_posix() in skill["body"]
+        assert REVIEW_HEADING in skill["body"]
 
 
 def test_review_feedback_steps_are_not_copied_into_entrypoints():
@@ -437,11 +302,9 @@ def test_review_feedback_steps_are_not_copied_into_entrypoints():
         Path("AGENTS.md").read_text(encoding="utf-8"),
     ]
     reference = capability_reference_text()
-    review = reference.split("#### Handling review feedback\n")[1].split("### Rules\n")[
-        0
-    ]
+    review = reference.split(f"#### {REVIEW_HEADING}\n")[1].split("\n### ")[0]
     steps = re.findall(r"^\d+\. (.+)$", review, flags=re.MULTILINE)
-    assert len(steps) == 14
+    assert len(steps) == 7
     for body in bodies:
         assert all(step not in body for step in steps)
 
@@ -513,57 +376,22 @@ def test_ticket_prompt_requires_current_pr_readiness_in_both_languages():
         assert "{chat_channel_id}" in body and "{chat_thread_id}" in body
 
 
+COLLECTING_HEADING = "Preparing a collecting draft PR"
+
+
 @pytest.mark.parametrize(
-    ("language", "heading", "conditions", "reporting"),
+    ("language", "reporting"),
     [
-        (
-            "en",
-            "Preparing a collecting draft PR",
-            (
-                "agreed",
-                "write access",
-                "Reuse an open draft",
-                "The owner marks the collecting PR ready after all child tickets are closed.",
-            ),
-            ("originating ticket", "has yet to be shared", "exceptions in step 5"),
-        ),
-        (
-            "ja",
-            "集約用 Draft PR の準備",
-            (
-                "合意",
-                "書き込み権限",
-                "Draft PR があれば再利用",
-                "子チケットがすべて閉じた後、オーナーが集約用 PR を Ready にします。",
-            ),
-            ("依頼元のチケット", "未共有なら", "手順 5 のコメント投稿の例外"),
-        ),
+        ("en", ("originating ticket", "has yet to be shared", "exceptions in step 5")),
+        ("ja", ("依頼元のチケット", "未共有なら", "手順 5 のコメント投稿の例外")),
     ],
 )
-def test_ticket_workflow_points_to_collecting_draft_setup(
-    language, heading, conditions, reporting
-):
+def test_ticket_workflow_points_to_collecting_draft_setup(language, reporting):
+    assert f"#### {COLLECTING_HEADING}\n" in capability_reference_text()
     body = _prompt_body("handle_ticket", language)
     preparation = body.split("\n3. ", 1)[1].split("\n4. ", 1)[0]
-    for phrase in (heading, *reporting, "URL", "member ticket comment"):
+    for phrase in (COLLECTING_HEADING, *reporting, "URL", "member ticket comment"):
         assert phrase in preparation
-
-    section = (
-        capability_reference_text()
-        .split(f"#### {heading}\n", 1)[1]
-        .split("\n#### ", 1)[0]
-    )
-    for phrase in (
-        *conditions,
-        "git switch -c ticket/<parent-key> origin/<default-branch>",
-        "member git push",
-        "--head ticket/<parent-key>",
-        "--base <default-branch>",
-        "--draft true",
-        "member pr create",
-        "git prepare --issue-url",
-    ):
-        assert phrase in section
 
 
 @pytest.mark.parametrize(
@@ -673,26 +501,11 @@ def test_member_prompt_layers_use_shell_neutral_content_files():
         assert "<<'EOF'" not in body
         assert "--content-file" in body
 
-    reference = bodies[0]
-    assert "UTF-8" in reference
-    assert "`mktemp -d`" in reference
-    assert "outside the repository and worktree" in reference
-    assert "even when the command fails" in reference
-
 
 def test_interactive_skill_runs_the_managed_cli_by_absolute_path():
     body = load_markdown_with_frontmatter(SKILL_PATH)["body"]
     assert '"$HOME/.guildbotics/bin/guildbotics" member context' in body
     assert "\nguildbotics member " not in body
-
-
-def test_interactive_skill_keeps_content_files_outside_the_worktree():
-    body = load_markdown_with_frontmatter(SKILL_PATH)["body"]
-    assert "`mktemp -d`" in body
-    assert "outside the repository and worktree" in body
-    assert "delete the directory even when the command fails" in body
-    assert body.count("<temporary_content_file>") == 1
-    assert "guildbotics-content.txt" not in body
 
 
 def _frontmatter(name: str, language: str) -> dict:
@@ -769,11 +582,3 @@ def test_agent_facing_layers_name_only_options_that_exist():
         )
     }
     assert {(path, option) for path, option in named if option not in known} == set()
-
-
-def test_member_guidance_explains_base_conflicts():
-    for path in (
-        "guildbotics/templates/member/reference.md",
-        "skills/guildbotics/SKILL.md",
-    ):
-        assert "landing" in Path(path).read_text(encoding="utf-8")

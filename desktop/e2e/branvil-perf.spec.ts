@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 
 // Small-fixture board timing only: the disposable acme workspace has one card.
-// It cannot reproduce the historical 1,695-card benchmark in crates/branvil/docs/performance.md.
+// It cannot reproduce a large board.
 // The harness accepts neither a seeded data directory nor a workspace override;
 // use these timings only to investigate this fixture, never as large-board results.
 // Not part of the smoke run: it runs only with GUILDBOTICS_E2E_PERF=1.

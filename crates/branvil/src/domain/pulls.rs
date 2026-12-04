@@ -49,6 +49,7 @@ pub struct PullView {
     pub label: String,
     pub title: String,
     pub body: String,
+    /// Null until a public title and description have been saved.
     pub public_text: Option<PublicPullText>,
     pub state: String,
     pub merged: bool,
@@ -504,6 +505,7 @@ pub struct NewPull {
     #[serde(default)]
     pub body: String,
     pub public_text: Option<PublicPullText>,
+    /// Member creation requires public text for new PRs in upstream repositories.
     #[serde(skip)]
     pub(crate) require_public_text: bool,
     #[serde(default)]
@@ -1145,6 +1147,7 @@ fn check_public_text(text: &PublicPullText) -> AppResult<()> {
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct PullPatch {
+    /// The author or owner may replace both fields together. Omit to preserve them.
     pub public_text: Option<PublicPullText>,
     pub title: Option<String>,
     pub body: Option<String>,

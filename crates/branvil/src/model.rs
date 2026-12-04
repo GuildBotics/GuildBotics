@@ -354,6 +354,8 @@ pub struct TicketLink {
     pub local: Option<(String, u64)>,
 }
 
+/// The upstream PR's single-line title and nonblank Markdown description.
+/// Publication rewrites references and appends linked issues before sending.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PublicPullText {
@@ -473,7 +475,7 @@ pub struct LandingReason {
 }
 
 /// A pull request published to the upstream host, and what Branvil last sent
-/// to it (`docs/architecture.md`, "Upstream").
+/// to it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Published {
     /// Where it was published: the provider and the repository there. It stays
