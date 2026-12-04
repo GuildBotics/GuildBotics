@@ -1078,6 +1078,7 @@ async fn patrol_rank(app: &App, repo: &Repo, p: &Pull, me: &str, tips: &Tips) ->
         .is_some_and(|e| e.head_sha == head && e.base_sha == base && !e.conflicts.is_empty());
     let host_failed = crate::landing::published(repo, p).is_some_and(|x| {
         x.pushed.as_deref() == Some(head.as_str())
+            && !x.can_merge()
             && x.checks
                 .iter()
                 .any(|c| c.status == "completed" && !c.succeeded())

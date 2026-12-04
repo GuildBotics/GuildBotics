@@ -520,6 +520,7 @@ async fn publish_op(
         url: None,
         state: "none".into(),
         pushed: None,
+        mergeable_head: None,
         pushed_checks: None,
         sent_title: String::new(),
         sent_body: String::new(),
@@ -589,6 +590,7 @@ async fn publish_op(
             open_on_host(at, writer, super::login_of(&author, host), &p, &mut x).await;
         }
     }
+    x.mergeable_head = None;
     x.stopped = refused.clone();
     let failed = x.error.clone();
     let r2 = repo.clone();

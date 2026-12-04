@@ -482,6 +482,9 @@ pub struct Published {
     pub state: String,
     /// The commit Branvil last pushed to the host's branch.
     pub pushed: Option<String>,
+    /// The head the host last confirmed was ready to merge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mergeable_head: Option<String>,
     /// The publication gate or the base used when sending a revised head.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pushed_checks: Option<PushedChecks>,
@@ -538,8 +541,14 @@ impl HostCheck {
 }
 
 impl Published {
-    /// Gives the host `secs` from now to register checks of `pushed`.
+    pub fn can_merge(&self) -> bool {
+        self.state == "open" && self.pushed.is_some() && self.pushed == self.mergeable_head
+    }
+
+    /// Invalidates the last merge verdict after a PR event and gives the host
+    /// `secs` from now to register checks of `pushed` for display.
     pub fn await_checks(&mut self, secs: u64) {
+        self.mergeable_head = None;
         self.checks_registered_by = Some(crate::util::format_time(
             chrono::Utc::now() + chrono::Duration::seconds(secs as i64),
         ));
