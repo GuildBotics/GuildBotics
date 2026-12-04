@@ -13,7 +13,9 @@ mod device_disk {
 use super::*;
 use axum::{Router, extract::Request, routing::any};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use device_disk::{OutputMarker, assert_private_disk, disk_matches, sandboxes};
+use device_disk::{
+    OutputMarker, assert_private_disk, disk_matches, hold_logs, log_text, sandboxes,
+};
 use gb_environment::{
     Mount,
     runtime::{self, Boot, Network, Process},
@@ -538,66 +540,118 @@ async fn real_device_provider_turn_keeps_the_login_on_the_host() {
 #[tokio::test]
 #[ignore = "real_device: owner approval and disposable snapshot"]
 async fn real_device_private_login_keeps_synthetic_credentials_in_memory() {
+    use base64::engine::general_purpose::STANDARD;
+
     let device = Device::new();
     let runtime_home = device.runtime_home();
-    for catalog in device.catalog() {
-        let provision = &catalog["provision"];
-        let refresh = provision["credential_broker"]["refresh"]
-            .as_array()
+    // A probe or refresh, then a login from the screen or the terminal.
+    for interactive in [false, true] {
+        for catalog in device.catalog() {
+            let name = catalog["name"].as_str().unwrap();
+            let provision = &catalog["provision"];
+            let refresh = provision["credential_broker"]["refresh"]
+                .as_array()
+                .unwrap();
+            let mut plan = private_plan(
+                &device.vm,
+                &catalog,
+                credentials_for(&catalog),
+                vec![],
+                interactive,
+            )
             .unwrap();
-        let mut plan = private_plan(
-            &device.vm,
-            &catalog,
-            credentials_for(&catalog),
-            vec![],
-            false,
-        )
-        .unwrap();
-        plan.network = Network::default();
-        plan.argv =
-            vec![
-            "sh".into(), "-ec".into(),
-            concat!(
-                "test -s \"$1\"; shift; test \"$(stat -f -c %T \"$HOME\")\" = tmpfs; ",
-                "command -v \"$1\" >/dev/null; timeout 30 \"$@\" </dev/null >/dev/null 2>&1 || :; ",
-                "printf %s \"$GB_DISK_CANARY\" > /var/tmp/real-device-positive-control; ",
-                "sync; printf 'scan-ready\n'",
-            ).into(),
-            "probe".into(),
-            format!("{}/{}", plan.root, provision["auth"].as_str().unwrap()),
-        ];
-        plan.env.push(("GB_DISK_CANARY".into(), DISK_CANARY.into()));
-        plan.argv
-            .extend(refresh.iter().map(|arg| arg.as_str().unwrap().to_owned()));
-        let ready = OutputMarker::new(b"scan-ready\n");
-        let scanned = Mutex::new(None);
-        let result = runtime::run_private_session(
-            &plan.boot(&device.vm, &runtime_home),
-            &plan.process(),
-            &plan.injection,
-            &plan.capture,
-            |chunk| {
+            plan.network = Network::default();
+            plan.argv = vec![
+                "sh".into(), "-ec".into(),
+                concat!(
+                    "test -s \"$1\"; shift; test \"$(stat -f -c %T \"$HOME\")\" = tmpfs; ",
+                    "command -v \"$1\" >/dev/null; timeout 30 \"$@\" </dev/null >/dev/null 2>&1 || :; ",
+                    "printf %s \"$GB_DISK_CANARY\" > /var/tmp/real-device-positive-control; ",
+                    "sync; printf 'scan-ready\n'",
+                ).into(),
+                "probe".into(),
+                format!("{}/{}", plan.root, provision["auth"].as_str().unwrap()),
+            ];
+            plan.env.push(("GB_DISK_CANARY".into(), DISK_CANARY.into()));
+            plan.argv
+                .extend(refresh.iter().map(|arg| arg.as_str().unwrap().to_owned()));
+            // Hard links on the same disk keep the logs after the VM is removed.
+            let held = tempfile::tempdir_in(device.dir.path()).unwrap();
+            let held_dir = held.path().to_owned();
+            let ready = OutputMarker::new(b"scan-ready");
+            let scanned = Mutex::new(None);
+            let on_output = |chunk: &[u8]| {
                 if ready.observed(chunk) {
                     *scanned.lock().unwrap() = Some(std::panic::catch_unwind(|| {
                         assert_private_disk(&runtime_home, DISK_CANARY, CANARY);
+                        hold_logs(&runtime_home, &held_dir)
                     }));
                 }
-            },
-        )
-        .await
-        .unwrap();
-        let ended = result.ended.unwrap();
-        assert_eq!(ended.code, 0, "{}", catalog["name"]);
-        assert_eq!(ended.reply, b"scan-ready\n");
-        if let Err(failure) = scanned
-            .into_inner()
-            .unwrap()
-            .expect("the live VM was not scanned")
-        {
-            std::panic::resume_unwind(failure);
+            };
+            let (boot, process) = (plan.boot(&device.vm, &runtime_home), plan.process());
+            let result = if interactive {
+                let (_, input) = tokio::sync::mpsc::channel(1);
+                runtime::run_private_login_remote(
+                    &boot,
+                    &process,
+                    &plan.injection,
+                    &plan.capture,
+                    &on_output,
+                    input,
+                    std::future::pending(),
+                )
+                .await
+            } else {
+                runtime::run_private_session(
+                    &boot,
+                    &process,
+                    &plan.injection,
+                    &plan.capture,
+                    &on_output,
+                )
+                .await
+            }
+            .unwrap();
+            let ended = result.ended.unwrap();
+            assert_eq!(ended.code, 0, "{name}");
+            assert_eq!(String::from_utf8_lossy(&ended.reply).trim(), "scan-ready");
+            let logs = match scanned
+                .into_inner()
+                .unwrap()
+                .expect("the live VM was not scanned")
+            {
+                Ok(logs) => logs,
+                Err(failure) => std::panic::resume_unwind(failure),
+            };
+            assert!(sandboxes(&runtime_home).is_empty(), "the login VM survived");
+            assert!(disk_matches(&device.vm.data, CANARY).is_empty());
+            // What the runtime recorded until the VM stopped, including the
+            // capture after the provider, holds neither the login nor its
+            // base64 form: the whole files, or the canary at any alignment.
+            let files = result.files.unwrap();
+            assert!(!files.is_empty(), "{name}: nothing was captured");
+            let text: String = logs.iter().map(|path| log_text(path)).collect();
+            assert!(
+                text.contains("scan-ready"),
+                "{name}: the exec log recorded nothing"
+            );
+            let encoded = files
+                .values()
+                .chain(plan.injection.values())
+                .filter(|value| !value.is_empty())
+                .map(|value| STANDARD.encode(value))
+                .chain((0..3).map(|offset| {
+                    // Characters that depend only on the canary's own bytes.
+                    let shifted = STANDARD.encode(format!("{}{CANARY}", "x".repeat(offset)));
+                    shifted[(offset * 4).div_ceil(3)..(offset + CANARY.len()) * 4 / 3].to_owned()
+                }));
+            for mark in std::iter::once(CANARY.to_owned()).chain(encoded) {
+                assert!(
+                    !text.contains(&mark),
+                    "{name}: a login reached the runtime's log"
+                );
+            }
         }
-        assert!(sandboxes(&runtime_home).is_empty(), "the login VM survived");
-        assert!(disk_matches(&device.vm.data, CANARY).is_empty());
     }
 }
 
@@ -801,12 +855,7 @@ async fn real_device_codex_refreshes_an_expired_synthetic_login() {
             axum::serve(listener, app).await.unwrap();
         })
     };
-    let argv = catalog["provision"]["credential_broker"]["refresh"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|arg| arg.as_str().unwrap().to_owned())
-        .collect();
+    let argv = refresh_argv(&catalog);
     let mut plan = private_plan(&device.vm, &catalog, expired, argv, false).unwrap();
     plan.network = Network {
         host_ports: vec![port],

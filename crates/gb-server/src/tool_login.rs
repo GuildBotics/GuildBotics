@@ -390,19 +390,11 @@ impl ToolLogin {
                             &refresh_catalog,
                             &stale,
                             |files| {
-                                let argv =
-                                    refresh_catalog["provision"]["credential_broker"]["refresh"]
-                                        .as_array()
-                                        .into_iter()
-                                        .flatten()
-                                        .filter_map(Value::as_str)
-                                        .map(str::to_owned)
-                                        .collect();
                                 private_run(
                                     vm,
                                     refresh_catalog.clone(),
                                     files,
-                                    argv,
+                                    refresh_argv(&refresh_catalog),
                                     false,
                                     tokio_util::sync::CancellationToken::new(),
                                 )
@@ -802,6 +794,34 @@ mod tests {
         symlink(&other, &path).unwrap();
         assert!(write_turn_file(&path, b"must not write").is_err());
         assert_eq!(std::fs::read(&other).unwrap(), b"outside");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_processes_keep_their_exit_code_and_only_the_reply_the_host_reads() {
+        let mut catalog = catalog();
+        catalog["provision"]["credential_broker"]["refresh"] = json!([]);
+        assert!(refresh_argv(&catalog).is_empty());
+        let command = json!([
+            "sh",
+            "-c",
+            "echo synthetic-out; echo synthetic-err >&2; exit 3"
+        ]);
+        catalog["provision"]["credential_broker"]["refresh"] = command.clone();
+        let probe = serde_json::from_value(command).unwrap();
+        for (argv, reply) in [
+            (refresh_argv(&catalog), &b""[..]),
+            (unrecorded(probe, true), &b"synthetic-out\n"[..]),
+        ] {
+            let output = std::process::Command::new(&argv[0])
+                .args(&argv[1..])
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(3));
+            assert_eq!(output.stdout, reply);
+            assert!(output.stderr.is_empty());
+        }
     }
 
     #[test]
@@ -2828,6 +2848,36 @@ fn private_result<T>(
         }
     })
 }
+/// Output the host does not use stays in the microVM: the runtime records a
+/// private process's output on the host's disk, and a provider's messages are
+/// not ours to vouch for. A refresh keeps only the files it refreshed; a usage
+/// probe, only its reply.
+fn unrecorded(command: Vec<String>, reply: bool) -> Vec<String> {
+    if command.is_empty() {
+        return command;
+    }
+    let script = if reply {
+        "exec \"$@\" 2>/dev/null"
+    } else {
+        "exec \"$@\" >/dev/null 2>&1"
+    };
+    ["sh", "-c", script, "sh"]
+        .into_iter()
+        .map(str::to_owned)
+        .chain(command)
+        .collect()
+}
+fn refresh_argv(catalog: &Value) -> Vec<String> {
+    let command = catalog["provision"]["credential_broker"]["refresh"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    unrecorded(command, false)
+}
+
 async fn refresh_login<F, Fut>(
     device: &DeviceKey<'_>,
     data: &Path,
@@ -3399,13 +3449,16 @@ pub(crate) async fn login_with_io(
             keychain: keychain.as_ref(),
         };
         let argv = if usage {
-            vec![
-                "/opt/guildbotics/venv/bin/python".into(),
-                "-B".into(),
-                "-m".into(),
-                "guildbotics.guest.usage_probe".into(),
-                tool.clone(),
-            ]
+            unrecorded(
+                vec![
+                    "/opt/guildbotics/venv/bin/python".into(),
+                    "-B".into(),
+                    "-m".into(),
+                    "guildbotics.guest.usage_probe".into(),
+                    tool.clone(),
+                ],
+                true,
+            )
         } else {
             catalog["provision"]["login"]
                 .as_array()

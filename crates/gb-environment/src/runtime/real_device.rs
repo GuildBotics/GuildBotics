@@ -297,6 +297,31 @@ fn the_disk_scan_detects_a_planted_login() {
     );
 }
 
+#[test]
+fn held_logs_keep_what_is_appended_until_the_vm_is_removed() {
+    let home = tempfile::tempdir().unwrap();
+    let held = tempfile::tempdir().unwrap();
+    let logs = home.path().join("sandboxes/guildbotics-probe/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let line = |d: &str| format!("{}\n", serde_json::json!({"t": "0", "s": "stdout", "d": d}));
+    std::fs::write(logs.join("exec.log"), line("scan-ready\n")).unwrap();
+    let logs_held = device_disk::hold_logs(home.path(), held.path());
+    // The runtime appends a value in output chunks, then the VM is removed.
+    let (first, second) = LOGIN.split_at(LOGIN.len() / 2);
+    let mut log = std::fs::OpenOptions::new()
+        .append(true)
+        .open(logs.join("exec.log"))
+        .unwrap();
+    write!(log, "{}{}", line(first), line(second)).unwrap();
+    drop(log);
+    std::fs::remove_dir_all(home.path().join("sandboxes")).unwrap();
+    let text: String = logs_held
+        .iter()
+        .map(|path| device_disk::log_text(path))
+        .collect();
+    assert_eq!(text, format!("scan-ready\n{LOGIN}"));
+}
+
 #[tokio::test]
 #[ignore = "real_device: owner approval and disposable snapshot"]
 async fn real_device_owner_exit_stops_the_vm() {
