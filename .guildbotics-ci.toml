@@ -9,7 +9,7 @@
 # point CARGO_HOME here too: the image's is not writable to the job, and
 # `uv sync` builds dependencies without a wheel for this Python with Cargo.
 # PR heads select jobs by paths; default-branch verification runs execute
-# every job. repo-policy always runs, as its inputs span the repo.
+# every job. repo-policy and markdown-links always run, as their inputs span the repo.
 # post_merge = true keeps a job, such as the release builds, off PR heads: it
 # runs after merge. As with required, the base's file decides for its jobs.
 # required = true makes a job required of PRs into this branch: the base's file
@@ -94,6 +94,13 @@ post_merge = true
 image = "guildbotics/agent-environment:dev"
 verified_sha = true
 commands = ["python3 scripts/check-schema-raise.py"]
+timeout_secs = 300
+
+[[jobs]]
+name = "markdown-links"
+required = true
+image = "guildbotics/agent-environment:dev"
+commands = ["lychee --no-progress --scheme file --include-fragments --extensions md './*.md' desktop skills crates"]
 timeout_secs = 300
 
 [[jobs]]
