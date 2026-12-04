@@ -297,7 +297,7 @@ mod tests {
             }),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let server = format!("http://{}/", listener.local_addr().unwrap());
+        let server = format!("http://{}", listener.local_addr().unwrap());
         let serving = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let runner = OwnerClient::runner(&server, "en", "bvt_fixture".into()).unwrap();
         let exe = tempfile::tempdir().unwrap().path().join("client");

@@ -279,14 +279,19 @@ pub async fn run(args: gb_runner::RunnerArgs) -> anyhow::Result<u8> {
 /// the token it claims with.
 pub async fn prepare_update(args: &gb_runner::RunnerArgs) -> anyhow::Result<Option<PathBuf>> {
     let port = crate::endpoint::port()?;
-    let server = args
-        .url()
-        .map_or_else(|| format!("http://127.0.0.1:{port}"), str::to_owned);
+    let server = runner_server(args, port)?;
     super::update::prepare_runner(&server, |language| match args.token() {
         Some(token) => Ok(token.to_owned()),
         None => required(stored_token(port)?, language),
     })
     .await
+}
+
+/// The server the runner claims from, refused before any request as claiming
+/// would refuse it.
+fn runner_server(args: &gb_runner::RunnerArgs, port: u16) -> anyhow::Result<String> {
+    let local = format!("http://127.0.0.1:{port}");
+    gb_runner::config::normalize_base_url(args.url().unwrap_or(&local))
 }
 
 /// Resolve credentials before downloading a runtime or creating runner state.
@@ -391,6 +396,7 @@ mod tests {
     fn args(arguments: &[&str]) -> gb_runner::RunnerArgs {
         let matches = Cli::command()
             .mut_arg("token", |arg| arg.env(None::<&str>))
+            .mut_arg("url", |arg| arg.env(None::<&str>))
             .try_get_matches_from(std::iter::once("runner").chain(arguments.iter().copied()))
             .unwrap();
         Cli::from_arg_matches(&matches).unwrap().args
@@ -423,6 +429,28 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(error.to_string(), "credential unavailable");
+    }
+
+    #[test]
+    fn the_update_goes_to_the_server_the_runner_claims_from() {
+        assert_eq!(
+            runner_server(&args(&[]), 7878).unwrap(),
+            "http://127.0.0.1:7878"
+        );
+        assert_eq!(
+            runner_server(&args(&["--url", "http://127.0.0.1:9000/"]), 7878).unwrap(),
+            "http://127.0.0.1:9000"
+        );
+        for refused in [
+            "http://127.0.0.1:9000/path",
+            "ftp://127.0.0.1",
+            "http://u:p@host",
+        ] {
+            assert!(
+                runner_server(&args(&["--url", refused]), 7878).is_err(),
+                "{refused}"
+            );
+        }
     }
 
     #[test]

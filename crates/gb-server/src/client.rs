@@ -95,12 +95,12 @@ impl OwnerClient {
         }))
     }
 
-    /// The runner API of `server` with a runner's token. The runner sends this
-    /// token to its server without a proof, as it does to claim.
+    /// The runner API of the normalized `server` with a runner's token. The
+    /// runner sends this token to its server without a proof, as it does to claim.
     fn runner(server: &str, language: &'static str, token: String) -> anyhow::Result<Self> {
         Ok(Self {
             http: http()?,
-            base: format!("{}/api/v1/runner", server.trim_end_matches('/')),
+            base: format!("{server}/api/v1/runner"),
             token,
             language,
         })
