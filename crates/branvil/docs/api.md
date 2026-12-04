@@ -680,6 +680,7 @@ and comments do not keep an attachment.
   "label": "!3",
   "title": "Fix login",
   "body": "…",
+  "public_text": {"title": "Restore login after a session expires", "body": "…"},
   "state": "open",
   "merged": false,
   "draft": false,
@@ -744,7 +745,7 @@ request was published (see "Upstream"). `landing` is its current queue entry
 or last departure, or `null` before it first joins (see "Landing").
 
 - `POST /api/v1/repos/{repo}/pulls` (in process only)
-  `{"head", "base"?: "", "title", "body", "draft": false, "tickets": [{"url","closes"}]}`
+  `{"head", "base"?: "", "title", "body", "public_text"?, "draft": false, "tickets": [{"url","closes"}]}`
   → `201 {"created": true, "pull": {...}}`, or `200 {"created": false, "pull": {...}}`
   when an open pull request of the same head and base exists (it is unchanged).
   An empty `base` is the default branch. The new pull request asks the author's
@@ -755,6 +756,8 @@ or last departure, or `null` before it first joins (see "Landing").
   repository, like a URL of another service, is kept as a reference and cannot
   close.
   Concurrent creates of the same head and base produce one pull request.
+  GuildBotics member creation requires `public_text` for a new PR in a
+  repository with an upstream.
 - `GET /api/v1/repos/{repo}/pulls?state=open&head={branch}&base={branch}` → items.
   Ordered by `updated_at` descending, then PR number descending for equal
   timestamps. `state` is `open` (default), `closed`, or `all`; `head` and `base`
@@ -809,11 +812,14 @@ or last departure, or `null` before it first joins (see "Landing").
   `reply_only` is always `false` (a reply never creates a review). A thread is
   `outdated` when its `commit` is not the current head.
 - `PATCH /api/v1/repos/{repo}/pulls/{number}`
-  `{"title"?, "body"?, "tickets"?: [...], "drop_ticket_links"?: false, "draft"?: true, "revision"?}`.
+  `{"title"?, "body"?, "public_text"?, "tickets"?: [...], "drop_ticket_links"?: false, "draft"?: true, "revision"?}`.
   A body change keeps the stored ticket links unless `drop_ticket_links` is
   true or `tickets` is given (which replaces them). `draft: true` is the only
   draft change an agent may make; `draft: false` (ready for review) is
-  the owner's. The response is the pull request.
+  the owner's. Only the author or owner can replace `public_text`
+  (`403 public_text_author`). Supply a single-line title and nonblank Markdown
+  body together. Omitting `public_text` preserves it. When unset, the pull
+  request returns `public_text: null`. The response is the pull request.
 - `POST .../pulls/{number}/comments` `{"body","meta"?}` → `201` comment; listing them is in process only.
 - `POST .../pulls/{number}/reviews` `{"verdict": "approve"|"request_changes"|"comment", "body", "commit", "base"?}`
   → `201 {"id","verdict","commit","submitted_at","url"}`; `409 head_moved` when
@@ -890,7 +896,8 @@ There is no queue-list or resume endpoint; both return 404.
 
 Landing conditions are computed for each open pull request independently by
 `landing::blockers`: `draft`, `already_in_base` (including an empty head),
-`conflict` (with `files`), `publish_requirements`, `head_checks` (with `jobs` naming
+`conflict` (with `files`), `publish_requirements`, `public_text_missing`,
+`public_text_hub_links`, `head_checks` (with `jobs` naming
 only unmet required checks), `required_removal` (with `jobs` naming the checks the
 base requires and merging this head would remove, until an owner approves the
 current head; see
@@ -1484,8 +1491,8 @@ is polled when, and how conflicts are settled: `docs/architecture.md`,
 - `GET /api/v1/repos/{repo}/pulls/{number}/publish` →
   `{"host","repository","head","base","title","body","account","login"}`: what
   publishing would post, as whom (`login` is `null` when the author has no
-  account on the host). `title` and `body` are the pull request's own with
-  Branvil's references rewritten for the host (`docs/architecture.md`,
+  account on the host). `title` and `body` come from `public_text` (both
+  are empty when it is unset), with Branvil's references rewritten for the host (`docs/architecture.md`,
   "Branvil's references on the host"), and `body` gets a line for each linked
   ticket that names an issue there (`Closes #12` for a link that closes,
   `Refs #12` otherwise).
@@ -1498,9 +1505,11 @@ is polled when, and how conflicts are settled: `docs/architecture.md`,
   fails; the branch stays and Branvil tries again). When the host already has
   a branch of that name that Branvil did not push, nothing is pushed: `409
   upstream_refused`, and the pull request's `upstream.stopped` says why.
-  Publishing to this upstream rechecks the shared landing conditions. An already
-  published PR wakes the poller; stopped sending is directly replaced by the
-  owner's publish. A publication to an earlier upstream is published anew here.
+  Manual and automatic publication both require public text without Hub links
+  after rewriting references. An already published PR wakes the poller, which
+  updates the host's title and body when `public_text` changes. Internal title
+  and body edits stay in Branvil. The owner can publish again when sending stops.
+  A publication to an earlier upstream is published anew here.
   A repository with `auto_land` publishes by itself, once ("Landing
   automatically").
 - The `upstream` of a pull request:

@@ -835,6 +835,7 @@ mod tests {
         let open = |repo: &str, branch: &str, parent: &str, draft, tickets| {
             branvil.commit(repo, branch, Some(parent), &format!("{branch}.txt"), branch);
             CreatePullRequest {
+                public_text: None,
                 repository: repo.into(),
                 head: branch.into(),
                 base: "main".into(),

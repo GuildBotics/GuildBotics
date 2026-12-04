@@ -1064,6 +1064,8 @@ Usage: guildbotics member pr create [OPTIONS]
   --title <VALUE>  Pull request title. [required]
   --content-file <VALUE>  Read the command's entire free-form content from a UTF-8 file.
   --content-stdin  Read the command's entire free-form content from standard input.
+  --public-title <VALUE>  Title for the upstream pull request. Use with --content-json and public_body.
+  --content-json  Read a JSON object with optional body (Branvil Markdown) and public_body (upstream Markdown) from --content-file or --content-stdin.
   --issue-url <VALUE>  Related ticket URL to link to the PR. May be repeated. (repeatable)
   --closes-issue/--refs-issue [default: false]  Link every --issue-url ticket so that merging the PR closes it, or only refer to it. Defaults to referring; --closes-issue refuses a ticket kept outside this code host.
   --draft <true|false> [default: false]  Open the pull request as a draft.
@@ -1172,6 +1174,8 @@ Usage: guildbotics member pr update [OPTIONS]
   --content-file <VALUE>  Read the command's entire free-form content from a UTF-8 file.
   --content-stdin  Read the command's entire free-form content from standard input.
   --title <VALUE>  Replace the pull request title.
+  --public-title <VALUE>  Title for the upstream pull request. Use with --content-json and public_body.
+  --content-json  Read a JSON object with optional body (Branvil Markdown) and public_body (upstream Markdown) from --content-file or --content-stdin.
   --issue-url <VALUE>  Replace all PR ticket links with these URLs. May be repeated. (repeatable)
   --closes-issue/--refs-issue [default: false]  Close every --issue-url ticket on merge, or only refer to it (default).
   --drop-issue-links  Remove all PR ticket links. Cannot be combined with --issue-url.

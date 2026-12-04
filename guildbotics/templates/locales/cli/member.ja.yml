@@ -116,3 +116,5 @@ ja:
   ticket_order: "チケットの着手の順の変更"
   ticket_order_conflict: "--before と --after は同時に指定できません。"
   ticket_order_workflow: "着手の順は対話セッションでのみ変更できます。"
+  public_content_json: "--content-json には body または public_body を文字列で指定した JSON オブジェクトを渡してください。"
+  public_content_pair: "--public-title と public_body を一緒に指定してください。public_body は --content-json で渡します。"

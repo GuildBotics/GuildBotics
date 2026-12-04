@@ -332,12 +332,28 @@ async fn a_pull_request_is_published_as_its_author_and_follows_the_host_to_the_m
         .await;
     let n = p["number"].as_u64().unwrap();
     let pull = format!("{}/pulls/{n}", w.repo_path());
+    let internal_body = format!(
+        "![Internal screenshot](/api/v1/repos/acme%2Fdemo/attachments/example)\n\n- [x] Team checklist\n{}",
+        t["url"].as_str().unwrap(),
+    );
+    let (st, updated) = s
+        .patch(
+            &pull,
+            &w.aiko,
+            json!({
+                "title": "Internal review title", "body": internal_body,
+                "public_text": {"title": "Improves result display", "body": "Explain the change."},
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{updated}");
+    assert_eq!(updated["body"], internal_body);
 
     // The preview shows exactly what will be posted, and as whom.
     let preview = s.ok(&format!("{pull}/publish"), &w.owner).await;
     assert_eq!(preview["host"], "GitHub");
-    assert_eq!(preview["title"], "PR ticket/1");
-    assert_eq!(preview["body"], "body\n\nCloses #7");
+    assert_eq!(preview["title"], "Improves result display");
+    assert_eq!(preview["body"], "Explain the change.\n\nCloses #7");
     assert_eq!(preview["account"], "aiko");
     assert_eq!(preview["login"], Value::Null);
     // The author has no GitHub account yet.
@@ -405,7 +421,10 @@ async fn a_pull_request_is_published_as_its_author_and_follows_the_host_to_the_m
     assert_eq!((hp.author.as_str(), hp.base.as_str()), ("aiko-bot", "main"));
     assert_eq!(
         (hp.title.as_str(), hp.body.as_str()),
-        ("PR ticket/1", "body\n\nCloses #7")
+        (
+            "Improves result display",
+            "Explain the change.\n\nCloses #7"
+        )
     );
     // Publishing again changes nothing.
     let (st, _) = publish(&w, n).await;
@@ -471,15 +490,36 @@ async fn a_pull_request_is_published_as_its_author_and_follows_the_host_to_the_m
             .all(|(_, l)| l == "alice-gh")
     );
 
-    // A fix pushed in Branvil and an edited body reach GitHub as aiko.
+    // Internal edits stay in Branvil, while a new head still reaches GitHub.
+    let pull_route = format!("/pulls/{number}");
+    let patches = gh.requests("PATCH", &pull_route).len();
     let fixed = w.push_change("ticket/1", "f.txt", "fixed\n");
     let (st, _) = s
-        .patch(&pull, &w.aiko, json!({"body": "body, fixed"}))
+        .patch(
+            &pull,
+            &w.aiko,
+            json!({"title": "Internal revision", "body": "New review notes"}),
+        )
         .await;
     assert_eq!(st, StatusCode::OK);
     refresh(&w).await;
     assert_eq!(gh.tip(GH, "ticket/1").as_deref(), Some(fixed.as_str()));
-    assert_eq!(gh.pull(number).body, "body, fixed\n\nCloses #7");
+    assert_eq!(gh.requests("PATCH", &pull_route).len(), patches);
+
+    let (st, updated) = s
+        .patch(
+            &pull,
+            &w.aiko,
+            json!({
+                "public_text": {"title": "Result display", "body": "Describe the fix."}
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{updated}");
+    assert_eq!(updated["body"], "New review notes");
+    refresh(&w).await;
+    assert_eq!(gh.pull(number).title, "Result display");
+    assert_eq!(gh.pull(number).body, "Describe the fix.\n\nCloses #7");
     assert!(
         gh.requests("PATCH", &format!("/pulls/{number}"))
             .iter()
@@ -911,7 +951,13 @@ async fn a_pull_request_stays_with_the_repository_it_was_published_to() {
         )
         .await;
     assert_eq!(st, StatusCode::OK, "{v}");
-    let (st, _) = s.patch(&pull, &w.aiko, json!({"body": "edited"})).await;
+    let (st, _) = s
+        .patch(
+            &pull,
+            &w.aiko,
+            json!({"public_text": {"title": "PR feature", "body": "edited"}}),
+        )
+        .await;
     assert_eq!(st, StatusCode::OK);
     refresh(&w).await;
     assert_eq!(gh.pull_of(GH, number).body, "edited");
@@ -1721,7 +1767,7 @@ async fn branvils_references_are_written_for_the_host_when_published() {
         .post(
             &format!("{}/pulls", w.repo_path()),
             &w.aiko,
-            json!({"head": "second", "title": "Follow-up to #1", "body": body}),
+            json!({"head": "second", "title": "Internal follow-up", "public_text": {"title": "Follow-up to #1", "body": body}}),
         )
         .await;
     assert_eq!(st, StatusCode::CREATED, "{v}");
@@ -1773,7 +1819,7 @@ async fn a_reference_to_a_moved_ticket_is_written_for_where_it_is_now() {
         .post(
             &format!("{}/pulls", w.repo_path()),
             &w.aiko,
-            json!({"head": "refers", "title": "About #1", "body": "Fixes #1."}),
+            json!({"head": "refers", "title": "Internal", "public_text": {"title": "About #1", "body": "Fixes #1."}}),
         )
         .await;
     assert_eq!(st, StatusCode::CREATED, "{v}");
@@ -1993,7 +2039,7 @@ async fn an_app_account_reads_and_publishes_with_installation_tokens_renewed_bef
         .patch(
             &format!("{}/pulls/{n}", w.repo_path()),
             &w.aiko,
-            json!({"body": "renewed"}),
+            json!({"public_text": {"title": "PR ticket/1", "body": "renewed"}}),
         )
         .await;
     assert_eq!(st, StatusCode::OK);

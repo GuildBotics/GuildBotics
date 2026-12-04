@@ -54,6 +54,7 @@ async fn author_ticket_requires_exactly_one_open_assigned_link() {
     let tracker = "acme/demo";
     let pr = code
         .create_pull_request(CreatePullRequest {
+            public_text: None,
             repository: tracker.into(),
             head: "feature".into(),
             base: "main".into(),

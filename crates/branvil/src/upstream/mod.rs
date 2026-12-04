@@ -364,12 +364,18 @@ fn targets(
 /// Branvil's references rewritten for the host, plus a line for every linked
 /// issue of the host.
 pub async fn compose(at: Place<'_>, p: &Pull) -> AppResult<(String, String)> {
+    let Some(text) = &p.public_text else {
+        return Ok((String::new(), String::new()));
+    };
     let (p2, base_url) = (p.clone(), at.app.base_url.clone());
     let (issues, targets) = at
         .app
         .store
         .read(move |r| {
-            let texts = [p2.title.as_str(), p2.body.as_str()];
+            let texts = p2
+                .public_text
+                .as_ref()
+                .map_or(["", ""], |text| [text.title.as_str(), text.body.as_str()]);
             Ok((linked_issues(r, &p2)?, targets(r, &p2, &texts, &base_url)?))
         })
         .await?;
@@ -394,12 +400,13 @@ pub async fn compose(at: Place<'_>, p: &Pull) -> AppResult<(String, String)> {
             Target::Branvil(name) => literal(name),
         })
     };
-    let title = references::rewrite(&p.title, &at.app.base_url, replace);
-    let mut body = references::rewrite(p.body.trim_end(), &at.app.base_url, replace);
+    let title = references::rewrite(&text.title, &at.app.base_url, replace);
+    let mut body = references::rewrite(text.body.trim_end(), &at.app.base_url, replace);
     let mut lines: Vec<String> = Vec::new();
     for (url, closes) in issues {
         if let Some(line) = at.host.issue_line(here, &url, closes)
             && !lines.contains(&line)
+            && !body.lines().any(|existing| existing == line)
         {
             lines.push(line);
         }
@@ -409,6 +416,63 @@ pub async fn compose(at: Place<'_>, p: &Pull) -> AppResult<(String, String)> {
             body.push_str("\n\n");
         }
         body.push_str(&lines.join("\n"));
+    }
+    Ok((title, body))
+}
+
+pub(crate) fn public_text_missing() -> AppError {
+    AppError::new(
+        axum::http::StatusCode::BAD_REQUEST,
+        "public_text_missing",
+        "Provide a public title and description.",
+    )
+}
+
+fn contains_hub_link(text: &str, base_url: &str) -> bool {
+    static URLS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?i)(?:https?:)?//[^\s<>"')`]+|(?:^|[\s(<="'`])/?(?:api/v1/repos/|workspaces/|-/guildbotics/)[^\s<>"')`]*"#)
+            .expect("link pattern")
+    });
+    let hub = reqwest::Url::parse(base_url).ok();
+    URLS.find_iter(text).any(|matched| {
+        let candidate = matched.as_str();
+        let url = if candidate.starts_with("//") {
+            reqwest::Url::parse(&format!("http:{candidate}"))
+        } else {
+            reqwest::Url::parse(candidate)
+        };
+        match url {
+            Ok(url) => {
+                hub.as_ref().is_some_and(|hub| hub.host() == url.host())
+                    || url.domain() == Some("localhost")
+                    || url.host_str().is_some_and(|host| {
+                        host.trim_matches(['[', ']'])
+                            .parse::<std::net::IpAddr>()
+                            .is_ok_and(|ip| ip.is_loopback())
+                    })
+            }
+            Err(_) => true,
+        }
+    })
+}
+
+pub(crate) async fn checked_text(at: Place<'_>, p: &Pull) -> AppResult<(String, String)> {
+    if p.public_text
+        .as_ref()
+        .is_none_or(|text| text.title.trim().is_empty() || text.body.trim().is_empty())
+    {
+        return Err(public_text_missing());
+    }
+    let (title, body) = compose(at, p).await?;
+    if [&title, &body]
+        .iter()
+        .any(|text| contains_hub_link(text, &at.app.base_url))
+    {
+        return Err(AppError::new(
+            axum::http::StatusCode::BAD_REQUEST,
+            "public_text_hub_links",
+            "Remove links to Hub pages and attachments from the public text.",
+        ));
     }
     Ok((title, body))
 }
@@ -755,7 +819,7 @@ pub async fn open_on_host(at: Place<'_>, writer: As<'_>, login: &str, p: &Pull, 
             return;
         }
     };
-    let (title, body) = match compose(at, p).await {
+    let (title, body) = match checked_text(at, p).await {
         Ok(x) => x,
         Err(e) => {
             x.error = Some(e.message);
@@ -772,6 +836,11 @@ pub async fn open_on_host(at: Place<'_>, writer: As<'_>, login: &str, p: &Pull, 
     };
     match created {
         Ok((hp, title, body)) => {
+            x.sent_public_text = if title.is_empty() {
+                None
+            } else {
+                p.public_text.clone()
+            };
             x.number = Some(hp.number);
             x.url = Some(hp.url);
             x.state = hp.state.as_str().into();
@@ -1126,7 +1195,6 @@ async fn send_changes(
     p: &Pull,
     x: &mut Published,
 ) {
-    let Place { host, setting, .. } = at;
     if let Some(w) = writer {
         let tips = match pulls::tips(at.app, at.repo).await {
             Ok(tips) => tips,
@@ -1156,29 +1224,41 @@ async fn send_changes(
                 Pushed::Failed(why) => x.error = Some(why),
             }
         }
-        match compose(at, p).await {
-            Ok((title, body)) if title != x.sent_title || body != x.sent_body => {
+        sync_public_text(at, w, p, x).await;
+    }
+    read_checks(at, reader, x).await;
+}
+
+async fn sync_public_text(at: Place<'_>, writer: As<'_>, p: &Pull, x: &mut Published) {
+    if p.public_text == x.sent_public_text {
+        return;
+    }
+    match checked_text(at, p).await {
+        Ok((title, body)) => {
+            if title != x.sent_title || body != x.sent_body {
                 let change = PullChange {
                     title: (title != x.sent_title).then(|| title.clone()),
                     body: (body != x.sent_body).then(|| body.clone()),
                     open: None,
                 };
                 let n = x.number.unwrap_or_default();
-                match host.change_pull(w, &setting.repository, n, &change).await {
-                    Ok(_) => {
-                        x.sent_title = title;
-                        x.sent_body = body;
-                        // An edit runs the host's checks of edits.
-                        x.await_checks(at.app.upstream.config.checks_registration_secs);
-                    }
-                    Err(e) => x.error = Some(e.message),
+                if let Err(e) = at
+                    .host
+                    .change_pull(writer, &at.setting.repository, n, &change)
+                    .await
+                {
+                    x.error = Some(e.message);
+                    return;
                 }
+                x.sent_title = title;
+                x.sent_body = body;
+                // An edit runs the host's checks of edits.
+                x.await_checks(at.app.upstream.config.checks_registration_secs);
             }
-            Ok(_) => {}
-            Err(e) => x.error = Some(e.message),
+            x.sent_public_text = p.public_text.clone();
         }
+        Err(e) => x.error = Some(e.message),
     }
-    read_checks(at, reader, x).await;
 }
 
 async fn read_checks(at: Place<'_>, reader: As<'_>, x: &mut Published) {

@@ -244,7 +244,11 @@ impl Repository<'_> {
         payload(self.services.code()?.create_pull_request(request).await?)
     }
     pub async fn pr_update(&self, url: &str, request: UpdatePullRequest) -> Result<Value> {
-        if request.body.is_none() && request.title.is_none() && request.tickets.is_none() {
+        if request.body.is_none()
+            && request.title.is_none()
+            && request.tickets.is_none()
+            && request.public_text.is_none()
+        {
             return Err(MemberError::Capability("cli.member.pr_update_empty"));
         }
         self.guard.ensure_current()?;

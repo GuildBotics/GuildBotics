@@ -36,6 +36,7 @@ import type {
   PullCommit,
   PullRequest,
   PublishPreview,
+  PublicPullText,
   PullSummary,
   Reaction,
   Repository,
@@ -241,6 +242,7 @@ export const pulls = {
       title?: string;
       body?: string;
       draft?: boolean;
+      public_text?: PublicPullText;
       tickets?: TicketLink[];
       revision?: number;
     },

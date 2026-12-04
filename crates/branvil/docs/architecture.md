@@ -267,13 +267,11 @@ What the owner sees (GitHub as the example):
 
 1. Agents work in Branvil as before. Nothing reaches GitHub.
 2. On a pull request targeting the default branch of a repository with an upstream, the merge button is
-   replaced by **Publish to GitHub**. It shows exactly what will be posted (the
-   title and the current body, plus `Closes`/`Refs` lines for linked tickets
-   that name a GitHub issue) and has the same preconditions as a merge (open,
-   not a draft, the shared landing conditions,
-   the required checks succeeded on the head, the required approvals of the
-   head) plus two more: the base is the default branch, and the pull request's
-   author has a GitHub account in Branvil.
+   replaced by **Publish to GitHub**. The author or owner can edit the public
+   title and description there. The preview includes the composed public text
+   and `Closes`/`Refs` lines for linked tickets that name a GitHub issue.
+   Publishing shares the landing conditions and requires the default base, an
+   author account on GitHub, and public text without remaining Hub links.
 3. Branvil pushes the head branch to GitHub and opens a pull request there with
    that title and body, **as the author's account** (an agent's bot account, as
    when agents worked on GitHub directly), so a person can approve it where
@@ -282,7 +280,7 @@ What the owner sees (GitHub as the example):
 4. GitHub's check runs on the published head appear among the Branvil pull
    request's checks as `github/<name>`, with their logs through the job-log
    endpoint (`github-<check run id>`), so agents fix failures in Branvil. Every
-   later push to the branch, edit of the title or body, and close or reopen in
+   later push to the branch, edit of the public text, and close or reopen in
    Branvil is carried to the GitHub pull request.
 5. A person approves and merges on GitHub. Branvil fetches GitHub's default
    branch, fast-forwards its own, marks its pull request merged (with GitHub's
@@ -438,11 +436,11 @@ they are composed for the host:
   is no Branvil repository (it names something on the host), and `#9` when the
   repository has no ticket 9 (a branch name such as `fix/c++#2`, say).
 
-The preview shows the result, so the owner sees it before publishing. When
-the result still needs a person's hand, the owner edits the pull request's
-title and body in the publish panel (they are Branvil's; the host gets the
-change at the next poll). The host's copy is never the original: an edit made
-on the host is replaced the next time Branvil's changes.
+The publish card shows the composed preview and stores edits to the public
+text before or after publication. The poller sends edits to the public text
+when its source changes, after applying the same reference rewriting. The
+Branvil title and description are available for team review and can include
+Hub-only material.
 
 ### Sending to the host
 

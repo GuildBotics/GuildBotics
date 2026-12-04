@@ -704,6 +704,7 @@ mod cycle_tests {
         let code = f.runtime.code.as_deref().unwrap();
         let pull = code
             .create_pull_request(branvil::agent::port::CreatePullRequest {
+                public_text: None,
                 repository: "acme/demo".into(),
                 head: "feature".into(),
                 base: "main".into(),

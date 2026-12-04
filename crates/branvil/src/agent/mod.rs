@@ -301,6 +301,9 @@ pub fn error(e: AppError, operation: &str) -> ServiceError {
     }
     match e.code {
         "head_moved" => diagnostic("integrations.branvil.api.head_moved", []),
+        "public_text_missing" => diagnostic("integrations.branvil.api.public_text_missing", []),
+        "public_title_invalid" => diagnostic("integrations.branvil.api.public_title_invalid", []),
+        "public_text_author" => diagnostic("integrations.branvil.api.public_text_author", []),
         "ticket_ready_current" => diagnostic("integrations.branvil.api.ticket_ready_current", []),
         "ticket_ready_closed" => diagnostic("integrations.branvil.api.ticket_ready_closed", []),
         "ticket_placement" => diagnostic("integrations.resources.ticket_placement", []),

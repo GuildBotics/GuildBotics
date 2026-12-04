@@ -317,9 +317,32 @@ impl CodeAgent {
                     self.default_branch(&r.repository).await?
                 };
             }
-            let links = r.tickets;
             self.writable(&r.repository)?;
-            let p=self.member().await?.pulls_create(&r.repository,decode(json!({"head":r.head,"base":r.base,"title":r.title,"body":r.body,"draft":r.draft,"tickets":links}))?).await.map_err(|e| error(e, "pulls_create"))?;
+            let p = self
+                .member()
+                .await?
+                .pulls_create(
+                    &r.repository,
+                    pulls::NewPull {
+                        head: r.head,
+                        base: r.base,
+                        title: r.title,
+                        body: r.body,
+                        public_text: r.public_text,
+                        require_public_text: true,
+                        draft: r.draft,
+                        tickets: r
+                            .tickets
+                            .into_iter()
+                            .map(|link| pulls::LinkInput {
+                                url: link.url,
+                                closes: link.closes,
+                            })
+                            .collect(),
+                    },
+                )
+                .await
+                .map_err(|e| error(e, "pulls_create"))?;
             Ok(PullRequestCreated {
                 created: p.created,
                 written: Written {
@@ -345,7 +368,7 @@ impl CodeAgent {
                 .pulls_update(
                     &repo,
                     number(&key)?,
-                    decode(json!({"title":r.title,"body":r.body,"tickets":links}))?,
+                    decode(json!({"title":r.title,"body":r.body,"public_text":r.public_text,"tickets":links}))?,
                 )
                 .await
                 .map_err(|e| error(e, "pulls_update"))?;

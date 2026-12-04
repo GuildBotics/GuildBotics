@@ -617,6 +617,7 @@ impl Fixture {
         let pull = self
             .code
             .create_pull_request(CreatePullRequest {
+                public_text: None,
                 repository: "acme/repo".into(),
                 head: branch.into(),
                 base: "main".into(),
@@ -700,6 +701,7 @@ impl Fixture {
         );
         let url = yuki
             .create_pull_request(CreatePullRequest {
+                public_text: None,
                 repository: "acme/repo".into(),
                 head: branch.into(),
                 base: "main".into(),
@@ -1891,6 +1893,7 @@ async fn collecting_draft_leaves_room_to_start_ready_work_until_marked_ready() {
     let collection = f
         .code
         .create_pull_request(CreatePullRequest {
+            public_text: None,
             repository: "acme/repo".into(),
             head: branch,
             base: "main".into(),

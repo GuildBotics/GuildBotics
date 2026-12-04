@@ -71,6 +71,8 @@ impl MemberError {
                 | "cli.member.ticket_order_conflict"
                 | "cli.member.ticket_update_empty"
                 | "cli.member.pr_update_empty"
+                | "cli.member.public_content_json"
+                | "cli.member.public_content_pair"
                 | "cli.member.time_invalid"
         ) {
             2

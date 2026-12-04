@@ -563,7 +563,7 @@ async fn github_only_activity_shows_runs_and_the_actual_merge_wait() {
     let success = check("3", "completed", "success", 12, Some(16));
     let mut publication = json!({
         "provider":"github","repository":"octo/demo","account":"alice","number":1,
-        "state":"open","pushed":head,"sent_title":"GitHub timeline","sent_body":"","sent_state":"open",
+        "state":"open","pushed":head,"sent_title":"GitHub timeline","sent_body":"","sent_public_text":null,"sent_state":"open",
         "checks_settled":true,"published_at":at(0),"auto":false,"checks":[cancelled],
         "check_history":{"previous":{"1":previous}, (head.as_str()):{"2":cancelled}},
     });

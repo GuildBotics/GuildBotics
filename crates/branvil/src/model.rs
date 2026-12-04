@@ -354,12 +354,20 @@ pub struct TicketLink {
     pub local: Option<(String, u64)>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PublicPullText {
+    pub title: String,
+    pub body: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Pull {
     pub repo: String,
     pub number: u64,
     pub title: String,
     pub body: String,
+    pub public_text: Option<PublicPullText>,
     pub state: String,
     pub merged: bool,
     pub draft: bool,
@@ -487,6 +495,8 @@ pub struct Published {
     pub pushed_checks: Option<PushedChecks>,
     pub sent_title: String,
     pub sent_body: String,
+    /// Public text before rewriting references and appending linked issues.
+    pub sent_public_text: Option<PublicPullText>,
     /// `open` or `closed`, as last sent or read.
     pub sent_state: String,
     /// The host's check runs of `pushed`.

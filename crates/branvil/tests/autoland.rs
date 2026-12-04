@@ -427,6 +427,89 @@ async fn a_head_behind_its_base_lands_through_a_gate_without_changing_its_head()
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn publication_waits_for_public_text_without_hub_links() {
+    let (w, gh) = followed().await;
+    with_aiko_account(&w).await;
+    let other = other_repo(&w, OTHER, true).await;
+    settings(&w, json!({"auto_land": true})).await;
+    w.push_change("public-text", "feature.txt", "feature\n");
+    let (status, result) = w
+        .server
+        .post(
+            &format!("{}/pulls", w.repo_path()),
+            &w.aiko,
+            json!({"head": "public-text", "title": "Internal review"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{result}");
+    let n = number(&result["pull"]);
+    let path = format!("{}/pulls/{n}", w.repo_path());
+    let cases = [
+        (None, "public_text_missing"),
+        (
+            Some(json!({
+                "title": "Public title",
+                "body": "![Screenshot](/api/v1/repos/acme%2Fdemo/attachments/01)"
+            })),
+            "public_text_hub_links",
+        ),
+        (
+            Some(json!({
+                "title": format!("See {}/workspaces/acme/repos/demo/pulls/99", w.server.url),
+                "body": "Summary"
+            })),
+            "public_text_hub_links",
+        ),
+    ];
+    for (text, blocker) in cases {
+        if let Some(text) = text {
+            let (status, result) = w
+                .server
+                .patch(&path, &w.aiko, json!({"public_text": text}))
+                .await;
+            assert_eq!(status, StatusCode::OK, "{result}");
+        }
+        swept(&w, &other).await;
+        let p = pull(&w, n).await;
+        assert_eq!(p["landing"]["next"], "conditions");
+        assert!(
+            p["landing"]["blockers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|b| b["code"] == blocker),
+            "{p}"
+        );
+        let (status, refusal) = publish(&w, n).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refusal}");
+        assert!(
+            refusal["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(blocker),
+            "{refusal}"
+        );
+        assert!(gh.pulls(GH).is_empty());
+        assert_eq!(gh.tip(GH, "public-text"), None);
+    }
+    let (status, updated) = w
+        .server
+        .patch(
+            &path,
+            &w.aiko,
+            json!({
+                "public_text": {"title": "Public title", "body": "Adds the requested feature."}
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    eventually("published after saving public text", || async {
+        pull(&w, n).await["upstream"]["number"].is_u64()
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_pull_request_publishes_itself_as_its_author_and_the_webhook_is_told_once() {
     let (w, gh) = followed().await;
     let hook = Hook::start(&w, &[]).await;

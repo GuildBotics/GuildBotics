@@ -2,6 +2,7 @@
 use super::*;
 async fn open(c: &CodeAgent, repo: &str, branch: &str) -> PullRequestCreated {
     c.create_pull_request(CreatePullRequest {
+        public_text: None,
         repository: repo.into(),
         head: branch.into(),
         base: String::new(),

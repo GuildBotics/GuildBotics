@@ -776,7 +776,10 @@ impl World {
             .post(
                 &format!("{}/pulls", self.repo_path()),
                 &self.aiko,
-                json!({"head": head, "title": format!("PR {head}"), "body": "body", "tickets": tickets}),
+                json!({
+                    "head": head, "title": format!("PR {head}"), "body": "body", "tickets": tickets,
+                    "public_text": {"title": format!("PR {head}"), "body": "body"},
+                }),
             )
             .await;
         assert_eq!(st, StatusCode::CREATED, "{v}");

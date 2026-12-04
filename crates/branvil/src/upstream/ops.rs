@@ -523,6 +523,7 @@ async fn publish_op(
         pushed_checks: None,
         sent_title: String::new(),
         sent_body: String::new(),
+        sent_public_text: None,
         sent_state: "open".into(),
         checks: Vec::new(),
         check_history: Default::default(),
