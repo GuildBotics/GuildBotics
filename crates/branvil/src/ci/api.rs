@@ -395,7 +395,6 @@ pub(crate) async fn data_job_retry(
     id: &str,
     mut selection: RunnerSelection,
 ) -> AppResult<AttemptView> {
-    crate::domain::repos::writable(app, c, repo).await?;
     let (repo, a) = attempt_of(app, c, repo, id).await?;
     // Ref cleanup may still be cancelling work after its landing state
     // became visible. A new explicit retry must follow that cleanup.
@@ -406,6 +405,7 @@ pub(crate) async fn data_job_retry(
             let ci = app.ci.clone();
             app.store
                 .write(move |w| {
+                    crate::domain::writable_by_id(w, &a.repo)?;
                     if !selection.is_empty() {
                         let names = ci.matching_runners(w, &a.job.image)?;
                         let canonical = |name: &str| {

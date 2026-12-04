@@ -60,9 +60,12 @@ pub async fn set(
     input: UpstreamInput,
 ) -> AppResult<RepoView> {
     caller.require_owner()?;
-    let repo = repos::writable(app, caller, path).await?;
+    let repo = repos::visible(app, caller, path).await?;
     let host = app.upstream.hosts.get(&input.provider)?;
     host.validate_repository(&input.repository)?;
+    // Before the reader's account, which cannot help an archived one; read
+    // again under the setting lock below.
+    crate::domain::writable(&repo)?;
     let provider = host.name().to_string();
     let kept = repo
         .upstream
@@ -108,6 +111,12 @@ pub async fn set(
     let updated = app
         .finish(move |app| async move {
             let _setting = app.upstream.setting_lock(&repo.id).await;
+            // Archiving takes the setting lock too.
+            let id = repo.id.clone();
+            let repo = app
+                .store
+                .read(move |r| crate::domain::writable_by_id(r, &id))
+                .await?;
             let host = app.upstream.hosts.get(&setting.provider)?;
             let reader = As {
                 member: &reader_member.name,
@@ -155,7 +164,7 @@ pub async fn set(
 
 pub async fn delete(app: &App, caller: &Caller, path: &str) -> AppResult<RepoView> {
     caller.require_owner()?;
-    let repo = repos::writable(app, caller, path).await?;
+    let repo = repos::visible(app, caller, path).await?;
     // One operation (`App::finish`), so that a closed request cannot let the
     // write happen after the setting's lock is gone.
     let updated = app
@@ -165,7 +174,7 @@ pub async fn delete(app: &App, caller: &Caller, path: &str) -> AppResult<RepoVie
             let updated = app
                 .store
                 .write(move |w| {
-                    let mut r = repo_by_id(w, &id)?;
+                    let mut r = crate::domain::writable_by_id(w, &id)?;
                     if r.upstream.take().is_some() {
                         r.revision += 1;
                         w.put(store::REPOS, &Repo::key(&r.id), &r)?;
@@ -183,7 +192,9 @@ pub async fn delete(app: &App, caller: &Caller, path: &str) -> AppResult<RepoVie
 
 /// Polls the repository now ("Check now") and answers with what it found.
 pub async fn refresh(app: &App, caller: &Caller, path: &str) -> AppResult<RepoView> {
-    let repo = repos::writable(app, caller, path).await?;
+    let repo = repos::visible(app, caller, path).await?;
+    // Refused as the background poll skips it (`upstream_repos`).
+    crate::domain::writable(&repo)?;
     if repo.upstream.is_none() {
         return Err(AppError::conflict(format!(
             "{} has no upstream.",
@@ -415,7 +426,7 @@ pub async fn publish(
     input: MergeInput,
 ) -> AppResult<PullView> {
     caller.require_owner()?;
-    let repo = repos::writable(app, caller, path).await?;
+    let repo = repos::visible(app, caller, path).await?;
     publish_pull(app, &repo, number, input, false).await
 }
 
@@ -453,7 +464,7 @@ async fn publish_op(
         let (repo, p, author) = app
             .store
             .read(move |r| {
-                let repo = repo_by_id(r, &id)?;
+                let repo = crate::domain::writable_by_id(r, &id)?;
                 let p = load_pull(r, &repo, number)?;
                 let author = member_by_name(r, &p.author)?;
                 Ok((repo, p, author))

@@ -616,6 +616,25 @@ async fn narrowing_outside_inconsistent_undetermined_dedup_and_abandonment() {
 }
 
 #[tokio::test]
+async fn a_repository_read_before_its_archiving_registers_no_run() {
+    let f = Fixture::new(&["test"]).await;
+    let mut archived = f.repo.clone();
+    archived.archived = true;
+    f.ci.inner
+        .store
+        .write_sync(|w| w.put(store::REPOS, &Repo::key(&archived.id), &archived))
+        .unwrap();
+    // `f.repo` still says not archived, as a copy read before the archiving.
+    f.advance().await;
+    let runs =
+        f.ci.inner
+            .store
+            .read_sync(|r| queue::get_run(r, &f.repo.id, &f.sha))
+            .unwrap();
+    assert!(runs.is_none(), "{runs:?}");
+}
+
+#[tokio::test]
 async fn archiving_abandons_a_running_narrowing_and_cancels_its_probe() {
     let (f, commits) = failed_narrowing().await;
     f.ci.advance_narrowings(&f.repo).await.unwrap();

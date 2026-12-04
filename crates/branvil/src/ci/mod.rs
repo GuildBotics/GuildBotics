@@ -858,9 +858,6 @@ impl Ci {
     }
 
     async fn register(&self, repo: &Repo, sha: &str, mut reg: Registration) -> AppResult<bool> {
-        if repo.archived {
-            return Ok(false);
-        }
         let snapshot = (
             repo.id.clone(),
             sha.to_string(),
@@ -893,11 +890,21 @@ impl Ci {
         }
         let queue_max = self.inner.config.queue_max;
         let now = util::now();
-        let changed = self
+        let id = repo.id.clone();
+        let Some(changed) = self
             .inner
             .store
-            .write(move |w| queue::register(w, reg, queue_max, &now))
-            .await?;
+            .write(move |w| {
+                // Read here: archiving commits in a transaction of its own.
+                if crate::domain::repo_by_id(w, &id)?.archived {
+                    return Ok(None);
+                }
+                queue::register(w, reg, queue_max, &now).map(Some)
+            })
+            .await?
+        else {
+            return Ok(false);
+        };
         self.write_skip_logs(repo, sha).await?;
         Ok(changed)
     }
@@ -1004,6 +1011,12 @@ impl Ci {
             let id = repo.id.clone();
             let result = app
                 .locked(&id, move |app| async move {
+                    // Read again under the lock, which archiving takes.
+                    let id = repo.id.clone();
+                    let repo = app
+                        .store
+                        .read(move |r| crate::domain::repo_by_id(r, &id))
+                        .await?;
                     app.ci.reconcile_locked(&repo).await
                 })
                 .await;

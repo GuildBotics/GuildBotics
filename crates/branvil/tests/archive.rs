@@ -10,6 +10,9 @@ use serde_json::{Value, json};
 const OTHER: &str = "acme/other";
 
 /// What an archived repository answers to a change route.
+/// Enough of a PNG for the upload to take it as one.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nimage";
+
 enum Expect {
     /// Refused with `409 repo_archived`, sent with this body.
     Refused(Value),
@@ -259,10 +262,27 @@ async fn every_change_route_of_an_archived_repository_is_refused_and_writes_noth
         .await;
     assert_eq!(st, StatusCode::CREATED, "{comment}");
     let main = git_ok(&w.work, &["rev-parse", "HEAD"]);
+    // CI work, so that its retry is refused for the archiving alone.
+    w.push_change(
+        "topic",
+        ".guildbotics-ci.toml",
+        &crate::ci::pipeline(&["test"]),
+    );
     let head = w.push_change("topic", "a.txt", "a\n");
     let pull = w.open_pull("topic", json!([])).await;
     let pull_number = pull["number"].to_string();
     archive(&w, REPO, true).await;
+    let report = w
+        .server
+        .ok(
+            &format!("{}/pulls/{pull_number}/checks", w.repo_path()),
+            &w.owner,
+        )
+        .await;
+    let attempt = report["checks"][0]["attempt_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no attempt in {report}"))
+        .to_string();
 
     // The routes, as the server declares them, are exactly those classified.
     let table = classification(head.trim(), main.trim());
@@ -296,7 +316,7 @@ async fn every_change_route_of_an_archived_repository_is_refused_and_writes_noth
         let id = if path.contains("/comments/") {
             comment_id
         } else {
-            "x"
+            &attempt
         };
         let url = path
             .replace("{repo}", &encode(REPO))
@@ -304,8 +324,22 @@ async fn every_change_route_of_an_archived_repository_is_refused_and_writes_noth
             .replace("{id}", id)
             .replace("{name}", "ken");
         let method = Method::from_bytes(method.to_uppercase().as_bytes()).unwrap();
-        let body = (!body.is_null()).then_some(body);
-        let (st, v) = w.server.call(method.clone(), &url, &w.owner, body).await;
+        let (st, v) = if path.ends_with("/attachments") {
+            // An image, so that only the archiving refuses it.
+            let resp = w
+                .server
+                .http
+                .post(format!("{}/api/v1{url}", w.server.url))
+                .bearer_auth(&w.owner)
+                .body(PNG.to_vec())
+                .send()
+                .await
+                .unwrap();
+            (resp.status(), resp.json().await.unwrap())
+        } else {
+            let body = (!body.is_null()).then_some(body);
+            w.server.call(method.clone(), &url, &w.owner, body).await
+        };
         assert_eq!(st, StatusCode::CONFLICT, "{method} {path}: {v}");
         assert_eq!(v["error"]["code"], "repo_archived", "{method} {path}: {v}");
         assert!(
@@ -355,7 +389,7 @@ async fn an_archived_repository_still_reads_and_unarchiving_restores_changes() {
             encode(REPO)
         ))
         .bearer_auth(&w.aiko)
-        .body(b"\x89PNG\r\n\x1a\nimage".to_vec())
+        .body(PNG.to_vec())
         .send()
         .await
         .unwrap();

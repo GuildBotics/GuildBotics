@@ -53,8 +53,13 @@ pub async fn record_refs_as(
     repo: &Repo,
     actor: Option<MemberKind>,
 ) -> AppResult<Vec<RefChange>> {
-    let r = repo.clone();
+    let id = repo.id.clone();
     app.locked(&repo.id, move |app| async move {
+        // Read again under the lock, which archiving takes.
+        let r = app
+            .store
+            .read(move |r| crate::domain::repo_by_id(r, &id))
+            .await?;
         record_refs_locked_as(&app, &r, actor).await
     })
     .await

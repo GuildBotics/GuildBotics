@@ -75,13 +75,6 @@ pub async fn visible(app: &App, caller: &Caller, path: &str) -> AppResult<Repo> 
     app.store.read(move |r| repo_by_path(r, &p)).await
 }
 
-/// Loads a repository for the owner or an agent to change.
-pub async fn writable(app: &App, caller: &Caller, path: &str) -> AppResult<Repo> {
-    let repo = visible(app, caller, path).await?;
-    super::writable(&repo)?;
-    Ok(repo)
-}
-
 pub async fn get(app: &App, caller: &Caller, path: &str) -> AppResult<RepoView> {
     repo_view(app, &visible(app, caller, path).await?).await
 }

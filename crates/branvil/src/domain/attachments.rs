@@ -82,7 +82,7 @@ pub async fn upload(
     name: Option<String>,
     bytes: Vec<u8>,
 ) -> AppResult<AttachmentView> {
-    let repo = repos::writable(app, caller, repo_path).await?;
+    let repo = repos::visible(app, caller, repo_path).await?;
     if bytes.len() > MAX_BYTES {
         return Err(AppError::too_large(format!(
             "An image may be at most {} MiB.",
@@ -124,6 +124,7 @@ pub async fn upload(
     let record = a.clone();
     app.store
         .write(move |w| {
+            crate::domain::writable_by_id(w, &record.repo)?;
             w.put(
                 store::ATTACHMENTS,
                 &Attachment::key(&record.repo, &record.id),

@@ -416,6 +416,9 @@ pub async fn sweep_repo(app: &App, repo: &Repo) -> AppResult<()> {
     app.locked(&repo.id, move |app| async move {
         let id = r2.id.clone();
         let repo = app.store.read(move |r| domain::repo_by_id(r, &id)).await?;
+        if repo.archived {
+            return Ok(());
+        }
         let r2 = repo.clone();
         let pulls = app.store.read(move |r| pulls::open_pulls(r, &r2)).await?;
         let tips = pulls::tips(&app, &repo).await?;

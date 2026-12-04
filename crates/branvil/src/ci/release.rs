@@ -395,7 +395,7 @@ pub async fn request(
     if !util::is_sha(&sha) {
         return Err(AppError::invalid("sha must be a full commit SHA."));
     }
-    let repo = crate::domain::repos::writable(app, caller, path).await?;
+    let repo = crate::domain::repos::visible(app, caller, path).await?;
     start(app, repo, sha, name, Utc::now()).await
 }
 
@@ -408,6 +408,11 @@ pub(crate) async fn start(
 ) -> AppResult<View> {
     let id = repo.id.clone();
     app.locked(&id, move |app| async move {
+        let id = repo.id.clone();
+        let repo = app
+            .store
+            .read(move |r| crate::domain::writable_by_id(r, &id))
+            .await?;
         let id = repo.id.clone();
         let mut state = app.store.read(move |r| get(r, &id)).await?;
         let mut main = Main::read(&app, &repo, state.released.clone())

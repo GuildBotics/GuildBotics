@@ -185,8 +185,9 @@ pub fn repo_by_path(r: &impl Rd, path: &str) -> AppResult<Repo> {
 }
 
 /// Refuses a change to an archived repository: its records, its Git refs,
-/// and its CI stay as they are until it is unarchived (`docs/api.md`,
-/// "Archived repositories").
+/// and its CI stay as they are until it is unarchived. `repo` is read in the
+/// change's write transaction or under the repository's lock, which
+/// archiving takes, so an archiving committed meanwhile is seen.
 pub fn writable(repo: &Repo) -> AppResult<()> {
     if repo.archived {
         return Err(AppError::conflict_code(
@@ -198,6 +199,13 @@ pub fn writable(repo: &Repo) -> AppResult<()> {
         ));
     }
     Ok(())
+}
+
+/// `writable` of the repository `id` as `r` has it.
+pub fn writable_by_id(r: &impl Rd, id: &str) -> AppResult<Repo> {
+    let repo = repo_by_id(r, id)?;
+    writable(&repo)?;
+    Ok(repo)
 }
 
 pub fn repo_by_id(r: &impl Rd, id: &str) -> AppResult<Repo> {

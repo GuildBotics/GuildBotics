@@ -445,16 +445,11 @@ pub(crate) async fn visible(
     Ok((repo, p))
 }
 
-/// `visible` for a change: refused when the repository is archived.
-pub(crate) async fn writable(
-    app: &App,
-    caller: &Caller,
-    repo_path: &str,
-    number: u64,
-) -> AppResult<(Repo, Pull)> {
-    let (repo, p) = visible(app, caller, repo_path, number).await?;
-    domain::writable(&repo)?;
-    Ok((repo, p))
+/// `load_pull` for a change, in its write transaction: refused when the
+/// repository is archived (`domain::writable`).
+fn changeable(w: &Wtx, repo: &Repo, number: u64) -> AppResult<Pull> {
+    domain::writable_by_id(w, &repo.id)?;
+    load_pull(w, repo, number)
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -539,7 +534,7 @@ pub async fn create(
     input: NewPull,
 ) -> AppResult<PullCreated> {
     let event_actor = Some(caller.member.kind);
-    let repo = domain::repos::writable(app, caller, repo_path).await?;
+    let repo = domain::repos::visible(app, caller, repo_path).await?;
     domain::check_title(&input.title)?;
     domain::check_text("body", &input.body, domain::MAX_TEXT)?;
     if let Some(text) = &input.public_text {
@@ -580,6 +575,7 @@ pub async fn create(
             // The open (head, base) lookup and the insert share one write
             // transaction, and redb has one writer: concurrent creates of the
             // same head and base produce one pull request.
+            domain::writable_by_id(w, &r2.id)?;
             if let Some(p) = open_pull(w, &r2, &input.head, &base)? {
                 return Ok((false, p));
             }
@@ -1181,7 +1177,7 @@ pub async fn update(
     patch: PullPatch,
 ) -> AppResult<PullView> {
     let event_actor = Some(caller.member.kind);
-    let (repo, pull) = writable(app, caller, repo_path, number).await?;
+    let (repo, pull) = visible(app, caller, repo_path, number).await?;
     let publication_guard = if let Some(text) = &patch.public_text {
         if !caller.is_owner() && fold(caller.name()) != fold(&pull.author) {
             return Err(AppError::new(
@@ -1212,7 +1208,7 @@ pub async fn update(
     let p = app
         .store
         .write(move |w| {
-            let old = load_pull(w, &r2, number)?;
+            let old = changeable(w, &r2, number)?;
             if let Some(rev) = patch.revision
                 && rev != old.revision
             {
@@ -1288,14 +1284,14 @@ pub async fn set_reviewer(
     add: bool,
 ) -> AppResult<PullView> {
     let event_actor = Some(caller.member.kind);
-    let (repo, _) = writable(app, caller, repo_path, number).await?;
+    let (repo, _) = visible(app, caller, repo_path, number).await?;
     let name = name.to_string();
     let r2 = repo.clone();
     let p = app
         .store
         .write(move |w| {
             let member = domain::member_by_name(w, &name)?;
-            let old = load_pull(w, &r2, number)?;
+            let old = changeable(w, &r2, number)?;
             let mut p = old.clone();
             let present = p.reviewers.iter().any(|x| fold(x) == fold(&member.name));
             if add && fold(&member.name) == fold(&p.author) {
@@ -1331,12 +1327,15 @@ pub async fn set_open(
     open: bool,
 ) -> AppResult<PullView> {
     let event_actor = Some(caller.member.kind);
-    let (repo, _) = writable(app, caller, repo_path, number).await?;
+    let (repo, _) = visible(app, caller, repo_path, number).await?;
     let r2 = repo.clone();
     let p = app
         .locked(&repo.id, move |app| async move {
             app.store
-                .write(move |w| set_open_in(w, &r2, number, open))
+                .write(move |w| {
+                    changeable(w, &r2, number)?;
+                    set_open_in(w, &r2, number, open)
+                })
                 .await
         })
         .await?;
@@ -1476,14 +1475,14 @@ pub async fn add_comment(
 ) -> AppResult<CommentView> {
     let event_actor = Some(caller.member.kind);
     tickets::check_comment(&input)?;
-    let (repo, _) = writable(app, caller, repo_path, number).await?;
+    let (repo, _) = visible(app, caller, repo_path, number).await?;
     let author = caller.name().to_string();
     let url = app.pull_url(&repo.path, number);
     let r2 = repo.clone();
     let c = app
         .store
         .write(move |w| {
-            let p = load_pull(w, &r2, number)?;
+            let p = changeable(w, &r2, number)?;
             let c = tickets::insert_comment(w, &target(&p), &author, input.body, input.meta)?;
             touch(w, &r2, number, By::Nobody, &c.created_at)?;
             Ok(c)
@@ -1568,7 +1567,7 @@ pub async fn review(
         ));
     }
     domain::check_text("body", &input.body, domain::MAX_TEXT)?;
-    let (repo, p) = writable(app, caller, repo_path, number).await?;
+    let (repo, p) = visible(app, caller, repo_path, number).await?;
     if input.verdict != "comment" && fold(caller.name()) == fold(&p.author) {
         return Err(AppError::invalid(
             "The author cannot approve or request changes on their own pull request; only comment.",
@@ -1611,7 +1610,7 @@ pub async fn review(
     let x = app
         .store
         .write(move |w| {
-            let p = load_pull(w, &r2, number)?;
+            let p = changeable(w, &r2, number)?;
             let seq = w.next("entry")?;
             let x = Review {
                 id: util::new_id("rev"),
@@ -1708,7 +1707,7 @@ pub async fn inline_comment(
             "line must be at least 1 and start_line at most line.",
         ));
     }
-    let (repo, p) = writable(app, caller, repo_path, number).await?;
+    let (repo, p) = visible(app, caller, repo_path, number).await?;
     require_head(app, &repo, &p, &input.commit).await?;
     let tips_now = tips(app, &repo).await?;
     if let Some(range) = diff_range(&p, &tips_now) {
@@ -1729,7 +1728,7 @@ pub async fn inline_comment(
     let c = app
         .store
         .write(move |w| {
-            let p = load_pull(w, &r2, number)?;
+            let p = changeable(w, &r2, number)?;
             let seq = w.next("entry")?;
             let now = util::now();
             let c = InlineComment {
@@ -1838,7 +1837,7 @@ pub async fn reply(
         return Err(AppError::invalid("body must not be empty."));
     }
     domain::check_text("body", &input.body, domain::MAX_TEXT)?;
-    let (repo, _) = writable(app, caller, repo_path, number).await?;
+    let (repo, _) = visible(app, caller, repo_path, number).await?;
     let author = caller.name().to_string();
     let url = app.pull_url(&repo.path, number);
     let id = id.to_string();
@@ -1846,7 +1845,7 @@ pub async fn reply(
     let c = app
         .store
         .write(move |w| {
-            let p = load_pull(w, &r2, number)?;
+            let p = changeable(w, &r2, number)?;
             let t = thread_of(w, &p, &id)?;
             let seq = w.next("entry")?;
             let now = util::now();
@@ -1893,7 +1892,7 @@ pub async fn resolve(
     input: Resolution,
 ) -> AppResult<ThreadView> {
     let event_actor = Some(caller.member.kind);
-    let (repo, p) = writable(app, caller, repo_path, number).await?;
+    let (repo, p) = visible(app, caller, repo_path, number).await?;
     let head_sha = head_of(&p, &tips(app, &repo).await?).unwrap_or_default();
     let url = app.pull_url(&repo.path, number);
     let id = id.to_string();
@@ -1901,7 +1900,7 @@ pub async fn resolve(
     let view = app
         .store
         .write(move |w| {
-            let p = load_pull(w, &r2, number)?;
+            let p = changeable(w, &r2, number)?;
             let mut t = thread_of(w, &p, &id)?;
             if t.resolved != input.resolved {
                 t.resolved = input.resolved;
@@ -1934,13 +1933,13 @@ pub async fn react(
 ) -> AppResult<Option<ReactionAdded>> {
     let event_actor = Some(caller.member.kind);
     domain::check_reaction(&input.reaction)?;
-    let (repo, _) = writable(app, caller, repo_path, number).await?;
+    let (repo, _) = visible(app, caller, repo_path, number).await?;
     let author = caller.name().to_string();
     let r2 = repo.clone();
     let added = app
         .store
         .write(move |w| {
-            let p = load_pull(w, &r2, number)?;
+            let p = changeable(w, &r2, number)?;
             let not_found = || {
                 AppError::not_found(format!(
                     "Entry {} was not found on !{number}.",
@@ -2698,6 +2697,47 @@ mod tests {
         assert_eq!(error.status, axum::http::StatusCode::CONFLICT);
         assert_eq!(error.code, "merge_conflict");
         assert!(error.message.contains("a.txt, b.txt"));
+    }
+
+    #[tokio::test]
+    async fn a_change_reads_the_archiving_in_its_own_transaction() {
+        let (_temp, app, _caller, repo, _pull) = fixture().await;
+        let archived = Repo {
+            archived: true,
+            ..repo.clone()
+        };
+        app.store
+            .write_sync(|w| w.put(store::REPOS, &Repo::key(&archived.id), &archived))
+            .unwrap();
+        // `repo` still says not archived, as a copy read before the archiving.
+        let error = app
+            .store
+            .write_sync(|w| changeable(w, &repo, 1))
+            .unwrap_err();
+        assert_eq!(error.code, "repo_archived");
+    }
+
+    #[tokio::test]
+    async fn the_landing_sweep_reads_the_archiving_under_the_lock() {
+        let (_temp, app, _caller, repo, pull) = fixture().await;
+        let archived = Repo {
+            archived: true,
+            ..repo.clone()
+        };
+        app.store
+            .write_sync(|w| {
+                write_pull(w, None, &pull)?;
+                w.put(store::REPOS, &Repo::key(&archived.id), &archived)
+            })
+            .unwrap();
+        // `repo` still says not archived, as the sweep's list read before the archiving.
+        crate::landing::sweep_repo(&app, &repo).await.unwrap();
+        let id = repo.id.clone();
+        let landing = app
+            .store
+            .read_sync(move |r| crate::landing::current(r, &id, 1))
+            .unwrap();
+        assert!(landing.is_none(), "{landing:?}");
     }
 
     async fn fixture() -> (tempfile::TempDir, crate::app::Shared, Caller, Repo, Pull) {

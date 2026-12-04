@@ -117,7 +117,7 @@ pub async fn advance(app: &App, repo: &Repo) -> AppResult<()> {
                 Ok((r2, branches))
             })
             .await?;
-        if branches.is_empty() {
+        if repo.archived || branches.is_empty() {
             return Ok(());
         }
         let tips = pulls::tips(&app, &repo).await?;

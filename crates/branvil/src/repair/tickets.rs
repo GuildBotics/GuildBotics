@@ -752,7 +752,10 @@ async fn sweep_pending(app: &App, p: Pending) -> AppResult<()> {
         .store
         .write(move |w| {
             let key = p.key();
-            if w.get::<Pending>(store::REPAIR_PENDING, &key)?.is_none() {
+            // Read again: archiving may have committed since the check above.
+            if w.get::<Pending>(store::REPAIR_PENDING, &key)?.is_none()
+                || crate::domain::repo_by_id(w, &p.repo)?.archived
+            {
                 return Ok(None);
             }
             let current = open_ticket_for(w, &p.repo, p.branch.as_deref())?;
