@@ -54,14 +54,53 @@ pub fn sandboxes(home: &Path) -> Vec<PathBuf> {
     }
 }
 
+/// Lists the regular files under `root` that hold `mark`. The runtime's disks
+/// are large sparse files: their holes read as zeros, so only their data is
+/// read, in blocks overlapping by the mark's length.
+const SCAN: &str = r#"
+import errno, os, sys
+mark = sys.argv[1].encode()
+def holds(path):
+    f = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        size, pos = os.fstat(f).st_size, 0
+        while pos < size:
+            try:
+                start = os.lseek(f, pos, os.SEEK_DATA)
+            except OSError as error:
+                if error.errno == errno.ENXIO:
+                    return False
+                raise
+            pos = os.lseek(f, start, os.SEEK_HOLE)
+            os.lseek(f, start, os.SEEK_SET)
+            tail = b""
+            while start < pos:
+                data = os.read(f, min(64 << 20, pos - start))
+                if not data:
+                    break
+                block = tail + data
+                if mark in block:
+                    return True
+                start += len(data)
+                tail = block[max(len(block) - len(mark) + 1, 0):]
+        return False
+    finally:
+        os.close(f)
+for root, _, files in os.walk(sys.argv[2]):
+    for name in files:
+        path = os.path.join(root, name)
+        if os.path.isfile(path) and not os.path.islink(path) and holds(path):
+            print(path)
+"#;
+
 pub fn disk_matches(root: &Path, mark: &str) -> Vec<PathBuf> {
-    let output = Command::new("grep")
-        .args(["-D", "skip", "-rlaF", "--", mark])
+    let output = Command::new("python3")
+        .args(["-I", "-c", SCAN, mark])
         .arg(root)
         .output()
         .unwrap();
     assert!(
-        matches!(output.status.code(), Some(0 | 1)),
+        output.status.success(),
         "disk scan failed under {}: {}",
         root.display(),
         String::from_utf8_lossy(&output.stderr),
@@ -117,7 +156,13 @@ pub fn log_text(path: &Path, stream: Option<&str>) -> String {
 pub fn assert_private_disk(home: &Path, canary: &str, login: &str) {
     let live = sandboxes(home);
     assert_eq!(live.len(), 1, "expected one VM while scanning");
-    assert_eq!(disk_matches(&live[0], canary), [live[0].join("upper.ext4")]);
+    // The VM's writable disk, which a boot from a checkpoint names after it.
+    let found = disk_matches(&live[0], canary);
+    assert!(
+        matches!(&found[..], [disk] if disk.parent() == Some(&*live[0])
+            && disk.file_name().unwrap().to_string_lossy().starts_with("upper")),
+        "the disk canary is not on the VM's writable disk alone: {found:?}"
+    );
     assert!(
         disk_matches(home, login).is_empty(),
         "a login reached the runtime disk"

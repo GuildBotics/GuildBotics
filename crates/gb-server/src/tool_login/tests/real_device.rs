@@ -722,7 +722,8 @@ async fn real_device_production_commands_record_no_login() {
             );
             let files = result.files.unwrap();
             assert!(
-                log_text(&log, Some("system")).contains("--- sandbox started ---"),
+                // A fresh or a restored boot marks the guest as up.
+                log_text(&log, Some("system")).starts_with("--- sandbox "),
                 "{name}: the exec log was not held"
             );
             // Each command ran: the probe and the refresh were found and

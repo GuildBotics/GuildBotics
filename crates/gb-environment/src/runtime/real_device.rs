@@ -298,6 +298,29 @@ fn the_disk_scan_detects_a_planted_login() {
 }
 
 #[test]
+fn the_disk_scan_reads_sparse_data_and_marks_across_its_blocks() {
+    use std::io::{Seek, SeekFrom};
+
+    let root = tempfile::tempdir().unwrap();
+    let path = |name: &str| root.path().join(name);
+    // A large sparse disk with the mark in its data.
+    let mut sparse = std::fs::File::create(path("sparse.raw")).unwrap();
+    sparse.set_len(4 << 30).unwrap();
+    sparse.seek(SeekFrom::Start(3 << 30)).unwrap();
+    write!(sparse, "{LOGIN}").unwrap();
+    // A mark split across the scan's 64 MiB blocks.
+    let mut dense = vec![b'x'; 65 << 20];
+    let split = (64 << 20) - LOGIN.len() / 2;
+    dense[split..split + LOGIN.len()].copy_from_slice(LOGIN.as_bytes());
+    std::fs::write(path("dense.raw"), dense).unwrap();
+    std::fs::write(path("clean.raw"), "nothing").unwrap();
+    std::os::unix::fs::symlink(path("sparse.raw"), path("link.raw")).unwrap();
+    let mut found = device_disk::disk_matches(root.path(), LOGIN);
+    found.sort();
+    assert_eq!(found, [path("dense.raw"), path("sparse.raw")]);
+}
+
+#[test]
 fn a_held_exec_log_keeps_what_is_appended_until_the_vm_is_removed() {
     let home = tempfile::tempdir().unwrap();
     let held = tempfile::tempdir().unwrap();
