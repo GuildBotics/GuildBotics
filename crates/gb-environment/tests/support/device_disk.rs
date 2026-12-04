@@ -73,40 +73,44 @@ pub fn disk_matches(root: &Path, mark: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Hard-links the live VM's log files into `into`, so that what the runtime
-/// appends until the VM stops outlives the VM's removal.
-pub fn hold_logs(home: &Path, into: &Path) -> Vec<PathBuf> {
-    let live = sandboxes(home);
-    assert_eq!(live.len(), 1, "expected one VM while holding its logs");
-    let mut held = Vec::new();
-    for entry in fs::read_dir(live[0].join("logs")).unwrap() {
-        let path = entry.unwrap().path();
-        if path.symlink_metadata().unwrap().is_file() {
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            let link = into.join(format!("{}-{name}", held.len()));
-            fs::hard_link(&path, &link).unwrap();
-            held.push(link);
+/// Waits for the one live VM's exec log and hard-links it into `into`: the
+/// link keeps what the runtime writes to it, before and after, once the VM's
+/// directory is removed. `None` when the run ended before a VM wrote one.
+pub fn hold_exec_log(
+    home: &Path,
+    into: &Path,
+    ended: &std::sync::atomic::AtomicBool,
+) -> Option<PathBuf> {
+    loop {
+        let finished = ended.load(std::sync::atomic::Ordering::Acquire);
+        let live = sandboxes(home);
+        assert!(live.len() <= 1, "expected one VM while holding its log");
+        if let Some(vm) = live.first()
+            && fs::hard_link(vm.join("logs/exec.log"), into.join("exec.log")).is_ok()
+        {
+            return Some(into.join("exec.log"));
         }
+        if finished {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(
-        held.iter()
-            .any(|path| path.to_string_lossy().ends_with("-exec.log")),
-        "the runtime's exec log was not found"
-    );
-    held
 }
 
-/// A held log's text with each JSON line's chunk (`d`) joined to the next, so
-/// that a value split across output chunks is found whole.
-pub fn log_text(path: &Path) -> String {
+/// A held exec log's chunks, of one output stream or of all lines, joined so
+/// that a value split across chunks is found whole.
+pub fn log_text(path: &Path, stream: Option<&str>) -> String {
     String::from_utf8_lossy(&fs::read(path).unwrap())
         .lines()
-        .map(|line| {
-            serde_json::from_str::<serde_json::Value>(line)
-                .ok()
-                .and_then(|entry| entry["d"].as_str().map(str::to_owned))
-                .unwrap_or_else(|| format!("{line}\n"))
-        })
+        .filter_map(
+            |line| match serde_json::from_str::<serde_json::Value>(line) {
+                Ok(entry) if stream.is_none_or(|stream| entry["s"] == stream) => {
+                    entry["d"].as_str().map(str::to_owned)
+                }
+                Ok(_) => None,
+                Err(_) => stream.is_none().then(|| format!("{line}\n")),
+            },
+        )
         .collect()
 }
 

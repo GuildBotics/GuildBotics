@@ -2867,6 +2867,31 @@ fn unrecorded(command: Vec<String>, reply: bool) -> Vec<String> {
         .chain(command)
         .collect()
 }
+/// What a usage probe or a login runs in the login microVM.
+fn private_argv(catalog: &Value, tool: &str, usage: bool) -> Result<Vec<String>, String> {
+    if usage {
+        return Ok(unrecorded(
+            vec![
+                "/opt/guildbotics/venv/bin/python".into(),
+                "-B".into(),
+                "-m".into(),
+                "guildbotics.guest.usage_probe".into(),
+                tool.into(),
+            ],
+            true,
+        ));
+    }
+    catalog["provision"]["login"]
+        .as_array()
+        .ok_or("Login command missing.")?
+        .iter()
+        .map(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| "Invalid login command.".to_owned())
+        })
+        .collect()
+}
 fn refresh_argv(catalog: &Value) -> Vec<String> {
     let command = catalog["provision"]["credential_broker"]["refresh"]
         .as_array()
@@ -3448,29 +3473,7 @@ pub(crate) async fn login_with_io(
             machine_root: vm.data.parent().unwrap_or(&vm.data).into(),
             keychain: keychain.as_ref(),
         };
-        let argv = if usage {
-            unrecorded(
-                vec![
-                    "/opt/guildbotics/venv/bin/python".into(),
-                    "-B".into(),
-                    "-m".into(),
-                    "guildbotics.guest.usage_probe".into(),
-                    tool.clone(),
-                ],
-                true,
-            )
-        } else {
-            catalog["provision"]["login"]
-                .as_array()
-                .ok_or("Login command missing.")?
-                .iter()
-                .map(|v| {
-                    v.as_str()
-                        .map(str::to_owned)
-                        .ok_or("Invalid login command.")
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        };
+        let argv = private_argv(&catalog, &tool, usage)?;
         login_operation(
             &device,
             &vm.data,

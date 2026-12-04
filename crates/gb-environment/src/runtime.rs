@@ -3225,6 +3225,85 @@ mod private_transaction_tests {
     }
 }
 
+/// Whether `id` follows [`NAME_PREFIX`] in the name of a microVM
+/// [`create_vm`] made.
+fn own_id(id: &str) -> bool {
+    id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Removes the runtime's exec logs from GuildBotics' microVM directories,
+/// which a crash leaves behind: an earlier release captured logins through a
+/// command's output, which the runtime copies into them. A running microVM
+/// keeps writing to its unlinked log, which goes with it.
+pub fn remove_exec_logs(home: &Path) {
+    let vms = match std::fs::read_dir(home.join("sandboxes")) {
+        Ok(vms) => vms,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            tracing::warn!("Cannot list the microVM directories: {error}");
+            return;
+        }
+    };
+    for vm in vms.flatten() {
+        let name = vm.file_name();
+        if !name
+            .to_str()
+            .and_then(|name| name.strip_prefix(NAME_PREFIX))
+            .is_some_and(own_id)
+        {
+            continue;
+        }
+        let Ok(logs) = std::fs::read_dir(vm.path().join("logs")) else {
+            continue;
+        };
+        for log in logs.flatten() {
+            let name = log.file_name();
+            let name = name.to_string_lossy();
+            if (name == "exec.log" || name.starts_with("exec.log."))
+                && let Err(error) = std::fs::remove_file(log.path())
+            {
+                tracing::warn!("Cannot remove {}: {error}", log.path().display());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod exec_log_tests {
+    #[test]
+    fn startup_removes_only_the_exec_logs_of_guildbotics_microvms() {
+        let home = tempfile::tempdir().unwrap();
+        let logs = |vm: &str| {
+            let dir = home.path().join("sandboxes").join(vm).join("logs");
+            std::fs::create_dir_all(&dir).unwrap();
+            for name in ["exec.log", "exec.log.1", "runtime.log"] {
+                std::fs::write(dir.join(name), "synthetic").unwrap();
+            }
+            dir
+        };
+        let ours = logs("guildbotics-0123456789ab");
+        let others = [
+            logs("bv-job-att_01"),
+            logs("guildbotics-shared-test-1"),
+            logs("guildbotics-0123456789abcd"),
+        ];
+        super::remove_exec_logs(home.path());
+        let names = |dir: &std::path::Path| {
+            let mut names: Vec<_> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(&ours), ["runtime.log"]);
+        for dir in others {
+            assert_eq!(names(&dir), ["exec.log", "exec.log.1", "runtime.log"]);
+        }
+        super::remove_exec_logs(&home.path().join("missing"));
+    }
+}
+
 async fn remove_stale_disks() {
     let age = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -3237,11 +3316,7 @@ async fn remove_stale_disks() {
             let ours = name
                 .strip_prefix(NAME_PREFIX)
                 .and_then(|n| n.split_once('-'))
-                .is_some_and(|(id, index)| {
-                    id.len() == 12
-                        && id.bytes().all(|b| b.is_ascii_hexdigit())
-                        && index.parse::<u32>().is_ok()
-                });
+                .is_some_and(|(id, index)| own_id(id) && index.parse::<u32>().is_ok());
             if ours
                 && volume.kind() == microsandbox::VolumeKind::Disk
                 && volume

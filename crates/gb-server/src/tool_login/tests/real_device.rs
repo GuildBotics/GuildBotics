@@ -14,7 +14,7 @@ use super::*;
 use axum::{Router, extract::Request, routing::any};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use device_disk::{
-    OutputMarker, assert_private_disk, disk_matches, hold_logs, log_text, sandboxes,
+    OutputMarker, assert_private_disk, disk_matches, hold_exec_log, log_text, sandboxes,
 };
 use gb_environment::{
     Mount,
@@ -540,8 +540,6 @@ async fn real_device_provider_turn_keeps_the_login_on_the_host() {
 #[tokio::test]
 #[ignore = "real_device: owner approval and disposable snapshot"]
 async fn real_device_private_login_keeps_synthetic_credentials_in_memory() {
-    use base64::engine::general_purpose::STANDARD;
-
     let device = Device::new();
     let runtime_home = device.runtime_home();
     // A probe or refresh, then a login from the screen or the terminal.
@@ -584,7 +582,8 @@ async fn real_device_private_login_keeps_synthetic_credentials_in_memory() {
                 if ready.observed(chunk) {
                     *scanned.lock().unwrap() = Some(std::panic::catch_unwind(|| {
                         assert_private_disk(&runtime_home, DISK_CANARY, CANARY);
-                        hold_logs(&runtime_home, &held_dir)
+                        hold_exec_log(&runtime_home, &held_dir, &Default::default())
+                            .expect("the live VM has an exec log")
                     }));
                 }
             };
@@ -615,12 +614,12 @@ async fn real_device_private_login_keeps_synthetic_credentials_in_memory() {
             let ended = result.ended.unwrap();
             assert_eq!(ended.code, 0, "{name}");
             assert_eq!(String::from_utf8_lossy(&ended.reply).trim(), "scan-ready");
-            let logs = match scanned
+            let log = match scanned
                 .into_inner()
                 .unwrap()
                 .expect("the live VM was not scanned")
             {
-                Ok(logs) => logs,
+                Ok(log) => log,
                 Err(failure) => std::panic::resume_unwind(failure),
             };
             assert!(sandboxes(&runtime_home).is_empty(), "the login VM survived");
@@ -630,27 +629,122 @@ async fn real_device_private_login_keeps_synthetic_credentials_in_memory() {
             // base64 form: the whole files, or the canary at any alignment.
             let files = result.files.unwrap();
             assert!(!files.is_empty(), "{name}: nothing was captured");
-            let text: String = logs.iter().map(|path| log_text(path)).collect();
+            let text = log_text(&log, None);
             assert!(
                 text.contains("scan-ready"),
                 "{name}: the exec log recorded nothing"
             );
-            let encoded = files
-                .values()
-                .chain(plan.injection.values())
-                .filter(|value| !value.is_empty())
-                .map(|value| STANDARD.encode(value))
-                .chain((0..3).map(|offset| {
-                    // Characters that depend only on the canary's own bytes.
-                    let shifted = STANDARD.encode(format!("{}{CANARY}", "x".repeat(offset)));
-                    shifted[(offset * 4).div_ceil(3)..(offset + CANARY.len()) * 4 / 3].to_owned()
-                }));
-            for mark in std::iter::once(CANARY.to_owned()).chain(encoded) {
-                assert!(
-                    !text.contains(&mark),
-                    "{name}: a login reached the runtime's log"
-                );
+            let files = files.values().chain(plan.injection.values());
+            assert_no_login(&text, files, name);
+        }
+    }
+}
+
+/// A runtime record holds neither the synthetic login nor its base64 form:
+/// the whole files, or the canary at any alignment.
+fn assert_no_login<'a>(text: &str, files: impl Iterator<Item = &'a Vec<u8>>, name: &str) {
+    use base64::engine::general_purpose::STANDARD;
+
+    let encoded = files
+        .filter(|value| !value.is_empty())
+        .map(|value| STANDARD.encode(value))
+        .chain((0..3).map(|offset| {
+            // Characters that depend only on the canary's own bytes.
+            let shifted = STANDARD.encode(format!("{}{CANARY}", "x".repeat(offset)));
+            shifted[(offset * 4).div_ceil(3)..(offset + CANARY.len()) * 4 / 3].to_owned()
+        }));
+    for mark in std::iter::once(CANARY.to_owned()).chain(encoded) {
+        assert!(
+            !text.contains(&mark),
+            "{name}: a login reached the runtime's log"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "real_device: owner approval and disposable snapshot"]
+async fn real_device_production_commands_record_no_login() {
+    let device = Device::new();
+    let runtime_home = device.runtime_home();
+    for catalog in device.catalog() {
+        let tool = catalog["name"].as_str().unwrap();
+        // The commands the usage probe, the token refresh and a login from
+        // the screen run, with the network denied.
+        for (path, argv, login) in [
+            ("usage", private_argv(&catalog, tool, true).unwrap(), false),
+            ("refresh", refresh_argv(&catalog), false),
+            ("login", private_argv(&catalog, tool, false).unwrap(), true),
+        ] {
+            let name = format!("{tool} {path}");
+            let mut plan =
+                private_plan(&device.vm, &catalog, credentials_for(&catalog), argv, login).unwrap();
+            plan.network = Network::default();
+            let held = tempfile::tempdir_in(device.dir.path()).unwrap();
+            let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let holder = {
+                let (home, into, ended) =
+                    (runtime_home.clone(), held.path().to_owned(), ended.clone());
+                std::thread::spawn(move || hold_exec_log(&home, &into, &ended))
+            };
+            let (boot, process) = (plan.boot(&device.vm, &runtime_home), plan.process());
+            let result = if login {
+                let (_, input) = tokio::sync::mpsc::channel(1);
+                runtime::run_private_login_remote(
+                    &boot,
+                    &process,
+                    &plan.injection,
+                    &plan.capture,
+                    |_: &[u8]| {},
+                    input,
+                    // The login's time starts once the command runs.
+                    async { tokio::time::sleep(Duration::from_secs(20)).await },
+                )
+                .await
+            } else {
+                runtime::run_private_session(
+                    &boot,
+                    &process,
+                    &plan.injection,
+                    &plan.capture,
+                    |_: &[u8]| {},
+                )
+                .await
+            };
+            ended.store(true, std::sync::atomic::Ordering::Release);
+            let log = holder
+                .join()
+                .unwrap_or_else(|failure| std::panic::resume_unwind(failure))
+                .expect("the VM wrote no exec log");
+            let result = result.unwrap();
+            assert!(
+                sandboxes(&runtime_home).is_empty(),
+                "{name}: the VM survived"
+            );
+            let files = result.files.unwrap();
+            assert!(
+                log_text(&log, Some("system")).contains("--- sandbox started ---"),
+                "{name}: the exec log was not held"
+            );
+            // Each command ran: the probe and the refresh were found and
+            // started, and the login printed to its terminal.
+            if login {
+                assert!(!log_text(&log, Some("output")).is_empty(), "{name}");
+            } else {
+                let ended = result.ended.unwrap();
+                assert!(!matches!(ended.code, 126 | 127), "{name}: {}", ended.code);
+                if path == "refresh" {
+                    assert_eq!(log_text(&log, Some("stdout")), "", "{name}");
+                } else {
+                    assert_eq!(
+                        log_text(&log, Some("stdout")).as_bytes(),
+                        ended.reply,
+                        "{name}: only the reply is recorded"
+                    );
+                }
+                assert_eq!(log_text(&log, Some("stderr")), "", "{name}");
             }
+            let text = log_text(&log, None);
+            assert_no_login(&text, files.values().chain(plan.injection.values()), &name);
         }
     }
 }
