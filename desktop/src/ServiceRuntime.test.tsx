@@ -120,8 +120,13 @@ describe("Service Runtime screen", () => {
       renderApp("/service");
       await screen.findByRole("heading", { name: t("overview.eventsCard.title") });
       const events = within(panelFor(t("overview.eventsCard.title")));
-      const label = await events.findByText(t(`overview.runtimeStates.${state}`));
-      const dot = label.querySelector(".activity-dot");
+      await waitFor(() => expect(eventsSwitch()).toBeChecked());
+      const dot =
+        state === "stopped"
+          ? panelFor(t("overview.eventsCard.title")).querySelector(".activity-dot")
+          : (await events.findByText(t(`overview.runtimeStates.${state}`))).querySelector(
+              ".activity-dot",
+            );
       expect(Boolean(dot)).toBe(running || transitioning);
       expect(dot?.hasAttribute("data-transition") ?? false).toBe(transitioning);
 
@@ -133,7 +138,7 @@ describe("Service Runtime screen", () => {
     },
   );
 
-  it("gives each runtime route and independent setting its own card", async () => {
+  it("puts the route switches in the card headers and global settings in plain rows", async () => {
     renderApp("/service");
     await screen.findByRole("heading", { name: t("app.nav.service") });
 
@@ -144,18 +149,17 @@ describe("Service Runtime screen", () => {
       t("overview.workerCard.title"),
     ];
     const settingTitles = [t("service.startWithServer.title"), t("service.keepAwake.title")];
-    const panels = [...routeTitles, ...settingTitles].map(panelFor);
-
-    for (const panel of panels) {
-      expect.soft(panel).toHaveClass("mantine-Card-root");
-      expect(within(panel).queryByRole("region")).not.toBeInTheDocument();
+    for (const title of routeTitles) {
+      const panel = panelFor(title);
+      expect(panel).toHaveClass("mantine-Card-root");
+      expect(panel.parentElement?.closest(".mantine-Card-root")).toBeNull();
     }
     for (const title of routeTitles.slice(0, 3)) {
-      expect(
-        within(panelFor(title)).getByRole("switch", {
-          name: t("service.sourceTarget"),
-        }),
-      ).toBeInTheDocument();
+      const panel = within(panelFor(title));
+      const heading = panel.getByRole("heading");
+      const target = panel.getByRole("switch", { name: t("service.sourceTarget") });
+      expect(panel.getAllByRole("switch")).toEqual([target]);
+      expect(target.closest(".mantine-Group-root")).toContainElement(heading);
     }
     expect(
       within(panelFor(t("overview.workerCard.title"))).getByRole("textbox", {
@@ -163,7 +167,9 @@ describe("Service Runtime screen", () => {
       }),
     ).toBeInTheDocument();
     for (const title of settingTitles) {
-      expect(within(panelFor(title)).getByRole("switch", { name: title })).toBeInTheDocument();
+      const row = panelFor(title);
+      expect(row.closest(".mantine-Card-root")).toBeNull();
+      expect(within(row).getByRole("switch", { name: title })).toBeInTheDocument();
     }
   });
 
@@ -500,9 +506,12 @@ describe("Service Runtime screen", () => {
     renderApp("/service");
 
     const error = await screen.findByText(t("service.loadError"));
-    const card = error.closest(".mantine-Card-root");
-    expect(card).toContainElement(panelFor(t("overview.routineSourceCard.title")));
-    expect(card).toContainElement(panelFor(t("overview.eventsCard.title")));
+    expect(error.closest(".mantine-Card-root")).toBeNull();
+    expect(error.compareDocumentPosition(panelFor(t("overview.routineSourceCard.title")))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(routineSourceSwitch()).toBeDisabled();
+    expect(eventsSwitch()).toBeDisabled();
     expect(screen.getByText("service.yml: broken")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: t("overview.start") })).toBeDisabled();
   });
@@ -650,7 +659,7 @@ describe("Service Runtime screen", () => {
     expect(screen.queryByText("alice", { exact: true })).toBeNull();
   });
 
-  it("shows scheduled/routine sources as stopped when only event queue workers are active", async () => {
+  it("keeps next-start settings separate from the sources running now", async () => {
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
         scheduler: runtimeUnit("scheduler", {
@@ -668,13 +677,17 @@ describe("Service Runtime screen", () => {
     renderApp("/service");
     await screen.findByRole("heading", { name: t("app.nav.service") });
 
-    const sourcePanel = panelFor(t("overview.routineSourceCard.title"));
+    const running = t("overview.runtimeStates.running");
+    await waitFor(() => expect(routineSourceSwitch()).toBeChecked());
+    expect(scheduledSourceSwitch()).toBeChecked();
+    for (const source of ["routineSourceCard", "scheduledSourceCard"]) {
+      const panel = within(panelFor(t(`overview.${source}.title`)));
+      expect(panel.queryByText(running)).not.toBeInTheDocument();
+      expect(panel.queryByText(t("overview.disabled"))).not.toBeInTheDocument();
+    }
     expect(
-      within(sourcePanel).getAllByText(t("overview.runtimeStates.stopped")).length,
-    ).toBeGreaterThan(0);
-    await waitFor(() =>
-      expect(within(sourcePanel).getByText(t("overview.disabled"))).toBeInTheDocument(),
-    );
+      await within(panelFor(t("overview.eventsCard.title"))).findByText(running),
+    ).toBeVisible();
     await waitFor(() =>
       expect(
         within(panelFor(t("overview.eventsCard.title"))).getByText(
@@ -868,6 +881,7 @@ describe("Service Runtime screen", () => {
       name: t("overview.eventsCard.chatReset.action"),
     });
     expect(resetButton).toBeEnabled();
+    expect(resetButton).toHaveAccessibleDescription(t("overview.eventsCard.chatReset.description"));
     await user.click(resetButton);
 
     await user.click(
@@ -883,7 +897,6 @@ describe("Service Runtime screen", () => {
   });
 
   it("disables the chat receive reset while the runtime is running", async () => {
-    const user = userEvent.setup();
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
         scheduler: runtimeUnit("scheduler", { state: "running", running: true }),
@@ -899,11 +912,15 @@ describe("Service Runtime screen", () => {
     expect(resetButton).toBeDisabled();
     expect(resetChatReceiveStateMock).not.toHaveBeenCalled();
 
-    // Hover to trigger tooltip containing the stoppedOnlyHint text
-    await user.hover(resetButton);
-    expect(
-      await screen.findByText(new RegExp(t("overview.eventsCard.chatReset.stoppedOnlyHint"))),
-    ).toBeInTheDocument();
+    const description = t("overview.eventsCard.chatReset.description");
+    const reason = t("overview.eventsCard.chatReset.stoppedOnlyHint");
+    expect(screen.getByText(description)).toBeVisible();
+    expect(screen.getByText(reason)).toBeVisible();
+    expect(resetButton).toHaveAccessibleDescription(`${description} ${reason}`);
+    const subscriptions = screen.getByText(t("overview.eventsCard.subscriptions"));
+    expect(subscriptions.compareDocumentPosition(resetButton)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
   });
 });
 

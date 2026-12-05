@@ -1361,20 +1361,14 @@ export const resources = {
             "Runs enabled execution paths serially for each active member. Workers start when at least one path is included.",
           workers: "Workers",
           workerValue: "{{workers}} / {{members}}",
-          sources: "Execution paths",
-          scheduledSource: "Scheduled",
-          routineSource: "Routine",
-          eventQueueSource: "Event queue",
         },
         routineSourceCard: {
           title: "Patrol commands",
           description: "Runs each member's configured patrol commands at the selected interval.",
-          status: "Execution state",
         },
         scheduledSourceCard: {
           title: "Scheduled commands",
           description: "Runs member-level scheduled commands defined in member settings.",
-          status: "Execution state",
         },
         eventsCard: {
           title: "Event triggers",
@@ -2924,20 +2918,14 @@ export const resources = {
             "有効メンバーごとに、サービス実行に含めた経路を直列実行します。1つ以上の経路が含まれる場合に worker が起動します。",
           workers: "稼働ワーカー",
           workerValue: "{{workers}} / {{members}}",
-          sources: "実行経路",
-          scheduledSource: "スケジュール",
-          routineSource: "巡回",
-          eventQueueSource: "イベントキュー",
         },
         routineSourceCard: {
           title: "巡回実行コマンド",
           description: "メンバーごとに設定された巡回実行コマンドを、指定間隔ごとに実行します。",
-          status: "実行状態",
         },
         scheduledSourceCard: {
           title: "定期実行コマンド",
           description: "メンバー設定に定義された定期実行コマンドを実行します。",
-          status: "実行状態",
         },
         eventsCard: {
           title: "イベント起動",
