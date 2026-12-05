@@ -7,7 +7,14 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CloudUpload, GitMerge, Users } from "lucide-react";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
-import type { Published, PublicPullText, PullRequest, Repository, Upstream } from "../../api/types";
+import type {
+  Published,
+  PublicPullText,
+  PublishPreview,
+  PullRequest,
+  Repository,
+  Upstream,
+} from "../../api/types";
 import {
   ErrorMessage,
   errorText,
@@ -119,7 +126,15 @@ function PublishedState({ publication: x }: { publication: Published }) {
   );
 }
 
-function PublicTextEditor({ pull }: { pull: PullRequest }) {
+function PublicTextEditor({
+  pull,
+  host,
+  preview,
+}: {
+  pull: PullRequest;
+  host: string;
+  preview?: PublishPreview;
+}) {
   const t = useT();
   const me = useSession().data?.me;
   const canEdit = me?.kind === "owner" || me?.name === pull.author;
@@ -128,9 +143,9 @@ function PublicTextEditor({ pull }: { pull: PullRequest }) {
   const update = useMutation({
     mutationFn: ({ revision, ...public_text }: PublicPullText & { revision: number }) =>
       api.pulls.update(pull.repository, pull.number, { revision, public_text }),
-    onSuccess: (updated) => {
+    onSuccess: async (updated) => {
       client.setQueryData(keys.pull(pull.repository, pull.number), updated);
-      void client.invalidateQueries({ queryKey: keys.pull(pull.repository, pull.number) });
+      await client.invalidateQueries({ queryKey: keys.pull(pull.repository, pull.number) });
       setDraft(null);
     },
   });
@@ -142,11 +157,21 @@ function PublicTextEditor({ pull }: { pull: PullRequest }) {
       revision: pull.revision,
     });
   };
+  const composed = pull.public_text && preview;
+  const text = composed ?? pull.public_text;
+  const heading = t(composed ? "publish.preview" : "publish.publicText");
   return (
-    <Stack gap="xs">
+    <Stack
+      role={composed ? "figure" : undefined}
+      aria-label={composed ? heading : undefined}
+      className={composed ? "preview" : undefined}
+      m={0}
+      gap="xs"
+      justify="stretch"
+    >
       <Group justify="space-between">
         <Text component="h5" size="sm" fw={700}>
-          {t("publish.publicText")}
+          {heading}
         </Text>
         {canEdit && !draft && <EditPencil label={t("publish.editPublicText")} onClick={start} />}
       </Group>
@@ -188,17 +213,37 @@ function PublicTextEditor({ pull }: { pull: PullRequest }) {
             </Group>
           </Stack>
         </form>
-      ) : pull.public_text ? (
-        <div className="preview">
+      ) : text ? (
+        <Stack gap="xs" className={composed ? undefined : "preview"}>
           <Text fw={700} style={{ overflowWrap: "anywhere" }}>
-            {pull.public_text.title}
+            {text.title}
           </Text>
-          <pre>{pull.public_text.body || t("common.notProvided")}</pre>
-        </div>
+          <pre>{text.body || t("common.notProvided")}</pre>
+        </Stack>
       ) : (
         <Text size="sm" c="dimmed">
           {t("common.notProvided")}
         </Text>
+      )}
+      {preview && (
+        <div
+          className={composed ? undefined : "preview"}
+          role={composed ? undefined : "figure"}
+          aria-label={composed ? undefined : t("publish.preview")}
+        >
+          {preview.login ? (
+            <Group gap={6}>
+              <Users size={14} color="var(--mantine-color-dimmed)" />
+              <Text size="xs" c="dimmed">
+                {t("publish.postedAs", { host, login: preview.login })}
+              </Text>
+            </Group>
+          ) : (
+            <Text size="sm" c="var(--color-warning-text)">
+              {t("publish.noAccount", { account: preview.account, host })}
+            </Text>
+          )}
+        </div>
       )}
     </Stack>
   );
@@ -255,39 +300,14 @@ export function PublishCard({
           })}
         </Text>
         {x && <PublishedState publication={x} />}
-        <PublicTextEditor key={pull.url} pull={pull} />
-        {!published &&
-          (preview.isError ? (
-            <ErrorMessage error={preview.error} />
-          ) : p ? (
-            <figure className="preview" aria-label={t("publish.preview")} style={{ margin: 0 }}>
-              {pull.public_text && (
-                <>
-                  <Text size="xs" c="dimmed">
-                    {t("publish.preview")}
-                  </Text>
-                  <Text fw={700} style={{ overflowWrap: "anywhere" }}>
-                    {p.title}
-                  </Text>
-                  <pre>{p.body || t("common.notProvided")}</pre>
-                </>
-              )}
-              {p.login ? (
-                <Group gap={6}>
-                  <Users size={14} color="var(--mantine-color-dimmed)" />
-                  <Text size="xs" c="dimmed">
-                    {t("publish.postedAs", { host, login: p.login })}
-                  </Text>
-                </Group>
-              ) : (
-                <Text size="sm" c="var(--color-warning-text)">
-                  {t("publish.noAccount", { account: p.account, host })}
-                </Text>
-              )}
-            </figure>
-          ) : (
-            <Loading />
-          ))}
+        <PublicTextEditor
+          key={pull.url}
+          pull={pull}
+          host={host}
+          preview={!published && !preview.isError ? p : undefined}
+        />
+        {!published && preview.isError && <ErrorMessage error={preview.error} />}
+        {!published && !preview.isError && !p && <Loading />}
         {publish.isError && <Refusal>{refusalOf(t, publish.error, "publish.notReady")}</Refusal>}
         {!published && repo.auto_land && (
           <Text size="sm" c="dimmed">

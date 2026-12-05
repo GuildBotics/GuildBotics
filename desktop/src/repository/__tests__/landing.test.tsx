@@ -591,6 +591,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
       routes(l, {
         [`GET ${P}`]: [json(200, p), json(200, updated)],
         [`PATCH ${P}`]: json(200, updated),
+        [`GET ${P}/publish`]: [json(200, PREVIEW), json(200, { ...PREVIEW, ...public_text })],
       }),
     );
     const user = userEvent.setup();
