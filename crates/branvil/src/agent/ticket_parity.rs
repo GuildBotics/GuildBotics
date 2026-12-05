@@ -1287,25 +1287,27 @@ async fn closed_items_include_unboarded_pulls_and_only_workspace_tickets() {
 }
 
 #[tokio::test]
-async fn ready_candidates_precede_working_and_sort_by_creation() {
+async fn patrol_resumes_interrupted_ticket_before_ready_tickets_in_board_order() {
     let f = Fixture::new().await;
-    let working = f.assigned("in_progress").await;
-    let old = f.assigned("ready").await;
-    let new = f.assigned("ready").await;
-    let mut expected = vec![old, new];
-    for _ in 0..10 {
-        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-        expected.push(f.assigned("ready").await);
+    let mut ready = Vec::new();
+    for _ in 0..12 {
+        ready.push(f.assigned("ready").await);
     }
-    expected.push(working);
-    let urls: Vec<_> = f
-        .service
-        .candidates(&RunHistory::default())
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|t| t.url.unwrap())
-        .collect();
+    let working = f.assigned("in_progress").await;
+    let history = RunHistory::new(vec![RecordedRun {
+        run_id: "interrupted-run".into(),
+        url: working.clone(),
+        started_at: Some(chrono::Utc::now()),
+        ..Default::default()
+    }]);
+    let candidates = f.service.candidates(&history).await.unwrap();
+    assert_eq!(
+        candidates[0].trigger_reason.as_deref(),
+        Some("working_lane")
+    );
+    let urls: Vec<_> = candidates.into_iter().map(|t| t.url.unwrap()).collect();
+    let mut expected = vec![working];
+    expected.extend(ready);
     assert_eq!(urls, expected);
     f.running.stop().await;
 }

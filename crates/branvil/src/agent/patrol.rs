@@ -242,18 +242,13 @@ impl TicketAgent {
             unique.insert(card.ticket.url.clone(), card);
         }
         let mut cards: Vec<_> = unique.into_values().collect();
-        cards.sort_by(|a, b| {
-            let key = |c: &tickets::CardView| {
-                (
-                    c.ticket.lane != "ready",
-                    if c.ticket.lane == "ready" {
-                        c.ticket.rank.clone()
-                    } else {
-                        c.ticket.created_at.clone()
-                    },
-                )
-            };
-            key(a).cmp(&key(b))
+        cards.sort_by_cached_key(|card| {
+            let ticket = &card.ticket;
+            match ticket.lane.as_str() {
+                "in_progress" => (0, ticket.created_at.clone()),
+                "ready" => (1, ticket.rank.clone()),
+                _ => (2, ticket.created_at.clone()),
+            }
         });
         let mut out = vec![];
         for c in cards {
