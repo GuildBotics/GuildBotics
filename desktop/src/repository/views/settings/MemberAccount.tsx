@@ -69,7 +69,7 @@ export function AccountBadges({ member }: { member?: Member }) {
     const account = member?.accounts.find((a) => a.provider === p.name);
     return (
       account && (
-        <StateBadge key={p.name} tone="success">
+        <StateBadge key={p.name}>
           {p.label} {account.login}
         </StateBadge>
       )
@@ -226,7 +226,7 @@ function AccountRow({
         </Text>
         {account ? (
           <>
-            <StateBadge tone="success">{account.login}</StateBadge>
+            <StateBadge>{account.login}</StateBadge>
             <StateBadge>{t(`account.kind.${account.kind}`, { host: label })}</StateBadge>
             <Text span size="xs" c="dimmed">
               {t("account.setAt")} <Time value={account.set_at} />

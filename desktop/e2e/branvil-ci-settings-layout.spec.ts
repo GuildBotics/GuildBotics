@@ -42,7 +42,42 @@ test("saves runner settings together and opens the repository CI editor from Net
   const studio = page.getByRole("radio", { name: "Studio (studio-runner)", exact: true });
   await studio.check();
   await expect(editor.getByRole("textbox", { name: "Display name" })).toHaveValue("Studio");
-  await capture(page, "after");
+  if (process.env.GUILDBOTICS_SCREENSHOT_DIR) {
+    const ciUrl = "**/api/v1/admin/ci";
+    await page.route(ciUrl, async (route) => {
+      const response = await route.fetch();
+      const settings = await response.json();
+      await route.fulfill({
+        response,
+        json: {
+          ...settings,
+          runner: {
+            ...settings.runner,
+            state: "ready",
+            detail: "",
+            runners: settings.runner.runners.map((runner: { name: string }) =>
+              runner.name === "studio-runner"
+                ? {
+                    ...runner,
+                    connection: "online",
+                    executor: "microsandbox",
+                    executor_state: "ready",
+                    last_seen_at: "2026-11-26T12:00:00Z",
+                    version: "example-build",
+                    version_matches: true,
+                  }
+                : runner,
+            ),
+          },
+        },
+      });
+    });
+    await page.reload();
+    await studio.check();
+    await expect(editor.getByText("Hub version (example-build)")).toBeVisible();
+    await capture(page, "after");
+    await page.unroute(ciUrl);
+  }
 
   await addRunner(page, "workshop-runner", "Workshop");
   await page.reload();

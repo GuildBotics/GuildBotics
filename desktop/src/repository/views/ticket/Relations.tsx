@@ -214,9 +214,7 @@ function RelationList({
           >
             {labelOf(r, ticket)} {r.title}
           </Anchor>
-          <StateBadge tone={r.state === "open" ? "success" : "neutral"}>
-            {t(r.state === "open" ? "ticket.open" : "ticket.closed")}
-          </StateBadge>
+          <StateBadge>{t(r.state === "open" ? "ticket.open" : "ticket.closed")}</StateBadge>
           <ActionIcon
             variant="default"
             color="gray"

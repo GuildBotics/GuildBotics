@@ -163,7 +163,7 @@ async function screenshot(page: Page, name: string, width: number) {
   if (!dir) return;
   mkdirSync(dir, { recursive: true });
   for (const colorScheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme });
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
     await page.screenshot({
       path: join(dir, `${name}-${width}-${colorScheme}.png`),
@@ -263,7 +263,10 @@ for (const width of [1440, 1024]) {
     const pull = card.getByRole("link", { name: "!3 オープン" });
     const pullLabel = pull.locator(".mantine-Badge-label");
     await expect(pull).toBeVisible();
-    await expect(pull.locator(".mantine-Badge-root")).toHaveAttribute("style", /success/);
+    await expect(pull.locator(".mantine-Badge-root")).toHaveAttribute("style", /--color-bg-hover/);
+    const stateIcon = pull.locator(".pull-state-icon");
+    await expect(stateIcon).toHaveAttribute("data-branvil-state", "open");
+    await expect(stateIcon).toHaveCSS("mask-image", /pull-open/);
     await expect(pullLabel).toHaveCSS("text-decoration-line", "none");
     await pull.hover();
     await expect(pullLabel).toHaveCSS("text-decoration-line", "underline");

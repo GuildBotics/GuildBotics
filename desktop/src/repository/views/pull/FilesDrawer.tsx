@@ -1,9 +1,9 @@
-import { Badge, Drawer, Group, Text } from "@mantine/core";
+import { Drawer, Group, Text } from "@mantine/core";
 import { ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { MAX_FILES } from "../../api/endpoints";
 import type { FileChange } from "../../api/types";
-import { ErrorMessage, Loading, Sha } from "../../components/common";
+import { ErrorMessage, Loading, Sha, StateBadge } from "../../components/common";
 import { useT } from "../../i18n";
 import { usePullFiles } from "../../query/hooks";
 
@@ -13,13 +13,6 @@ function lineClass(line: string): string {
   if (line.startsWith("-")) return "del";
   return "";
 }
-
-const STATUS_COLOR: Record<FileChange["status"], string> = {
-  added: "success",
-  removed: "danger",
-  modified: "neutral",
-  renamed: "info",
-};
 
 /** One file's unified diff, rendered as text lines (no HTML). */
 function Patch({ file }: { file: FileChange }) {
@@ -77,9 +70,7 @@ function FileRow({ file, focused }: { file: FileChange; focused: boolean }) {
             color: "var(--mantine-color-dimmed)",
           }}
         />
-        <Badge color={STATUS_COLOR[file.status]} variant="light" size="sm">
-          {t(`files.status.${file.status}`)}
-        </Badge>
+        <StateBadge>{t(`files.status.${file.status}`)}</StateBadge>
         <code>{name}</code>
         <Group gap={6} ml="auto">
           <span className="add">+{file.additions}</span>

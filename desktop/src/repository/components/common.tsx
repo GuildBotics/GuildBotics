@@ -16,7 +16,7 @@ import {
   Text,
   Tooltip,
 } from "@mantine/core";
-import { Anvil, Check, Copy, SmilePlus, type LucideIcon } from "lucide-react";
+import { Anvil, Check, Copy, SmilePlus } from "lucide-react";
 import { useCallback, useState, type ReactNode } from "react";
 import { ApiError, isApiError } from "../../api/client";
 import {
@@ -227,22 +227,20 @@ export function StateBadge({
 /** A titleless reference and its state, presented as one link. */
 export function ReferenceBadge({
   url,
-  icon: Icon,
+  icon,
   reference,
   state,
-  tone,
 }: {
   url: string;
-  icon: LucideIcon;
+  icon: ReactNode;
   reference: string;
   state: string;
-  tone: Tone;
 }) {
   return (
     <ServiceLink url={url} className="reference-badge">
-      <Badge color={tone} variant="light" size="sm" leftSection={<Icon size={12} aria-hidden />}>
+      <StateBadge leftSection={icon}>
         {reference} {state}
-      </Badge>
+      </StateBadge>
     </ServiceLink>
   );
 }

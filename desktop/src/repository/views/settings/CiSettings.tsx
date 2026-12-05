@@ -24,6 +24,7 @@ import {
   Time,
   type Tone,
 } from "../../components/common";
+import { ActivityIndicator } from "../../../ui/ActivityIndicator";
 import { useConfirmation } from "../../components/Confirmation";
 import { Header } from "../../../ui/Header";
 import { useT, type MessageKey } from "../../i18n";
@@ -36,16 +37,15 @@ import { IMAGE_SECTION_ID } from "../../../setup/EnvironmentImages";
 import { Tokens } from "./MemberAccount";
 
 const CONNECTION_TONE: Record<CiRunner["connection"], Tone> = {
-  online: "success",
+  online: "neutral",
   offline: "warning",
   never_seen: "neutral",
 };
-const RUNNER_TONE: Record<Settings["runner"]["state"], Tone> = {
-  ready: "success",
+const RUNNER_TONE: Record<Exclude<Settings["runner"]["state"], "stopping">, Tone> = {
+  ready: "neutral",
   no_runner: "warning",
   disabled: "neutral",
   executor_unavailable: "danger",
-  stopping: "warning",
 };
 
 /** The owner's CI runner settings and network access for this workspace's jobs. */
@@ -227,9 +227,13 @@ function RunnerList({ runner }: { runner: Settings["runner"] }) {
     >
       <Stack gap="md">
         <Group gap="xs">
-          <StateBadge tone={RUNNER_TONE[runner.state]}>
-            {t(`ci.settings.state.${runner.state}`)}
-          </StateBadge>
+          {runner.state === "stopping" ? (
+            <ActivityIndicator state={runner.state} label={t("ci.settings.state.stopping")} />
+          ) : (
+            <StateBadge tone={RUNNER_TONE[runner.state]}>
+              {t(`ci.settings.state.${runner.state}`)}
+            </StateBadge>
+          )}
           <Text span size="sm">
             {description}
           </Text>
@@ -328,7 +332,7 @@ function RunnerReport({ runner: r }: { runner: CiRunner }) {
   const t = useT();
   if (!r.last_seen_at) return null;
   const online = r.connection === "online";
-  const reportTone = (ok: boolean): Tone => (online ? (ok ? "success" : "warning") : "neutral");
+  const reportTone = (ok: boolean): Tone => (online && !ok ? "warning" : "neutral");
   return (
     <Stack gap={4}>
       <Text size="xs" c="dimmed">

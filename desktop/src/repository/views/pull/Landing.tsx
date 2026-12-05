@@ -1,3 +1,4 @@
+import { PullStateBadge } from "./PullStateBadge";
 // How a pull request lands: merged here, or, in a repository with an upstream,
 // published to the upstream host and merged there by people.
 
@@ -15,15 +16,7 @@ import type {
   Repository,
   Upstream,
 } from "../../api/types";
-import {
-  ErrorMessage,
-  errorText,
-  Loading,
-  Notice,
-  Refusal,
-  Sha,
-  StateBadge,
-} from "../../components/common";
+import { ErrorMessage, errorText, Loading, Notice, Refusal, Sha } from "../../components/common";
 import { useT, type Translate } from "../../i18n";
 import { usePublishPreview, useSession } from "../../query/hooks";
 import { useConfirmation } from "../../components/Confirmation";
@@ -104,11 +97,7 @@ function PublishedState({ publication: x }: { publication: Published }) {
             {t("publish.noPullYet")}
           </Text>
         )}
-        {x.state !== "none" && (
-          <StateBadge tone={x.state === "closed" ? "neutral" : "success"}>
-            {t(`pull.state.${x.state}`)}
-          </StateBadge>
-        )}
+        {x.state !== "none" && <PullStateBadge state={x.state} />}
         <Text size="xs" c="dimmed">
           {t("publish.as", { account: x.account })}
         </Text>

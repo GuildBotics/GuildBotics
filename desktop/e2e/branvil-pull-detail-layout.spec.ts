@@ -172,8 +172,8 @@ async function fixture(
     [
       `/repos/${repoPath}/pulls/3/files`,
       pageOf([
-        { path: "src/Search.tsx", additions: 8, deletions: 1 },
-        { path: "src/Search.test.tsx", additions: 12, deletions: 0 },
+        { path: "src/Search.test.tsx", status: "added", additions: 12, deletions: 0, patch: null },
+        { path: "src/OldSearch.tsx", status: "removed", additions: 0, deletions: 8, patch: null },
       ]),
     ],
     [
@@ -351,7 +351,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         );
 
         const capture = async (
-          screen: "pull" | "ticket" | "preview" | "published" | "merged" | "public-edit",
+          screen: "pull" | "ticket" | "preview" | "published" | "merged" | "files" | "public-edit",
         ) => {
           const file = `detail-${screen}-${width}-${colorScheme}.png`;
           await page.screenshot({
@@ -368,8 +368,21 @@ for (const colorScheme of ["light", "dark"] as const) {
             ],
           });
         };
-        if (colorScheme === "light" || process.env.GUILDBOTICS_SCREENSHOT_PHASE)
+        if (
+          colorScheme === "light" ||
+          process.env.GUILDBOTICS_SCREENSHOT_DIR ||
+          process.env.GUILDBOTICS_SCREENSHOT_PHASE
+        )
           await capture("pull");
+
+        if (process.env.GUILDBOTICS_SCREENSHOT_DIR) {
+          await page.getByRole("button", { name: /2 ファイル/ }).click();
+          const files = page.getByRole("dialog", { name: /変更ファイル/ });
+          await expect(files.getByText("追加", { exact: true })).toBeVisible();
+          await expect(files.getByText("削除", { exact: true })).toBeVisible();
+          await capture("files");
+          await files.getByRole("button", { name: "閉じる" }).click();
+        }
 
         await expect(journey.getByRole("button", { name: "レビュー可能にする" })).toBeVisible();
         const reviewLink = journey.getByRole("link", { name: "レビューを書く" });
@@ -390,7 +403,11 @@ for (const colorScheme of ["light", "dark"] as const) {
         await expect(pie).toBeVisible();
         const src = await pie.getAttribute("src");
         expect(decodeURIComponent(src!.split(",")[1])).toContain("2 · 30%");
-        if (colorScheme === "light" || process.env.GUILDBOTICS_SCREENSHOT_PHASE)
+        if (
+          colorScheme === "light" ||
+          process.env.GUILDBOTICS_SCREENSHOT_DIR ||
+          process.env.GUILDBOTICS_SCREENSHOT_PHASE
+        )
           await capture("ticket");
 
         await page.unroute("**/api/v1/**");
@@ -437,7 +454,11 @@ for (const colorScheme of ["light", "dark"] as const) {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
-        if (colorScheme === "light" || process.env.GUILDBOTICS_SCREENSHOT_PHASE)
+        if (
+          colorScheme === "light" ||
+          process.env.GUILDBOTICS_SCREENSHOT_DIR ||
+          process.env.GUILDBOTICS_SCREENSHOT_PHASE
+        )
           await capture("published");
         const card = page.getByRole("region", { name: "GitHub に出す" });
         await expect(card.getByText("絞り込みのたびに件数を更新します。")).toBeVisible();
@@ -466,7 +487,11 @@ for (const colorScheme of ["light", "dark"] as const) {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
-        if (colorScheme === "light" || process.env.GUILDBOTICS_SCREENSHOT_PHASE)
+        if (
+          colorScheme === "light" ||
+          process.env.GUILDBOTICS_SCREENSHOT_DIR ||
+          process.env.GUILDBOTICS_SCREENSHOT_PHASE
+        )
           await capture("merged");
       });
     }

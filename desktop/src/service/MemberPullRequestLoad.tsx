@@ -40,7 +40,7 @@ export function MemberPullRequestLoad({
   return (
     <Stack gap={4} align="flex-start">
       <Text size="sm">{t("service.pullRequestLoad", load)}</Text>
-      <StateBadge tone={load.deferred ? "warning" : "success"}>
+      <StateBadge tone={load.deferred ? "warning" : "neutral"}>
         {t(load.deferred ? "service.pullRequestDeferred" : "service.pullRequestAvailable")}
       </StateBadge>
     </Stack>

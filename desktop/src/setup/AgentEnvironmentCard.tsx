@@ -27,6 +27,7 @@ import {
   Time,
   type Tone,
 } from "../repository/components/common";
+import { ActivityIndicator } from "../ui/ActivityIndicator";
 import { Header } from "../ui/Header";
 import { BrowserToolLogin } from "./BrowserToolLogin";
 import { cliToolStatusKey, cliToolStatusTone } from "../cliAgent";
@@ -49,9 +50,8 @@ const STATUS_REFRESH_MS = 10000;
 const BUILDING_REFRESH_MS = 2000;
 /** The snapshot states in which pressing "build" does something. */
 const BUILDABLE: SnapshotState[] = ["missing", "stale", "failed"];
-const SNAPSHOT_TONES: Record<SnapshotState, Tone> = {
-  ready: "success",
-  building: "warning",
+const SNAPSHOT_TONES: Record<Exclude<SnapshotState, "building">, Tone> = {
+  ready: "neutral",
   stale: "warning",
   missing: "warning",
   failed: "danger",
@@ -131,7 +131,7 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                 <Table.Td>
                   <Group gap="xs">
                     {data.runtime.available ? (
-                      <StateBadge tone="success">
+                      <StateBadge>
                         {t("setup.intelligence.environment.runtimeAvailable", {
                           version: data.runtime.version,
                         })}
@@ -172,9 +172,18 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                 <Table.Td>
                   <Stack gap="xs">
                     <Group gap="xs">
-                      <StateBadge tone={SNAPSHOT_TONES[data.snapshot.state]}>
-                        {t(`setup.intelligence.environment.snapshotStates.${data.snapshot.state}`)}
-                      </StateBadge>
+                      {data.snapshot.state === "building" ? (
+                        <ActivityIndicator
+                          state="running"
+                          label={t("setup.intelligence.environment.snapshotStates.building")}
+                        />
+                      ) : (
+                        <StateBadge tone={SNAPSHOT_TONES[data.snapshot.state]}>
+                          {t(
+                            `setup.intelligence.environment.snapshotStates.${data.snapshot.state}`,
+                          )}
+                        </StateBadge>
+                      )}
                       {data.snapshot.name ? (
                         <Text size="xs" c="dimmed" ff="monospace">
                           {data.snapshot.name}
@@ -437,7 +446,7 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
           : resultKey
             ? tool.problem
               ? "warning"
-              : "success"
+              : "neutral"
             : cliToolStatusTone(tool);
 
   return (

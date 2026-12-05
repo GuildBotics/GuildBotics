@@ -917,7 +917,6 @@ describe("traceStatusColor", () => {
   it("maps statuses to colors", () => {
     expect(traceStatusColor("success")).toBe("success");
     expect(traceStatusColor("failed")).toBe("danger");
-    expect(traceStatusColor("running")).toBe("info");
     expect(traceStatusColor("info")).toBe("neutral");
   });
 

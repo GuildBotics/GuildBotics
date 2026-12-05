@@ -1,4 +1,5 @@
-import { Alert, Badge, Button, Group, Stack, Tabs, Text } from "@mantine/core";
+import { StateBadge } from "../repository/components/common";
+import { Alert, Button, Group, Stack, Tabs, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import type { CommandAuthoringChange } from "../api/client";
@@ -49,9 +50,7 @@ export function CommandAuthoringWorkspace({
           {current ? (
             <Tabs.Tab value="current">
               <Group component="span" gap={6} wrap="nowrap">
-                <Badge color="neutral" size="xs" variant="light">
-                  {t("commands.authoringProposal.current")}
-                </Badge>
+                <StateBadge>{t("commands.authoringProposal.current")}</StateBadge>
                 <Text component="span" size="sm" title={current.relativePath} truncate="end">
                   {current.relativePath}
                 </Text>
@@ -64,9 +63,9 @@ export function CommandAuthoringWorkspace({
               value={`proposal-${index}`}
             >
               <Group component="span" gap={6} wrap="nowrap">
-                <Badge color={change.operation === "create" ? "info" : "neutral"} size="xs">
+                <StateBadge>
                   {t(`commands.authoringProposal.operations.${change.operation}`)}
-                </Badge>
+                </StateBadge>
                 <Text component="span" size="sm" title={change.relative_path} truncate="end">
                   {change.relative_path}
                 </Text>

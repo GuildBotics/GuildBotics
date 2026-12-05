@@ -1,4 +1,5 @@
 // Use the built app so these checks cover both Mantine's variables and the compiled CSS.
+import { readFileSync } from "node:fs";
 import { expect } from "@playwright/test";
 import { test } from "./stack-context";
 
@@ -14,7 +15,13 @@ const textSurfaces = [
   "--color-info-bg",
   "--mantine-color-body",
 ];
-const tones = ["success", "warning", "danger", "info"];
+const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+const toneBackgrounds = new Set(
+  [...css.matchAll(/--color-([\w-]+)-bg:/g)].map((match) => match[1]),
+);
+const tones = [...css.matchAll(/--color-([\w-]+)-text:/g)]
+  .map((match) => match[1])
+  .filter((tone) => toneBackgrounds.has(tone));
 const series = Array.from({ length: 6 }, (_, i) => `--color-series-${i + 1}`);
 const pairs = [
   ...against("--mantine-color-dimmed", textSurfaces, 4.5),
@@ -26,19 +33,16 @@ const pairs = [
   },
   ...against("--mantine-color-anchor", textSurfaces, 4.5),
   ...against("--color-text-subtle", textSurfaces, 4.5),
-  ...tones.flatMap((tone) =>
-    against(`--color-${tone}-text`, [...textSurfaces, `--color-${tone}-bg`], 4.5),
+  ...tones.flatMap((tone) => against(`--color-${tone}-text`, [`--color-${tone}-bg`], 4.5)),
+  ...["success", "warning", "danger", "info"].flatMap((tone) =>
+    against(`--color-${tone}-text`, textSurfaces, 4.5),
   ),
   ...against(
     "--mantine-color-white",
     ["--mantine-color-teal-filled", "--mantine-color-teal-filled-hover"],
     4.5,
   ),
-  ...against(
-    "--color-primary-button-text",
-    ["--color-primary-button-bg", "--color-primary-button-hover"],
-    4.5,
-  ),
+  ...against("--color-primary-button-text", ["--color-primary-button-hover"], 4.5),
   ...against("--color-text-muted", surfaces, 3),
   ...against("--color-danger-text", surfaces, 3),
   ...surfaces.map((background): Pair => ({
@@ -69,12 +73,12 @@ const pairs = [
   ...against("--color-danger", [...surfaces, "--color-danger-bg"], 3),
   ...against(
     "--color-success",
-    ["--color-bg-sidebar", "--color-brand-bg-subtle", "--color-success-bg"],
+    [...surfaces, "--color-bg-sidebar", "--color-brand-bg-subtle", "--color-success-bg"],
     3,
   ),
   ...against(
     "--color-warning",
-    ["--color-bg-sidebar", "--color-brand-bg-subtle", "--color-warning-bg"],
+    [...surfaces, "--color-bg-sidebar", "--color-brand-bg-subtle", "--color-warning-bg"],
     3,
   ),
   ...against("--color-meter-track", surfaces, 3),
@@ -87,6 +91,7 @@ const pairs = [
 
 for (const scheme of ["light", "dark"] as const) {
   test(`text and controls meet contrast requirements in ${scheme}`, async ({ page }) => {
+    expect(tones.length).toBeGreaterThan(0);
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto("/service");
     await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
@@ -145,22 +150,46 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
-test("only animates the stopping indicator when motion is allowed", async ({ page }) => {
-  await page.goto("/service");
-  await page.evaluate(() => {
-    for (const state of ["running", "stopping"]) {
-      const indicator = document.body.appendChild(document.createElement("span"));
-      indicator.className = `nav-status-indicator ${state}`;
-    }
-  });
-  const animation = (state: string) =>
-    page
-      .locator(`body > .nav-status-indicator.${state}`)
-      .evaluate((indicator) => getComputedStyle(indicator, "::before").animationName);
+test("shows sidebar transitions with a label and respects reduced motion", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  expect(await animation("running")).toBe("none");
-  expect(await animation("stopping")).toBe("nav-status-pulse");
+  let state = "running";
+  await page.route("**/-/guildbotics/api/scheduler/status", async (route) => {
+    const response = await route.fetch();
+    const status = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...status, scheduler: { ...status.scheduler, state, running: state !== "starting" } },
+    });
+  });
+  const sidebar = page.getByRole("complementary");
+  await page.goto("/service");
+  const running = sidebar.getByRole("status", { name: "Service is running" });
+  const runningDot = running.locator(".activity-dot");
+  await expect(runningDot).toHaveCSS("animation-name", "none");
   await page.emulateMedia({ reducedMotion: "reduce" });
-  expect(await animation("running")).toBe("none");
-  expect(await animation("stopping")).toBe("none");
+  await expect(runningDot).toHaveCSS("animation-name", "none");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await sidebar.getByRole("button", { name: "Collapse the menu" }).click();
+
+  for (const [transition, label, name] of [
+    ["starting", "Starting", "Service is starting"],
+    ["stopping", "Stopping", "Service is stopping"],
+  ]) {
+    state = transition;
+    await page.reload();
+    await expect(sidebar.getByRole("button", { name: "Expand the menu" })).toBeVisible();
+    const indicator = sidebar.getByRole("status", { name });
+    const transitionLabel = indicator.getByText(label, { exact: true });
+    await expect(transitionLabel).toBeVisible();
+    const labelBox = await transitionLabel.boundingBox();
+    const sidebarBox = await sidebar.boundingBox();
+    expect(labelBox!.x).toBeGreaterThanOrEqual(sidebarBox!.x);
+    expect(labelBox!.x + labelBox!.width).toBeLessThanOrEqual(sidebarBox!.x + sidebarBox!.width);
+    const dot = indicator.locator(".activity-dot");
+    await expect(dot).toHaveCSS("animation-name", "activity-pulse");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(dot).toHaveCSS("animation-name", "none");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+  }
 });

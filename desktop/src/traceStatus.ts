@@ -11,9 +11,6 @@ export function traceStatusColor(status: string): Tone {
   if (status === "retry_scheduled" || status === "awaiting_checks") {
     return "warning";
   }
-  if (status === "running") {
-    return "info";
-  }
   return "neutral";
 }
 
