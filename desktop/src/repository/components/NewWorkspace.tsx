@@ -54,7 +54,7 @@ export function NewWorkspaceModal({ opened, onClose }: { opened: boolean; onClos
             <Button variant="default" onClick={onClose}>
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={create.isPending || !name.trim()}>
+            <Button variant="filled" type="submit" disabled={create.isPending || !name.trim()}>
               {t("workspace.create")}
             </Button>
           </Group>

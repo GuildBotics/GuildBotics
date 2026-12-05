@@ -193,6 +193,7 @@ export function NewTicketModal({
               {t("common.cancel")}
             </Button>
             <Button
+              variant="filled"
               type="submit"
               disabled={create.isPending || uploading || !current.title.trim() || !repo}
             >

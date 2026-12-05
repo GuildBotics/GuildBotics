@@ -210,7 +210,7 @@ export function PickupPanel({
         title={t("pickup.title")}
         action={
           <ActionIcon
-            variant="subtle"
+            variant="default"
             color="neutral"
             size="sm"
             aria-label={t("pickup.close")}

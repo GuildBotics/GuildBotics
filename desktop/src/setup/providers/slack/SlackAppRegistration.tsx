@@ -124,7 +124,7 @@ export function SlackAppRegistrationPanel({ defaultAppName, memberKey = "" }: Pr
               href={registration.registration_url}
               target="_blank"
               rel="noopener noreferrer"
-              variant="subtle"
+              variant="default"
               size="compact-sm"
             >
               {t("setup.members.slackAppRegistration.reopen")}
@@ -134,7 +134,7 @@ export function SlackAppRegistrationPanel({ defaultAppName, memberKey = "" }: Pr
               href={registration.app_directory_url}
               target="_blank"
               rel="noopener noreferrer"
-              variant="subtle"
+              variant="default"
               size="compact-sm"
             >
               {t("setup.members.slackAppRegistration.openAppList")}

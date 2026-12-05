@@ -57,10 +57,14 @@ for (const width of [1440, 1024]) {
       mask: [page.locator(".secret, .mantine-PasswordInput-input")],
     };
     if (screenshotDir) {
-      await page.screenshot({
-        path: join(screenshotDir, `releases-${width}.png`),
-        ...screenshotOptions,
-      });
+      for (const scheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.screenshot({
+          path: join(screenshotDir, `releases-${width}-${scheme}.png`),
+          ...screenshotOptions,
+        });
+      }
+      await page.emulateMedia({ colorScheme: "light" });
     }
 
     const sizes = await page.locator(".release-list").evaluateAll((lists) => {

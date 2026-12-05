@@ -216,6 +216,7 @@ export function TicketView({
               )}
             </Group>
             {updateError("state")}
+            {remove.dialog}
             {remove.error && <ErrorMessage error={remove.error} />}
           </Stack>
         }
@@ -523,7 +524,7 @@ function UpstreamIssueField({
             </Text>
           )}
           <ActionIcon
-            variant="subtle"
+            variant="default"
             color="gray"
             size="sm"
             aria-label={t("ticket.editUpstreamIssue")}
@@ -559,7 +560,7 @@ function UpstreamIssueField({
           <Button size="xs" variant="default" onClick={() => setEditing(null)}>
             {t("common.cancel")}
           </Button>
-          <Button size="xs" type="submit" disabled={pending}>
+          <Button variant="filled" size="xs" type="submit" disabled={pending}>
             {t("common.save")}
           </Button>
         </Group>

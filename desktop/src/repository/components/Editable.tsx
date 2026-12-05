@@ -72,7 +72,7 @@ export function EditableTitle({
         <Button variant="default" onClick={() => setEditing(null)}>
           {t("common.cancel")}
         </Button>
-        <Button type="submit" disabled={pending || !editing.title.trim()}>
+        <Button variant="filled" type="submit" disabled={pending || !editing.title.trim()}>
           {t("common.save")}
         </Button>
       </Group>
@@ -84,7 +84,7 @@ export function EditableTitle({
 /** The pencil of a body's header strip. */
 export function EditPencil({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <ActionIcon variant="subtle" color="gray" ml="auto" aria-label={label} onClick={onClick}>
+    <ActionIcon variant="default" color="gray" ml="auto" aria-label={label} onClick={onClick}>
       <Pencil size={16} />
     </ActionIcon>
   );
@@ -136,7 +136,7 @@ export function BodyEditor({
           <Button variant="default" onClick={onCancel} disabled={pending}>
             {t("common.cancel")}
           </Button>
-          <Button type="submit" disabled={blocked}>
+          <Button variant="filled" type="submit" disabled={blocked}>
             {t("common.save")}
           </Button>
         </Group>

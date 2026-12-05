@@ -4,6 +4,7 @@ import { Pencil, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { tickets } from "../../api/endpoints";
 import type { Comment, MemberKind } from "../../api/types";
+import { useConfirmation } from "../../components/Confirmation";
 import { CommentView, ErrorMessage, type OnReact } from "../../components/common";
 import { BodyEditor } from "../../components/Editable";
 import { Markdown } from "../../components/Markdown";
@@ -28,6 +29,7 @@ export function TicketComment({
   reactionError: unknown;
 }) {
   const t = useT();
+  const { ask, dialog } = useConfirmation();
   const client = useQueryClient();
   const me = useSession().data?.me;
   const allowed = me?.kind === "owner" || me?.name.toLowerCase() === comment.author.toLowerCase();
@@ -55,7 +57,7 @@ export function TicketComment({
         !editing && (
           <Group gap={4} ml="auto">
             <ActionIcon
-              variant="subtle"
+              variant="default"
               color="gray"
               aria-label={t("comment.edit")}
               disabled={change.isPending}
@@ -67,12 +69,17 @@ export function TicketComment({
               <Pencil size={16} />
             </ActionIcon>
             <ActionIcon
-              variant="subtle"
-              color="red"
+              variant="default"
+              color="danger"
               aria-label={t("comment.delete")}
               disabled={change.isPending}
               onClick={() => {
-                if (window.confirm(t("comment.confirmDelete"))) change.mutate(null);
+                ask({
+                  label: t("comment.delete"),
+                  message: t("comment.confirmDelete"),
+                  onConfirm: () => change.mutate(null),
+                  danger: true,
+                });
               }}
             >
               <Trash2 size={16} />
@@ -81,6 +88,7 @@ export function TicketComment({
         )
       }
     >
+      {dialog}
       {editing ? (
         <BodyEditor
           value={comment.body}

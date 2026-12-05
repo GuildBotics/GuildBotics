@@ -2,7 +2,7 @@ import { en } from "../i18n/en";
 import { ja } from "../i18n/ja";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { fakeApi, json, ME, renderApp, SESSION } from "../test/fakeApi";
 import { fill } from "../../test/fill";
 import { choose } from "../test/mantine";
@@ -240,15 +240,22 @@ describe("settings", () => {
         return json(200, current);
       },
     });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
     const user = userEvent.setup();
     renderApp("/settings/repositories");
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     await user.click(screen.getByRole("button", { name: "Archive" }));
-    expect(confirm).toHaveBeenCalledWith("Archive acme/demo?");
+    expect(await screen.findByRole("dialog", { name: "Archive" })).toHaveTextContent(
+      "Archive acme/demo?",
+    );
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }),
+    );
     // Declined, nothing is sent.
     expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Archive" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Archive" }),
+    );
     // The row stays, marked; its editor offers only to unarchive.
     const row = (await screen.findByText("Archived")).closest('[role="listitem"]') as HTMLElement;
     expect(within(row).getByText("acme/demo")).toBeInTheDocument();
@@ -263,7 +270,6 @@ describe("settings", () => {
     expect(within(row).getByRole("tab", { name: "Basics" })).toBeInTheDocument();
     // The editor starts from the unarchived revision, not the one it was opened at.
     expect(within(row).queryByText(en["settings.changedElsewhere"])).not.toBeInTheDocument();
-    confirm.mockRestore();
   });
 
   it("saves a repository's branches, CI and approvals, and labels with the revision the form was filled from", async () => {

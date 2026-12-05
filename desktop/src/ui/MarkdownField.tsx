@@ -158,7 +158,7 @@ export function MarkdownField({
             <Button
               {...p}
               size="compact-xs"
-              variant="subtle"
+              variant="default"
               color="gray"
               leftSection={<ImagePlus size={14} />}
             >

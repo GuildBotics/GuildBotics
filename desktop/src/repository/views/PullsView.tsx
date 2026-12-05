@@ -187,7 +187,7 @@ export function PullsView({ workspace, repo }: { workspace: string; repo: string
         {list.data && list.error && <ErrorMessage error={list.error} />}
         {list.hasNextPage && (
           <Button
-            variant="light"
+            variant="default"
             mt="sm"
             loading={list.isFetching}
             onClick={() => void list.fetchNextPage()}

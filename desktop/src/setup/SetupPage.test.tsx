@@ -2241,7 +2241,6 @@ describe("MembersSection", () => {
     } else {
       vi.mocked(getTeam).mockRejectedValue(new Error("unreadable"));
     }
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderSetupPage("/setup?section=members", false, true, "demo");
 
     const others = await screen.findByRole("list", { name: "Members outside this workspace" });
@@ -2249,6 +2248,8 @@ describe("MembersSection", () => {
     expect(owner).toHaveTextContent("Owner");
     await user.click(within(bob).getByRole("button", { name: "Edit" }));
     await user.click(await within(bob).findByRole("button", { name: "Revoke" }));
+    const dialog = await screen.findByRole("dialog", { name: "Revoke" });
+    await user.click(within(dialog).getByRole("button", { name: "Revoke" }));
     await waitFor(() =>
       expect(fake.calls("DELETE", "/api/v1/members/bob/tokens/tok1")).toHaveLength(1),
     );

@@ -1,4 +1,4 @@
-import { Alert, Badge, Button } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, CloseButton } from "@mantine/core";
 import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
@@ -78,32 +78,39 @@ describe("app theme", () => {
     expect(style.getPropertyValue("--badge-bg")).toBe("var(--mantine-color-gray-light)");
   });
 
-  it("outlines a light danger button and fills a filled one with the danger tokens", () => {
+  it("uses the same danger outline for text and icon actions and keeps other actions neutral", () => {
     renderThemed(
       <>
-        <Button color="danger" variant="light">
-          Delete
-        </Button>
-        <Button color="danger">Force quit</Button>
-        <Button color="danger" variant="default">
-          Discard
-        </Button>
+        <Button color="danger">Delete</Button>
+        <ActionIcon color="danger" aria-label="Remove">
+          <span />
+        </ActionIcon>
+        <Button>Close</Button>
+        <CloseButton aria-label="Dismiss" />
+        <Button variant="filled">Save</Button>
       </>,
     );
 
-    const light = rootStyle("Delete", ".mantine-Button-root");
-    expect(light.getPropertyValue("--button-bg")).toBe("transparent");
-    expect(light.getPropertyValue("--button-color")).toBe("var(--color-danger)");
-    expect(light.getPropertyValue("--button-bd")).toBe("1px solid var(--color-danger-border)");
-    expect(light.getPropertyValue("--button-hover")).toBe("var(--color-danger-bg)");
+    for (const [name, selector, prefix] of [
+      ["Delete", ".mantine-Button-root", "--button"],
+      ["Remove", ".mantine-ActionIcon-root", "--ai"],
+    ]) {
+      const style = screen.getByRole("button", { name }).closest<HTMLElement>(selector)!.style;
+      expect(style.getPropertyValue(prefix + "-bg")).toBe("transparent");
+      expect(style.getPropertyValue(prefix + "-color")).toBe("var(--color-danger-text)");
+      expect(style.getPropertyValue(prefix + "-bd")).toBe("1px solid var(--color-danger-text)");
+      expect(style.getPropertyValue(prefix + "-hover")).toBe("var(--color-danger-bg)");
+    }
 
-    const filled = rootStyle("Force quit", ".mantine-Button-root");
-    expect(filled.getPropertyValue("--button-bg")).toBe("var(--color-danger)");
-    expect(filled.getPropertyValue("--button-color")).toBe("var(--mantine-color-white)");
-    expect(filled.getPropertyValue("--button-hover")).toBe("var(--literal-red-700)");
-
-    const other = rootStyle("Discard", ".mantine-Button-root");
-    expect(other.getPropertyValue("--button-bg")).not.toContain("--color-danger");
+    const close = rootStyle("Close", ".mantine-Button-root");
+    expect(close.getPropertyValue("--button-bd")).toBe("1px solid var(--color-text-muted)");
+    expect(screen.getByRole("button", { name: "Dismiss" })).toHaveStyle({
+      borderWidth: "1px",
+      borderStyle: "solid",
+    });
+    const save = rootStyle("Save", ".mantine-Button-root");
+    expect(save.getPropertyValue("--button-bg")).toBe("var(--color-primary-button-bg)");
+    expect(save.getPropertyValue("--button-color")).toBe("var(--color-primary-button-text)");
   });
 
   it.each(TONES)("draws a %s alert, its left line, and its icon in its tone", (tone) => {

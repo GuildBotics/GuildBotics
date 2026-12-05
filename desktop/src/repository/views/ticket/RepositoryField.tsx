@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
 import type { Ticket } from "../../api/types";
+import { useConfirmation } from "../../components/Confirmation";
 import { ErrorMessage, Refusal } from "../../components/common";
 import { useT } from "../../i18n";
 import { useWorkspaceRepos } from "../../query/hooks";
@@ -24,11 +25,12 @@ export function RepositoryField({
   onMoved: (moved: Ticket) => void;
 }) {
   const t = useT();
+  const { ask, dialog } = useConfirmation();
   const client = useQueryClient();
   const { repos: choices } = useWorkspaceRepos(ticket.repository.split("/")[0]);
   const move = useMutation({
-    mutationFn: (repository: string) =>
-      api.tickets.move(ticket.repository, ticket.key, { repository, revision: ticket.revision }),
+    mutationFn: (target: { repository: string; revision: number }) =>
+      api.tickets.move(ticket.repository, ticket.key, target),
     onSuccess: (res) => onMoved(res.ticket),
     onSettled: () => void client.invalidateQueries({ queryKey: ["board"] }),
   });
@@ -44,11 +46,17 @@ export function RepositoryField({
         ? [t("ticket.moveDropsLabels", { repository: to.path, labels: dropped.join(", ") })]
         : []),
     ].join("\n\n");
-    if (window.confirm(message)) move.mutate(to.path);
+    ask({
+      label: t("ticket.move"),
+      message,
+      onConfirm: () => move.mutate({ repository: to.path, revision: ticket.revision }),
+      danger: dropped.length > 0,
+    });
   };
   const refusal = REFUSALS.find((code) => isApiError(move.error, code));
   return (
     <Stack gap={6}>
+      {dialog}
       <Select
         label={t("ticket.repository")}
         value={ticket.repository}

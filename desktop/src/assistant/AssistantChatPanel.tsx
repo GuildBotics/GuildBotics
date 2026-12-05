@@ -159,6 +159,7 @@ export function AssistantChatPanel({
           onChange={(event) => setInput(event.currentTarget.value)}
         />
         <Button
+          variant="filled"
           type="submit"
           leftSection={<Send size={15} />}
           loading={pending}

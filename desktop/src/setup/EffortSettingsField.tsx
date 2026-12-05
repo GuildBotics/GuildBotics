@@ -304,7 +304,7 @@ export function EffortSettingsField({
             </Text>
           ))}
         </Stack>
-        <Button size="compact-xs" variant="subtle" mt={6} onClick={() => setCustomizing(true)}>
+        <Button size="compact-xs" variant="default" mt={6} onClick={() => setCustomizing(true)}>
           {t("setup.intelligence.effort.customize")}
         </Button>
       </Box>
@@ -360,7 +360,7 @@ export function EffortSettingsField({
         />
       )}
       {fields.length > 0 ? (
-        <Button size="compact-xs" variant="subtle" mt={6} onClick={() => setShowJson(!showJson)}>
+        <Button size="compact-xs" variant="default" mt={6} onClick={() => setShowJson(!showJson)}>
           {showJson
             ? t("setup.intelligence.effort.showFields")
             : t("setup.intelligence.effort.showJson")}

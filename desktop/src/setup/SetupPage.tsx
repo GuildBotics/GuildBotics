@@ -929,6 +929,7 @@ function SetupStatusBanner({
         <Group justify="flex-end" mt="sm">
           {initialProgress.ready ? (
             <Button
+              variant="filled"
               leftSection={<Save size={16} />}
               loading={creating}
               onClick={() => void onCreateInitial()}
@@ -1287,7 +1288,7 @@ function IntelligenceSection({
                 <Popover position="bottom" withArrow shadow="md" trapFocus>
                   <Popover.Target>
                     <ActionIcon
-                      variant="subtle"
+                      variant="default"
                       color="neutral"
                       size="sm"
                       aria-label={t("setup.intelligence.apiKeyButtonLabel", {
@@ -1498,7 +1499,12 @@ function AgentEnvironmentSection({
             draft && (
               <Group gap="xs" align="center" justify="flex-end">
                 {mutation.isSuccess && <Notice>{t("setup.save.saved")}</Notice>}
-                <Button size="xs" loading={mutation.isPending} onClick={() => void save()}>
+                <Button
+                  variant="filled"
+                  size="xs"
+                  loading={mutation.isPending}
+                  onClick={() => void save()}
+                >
                   {t("setup.save.action")}
                 </Button>
               </Group>
@@ -2498,7 +2504,7 @@ function IntelligenceEditor({
         {assignment && !isBrainFeatureLocked(name) ? (
           <ActionIcon
             color="danger"
-            variant="subtle"
+            variant="default"
             onClick={() => handleDeleteBrain(index)}
             mb="xs"
           >
@@ -2605,7 +2611,7 @@ function IntelligenceEditor({
                   </Text>
                   <Button
                     size="xs"
-                    variant="light"
+                    variant="default"
                     leftSection={<Plus size={14} />}
                     onClick={handleAddBrain}
                   >
@@ -2630,7 +2636,7 @@ function IntelligenceEditor({
                   </Text>
                   <Button
                     size="xs"
-                    variant="light"
+                    variant="default"
                     leftSection={<Plus size={14} />}
                     onClick={handleAddLlmSlot}
                   >
@@ -2674,7 +2680,7 @@ function IntelligenceEditor({
                             {!isModelSlotLocked(slotKey) ? (
                               <ActionIcon
                                 color="danger"
-                                variant="subtle"
+                                variant="default"
                                 onClick={() => handleDeleteLlmSlot(slotKey)}
                                 mb="xs"
                               >
@@ -2733,7 +2739,7 @@ function IntelligenceEditor({
                   </Text>
                   <Button
                     size="xs"
-                    variant="light"
+                    variant="default"
                     leftSection={<Plus size={14} />}
                     onClick={handleAddCliSlot}
                   >
@@ -2772,7 +2778,7 @@ function IntelligenceEditor({
                               {!isCliSlotLocked(slotKey) ? (
                                 <ActionIcon
                                   color="danger"
-                                  variant="subtle"
+                                  variant="default"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     handleDeleteCliSlot(slotKey);
@@ -3680,7 +3686,7 @@ function MembersSection({
                   aria-label={t("setup.members.chatChannelRemove")}
                   color="danger"
                   mt={25}
-                  variant="subtle"
+                  variant="default"
                   onClick={() => removeChatChannel(index)}
                 >
                   <Trash2 size={16} />
@@ -4015,7 +4021,7 @@ function MembersSection({
                 <Stack gap="xs">
                   <Text size="sm">{t("setup.members.changedBody")}</Text>
                   <Button
-                    variant="light"
+                    variant="default"
                     size="xs"
                     loading={memberConfigMutation.isPending}
                     onClick={() => {
@@ -4567,6 +4573,7 @@ function MembersSection({
                     <Group gap="xs">
                       <Button
                         variant="default"
+                        color="danger"
                         loading={deleteMemberMutation.isPending && deleteConfirm === "remove"}
                         disabled={memberFormBusy}
                         onClick={() => setDeleteConfirm("remove")}
@@ -4606,6 +4613,7 @@ function MembersSection({
                     </Text>
                   ) : null}
                   <Button
+                    variant="filled"
                     loading={
                       savingMember || addMemberMutation.isPending || updateMemberMutation.isPending
                     }
@@ -4839,7 +4847,7 @@ function PatrolSettingsEditor({
                     <ActionIcon
                       aria-label={t("setup.members.patrol.removeSchedule")}
                       color="danger"
-                      variant="subtle"
+                      variant="default"
                       onClick={() =>
                         onScheduledCommandsChange(
                           scheduledCommands.filter((command) => command.id !== draft.id),
@@ -5079,7 +5087,7 @@ function CommandOptionSummary({ option }: { option: CommandOption }) {
           <ActionIcon
             aria-label={t("commands.copyScriptPath")}
             size="sm"
-            variant="subtle"
+            variant="default"
             onClick={() => void navigator.clipboard?.writeText(option.path).catch(console.error)}
           >
             <Copy size={14} />
@@ -5313,7 +5321,7 @@ function SectionSaveControl({ state, saving, onSave }: SectionSave) {
           {t(`setup.save.${state}`)}
         </Badge>
       ) : null}
-      <Button loading={saving} onClick={onSave} size="xs">
+      <Button variant="filled" loading={saving} onClick={onSave} size="xs">
         {t("setup.save.action")}
       </Button>
     </Group>
@@ -5443,7 +5451,7 @@ function DefaultableLabel({
         ) : null}
       </Text>
       <Tooltip label={tooltip} withArrow>
-        <ActionIcon variant="subtle" size="sm" onClick={onApply} aria-label={tooltip}>
+        <ActionIcon variant="default" size="sm" onClick={onApply} aria-label={tooltip}>
           <WandSparkles size={14} />
         </ActionIcon>
       </Tooltip>
@@ -6340,6 +6348,7 @@ function VerificationSection({
             {t("overview.configuration")}
           </Text>
           <Button
+            variant="filled"
             loading={diagnosticsMutation.isPending}
             onClick={() => diagnosticsMutation.mutate()}
           >
