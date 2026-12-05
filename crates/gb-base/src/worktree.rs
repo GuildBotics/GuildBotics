@@ -85,10 +85,12 @@ fn git(root: &Path, global: &Path, args: &[OsString]) -> Result<BTreeSet<PathBuf
 }
 
 /// Select files without user/system Git configuration or inherited Git environment.
-/// A gitfile at the root deliberately does not enable repository filtering.
+/// A gitfile at the root, as in a linked worktree, selects with the repository it names.
 pub fn list(root: &Path, excluded: &[String]) -> Result<Manifest> {
     let dir = crate::host_path::open_directory(root, false)?;
-    let repository = dir.symlink_metadata(".git").is_ok_and(|m| m.is_dir());
+    let repository = dir
+        .symlink_metadata(".git")
+        .is_ok_and(|m| m.is_dir() || m.is_file());
     let mut ignored = BTreeSet::new();
     if repository {
         let global = tempfile::NamedTempFile::new()?;
@@ -211,14 +213,23 @@ mod tests {
 
     #[test]
     fn invalid_repository_is_an_error_instead_of_an_unfiltered_copy() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir(root.path().join(".git")).unwrap();
-        assert!(
-            list(root.path(), &[])
-                .unwrap_err()
-                .to_string()
-                .contains("git ls-files")
-        );
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::create_dir(directory.path().join(".git")).unwrap();
+        let gitfile = tempfile::tempdir().unwrap();
+        let nowhere = gitfile.path().join("nowhere");
+        std::fs::write(
+            gitfile.path().join(".git"),
+            format!("gitdir: {}\n", nowhere.display()),
+        )
+        .unwrap();
+        for root in [directory.path(), gitfile.path()] {
+            assert!(
+                list(root, &[])
+                    .unwrap_err()
+                    .to_string()
+                    .contains("git ls-files")
+            );
+        }
     }
 
     fn fixture_git(root: &Path, args: &[&str]) -> String {
@@ -281,19 +292,50 @@ mod tests {
     }
 
     #[test]
-    fn a_gitfile_does_not_enable_ignore_filtering() {
-        let root = tempfile::tempdir().unwrap();
-        files(
-            root.path(),
+    fn a_linked_worktree_selects_like_a_repository_directory() {
+        let temporary = tempfile::tempdir().unwrap();
+        let (base, linked) = (
+            temporary.path().join("base"),
+            temporary.path().join("linked"),
+        );
+        std::fs::create_dir(&base).unwrap();
+        fixture_git(&base, &["init", "-q"]);
+        files(&base, &[(".gitignore", "target/\n"), ("a.txt", "a")]);
+        fixture_git(&base, &["add", "."]);
+        fixture_git(
+            &base,
             &[
-                (".git", "gitdir: /elsewhere\n"),
-                (".gitignore", "build/\n"),
-                ("build/a", "a"),
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+                "commit",
+                "-q",
+                "-m",
+                "fixture",
             ],
         );
-        let manifest = list(root.path(), &[]).unwrap();
-        assert!(!manifest.repository);
-        assert_eq!(manifest.files, [".gitignore", "build/a"]);
+        fixture_git(
+            &base,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "linked",
+                linked.to_str().unwrap(),
+            ],
+        );
+        for root in [&base, &linked] {
+            files(root, &[("target/built", "b"), ("new.txt", "n")]);
+        }
+        let (directory, gitfile) = (list(&base, &[]).unwrap(), list(&linked, &[]).unwrap());
+        assert!(gitfile.repository);
+        assert_eq!(gitfile.files, [".gitignore", "a.txt", "new.txt"]);
+        assert_eq!(
+            (gitfile.directories, gitfile.files),
+            (directory.directories, directory.files)
+        );
     }
 
     #[test]

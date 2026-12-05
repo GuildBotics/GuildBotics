@@ -402,3 +402,12 @@ def test_guest_copy_obeys_manifest_without_asking_git(tmp_path: Path) -> None:
         "selected.log"
     ]
     assert not (destination / "not-selected").exists()
+
+
+def test_a_gitfile_root_gets_no_gitfile_git_cannot_follow(tmp_path: Path) -> None:
+    """The host selects a linked worktree as a repository, but its gitdir is
+    not in the microVM: a gitfile naming another gitfile would not open."""
+    source = _tree(tmp_path / "source", {".git": "gitdir: /elsewhere\n", "a": "a"})
+    destination = tmp_path / "copy"
+    _copied(source, destination, ["a"], repository=True)
+    assert not (destination / ".git").exists()
