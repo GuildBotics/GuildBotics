@@ -361,6 +361,12 @@ type PersonProps = Omit<MemberAvatarProps, "decorative"> & {
   badge?: ReactNode;
 };
 
+/**
+ * A person, given by account name: shown by display name, by account name only
+ * when there is none, and the service's own actor as GuildBotics. `iconOnly`
+ * shows just the avatar where the person supplements the row; its description
+ * then gives "display name (account name)".
+ */
 export function Person(props: PersonProps) {
   return props.avatarUrl === undefined ? (
     <RepositoryPerson {...props} />
