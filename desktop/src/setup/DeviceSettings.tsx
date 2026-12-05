@@ -1,6 +1,6 @@
+import { StateBadge } from "../repository/components/common";
 import {
   Alert,
-  Badge,
   Button,
   Card,
   Code,
@@ -127,7 +127,7 @@ function RegisteredWorkspacesCard() {
           <Group key={path} justify="space-between">
             <Code style={{ overflowWrap: "anywhere" }}>{path}</Code>
             {path === config.data?.workspace ? (
-              <Badge>{t("setup.device.registeredWorkspaces.active")}</Badge>
+              <StateBadge>{t("setup.device.registeredWorkspaces.active")}</StateBadge>
             ) : null}
             <Button
               size="xs"

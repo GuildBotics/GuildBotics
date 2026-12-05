@@ -20,7 +20,6 @@ import {
   ActionIcon,
   Alert,
   Anchor,
-  Badge,
   Button,
   Card,
   CopyButton,
@@ -147,6 +146,7 @@ import {
   tracePresentationTone,
 } from "./tracePresentation";
 import { isTerminalTraceStatus, traceStatusColor } from "./traceStatus";
+import { ActivityIndicator, type ActivityState } from "./ui/ActivityIndicator";
 const EXECUTION_LIMIT = 200;
 const MEMORY_EVENT_LIMIT = 500;
 const MEMORY_FILTER_ALL = "__all__";
@@ -160,7 +160,7 @@ const WORKSPACE_PAGES = new Set([
 ]);
 type DiagnosticsTab = "executions" | "memory" | "settings";
 const DIAGNOSTICS_TABS = new Set<DiagnosticsTab>(["executions", "memory", "settings"]);
-type NavRuntimeState = "running" | "stopping" | "stopped";
+type NavRuntimeState = ActivityState | "stopped";
 
 type MemoryEventFocus = {
   docId: string;
@@ -696,13 +696,12 @@ function NavStatusIndicator({ state, label }: { state: NavRuntimeState; label: s
     return null;
   }
   return (
-    <span
-      aria-label={label}
-      className={`nav-status-indicator ${state}`}
-      role="status"
-      title={label}
-    >
-      {state === "stopping" && <span aria-hidden="true">{t("app.navStatus.stopping")}</span>}
+    <span className="nav-status-indicator" role="status" aria-label={label}>
+      <ActivityIndicator
+        state={state}
+        label={state === "running" ? label : t(`overview.runtimeStates.${state}`)}
+        compact="decorative"
+      />
     </span>
   );
 }
@@ -713,6 +712,9 @@ function serviceRuntimeNavState(status: RuntimeStatus | undefined): NavRuntimeSt
   }
   if (runtimeUnitsStopping(status)) {
     return "stopping";
+  }
+  if (status.scheduler.state === "starting" || status.events.state === "starting") {
+    return "starting";
   }
   const nonManualWorkRunning = (status.active_works ?? []).some((work) => work.source !== "manual");
   if (status.scheduler.running || status.events.running || nonManualWorkRunning) {
@@ -2044,11 +2046,7 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
                 >
                   <span className="diagnostics-execution-badges">
                     <span>
-                      <StateBadge tone={traceStatusColor(trace.status)}>
-                        {t(`diagnostics.executions.status.${trace.status}`, {
-                          defaultValue: trace.status,
-                        })}
-                      </StateBadge>
+                      <TraceStatusIndicator status={trace.status} />
                     </span>
                     <span>
                       <StateBadge>{traceSourceLabel(t, trace.source || "unknown")}</StateBadge>
@@ -2130,11 +2128,7 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
                   }
                 />
                 <Group gap="xs">
-                  <StateBadge tone={traceStatusColor(selectedSummary.status)}>
-                    {t(`diagnostics.executions.status.${selectedSummary.status}`, {
-                      defaultValue: selectedSummary.status,
-                    })}
-                  </StateBadge>
+                  <TraceStatusIndicator status={selectedSummary.status} />
                   <StateBadge>
                     {isComposite
                       ? t("diagnostics.executions.compositeBadge")
@@ -2440,8 +2434,11 @@ function diagnosticsRecordLabel(t: TFunction, record: TraceRecord) {
 
 function RecordBadge({ record }: { record: TraceRecord }) {
   const { t } = useTranslation();
-  const tone = record.kind === "memory" ? "neutral" : tracePresentationTone(record.presentation);
-  return <StateBadge tone={tone}>{diagnosticsRecordLabel(t, record)}</StateBadge>;
+  const tone = tracePresentationTone(record.presentation);
+  const attention = tone === "warning" || tone === "danger";
+  return (
+    <StateBadge tone={attention ? tone : "neutral"}>{diagnosticsRecordLabel(t, record)}</StateBadge>
+  );
 }
 
 function TraceRecordDrawer({
@@ -3299,15 +3296,21 @@ function ActiveWorkNotice({
 
 function RuntimeStateBadge({ state }: { state: RuntimeUnitStatus["state"] }) {
   const { t } = useTranslation();
-  const tone =
-    state === "running"
-      ? "success"
-      : state === "failed"
-        ? "danger"
-        : state === "stopped"
-          ? "neutral"
-          : "warning";
-  return <StateBadge tone={tone}>{t(`overview.runtimeStates.${state}`)}</StateBadge>;
+  const label = t(`overview.runtimeStates.${state}`);
+  if (state === "stopped" || state === "failed") {
+    return <StateBadge tone={state === "failed" ? "danger" : "neutral"}>{label}</StateBadge>;
+  }
+  return <ActivityIndicator state={state} label={label} />;
+}
+
+function TraceStatusIndicator({ status }: { status: string }) {
+  const { t } = useTranslation();
+  const label = t(`diagnostics.executions.status.${status}`, { defaultValue: status });
+  return status === "running" ? (
+    <ActivityIndicator state={status} label={label} />
+  ) : (
+    <StateBadge tone={traceStatusColor(status)}>{label}</StateBadge>
+  );
 }
 
 export function isStopTimeoutPending(unit: RuntimeUnitStatus | undefined) {
@@ -3397,11 +3400,7 @@ export function CommandRunDetails({
     <>
       <Stack className="command-run-details">
         <div className="command-run-meta">
-          <Badge color={traceStatusColor(summary.status)} variant="light">
-            {t(`diagnostics.executions.status.${summary.status}`, {
-              defaultValue: summary.status,
-            })}
-          </Badge>
+          <TraceStatusIndicator status={summary.status} />
           <span>{summary.command}</span>
           <span>{summary.person_id || t("commands.defaultPerson")}</span>
         </div>

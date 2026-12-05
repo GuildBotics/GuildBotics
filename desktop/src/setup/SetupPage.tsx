@@ -1,6 +1,13 @@
 import { href as repositoryHref, workspacePath, type Route } from "../repository/router/routes";
 import { useT } from "../repository/i18n";
-import { ErrorMessage, Loading, Notice, Person, Refusal } from "../repository/components/common";
+import {
+  ErrorMessage,
+  Loading,
+  Notice,
+  Person,
+  Refusal,
+  StateBadge,
+} from "../repository/components/common";
 import { useMembers } from "../repository/query/hooks";
 import { keys as hostKeys } from "../repository/query/keys";
 import {
@@ -955,13 +962,7 @@ function SetupStatusBanner({
     );
   }
 
-  if (status.ready) {
-    return (
-      <Alert color="success" icon={<Check size={18} />} title={t("setup.status.readyTitle")}>
-        {t("setup.status.readyMessage")}
-      </Alert>
-    );
-  }
+  if (status.ready) return null;
   return (
     <Card withBorder radius="md" p="md" className="guide-banner">
       <Group justify="space-between" wrap="nowrap">
@@ -1074,9 +1075,7 @@ function SetupSectionNav({
 
 function StatusIcon({ ok }: { ok: boolean }) {
   return ok ? (
-    <ThemeIcon color="success" radius="xl" size={22}>
-      <Check size={14} />
-    </ThemeIcon>
+    <Check size={18} aria-hidden />
   ) : (
     <ThemeIcon color="warning" radius="xl" size={22}>
       <CircleAlert size={14} />
@@ -1765,11 +1764,11 @@ function OptionCard({
             userSelect: "none",
             color:
               statusTone === "neutral"
-                ? "var(--color-text-muted)"
+                ? "var(--color-text-subtle)"
                 : `var(--color-${statusTone}-text)`,
           }}
         >
-          <i />
+          {statusTone !== "neutral" && <i />}
           {statusText}
         </span>
         {detail ? <span id={detailId}>{detail}</span> : null}
@@ -1819,7 +1818,7 @@ function DefaultProviderCards({
             label={option.label}
             active={isActive(option.provider)}
             enabled={available}
-            statusTone={available ? "success" : "danger"}
+            statusTone={available ? "neutral" : "danger"}
             statusText={
               available
                 ? t("setup.intelligence.apiKeyConfigured")
@@ -3928,9 +3927,7 @@ function MembersSection({
                 <Group gap="xs" wrap="nowrap" ml="auto">
                   <Group w={72} justify="flex-end" gap="xs" wrap="nowrap">
                     {member.person_id === defaultPersonId ? (
-                      <Badge color="success" variant="light" style={{ flexShrink: 0 }}>
-                        {t("setup.members.defaultPersonBadge")}
-                      </Badge>
+                      <StateBadge>{t("setup.members.defaultPersonBadge")}</StateBadge>
                     ) : null}
                   </Group>
                   <Group w={160} justify="flex-end" gap="xs" wrap="nowrap">
@@ -3947,15 +3944,11 @@ function MembersSection({
                   </Group>
                   <Group w={56} justify="flex-end" gap="xs" wrap="nowrap">
                     {member.person_type !== "human" && (
-                      <Badge
-                        color={member.is_active ? "success" : "neutral"}
-                        variant="light"
-                        style={{ flexShrink: 0 }}
-                      >
+                      <StateBadge>
                         {member.is_active
                           ? t("setup.members.memberActive")
                           : t("setup.members.memberInactive")}
-                      </Badge>
+                      </StateBadge>
                     )}
                   </Group>
                   <Button
@@ -3986,9 +3979,7 @@ function MembersSection({
         {displayedMembers.length > 0 ? (
           <Group justify="space-between">
             {mode === "edit" && editingPersonId ? (
-              <Badge variant="light">
-                {t("setup.members.editingBadge", { id: editingPersonId })}
-              </Badge>
+              <StateBadge>{t("setup.members.editingBadge", { id: editingPersonId })}</StateBadge>
             ) : (
               <span />
             )}
@@ -5060,7 +5051,7 @@ function CommandOptionSummary({ option }: { option: CommandOption }) {
         {option.requirements.map((requirement) => (
           <Badge
             key={requirement.kind}
-            color={requirement.satisfied ? "success" : "warning"}
+            color={requirement.satisfied ? "neutral" : "warning"}
             variant="light"
             title={requirement.message || undefined}
           >
@@ -5157,9 +5148,10 @@ function MemberDiagnosticsPanel({
         </Text>
       ) : null}
       {checks.length > 0 && issues.length === 0 ? (
-        <Alert color="success" title={t("setup.members.diagnostics.ok")}>
+        <Text size="sm" role="status">
+          <span>{t("setup.members.diagnostics.ok")}</span>{" "}
           {t("setup.members.diagnostics.okDescription", { count: checks.length })}
-        </Alert>
+        </Text>
       ) : null}
       {issues.length > 0 ? (
         <Alert
@@ -5296,7 +5288,7 @@ function PanelHeader({
       grow
       title={title}
       description={subtitle}
-      badge={badge ? <Badge>{badge}</Badge> : undefined}
+      badge={badge ? <StateBadge>{badge}</StateBadge> : undefined}
       action={save ? <SectionSaveControl {...save} /> : undefined}
     />
   );
@@ -5320,7 +5312,7 @@ function SectionSaveControl({ state, saving, onSave }: SectionSave) {
     <Group gap="xs" align="center">
       {state === "saved" || state === "error" ? (
         <Badge
-          color={state === "error" ? "danger" : "success"}
+          color={state === "error" ? "danger" : "neutral"}
           variant="light"
           leftSection={<Save size={12} />}
         >
@@ -6285,9 +6277,10 @@ function ScenarioDiagnosticsSummary({
   const issues = checks.filter((check) => check.status !== "ok");
   if (issues.length === 0) {
     return (
-      <Alert color="success" title={t("overview.scenarioDiagnostics.ok")}>
+      <Text size="sm" role="status">
+        <span>{t("overview.scenarioDiagnostics.ok")}</span>{" "}
         {t("overview.scenarioDiagnostics.okDescription", { count: checks.length })}
-      </Alert>
+      </Text>
     );
   }
   return (
@@ -6364,9 +6357,9 @@ function VerificationSection({
         <dl className="status-list">
           <dt>{t("overview.config")}</dt>
           <dd>
-            <Badge color={hasProjectConfig ? "success" : "warning"} variant="light">
+            <StateBadge tone={hasProjectConfig ? "neutral" : "warning"}>
               {hasProjectConfig ? t("overview.ready") : t("overview.missing")}
-            </Badge>
+            </StateBadge>
           </dd>
           <dt>{t("overview.activeMembers")}</dt>
           <dd>{activeMemberCount}</dd>
@@ -6380,9 +6373,7 @@ function VerificationSection({
               <Fragment key={kind}>
                 <dt>{serviceLabels[kind]}</dt>
                 <dd>
-                  <Badge color={name ? "success" : "neutral"} variant="light">
-                    {provider ?? t("overview.disabled")}
-                  </Badge>
+                  <StateBadge>{provider ?? t("overview.disabled")}</StateBadge>
                 </dd>
               </Fragment>
             );

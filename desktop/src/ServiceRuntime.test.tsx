@@ -105,6 +105,34 @@ beforeEach(() => {
 });
 
 describe("Service Runtime screen", () => {
+  it.each(["starting", "running", "stopping", "stopped", "failed"] as const)(
+    "shows the shared activity indicator only while active or transitioning (%s)",
+    async (state) => {
+      const running = state === "running";
+      const transitioning = state === "starting" || state === "stopping";
+      getSchedulerStatusMock.mockResolvedValue(
+        runtimeStatus({
+          scheduler: runtimeUnit("scheduler", { running, state, event_queue_source_enabled: true }),
+          events: runtimeUnit("events", { state, running }),
+        }),
+      );
+
+      renderApp("/service");
+      await screen.findByRole("heading", { name: t("overview.eventsCard.title") });
+      const events = within(panelFor(t("overview.eventsCard.title")));
+      const label = await events.findByText(t(`overview.runtimeStates.${state}`));
+      const dot = label.querySelector(".activity-dot");
+      expect(Boolean(dot)).toBe(running || transitioning);
+      expect(dot?.hasAttribute("data-transition") ?? false).toBe(transitioning);
+
+      const sidebar = screen.getByRole("link", { name: /^Service/ });
+      expect(Boolean(sidebar.querySelector(".activity-dot"))).toBe(running || transitioning);
+      if (transitioning) {
+        expect(within(sidebar).getByText(t(`overview.runtimeStates.${state}`))).toBeVisible();
+      }
+    },
+  );
+
   it("gives each runtime route and independent setting its own card", async () => {
     renderApp("/service");
     await screen.findByRole("heading", { name: t("app.nav.service") });
@@ -215,12 +243,14 @@ describe("Service Runtime screen", () => {
     renderApp("/service");
     await screen.findByRole("heading", { name: t("app.nav.service") });
 
-    expect(
-      await screen.findByRole("status", { name: t("app.navStatus.service.running") }),
-    ).toHaveClass("running");
-    expect(
-      await screen.findByRole("status", { name: t("app.navStatus.commands.running") }),
-    ).toHaveClass("running");
+    for (const name of [t("app.navStatus.service.running"), t("app.navStatus.commands.running")]) {
+      const indicator = await screen.findByRole("status", { name });
+      expect(within(indicator).queryByRole("img")).not.toBeInTheDocument();
+      const dot = indicator.querySelector(".activity-dot:not([data-transition])");
+      expect(dot).toBeVisible();
+      expect(dot).toHaveAttribute("aria-hidden", "true");
+      expect(dot).toHaveAttribute("title", name);
+    }
   });
 
   it("shows the stopping label next to both sidebar indicators", async () => {
@@ -245,8 +275,10 @@ describe("Service Runtime screen", () => {
       const indicator = await screen.findByRole("status", {
         name: t(`app.navStatus.${kind}.stopping`),
       });
-      expect(indicator).toHaveClass("stopping");
-      expect(indicator).toHaveTextContent(t("app.navStatus.stopping"));
+      const transition = indicator.querySelector(".activity-indicator");
+      expect(transition).toHaveAttribute("aria-hidden", "true");
+      expect(transition).toHaveTextContent(t("overview.runtimeStates.stopping"));
+      expect(indicator.querySelector(".activity-dot[data-transition]")).toBeVisible();
     }
   });
 

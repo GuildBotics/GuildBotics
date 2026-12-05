@@ -1,3 +1,4 @@
+import { ActivityIndicator } from "../../../ui/ActivityIndicator";
 // The checks of a pull request's head or of a commit: rows on the page, and one
 // check's details, actions, and log in a drawer.
 
@@ -88,7 +89,11 @@ export function CheckStatusBadge({
       : status === "completed" && conclusion
         ? t(`ci.conclusion.${conclusion}`)
         : t(`ci.status.${status}`);
-  return <StateBadge tone={toneOf({ status, conclusion })}>{label}</StateBadge>;
+  return status === "in_progress" ? (
+    <ActivityIndicator state="running" label={label} />
+  ) : (
+    <StateBadge tone={toneOf({ status, conclusion })}>{label}</StateBadge>
+  );
 }
 
 type PullCheckContext = { base: string; defaultBranch: string };

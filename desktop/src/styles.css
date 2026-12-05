@@ -94,7 +94,7 @@
   --color-series-6: light-dark(#786e5e, #c6afa0);
 
   --color-meter-track: light-dark(#868e95, #78818a);
-  --color-meter-fill: light-dark(var(--literal-teal-900), #e6fff9);
+  --color-meter-fill: light-dark(var(--literal-slate-950), var(--literal-slate-50));
   --color-meter-warning: light-dark(#431e03, #fff3c4);
   --color-meter-danger: light-dark(#56152c, #ffe9ee);
 
@@ -190,24 +190,26 @@ body {
   width: 1px;
 }
 
-.sidebar.compact .nav-status-indicator {
+.sidebar.compact .nav-item:has(.activity-indicator) {
+  flex-direction: column;
+  gap: 2px;
+  height: auto;
+  padding-block: 4px;
+}
+
+.sidebar.compact .nav-status-indicator:has(.activity-indicator) {
+  margin-left: 0;
+}
+
+.sidebar.compact .nav-status-indicator:has(> .activity-dot) {
   position: absolute;
   right: 8px;
   top: 8px;
 }
 
-.sidebar.compact .nav-item:has(.nav-status-indicator.stopping) {
-  padding-block-end: 12px;
-}
-
-.sidebar.compact .nav-status-indicator.stopping {
+.sidebar.compact .nav-status-indicator > .activity-indicator {
+  flex-direction: column;
   gap: 2px;
-  inset: auto auto 0;
-}
-
-.sidebar.compact .nav-status-indicator.stopping::before {
-  height: 6px;
-  width: 6px;
 }
 
 @media (max-width: 900px) {
@@ -796,7 +798,7 @@ pre {
   white-space: nowrap;
 }
 
-@keyframes nav-status-pulse {
+@keyframes activity-pulse {
   50% {
     transform: scale(0.75);
   }
@@ -811,29 +813,37 @@ pre {
 
 .nav-status-indicator {
   align-items: center;
-  color: var(--color-warning-text);
   display: inline-flex;
-  flex: 0 0 auto;
-  font-size: var(--mantine-font-size-xs);
-  gap: 4px;
+  flex: none;
   margin-left: auto;
 }
 
-.nav-status-indicator::before {
-  background: var(--color-success);
-  border-radius: 50%;
-  content: "";
-  height: 9px;
-  width: 9px;
+.nav-status-indicator > .activity-indicator {
+  color: var(--color-warning-text);
 }
 
-.nav-status-indicator.stopping::before {
+.activity-indicator {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+}
+
+.activity-dot {
+  background: var(--color-success);
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+  height: 7px;
+  width: 7px;
+}
+
+.activity-dot[data-transition] {
   background: var(--color-warning);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .nav-status-indicator.stopping::before {
-    animation: nav-status-pulse 1s ease-in-out infinite;
+  .activity-dot[data-transition] {
+    animation: activity-pulse 1s ease-in-out infinite;
   }
 }
 
@@ -1198,7 +1208,7 @@ pre {
   }
 
   .command-bar-status-dot {
-    background: var(--color-success);
+    background: var(--color-text-muted);
     border-radius: 50%;
     flex: none;
     height: 7px;
@@ -1830,13 +1840,6 @@ pre {
 
   .member-status-details .member-status-lines {
     grid-auto-rows: auto;
-  }
-
-  .member-status-dot {
-    background: var(--color-success);
-    border-radius: 50%;
-    flex: 0 0 7px;
-    height: 7px;
   }
 
   /* One grid for the whole member: label / 52px bar / value. display:contents
@@ -2899,7 +2902,7 @@ pre {
     height: 1em;
     margin-right: 0.25em;
     vertical-align: -0.12em;
-    background: var(--color-success-text);
+    background: var(--color-text-muted);
     mask: var(--reference-icon) center / contain no-repeat;
   }
 
@@ -2911,25 +2914,24 @@ pre {
     --reference-icon: url("./repository/assets/references/ticket-closed.svg");
   }
 
-  .markdown a[data-branvil-kind="pull"] {
+  .pull-state-icon {
+    display: block;
+    width: 1em;
+    height: 1em;
+    background: currentColor;
+    mask: var(--reference-icon) center / contain no-repeat;
+  }
+
+  :is(.markdown a[data-branvil-kind="pull"], .pull-state-icon) {
     --reference-icon: url("./repository/assets/references/pull-open.svg");
   }
 
-  .markdown a[data-branvil-kind="pull"][data-branvil-state="closed"] {
+  :is(.markdown a[data-branvil-kind="pull"], .pull-state-icon)[data-branvil-state="closed"] {
     --reference-icon: url("./repository/assets/references/pull-closed.svg");
   }
 
-  .markdown a[data-branvil-kind="pull"][data-branvil-state="merged"] {
+  :is(.markdown a[data-branvil-kind="pull"], .pull-state-icon)[data-branvil-state="merged"] {
     --reference-icon: url("./repository/assets/references/pull-merged.svg");
-  }
-
-  .markdown a[data-branvil-state="closed"]::before {
-    background: var(--color-danger-text);
-  }
-
-  .markdown a[data-branvil-kind="ticket"][data-branvil-state="closed"]::before,
-  .markdown a[data-branvil-state="merged"]::before {
-    background: var(--color-info-text);
   }
 
   code,
@@ -3179,12 +3181,12 @@ pre {
   }
 
   .card.parent {
-    background: var(--color-brand-bg-subtle);
+    background: var(--color-bg-hover-subtle);
   }
 
   /* The new-ticket group also has its own icon and label. */
   .card.fresh {
-    background: var(--color-info-bg);
+    background: var(--color-bg-panel-subtle);
     cursor: default;
   }
 

@@ -34,6 +34,7 @@ import { useCiChange, useCiSettings } from "../repository/query/hooks";
 import { useFragmentTarget } from "../repository/router/Router";
 import { formatBinarySize } from "../ui/binarySize";
 import { InfoCallout } from "../ui/formParts";
+import { ActivityIndicator } from "../ui/ActivityIndicator";
 import { Header } from "../ui/Header";
 import { EnvironmentCommand } from "./EnvironmentCommand";
 
@@ -103,9 +104,12 @@ export function EnvironmentImages({
         )}
         {images?.error && <Refusal>{images.error}</Refusal>}
         {operation?.state === "running" && (
-          <Text size="sm" c="dimmed" role="status">
-            {repoT("ci.settings.adding", { target: operation.target })}
-          </Text>
+          <div role="status">
+            <ActivityIndicator
+              state="running"
+              label={repoT("ci.settings.adding", { target: operation.target })}
+            />
+          </div>
         )}
         {missing.map((image) => (
           <Missing key={image.image} image={image} />
@@ -167,7 +171,7 @@ function Cached({ image: c, added }: { image: CachedImage; added: boolean }) {
           <Text size="sm" fw={600} title={c.reference} truncate style={{ minWidth: 0 }}>
             {c.reference}
           </Text>
-          {added && <StateBadge tone="success">{repoT("ci.settings.added")}</StateBadge>}
+          {added && <StateBadge>{repoT("ci.settings.added")}</StateBadge>}
         </Group>
         <Text size="xs" c="dimmed">
           {formatBinarySize(Math.max(c.size_bytes, 2 ** 20))} · <Time value={c.created_at} date />
@@ -325,9 +329,12 @@ function Outcome({ operation: op }: { operation: ImageOperation }) {
   const repoT = useT();
   if (op.state === "running") {
     return (
-      <Group gap="xs" role="status" wrap="nowrap">
-        <Text size="sm">{repoT("ci.settings.adding", { target: op.target })}</Text>
-      </Group>
+      <div role="status">
+        <ActivityIndicator
+          state="running"
+          label={repoT("ci.settings.adding", { target: op.target })}
+        />
+      </div>
     );
   }
   if (op.state === "failed") return op.detail ? <Refusal>{op.detail}</Refusal> : null;
@@ -372,7 +379,7 @@ export function BaseImageStatus({ image }: { image: EnvironmentImageStatus }) {
       <Group gap="xs">
         <StateBadge
           tone={
-            state === "imagePresent" ? "success" : state === "imageMissing" ? "danger" : "warning"
+            state === "imagePresent" ? "neutral" : state === "imageMissing" ? "danger" : "warning"
           }
         >
           {t(`setup.intelligence.environment.${state}`)}
