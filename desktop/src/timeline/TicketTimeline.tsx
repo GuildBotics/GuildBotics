@@ -173,7 +173,7 @@ export function TicketTimelinePage() {
                       <Text component="dt" size="xs" c="dimmed">
                         {t(`timeline.summary.${key}`)}
                       </Text>
-                      <Text component="dd" size="sm" fw={600}>
+                      <Text component="dd" size="sm">
                         {count}
                       </Text>
                     </div>
@@ -744,7 +744,6 @@ function TimelineChart({
                       key={index}
                       size={index === 0 ? "sm" : "xs"}
                       c={index === 0 ? undefined : "dimmed"}
-                      fw={index === 0 ? 600 : undefined}
                     >
                       {index === 0 ? `${item.ticket.label} ${line}` : line}
                     </Text>

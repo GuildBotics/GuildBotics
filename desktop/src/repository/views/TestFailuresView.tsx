@@ -56,7 +56,11 @@ export function TestFailuresView({ repo }: { repo: string }) {
           </form>
           {name && history.isPending && <Loading />}
           {history.isError && <ErrorMessage error={history.error} />}
-          {history.data?.length === 0 && <Text c="dimmed">{t("ci.noTestFailures")}</Text>}
+          {history.data?.length === 0 && (
+            <Text size="xs" c="dimmed">
+              {t("ci.noTestFailures")}
+            </Text>
+          )}
           {history.data && history.data.length > 0 && (
             <Table.ScrollContainer minWidth={520}>
               <Table>

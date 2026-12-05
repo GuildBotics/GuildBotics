@@ -728,8 +728,13 @@ describe("Service Runtime screen", () => {
     renderApp("/service");
     await screen.findByRole("heading", { name: t("app.nav.service") });
 
-    expect(await screen.findByText(t("overview.eventsCard.authFailedTitle"))).toBeInTheDocument();
     const events = within(panelFor(t("overview.eventsCard.title")));
+    expect(
+      await events.findByRole("heading", {
+        name: t("overview.eventsCard.authFailedTitle"),
+        level: 5,
+      }),
+    ).toBeInTheDocument();
     expect(events.getByText(t("overview.eventsCard.authFailedBody"))).toBeInTheDocument();
     expect(await events.findByText("Alice")).toBeInTheDocument();
     expect(events.queryByText("alice", { exact: true })).toBeNull();

@@ -112,7 +112,6 @@ function FieldControl({
       <Select
         label={label}
         aria-label={name}
-        size="xs"
         clearable
         placeholder={placeholder}
         data={field.values}
@@ -126,7 +125,6 @@ function FieldControl({
       <NumberInput
         label={label}
         aria-label={name}
-        size="xs"
         allowDecimal={false}
         placeholder={placeholder}
         min={field.minimum ?? undefined}
@@ -152,7 +150,6 @@ function FieldControl({
       <Select
         label={label}
         aria-label={name}
-        size="xs"
         clearable
         searchable
         placeholder={placeholder}
@@ -166,7 +163,6 @@ function FieldControl({
     <TextInput
       label={label}
       aria-label={name}
-      size="xs"
       placeholder={placeholder}
       value={value === undefined ? "" : String(value)}
       onChange={(event) => onChange(event.currentTarget.value || undefined)}

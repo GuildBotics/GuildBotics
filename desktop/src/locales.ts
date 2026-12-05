@@ -1208,7 +1208,6 @@ export const resources = {
         },
       },
       overview: {
-        configuration: "Verification",
         scenarioDiagnostics: {
           run: "Validate settings",
           notRun:
@@ -2765,7 +2764,6 @@ export const resources = {
         },
       },
       overview: {
-        configuration: "検証",
         scenarioDiagnostics: {
           run: "設定を検証",
           notRun:

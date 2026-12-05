@@ -442,7 +442,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
     const title = `${lang === "ja" ? "承認：0 / 1" : "Approvals: 0 / 1"} / ${words["landing.detail.conflict"].replace("{{files}}", "")}`;
     expect(badge).toHaveAttribute("title", title);
     const summary = document.querySelector(".unmet-requirements");
-    expect(summary).toHaveClass("state-badge-description");
+    expect(summary).toHaveAttribute("data-size", "xs");
     expect(summary).toHaveAttribute("title", title);
     expect(badge).toHaveStyle({ "--badge-color": "var(--color-danger-text)" });
   });

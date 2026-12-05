@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router";
-import { Card, Stack, Text, Title } from "@mantine/core";
+import { Card, Stack, Text } from "@mantine/core";
 import { useState } from "react";
 import { CommitAuthor, CopyButton, ErrorMessage, Loading, Sha, Time } from "../components/common";
 import { Header } from "../../ui/Header";
@@ -33,9 +33,7 @@ export function CommitView({
     <Stack gap="lg">
       <Header
         back={<Link to={href.pulls(workspace)}>{t("nav.pulls")}</Link>}
-        title={
-          <Title order={2}>{commit.data ? subject || t("commit.title") : t("commit.title")}</Title>
-        }
+        title={commit.data ? subject || t("commit.title") : t("commit.title")}
         meta={
           <>
             <span>{repo}</span>
@@ -66,7 +64,7 @@ export function CommitView({
               <dt>{t("commit.parents")}</dt>
               <dd>
                 {commit.data.parents.length === 0 ? (
-                  <Text span c="dimmed">
+                  <Text span size="xs" c="dimmed">
                     —
                   </Text>
                 ) : (

@@ -22,7 +22,7 @@ import { usePublishPreview, useSession } from "../../query/hooks";
 import { useConfirmation } from "../../components/Confirmation";
 import { EditPencil } from "../../components/Editable";
 import { keys } from "../../query/keys";
-import { Header } from "../../../ui/Header";
+import { Header, Heading } from "../../../ui/Header";
 
 import { LANDING_ACTION_FRAGMENT } from "../../router/routes";
 
@@ -161,9 +161,7 @@ function PublicTextEditor({
       justify="stretch"
     >
       <Group justify="space-between">
-        <Text component="h5" size="sm" fw={700}>
-          {heading}
-        </Text>
+        <Heading order={5}>{heading}</Heading>
         {canEdit && !draft && <EditPencil label={t("publish.editPublicText")} onClick={start} />}
       </Group>
       {draft ? (
@@ -207,9 +205,7 @@ function PublicTextEditor({
         </form>
       ) : text ? (
         <Stack gap="xs" className={composed ? undefined : "preview"}>
-          <Text fw={700} style={{ overflowWrap: "anywhere" }}>
-            {text.title}
-          </Text>
+          <Text style={{ overflowWrap: "anywhere" }}>{text.title}</Text>
           <pre>{text.body || t("common.notProvided")}</pre>
         </Stack>
       ) : (

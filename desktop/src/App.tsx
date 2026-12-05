@@ -13,7 +13,7 @@ import {
   StateBadge,
   Time,
 } from "./repository/components/common";
-import { Header } from "./ui/Header";
+import { Header, Heading } from "./ui/Header";
 import { InfoCallout } from "./ui/formParts";
 import { AppShell, useSidebarCompact } from "./ui/AppShell";
 import {
@@ -1067,9 +1067,7 @@ function ServicePage() {
           )}
           {(scheduler.data?.events.events_auth_failed_count ?? 0) > 0 && (
             <Refusal>
-              <Text fw={600} size="sm">
-                {t("overview.eventsCard.authFailedTitle")}
-              </Text>
+              <Heading order={5}>{t("overview.eventsCard.authFailedTitle")}</Heading>
               <Text size="sm">{t("overview.eventsCard.authFailedBody")}</Text>
               <ServiceMembers
                 ids={scheduler.data?.events.events_auth_failed_persons}
@@ -1635,9 +1633,7 @@ function MemoryEventDetail({
       <Divider />
       {event.body_preview ? (
         <div className="memory-preview">
-          <Text fw={600} size="sm">
-            {t("diagnostics.memory.bodyPreview")}
-          </Text>
+          <Heading order={5}>{t("diagnostics.memory.bodyPreview")}</Heading>
           <pre>{event.body_preview}</pre>
         </div>
       ) : null}
@@ -2290,7 +2286,6 @@ function ExecTimeline({
           ) : null}
           {scopes.size > 0 ? (
             <Select
-              size="xs"
               searchable
               clearable
               aria-label={t("diagnostics.executions.recordScope.label")}
@@ -2521,9 +2516,7 @@ function TraceRecordDetail({
       </Group>
       {hasAttributes ? (
         <div className="exec-record-section">
-          <Text fw={600} size="sm">
-            {t("diagnostics.executions.attributes")}
-          </Text>
+          <Heading order={5}>{t("diagnostics.executions.attributes")}</Heading>
           {attributeRows.length > 0 ? (
             <dl className="exec-record-meta exec-record-attribute-list">
               {attributeRows.map(([label, value]) => (
@@ -2539,9 +2532,7 @@ function TraceRecordDetail({
       ) : null}
       {hasPayload ? (
         <div className="exec-record-section">
-          <Text fw={600} size="sm">
-            {t("diagnostics.executions.payload")}
-          </Text>
+          <Heading order={5}>{t("diagnostics.executions.payload")}</Heading>
           <pre className="command-output">{JSON.stringify(payload, null, 2)}</pre>
         </div>
       ) : null}
@@ -2906,9 +2897,7 @@ function ServiceError({ title, error }: { title: string; error?: Error | string 
   if (!error) return null;
   return (
     <Refusal>
-      <Text fw={600} size="sm">
-        {title}
-      </Text>
+      <Heading order={5}>{title}</Heading>
       <Text size="sm" style={{ overflowWrap: "anywhere" }}>
         {errorText(error, t)}
       </Text>

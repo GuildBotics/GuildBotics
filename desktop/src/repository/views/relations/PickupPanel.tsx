@@ -223,7 +223,6 @@ export function PickupPanel({
       />
       <NativeSelect
         className="pickup-assignee"
-        size="xs"
         label={t("pickup.assignee")}
         value={assignee}
         data={assignees}

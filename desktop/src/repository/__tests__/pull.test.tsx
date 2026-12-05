@@ -2324,10 +2324,11 @@ describe("pull request review", () => {
         await within(drawer).findByText(t("ci.attemptOf", { attempt: 2, total: 2 })),
       ).toBeInTheDocument();
       expect(fake.calls("GET", "/api/v1/repos/acme/demo/jobs/att_2/attempts")).toHaveLength(1);
-      expect(within(drawer).getByText("#2", { selector: "strong" })).toHaveAttribute(
+      expect(within(drawer).getByText("#2", { selector: "[aria-current]" })).toHaveAttribute(
         "aria-current",
         "true",
       );
+      expect(within(drawer).queryByRole("link", { name: "#2" })).not.toBeInTheDocument();
       expect(within(drawer).getByText("windows-runner")).toBeInTheDocument();
       const previous = within(drawer).getByRole("link", { name: "#1" });
       expect(previous).toHaveAttribute("href", "/workspaces/acme/repos/demo/jobs/att_1");
