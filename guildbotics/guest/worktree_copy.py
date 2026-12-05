@@ -251,7 +251,7 @@ def copy_tree(
         executable = _executable(info)
         os.chmod(target, 0o755 if executable else 0o644)
         yield CopiedFile(path=path, sha256=_sha256(target), executable=executable)
-    if manifest["repository"]:
+    if _repository(source) is not None:
         (destination / _GIT).write_text(f"gitdir: {source / _GIT}\n", encoding="utf-8")
 
 

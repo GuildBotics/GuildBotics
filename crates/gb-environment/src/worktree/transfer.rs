@@ -125,8 +125,16 @@ pub fn remotes(root: &Path) -> Result<BTreeMap<String, String>, String> {
     }
     Ok(remotes)
 }
+/// The Git metadata file `root`'s Git keeps at `name` (`--git-path`), which a
+/// linked worktree keeps outside `root`. Git resolves only the directory, so
+/// a link at `name` is still refused.
 fn optional(root: &Path, name: &str) -> Result<Option<String>, CaptureError> {
-    let path = root.join(name);
+    let path = git(root, &["rev-parse", "--git-path", name], &[])?;
+    let path = root.join(
+        String::from_utf8(path)
+            .map_err(|e| e.to_string())?
+            .trim_end_matches('\n'),
+    );
     match std::fs::symlink_metadata(&path) {
         Ok(m) if m.len() > LIMIT as u64 => {
             return Err(CaptureError::Limit {
@@ -544,7 +552,7 @@ impl Upload {
                 }
                 shared_indexes.insert(
                     name.to_owned(),
-                    optional(&copy.host, &format!(".git/{name}"))?.ok_or("Missing shared index")?,
+                    optional(&copy.host, name)?.ok_or("Missing shared index")?,
                 );
             }
             Some(Git {
@@ -555,8 +563,8 @@ impl Upload {
                 bases,
                 head,
                 refs,
-                index: optional(&copy.host, ".git/index")?,
-                exclude: optional(&copy.host, ".git/info/exclude")?,
+                index: optional(&copy.host, "index")?,
+                exclude: optional(&copy.host, "info/exclude")?,
                 remotes,
             })
         } else {
@@ -1079,5 +1087,29 @@ mod tests {
         value.git = Some(git("sha1", STANDARD.encode(vec![0; LIMIT + 1])));
         assert!(value.validate().is_ok());
         assert!(value.validate_sent().is_err());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn git_metadata_behind_a_link_is_not_sent() {
+        let root = tempfile::tempdir().unwrap();
+        let (path, outside) = (root.path().join("repo"), root.path().join("outside"));
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(&outside, "outside\n").unwrap();
+        git(&path, &["init", "-q"], &[]).unwrap();
+        let exclude = path.join(".git/info/exclude");
+        let _ = std::fs::remove_file(&exclude);
+        std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&outside, &exclude).unwrap();
+        let copy = super::super::Copy::new(
+            path.clone(),
+            "/work".into(),
+            vec![],
+            root.path().join("lock"),
+        )
+        .unwrap();
+        assert!(matches!(
+            Upload::capture(&copy),
+            Err(CaptureError::Other(reason)) if reason == "Unsafe Git metadata file"
+        ));
     }
 }

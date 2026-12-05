@@ -43,19 +43,26 @@ def exporter():
     return executable
 
 
+@pytest.mark.parametrize("linked", [False, True])
 @pytest.mark.parametrize("detached", [False, True])
-def test_export_rebuild_and_changes_without_original_path(tmp_path, exporter, detached):
+def test_export_rebuild_and_changes_without_original_path(
+    tmp_path, exporter, detached, linked
+):
     original = tmp_path / "original"
-    original.mkdir()
-    git(original, "init", "-b", "main")
+    # A linked worktree keeps its index and the shared Git data outside itself.
+    repository = tmp_path / "repository" if linked else original
+    repository.mkdir()
+    git(repository, "init", "-b", "main")
     for name, content in {
         "file": "committed",
         "deleted": "before",
         ".gitignore": "ignored\n",
     }.items():
-        (original / name).write_text(content)
-    git(original, "add", ".")
-    git(original, "commit", "-m", "fixture")
+        (repository / name).write_text(content)
+    git(repository, "add", ".")
+    git(repository, "commit", "-m", "fixture")
+    if linked:
+        git(repository, "worktree", "add", "-b", "linked", original)
     git(original, "update-ref", "refs/remotes/origin/main", "HEAD")
     git(original, "tag", "fixture")
     git(
@@ -66,7 +73,8 @@ def test_export_rebuild_and_changes_without_original_path(tmp_path, exporter, de
         "https://fixture:credential@example.test/repo.git",
     )
     git(original, "remote", "add", "local", "/fixture/path@work")
-    (original / ".git/info/exclude").write_text("excluded\n")
+    exclude = git(original, "rev-parse", "--git-path", "info/exclude").strip()
+    (original / os.fsdecode(exclude)).write_text("excluded\n")
     (original / "file").write_text("staged")
     git(original, "add", "file")
     (original / "file").write_text("unstaged")
@@ -100,12 +108,17 @@ def test_export_rebuild_and_changes_without_original_path(tmp_path, exporter, de
     before_diff = git(original, "diff")
     upload = json.loads(subprocess.check_output([str(exporter), str(original)]))
     assert all(not f["path"].startswith(".guildbotics") for f in upload["files"])
+    assert "blob" in next(
+        f["source"] for f in upload["files"] if f["path"] == ".gitignore"
+    )
     assert upload["git"]["remotes"] == {
         "origin": "https://example.test/repo.git",
         "local": "/fixture/path@work",
     }
     # Make the original unreachable before the guest even starts reconstruction.
     original.rename(tmp_path / "removed")
+    if linked:
+        repository.rename(tmp_path / "removed-repository")
     source, destination = tmp_path / "source", tmp_path / "guest"
     copied = {
         c["path"]: c for c in receive_tree(source, destination, upload, readonly=False)
