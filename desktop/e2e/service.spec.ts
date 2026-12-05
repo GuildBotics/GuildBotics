@@ -101,20 +101,12 @@ test("keeps warning bands at their content height on a long page and preserves t
   const bands = workspace.locator(":scope > .mantine-Alert-root");
   await expect(bands).toHaveCount(3);
   await expect(
-    bands.getByText(
-      "Could not read the workspace registry. Check workspaces.json in the server data directory.",
-      { exact: true },
-    ),
+    bands.getByText("Could not read the workspace registry.", { exact: true }),
   ).toBeVisible();
-  await expect(
-    bands.getByText(
-      "Command uploads are unavailable. Check access to the upload directory on the server.",
-      { exact: true },
-    ),
-  ).toBeVisible();
+  await expect(bands.getByText("Command uploads are unavailable.", { exact: true })).toBeVisible();
   await expect(workspace).not.toContainText(workspaceProblem);
   await expect(workspace).not.toContainText(inputProblem);
-  await expect(bands.filter({ hasText: "Hub maintenance" })).toHaveCount(1);
+  await expect(bands.getByText("The Hub is updating automatically.")).toBeVisible();
   expect(await workspace.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   for (const band of await bands.all()) {
     await expect

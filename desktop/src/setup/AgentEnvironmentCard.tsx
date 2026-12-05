@@ -332,9 +332,7 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                   data-warning={(tool.members.length > 0 && Boolean(tool.problem)) || undefined}
                 >
                   <Group align="start" justify="space-between" gap="xs">
-                    <Text size="sm" fw={600}>
-                      {tool.label}
-                    </Text>
+                    <Text size="sm">{tool.label}</Text>
                     <Anchor
                       component={WorkspaceLink}
                       to={`/setup?section=intelligence&focus=${encodeURIComponent(cliToolSettingId(tool.name))}`}
@@ -459,7 +457,7 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
           )}
         </StateBadge>
         {check && (
-          <Text span c="dimmed" className="state-badge-description">
+          <Text span size="xs" c="dimmed">
             <Trans
               i18nKey="setup.intelligence.environment.lastChecked"
               components={{ timestamp: <Time value={check.checked_at} /> }}

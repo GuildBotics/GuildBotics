@@ -19,7 +19,7 @@ import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/reac
 import { ChevronRight, ExternalLink } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Header } from "../../../ui/Header";
+import { Header, Heading } from "../../../ui/Header";
 import { formatBinarySize } from "../../../ui/binarySize";
 import * as api from "../../api/endpoints";
 import type {
@@ -307,11 +307,9 @@ export function ChecksCard({
       onOpen={onOpen}
     >
       {failure && (
-        <Box role="status" mb="xs" aria-label={failureTitle}>
+        <Box role="status" aria-label={failureTitle}>
           <Refusal>
-            <Text size="sm" fw={700}>
-              {failureTitle}
-            </Text>
+            <Heading order={5}>{failureTitle}</Heading>
             <Sha repo={repo} value={failure.sha} />
             <ul>
               {failure.failed_jobs.map((job) => (
@@ -413,56 +411,59 @@ function CheckList({
       tabIndex={fragment ? -1 : undefined}
       {...(fragment ? target : undefined)}
     >
-      <Header
-        order={4}
-        title={title}
-        badge={
-          state && !query.error && <StateBadge tone={CI_TONE[state]}>{t(`ci.${state}`)}</StateBadge>
-        }
-        action={
-          sha !== undefined && (
-            <Text size="xs" c="dimmed">
-              {t("pull.checksOn")} <Sha repo={repo} value={sha} />
-            </Text>
-          )
-        }
-        grow
-      />
-      {query.isPending ? (
-        <Loading />
-      ) : query.error ? (
-        <ErrorMessage error={query.error} />
-      ) : (
-        <>
-          {children}
-          <ul className="list check-list">
-            <li className="list-header check-cols" aria-hidden="true">
-              <span>{t("pull.checks")}</span>
-              <span>{t("ci.duration")}</span>
-              <span>{t("ci.statusLabel")}</span>
-            </li>
-            {!data?.checks.length ? (
-              <li className="empty-row">
-                {empty ?? t(data?.checks_expected ? "ci.notRegisteredHelp" : "ci.noneHelp")}
+      <Stack gap="sm">
+        <Header
+          order={4}
+          title={title}
+          badge={
+            state &&
+            !query.error && <StateBadge tone={CI_TONE[state]}>{t(`ci.${state}`)}</StateBadge>
+          }
+          action={
+            sha !== undefined && (
+              <Text size="xs" c="dimmed">
+                {t("pull.checksOn")} <Sha repo={repo} value={sha} />
+              </Text>
+            )
+          }
+          grow
+        />
+        {query.isPending ? (
+          <Loading />
+        ) : query.error ? (
+          <ErrorMessage error={query.error} />
+        ) : (
+          <>
+            {children}
+            <ul className="list check-list">
+              <li className="list-header check-cols" aria-hidden="true">
+                <span>{t("pull.checks")}</span>
+                <span>{t("ci.duration")}</span>
+                <span>{t("ci.statusLabel")}</span>
               </li>
-            ) : (
-              data.checks.map((c) => (
-                <li className="check-list-item" key={`${c.name}#${c.attempt_id ?? "pending"}`}>
-                  <CheckRow
-                    check={c}
-                    repo={repo}
-                    required={
-                      requiredChecks.includes(c.name) ||
-                      (c.name.startsWith("gate/") && requiredChecks.includes(c.name.slice(5)))
-                    }
-                    onOpen={onOpen}
-                  />
+              {!data?.checks.length ? (
+                <li className="empty-row">
+                  {empty ?? t(data?.checks_expected ? "ci.notRegisteredHelp" : "ci.noneHelp")}
                 </li>
-              ))
-            )}
-          </ul>
-        </>
-      )}
+              ) : (
+                data.checks.map((c) => (
+                  <li className="check-list-item" key={`${c.name}#${c.attempt_id ?? "pending"}`}>
+                    <CheckRow
+                      check={c}
+                      repo={repo}
+                      required={
+                        requiredChecks.includes(c.name) ||
+                        (c.name.startsWith("gate/") && requiredChecks.includes(c.name.slice(5)))
+                      }
+                      onOpen={onOpen}
+                    />
+                  </li>
+                ))
+              )}
+            </ul>
+          </>
+        )}
+      </Stack>
     </Container>
   );
 }
@@ -567,7 +568,6 @@ export function LogViewer({
         {action}
         <Select
           ml="auto"
-          size="xs"
           w={140}
           aria-label={t("ci.tailSize")}
           value={String(tail)}
@@ -627,7 +627,7 @@ function JobAttempts({ repo, job }: { repo: string; job: Job }) {
                 {attempts.data.map((a) => (
                   <Group component="li" key={a.id} gap="xs">
                     {a.id === job.id ? (
-                      <strong aria-current="true">#{a.attempt}</strong>
+                      <span aria-current="true">#{a.attempt}</span>
                     ) : (
                       <Link to={href.job(repo, a.id)}>#{a.attempt}</Link>
                     )}
@@ -721,7 +721,6 @@ function RetryControls({
       {choices.length > 0 && (
         <>
           <Select
-            size="xs"
             aria-label={t("ci.retryRunner")}
             placeholder={t("ci.retryRunner")}
             data={choices.filter(({ value }) => !excluded.includes(value))}
@@ -730,7 +729,6 @@ function RetryControls({
             clearable
           />
           <MultiSelect
-            size="xs"
             aria-label={t("ci.excludeRunners")}
             placeholder={t("ci.excludeRunners")}
             data={choices.filter(({ value }) => value !== runner)}

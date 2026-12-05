@@ -498,7 +498,7 @@ export function Reactions({
               <Tooltip key={r} label={t(`reaction.${r}`)} withArrow>
                 <Menu.Item
                   w="auto"
-                  fz="lg"
+                  fz="sm"
                   px={8}
                   aria-label={t(`reaction.${r}`)}
                   data-active={mine(r) || undefined}
@@ -532,9 +532,7 @@ export function PostHead({
   const t = useT();
   return (
     <div className="post-head">
-      <strong>
-        <Person name={author} kind={kind} />
-      </strong>
+      <Person name={author} kind={kind} />
       <Text span size="xs" c="dimmed">
         {url ? (
           <Link to={url} title={t("comment.link")}>

@@ -1,3 +1,4 @@
+import { Heading, Header } from "../ui/Header";
 import { WorkspaceNavLink } from "../ui/workspaceLinks";
 import {
   Alert,
@@ -12,7 +13,6 @@ import {
   Text,
   TextInput,
   Textarea,
-  Title,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -669,7 +669,7 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
   if (!hasProjectConfig) {
     return (
       <Stack gap="lg">
-        <Title order={2}>{t("commands.title")}</Title>
+        <Header title={t("commands.title")} />
         <Alert color="warning" title={t("overview.setupRequiredTitle")}>
           <Group justify="space-between" align="center">
             <Text size="sm">{t("overview.setupRequiredBody")}</Text>
@@ -687,7 +687,7 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
   return (
     <Stack gap="lg" className="command-editor-page workspace-fill">
       <Group justify="space-between" wrap="wrap">
-        <Title order={2}>{t("commands.title")}</Title>
+        <Header title={t("commands.title")} />
         <Group gap="sm">
           <Button
             variant="default"
@@ -903,7 +903,7 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
                 setAuthoringPersonId(personId);
               }}
             />
-            <Text fw={600}>{t("commands.authoring.title")}</Text>
+            <Heading order={5}>{t("commands.authoring.title")}</Heading>
           </Group>
         }
         // Non-modal: the editor behind the drawer stays editable so the source

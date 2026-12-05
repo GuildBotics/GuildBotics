@@ -1,3 +1,4 @@
+import { Heading } from "../ui/Header";
 import { useStored } from "../ui/storage";
 import { Alert, Button, Drawer, Group, Switch, Text } from "@mantine/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -154,7 +155,7 @@ export function TroubleshootingDrawer({
             members={activeMembers}
             onChange={setPersonId}
           />
-          <Text fw={600}>{t("diagnostics.troubleshooting.title")}</Text>
+          <Heading order={5}>{t("diagnostics.troubleshooting.title")}</Heading>
         </Group>
       }
       // Non-modal: the executions list behind the drawer stays clickable so the

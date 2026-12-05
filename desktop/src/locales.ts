@@ -86,17 +86,12 @@ export const resources = {
       },
       systemAlerts: {
         region: "System health alerts",
-        workspaceProblem:
-          "Could not read the workspace registry. Check workspaces.json in the server data directory.",
-        inputStoreProblem:
-          "Command uploads are unavailable. Check access to the upload directory on the server.",
-        severity: {
-          critical: "System action required",
-          warning: "System warning",
-        },
+        workspaceProblemTitle: "Could not read the workspace registry.",
+        workspaceProblem: "Check workspaces.json in the server data directory.",
+        inputStoreProblemTitle: "Command uploads are unavailable.",
+        inputStoreProblem: "Check access to the upload directory on the server.",
         codes: {
-          credential_missing:
-            "No {{provider}} token is configured for {{person}}. Add the token in the member settings and restart the service.",
+          credential_missing: "No {{provider}} token is configured for {{person}}.",
           credential: "{{provider}} credentials for {{person}} could not be verified.",
           credential_llm: "The API key of the LLM provider {{command}} could not be verified.",
           credential_jev: "The Jev API key could not be verified.",
@@ -106,12 +101,16 @@ export const resources = {
           events_failed: "Chat reception stopped because of an unexpected error.",
           worker_stopped: "One or more member workers stopped after repeated errors.",
           agent_environment_unavailable: "{{machine}} cannot run AI CLI turns.",
-          agent_environment_tool_unavailable:
-            "Check the status of the AI CLI tool {{command}} in Settings.",
+          agent_environment_tool_unavailable: "The AI CLI tool {{command}} is unavailable.",
           agent_environment_slot_blocked:
-            "The AI CLI slot {{command}} of {{person}} cannot start on {{machine}}. Check the directory permissions.",
+            "The AI CLI slot {{command}} of {{person}} cannot start on {{machine}}.",
           agent_environment_image_differs:
             "The execution environment uses a different base image from the one declared.",
+        },
+        details: {
+          credential_missing: "Add the token in the member settings and restart the service.",
+          agent_environment_tool_unavailable: "Check the tool's status in Settings.",
+          agent_environment_slot_blocked: "Check the directory permissions.",
         },
         keyRefusals: {
           authentication:
@@ -137,9 +136,8 @@ export const resources = {
             "Diagnostics found problems or could not finish. Open Verification in Settings for details.",
           dismissFailed: "Could not dismiss this warning. Try again.",
           setup: "Open setup",
-          trace: "Open trace",
+          execution: "Open execution",
           service: "Open service",
-          dismiss: "Dismiss",
         },
         unknownMember: "an unknown member",
         unknownCommand: "A command",
@@ -1210,7 +1208,6 @@ export const resources = {
         },
       },
       overview: {
-        configuration: "Verification",
         scenarioDiagnostics: {
           run: "Validate settings",
           notRun:
@@ -1652,17 +1649,12 @@ export const resources = {
       },
       systemAlerts: {
         region: "システム健全性アラート",
-        workspaceProblem:
-          "ワークスペースの登録簿を読み込めません。サーバーのデータディレクトリで workspaces.json を確認してください。",
-        inputStoreProblem:
-          "コマンド用のファイルをアップロードできません。サーバーのアップロード先のアクセス権を確認してください。",
-        severity: {
-          critical: "システムへの対応が必要です",
-          warning: "システム警告",
-        },
+        workspaceProblemTitle: "ワークスペースの登録簿を読み込めません。",
+        workspaceProblem: "サーバーのデータディレクトリで workspaces.json を確認してください。",
+        inputStoreProblemTitle: "コマンド用のファイルをアップロードできません。",
+        inputStoreProblem: "サーバーのアップロード先のアクセス権を確認してください。",
         codes: {
-          credential_missing:
-            "{{person}} の {{provider}} トークンが設定されていません。メンバー設定でトークンを設定してサービスを再起動してください。",
+          credential_missing: "{{person}} の {{provider}} トークンが設定されていません。",
           credential: "{{person}} の {{provider}} 資格情報を検証できませんでした。",
           credential_llm: "LLM provider {{command}} の API キーを検証できませんでした。",
           credential_jev: "Jev の API キーを検証できませんでした。",
@@ -1672,11 +1664,15 @@ export const resources = {
           events_failed: "想定外エラーによりチャットの受信が停止しました。",
           worker_stopped: "連続エラーによりメンバーワーカーが停止しました。",
           agent_environment_unavailable: "{{machine}} では AI CLI のターンを実行できません。",
-          agent_environment_tool_unavailable:
-            "設定で AI CLI ツール {{command}} の状態を確認してください。",
+          agent_environment_tool_unavailable: "AI CLI ツール {{command}} を利用できません。",
           agent_environment_slot_blocked:
-            "{{person}} の AI CLI スロット {{command}} は {{machine}} では起動できません。ディレクトリのアクセス権を確認してください。",
+            "{{person}} の AI CLI スロット {{command}} は {{machine}} では起動できません。",
           agent_environment_image_differs: "実行環境が宣言と異なるベースイメージを使用しています。",
+        },
+        details: {
+          credential_missing: "メンバー設定でトークンを設定してサービスを再起動してください。",
+          agent_environment_tool_unavailable: "設定でツールの状態を確認してください。",
+          agent_environment_slot_blocked: "ディレクトリのアクセス権を確認してください。",
         },
         keyRefusals: {
           authentication:
@@ -1703,9 +1699,8 @@ export const resources = {
             "診断で問題が見つかったか、診断を完了できませんでした。設定の「検証」で詳細を確認してください。",
           dismissFailed: "警告を閉じられませんでした。もう一度お試しください。",
           setup: "設定を開く",
-          trace: "trace を開く",
+          execution: "実行を開く",
           service: "サービスを開く",
-          dismiss: "閉じる",
         },
         unknownMember: "不明なメンバー",
         unknownCommand: "コマンド",
@@ -2775,7 +2770,6 @@ export const resources = {
         },
       },
       overview: {
-        configuration: "検証",
         scenarioDiagnostics: {
           run: "設定を検証",
           notRun:

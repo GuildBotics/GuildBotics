@@ -1,3 +1,4 @@
+import { Heading } from "../ui/Header";
 import { Alert, Button, Group, Loader, Stack, Switch, Text, TextInput } from "@mantine/core";
 import { Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -94,9 +95,7 @@ export function CommandRunPanel(props: CommandRunPanelProps) {
             members={members}
             onChange={props.onPersonChange}
           />
-          <Text fw={600} size="sm">
-            {t("commands.verifyHeading")}
-          </Text>
+          <Heading order={5}>{t("commands.verifyHeading")}</Heading>
         </Group>
         <Button
           variant="filled"

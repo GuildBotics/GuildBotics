@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Alert, Anchor, Button, List, Stack, Text } from "@mantine/core";
+import { Anchor, Button, List, Stack, Text } from "@mantine/core";
 import type { HubStatus, HubUpdate } from "./ui/HubStatus";
+import { AlertBand } from "./ui/AlertBand";
 import { request } from "./api/client";
 import { ErrorMessage, Notice, Sha } from "./repository/components/common";
 import { useTicket } from "./repository/query/hooks";
@@ -24,17 +25,17 @@ export function HubUpdateNotice({ update }: { update: HubUpdate }) {
   if (update.kind === "failed") {
     const stage = t(`hub.stage.${update.stage}`, { defaultValue: t("hub.stage.unknown") });
     return (
-      <Alert color="danger" title={t("hub.failed")}>
+      <AlertBand tone="danger" title={t("hub.failed")}>
         <Text size="sm">{t("hub.failureStage", { stage })}</Text>
         <Text size="sm">
           {t(`hub.recovery.${update.stage}`, { defaultValue: t("hub.recovery.default") })}
         </Text>
         <Sha value={update.sha} />
-      </Alert>
+      </AlertBand>
     );
   }
   return (
-    <Alert color="warning" title={t("hub.manualRequired", { release: update.release })}>
+    <AlertBand tone="warning" title={t("hub.manualRequired", { release: update.release })}>
       <Stack gap="xs" align="flex-start">
         <List size="sm">
           {update.steps.map((step) => (
@@ -57,7 +58,7 @@ export function HubUpdateNotice({ update }: { update: HubUpdate }) {
         )}
         {confirm.error && <ErrorMessage message={t("hub.confirmFailed")} />}
       </Stack>
-    </Alert>
+    </AlertBand>
   );
 }
 

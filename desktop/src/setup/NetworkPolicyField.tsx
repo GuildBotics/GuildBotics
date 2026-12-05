@@ -1,3 +1,4 @@
+import { Heading } from "../ui/Header";
 import { Select, Stack, Switch, TagsInput, Text } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -41,15 +42,14 @@ export function NetworkPolicyField({ value, onChange, onValidityChange }: Props)
       aria-labelledby="environment-network-title"
       data-testid="network:environment"
     >
-      <Text id="environment-network-title" size="sm" fw={600}>
+      <Heading order={5} id="environment-network-title">
         {t("setup.intelligence.network.title")}
-      </Text>
+      </Heading>
       <Text size="xs" c="dimmed">
         {t("setup.intelligence.network.description")}
       </Text>
       <Select
         label={t("setup.intelligence.network.mode")}
-        size="xs"
         data={MODES.map((mode) => ({
           value: mode,
           label: t(`setup.intelligence.network.modes.${mode}`),
@@ -68,7 +68,6 @@ export function NetworkPolicyField({ value, onChange, onValidityChange }: Props)
         <TagsInput
           label={t("setup.intelligence.network.allowedDomains")}
           placeholder={t("setup.intelligence.network.allowedDomainsPlaceholder")}
-          size="xs"
           value={value.allowed_domains}
           onChange={setDomains}
           error={

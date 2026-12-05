@@ -25,7 +25,7 @@ import {
   Time,
 } from "../../components/common";
 import { useConfirmation } from "../../components/Confirmation";
-import { Header } from "../../../ui/Header";
+import { Header, Heading } from "../../../ui/Header";
 import { PeopleToggle } from "../../components/PeoplePicker";
 import { useT } from "../../i18n";
 import { useMemberTokens, usePeople } from "../../query/hooks";
@@ -221,9 +221,7 @@ function AccountRow({
     <Stack gap="xs">
       {dialog}
       <Group gap="xs">
-        <Text fw={600} size="sm">
-          {label}
-        </Text>
+        <Heading order={5}>{label}</Heading>
         {account ? (
           <>
             <StateBadge>{account.login}</StateBadge>
@@ -400,7 +398,7 @@ export function Tokens({ name }: { name: string }) {
           {tokens.data.items.map((tk) => (
             <div className="setting-row" key={tk.id}>
               <Text span size="sm" className="setting-row-name">
-                <strong>{tk.label || tk.id}</strong>{" "}
+                {tk.label || tk.id}{" "}
                 <Text span size="xs" c="dimmed">
                   {t("token.created")} <Time value={tk.created_at} /> · {t("token.lastUsed")}{" "}
                   {tk.last_used_at ? <Time value={tk.last_used_at} /> : "—"}

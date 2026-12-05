@@ -115,7 +115,7 @@ export function WorkspaceSelect({
         <RailMenu
           label={name ? t("workspace.current", { name }) : t("workspace.label")}
           target={
-            <Text span fz={12} fw={700}>
+            <Text span size="xs">
               {name ? workspaceInitials(name) : "…"}
             </Text>
           }

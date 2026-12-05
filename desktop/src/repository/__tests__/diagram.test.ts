@@ -35,7 +35,7 @@ describe("svgImage", () => {
         '<g class="legend"><rect fill="gray"/><text>Missing</text></g>' +
         '<g class="legend"><rect fill="gray"/><text>First</text></g>' +
         '<g class="legend"><rect fill="gray"/><text>Second</text></g></svg>',
-      { values: [0, 5, 5], text: "#ffffff" },
+      { values: [0, 5, 5], text: "#ffffff", fontSize: "12px" },
     );
     const image = decode(src);
     expect([...image.querySelectorAll(".slice")].map((label) => label.textContent)).toEqual([
@@ -45,6 +45,9 @@ describe("svgImage", () => {
     expect(
       [...image.querySelectorAll(".legend text:last-child")].map((key) => key.textContent),
     ).toEqual(["1", "2", "3"]);
+    for (const key of image.querySelectorAll(".legend text:last-child")) {
+      expect(key.getAttribute("style")).toContain("font-size: 12px");
+    }
   });
 
   it("names nothing when the source gives no title", () => {

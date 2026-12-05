@@ -1,5 +1,9 @@
-import { Box, Group, Text, Title } from "@mantine/core";
+import { Box, Group, Text, Title, type TitleProps } from "@mantine/core";
 import type { ReactNode } from "react";
+
+export function Heading(props: TitleProps) {
+  return <Title {...props} />;
+}
 
 /**
  * Header for a page or settings panel, with its controls kept at the right edge.
@@ -23,22 +27,16 @@ export function Header({
   description?: ReactNode;
   action?: ReactNode;
   badge?: ReactNode;
-  order?: 2 | 3 | 4;
+  order?: 2 | 3 | 4 | 5;
   grow?: boolean;
 }) {
   const page = order === 2;
   const heading =
-    page && typeof title !== "string" ? (
-      title
-    ) : (
-      <Title order={order} fz={order === 4 ? 16 : undefined}>
-        {title}
-      </Title>
-    );
+    page && typeof title !== "string" ? title : <Heading order={order}>{title}</Heading>;
   const body = (
     <>
       {grow ? (
-        <Group gap="xs">
+        <Group gap="xxs">
           {heading}
           {badge}
         </Group>
@@ -46,7 +44,7 @@ export function Header({
         heading
       )}
       {description && (
-        <Text size="sm" c="dimmed">
+        <Text size="xs" c="dimmed">
           {description}
         </Text>
       )}
@@ -58,7 +56,7 @@ export function Header({
       justify="space-between"
       align="flex-start"
       wrap="nowrap"
-      mb={page || grow ? undefined : "md"}
+      mb={page || grow ? undefined : "sm"}
     >
       <Box miw={page || grow ? 0 : undefined} flex={grow ? 1 : undefined}>
         {back && <div className="page-crumb">{back}</div>}

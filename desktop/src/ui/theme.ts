@@ -4,8 +4,11 @@ import {
   Badge,
   Button,
   Card,
+  Input,
+  Text,
   createTheme,
   defaultVariantColorsResolver,
+  rem,
   type CSSVariablesResolver,
 } from "@mantine/core";
 
@@ -76,6 +79,15 @@ export const cssVariablesResolver: CSSVariablesResolver = () => ({
 export const theme = createTheme({
   primaryColor: "teal",
   defaultRadius: "md",
+  spacing: { xxs: rem(6) },
+  headings: {
+    sizes: {
+      h3: { fontSize: "var(--mantine-font-size-md)" },
+      h4: { fontSize: "var(--mantine-font-size-md)" },
+      h5: { fontSize: "var(--mantine-font-size-sm)" },
+      h6: { fontSize: "var(--mantine-font-size-sm)" },
+    },
+  },
   variantColorResolver: (input) => {
     const danger = input.color === "danger";
     if (input.variant === "default") {
@@ -165,6 +177,14 @@ export const theme = createTheme({
   },
   components: {
     ...comboboxThemeComponents,
+    Text: Text.extend({ defaultProps: { size: "sm" } }),
+    InputWrapper: Input.Wrapper.extend({
+      styles: {
+        label: { fontWeight: "normal" },
+        description: { fontSize: "var(--mantine-font-size-xs)" },
+        error: { fontSize: "var(--mantine-font-size-xs)" },
+      },
+    }),
     Card: Card.extend({
       styles: {
         root: {
@@ -211,10 +231,17 @@ export const theme = createTheme({
           ...(variant === "outline" ? OUTLINE_BADGE : BADGE_COLORS[color ?? ""]),
         },
       }),
-      styles: { root: { textTransform: "none" } },
+      styles: {
+        root: {
+          textTransform: "none",
+          fontSize: "var(--mantine-font-size-xs)",
+          fontWeight: "normal",
+        },
+      },
     }),
     Button: Button.extend({
       defaultProps: { variant: "default" },
+      styles: { root: { fontWeight: "normal" } },
       vars: (_theme, { variant, color }) => ({
         root:
           variant === "filled" && !color

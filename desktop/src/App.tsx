@@ -13,7 +13,7 @@ import {
   StateBadge,
   Time,
 } from "./repository/components/common";
-import { Header } from "./ui/Header";
+import { Header, Heading } from "./ui/Header";
 import { InfoCallout } from "./ui/formParts";
 import { AppShell, useSidebarCompact } from "./ui/AppShell";
 import {
@@ -53,6 +53,7 @@ import {
   CheckCircle2,
   Copy,
   GitPullRequest,
+  ListChecks,
   Users,
   Play,
   RotateCcw,
@@ -131,7 +132,8 @@ import {
 } from "./api/client";
 import { useServiceProviders } from "./setup/providers";
 import { RepositoryPage } from "./repository/App";
-import { AlertBand } from "./repository/components/AlertBand";
+import { RepositoryAlertBands } from "./repository/components/RepositoryAlertBands";
+import { AlertBand } from "./ui/AlertBand";
 import { WorkspaceSelect } from "./repository/components/Sidebar";
 import { href, parseRoute, workspacePath } from "./repository/router/routes";
 import { useCurrentWorkspace } from "./repository/workspace";
@@ -350,7 +352,7 @@ export function App() {
             </GuardedNavLink>
             <GuardedNavLink
               to={scope + "/diagnostics"}
-              icon={<TriangleAlert size={18} />}
+              icon={<ListChecks size={18} />}
               label={labels["/diagnostics"]}
             />
             <GuardedNavLink
@@ -364,24 +366,24 @@ export function App() {
       }
     >
       {config.data?.workspace_problem ? (
-        <Alert color="danger" role="alert">
+        <AlertBand tone="danger" title={t("systemAlerts.workspaceProblemTitle")}>
           {t("systemAlerts.workspaceProblem")}
-        </Alert>
+        </AlertBand>
       ) : null}
       {config.data?.input_store_problem &&
       config.data.input_store_problem !== config.data.workspace_problem ? (
-        <Alert color="danger" role="alert">
+        <AlertBand tone="danger" title={t("systemAlerts.inputStoreProblemTitle")}>
           {t("systemAlerts.inputStoreProblem")}
-        </Alert>
+        </AlertBand>
       ) : null}
       {streamLost ? (
-        <Alert color="warning" role="alert" icon={<TriangleAlert size={18} />}>
+        <AlertBand tone="warning" title={repositoryT("alert.streamLostTitle")}>
           {repositoryT("alert.streamLost")}
-        </Alert>
+        </AlertBand>
       ) : null}
       <HubStatusBand status={hub.data} t={t} />
       {hub.data?.update && <HubUpdateNotice key={hub.data.update.sha} update={hub.data.update} />}
-      {hosted ? <AlertBand hubOperating={Boolean(hub.data?.operation)} /> : null}
+      {hosted ? <RepositoryAlertBands hubOperating={Boolean(hub.data?.operation)} /> : null}
       {configured && !waitingForWorkspace ? <SystemAlertBand key={visibleWorkspace} /> : null}
       {waitingForWorkspace ? null : workspaceRedirect ? (
         <Navigate replace to={workspaceRedirect + search + hash} />
@@ -462,6 +464,12 @@ function SystemAlertBand() {
     },
   });
   const activeAlerts = alerts.data?.alerts ?? [];
+  const team = useQuery({
+    queryKey: ["team"],
+    queryFn: getTeam,
+    retry: false,
+    enabled: activeAlerts.some((alert) => Boolean(alert.person_id)),
+  });
   const diagnosticsResult = diagnostics.isPending ? (
     <Loading />
   ) : diagnostics.isError || diagnostics.data === false ? (
@@ -472,83 +480,75 @@ function SystemAlertBand() {
   if (activeAlerts.length === 0 && !diagnosticsResult) return null;
   return (
     <Stack aria-label={t("systemAlerts.region")} gap="xs" role="region">
-      {activeAlerts.map((alert) => (
-        <Alert
-          color={alert.severity === "critical" ? "danger" : "warning"}
-          icon={<TriangleAlert size={18} />}
-          key={alert.id}
-          title={t(`systemAlerts.severity.${alert.severity}`)}
-        >
-          <Stack gap="xs">
-            <Text size="sm">{systemAlertMessage(t, alert, machine, providers)}</Text>
-            <Group gap="md" align="flex-start">
-              {alert.actions.includes("diagnostics") && (
-                <Stack gap="xs" align="flex-start">
-                  <Button
-                    size="compact-sm"
-                    variant="default"
-                    disabled={diagnostics.isPending}
-                    onClick={() => diagnostics.mutate(alert.id)}
-                  >
-                    {t("systemAlerts.actions.diagnostics")}
-                  </Button>
-                  {diagnostics.variables === alert.id && diagnosticsResult}
-                </Stack>
-              )}
-              {alert.actions.length > 0 && (
-                <Group gap="xs">
-                  {alert.actions.includes("setup") ? (
-                    <Button
-                      variant="default"
-                      size="compact-sm"
-                      component={WorkspaceNavLink}
-                      to={systemAlertSetupTarget(alert)}
-                    >
-                      {t("systemAlerts.actions.setup")}
-                    </Button>
-                  ) : null}
-                  {alert.actions.includes("service") ? (
-                    <Button
-                      variant="default"
-                      size="compact-sm"
-                      component={WorkspaceNavLink}
-                      to="/service"
-                    >
-                      {t("systemAlerts.actions.service")}
-                    </Button>
-                  ) : null}
-                  {alert.actions.includes("trace") && alert.trace_id ? (
-                    <Button
-                      variant="default"
-                      size="compact-sm"
-                      component={WorkspaceNavLink}
-                      to={`/diagnostics?tab=executions&trace_id=${encodeURIComponent(alert.trace_id)}`}
-                    >
-                      {t("systemAlerts.actions.trace")}
-                    </Button>
-                  ) : null}
-                </Group>
-              )}
-              {alert.dismissible && (
-                <Stack gap="xs" align="flex-start">
-                  <Button
-                    size="compact-sm"
-                    variant="default"
-                    loading={dismiss.isPending && dismiss.variables === alert.id}
-                    disabled={dismiss.isPending}
-                    onClick={() => dismiss.mutate(alert.id)}
-                  >
-                    {t("systemAlerts.actions.dismiss")}
-                  </Button>
-                  {dismiss.isError && dismiss.variables === alert.id && (
-                    <Refusal>{t("systemAlerts.actions.dismissFailed")}</Refusal>
-                  )}
-                </Stack>
-              )}
-            </Group>
-          </Stack>
-        </Alert>
-      ))}
+      {activeAlerts.map((alert) => {
+        const member = team.data?.members.find((member) => member.person_id === alert.person_id);
+        const { title, detail } = systemAlertCopy(t, alert, machine, providers, member?.name);
+        const actions = alert.actions.filter((action) => action !== "trace" || alert.trace_id);
+        const dismissFailed = dismiss.isError && dismiss.variables === alert.id;
+        return (
+          <AlertBand
+            key={alert.id}
+            tone={alert.severity === "critical" ? "danger" : "warning"}
+            title={title}
+            onClose={alert.dismissible ? () => dismiss.mutate(alert.id) : undefined}
+            closeDisabled={dismiss.isPending}
+          >
+            {(detail || actions.length > 0 || dismissFailed) && (
+              <Stack gap="xs">
+                {detail && <Text size="sm">{detail}</Text>}
+                {actions.length > 0 && (
+                  <Group gap="xs" align="flex-start">
+                    {actions.includes("diagnostics") && (
+                      <Button
+                        size="compact-sm"
+                        variant="default"
+                        disabled={diagnostics.isPending}
+                        onClick={() => diagnostics.mutate(alert.id)}
+                      >
+                        {t("systemAlerts.actions.diagnostics")}
+                      </Button>
+                    )}
+                    {actions.includes("setup") && (
+                      <Button
+                        variant="default"
+                        size="compact-sm"
+                        component={WorkspaceNavLink}
+                        to={systemAlertSetupTarget(alert)}
+                      >
+                        {t("systemAlerts.actions.setup")}
+                      </Button>
+                    )}
+                    {actions.includes("service") && (
+                      <Button
+                        variant="default"
+                        size="compact-sm"
+                        component={WorkspaceNavLink}
+                        to="/service"
+                      >
+                        {t("systemAlerts.actions.service")}
+                      </Button>
+                    )}
+                    {actions.includes("trace") && (
+                      <Button
+                        variant="default"
+                        size="compact-sm"
+                        component={WorkspaceNavLink}
+                        to={`/diagnostics?tab=executions&trace_id=${encodeURIComponent(alert.trace_id)}`}
+                      >
+                        {t("systemAlerts.actions.execution")}
+                      </Button>
+                    )}
+                  </Group>
+                )}
+                {actions.includes("diagnostics") &&
+                  diagnostics.variables === alert.id &&
+                  diagnosticsResult}
+                {dismissFailed && <Refusal>{t("systemAlerts.actions.dismissFailed")}</Refusal>}
+              </Stack>
+            )}
+          </AlertBand>
+        );
+      })}
       {!activeAlerts.some(
         (alert) => alert.id === diagnostics.variables && alert.actions.includes("diagnostics"),
       ) && diagnosticsResult}
@@ -565,18 +565,24 @@ const DEVICE_FIXES = [
   "building",
   "filesystem",
 ] as const;
+const SYSTEM_ALERT_DETAILS: Partial<Record<SystemAlert["code"], string>> = {
+  credential_missing: "systemAlerts.details.credential_missing",
+  agent_environment_tool_unavailable: "systemAlerts.details.agent_environment_tool_unavailable",
+  agent_environment_slot_blocked: "systemAlerts.details.agent_environment_slot_blocked",
+};
 // A workspace key the provider refused says why, which decides what to do.
 const KEY_ALERTS = new Set<SystemAlert["code"]>(["credential_llm", "credential_jev"]);
 const KEY_REFUSALS = ["authentication", "credit"] as const;
 
-export function systemAlertMessage(
+export function systemAlertCopy(
   t: TFunction,
   alert: SystemAlert,
   machine: string,
   providers: ProviderOption[] = [],
+  displayName?: string,
 ) {
-  const message = t(`systemAlerts.codes.${alert.code}`, {
-    person: alert.person_id || t("systemAlerts.unknownMember"),
+  const title = t(`systemAlerts.codes.${alert.code}`, {
+    person: displayName?.trim() || alert.person_id || t("systemAlerts.unknownMember"),
     command: alert.command || t("systemAlerts.unknownCommand"),
     provider:
       providers.find((provider) => provider.name === alert.provider)?.title || alert.provider,
@@ -585,11 +591,14 @@ export function systemAlertMessage(
   });
   const refusal = KEY_REFUSALS.find((reason) => reason === alert.reason);
   if (KEY_ALERTS.has(alert.code) && refusal) {
-    return `${message} ${t(`systemAlerts.keyRefusals.${refusal}`)}`;
+    return { title, detail: t(`systemAlerts.keyRefusals.${refusal}`) };
   }
   const fix = DEVICE_FIXES.find((part) => part === alert.setting);
-  if (alert.code !== "agent_environment_unavailable" || !fix) return message;
-  return `${message} ${t(`systemAlerts.environmentFix.${fix}`, { machine })}`;
+  if (alert.code === "agent_environment_unavailable" && fix) {
+    return { title, detail: t(`systemAlerts.environmentFix.${fix}`, { machine }) };
+  }
+  const detail = SYSTEM_ALERT_DETAILS[alert.code];
+  return { title, detail: detail ? t(detail) : undefined };
 }
 
 export function systemAlertSetupTarget(alert: SystemAlert): string {
@@ -668,7 +677,7 @@ function GuardedNavLink({
       <Link
         to={to}
         aria-current={isActive ? "page" : undefined}
-        className={isActive ? "nav-item active" : "nav-item"}
+        className="nav-item"
         onClick={(event) => {
           if (
             event.button !== 0 ||
@@ -1054,9 +1063,7 @@ function ServicePage() {
               )}
               {(scheduler.data?.events.events_auth_failed_count ?? 0) > 0 && (
                 <Refusal>
-                  <Text fw={600} size="sm">
-                    {t("overview.eventsCard.authFailedTitle")}
-                  </Text>
+                  <Heading order={5}>{t("overview.eventsCard.authFailedTitle")}</Heading>
                   <Text size="sm">{t("overview.eventsCard.authFailedBody")}</Text>
                   <ServiceMembers
                     ids={scheduler.data?.events.events_auth_failed_persons}
@@ -1664,9 +1671,7 @@ function MemoryEventDetail({
       <Divider />
       {event.body_preview ? (
         <div className="memory-preview">
-          <Text fw={600} size="sm">
-            {t("diagnostics.memory.bodyPreview")}
-          </Text>
+          <Heading order={5}>{t("diagnostics.memory.bodyPreview")}</Heading>
           <pre>{event.body_preview}</pre>
         </div>
       ) : null}
@@ -2317,7 +2322,6 @@ function ExecTimeline({
           ) : null}
           {scopes.size > 0 ? (
             <Select
-              size="xs"
               searchable
               clearable
               aria-label={t("diagnostics.executions.recordScope.label")}
@@ -2548,9 +2552,7 @@ function TraceRecordDetail({
       </Group>
       {hasAttributes ? (
         <div className="exec-record-section">
-          <Text fw={600} size="sm">
-            {t("diagnostics.executions.attributes")}
-          </Text>
+          <Heading order={5}>{t("diagnostics.executions.attributes")}</Heading>
           {attributeRows.length > 0 ? (
             <dl className="exec-record-meta exec-record-attribute-list">
               {attributeRows.map(([label, value]) => (
@@ -2566,9 +2568,7 @@ function TraceRecordDetail({
       ) : null}
       {hasPayload ? (
         <div className="exec-record-section">
-          <Text fw={600} size="sm">
-            {t("diagnostics.executions.payload")}
-          </Text>
+          <Heading order={5}>{t("diagnostics.executions.payload")}</Heading>
           <pre className="command-output">{JSON.stringify(payload, null, 2)}</pre>
         </div>
       ) : null}
@@ -2928,9 +2928,7 @@ function ServiceError({ title, error }: { title: string; error?: Error | string 
   if (!error) return null;
   return (
     <Refusal>
-      <Text fw={600} size="sm">
-        {title}
-      </Text>
+      <Heading order={5}>{title}</Heading>
       <Text size="sm" style={{ overflowWrap: "anywhere" }}>
         {errorText(error, t)}
       </Text>

@@ -1,7 +1,8 @@
 // Text edited where it is shown: a page title (click it) and a body (the
 // pencil in its header strip).
 
-import { ActionIcon, Button, Group, Stack, TextInput, Title } from "@mantine/core";
+import { ActionIcon, Button, Group, Stack, TextInput } from "@mantine/core";
+import { Heading } from "../../ui/Header";
 import { Pencil } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useT } from "../i18n";
@@ -25,7 +26,7 @@ export function EditableTitle({
   const [editing, setEditing] = useState<{ title: string; save: typeof onSave } | null>(null);
   if (editing === null) {
     return (
-      <Title
+      <Heading
         order={2}
         className="editable-title"
         tabIndex={0}
@@ -40,7 +41,7 @@ export function EditableTitle({
       >
         <span className="page-key">{prefix}</span> {value}
         <Pencil size={18} className="pencil" aria-hidden />
-      </Title>
+      </Heading>
     );
   }
   const save = () =>
@@ -63,7 +64,6 @@ export function EditableTitle({
           value={editing.title}
           onChange={(e) => setEditing({ ...editing, title: e.currentTarget.value })}
           onKeyDown={(e) => e.key === "Escape" && setEditing(null)}
-          size="md"
           flex="1 1 10rem"
           miw={0}
           required

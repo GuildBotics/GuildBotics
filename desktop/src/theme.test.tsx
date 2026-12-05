@@ -1,4 +1,4 @@
-import { ActionIcon, Alert, Badge, Button, CloseButton } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Button, CloseButton, Group, rem } from "@mantine/core";
 import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
@@ -25,6 +25,24 @@ function badgeColors(style: CSSStyleDeclaration) {
 const TONES = ["success", "warning", "danger", "info"];
 
 describe("app theme", () => {
+  it("uses the same xxs spacing token for gaps, padding, and margins", () => {
+    renderThemed(
+      <Group gap="xxs" p="xxs" mb="xxs">
+        Component spacing
+      </Group>,
+    );
+
+    const { style } = screen.getByText("Component spacing");
+    const spacing = "var(--mantine-spacing-xxs)";
+    expect(style.padding).toBe(spacing);
+    expect(style.marginBottom).toBe(spacing);
+    expect(style.getPropertyValue("--group-gap")).toBe(spacing);
+    const cssValue = getComputedStyle(document.documentElement).getPropertyValue(
+      "--mantine-spacing-xxs",
+    );
+    expect(cssValue.replace(/\s/g, "")).toBe(rem(6).replace(/\s/g, ""));
+  });
+
   it.each([
     ["neutral", "var(--color-bg-hover)", "var(--color-text-subtle)", "var(--color-border-subtle)"],
     [

@@ -33,6 +33,8 @@ const pairs = [
   },
   ...against("--mantine-color-anchor", textSurfaces, 4.5),
   ...against("--color-text-subtle", textSurfaces, 4.5),
+  ...against("--color-text-main", ["--color-brand-bg-subtle"], 4.5),
+  ...against("--color-control-border", ["--color-warning-bg", "--color-danger-bg"], 3),
   ...tones.flatMap((tone) => against(`--color-${tone}-text`, [`--color-${tone}-bg`], 4.5)),
   ...["success", "warning", "danger", "info"].flatMap((tone) =>
     against(`--color-${tone}-text`, textSurfaces, 4.5),

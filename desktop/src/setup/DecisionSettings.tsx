@@ -1,3 +1,4 @@
+import { Heading } from "../ui/Header";
 import { type ReactNode } from "react";
 import { Alert, Card, PasswordInput, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
@@ -31,7 +32,7 @@ export function DecisionSettings({
   return (
     <Card withBorder id="decision-settings">
       <Stack gap="sm">
-        <Text fw={700}>{t("decision.title")}</Text>
+        <Heading order={5}>{t("decision.title")}</Heading>
         <Text size="sm">{t("decision.assignmentHint")}</Text>
         <Text size="sm">{t(personId ? "decision.member" : "decision.team")}</Text>
         {!engine && <Alert color="yellow">{t("decision.unconfigured")}</Alert>}
