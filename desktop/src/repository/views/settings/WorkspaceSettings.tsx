@@ -27,6 +27,7 @@ import {
   Refusal,
   StateBadge,
 } from "../../components/common";
+import { useConfirmation } from "../../components/Confirmation";
 import { Header } from "../../../ui/Header";
 import { useT } from "../../i18n";
 import { useMembers, useRepos } from "../../query/hooks";
@@ -186,6 +187,7 @@ function NewRepoModal({
               {t("common.cancel")}
             </Button>
             <Button
+              variant="filled"
               type="submit"
               disabled={create.isPending || !form.name.trim() || !form.branch.trim()}
             >
@@ -267,7 +269,7 @@ function RepoEditor({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) {
       {stale && (
         <Group gap="xs">
           <Text size="sm">{t("settings.changedElsewhere")}</Text>
-          <Button size="compact-sm" variant="subtle" onClick={() => setForm(seed(repo))}>
+          <Button size="compact-sm" variant="default" onClick={() => setForm(seed(repo))}>
             {t("settings.loadLatest")}
           </Button>
         </Group>
@@ -275,6 +277,7 @@ function RepoEditor({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) {
       {save.isSuccess && !stale && <Notice>{t("settings.saved")}</Notice>}
       <Group>
         <Button
+          variant="filled"
           onClick={() => save.mutate()}
           disabled={save.isPending || form.required_approvals === "" || form.review_rounds === ""}
         >
@@ -415,23 +418,26 @@ function RepoEditor({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) {
  */
 function ArchiveControl({ repo }: { repo: Repository }) {
   const t = useT();
+  const { ask, dialog } = useConfirmation();
   const client = useQueryClient();
   const change = useMutation({
-    mutationFn: (archived: boolean) =>
-      api.repos.update(repo.path, { revision: repo.revision, archived }),
+    mutationFn: (update: { revision: number; archived: boolean }) =>
+      api.repos.update(repo.path, update),
     onSettled: () => {
       void client.invalidateQueries({ queryKey: keys.repos() });
       void client.invalidateQueries({ queryKey: keys.repo(repo.path) });
       void client.invalidateQueries({ queryKey: ["board"] });
     },
   });
-  const archive = () => {
-    if (window.confirm(t("settings.archiveConfirm", { repository: repo.path }))) {
-      change.mutate(true);
-    }
-  };
+  const archive = () =>
+    ask({
+      label: t("settings.archive"),
+      message: t("settings.archiveConfirm", { repository: repo.path }),
+      onConfirm: () => change.mutate({ revision: repo.revision, archived: true }),
+    });
   return (
     <Stack gap="xs">
+      {dialog}
       <Text size="sm" c="dimmed">
         {t(repo.archived ? "settings.archivedHelp" : "settings.archiveHelp")}
       </Text>
@@ -440,7 +446,9 @@ function ArchiveControl({ repo }: { repo: Repository }) {
           size="xs"
           variant="default"
           loading={change.isPending}
-          onClick={() => (repo.archived ? change.mutate(false) : archive())}
+          onClick={() =>
+            repo.archived ? change.mutate({ revision: repo.revision, archived: false }) : archive()
+          }
         >
           {t(repo.archived ? "settings.unarchive" : "settings.archive")}
         </Button>

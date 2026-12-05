@@ -20,14 +20,17 @@ async function capture(page: Page, kind: string) {
   mkdirSync(destination, { recursive: true });
   for (const width of [1440, 1024]) {
     await page.setViewportSize({ width, height: 1000 });
-    await page.screenshot({
-      path: resolve(destination, `${kind}-${width}.png`),
-      fullPage: true,
-      animations: "disabled",
-      mask: [page.locator(".secret, .mantine-PasswordInput-input")],
-      style:
-        ".shell { height: auto; overflow: visible; } .workspace { overflow: visible; } [aria-label='システム健全性アラート'] { display: none; }",
-    });
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await page.screenshot({
+        path: resolve(destination, `repository-${kind}-${width}-${scheme}.png`),
+        fullPage: true,
+        animations: "disabled",
+        mask: [page.locator(".secret, .mantine-PasswordInput-input")],
+        style:
+          ".shell { height: auto; overflow: visible; } .workspace { overflow: visible; } [aria-label='システム健全性アラート'] { display: none; }",
+      });
+    }
   }
 }
 
@@ -45,8 +48,15 @@ test("archives a repository from its settings and unarchives it from the list", 
   await expect(archive).toBeVisible();
   await capture(page, "active");
 
-  page.once("dialog", (dialog) => void dialog.accept());
   await archive.click();
+  const dialog = page.getByRole("dialog", { name: "アーカイブ" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "キャンセル" })).toBeFocused();
+  await capture(page, "confirm");
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
+  await expect(archive).toBeVisible();
+  await archive.click();
+  await dialog.getByRole("button", { name: "アーカイブ", exact: true }).click();
   await expect(row.getByText("アーカイブ済み", { exact: true })).toBeVisible();
   const unarchive = row.getByRole("button", { name: "アーカイブを解除" });
   await expect(unarchive).toBeVisible();

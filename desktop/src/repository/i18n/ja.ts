@@ -684,6 +684,7 @@ export const ja: Record<MessageKey, string> = {
   "ticket.delete_upstream_issue":
     "upstream の issue とつながっています。そのリンクを外してから削除してください。",
   "ticket.repository": "リポジトリ",
+  "ticket.move": "チケットを移動",
   "ticket.moveConfirm":
     "{{key}} を {{repository}} へ移します。{{repository}} の次の番号になるので、URL が変わります。いまの URL からも、移したチケットを開けます。",
   "ticket.moveDropsLabels": "{{repository}} で定義されていないラベルは外れます: {{labels}}",

@@ -673,7 +673,7 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
         <Alert color="warning" title={t("overview.setupRequiredTitle")}>
           <Group justify="space-between" align="center">
             <Text size="sm">{t("overview.setupRequiredBody")}</Text>
-            <Button component={WorkspaceNavLink} to="/setup" variant="light">
+            <Button component={WorkspaceNavLink} to="/setup" variant="default">
               {t("overview.openSetup")}
             </Button>
           </Group>
@@ -719,6 +719,7 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
             {t("commands.deleteFile")}
           </Button>
           <Button
+            variant="filled"
             leftSection={<Save size={16} />}
             loading={saveMutation.isPending}
             disabled={
@@ -755,7 +756,7 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
                 <Group gap="xs">
                   <Button
                     size="xs"
-                    variant="light"
+                    variant="default"
                     onClick={() => {
                       loadedKeyRef.current = "";
                       setConflict(false);
@@ -764,7 +765,7 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
                   >
                     {t("commands.conflictReload")}
                   </Button>
-                  <Button size="xs" variant="subtle" onClick={() => setConflict(false)}>
+                  <Button size="xs" variant="default" onClick={() => setConflict(false)}>
                     {t("commands.conflictKeep")}
                   </Button>
                 </Group>
@@ -1032,11 +1033,12 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
         <Stack>
           <Text size="sm">{t("commands.unsavedBody")}</Text>
           <Group justify="flex-end">
-            <Button variant="subtle" onClick={() => setPendingAction(null)}>
+            <Button variant="default" onClick={() => setPendingAction(null)}>
               {t("commands.unsavedCancel")}
             </Button>
             <Button
               variant="default"
+              color="danger"
               onClick={() => {
                 setDraftContent(savedContent);
                 const action = pendingAction;
@@ -1047,6 +1049,7 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
               {t("commands.unsavedDiscard")}
             </Button>
             <Button
+              variant="filled"
               onClick={async () => {
                 const action = pendingAction;
                 setPendingAction(null);
@@ -1201,7 +1204,7 @@ function CreateCommandDialog({
           </Alert>
         ) : null}
         <Group justify="flex-end">
-          <Button variant="subtle" disabled={pending} onClick={onClose}>
+          <Button variant="default" disabled={pending} onClick={onClose}>
             {t("commands.createCancel")}
           </Button>
           {method === "ai" && aiResponse?.action === "answer" ? (
@@ -1210,6 +1213,7 @@ function CreateCommandDialog({
             </Button>
           ) : method === "ai" && aiResponse ? null : (
             <Button
+              variant="filled"
               loading={pending}
               disabled={method === "ai" ? !aiAvailable || !request.trim() : !name.trim()}
               onClick={() =>

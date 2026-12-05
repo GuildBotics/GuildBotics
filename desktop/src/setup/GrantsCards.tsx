@@ -6,7 +6,6 @@ import {
   Group,
   Select,
   Stack,
-  UnstyledButton,
   Text,
   TextInput,
 } from "@mantine/core";
@@ -285,13 +284,15 @@ function AccessCard({
             <div key={row.key} className="setting-row environment-grant-row" role="listitem">
               <Popover position="bottom-start" width="target">
                 <Popover.Target>
-                  <UnstyledButton
+                  <Button
+                    variant="default"
+                    size="compact-xs"
                     className="setting-row-name setting-row-summary"
                     fz="sm"
                     ff="monospace"
                   >
                     {row.name}
-                  </UnstyledButton>
+                  </Button>
                 </Popover.Target>
                 <Popover.Dropdown>
                   <Text size="sm" ff="monospace" style={{ overflowWrap: "anywhere" }}>
@@ -361,7 +362,7 @@ function AccessCard({
               </Text>
             )}
             <Group justify="flex-end">
-              <Button type="submit" size="xs" disabled={!canAdd}>
+              <Button variant="filled" type="submit" size="xs" disabled={!canAdd}>
                 {addLabel}
               </Button>
             </Group>

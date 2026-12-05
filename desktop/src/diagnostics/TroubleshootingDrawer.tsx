@@ -129,7 +129,7 @@ export function TroubleshootingDrawer({
       {privacyAcknowledged ? null : (
         <Alert color="warning" title={t("diagnostics.troubleshooting.privacyTitle")}>
           <Text size="sm">{t("diagnostics.troubleshooting.privacyBody")}</Text>
-          <Button mt="xs" size="compact-xs" variant="light" onClick={acknowledgePrivacy}>
+          <Button mt="xs" size="compact-xs" variant="default" onClick={acknowledgePrivacy}>
             {t("diagnostics.troubleshooting.privacyDismiss")}
           </Button>
         </Alert>

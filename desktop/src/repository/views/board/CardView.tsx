@@ -255,6 +255,7 @@ export function DeleteCardItem({ card }: { card: Card }) {
   if (!remove.allowed) return null;
   return (
     <>
+      {remove.dialog}
       <Menu.Divider />
       <Menu.Item
         color="danger"

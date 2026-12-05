@@ -43,6 +43,7 @@ export function NotificationsSettings() {
               <Button
                 size="xs"
                 variant="default"
+                color="danger"
                 onClick={() => remove.mutate()}
                 disabled={remove.isPending}
               >
@@ -71,7 +72,7 @@ export function NotificationsSettings() {
                 onChange={(e) => setUrl(e.currentTarget.value)}
                 style={{ flex: 1 }}
               />
-              <Button type="submit" disabled={save.isPending || !url.trim()}>
+              <Button variant="filled" type="submit" disabled={save.isPending || !url.trim()}>
                 {t("common.save")}
               </Button>
             </Group>

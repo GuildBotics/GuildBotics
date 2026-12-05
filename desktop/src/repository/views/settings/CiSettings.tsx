@@ -1,5 +1,4 @@
 import {
-  Anchor,
   Button,
   Card,
   Group,
@@ -25,6 +24,7 @@ import {
   Time,
   type Tone,
 } from "../../components/common";
+import { useConfirmation } from "../../components/Confirmation";
 import { Header } from "../../../ui/Header";
 import { useT, type MessageKey } from "../../i18n";
 import { resourceShortfallText } from "../../i18n/resourceShortfall";
@@ -83,9 +83,9 @@ export function CiSettings({ workspace }: { workspace: string | null }) {
                   </dd>
                 </dl>
                 <DiagnosticOutput detail={ci.data.executor.problem} />
-                <Anchor component={Link} to={environment} size="sm">
+                <Button variant="default" size="compact-xs" component={Link} to={environment}>
                   {t("ci.settings.manageImages")}
-                </Anchor>
+                </Button>
               </section>
               <ResourceQueue runners={ci.data.runner.runners} />
               <section aria-label={t("ci.settings.network")}>
@@ -117,14 +117,15 @@ export function CiSettings({ workspace }: { workspace: string | null }) {
                               : "ci.settings.networkDenied",
                           )}
                         </StateBadge>
-                        <Anchor
+                        <Button
+                          variant="default"
+                          size="compact-xs"
                           component={Link}
                           to={href.repoSettings(r.path)}
-                          size="sm"
                           aria-label={t("ci.settings.editNetworkFor", { repo: r.path })}
                         >
                           {t("ci.settings.editNetwork")}
-                        </Anchor>
+                        </Button>
                       </div>
                     ))}
                   </Stack>
@@ -438,6 +439,7 @@ function RunnerEditor({
   onSaving: (saving: boolean) => void;
 }) {
   const t = useT();
+  const { ask, dialog } = useConfirmation();
   const label = useRunnerLabel();
   const members = useMembers();
   const client = useQueryClient();
@@ -500,12 +502,14 @@ function RunnerEditor({
 
   return (
     <Card p="md" withBorder component="section" aria-label={title} style={{ overflow: "visible" }}>
+      {dialog}
       <div className="setting-editor-header">
         <Header
           order={4}
           title={title}
           action={
             <Button
+              variant="filled"
               size="sm"
               form={formId}
               type="submit"
@@ -608,18 +612,19 @@ function RunnerEditor({
         <div>
           <Button
             size="xs"
-            variant="light"
+            variant="default"
             color="danger"
             loading={remove.isPending}
             disabled={pending}
             aria-label={t("ci.settings.deleteRunnerLabel", { name: label(name, true) })}
-            onClick={() => {
-              if (
-                window.confirm(t("ci.settings.confirmDeleteRunner", { name: label(name, true) }))
-              ) {
-                remove.mutate(name);
-              }
-            }}
+            onClick={() =>
+              ask({
+                label: t("ci.settings.deleteRunner"),
+                message: t("ci.settings.confirmDeleteRunner", { name: label(name, true) }),
+                onConfirm: () => remove.mutate(name),
+                danger: true,
+              })
+            }
           >
             {t("ci.settings.deleteRunner")}
           </Button>

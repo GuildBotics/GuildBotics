@@ -63,7 +63,7 @@ export function AuthorizeView() {
         {t("session.authorize.returns", { address: new URL(request.redirect_uri).origin })}
       </Text>
       <Group>
-        <Button onClick={() => allow.mutate(request)} loading={busy}>
+        <Button variant="filled" onClick={() => allow.mutate(request)} loading={busy}>
           {t("session.authorize.allow")}
         </Button>
         <Button

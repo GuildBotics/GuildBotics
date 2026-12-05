@@ -151,7 +151,6 @@ describe("ticket view", () => {
         ],
       }),
     );
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const user = userEvent.setup();
     renderApp("/workspaces/acme/repos/demo/tickets/1");
     await user.click(await screen.findByRole("button", { name: "Edit comment" }));
@@ -177,13 +176,23 @@ describe("ticket view", () => {
     expect(fake.calls("PATCH", `${TICKET}/comments/cmt_1`)).toHaveLength(2);
     await user.click(screen.getByRole("button", { name: "Delete comment" }));
     expect(fake.calls("DELETE", `${TICKET}/comments/cmt_1`)).toHaveLength(0);
-    confirm.mockReturnValue(true);
+    expect(await screen.findByRole("dialog", { name: "Delete comment" })).toHaveTextContent(
+      "Delete this comment? This cannot be undone.",
+    );
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }),
+    );
     await user.click(screen.getByRole("button", { name: "Delete comment" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete comment" }),
+    );
     expect(await screen.findByRole("alert")).toHaveTextContent("Cannot delete.");
     expect(screen.getByText("Edited comment")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Delete comment" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete comment" }),
+    );
     await waitFor(() => expect(screen.queryByText("Edited comment")).not.toBeInTheDocument());
-    expect(confirm).toHaveBeenCalledWith("Delete this comment? This cannot be undone.");
   });
 
   it("offers comment changes only to the author or owner", async () => {
@@ -397,7 +406,6 @@ describe("ticket view", () => {
           [`PUT ${TICKET}/repository`]: json(200, { ticket: moved, removed_labels: ["docs"] }),
         }),
       );
-      const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
       const user = userEvent.setup();
       renderApp("/workspaces/acme/repos/demo/tickets/1");
       const select = await screen.findByRole("combobox", { name: "Repository" });
@@ -409,13 +417,19 @@ describe("ticket view", () => {
       ]);
       await user.click(screen.getByRole("option", { name: "acme/other" }));
       const en = dictionaries.en;
-      expect(confirm).toHaveBeenCalledWith(
-        `${en["ticket.moveConfirm"].replace("{{key}}", "#1").replaceAll("{{repository}}", "acme/other")}\n\n${en["ticket.moveDropsLabels"].replace("{{repository}}", "acme/other").replace("{{labels}}", "docs")}`,
+      expect(await screen.findByRole("dialog", { name: "Move ticket" })).toHaveTextContent(
+        `${en["ticket.moveConfirm"].replace("{{key}}", "#1").replaceAll("{{repository}}", "acme/other")} ${en["ticket.moveDropsLabels"].replace("{{repository}}", "acme/other").replace("{{labels}}", "docs")}`,
+      );
+      await user.click(
+        within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }),
       );
       // Declined, it stays.
       expect(fake.calls("PUT", `${TICKET}/repository`)).toEqual([]);
       expect(select).toHaveValue("acme/demo");
       await choose(user, "Repository", "acme/other");
+      await user.click(
+        within(await screen.findByRole("dialog")).getByRole("button", { name: "Move ticket" }),
+      );
       await waitFor(() =>
         expect(window.location.pathname).toBe("/workspaces/acme/repos/other/tickets/7"),
       );
@@ -425,7 +439,6 @@ describe("ticket view", () => {
       await waitFor(() =>
         expect(screen.getByRole("combobox", { name: "Repository" })).toHaveValue("acme/other"),
       );
-      confirm.mockRestore();
     });
 
     it("shows a ticket opened at the address it moved from at its new address", async () => {
@@ -450,13 +463,14 @@ describe("ticket view", () => {
             [`PUT ${TICKET}/repository`]: apiError(409, code, "Ticket 1 cannot be moved."),
           }),
         );
-        const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
         const user = userEvent.setup();
         renderApp("/workspaces/acme/repos/demo/tickets/1");
         await choose(user, "Repository", "acme/other");
+        await user.click(
+          within(await screen.findByRole("dialog")).getByRole("button", { name: "Move ticket" }),
+        );
         expect(await screen.findByText(dictionaries.en[`ticket.${code}`])).toBeInTheDocument();
         expect(window.location.pathname).toBe("/workspaces/acme/repos/demo/tickets/1");
-        confirm.mockRestore();
       },
     );
 
@@ -471,12 +485,13 @@ describe("ticket view", () => {
           ),
         }),
       );
-      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
       const user = userEvent.setup();
       renderApp("/workspaces/acme/repos/demo/tickets/1", "ja");
       await choose(user, "リポジトリ", "acme/other");
+      await user.click(
+        within(await screen.findByRole("dialog")).getByRole("button", { name: "チケットを移動" }),
+      );
       expect(await screen.findByText(dictionaries.ja["common.repoArchived"])).toBeInTheDocument();
-      confirm.mockRestore();
     });
 
     it("offers no choice for a ticket of an archived repository", async () => {

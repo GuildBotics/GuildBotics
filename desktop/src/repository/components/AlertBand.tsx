@@ -5,7 +5,7 @@
 // until what it says changes; the lost connection cannot be dismissed, as it
 // goes away by itself once the page is up to date again.
 
-import { Alert, Anchor, Stack, Text } from "@mantine/core";
+import { Alert, Button, Stack, Text } from "@mantine/core";
 import { TriangleAlert } from "lucide-react";
 import { useWorkspacePath } from "../../ui/workspaceLinks";
 import { useState } from "react";
@@ -73,9 +73,9 @@ export function AlertBand({ hubOperating }: { hubOperating: boolean }) {
             {w.text}
           </Text>
           {w.repository && (
-            <Anchor component={Link} to={scope + href.settings()} size="sm" ml="md">
+            <Button component={Link} to={scope + href.settings()} size="compact-xs" ml="md">
               {t("alert.openSettings")}
-            </Anchor>
+            </Button>
           )}
         </Alert>
       ))}
