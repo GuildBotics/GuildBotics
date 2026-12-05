@@ -678,6 +678,8 @@ test("keeps warning feedback, page recovery, and entry guidance readable", async
   await expect(selectedPage).toHaveCSS("box-shadow", sectionAppearance.boxShadow);
   await expect(selectedPage).toHaveCSS("font-weight", "400");
   await expect(selectedSection).toHaveCSS("font-weight", "400");
+  await expect(selectedPage).toHaveCSS("font-size", "16px");
+  await expect(selectedSection).toHaveCSS("font-size", "16px");
   if (directory) await capture(page, "shell-settings");
 
   const entry = await browser.newPage({ baseURL });

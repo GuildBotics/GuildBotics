@@ -556,11 +556,13 @@ body {
   gap: 4px;
 }
 
+/* Menus that move between pages read at the body's size before the page's own text. */
 .nav-item {
   align-items: center;
   border-radius: 6px;
   color: var(--color-text-main);
   display: flex;
+  font-size: var(--mantine-font-size-md);
   gap: 10px;
   min-height: 38px;
   padding: 0 12px;
