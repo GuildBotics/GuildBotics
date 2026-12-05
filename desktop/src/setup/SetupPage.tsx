@@ -21,7 +21,7 @@ import {
   type RepositorySection,
 } from "../repository/views/SettingsView";
 import { WorkspaceLink } from "../ui/workspaceLinks";
-import { Header } from "../ui/Header";
+import { Header, Heading } from "../ui/Header";
 import { cliToolStatusColor, cliToolStatusKey, cliToolStatusTone } from "../cliAgent";
 import { DecisionSettings } from "./DecisionSettings";
 import { MASKED_SECRET_PLACEHOLDER } from "./secretInput";
@@ -58,7 +58,6 @@ import {
   TextInput,
   Textarea,
   ThemeIcon,
-  Title,
   Tooltip,
 } from "@mantine/core";
 import { useForm, type UseFormReturnType } from "@mantine/form";
@@ -314,11 +313,9 @@ interface SlotNameInputProps {
   readOnly?: boolean;
   onRename: (oldKey: string, newKey: string) => void;
   flex?: number;
-  size?: string;
-  fw?: number | string;
 }
 
-function SlotNameInput({ label, value, readOnly, onRename, flex, size, fw }: SlotNameInputProps) {
+function SlotNameInput({ label, value, readOnly, onRename, flex }: SlotNameInputProps) {
   const [localValue, setLocalValue] = useState(value);
 
   const commitRename = () => {
@@ -345,8 +342,6 @@ function SlotNameInput({ label, value, readOnly, onRename, flex, size, fw }: Slo
         }
       }}
       flex={flex}
-      size={size}
-      fw={fw}
     />
   );
 }
@@ -735,20 +730,14 @@ export function SetupPage({
   return (
     <Stack gap="lg">
       {teamSummary?.problem ? <Alert color="danger">{teamSummary.problem}</Alert> : null}
-      <Group justify="space-between" align="flex-start">
-        <Box>
-          <Title order={2}>
-            {hasExistingProject || repositorySettings
-              ? t("setup.configuredTitle")
-              : t("setup.title")}
-          </Title>
-          {!hasExistingProject && !repositorySettings && (
-            <Text size="sm" c="dimmed" mt={4}>
-              {t("setup.saveMode.manual")}
-            </Text>
-          )}
-        </Box>
-      </Group>
+      <Header
+        title={
+          hasExistingProject || repositorySettings ? t("setup.configuredTitle") : t("setup.title")
+        }
+        description={
+          !hasExistingProject && !repositorySettings ? t("setup.saveMode.manual") : undefined
+        }
+      />
 
       {(hasExistingProject || !repositorySettings) && (
         <SetupStatusBanner
@@ -926,7 +915,7 @@ function SetupStatusBanner({
       <Card withBorder radius="md" p="md" className="guide-banner">
         <Group justify="space-between" wrap="nowrap">
           <Box>
-            <Text fw={700}>{t("setup.status.inputProgressTitle", initialProgress)}</Text>
+            <Heading order={5}>{t("setup.status.inputProgressTitle", initialProgress)}</Heading>
             <Text size="sm" c="dimmed">
               {t("setup.status.inputProgressMessage")}
             </Text>
@@ -967,7 +956,7 @@ function SetupStatusBanner({
     <Card withBorder radius="md" p="md" className="guide-banner">
       <Group justify="space-between" wrap="nowrap">
         <Box>
-          <Text fw={700}>{t("setup.status.progressTitle", status)}</Text>
+          <Heading order={5}>{t("setup.status.progressTitle", status)}</Heading>
           <Text size="sm" c="dimmed">
             {t("setup.status.progressMessage")}
           </Text>
@@ -1261,9 +1250,7 @@ function IntelligenceSection({
         {/* LLM Settings Section */}
         <Card withBorder radius="sm" p="md" id="llm-api-settings">
           <Stack gap="xs">
-            <Text size="sm" fw={700}>
-              {t("setup.intelligence.defaultProvider")}
-            </Text>
+            <Heading order={5}>{t("setup.intelligence.defaultProvider")}</Heading>
             <Text size="sm" c="dimmed">
               {t("setup.intelligence.providerDescription")}
             </Text>
@@ -1293,14 +1280,13 @@ function IntelligenceSection({
                       aria-label={t("setup.intelligence.apiKeyButtonLabel", {
                         provider: option.label,
                       })}
-                      style={{ fontSize: "12px" }}
+                      fz="xs"
                     >
                       🔑
                     </ActionIcon>
                   </Popover.Target>
                   <Popover.Dropdown p="md" w={340}>
                     <PasswordInput
-                      size="sm"
                       label={t("setup.intelligence.apiKeyLabel", { provider: option.label })}
                       description={
                         storedProviderKeys?.[option.provider]
@@ -1330,9 +1316,7 @@ function IntelligenceSection({
         {/* CLI Settings Section */}
         <Card withBorder radius="sm" p="md">
           <Stack gap="xs">
-            <Text size="sm" fw={700}>
-              {t("setup.intelligence.defaultCliAgent")}
-            </Text>
+            <Heading order={5}>{t("setup.intelligence.defaultCliAgent")}</Heading>
             <Text size="sm" c="dimmed">
               {t("setup.intelligence.cliHint")}
             </Text>
@@ -1521,9 +1505,9 @@ function AgentEnvironmentSection({
         )}
       </div>
       <Card p="lg" component="section" aria-labelledby="agent-environment-workspace-scope">
-        <Stack gap="lg">
+        <Stack gap="sm">
           <Header
-            order={3}
+            order={4}
             grow
             title={
               <span id="agent-environment-workspace-scope">
@@ -1566,9 +1550,9 @@ function AgentEnvironmentSection({
       </Card>
 
       <Card p="lg" component="section" aria-labelledby="agent-environment-device-scope">
-        <Stack gap="lg">
+        <Stack gap="sm">
           <Header
-            order={3}
+            order={4}
             grow
             title={
               <span id="agent-environment-device-scope">
@@ -2541,9 +2525,7 @@ function IntelligenceEditor({
   const memberCliCards = (
     <Card withBorder radius="sm" p="md">
       <Stack gap="xs">
-        <Text size="sm" fw={700}>
-          {t("setup.intelligence.defaultCliAgent")}
-        </Text>
+        <Heading order={5}>{t("setup.intelligence.defaultCliAgent")}</Heading>
         <Text size="sm" c="dimmed">
           {t("setup.intelligence.cliHint")}
         </Text>
@@ -2611,9 +2593,7 @@ function IntelligenceEditor({
             <Card withBorder radius="sm" p="md">
               <Stack gap="sm">
                 <Group justify="space-between">
-                  <Text fw={700} size="sm">
-                    {t("setup.intelligence.brainMapping")}
-                  </Text>
+                  <Heading order={5}>{t("setup.intelligence.brainMapping")}</Heading>
                   <Button
                     size="xs"
                     variant="default"
@@ -2636,9 +2616,7 @@ function IntelligenceEditor({
             <Card withBorder radius="sm" p="md">
               <Stack gap="md">
                 <Group justify="space-between">
-                  <Text fw={700} size="sm">
-                    {t("setup.intelligence.tabs.models")}
-                  </Text>
+                  <Heading order={5}>{t("setup.intelligence.tabs.models")}</Heading>
                   <Button
                     size="xs"
                     variant="default"
@@ -2739,9 +2717,7 @@ function IntelligenceEditor({
             <Card withBorder radius="sm" p="md">
               <Stack gap="md">
                 <Group justify="space-between">
-                  <Text fw={700} size="sm">
-                    {t("setup.intelligence.tabs.cli")}
-                  </Text>
+                  <Heading order={5}>{t("setup.intelligence.tabs.cli")}</Heading>
                   <Button
                     size="xs"
                     variant="default"
@@ -2765,9 +2741,7 @@ function IntelligenceEditor({
                         <Accordion.Control>
                           <Group justify="space-between" pr="md" align="center" wrap="nowrap">
                             <Group gap="xs" align="center">
-                              <Text fw={600} size="sm">
-                                {slotKey}
-                              </Text>
+                              <Text size="sm">{slotKey}</Text>
                               <Text size="xs" c="dimmed">
                                 ➔ {agentDef.name}
                               </Text>
@@ -2805,8 +2779,6 @@ function IntelligenceEditor({
                                 value={slotKey}
                                 readOnly={isCliSlotLocked(slotKey)}
                                 onRename={handleRenameCliSlot}
-                                size="xs"
-                                fw={600}
                               />
                               <Select
                                 label={t("setup.intelligence.cliAgent")}
@@ -2817,7 +2789,6 @@ function IntelligenceEditor({
                                 onChange={(val) =>
                                   handleUpdateCliSlotAgentPath(slotKey, val ?? path)
                                 }
-                                size="xs"
                               />
                             </Group>
                             <ToolSettingsField
@@ -2861,9 +2832,7 @@ function IntelligenceEditor({
           <Stack gap="md">
             <Card withBorder radius="sm" p="md">
               <Stack gap="xs">
-                <Text size="sm" fw={700}>
-                  {t("setup.intelligence.defaultProvider")}
-                </Text>
+                <Heading order={5}>{t("setup.intelligence.defaultProvider")}</Heading>
                 <Text size="sm" c="dimmed">
                   {t("setup.intelligence.providerDescription")}
                 </Text>
@@ -3991,9 +3960,11 @@ function MembersSection({
         {formVisible ? (
           <>
             <Divider />
-            <Text fw={600}>
-              {formMode === "edit" ? t("setup.members.editTitle") : t("setup.members.addTitle")}
-            </Text>
+            <Header
+              order={4}
+              grow
+              title={t(formMode === "edit" ? "setup.members.editTitle" : "setup.members.addTitle")}
+            />
             <Text size="sm" c="dimmed">
               {t("setup.members.scopeHint")}
             </Text>
@@ -4786,7 +4757,7 @@ function PatrolSettingsEditor({
       <Divider />
       <Group justify="space-between" align="center">
         <Box>
-          <Text fw={700}>{t("setup.members.patrol.scheduledCommands")}</Text>
+          <Heading order={5}>{t("setup.members.patrol.scheduledCommands")}</Heading>
           <Text size="sm" c="dimmed">
             {t("setup.members.patrol.scheduledCommandsHint")}
           </Text>
@@ -5128,7 +5099,7 @@ function MemberDiagnosticsPanel({
     <Stack>
       <Group justify="space-between">
         <Box>
-          <Text fw={700}>{t("setup.members.diagnostics.title")}</Text>
+          <Heading order={5}>{t("setup.members.diagnostics.title")}</Heading>
           <Text size="sm" c="dimmed">
             {t("setup.members.diagnostics.description")}
           </Text>
@@ -6338,22 +6309,21 @@ function VerificationSection({
   return (
     <Card withBorder radius="md" p="lg">
       <Stack gap="md">
-        <PanelHeader
+        <Header
+          order={3}
+          grow
           title={t("setup.verification.title")}
-          subtitle={t("setup.verification.subtitle")}
+          description={t("setup.verification.subtitle")}
+          action={
+            <Button
+              variant="filled"
+              loading={diagnosticsMutation.isPending}
+              onClick={() => diagnosticsMutation.mutate()}
+            >
+              {t("overview.scenarioDiagnostics.run")}
+            </Button>
+          }
         />
-        <Group justify="space-between">
-          <Text fw={700} size="sm">
-            {t("overview.configuration")}
-          </Text>
-          <Button
-            variant="filled"
-            loading={diagnosticsMutation.isPending}
-            onClick={() => diagnosticsMutation.mutate()}
-          >
-            {t("overview.scenarioDiagnostics.run")}
-          </Button>
-        </Group>
         <dl className="status-list">
           <dt>{t("overview.config")}</dt>
           <dd>

@@ -133,7 +133,6 @@ export function AgentEnvironmentDeclarationCard({
         description={t("setup.intelligence.environment.declaration.description")}
       />
       <Select
-        size="xs"
         label={t("setup.intelligence.environment.declaration.image")}
         description={t("setup.intelligence.environment.declaration.imageHint", { machine })}
         data={imageOptions}
@@ -169,7 +168,6 @@ export function AgentEnvironmentDeclarationCard({
       {children}
       <Group grow align="start">
         <NumberInput
-          size="xs"
           label={t("setup.intelligence.environment.declaration.memory")}
           description={t("setup.intelligence.environment.declaration.memoryHint")}
           value={memory}
@@ -191,7 +189,6 @@ export function AgentEnvironmentDeclarationCard({
           }}
         />
         <NumberInput
-          size="xs"
           label={t("setup.intelligence.environment.declaration.cpus")}
           description={t("setup.intelligence.environment.declaration.cpusHint")}
           value={cpus}
@@ -219,7 +216,6 @@ export function AgentEnvironmentDeclarationCard({
         onValidityChange={setNetworkValid}
       />
       <Select
-        size="xs"
         label={t("setup.intelligence.environment.declaration.nameservers")}
         data={[
           {
@@ -239,7 +235,6 @@ export function AgentEnvironmentDeclarationCard({
       />
       {useHost ? null : (
         <TagsInput
-          size="xs"
           aria-label={t("setup.intelligence.environment.declaration.nameserversList")}
           placeholder={t("setup.intelligence.environment.declaration.nameserversPlaceholder")}
           value={nameservers}

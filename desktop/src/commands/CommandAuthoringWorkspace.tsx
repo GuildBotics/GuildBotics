@@ -49,7 +49,7 @@ export function CommandAuthoringWorkspace({
         <Tabs.List className="command-authoring-tabs-list" grow={false}>
           {current ? (
             <Tabs.Tab value="current">
-              <Group component="span" gap={6} wrap="nowrap">
+              <Group component="span" gap="xxs" wrap="nowrap">
                 <StateBadge>{t("commands.authoringProposal.current")}</StateBadge>
                 <Text component="span" size="sm" title={current.relativePath} truncate="end">
                   {current.relativePath}
@@ -62,7 +62,7 @@ export function CommandAuthoringWorkspace({
               key={`${change.operation}:${change.relative_path}`}
               value={`proposal-${index}`}
             >
-              <Group component="span" gap={6} wrap="nowrap">
+              <Group component="span" gap="xxs" wrap="nowrap">
                 <StateBadge>
                   {t(`commands.authoringProposal.operations.${change.operation}`)}
                 </StateBadge>

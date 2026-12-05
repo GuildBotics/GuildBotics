@@ -122,9 +122,7 @@ export function UpstreamTab({ repo }: { repo: Repository }) {
           <dd>
             {up.reader.member ? (
               <Group gap="xs">
-                <strong>
-                  <Person name={up.reader.member} />
-                </strong>
+                <Person name={up.reader.member} />
                 <Text span size="sm" c="dimmed">
                   ({t(up.reader.chosen ? "upstream.readerChosen" : "upstream.readerPicked")})
                 </Text>

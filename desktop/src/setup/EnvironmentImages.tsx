@@ -168,7 +168,7 @@ function Cached({ image: c, added }: { image: CachedImage; added: boolean }) {
     <div role="listitem" className="setting-row environment-image-row">
       <div className="setting-row-name">
         <Group gap="xs" wrap="nowrap">
-          <Text size="sm" fw={600} title={c.reference} truncate style={{ minWidth: 0 }}>
+          <Text size="sm" title={c.reference} truncate style={{ minWidth: 0 }}>
             {c.reference}
           </Text>
           {added && <StateBadge>{repoT("ci.settings.added")}</StateBadge>}

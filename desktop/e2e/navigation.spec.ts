@@ -458,7 +458,15 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
       .evaluateAll((labels) => labels.every((label) => label.scrollWidth <= label.clientWidth));
     expect(usageLabelsFit).toBe(true);
     const badge = yuki.getByText("Interactive via #42");
-    expect(await badge.evaluate((label) => label.scrollWidth <= label.clientWidth)).toBe(true);
+    await expect(badge).toHaveCSS("font-size", "12px");
+    const label = await badge.evaluate(({ scrollWidth, clientWidth }) => ({
+      scrollWidth,
+      clientWidth,
+    }));
+    expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+    expect(await table.evaluate((list) => list.scrollWidth)).toBe(
+      await table.evaluate((list) => list.clientWidth),
+    );
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await capture("member-status", width);
   }

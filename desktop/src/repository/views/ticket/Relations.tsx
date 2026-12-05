@@ -242,7 +242,6 @@ function RelationList({
               value={adding}
               onChange={(e) => setAdding(e.currentTarget.value)}
               placeholder={t("ticket.relationPlaceholder")}
-              size="xs"
               autoFocus
             />
             {invalid && <Refusal>{t("ticket.relationInvalid")}</Refusal>}

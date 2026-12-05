@@ -1,5 +1,6 @@
+import { Heading } from "../ui/Header";
 import { WorkspaceLink } from "../ui/workspaceLinks";
-import { Alert, Button, Group, ScrollArea, Stack, Text, Textarea, Title } from "@mantine/core";
+import { Alert, Button, Group, ScrollArea, Stack, Text, Textarea } from "@mantine/core";
 import { Send, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -89,7 +90,7 @@ export function AssistantChatPanel({
     <section className="assistant-chat-panel" aria-label={t(`${namespace}.title`)}>
       <Group className="assistant-chat-heading" gap="xs">
         {identity ?? <Sparkles size={16} />}
-        <Title order={3}>{t(`${namespace}.title`)}</Title>
+        <Heading order={5}>{t(`${namespace}.title`)}</Heading>
       </Group>
 
       {header ? <div className="assistant-chat-header">{header}</div> : null}

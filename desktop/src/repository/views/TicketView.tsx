@@ -548,7 +548,6 @@ function UpstreamIssueField({
           value={editing}
           onChange={(e) => setEditing(e.currentTarget.value)}
           placeholder="https://github.com/owner/name/issues/1"
-          size="xs"
           autoFocus
         />
         <Group gap={6} justify="flex-end">
