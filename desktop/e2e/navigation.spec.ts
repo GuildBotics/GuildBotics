@@ -652,7 +652,10 @@ test("keeps warning feedback, page recovery, and entry guidance readable", async
   await expect(band).toBeVisible();
   await band.getByRole("button", { name: "Run diagnostics" }).click();
   await expect(band.getByRole("status")).toHaveText("Diagnostics completed successfully.");
-  await band.getByRole("button", { name: "Close" }).click();
+  const close = band.getByRole("button", { name: "Close" });
+  // An icon-only action: no border, a background on hover.
+  await expect(close).toHaveCSS("border-top-style", "none");
+  await close.click();
   await expect(band.getByText("Could not dismiss this warning. Try again.")).toBeVisible();
   await capture(page, "shell-warnings-not-found");
 
