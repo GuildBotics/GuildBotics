@@ -71,6 +71,18 @@ describe("pull request list reviewers", () => {
     expect(fake.requests.some((request) => request.path.endsWith("/activity"))).toBe(false);
   });
 
+  it("gives a requested review an hourglass even when there is no verdict yet", () => {
+    const { container } = renderReviewers(
+      pull({
+        review_states: [
+          { member: "pending-agent", requested: true, verdict: null, outdated: false },
+        ],
+      }),
+    );
+    expect(screen.getByRole("img", { name: "pending-agent · Requested" })).toBeInTheDocument();
+    expect(container.querySelector(".review-mark.pending .lucide-hourglass")).not.toBeNull();
+  });
+
   it("updates closed pull requests from the server's summary rather than inferring state from the head", () => {
     const state = {
       member: "review-agent",

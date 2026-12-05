@@ -10,7 +10,7 @@ import { workspaceFromPath } from "./api/client";
 import { createQueryClient } from "./repository/query/hooks";
 import { installDragScroll } from "./repository/dragScroll";
 import { EntryPage } from "./session/EntryPage";
-import { theme } from "./ui/theme";
+import { cssVariablesResolver, theme } from "./ui/theme";
 import "./i18n";
 import "@mantine/core/styles.css";
 import "@mantine/notifications/styles.css";
@@ -38,7 +38,11 @@ function WorkspaceScreen() {
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <MantineProvider theme={theme} defaultColorScheme="auto">
+    <MantineProvider
+      theme={theme}
+      cssVariablesResolver={cssVariablesResolver}
+      defaultColorScheme="auto"
+    >
       <Notifications position="top-right" />
       <QueryClientProvider client={sessionClient}>
         <BrowserRouter>

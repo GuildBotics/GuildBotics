@@ -8,7 +8,7 @@ export function RequiredLabel({ text }: { text: string }) {
   return (
     <>
       {text}
-      <Text span c="danger" inherit aria-hidden="true">
+      <Text span c="var(--color-danger-text)" inherit aria-hidden="true">
         {" *"}
       </Text>
     </>

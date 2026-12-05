@@ -43,6 +43,7 @@
   --color-bg-hover-subtle: light-dark(rgba(0, 0, 0, 0.02), rgba(255, 255, 255, 0.03));
 
   --color-border: light-dark(var(--literal-slate-200), var(--literal-slate-800));
+  --color-control-border: light-dark(oklch(0.55 0.02 240), oklch(0.7 0.02 240));
   --color-border-subtle: light-dark(var(--literal-slate-100), var(--literal-slate-900));
   /* light-dark() takes colours only; the dark shadow is set by the scheme selector below. */
   --shadow-premium:
@@ -50,40 +51,51 @@
 
   --color-text-main: light-dark(var(--literal-slate-900), var(--literal-slate-50));
   --color-text-subtle: light-dark(var(--literal-slate-700), var(--literal-slate-300));
-  --color-text-muted: light-dark(oklch(0.55 0.01 240), oklch(0.65 0.01 240));
+  --color-text-muted: light-dark(oklch(0.49 0.01 240), oklch(0.73 0.01 240));
 
   /* Brand / Active Tokens */
-  --color-brand: var(--literal-teal-600);
-  --color-brand-hover: var(--literal-teal-700);
-  --color-brand-active: var(--literal-teal-800);
+  --color-brand: light-dark(var(--literal-teal-700), var(--literal-teal-200));
+  --color-link: var(--color-brand);
+  --color-primary-fill: light-dark(var(--literal-teal-700), oklch(0.52 0.1 170));
+  --color-primary-fill-hover: light-dark(var(--literal-teal-800), oklch(0.55 0.1 170));
   --color-brand-bg-subtle: light-dark(var(--literal-teal-50), var(--literal-teal-900));
   --color-brand-border-subtle: light-dark(var(--literal-teal-200), var(--literal-teal-800));
 
   /* Semantic Alerts */
-  --color-success: oklch(0.62 0.17 150);
+  --color-success: light-dark(oklch(0.57 0.16 150), oklch(0.74 0.14 150));
   --color-success-bg: light-dark(oklch(0.97 0.02 150), oklch(0.2 0.06 150));
   --color-success-border: light-dark(oklch(0.85 0.05 150), oklch(0.35 0.08 150));
   --color-success-text: light-dark(oklch(0.35 0.1 150), oklch(0.85 0.05 150));
 
-  --color-warning: var(--literal-amber-700);
+  --color-warning: light-dark(oklch(0.58 0.13 75), var(--literal-amber-600));
   --color-warning-bg: light-dark(var(--literal-amber-50), oklch(0.22 0.05 80));
   --color-warning-border: light-dark(var(--literal-amber-100), oklch(0.35 0.08 80));
   --color-warning-text: light-dark(oklch(0.5 0.12 70), var(--literal-amber-100));
 
-  --color-danger: var(--literal-red-600);
+  --color-danger: light-dark(var(--literal-red-600), oklch(0.72 0.16 25));
+  --color-danger-fill: var(--literal-red-600);
+  --color-danger-fill-hover: light-dark(var(--literal-red-700), oklch(0.57 0.19 25));
   --color-danger-bg: light-dark(var(--literal-red-50), oklch(0.2 0.06 25));
   --color-danger-border: light-dark(var(--literal-red-100), oklch(0.35 0.08 25));
   --color-danger-text: light-dark(var(--literal-red-700), var(--literal-red-100));
 
-  --color-info: var(--literal-purple-600);
+  --color-info: light-dark(var(--literal-purple-600), oklch(0.72 0.16 290));
   --color-info-bg: light-dark(var(--literal-purple-50), oklch(0.2 0.06 290));
   --color-info-border: light-dark(var(--literal-purple-100), oklch(0.35 0.08 290));
   --color-info-text: light-dark(var(--literal-purple-700), var(--literal-purple-100));
 
-  --color-timeline-work: light-dark(oklch(0.72 0.12 175), oklch(0.52 0.11 175));
-  --color-timeline-review: light-dark(oklch(0.74 0.12 310), oklch(0.52 0.13 310));
-  --color-timeline-ci: light-dark(oklch(0.8 0.14 80), oklch(0.53 0.11 80));
-  --color-timeline-github: light-dark(oklch(0.74 0.12 245), oklch(0.51 0.12 245));
+  --color-series-text: light-dark(#ffffff, #101218);
+  --color-series-1: light-dark(#23304e, #7393b6);
+  --color-series-2: light-dark(#59456d, #b092ce);
+  --color-series-3: light-dark(#805c29, #efdbad);
+  --color-series-4: light-dark(#31616d, #a5c9bf);
+  --color-series-5: light-dark(#702d53, #dca5b4);
+  --color-series-6: light-dark(#786e5e, #c6afa0);
+
+  --color-meter-track: light-dark(#868e95, #78818a);
+  --color-meter-fill: light-dark(var(--literal-teal-900), #e6fff9);
+  --color-meter-warning: light-dark(#431e03, #fff3c4);
+  --color-meter-danger: light-dark(#56152c, #ffe9ee);
 
   /* Application specificity */
   color: var(--color-text-main);
@@ -100,7 +112,12 @@
   text-rendering: optimizeLegibility;
 }
 
+:root[data-mantine-color-scheme="light"] {
+  color-scheme: light;
+}
+
 :root[data-mantine-color-scheme="dark"] {
+  color-scheme: dark;
   --shadow-premium:
     0 1px 2px rgba(0, 0, 0, 0.15), 0 4px 12px rgba(0, 0, 0, 0.2), 0 12px 24px rgba(0, 0, 0, 0.25);
 }
@@ -178,6 +195,20 @@ body {
   top: 8px;
 }
 
+.sidebar.compact .nav-item:has(.nav-status-indicator.stopping) {
+  padding-block-end: 12px;
+}
+
+.sidebar.compact .nav-status-indicator.stopping {
+  gap: 2px;
+  inset: auto auto 0;
+}
+
+.sidebar.compact .nav-status-indicator.stopping::before {
+  height: 6px;
+  width: 6px;
+}
+
 @media (max-width: 900px) {
   .sidebar.overlay {
     box-shadow: 4px 0 16px rgba(0, 0, 0, 0.25);
@@ -235,6 +266,17 @@ body {
 /* ==========================================================================
    Design System Custom Overrides & Aesthetics Tune-up
    ========================================================================== */
+
+:root[data-mantine-color-scheme]
+  .mantine-Input-wrapper[data-variant="default"]:not([data-error], [data-success]) {
+  --input-bd: var(--color-control-border);
+  --input-bd-focus: var(--color-brand);
+}
+
+.mantine-focus-auto:focus-visible,
+.mantine-focus-always:focus {
+  outline-color: var(--color-brand);
+}
 
 /* Inner Element Border Radius (規格化) */
 .mantine-Button-root,
@@ -343,7 +385,7 @@ body {
 }
 
 .agent-environment-settings [data-focused] {
-  outline: 1px solid var(--color-brand-hover);
+  outline: 1px solid var(--color-brand);
   outline-offset: -1px;
 }
 
@@ -741,7 +783,6 @@ pre {
 
 .sidebar-input {
   background: var(--color-bg-panel-subtle);
-  border-color: var(--color-border);
   color: var(--color-text-main);
 }
 
@@ -755,15 +796,8 @@ pre {
 }
 
 @keyframes nav-status-pulse {
-  0%,
-  100% {
-    opacity: 0.35;
-    transform: scale(0.86);
-  }
-
   50% {
-    opacity: 1;
-    transform: scale(1);
+    transform: scale(0.75);
   }
 }
 
@@ -775,20 +809,31 @@ pre {
 }
 
 .nav-status-indicator {
-  background: var(--color-success);
-  border-radius: 999px;
-  box-shadow: 0 0 0 2px var(--color-success-bg);
-  display: inline-block;
+  align-items: center;
+  color: var(--color-warning-text);
+  display: inline-flex;
   flex: 0 0 auto;
-  height: 9px;
+  font-size: var(--mantine-font-size-xs);
+  gap: 4px;
   margin-left: auto;
+}
+
+.nav-status-indicator::before {
+  background: var(--color-success);
+  border-radius: 50%;
+  content: "";
+  height: 9px;
   width: 9px;
 }
 
-.nav-status-indicator.stopping {
-  animation: nav-status-pulse 1s ease-in-out infinite;
+.nav-status-indicator.stopping::before {
   background: var(--color-warning);
-  box-shadow: 0 0 0 2px var(--color-warning-bg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .nav-status-indicator.stopping::before {
+    animation: nav-status-pulse 1s ease-in-out infinite;
+  }
 }
 
 .nav-item.active:hover {
@@ -1810,13 +1855,13 @@ pre {
     width: 100%;
   }
 
-  .member-status-usage-previous .member-status-usage-row {
-    opacity: 0.6;
-  }
-
   .member-status-usage-row {
     color: var(--color-text-subtle);
     display: contents;
+  }
+
+  .member-status-usage-previous .member-status-usage-row {
+    color: var(--color-text-muted);
   }
 
   .member-status-usage-window {
@@ -1828,7 +1873,7 @@ pre {
   }
 
   .member-status-usage-bar {
-    background: var(--color-border);
+    background: var(--color-meter-track);
     border-radius: 2px;
     grid-column: 2;
     height: 4px;
@@ -1838,7 +1883,7 @@ pre {
   }
 
   .member-status-usage-fill {
-    background: var(--color-brand);
+    background: var(--color-meter-fill);
     border-radius: 2px;
     display: block;
     height: 100%;
@@ -1860,11 +1905,11 @@ pre {
   }
 
   .member-status-usage-warning .member-status-usage-fill {
-    background: var(--color-warning);
+    background: var(--color-meter-warning);
   }
 
   .member-status-usage-danger .member-status-usage-fill {
-    background: var(--color-danger);
+    background: var(--color-meter-danger);
   }
 
   .member-status-usage-value {
@@ -2041,7 +2086,7 @@ pre {
     align-items: center;
     border-radius: 4px;
     bottom: 6px;
-    color: var(--color-text-main);
+    padding-inline: 2px;
     display: flex;
     font-size: var(--mantine-font-size-xs);
     overflow: hidden;
@@ -2054,13 +2099,12 @@ pre {
   .timeline-bar span {
     overflow: hidden;
     text-overflow: ellipsis;
-    margin-inline: 4px;
+    margin-inline: 3px;
   }
 
   .timeline-bar:focus-visible,
   .timeline-avatar:focus-visible {
     outline: 2px solid var(--color-text-main);
-    outline-offset: -2px;
   }
 
   .timeline-bar:focus-visible {
@@ -2081,29 +2125,36 @@ pre {
 
   .timeline-legend-swatch {
     border-radius: 3px;
-    height: 10px;
-    width: 14px;
+    display: inline-grid;
+    height: 14px;
+    place-items: center;
+    width: 16px;
   }
 
   .timeline-bar,
   .timeline-legend-swatch {
-    box-shadow: inset 0 0 0 1px var(--color-text-muted);
+    color: var(--color-series-text);
+  }
+
+  .timeline-bar svg,
+  .timeline-legend-swatch svg {
+    flex: none;
   }
 
   :is(.timeline-bar, .timeline-legend-swatch)[data-kind="work"] {
-    background: var(--color-timeline-work);
+    background: var(--color-series-1);
   }
 
   :is(.timeline-bar, .timeline-legend-swatch)[data-kind="review"] {
-    background: var(--color-timeline-review);
+    background: var(--color-series-2);
   }
 
   :is(.timeline-bar, .timeline-legend-swatch)[data-kind="job"] {
-    background: var(--color-timeline-ci);
+    background: var(--color-series-3);
   }
 
   :is(.timeline-bar, .timeline-legend-swatch)[data-kind="upstreamCheck"] {
-    background: var(--color-timeline-github);
+    background: var(--color-series-4);
   }
 
   /* A moment without length, such as a merge: a diamond on its time. */
@@ -2481,7 +2532,7 @@ pre {
 
   .trace-row.active {
     background: var(--color-brand-bg-subtle);
-    color: var(--color-brand-hover);
+    color: var(--color-link);
   }
 
   .trace-io {
@@ -2949,10 +3000,6 @@ pre {
     border-color: var(--color-border);
   }
 
-  .card.busy {
-    opacity: 0.6;
-  }
-
   .card .key {
     color: var(--color-text-muted);
     font-size: 12px;
@@ -3005,8 +3052,7 @@ pre {
   .card-control {
     align-items: center;
     background: transparent;
-    /* --color-border is the card's own colour in dark mode. */
-    border: 1px solid light-dark(var(--literal-slate-200), var(--literal-slate-700));
+    border: 1px solid var(--color-control-border);
     border-radius: 6px;
     color: var(--color-text-subtle);
     cursor: pointer;
@@ -3022,8 +3068,7 @@ pre {
   .card-control:focus-visible {
     background: var(--color-brand-bg-subtle);
     border-color: var(--color-brand);
-    /* As the active page in the sidebar: the brand colour itself is too faint for small text on its subtle fill. */
-    color: light-dark(var(--literal-teal-800), #ffffff);
+    color: var(--color-link);
   }
 
   .card-control:focus-visible {
@@ -3036,13 +3081,10 @@ pre {
     opacity: 0.6;
   }
 
-  /* A closed ticket: faint, but less than an ancestor the filter keeps only for its descendants. */
-  .card.closed {
-    opacity: 0.55;
-  }
-
+  /* A dashed edge marks context kept by the filter. Closed tickets carry a status badge. */
   .card.dim {
-    opacity: 0.4;
+    outline: 1px dashed var(--color-control-border);
+    outline-offset: -1px;
   }
 
   /* ---- the relations of a workspace's tickets ---- */ /* Only the figure scrolls, both ways; the header and the filters stay above it. */
@@ -3139,7 +3181,7 @@ pre {
     background: var(--color-brand-bg-subtle);
   }
 
-  /* The header of the frame of new tickets: a parent's, in another colour, and not dragged. */
+  /* The new-ticket group also has its own icon and label. */
   .card.fresh {
     background: var(--color-info-bg);
     cursor: default;
@@ -3305,7 +3347,7 @@ pre {
     background: var(--color-bg-panel);
     border: 1px solid var(--color-danger);
     border-radius: 50%;
-    color: var(--color-danger);
+    color: var(--color-danger-text);
     cursor: pointer;
     display: flex;
     font-size: 14px;
@@ -3614,11 +3656,11 @@ pre {
   }
 
   .add {
-    color: var(--color-success);
+    color: var(--color-success-text);
   }
 
   .del {
-    color: var(--color-danger);
+    color: var(--color-danger-text);
   }
 
   .patch {
@@ -3699,7 +3741,6 @@ pre {
     border: 2px solid var(--color-bg-base);
     border-radius: 999px;
     bottom: -3px;
-    color: #ffffff;
     display: inline-flex;
     height: 15px;
     justify-content: center;
@@ -3709,23 +3750,23 @@ pre {
   }
 
   .review-mark.approve {
-    background: var(--color-success);
+    background: var(--color-success-bg);
+    color: var(--color-success-text);
   }
 
   .review-mark.request_changes {
-    background: var(--color-danger);
+    background: var(--color-danger-bg);
+    color: var(--color-danger-text);
   }
 
   .review-mark.comment {
-    background: var(--color-text-muted);
+    background: var(--color-bg-panel);
+    color: var(--color-text-muted);
   }
 
   .review-mark.pending {
-    background: var(--color-warning);
-    bottom: -1px;
-    height: 11px;
-    right: -2px;
-    width: 11px;
+    background: var(--color-warning-bg);
+    color: var(--color-warning-text);
   }
 
   .review-mark.stale {
@@ -3924,7 +3965,7 @@ pre {
     width: 28px;
     height: 28px;
     border-radius: 50%;
-    border: 2px solid var(--mantine-color-default-border);
+    border: 2px solid var(--color-control-border);
     background: var(--mantine-color-body);
     font-size: 12px;
     font-weight: 700;
@@ -3933,7 +3974,7 @@ pre {
   .journey-stop[data-state="done"] .journey-dot {
     color: var(--color-success-text);
     background: var(--color-success-bg);
-    border-color: var(--color-success-border);
+    border-color: var(--color-success);
   }
 
   .journey-stop[data-state="now"] {
@@ -3944,6 +3985,7 @@ pre {
   .journey-stop[data-state="now"] .journey-dot {
     color: var(--color-brand);
     border-color: var(--color-brand);
+    border-radius: 6px;
   }
 
   .journey-stop[data-state="turn"] {

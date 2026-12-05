@@ -93,17 +93,18 @@ describe("app theme", () => {
 
     const light = rootStyle("Delete", ".mantine-Button-root");
     expect(light.getPropertyValue("--button-bg")).toBe("transparent");
-    expect(light.getPropertyValue("--button-color")).toBe("var(--color-danger)");
-    expect(light.getPropertyValue("--button-bd")).toBe("1px solid var(--color-danger-border)");
+    expect(light.getPropertyValue("--button-color")).toBe("var(--color-danger-text)");
+    expect(light.getPropertyValue("--button-bd")).toBe("1px solid var(--color-danger)");
     expect(light.getPropertyValue("--button-hover")).toBe("var(--color-danger-bg)");
 
     const filled = rootStyle("Force quit", ".mantine-Button-root");
-    expect(filled.getPropertyValue("--button-bg")).toBe("var(--color-danger)");
+    expect(filled.getPropertyValue("--button-bg")).toBe("var(--color-danger-fill)");
     expect(filled.getPropertyValue("--button-color")).toBe("var(--mantine-color-white)");
-    expect(filled.getPropertyValue("--button-hover")).toBe("var(--literal-red-700)");
+    expect(filled.getPropertyValue("--button-hover")).toBe("var(--color-danger-fill-hover)");
 
     const other = rootStyle("Discard", ".mantine-Button-root");
     expect(other.getPropertyValue("--button-bg")).not.toContain("--color-danger");
+    expect(other.getPropertyValue("--button-bd")).toBe("1px solid var(--color-control-border)");
   });
 
   it.each(TONES)("draws a %s alert, its left line, and its icon in its tone", (tone) => {

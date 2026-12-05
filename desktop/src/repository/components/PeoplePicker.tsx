@@ -4,7 +4,7 @@ import { MemberMenu, MemberMenuItem } from "../../ui/MemberMenu";
 // the reviewers a member's pull requests ask.
 
 import { Avatar, Menu } from "@mantine/core";
-import { Check, MessageSquare, UserPlus, X } from "lucide-react";
+import { Check, Hourglass, MessageSquare, UserPlus, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type { MemberKind, ReviewState } from "../api/types";
 import { useT, type Translate } from "../i18n";
@@ -125,7 +125,12 @@ export function ReviewAvatar({
 }
 
 function Mark({ state }: { state: ReviewState }) {
-  if (state.requested) return <span className="review-mark pending" />;
+  if (state.requested)
+    return (
+      <span className="review-mark pending">
+        <Hourglass size={9} strokeWidth={3} aria-hidden />
+      </span>
+    );
   if (!state.verdict) return null;
   const icon =
     state.verdict === "approve" ? (

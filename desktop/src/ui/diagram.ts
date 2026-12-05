@@ -8,6 +8,15 @@ import mermaid from "mermaid";
 /** Below this, a Gantt chart's date ticks overlap; a wider chart scales down and opens full size. */
 const GANTT_WIDTH = 800;
 
+const SERIES = [
+  "--color-series-1",
+  "--color-series-2",
+  "--color-series-3",
+  "--color-series-4",
+  "--color-series-5",
+  "--color-series-6",
+] as const;
+
 const TOKENS = [
   "--color-text-main",
   "--color-text-muted",
@@ -15,11 +24,9 @@ const TOKENS = [
   "--color-bg-panel-subtle",
   "--color-brand",
   "--color-brand-bg-subtle",
-  "--color-info",
   "--color-info-bg",
-  "--color-warning",
-  "--color-danger",
-  "--color-success",
+  "--color-series-text",
+  ...SERIES,
 ] as const;
 
 let drawn = 0;
@@ -42,17 +49,9 @@ export function drawDiagram(
 
 async function draw(source: string, where: HTMLElement): Promise<{ src: string; alt: string }> {
   const c = tokenColors(where);
-  // Series that must tell apart (pie slices, mindmap and timeline branches).
-  const series = (
-    [
-      "--color-brand",
-      "--color-info",
-      "--color-warning",
-      "--color-danger",
-      "--color-success",
-      "--color-text-muted",
-    ] as const
-  ).map((token) => c[token]);
+  // Mermaid reserves twelve slots. Chart labels and the indexed pie legend also distinguish repeated colors.
+  const series = Array.from({ length: 12 }, (_, i) => c[SERIES[i % SERIES.length]!]);
+  const seriesText = c["--color-series-text"];
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
@@ -73,11 +72,13 @@ async function draw(source: string, where: HTMLElement): Promise<{ src: string; 
         series.flatMap((color, i) => [
           [`pie${i + 1}`, color],
           [`cScale${i}`, color],
+          [`cScaleLabel${i}`, seriesText],
         ]),
       ),
-      scaleLabelColor: "#ffffff",
+      scaleLabelColor: seriesText,
+      pieOpacity: 1,
       pieStrokeColor: c["--color-bg-panel"],
-      pieSectionTextColor: "#ffffff",
+      pieSectionTextColor: seriesText,
       pieTitleTextColor: c["--color-text-main"],
       pieLegendTextColor: c["--color-text-main"],
     },
@@ -85,19 +86,30 @@ async function draw(source: string, where: HTMLElement): Promise<{ src: string; 
     gantt: { useWidth: Math.max(where.clientWidth, GANTT_WIDTH) },
   });
   const id = `branvil-diagram-${++drawn}`;
-  let svg;
+  let rendered;
   try {
-    ({ svg } = await mermaid.render(id, source));
+    rendered = await mermaid.render(id, source);
   } finally {
     // A failed render leaves its drawing area at the end of the page.
     document.getElementById(`d${id}`)?.remove();
   }
-  return svgImage(svg);
+  if (rendered.diagramType === "pie") {
+    const { db } = await mermaid.mermaidAPI.getDiagramFromText(source);
+    if ("getSections" in db && typeof db.getSections === "function") {
+      const sections: ReadonlyMap<string, number> = db.getSections();
+      return svgImage(rendered.svg, { values: [...sections.values()], text: seriesText });
+    }
+  }
+  return svgImage(rendered.svg);
 }
 
 /** Mermaid's SVG as an image. Mermaid writes it as HTML (`&nbsp;`, …), which an XML parser refuses. */
-export function svgImage(svg: string): { src: string; alt: string } {
+export function svgImage(
+  svg: string,
+  pie?: { values: readonly number[]; text: string },
+): { src: string; alt: string } {
   const root = new DOMParser().parseFromString(svg, "text/html").querySelector("svg")!;
+  if (pie) labelPie(root, pie.values, pie.text);
   // An image needs its own size: Mermaid's SVG fills its container.
   const [, , width, height] = (root.getAttribute("viewBox") ?? "").split(/[\s,]+/).map(Number);
   if (width && height) {
@@ -113,6 +125,30 @@ export function svgImage(svg: string): { src: string; alt: string } {
     src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(root))}`,
     alt,
   };
+}
+
+/** Match slice labels and legend entries by number, including pies with repeated colors. */
+function labelPie(root: SVGSVGElement, values: readonly number[], text: string) {
+  const legend = root.querySelectorAll(".legend");
+  const slices = root.querySelectorAll("text.slice");
+  const total = values.reduce((sum, value) => sum + value, 0);
+  // Mermaid omits slices below 1%, while keeping their entries in the legend.
+  const visible = values.flatMap((value, index) => (value / total >= 0.01 ? [index] : []));
+  if (legend.length !== values.length || slices.length !== visible.length) return;
+
+  legend.forEach((entry, index) => {
+    const key = root.ownerDocument.createElementNS(root.namespaceURI, "text");
+    key.setAttribute("x", "9");
+    key.setAttribute("y", "9");
+    key.setAttribute("text-anchor", "middle");
+    key.setAttribute("dominant-baseline", "central");
+    key.setAttribute("style", `fill: ${text}; font-size: 11px`);
+    key.textContent = String(index + 1);
+    entry.append(key);
+  });
+  slices.forEach((label, index) => {
+    label.textContent = `${visible[index]! + 1} · ${label.textContent}`;
+  });
 }
 
 /** The tokens as `#rrggbb`, which Mermaid can blend: a token may be light-dark() of oklch(). */

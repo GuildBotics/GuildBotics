@@ -1,4 +1,12 @@
-import { Alert, Badge, Button, Card, createTheme } from "@mantine/core";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  createTheme,
+  defaultVariantColorsResolver,
+  type CSSVariablesResolver,
+} from "@mantine/core";
 
 import { comboboxThemeComponents } from "./comboboxTheme";
 
@@ -48,25 +56,51 @@ const BADGE_COLORS: Record<string, ReturnType<typeof badgeColors>> = {
 const OUTLINE_BADGE = badgeColors("transparent", "var(--color-text-muted)", "var(--color-border)");
 
 // A danger button outlines its action instead of filling it, unless it is the filled one.
+const outlineDanger = {
+  "--button-bg": "transparent",
+  "--button-color": "var(--color-danger-text)",
+  "--button-bd": "1px solid var(--color-danger)",
+  "--button-hover": "var(--color-danger-bg)",
+  "--button-hover-color": "var(--color-danger-text)",
+};
+
 const DANGER_BUTTONS: Record<string, Record<string, string>> = {
-  light: {
-    "--button-bg": "transparent",
-    "--button-color": "var(--color-danger)",
-    "--button-bd": "1px solid var(--color-danger-border)",
-    "--button-hover": "var(--color-danger-bg)",
-    "--button-hover-color": "var(--color-danger)",
-  },
+  light: outlineDanger,
+  outline: outlineDanger,
   filled: {
-    "--button-bg": "var(--color-danger)",
+    "--button-bg": "var(--color-danger-fill)",
     "--button-color": "var(--mantine-color-white)",
-    "--button-hover": "var(--literal-red-700)",
+    "--button-hover": "var(--color-danger-fill-hover)",
     "--button-hover-color": "var(--mantine-color-white)",
   },
 };
 
+const mantineColors = {
+  "--mantine-color-dimmed": "var(--color-text-muted)",
+  "--mantine-color-placeholder": "var(--color-text-muted)",
+  "--mantine-color-anchor": "var(--color-link)",
+  "--mantine-color-teal-filled": "var(--color-primary-fill)",
+  "--mantine-color-teal-filled-hover": "var(--color-primary-fill-hover)",
+  "--mantine-color-teal-light-color": "var(--color-link)",
+  "--mantine-color-error": "var(--color-danger-text)",
+  "--mantine-color-success": "var(--color-success-text)",
+};
+
+export const cssVariablesResolver: CSSVariablesResolver = () => ({
+  variables: {},
+  light: mantineColors,
+  dark: mantineColors,
+});
+
 export const theme = createTheme({
   primaryColor: "teal",
   defaultRadius: "md",
+  variantColorResolver: (input) => {
+    const colors = defaultVariantColorsResolver(input);
+    return input.variant === "default"
+      ? { ...colors, border: "1px solid var(--color-control-border)" }
+      : colors;
+  },
   colors: {
     neutral: [
       "#f8fafc",

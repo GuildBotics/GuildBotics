@@ -103,7 +103,10 @@ export function BrowserToolLogin({ tool }: { tool: string }) {
             </form>
           ) : (
             <Stack gap="xs">
-              <Text role="status" c={result ? "success" : "danger"}>
+              <Text
+                role="status"
+                c={result ? "var(--color-success-text)" : "var(--color-danger-text)"}
+              >
                 {t(`setup.intelligence.environment.${result ? "loginSaved" : "loginError"}`)}
               </Text>
               {error && <Text role="alert">{error}</Text>}

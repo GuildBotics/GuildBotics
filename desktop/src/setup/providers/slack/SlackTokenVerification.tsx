@@ -153,21 +153,30 @@ export function SlackTokenVerificationPanel({
         </Button>
       </Group>
       {error ? (
-        <Text c="danger" size="xs">
+        <Text c="var(--color-danger-text)" size="xs">
           {error}
         </Text>
       ) : null}
       {result ? (
         <Stack gap={2}>
-          <Text c={result.bot_ok ? "teal" : "danger"} size="xs">
+          <Text
+            c={result.bot_ok ? "var(--color-success-text)" : "var(--color-danger-text)"}
+            size="xs"
+          >
             {`${getSlackTokenLabel("bot", result.bot_source, t)}: ${botDetail(result)}`}
           </Text>
           {hasScopeVerdict(result) ? (
-            <Text c={result.scopes_ok ? "teal" : "danger"} size="xs">
+            <Text
+              c={result.scopes_ok ? "var(--color-success-text)" : "var(--color-danger-text)"}
+              size="xs"
+            >
               {`${t("setup.members.slackTokenVerify.labels.scopes")}: ${scopeDetail(result)}`}
             </Text>
           ) : null}
-          <Text c={result.app_token_ok ? "teal" : "danger"} size="xs">
+          <Text
+            c={result.app_token_ok ? "var(--color-success-text)" : "var(--color-danger-text)"}
+            size="xs"
+          >
             {`${getSlackTokenLabel("appToken", result.app_token_source, t)}: ${
               result.app_token_ok
                 ? t("setup.members.slackTokenVerify.ok.appToken")
@@ -175,7 +184,11 @@ export function SlackTokenVerificationPanel({
             }`}
           </Text>
           {(result.channels ?? []).map((channel) => (
-            <Text key={channel.channel} c={channel.ok ? "teal" : "danger"} size="xs">
+            <Text
+              key={channel.channel}
+              c={channel.ok ? "var(--color-success-text)" : "var(--color-danger-text)"}
+              size="xs"
+            >
               {`#${channel.channel.replace(/^#/, "")}: ${channelDetail(channel)}`}
             </Text>
           ))}

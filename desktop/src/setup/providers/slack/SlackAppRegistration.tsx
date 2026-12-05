@@ -101,7 +101,7 @@ export function SlackAppRegistrationPanel({ defaultAppName, memberKey = "" }: Pr
         </Button>
       </Group>
       {error ? (
-        <Text c="danger" size="xs">
+        <Text c="var(--color-danger-text)" size="xs">
           {error}
         </Text>
       ) : null}

@@ -14,28 +14,30 @@ test("capture the desktop presentation for review", async ({ page }) => {
     phase!,
   );
   mkdirSync(directory, { recursive: true });
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  for (const scheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
-    for (const route of ["service", "commands", "diagnostics", "setup"]) {
-      await page.goto(route === "diagnostics" ? "/diagnostics?tab=memory" : `/${route}`);
-      await expect(page.locator("main")).toBeVisible();
-      await page.waitForLoadState("networkidle");
-      await page.addStyleTag({
-        content: '[aria-label="System health alerts"] { display: none !important; }',
-      });
-      if (route === "commands") {
-        await expect(page.locator(".cm-content")).toBeVisible();
-        await expect(page.getByText("Cannot run this command", { exact: true })).toBeVisible();
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 1000 });
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      for (const route of ["service", "commands", "diagnostics", "setup"]) {
+        await page.goto(route === "diagnostics" ? "/diagnostics?tab=memory" : `/${route}`);
+        await expect(page.locator("main")).toBeVisible();
+        await page.waitForLoadState("networkidle");
+        await page.addStyleTag({
+          content: '[aria-label="System health alerts"] { display: none !important; }',
+        });
+        if (route === "commands") {
+          await expect(page.locator(".cm-content")).toBeVisible();
+          await expect(page.getByText("Cannot run this command", { exact: true })).toBeVisible();
+        }
+        await page.screenshot({
+          path: `${directory}/${route}-${width}-${scheme}.png`,
+          fullPage: true,
+          animations: "disabled",
+          caret: "hide",
+          // The isolated backend has a fresh temporary workspace on each run.
+          mask: [page.getByRole("textbox", { name: "Workspace", exact: true })],
+        });
       }
-      await page.screenshot({
-        path: `${directory}/${route}-${scheme}.png`,
-        fullPage: true,
-        animations: "disabled",
-        caret: "hide",
-        // The isolated backend has a fresh temporary workspace on each run.
-        mask: [page.getByRole("textbox", { name: "Workspace", exact: true })],
-      });
     }
   }
 });

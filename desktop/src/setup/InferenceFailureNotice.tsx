@@ -32,7 +32,14 @@ export function InferenceFailureNotice({ failure }: { failure: InferenceFailure 
       : "";
   return (
     <>
-      <Text size="xs" c={failure.category === "rate_limit" ? "warning" : "danger"}>
+      <Text
+        size="xs"
+        c={
+          failure.category === "rate_limit"
+            ? "var(--color-warning-text)"
+            : "var(--color-danger-text)"
+        }
+      >
         {t("setup.intelligence.inferenceFailure.summary", {
           reason: t(`setup.intelligence.inferenceFailure.categories.${failure.category}`),
           time: new Date(failure.timestamp).toLocaleString(i18n.language),

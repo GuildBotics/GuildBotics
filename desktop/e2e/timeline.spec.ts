@@ -184,7 +184,7 @@ for (const width of [1440, 1024]) {
       "CI",
       "GitHub checks",
     ]);
-    await expect(memberBar).toBeEmpty();
+    await expect(memberBar.locator(".lucide-hammer")).toBeVisible();
     for (const [track, name] of [
       [ticket, "Demo Agent (demo-agent)"],
       [`${pull}:work`, "Demo Agent (demo-agent)"],
@@ -264,6 +264,21 @@ for (const width of [1440, 1024]) {
         });
       }
       await page.emulateMedia({ colorScheme: "light" });
+      if (width === 1440) {
+        const cdp = await page.context().newCDPSession(page);
+        try {
+          for (const type of ["protanopia", "deuteranopia", "achromatopsia"] as const) {
+            await cdp.send("Emulation.setEmulatedVisionDeficiency", { type });
+            await page.screenshot({
+              ...screenshotOptions,
+              path: join(directory, `timeline-${type}.png`),
+            });
+          }
+        } finally {
+          await cdp.send("Emulation.setEmulatedVisionDeficiency", { type: "none" });
+          await cdp.detach();
+        }
+      }
       const card: Card = {
         url: ticket,
         key: "1",
@@ -342,7 +357,7 @@ for (const width of [1440, 1024]) {
       const trackRight = await bar.evaluate(
         (mark) => mark.closest(".timeline-track")!.getBoundingClientRect().right,
       );
-      expect.soft(bounds.width).toBeGreaterThanOrEqual(8);
+      expect.soft(bounds.width).toBeGreaterThanOrEqual(16);
       expect.soft(bounds.x + bounds.width).toBeLessThanOrEqual(trackRight);
     }
     for (const check of shortChecks) {
