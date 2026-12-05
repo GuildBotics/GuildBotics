@@ -48,7 +48,7 @@ export function drawDiagram(
 }
 
 async function draw(source: string, where: HTMLElement): Promise<{ src: string; alt: string }> {
-  const c = tokenColors(where);
+  const { colors: c, supplementSize } = diagramTokens(where);
   // Mermaid reserves twelve slots. Chart labels and the indexed pie legend also distinguish repeated colors.
   const series = Array.from({ length: 12 }, (_, i) => c[SERIES[i % SERIES.length]!]);
   const seriesText = c["--color-series-text"];
@@ -97,7 +97,11 @@ async function draw(source: string, where: HTMLElement): Promise<{ src: string; 
     const { db } = await mermaid.mermaidAPI.getDiagramFromText(source);
     if ("getSections" in db && typeof db.getSections === "function") {
       const sections: ReadonlyMap<string, number> = db.getSections();
-      return svgImage(rendered.svg, { values: [...sections.values()], text: seriesText });
+      return svgImage(rendered.svg, {
+        values: [...sections.values()],
+        text: seriesText,
+        fontSize: supplementSize,
+      });
     }
   }
   return svgImage(rendered.svg);
@@ -106,10 +110,10 @@ async function draw(source: string, where: HTMLElement): Promise<{ src: string; 
 /** Mermaid's SVG as an image. Mermaid writes it as HTML (`&nbsp;`, …), which an XML parser refuses. */
 export function svgImage(
   svg: string,
-  pie?: { values: readonly number[]; text: string },
+  pie?: { values: readonly number[]; text: string; fontSize: string },
 ): { src: string; alt: string } {
   const root = new DOMParser().parseFromString(svg, "text/html").querySelector("svg")!;
-  if (pie) labelPie(root, pie.values, pie.text);
+  if (pie) labelPie(root, pie.values, pie.text, pie.fontSize);
   // An image needs its own size: Mermaid's SVG fills its container.
   const [, , width, height] = (root.getAttribute("viewBox") ?? "").split(/[\s,]+/).map(Number);
   if (width && height) {
@@ -128,7 +132,7 @@ export function svgImage(
 }
 
 /** Match slice labels and legend entries by number, including pies with repeated colors. */
-function labelPie(root: SVGSVGElement, values: readonly number[], text: string) {
+function labelPie(root: SVGSVGElement, values: readonly number[], text: string, fontSize: string) {
   const legend = root.querySelectorAll(".legend");
   const slices = root.querySelectorAll("text.slice");
   const total = values.reduce((sum, value) => sum + value, 0);
@@ -142,7 +146,7 @@ function labelPie(root: SVGSVGElement, values: readonly number[], text: string) 
     key.setAttribute("y", "9");
     key.setAttribute("text-anchor", "middle");
     key.setAttribute("dominant-baseline", "central");
-    key.setAttribute("style", `fill: ${text}; font-size: 11px`);
+    key.setAttribute("style", `fill: ${text}; font-size: ${fontSize}`);
     key.textContent = String(index + 1);
     entry.append(key);
   });
@@ -151,9 +155,11 @@ function labelPie(root: SVGSVGElement, values: readonly number[], text: string) 
   });
 }
 
-/** The tokens as `#rrggbb`, which Mermaid can blend: a token may be light-dark() of oklch(). */
-function tokenColors(where: HTMLElement): Record<(typeof TOKENS)[number], string> {
+/** Resolve tokens to values the SVG can use outside the page's stylesheet. */
+function diagramTokens(where: HTMLElement) {
   const probe = where.appendChild(document.createElement("span"));
+  probe.style.fontSize = "var(--mantine-font-size-xs)";
+  const supplementSize = getComputedStyle(probe).fontSize;
   const pixel = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
   const colors = Object.fromEntries(
     TOKENS.map((token) => {
@@ -166,5 +172,5 @@ function tokenColors(where: HTMLElement): Record<(typeof TOKENS)[number], string
     }),
   ) as Record<(typeof TOKENS)[number], string>;
   probe.remove();
-  return colors;
+  return { colors, supplementSize };
 }

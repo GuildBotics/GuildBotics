@@ -180,9 +180,7 @@ function Condition({
         />
       )}
       <Stack gap={2} miw={0} align="flex-start" className="condition-body">
-        <Text size="sm" fw={state === "met" ? 400 : 700}>
-          {title}
-        </Text>
+        <Text size="sm">{title}</Text>
         {children}
         {action && (
           <Group gap="xs" className="condition-actions">
@@ -582,13 +580,7 @@ export function JourneyBadge({
   return (
     <Stack component="span" gap={2} align="flex-start">
       {badge}
-      <Text
-        span
-        c="dimmed"
-        truncate
-        className="state-badge-description unmet-requirements"
-        title={title}
-      >
+      <Text span c="dimmed" truncate size="xs" className="unmet-requirements" title={title}>
         {unmet.map((b) => t(blockerName(b.code))).join(t("landing.badge.and"))}
       </Text>
     </Stack>

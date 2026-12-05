@@ -60,7 +60,7 @@ export function Tickets({ pull }: { pull: PullRequest }) {
                       <ServiceLink url={tk.url}>{tk.url}</ServiceLink>
                     )}
                     {tk.closes && (
-                      <Text span c="dimmed">
+                      <Text span size="xs" c="dimmed">
                         {" "}
                         {t("pull.closesTicket")}
                       </Text>

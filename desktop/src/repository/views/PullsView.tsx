@@ -73,7 +73,7 @@ export function PullsView({ workspace, repo }: { workspace: string; repo: string
         }
       />
       <Card p="lg">
-        <Group gap="sm" mb={14} role="search" aria-label={t("pulls.filters")}>
+        <Group gap="sm" mb="sm" role="search" aria-label={t("pulls.filters")}>
           <TextInput
             aria-label={t("board.filterText")}
             placeholder={t("pulls.filterPlaceholder")}

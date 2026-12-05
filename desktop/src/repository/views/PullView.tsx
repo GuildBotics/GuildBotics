@@ -152,16 +152,16 @@ export function PullView({
         }
         meta={
           <>
-            <Text span size="sm" fw={500} c="var(--mantine-color-text)">
+            <Text span size="sm">
               {personLabel(pr.author)}
             </Text>
-            <Text span c="dimmed">
+            <Text span size="xs" c="dimmed">
               ·
             </Text>
             <PullStateBadge state={state} />
             {!isOpen && pr.review_states.length > 0 && <ReviewersCell pull={pr} />}
             {pr.draft && <StateBadge tone="warning">{t("pull.draft")}</StateBadge>}
-            <Text span c="dimmed">
+            <Text span size="xs" c="dimmed">
               ·
             </Text>
             <Anchor component={Link} to={href.repo(repo)} size="sm" title={t("pull.repoPulls")}>
@@ -169,7 +169,7 @@ export function PullView({
             </Anchor>
             {upstreamPull?.url && (
               <>
-                <Text span c="dimmed">
+                <Text span size="xs" c="dimmed">
                   ·
                 </Text>
                 <Anchor
@@ -184,7 +184,7 @@ export function PullView({
                 </Anchor>
               </>
             )}
-            <Text span c="dimmed">
+            <Text span size="xs" c="dimmed">
               ·
             </Text>
             <span style={{ whiteSpace: "nowrap" }}>
@@ -195,7 +195,7 @@ export function PullView({
                 ({t("pull.branchGone")})
               </Text>
             )}
-            <Text span c="dimmed">
+            <Text span size="xs" c="dimmed">
               ·
             </Text>
             <Button

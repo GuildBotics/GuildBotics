@@ -1,21 +1,11 @@
 import { StateBadge } from "../repository/components/common";
-import {
-  Alert,
-  Button,
-  Card,
-  Code,
-  CopyButton,
-  Group,
-  Modal,
-  Stack,
-  Text,
-  Title,
-} from "@mantine/core";
+import { Alert, Button, Card, Code, CopyButton, Group, Modal, Stack, Text } from "@mantine/core";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import { getConfigStatus, getRegisteredWorkspaces, unregisterWorkspace } from "../api/client";
+import { Header } from "../ui/Header";
 import { ServerMachineBadge } from "../serverMachine";
 import { getGitConfig } from "./providers/branvil/api";
 
@@ -27,16 +17,16 @@ export function DeviceSettings({ gitAvailable = false }: { gitAvailable?: boolea
   const { t } = useTranslation();
   return (
     <Stack gap="md">
-      <Group gap="xs">
-        <Title order={3}>{t("setup.device.title")}</Title>
-        <ServerMachineBadge />
-      </Group>
-      <Text c="dimmed" size="sm">
-        {t("setup.device.subtitle")}
-      </Text>
+      <Header
+        order={3}
+        grow
+        title={t("setup.device.title")}
+        badge={<ServerMachineBadge />}
+        description={t("setup.device.subtitle")}
+      />
       <Card withBorder radius="md" p="md">
         <Stack gap="sm">
-          <Title order={4}>{t("setup.device.clientTitle")}</Title>
+          <Header order={4} grow title={t("setup.device.clientTitle")} />
           <Text size="sm">{t("setup.device.clientBody")}</Text>
           <Group>
             <Button
@@ -73,7 +63,7 @@ function GitConfig() {
   return (
     <Card withBorder radius="md" p="md">
       <Stack gap="sm">
-        <Title order={4}>{t("setup.device.git.title")}</Title>
+        <Header order={4} grow title={t("setup.device.git.title")} />
         <Text size="xs" c="dimmed">
           {t("setup.device.git.hint")}
         </Text>
@@ -115,7 +105,7 @@ function RegisteredWorkspacesCard() {
   return (
     <Card withBorder radius="md" p="md">
       <Stack gap="sm">
-        <Title order={4}>{t("setup.device.registeredWorkspaces.title")}</Title>
+        <Header order={4} grow title={t("setup.device.registeredWorkspaces.title")} />
         <Text size="sm" c="dimmed">
           {t("setup.device.registeredWorkspaces.body")}
         </Text>

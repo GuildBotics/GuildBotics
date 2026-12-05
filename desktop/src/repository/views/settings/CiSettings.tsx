@@ -539,7 +539,7 @@ function RunnerEditor({
         >
           <Stack gap="lg">
             <section aria-label={t("ci.settings.displayName")}>
-              <Header order={4} title={t("ci.settings.displayName")} />
+              <Header order={5} title={t("ci.settings.displayName")} />
               {members.isPending ? (
                 <Loading />
               ) : members.isError ? (
@@ -555,7 +555,7 @@ function RunnerEditor({
               )}
             </section>
             <section aria-label={t("ci.settings.runTypes")}>
-              <Header order={4} title={t("ci.settings.runTypes")} />
+              <Header order={5} title={t("ci.settings.runTypes")} />
               <Stack gap="sm">
                 <Switch
                   label={t("ci.settings.ciSwitch")}
@@ -577,14 +577,14 @@ function RunnerEditor({
               </Stack>
             </section>
             <section aria-label={t("ci.settings.limits")}>
-              <Header order={4} title={t("ci.settings.limits")} />
+              <Header order={5} title={t("ci.settings.limits")} />
               <Stack gap="md">
                 <Text size="xs" c="dimmed">
                   {t(`ci.settings.limitsSource.${runner.limits_source}`)}
                 </Text>
                 {LIMIT_GROUPS.map(({ title, help, fields }) => (
                   <section key={title} aria-label={t(title)}>
-                    <Header order={4} title={t(title)} description={t(help)} />
+                    <Header order={5} title={t(title)} description={t(help)} />
                     <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
                       {fields.map((field) => (
                         <NumberInput
@@ -610,7 +610,7 @@ function RunnerEditor({
           </Stack>
         </form>
         <section aria-label={t("token.title")}>
-          <Header order={4} title={t("token.title")} description={t("ci.settings.tokensHelp")} />
+          <Header order={5} title={t("token.title")} description={t("ci.settings.tokensHelp")} />
           <Tokens name={name} />
         </section>
         <div>

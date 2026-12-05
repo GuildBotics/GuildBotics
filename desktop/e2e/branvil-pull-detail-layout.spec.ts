@@ -402,7 +402,9 @@ for (const colorScheme of ["light", "dark"] as const) {
         const pie = page.getByRole("img", { name: "絞り込みの種類" });
         await expect(pie).toBeVisible();
         const src = await pie.getAttribute("src");
-        expect(decodeURIComponent(src!.split(",")[1])).toContain("2 · 30%");
+        const svg = decodeURIComponent(src!.split(",")[1]);
+        expect(svg).toContain("2 · 30%");
+        expect(svg).toContain("font-size: 12px");
         if (
           colorScheme === "light" ||
           process.env.GUILDBOTICS_SCREENSHOT_DIR ||

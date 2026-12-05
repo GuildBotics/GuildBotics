@@ -124,8 +124,8 @@ function RuleCard({ data }: { data: Releases }) {
   const t = useT();
   return (
     <Card p="lg" component="section" aria-label={t("release.rule")}>
-      <Stack gap="xs">
-        <Header order={3} title={t("release.rule")} />
+      <Stack gap="sm">
+        <Header order={4} grow title={t("release.rule")} />
         {data.problem ? (
           <Refusal>{t("release.problem", { problem: data.problem })}</Refusal>
         ) : data.schedule.length > 0 ? (
@@ -328,8 +328,8 @@ function CandidatesCard({
   const commits = query.data?.pages.flatMap((page) => page.items);
   return (
     <Card p="lg" component="section" aria-label={t("release.candidates")}>
-      <Stack gap="xs">
-        <Header order={3} title={t("release.candidates")} />
+      <Stack gap="sm">
+        <Header order={4} grow title={t("release.candidates")} />
         {data.points.length > 0 && (
           <InfoCallout title={t("release.point")}>{t("release.pointsHelp")}</InfoCallout>
         )}
@@ -411,8 +411,8 @@ function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
   const t = useT();
   return (
     <Card p="lg" component="section" aria-label={t("release.history")}>
-      <Stack gap="xs">
-        <Header order={3} title={t("release.history")} />
+      <Stack gap="sm">
+        <Header order={4} grow title={t("release.history")} />
         <ReleaseList label={t("release.history")}>
           {data.releases.length === 0 && <ListMessage>{t("release.none")}</ListMessage>}
           {data.releases.map((release) => (
@@ -457,7 +457,7 @@ function ReleaseModal({
     },
   });
   return (
-    <Modal opened onClose={onClose} title={<Text fw={700}>{t("release.confirmTitle")}</Text>}>
+    <Modal opened onClose={onClose} title={t("release.confirmTitle")}>
       <Stack gap="sm">
         <Group gap="xs">
           <Sha repo={repo} value={commit.sha} />

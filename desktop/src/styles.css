@@ -1,6 +1,8 @@
 :root {
   color-scheme: light dark;
 
+  --mantine-spacing-xxs: calc(0.375rem * var(--mantine-scale));
+
   /* Tier 1: Literal Tokens (oklch) */
   --literal-slate-50: oklch(0.98 0.005 240);
   --literal-slate-100: oklch(0.95 0.01 240);
@@ -128,6 +130,7 @@
 }
 
 body {
+  font-size: var(--mantine-font-size-sm);
   margin: 0;
 }
 
@@ -422,9 +425,17 @@ body {
 /* ---- Markdown ---- */
 .markdown {
   color: var(--color-text-main);
-  font-size: 14px;
+  font-size: var(--mantine-font-size-sm);
   line-height: 1.6;
   overflow-wrap: anywhere;
+}
+
+.markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-size: var(--mantine-font-size-md);
+}
+
+.markdown :is(h4, h5, h6) {
+  font-size: var(--mantine-font-size-sm);
 }
 
 .markdown > :first-child {
@@ -468,7 +479,7 @@ body {
 .markdown :not(pre) > code {
   background: var(--color-bg-hover);
   border-radius: 4px;
-  font-size: 12px;
+  font-size: var(--mantine-font-size-xs);
   padding: 1px 5px;
 }
 
@@ -508,13 +519,13 @@ body {
 .markdown figure[data-diagram] summary {
   color: var(--color-text-muted);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--mantine-font-size-xs);
 }
 
 .markdown [data-diagram-error] {
   color: var(--mantine-color-red-text);
   font-family: var(--mantine-font-family-monospace);
-  font-size: 12px;
+  font-size: var(--mantine-font-size-xs);
   white-space: pre-wrap;
 }
 
@@ -596,13 +607,13 @@ body {
   border-bottom-left-radius: 2px;
   box-shadow: inset 4px 0 0 var(--color-brand);
   color: light-dark(var(--literal-teal-800), #ffffff);
-  font-weight: 700;
 }
 
 dl {
   display: grid;
   gap: 8px 16px;
   grid-template-columns: max-content 1fr;
+  font-size: var(--mantine-font-size-sm);
 }
 
 dt {
@@ -613,11 +624,6 @@ dd {
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.state-badge-description {
-  /* Match the Mantine sm Badge used by StateBadge. */
-  font-size: calc(0.625rem * var(--mantine-scale));
 }
 
 .reference-badge {
@@ -657,14 +663,12 @@ a.reference-badge:hover .mantine-Badge-label {
   background: var(--color-bg-panel-subtle);
   border-bottom: 1px solid var(--color-border);
   color: var(--color-text-subtle);
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
+  font-size: var(--mantine-font-size-xs);
 }
 
 .list-row {
   color: var(--color-text-main);
-  font-size: 14px;
+  font-size: var(--mantine-font-size-sm);
   text-decoration: none;
 }
 
@@ -709,7 +713,7 @@ a.reference-badge:hover .mantine-Badge-label {
 }
 
 .release-list {
-  grid-template-columns: 104px minmax(170px, 1fr) 205px 172px 110px 146px 128px;
+  grid-template-columns: 104px minmax(170px, 1fr) 205px 188px 110px 146px 128px;
   overflow-x: auto;
 }
 
@@ -780,8 +784,7 @@ pre {
 
 .sidebar-field-label {
   color: var(--color-text-subtle);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--mantine-font-size-xs);
 }
 
 .sidebar-input {
@@ -880,8 +883,7 @@ pre {
 
   .field-label {
     color: var(--color-text-main);
-    font-size: 14px;
-    font-weight: 500;
+    font-size: var(--mantine-font-size-sm);
     line-height: 1.55;
   }
 
@@ -980,13 +982,13 @@ pre {
 
   .option-card .caption {
     color: var(--color-text-subtle);
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
   }
 
   .option-card .detection {
     align-items: center;
     display: inline-flex;
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
     gap: 6px;
     margin-top: 2px;
   }
@@ -1002,7 +1004,7 @@ pre {
   .commands-layout {
     align-items: start;
     display: grid;
-    gap: 16px;
+    gap: var(--mantine-spacing-md);
     grid-template-columns: repeat(2, minmax(0, 1fr));
     min-width: 0;
   }
@@ -1021,10 +1023,10 @@ pre {
       box-shadow 0.2s ease,
       border-color 0.2s ease;
     display: grid;
-    gap: 12px;
+    gap: var(--mantine-spacing-sm);
     grid-auto-rows: max-content;
     min-width: 0;
-    padding: 12px;
+    padding: var(--mantine-spacing-sm);
   }
 
   .command-panel > *,
@@ -1040,15 +1042,15 @@ pre {
     border: 1px solid var(--color-border);
     border-radius: 6px;
     display: grid;
-    gap: 8px;
+    gap: var(--mantine-spacing-xxs);
     min-width: 0;
-    padding: 12px;
+    padding: var(--mantine-spacing-sm);
   }
 
   .command-script-path {
     align-items: center;
     display: flex;
-    gap: 6px;
+    gap: var(--mantine-spacing-xxs);
     max-width: 100%;
     min-width: 0;
     overflow: hidden;
@@ -1070,14 +1072,14 @@ pre {
 
   .command-args-grid {
     display: grid;
-    gap: 10px;
+    gap: var(--mantine-spacing-sm);
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
     min-width: 0;
   }
 
   .schedule-grid {
     display: grid;
-    gap: 10px;
+    gap: var(--mantine-spacing-sm);
     grid-template-columns: repeat(4, minmax(0, 1fr));
     min-width: 0;
   }
@@ -1093,7 +1095,7 @@ pre {
 
   .command-output {
     font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
     line-height: 1.45;
     max-height: 360px;
     min-width: 0;
@@ -1107,7 +1109,7 @@ pre {
     align-items: center;
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--mantine-spacing-xxs);
     min-width: 0;
   }
 
@@ -1191,7 +1193,7 @@ pre {
     border-bottom: 1px solid var(--color-border-subtle);
     border-radius: 10px 10px 0 0;
     flex: 0 0 auto;
-    padding: 4px 8px;
+    padding: var(--mantine-spacing-xxs);
   }
 
   .command-bar-identity {
@@ -1203,8 +1205,8 @@ pre {
     align-items: center;
     display: inline-flex;
     flex: none;
-    gap: 6px;
-    padding-inline: 4px;
+    gap: var(--mantine-spacing-xxs);
+    padding-inline: var(--mantine-spacing-xxs);
   }
 
   .command-bar-status-dot {
@@ -1224,10 +1226,6 @@ pre {
   .command-bar-select {
     flex: 0 1 320px;
     min-width: 240px;
-  }
-
-  .command-bar-select input {
-    font-weight: 600;
   }
 
   .command-bar-path {
@@ -1279,7 +1277,7 @@ pre {
     background: var(--color-bg-panel);
     border-top: 1px solid var(--color-border-subtle);
     flex: 0 0 auto;
-    padding: 10px;
+    padding: var(--mantine-spacing-sm);
     position: relative;
     z-index: 1;
   }
@@ -1309,7 +1307,7 @@ pre {
     background: var(--color-bg-panel);
     flex: 1;
     font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-    font-size: 13px;
+    font-size: var(--mantine-font-size-sm);
     height: 0;
     line-height: 1.5;
     min-height: 0;
@@ -1358,7 +1356,7 @@ pre {
   .command-source-preview-line code {
     color: inherit;
     font-family: inherit;
-    padding: 0 12px 0 8px;
+    padding: 0 var(--mantine-spacing-sm) 0 var(--mantine-spacing-xxs);
     white-space: pre;
   }
 
@@ -1391,7 +1389,6 @@ pre {
   }
 
   .command-source-diff-marker {
-    font-weight: 700;
     text-align: center;
   }
 
@@ -1406,7 +1403,7 @@ pre {
   .command-source-diff-line code {
     color: inherit;
     font-family: inherit;
-    padding-right: 12px;
+    padding-right: var(--mantine-spacing-sm);
     white-space: pre;
   }
 
@@ -1430,10 +1427,6 @@ pre {
     border-bottom: 1px solid var(--color-border-subtle);
     flex: 0 0 auto;
     padding: 8px 10px;
-  }
-
-  .assistant-chat-heading h3 {
-    font-size: 14px;
   }
 
   .assistant-chat-header {
@@ -1488,7 +1481,7 @@ pre {
     border: 1px solid var(--color-border-subtle);
     border-radius: 999px;
     color: var(--color-text-main);
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
     padding: 2px 8px;
     text-decoration: none;
   }
@@ -1529,7 +1522,7 @@ pre {
   .command-path-header {
     background-color: var(--color-bg-panel);
     border-bottom: 1px solid var(--color-border-subtle);
-    padding: 6px 10px;
+    padding: var(--mantine-spacing-xxs) var(--mantine-spacing-sm);
   }
 
   .command-path-header-text {
@@ -1550,7 +1543,7 @@ pre {
 
   .command-editor-surface .cm-scroller {
     font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-    font-size: 13px;
+    font-size: var(--mantine-font-size-sm);
     overflow: auto;
   }
 
@@ -1560,14 +1553,14 @@ pre {
   .command-run-panel {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--mantine-spacing-sm);
     height: 100%;
     min-height: 0;
     min-width: 0;
   }
 
   .command-run-bar {
-    row-gap: 8px;
+    row-gap: var(--mantine-spacing-xxs);
   }
 
   /* Inputs and result side by side: stacking them would halve the height each
@@ -1575,7 +1568,7 @@ pre {
   .command-run-columns {
     display: grid;
     flex: 1;
-    gap: 16px;
+    gap: var(--mantine-spacing-md);
     grid-template-columns: minmax(320px, 0.85fr) minmax(0, 1.15fr);
     min-height: 0;
     min-width: 0;
@@ -1597,7 +1590,7 @@ pre {
     min-height: 0;
     min-width: 0;
     overflow: hidden;
-    padding: 12px;
+    padding: var(--mantine-spacing-sm);
   }
 
   .command-run-details {
@@ -1683,10 +1676,8 @@ pre {
     background: var(--color-bg-panel-subtle);
     border-bottom: 1px solid var(--color-border);
     color: var(--color-text-subtle);
-    font-size: 11px;
-    font-weight: 700;
+    font-size: var(--mantine-font-size-xs);
     position: sticky;
-    text-transform: uppercase;
     top: 0;
     z-index: 1;
   }
@@ -1710,7 +1701,7 @@ pre {
   .runtime-stream-request {
     color: var(--color-text-subtle);
     font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
   }
 
   .runtime-stream-empty {
@@ -1762,7 +1753,6 @@ pre {
     cursor: pointer;
     display: inline-flex;
     font-size: var(--mantine-font-size-sm);
-    font-weight: 700;
     justify-content: center;
     min-height: 30px;
     min-width: 160px;
@@ -2409,7 +2399,7 @@ pre {
     border: 1px solid var(--color-border);
     border-radius: 6px;
     color: var(--color-text-main);
-    font-size: 14px;
+    font-size: var(--mantine-font-size-sm);
     line-height: 1.6;
     overflow-wrap: anywhere;
     padding: 12px 14px;
@@ -2428,7 +2418,7 @@ pre {
   .exec-record-raw summary {
     color: var(--color-text-subtle);
     cursor: pointer;
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
   }
 
   .exec-record-developer {
@@ -2439,8 +2429,7 @@ pre {
   .exec-record-developer summary {
     color: var(--color-text-subtle);
     cursor: pointer;
-    font-size: 13px;
-    font-weight: 600;
+    font-size: var(--mantine-font-size-xs);
   }
 
   .exec-record-meta {
@@ -2453,13 +2442,13 @@ pre {
 
   .exec-record-meta dt {
     color: var(--color-text-subtle);
-    font-size: 13px;
+    font-size: var(--mantine-font-size-xs);
     line-height: 1.45;
   }
 
   .exec-record-meta dd {
     color: var(--color-text-main);
-    font-size: 13px;
+    font-size: var(--mantine-font-size-xs);
     line-height: 1.45;
   }
 
@@ -2508,10 +2497,8 @@ pre {
     background: var(--color-bg-panel-subtle);
     border-bottom: 1px solid var(--color-border);
     color: var(--color-text-subtle);
-    font-size: 11px;
-    font-weight: 700;
+    font-size: var(--mantine-font-size-xs);
     position: sticky;
-    text-transform: uppercase;
     top: 0;
     z-index: 1;
   }
@@ -2548,7 +2535,7 @@ pre {
     background: var(--color-bg-hover-subtle);
     border-radius: 999px;
     color: var(--color-text-subtle);
-    font-size: 11px;
+    font-size: var(--mantine-font-size-xs);
     font-style: normal;
     padding: 2px 7px;
   }
@@ -2557,7 +2544,7 @@ pre {
     color: var(--color-text-subtle);
     display: flex;
     flex-wrap: wrap;
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
     gap: 6px 14px;
     min-width: 0;
   }
@@ -2570,7 +2557,6 @@ pre {
 
   .trace-meta b {
     color: var(--color-text-main);
-    font-weight: 600;
   }
 
   .trace-preview {
@@ -2582,7 +2568,7 @@ pre {
 
   .trace-preview pre {
     font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
     line-height: 1.45;
     max-height: 62vh;
     min-height: 0;
@@ -2611,7 +2597,7 @@ pre {
     color: var(--color-text-subtle);
     display: flex;
     flex-wrap: wrap;
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
     gap: 6px 14px;
     min-width: 0;
   }
@@ -2623,7 +2609,6 @@ pre {
 
   .trace-detail-meta b {
     color: var(--color-text-main);
-    font-weight: 600;
   }
 
   .trace-detail-grid {
@@ -2653,7 +2638,7 @@ pre {
     border-radius: 6px;
     color: var(--color-text-main);
     font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
     line-height: 1.55;
     margin: 0;
     max-height: 260px;
@@ -2668,7 +2653,6 @@ pre {
 
   .status {
     color: var(--color-warning-text);
-    font-weight: 700;
   }
 
   .status.on {
@@ -2722,7 +2706,7 @@ pre {
   /* ---- page header ---- */
   .page-crumb {
     color: var(--mantine-color-dimmed);
-    font-size: 14px;
+    font-size: var(--mantine-font-size-sm);
     margin-bottom: 2px;
   }
 
@@ -2743,7 +2727,7 @@ pre {
     color: var(--color-text-subtle);
     display: flex;
     flex-wrap: wrap;
-    font-size: 14px;
+    font-size: var(--mantine-font-size-sm);
     gap: 8px;
     margin-top: 6px;
   }
@@ -2800,14 +2784,14 @@ pre {
     border-bottom: 1px solid var(--color-border-subtle);
     display: flex;
     flex-wrap: wrap;
-    font-size: 13px;
-    gap: 8px;
+    font-size: var(--mantine-font-size-sm);
+    gap: var(--mantine-spacing-xxs);
     min-height: 44px;
     padding: 8px 12px 8px 20px;
   }
 
   .post-body {
-    padding: 16px 20px 20px;
+    padding: var(--mantine-spacing-sm) var(--mantine-spacing-lg) var(--mantine-spacing-lg);
   }
 
   .comment {
@@ -2829,7 +2813,7 @@ pre {
   }
 
   .comment .post-body {
-    padding: 10px 12px;
+    padding: var(--mantine-spacing-sm);
   }
 
   .comment.notice {
@@ -2865,7 +2849,7 @@ pre {
     cursor: pointer;
     display: flex;
     flex-wrap: wrap;
-    font-size: 14px;
+    font-size: var(--mantine-font-size-sm);
     gap: 10px;
     list-style: none;
     padding: 8px 12px;
@@ -2892,7 +2876,6 @@ pre {
 
   /* The service supplies the kind and state; SVG masks are GUI-owned icons. */
   .markdown a[data-branvil-kind] {
-    font-weight: 500;
   }
 
   .markdown a[data-branvil-kind]::before {
@@ -2941,7 +2924,7 @@ pre {
   }
 
   pre {
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
     line-height: 1.45;
   }
 
@@ -3005,14 +2988,14 @@ pre {
 
   .card .key {
     color: var(--color-text-muted);
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
     text-decoration: none;
   }
 
   .card .title {
     color: var(--color-text-main);
-    font-size: 14px;
-    font-weight: 600;
+    font-size: var(--mantine-font-size-sm);
+    font-weight: 700;
     line-height: 1.4;
     margin: 0;
     /* A word longer than the card (a test's name) breaks instead of widening it. */
@@ -3040,7 +3023,7 @@ pre {
     align-items: center;
     color: var(--color-text-subtle);
     display: inline-flex;
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
     gap: 6px;
     margin-left: auto;
   }
@@ -3061,7 +3044,7 @@ pre {
     cursor: pointer;
     display: inline-flex;
     font: inherit;
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
     gap: 6px;
     line-height: 1.4;
     padding: 1px 6px;
@@ -3138,7 +3121,7 @@ pre {
 
   .relations-empty {
     color: var(--color-text-muted);
-    font-size: 13px;
+    font-size: var(--mantine-font-size-xs);
     margin: 0;
   }
 
@@ -3239,7 +3222,7 @@ pre {
     border-radius: 6px;
     box-shadow: var(--shadow-premium);
     color: var(--color-text-subtle);
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
     left: 8px;
     padding: 2px 8px;
     pointer-events: none;
@@ -3353,7 +3336,7 @@ pre {
     color: var(--color-danger-text);
     cursor: pointer;
     display: flex;
-    font-size: 14px;
+    font-size: var(--mantine-font-size-sm);
     height: 22px;
     justify-content: center;
     line-height: 1;
@@ -3379,7 +3362,7 @@ pre {
     border-radius: 6px;
     box-shadow: var(--shadow-premium);
     color: light-dark(var(--literal-teal-800), #ffffff);
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
     padding: 2px 8px;
     pointer-events: none;
     position: absolute;
@@ -3449,7 +3432,6 @@ pre {
     background: var(--color-brand-bg-subtle);
     border-color: var(--color-brand-border-subtle);
     color: light-dark(var(--literal-teal-800), #ffffff);
-    font-weight: 600;
     gap: 4px;
   }
 
@@ -3462,7 +3444,6 @@ pre {
     border: 1px solid var(--color-warning);
     border-radius: 4px;
     color: var(--color-warning-text);
-    font-weight: 700;
     line-height: 1.2;
     padding: 0 4px;
   }
@@ -3528,7 +3509,6 @@ pre {
 
   .pickup-number {
     color: var(--color-text-subtle);
-    font-weight: 700;
     text-align: right;
   }
 
@@ -3572,7 +3552,7 @@ pre {
   }
 
   .unmet-requirements {
-    max-inline-size: 9rem;
+    max-inline-size: 15em;
   }
 
   .pull-list > .empty-row {
@@ -3590,7 +3570,7 @@ pre {
     /* The chevron's column is max-content so it also holds the row's gap and padding. */
     grid-template-columns: minmax(10rem, 1fr) minmax(8rem, max-content) max-content max-content;
     list-style: none;
-    margin: var(--mantine-spacing-xs) 0 0;
+    margin: 0;
     overflow-x: auto;
     padding: 0;
   }
@@ -3648,7 +3628,7 @@ pre {
     background: var(--color-bg-panel-subtle);
     cursor: pointer;
     display: flex;
-    font-size: 14px;
+    font-size: var(--mantine-font-size-sm);
     gap: 10px;
     list-style: none;
     padding: 8px 12px;
@@ -3670,7 +3650,7 @@ pre {
     border: 0;
     border-radius: 0;
     border-top: 1px solid var(--color-border);
-    font-size: 13px;
+    font-size: var(--mantine-font-size-xs);
     line-height: 1.5;
     max-height: 70vh;
     min-height: 0;
@@ -3699,7 +3679,7 @@ pre {
   }
 
   .log-text {
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
     max-height: 60vh;
   }
 
@@ -3717,7 +3697,7 @@ pre {
     background: transparent;
     border: 0;
     font-family: inherit;
-    font-size: 14px;
+    font-size: var(--mantine-font-size-sm);
     min-height: 0;
     padding: 0;
   }
@@ -3782,9 +3762,7 @@ pre {
     border: 1px dashed var(--mantine-color-default-border);
   }
 
-  /* dl as GuildBotics' */
   dl {
-    font-size: 14px;
     margin: 0;
   }
 
@@ -3822,24 +3800,12 @@ pre {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
+    gap: var(--mantine-spacing-xxs);
     padding: 0 2px;
-    font-size: 12px;
+    font-size: var(--mantine-font-size-xs);
     text-align: center;
     overflow-wrap: anywhere;
     color: var(--mantine-color-dimmed);
-  }
-
-  @media (max-width: 36em) {
-    .journey-stop {
-      font-size: 11px;
-      letter-spacing: -0.02em;
-    }
-  }
-
-  .journey-count {
-    font-size: 11px;
-    font-weight: 400;
   }
 
   /* A panel whose caret points at the conditions stop (--stop-center across the journey). */
@@ -3959,8 +3925,6 @@ pre {
     border-radius: 50%;
     border: 2px solid var(--color-control-border);
     background: var(--mantine-color-body);
-    font-size: 12px;
-    font-weight: 700;
   }
 
   .journey-stop[data-state="done"] .journey-dot {
@@ -3971,7 +3935,6 @@ pre {
 
   .journey-stop[data-state="now"] {
     color: var(--mantine-color-text);
-    font-weight: 700;
   }
 
   .journey-stop[data-state="now"] .journey-dot {
@@ -3982,7 +3945,6 @@ pre {
 
   .journey-stop[data-state="turn"] {
     color: var(--color-warning-text);
-    font-weight: 700;
   }
 
   .journey-stop[data-state="turn"] .journey-dot {
@@ -3992,7 +3954,6 @@ pre {
 
   .journey-stop[data-state="failed"] {
     color: var(--color-danger-text);
-    font-weight: 700;
   }
 
   .journey-stop[data-state="failed"] .journey-dot {

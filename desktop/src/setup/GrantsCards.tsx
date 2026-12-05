@@ -393,7 +393,6 @@ function AccessSelect({
   const { t } = useTranslation();
   return (
     <Select
-      size="xs"
       aria-label={t("setup.intelligence.grants.accessFor", { path })}
       data={accesses.map((option) => ({ value: option, label: accessLabel(t, option) }))}
       value={value}

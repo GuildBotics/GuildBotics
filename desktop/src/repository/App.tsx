@@ -1,6 +1,6 @@
 // Dispatch repository routes inside the shared application shell.
 
-import { Button, Card, Code, Stack, Text, Title } from "@mantine/core";
+import { Button, Card, Code, Stack, Text } from "@mantine/core";
 import { useState } from "react";
 import { Navigate } from "react-router";
 import { Header } from "../ui/Header";
@@ -95,7 +95,7 @@ function Home({ current }: { current: CurrentWorkspace }) {
   if (current.query.isPending) return <Loading />;
   return (
     <Stack gap="lg" align="flex-start">
-      <Title order={2}>{t("workspace.noneTitle")}</Title>
+      <Header title={t("workspace.noneTitle")} />
       <Text size="sm" c="dimmed">
         {t("workspace.noneHelp")}
       </Text>
