@@ -49,7 +49,7 @@ export function TestFailuresView({ repo }: { repo: string }) {
                 onChange={(event) => setDraft({ name, value: event.currentTarget.value })}
                 style={{ flex: "1 1 260px", maxWidth: 640 }}
               />
-              <Button type="submit" disabled={!input.trim()}>
+              <Button variant="filled" type="submit" disabled={!input.trim()}>
                 {t("ci.searchFailures")}
               </Button>
             </Group>

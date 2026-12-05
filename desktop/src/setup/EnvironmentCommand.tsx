@@ -11,7 +11,7 @@ export function EnvironmentCommand({ command }: { command: string }) {
         {({ copied, copy }) => (
           <Button
             size="compact-xs"
-            variant="subtle"
+            variant="default"
             leftSection={copied ? <Check size={12} /> : <Copy size={12} />}
             onClick={copy}
           >

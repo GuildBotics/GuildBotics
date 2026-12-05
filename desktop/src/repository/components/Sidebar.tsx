@@ -60,7 +60,7 @@ function RailMenu({
     <Menu position="right-start">
       <Tooltip label={label} position="right">
         <Menu.Target>
-          <ActionIcon variant="light" size="lg" aria-label={label}>
+          <ActionIcon variant="default" size="lg" aria-label={label}>
             {target}
           </ActionIcon>
         </Menu.Target>
@@ -162,7 +162,7 @@ export function WorkspaceSelect({
               </Text>
               <Button
                 size="compact-sm"
-                variant="subtle"
+                variant="default"
                 disabled={query.isFetching}
                 onClick={() => void query.refetch()}
               >

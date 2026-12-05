@@ -59,7 +59,7 @@ export function BrowserToolLogin({ tool }: { tool: string }) {
   }
   return (
     <>
-      <Button size="compact-xs" variant="light" onClick={start}>
+      <Button size="compact-xs" variant="default" onClick={start}>
         {t("setup.intelligence.environment.login")}
       </Button>
       <Modal
@@ -98,7 +98,9 @@ export function BrowserToolLogin({ tool }: { tool: string }) {
                   onChange={(event) => setCode(event.currentTarget.value)}
                   label={t("setup.intelligence.environment.loginCode")}
                 />
-                <Button type="submit">{t("setup.intelligence.environment.loginSend")}</Button>
+                <Button variant="filled" type="submit">
+                  {t("setup.intelligence.environment.loginSend")}
+                </Button>
               </Group>
             </form>
           ) : (

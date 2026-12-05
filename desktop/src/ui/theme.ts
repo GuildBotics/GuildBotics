@@ -1,8 +1,10 @@
 import {
+  ActionIcon,
   Alert,
   Badge,
   Button,
   Card,
+  CloseButton,
   createTheme,
   defaultVariantColorsResolver,
   type CSSVariablesResolver,
@@ -54,26 +56,7 @@ const BADGE_COLORS: Record<string, ReturnType<typeof badgeColors>> = {
 };
 
 const OUTLINE_BADGE = badgeColors("transparent", "var(--color-text-muted)", "var(--color-border)");
-
-// A danger button outlines its action instead of filling it, unless it is the filled one.
-const outlineDanger = {
-  "--button-bg": "transparent",
-  "--button-color": "var(--color-danger-text)",
-  "--button-bd": "1px solid var(--color-danger)",
-  "--button-hover": "var(--color-danger-bg)",
-  "--button-hover-color": "var(--color-danger-text)",
-};
-
-const DANGER_BUTTONS: Record<string, Record<string, string>> = {
-  light: outlineDanger,
-  outline: outlineDanger,
-  filled: {
-    "--button-bg": "var(--color-danger-fill)",
-    "--button-color": "var(--mantine-color-white)",
-    "--button-hover": "var(--color-danger-fill-hover)",
-    "--button-hover-color": "var(--mantine-color-white)",
-  },
-};
+const OUTLINE_COLOR = "var(--color-text-muted)";
 
 const mantineColors = {
   "--mantine-color-dimmed": "var(--color-text-muted)",
@@ -96,10 +79,16 @@ export const theme = createTheme({
   primaryColor: "teal",
   defaultRadius: "md",
   variantColorResolver: (input) => {
-    const colors = defaultVariantColorsResolver(input);
-    return input.variant === "default"
-      ? { ...colors, border: "1px solid var(--color-control-border)" }
-      : colors;
+    if (input.variant !== "default") return defaultVariantColorsResolver(input);
+    const danger = input.color === "danger";
+    const color = danger ? "var(--color-danger-text)" : "var(--color-text-main)";
+    return {
+      background: "transparent",
+      color,
+      border: `1px solid ${danger ? color : OUTLINE_COLOR}`,
+      hover: danger ? "var(--color-danger-bg)" : "var(--color-bg-hover)",
+      hoverColor: color,
+    };
   },
   colors: {
     neutral: [
@@ -214,9 +203,22 @@ export const theme = createTheme({
       styles: { root: { textTransform: "none" } },
     }),
     Button: Button.extend({
-      vars: (_theme, { color, variant }) => ({
-        root: { ...(color === "danger" ? DANGER_BUTTONS[variant ?? "filled"] : undefined) },
+      defaultProps: { variant: "default" },
+      vars: (_theme, { variant, color }) => ({
+        root:
+          variant === "filled" && !color
+            ? {
+                "--button-bg": "var(--color-primary-button-bg)",
+                "--button-hover": "var(--color-primary-button-hover)",
+                "--button-color": "var(--color-primary-button-text)",
+                "--button-hover-color": "var(--color-primary-button-text)",
+              }
+            : {},
       }),
+    }),
+    ActionIcon: ActionIcon.extend({ defaultProps: { variant: "default" } }),
+    CloseButton: CloseButton.extend({
+      styles: { root: { borderWidth: 1, borderStyle: "solid", borderColor: OUTLINE_COLOR } },
     }),
   },
 });

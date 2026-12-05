@@ -9,7 +9,6 @@ import {
   Stack,
   Table,
   Text,
-  UnstyledButton,
 } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Hammer, RefreshCw } from "lucide-react";
@@ -109,7 +108,7 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
           action={
             <Button
               size="compact-xs"
-              variant="subtle"
+              variant="default"
               leftSection={<RefreshCw size={12} />}
               onClick={() => {
                 void status.refetch();
@@ -186,7 +185,7 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                       BUILDABLE.includes(data.snapshot.state) ? (
                         <Button
                           size="xs"
-                          variant="light"
+                          variant="default"
                           leftSection={<Hammer size={14} />}
                           loading={build.isPending}
                           onClick={() => build.mutate()}
@@ -375,7 +374,7 @@ function ToolMembers({ members }: { members: EnvironmentToolStatus["members"] })
       </Text>
       <Popover position="bottom-start" width={260}>
         <Popover.Target>
-          <UnstyledButton aria-label={label}>
+          <Button variant="default" size="compact-xs" h="auto" py={2} aria-label={label}>
             <Group gap={4}>
               {[...new Map(members.map((member) => [member.person_id, member])).values()].map(
                 (member) => (
@@ -389,7 +388,7 @@ function ToolMembers({ members }: { members: EnvironmentToolStatus["members"] })
                 ),
               )}
             </Group>
-          </UnstyledButton>
+          </Button>
         </Popover.Target>
         <Popover.Dropdown>
           <Text size="sm" style={{ overflowWrap: "anywhere" }}>
@@ -495,7 +494,7 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
             component={WorkspaceLink}
             to={`/diagnostics?tab=executions${check.trace_id ? `&trace_id=${encodeURIComponent(check.trace_id)}` : ""}`}
             size="compact-xs"
-            variant="subtle"
+            variant="default"
           >
             {t("setup.intelligence.environment.errorDetails")}
           </Button>

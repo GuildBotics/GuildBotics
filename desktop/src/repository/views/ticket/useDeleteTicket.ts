@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { isApiError } from "../../../api/client";
 import { tickets } from "../../api/endpoints";
 import { ticketRef, type TicketRef } from "../../api/types";
+import { useConfirmation } from "../../components/Confirmation";
 import { useT } from "../../i18n";
 import { applyChange } from "../../query/events";
 import { useSession } from "../../query/hooks";
@@ -12,6 +13,7 @@ export function useDeleteTicket(
 ) {
   const { repository, key } = ticket;
   const t = useT();
+  const { ask, dialog } = useConfirmation();
   const client = useQueryClient();
   const allowed = useSession().data?.me.kind === "owner";
   const remove = useMutation({
@@ -33,13 +35,15 @@ export function useDeleteTicket(
     allowed,
     pending: remove.isPending,
     error: refusal ? new Error(t(`ticket.${refusal}`)) : remove.error,
+    dialog,
     confirm: () => {
-      if (
-        allowed &&
-        !remove.isPending &&
-        window.confirm(t("ticket.confirmDelete", { key: ticketRef(ticket) }))
-      )
-        remove.mutate(undefined, { onSuccess: onDeleted });
+      if (!allowed || remove.isPending) return;
+      ask({
+        label: t("ticket.delete"),
+        message: t("ticket.confirmDelete", { key: ticketRef(ticket) }),
+        danger: true,
+        onConfirm: () => remove.mutate(undefined, { onSuccess: onDeleted }),
+      });
     },
   };
 }

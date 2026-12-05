@@ -486,7 +486,7 @@ function SystemAlertBand() {
                 <Stack gap="xs" align="flex-start">
                   <Button
                     size="compact-sm"
-                    variant="light"
+                    variant="default"
                     disabled={diagnostics.isPending}
                     onClick={() => diagnostics.mutate(alert.id)}
                   >
@@ -498,29 +498,34 @@ function SystemAlertBand() {
               {alert.actions.length > 0 && (
                 <Group gap="xs">
                   {alert.actions.includes("setup") ? (
-                    <Anchor
+                    <Button
+                      variant="default"
+                      size="compact-sm"
                       component={WorkspaceNavLink}
-                      size="sm"
                       to={systemAlertSetupTarget(alert)}
-                      underline="hover"
                     >
                       {t("systemAlerts.actions.setup")}
-                    </Anchor>
+                    </Button>
                   ) : null}
                   {alert.actions.includes("service") ? (
-                    <Anchor component={WorkspaceNavLink} size="sm" to="/service" underline="hover">
+                    <Button
+                      variant="default"
+                      size="compact-sm"
+                      component={WorkspaceNavLink}
+                      to="/service"
+                    >
                       {t("systemAlerts.actions.service")}
-                    </Anchor>
+                    </Button>
                   ) : null}
                   {alert.actions.includes("trace") && alert.trace_id ? (
-                    <Anchor
+                    <Button
+                      variant="default"
+                      size="compact-sm"
                       component={WorkspaceNavLink}
-                      size="sm"
                       to={`/diagnostics?tab=executions&trace_id=${encodeURIComponent(alert.trace_id)}`}
-                      underline="hover"
                     >
                       {t("systemAlerts.actions.trace")}
-                    </Anchor>
+                    </Button>
                   ) : null}
                 </Group>
               )}
@@ -528,7 +533,7 @@ function SystemAlertBand() {
                 <Stack gap="xs" align="flex-start">
                   <Button
                     size="compact-sm"
-                    variant="subtle"
+                    variant="default"
                     loading={dismiss.isPending && dismiss.variables === alert.id}
                     disabled={dismiss.isPending}
                     onClick={() => dismiss.mutate(alert.id)}
@@ -914,6 +919,7 @@ function ServicePage() {
               </Group>
             ) : (
               <Button
+                variant="filled"
                 leftSection={<Play size={16} />}
                 loading={runtimeStarting}
                 disabled={startDisabled}
@@ -937,7 +943,7 @@ function ServicePage() {
             <InfoCallout title={t("overview.setupRequiredTitle")}>
               <Group justify="space-between" align="center">
                 <Text size="sm">{t("overview.setupRequiredBody")}</Text>
-                <Button component={WorkspaceNavLink} to="/setup" variant="light">
+                <Button component={WorkspaceNavLink} to="/setup" variant="default">
                   {t("overview.openSetup")}
                 </Button>
               </Group>
@@ -980,7 +986,7 @@ function ServicePage() {
                   <Button
                     component={WorkspaceNavLink}
                     to="/setup?section=members&tab=patrol"
-                    variant="light"
+                    variant="default"
                   >
                     {t("overview.openMemberPatrolSettings")}
                   </Button>
@@ -1085,7 +1091,7 @@ function ServicePage() {
                 <Button
                   component={WorkspaceNavLink}
                   to="/setup?section=members&tab=patrol"
-                  variant="light"
+                  variant="default"
                 >
                   {t("overview.openMemberPatrolSettings")}
                 </Button>
@@ -1196,7 +1202,7 @@ function DiagnosticsPage() {
         action={
           <Button
             leftSection={<Sparkles size={15} />}
-            variant="light"
+            variant="default"
             onClick={() => {
               const next = new URLSearchParams(searchParams);
               next.set("tab", "executions");
@@ -1538,7 +1544,7 @@ function MemoryEventsPanel({
             hasSearch ? (
               <ActionIcon
                 size="sm"
-                variant="transparent"
+                variant="default"
                 color="neutral"
                 aria-label={t("diagnostics.memory.searchClear")}
                 onClick={clearSearch}
@@ -1931,7 +1937,7 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
             searchInput || query || attrFilter ? (
               <ActionIcon
                 size="sm"
-                variant="transparent"
+                variant="default"
                 color="neutral"
                 aria-label={t("diagnostics.executions.searchClear")}
                 onClick={clearSearch}
@@ -1953,7 +1959,7 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
           <Button
             className="diagnostics-clear-target"
             size="xs"
-            variant="light"
+            variant="default"
             color="neutral"
             rightSection={<XCircle size={14} />}
             aria-label={t("diagnostics.executions.clearTarget", { target: attrFilter.label })}
@@ -2115,7 +2121,7 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
                   action={
                     <Button
                       size="compact-xs"
-                      variant={selectedSummary.error_count ? "filled" : "light"}
+                      variant="default"
                       leftSection={<Sparkles size={13} />}
                       onClick={() => setAssistantOpen(true)}
                     >
@@ -2172,7 +2178,7 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
                               <Tooltip label={label} withArrow>
                                 <ActionIcon
                                   aria-label={label}
-                                  variant="subtle"
+                                  variant="default"
                                   size="sm"
                                   color={copied ? "success" : "neutral"}
                                   onClick={copy}
@@ -2518,7 +2524,7 @@ function TraceRecordDetail({
             {({ copied, copy }) => (
               <Button
                 size="xs"
-                variant="subtle"
+                variant="default"
                 leftSection={copied ? <CheckCircle2 size={14} /> : <Copy size={14} />}
                 onClick={copy}
               >
@@ -2538,7 +2544,7 @@ function TraceRecordDetail({
           <Button
             radius="xl"
             size="xs"
-            variant="light"
+            variant="default"
             leftSection={<Sparkles size={14} />}
             onClick={onAskAssistant}
           >
@@ -3137,6 +3143,7 @@ function TranscriptSettingsPanel() {
         action={
           settings.data && (
             <Button
+              variant="filled"
               loading={mutation.isPending}
               disabled={
                 !dirty ||

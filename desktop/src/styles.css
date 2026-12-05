@@ -60,6 +60,9 @@
   --color-primary-fill-hover: light-dark(var(--literal-teal-800), oklch(0.55 0.1 170));
   --color-brand-bg-subtle: light-dark(var(--literal-teal-50), var(--literal-teal-900));
   --color-brand-border-subtle: light-dark(var(--literal-teal-200), var(--literal-teal-800));
+  --color-primary-button-bg: light-dark(var(--literal-teal-700), var(--literal-teal-200));
+  --color-primary-button-hover: light-dark(var(--literal-teal-800), var(--literal-teal-100));
+  --color-primary-button-text: light-dark(var(--mantine-color-white), var(--literal-slate-950));
 
   /* Semantic Alerts */
   --color-success: light-dark(oklch(0.57 0.16 150), oklch(0.74 0.14 150));
@@ -73,8 +76,6 @@
   --color-warning-text: light-dark(oklch(0.5 0.12 70), var(--literal-amber-100));
 
   --color-danger: light-dark(var(--literal-red-600), oklch(0.72 0.16 25));
-  --color-danger-fill: var(--literal-red-600);
-  --color-danger-fill-hover: light-dark(var(--literal-red-700), oklch(0.57 0.19 25));
   --color-danger-bg: light-dark(var(--literal-red-50), oklch(0.2 0.06 25));
   --color-danger-border: light-dark(var(--literal-red-100), oklch(0.35 0.08 25));
   --color-danger-text: light-dark(var(--literal-red-700), var(--literal-red-100));
@@ -3719,18 +3720,7 @@ pre {
     padding: 0;
   }
 
-  /* ---- people: avatar triggers and review marks ---- */
-  .people-trigger {
-    align-items: center;
-    background: none;
-    border: 0;
-    border-radius: 999px;
-    cursor: pointer;
-    display: inline-flex;
-    gap: 2px;
-    padding: 0;
-  }
-
+  /* ---- people: review marks ---- */
   .review-mark-anchor {
     display: inline-flex;
     position: relative;

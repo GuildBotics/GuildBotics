@@ -398,9 +398,11 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
       },
     }),
   );
-  await page.route("**/api/v1/repos/*/pulls?*", (route) =>
-    route.fulfill({ json: { items: [change], next_cursor: null } }),
-  );
+  await page.route("**/api/v1/repos/*/pulls?*", (route) => {
+    const path = decodeURIComponent(new URL(route.request().url()).pathname);
+    const items = path.endsWith("/acme/demo/pulls") ? [change] : [];
+    return route.fulfill({ json: { items, next_cursor: null } });
+  });
   await page.route("**/api/v1/repos/*/pulls/16/checks", (route) =>
     route.fulfill({ json: { checks: [] } }),
   );

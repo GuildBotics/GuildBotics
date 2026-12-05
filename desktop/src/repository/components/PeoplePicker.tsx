@@ -47,7 +47,6 @@ export function AssigneePicker({
   });
   return (
     <MemberMenu
-      className="people-trigger"
       label={label}
       title={label}
       disabled={disabled}
@@ -193,7 +192,6 @@ export function PeopleToggle({
   const kindOf = (name: string) => people.find((p) => p.name === name)?.kind;
   return (
     <MemberMenu
-      className="people-trigger"
       label={label}
       title={label}
       disabled={disabled}

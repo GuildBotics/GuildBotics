@@ -112,10 +112,10 @@ export function CommandAuthoringWorkspace({
           {t("commands.authoringProposal.applyHelp", { count: changes.length })}
         </Text>
         <Group className="command-authoring-buttons" gap="xs" justify="flex-end">
-          <Button variant="subtle" disabled={pending} onClick={onDiscard}>
+          <Button variant="default" color="danger" disabled={pending} onClick={onDiscard}>
             {t("commands.authoringProposal.discard")}
           </Button>
-          <Button loading={pending} onClick={onApply}>
+          <Button variant="filled" loading={pending} onClick={onApply}>
             {t("commands.authoringProposal.apply")}
           </Button>
         </Group>

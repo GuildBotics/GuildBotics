@@ -31,14 +31,28 @@ const pairs = [
   ),
   ...against(
     "--mantine-color-white",
-    [
-      "--mantine-color-teal-filled",
-      "--mantine-color-teal-filled-hover",
-      "--color-danger-fill",
-      "--color-danger-fill-hover",
-    ],
+    ["--mantine-color-teal-filled", "--mantine-color-teal-filled-hover"],
     4.5,
   ),
+  ...against(
+    "--color-primary-button-text",
+    ["--color-primary-button-bg", "--color-primary-button-hover"],
+    4.5,
+  ),
+  ...against("--color-text-muted", surfaces, 3),
+  ...against("--color-danger-text", surfaces, 3),
+  ...surfaces.map((background): Pair => ({
+    foreground: "--color-text-main",
+    background,
+    overlay: "--color-bg-hover",
+    minimum: 4.5,
+  })),
+  ...surfaces.map((background): Pair => ({
+    foreground: "--color-text-muted",
+    background,
+    overlay: "--color-bg-hover",
+    minimum: 3,
+  })),
   ...against(
     "--color-control-border",
     [
