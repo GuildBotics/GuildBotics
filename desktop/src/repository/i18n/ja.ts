@@ -658,17 +658,17 @@ export const ja: Record<MessageKey, string> = {
   "workspace.noneHelp":
     "ワークスペースはリポジトリとボードを 1 つ持ちます。まず 1 つ作ってください。",
   "alert.region": "警告",
-  "alert.title": "警告",
-  "alert.dismiss": "閉じる",
+  "alert.noRunnerTitle": "CI のランナーが接続されていません。",
   "alert.noRunner":
-    "CI のランナーが接続されていません。チェックは実行されず、ジョブは起動失敗で終わります。Hub で、ランナーの状態を確かめてください。",
-  "alert.streamLost":
-    "サーバーとの接続が切れています。画面は最新でないかもしれません。再接続しています…",
-  "alert.executorUnavailable":
-    "CI ランナーがジョブを実行できません。ランナーの状態とログを確認してください。",
-  "alert.stopping":
-    "GuildBotics は更新か再起動のため、実行中の CI ジョブが終わったら止まります。新しいジョブは待って、起動し直してから始まります。",
-  "alert.upstream": "{{repository}} の上流を追従できていません。リポジトリ設定を確認してください。",
+    "チェックは実行されず、ジョブは起動失敗で終わります。Hub で、ランナーの状態を確かめてください。",
+  "alert.streamLostTitle": "サーバーとの接続が切れています。",
+  "alert.streamLost": "画面は最新でないかもしれません。再接続しています…",
+  "alert.executorUnavailableTitle": "CI ランナーがジョブを実行できません。",
+  "alert.executorUnavailable": "ランナーの状態とログを確認してください。",
+  "alert.stoppingTitle": "GuildBotics は CI のジョブが終わるのを待って停止します。",
+  "alert.stopping": "新しいジョブは GuildBotics が再起動してから始まります。",
+  "alert.upstreamTitle": "{{repository}} の上流を追従できていません。",
+  "alert.upstream": "リポジトリ設定を確認してください。",
   "alert.openSettings": "リポジトリの設定を開く",
   "board.summary": "{{workspace}} · オープン {{count}} 件",
   "board.filterTextPlaceholder": "タイトル・#番号",

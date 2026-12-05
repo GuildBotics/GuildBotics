@@ -20,13 +20,14 @@ import {
   traceStatusColor,
   traceDuration,
   shortTraceId,
-  systemAlertMessage,
+  systemAlertCopy,
   systemAlertSetupTarget,
 } from "./App";
 import {
   dismissSystemAlert,
   getConfigStatus,
   getSystemAlerts,
+  getTeam,
   runScenarioDiagnostics,
   verify,
 } from "./api/client";
@@ -173,11 +174,13 @@ describe("App", () => {
     );
 
     act(() => receive({ type: "status", downSince: Date.now() - LOST_AFTER_MS }));
-    const warning = i18n.getFixedT("en", "repository")("alert.streamLost");
-    expect(await screen.findByText(warning)).toBeVisible();
+    const warning = /^The connection to the server is lost/;
+    const band = await screen.findByRole("alert", { name: warning });
+    expect(band).toBeVisible();
+    expect(within(band).queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
     const offlineReads = vi.mocked(getConfigStatus).mock.calls.length;
     act(() => receive({ type: "status", downSince: null }));
-    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("alert", { name: warning })).toBeNull());
     await waitFor(() =>
       expect(vi.mocked(getConfigStatus).mock.calls.length).toBeGreaterThan(offlineReads),
     );
@@ -206,8 +209,14 @@ describe("App", () => {
     });
     window.location.hash = "#/service";
     renderApp();
-    expect(await screen.findAllByText(t()("systemAlerts.workspaceProblem"))).toHaveLength(1);
-    expect(screen.queryByText(t()("systemAlerts.inputStoreProblem"))).not.toBeInTheDocument();
+    const band = await screen.findByRole("alert", {
+      name: t()("systemAlerts.workspaceProblemTitle"),
+    });
+    expect(band).toHaveAccessibleDescription(t()("systemAlerts.workspaceProblem"));
+    expect(within(band).queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("alert", { name: t()("systemAlerts.inputStoreProblemTitle") }),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText("Registry is invalid")).not.toBeInTheDocument();
   });
   it("clears a recovered input-store alert without changing workspace", async () => {
@@ -300,23 +309,40 @@ describe("App", () => {
           occurrence_count: 1,
           person_id: "alice",
           command: "",
-          trace_id: "",
+          trace_id: "run/example",
           provider: "slack",
-          actions: ["diagnostics", "setup"],
+          actions: ["diagnostics", "setup", "trace"],
         },
       ],
     };
     vi.mocked(getSystemAlerts).mockResolvedValue(alertResponse);
+    const team = await getTeam();
+    let finishTeam!: (result: typeof team) => void;
+    vi.mocked(getTeam).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishTeam = resolve;
+      }),
+    );
     window.location.hash = "#/service";
 
     renderApp();
 
-    expect(
-      await screen.findByText("Slack credentials for alice could not be verified."),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open setup" })).toHaveAttribute(
+    const band = await screen.findByRole("alert", {
+      name: "Slack credentials for alice could not be verified.",
+    });
+    expect(band).toBeVisible();
+    const setup = within(band).getByRole("link", { name: "Open setup" });
+    const setupTarget = "#/setup?section=members&person_id=alice&tab=slack";
+    expect(setup).toHaveAttribute("href", setupTarget);
+    finishTeam(team);
+    await waitFor(() =>
+      expect(band).toHaveAccessibleName("Slack credentials for Alice could not be verified."),
+    );
+    expect(band).toBeVisible();
+    expect(setup).toHaveAttribute("href", setupTarget);
+    expect(within(band).getByRole("link", { name: "Open execution" })).toHaveAttribute(
       "href",
-      "#/setup?section=members&person_id=alice&tab=slack",
+      "#/diagnostics?tab=executions&trace_id=run%2Fexample",
     );
     const run = screen.getByRole("button", { name: "Run diagnostics" });
     const diagnostic = await runScenarioDiagnostics();
@@ -347,7 +373,7 @@ describe("App", () => {
       await screen.findByText(t()("systemAlerts.actions.diagnosticsComplete")),
     ).toBeInTheDocument();
 
-    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    const dismiss = within(band).getByRole("button", { name: "Close" });
     vi.mocked(dismissSystemAlert).mockRejectedValueOnce(new Error("raw dismiss failure"));
     fireEvent.click(dismiss);
     expect(await screen.findByText(t()("systemAlerts.actions.dismissFailed"))).toBeInTheDocument();
@@ -355,9 +381,7 @@ describe("App", () => {
     fireEvent.click(dismiss);
     await waitFor(() => {
       expect(dismissSystemAlert).toHaveBeenLastCalledWith("credential:slack:alice");
-      expect(
-        screen.queryByText("Slack credentials for alice could not be verified."),
-      ).not.toBeInTheDocument();
+      expect(band).not.toBeInTheDocument();
     });
     vi.mocked(getSystemAlerts).mockResolvedValue({ alerts: [] });
   });
@@ -384,7 +408,7 @@ describe("App", () => {
     });
     renderApp();
     const band = await screen.findByRole("region", { name: "System health alerts" });
-    expect(within(band).queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+    expect(within(band).queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
     expect(within(band).getByRole("link", { name: "Open setup" })).toBeInTheDocument();
     vi.mocked(getSystemAlerts).mockResolvedValue({ alerts: [] });
   });
@@ -395,7 +419,7 @@ describe("App", () => {
       ["ja", "想定外エラーによりチャットの受信が停止しました。"],
     ]) {
       expect(
-        systemAlertMessage(
+        systemAlertCopy(
           i18n.getFixedT(language) as TFunction,
           {
             id: "runtime:events",
@@ -412,7 +436,7 @@ describe("App", () => {
             actions: ["service", "diagnostics"],
           },
           "studio",
-        ),
+        ).title,
       ).toBe(expected);
     }
   });
@@ -488,7 +512,7 @@ describe("App", () => {
     const device = (
       setting: "runtime" | "declaration" | "image" | "snapshot" | "building" | "filesystem",
     ) =>
-      systemAlertMessage(
+      systemAlertCopy(
         t(),
         {
           id: "agent-environment:device",
@@ -514,14 +538,15 @@ describe("App", () => {
       machine: "studio",
     });
     expect(said).toContain("studio");
-    const fix = (part: string) =>
-      `${said} ${t()(`systemAlerts.environmentFix.${part}`, { machine: "studio" })}`;
-    expect(device("snapshot")).toBe(fix("snapshot"));
-    expect(device("runtime")).toBe(fix("runtime"));
-    expect(device("runtime")).toMatch(/studio.*studio/);
-    expect(device("declaration")).toBe(fix("declaration"));
-    expect(device("image")).toBe(fix("image"));
-    expect(device("building")).toBe(fix("building"));
+    const fix = (part: string) => ({
+      title: said,
+      detail: t()(`systemAlerts.environmentFix.${part}`, { machine: "studio" }),
+    });
+    expect(device("snapshot")).toEqual(fix("snapshot"));
+    expect(device("runtime")).toEqual(fix("runtime"));
+    expect(device("declaration")).toEqual(fix("declaration"));
+    expect(device("image")).toEqual(fix("image"));
+    expect(device("building")).toEqual(fix("building"));
   });
 
   it.each([
@@ -546,14 +571,16 @@ describe("App", () => {
         actions: ["setup" as const],
       });
       const said = t()(`systemAlerts.codes.${code}`, { command: provider });
-      expect(systemAlertMessage(t(), alert("credit"), "studio")).toBe(
-        `${said} ${t()("systemAlerts.keyRefusals.credit")}`,
-      );
-      expect(systemAlertMessage(t(), alert("authentication"), "studio")).toBe(
-        `${said} ${t()("systemAlerts.keyRefusals.authentication")}`,
-      );
+      expect(systemAlertCopy(t(), alert("credit"), "studio")).toEqual({
+        title: said,
+        detail: t()("systemAlerts.keyRefusals.credit"),
+      });
+      expect(systemAlertCopy(t(), alert("authentication"), "studio")).toEqual({
+        title: said,
+        detail: t()("systemAlerts.keyRefusals.authentication"),
+      });
       // A key found missing by verification says nothing more.
-      expect(systemAlertMessage(t(), alert(""), "studio")).toBe(said);
+      expect(systemAlertCopy(t(), alert(""), "studio")).toEqual({ title: said });
       expect(systemAlertSetupTarget(alert("credit"))).toBe("/setup?section=intelligence");
     },
   );
@@ -583,21 +610,27 @@ describe("App", () => {
     ];
 
     it("names the provider by its title, or by its name when it is not offered", () => {
-      expect(systemAlertMessage(t(), credentialAlert("github", "alice"), "studio", providers)).toBe(
-        t()("systemAlerts.codes.credential", { provider: "GitHub", person: "alice" }),
-      );
-      expect(systemAlertMessage(t(), credentialAlert("gitlab", "alice"), "studio", providers)).toBe(
-        t()("systemAlerts.codes.credential", { provider: "gitlab", person: "alice" }),
-      );
+      expect(
+        systemAlertCopy(t(), credentialAlert("github", "alice"), "studio", providers, "Alice")
+          .title,
+      ).toBe(t()("systemAlerts.codes.credential", { provider: "GitHub", person: "Alice" }));
+      expect(
+        systemAlertCopy(t(), credentialAlert("gitlab", "alice"), "studio", providers, "Alice")
+          .title,
+      ).toBe(t()("systemAlerts.codes.credential", { provider: "gitlab", person: "Alice" }));
     });
 
     it("names a missing token and links to the affected member account", () => {
       const alert = { ...credentialAlert("slack", "alice"), code: "credential_missing" as const };
-      expect(systemAlertMessage(t(), alert, "studio")).toBe(
-        t()("systemAlerts.codes.credential_missing", { provider: "slack", person: "alice" }),
-      );
+      expect(systemAlertCopy(t(), alert, "studio")).toEqual({
+        title: "No slack token is configured for alice.",
+        detail: t()("systemAlerts.details.credential_missing"),
+      });
       expect(systemAlertSetupTarget(alert)).toBe(
         "/setup?section=members&person_id=alice&tab=slack",
+      );
+      expect(systemAlertCopy(t(), { ...alert, person_id: "" }, "studio").title).toBe(
+        "No slack token is configured for an unknown member.",
       );
     });
 
