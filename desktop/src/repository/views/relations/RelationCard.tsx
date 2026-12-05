@@ -138,7 +138,6 @@ export const RelationCard = memo(function RelationCard({
         <LazyMenu
           trigger={(open) => (
             <ActionIcon
-              variant="default"
               color="gray"
               size="sm"
               aria-label={t("board.cardMenu", { key: ref })}

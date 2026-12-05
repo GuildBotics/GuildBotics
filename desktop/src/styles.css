@@ -56,13 +56,11 @@
   /* Brand / Active Tokens */
   --color-brand: light-dark(var(--literal-teal-700), var(--literal-teal-200));
   --color-link: var(--color-brand);
-  --color-primary-fill: light-dark(var(--literal-teal-700), oklch(0.52 0.1 170));
-  --color-primary-fill-hover: light-dark(var(--literal-teal-800), oklch(0.55 0.1 170));
+  /* The primary button's fill: as bright as white text at 4.5:1 allows, in the brand's hue. */
+  --color-primary-fill: oklch(0.553 0.116 165);
+  --color-primary-fill-hover: oklch(0.5 0.11 165);
   --color-brand-bg-subtle: light-dark(var(--literal-teal-50), var(--literal-teal-900));
   --color-brand-border-subtle: light-dark(var(--literal-teal-200), var(--literal-teal-800));
-  --color-primary-button-bg: light-dark(var(--literal-teal-700), var(--literal-teal-200));
-  --color-primary-button-hover: light-dark(var(--literal-teal-800), var(--literal-teal-100));
-  --color-primary-button-text: light-dark(var(--mantine-color-white), var(--literal-slate-950));
 
   /* Semantic Alerts */
   --color-success: light-dark(oklch(0.57 0.16 150), oklch(0.74 0.14 150));
@@ -85,18 +83,14 @@
   --color-info-border: light-dark(var(--literal-purple-100), oklch(0.35 0.08 290));
   --color-info-text: light-dark(var(--literal-purple-700), var(--literal-purple-100));
 
-  --color-series-text: light-dark(#ffffff, #101218);
-  --color-series-1: light-dark(#23304e, #7393b6);
-  --color-series-2: light-dark(#59456d, #b092ce);
-  --color-series-3: light-dark(#805c29, #efdbad);
-  --color-series-4: light-dark(#31616d, #a5c9bf);
-  --color-series-5: light-dark(#702d53, #dca5b4);
-  --color-series-6: light-dark(#786e5e, #c6afa0);
-
-  --color-meter-track: light-dark(#868e95, #78818a);
-  --color-meter-fill: light-dark(var(--literal-slate-950), var(--literal-slate-50));
-  --color-meter-warning: light-dark(#431e03, #fff3c4);
-  --color-meter-danger: light-dark(#56152c, #ffe9ee);
+  /* Kinds in figures: one hue family each, at its own lightness; text on them is dark. */
+  --color-series-text: #101218;
+  --color-series-1: oklch(0.73 0.15 150);
+  --color-series-2: oklch(0.79 0.12 350);
+  --color-series-3: oklch(0.88 0.15 85);
+  --color-series-4: oklch(0.66 0.13 255);
+  --color-series-5: oklch(0.72 0.13 300);
+  --color-series-6: oklch(0.78 0.14 50);
 
   /* Application specificity */
   color: var(--color-text-main);
@@ -269,12 +263,6 @@ body {
 /* ==========================================================================
    Design System Custom Overrides & Aesthetics Tune-up
    ========================================================================== */
-
-:root[data-mantine-color-scheme]
-  .mantine-Input-wrapper[data-variant="default"]:not([data-error], [data-success]) {
-  --input-bd: var(--color-control-border);
-  --input-bd-focus: var(--color-brand);
-}
 
 .mantine-focus-auto:focus-visible,
 .mantine-focus-always:focus {
@@ -672,7 +660,8 @@ a.reference-badge:hover .mantine-Badge-label {
   border-top: 1px solid var(--color-border-subtle);
 }
 
-.list-row:hover {
+/* Only a row that does something when pressed changes on hover. */
+.list-row:is(a, button, [tabindex]):hover {
   background: var(--color-bg-hover);
 }
 
@@ -731,7 +720,6 @@ a.reference-badge:hover .mantine-Badge-label {
 }
 
 .person-description {
-  cursor: help;
   display: inline-flex;
   vertical-align: middle;
 }
@@ -786,6 +774,7 @@ pre {
 
 .sidebar-input {
   background: var(--color-bg-panel-subtle);
+  border-color: var(--color-border);
   color: var(--color-text-main);
 }
 
@@ -1877,7 +1866,7 @@ pre {
   }
 
   .member-status-usage-bar {
-    background: var(--color-meter-track);
+    background: var(--color-border);
     border-radius: 2px;
     grid-column: 2;
     height: 4px;
@@ -1887,7 +1876,7 @@ pre {
   }
 
   .member-status-usage-fill {
-    background: var(--color-meter-fill);
+    background: var(--color-brand);
     border-radius: 2px;
     display: block;
     height: 100%;
@@ -1909,11 +1898,11 @@ pre {
   }
 
   .member-status-usage-warning .member-status-usage-fill {
-    background: var(--color-meter-warning);
+    background: var(--color-warning);
   }
 
   .member-status-usage-danger .member-status-usage-fill {
-    background: var(--color-meter-danger);
+    background: var(--color-danger);
   }
 
   .member-status-usage-value {
@@ -2090,7 +2079,6 @@ pre {
     align-items: center;
     border-radius: 4px;
     bottom: 6px;
-    padding-inline: 2px;
     display: flex;
     font-size: var(--mantine-font-size-xs);
     overflow: hidden;
@@ -2103,7 +2091,7 @@ pre {
   .timeline-bar span {
     overflow: hidden;
     text-overflow: ellipsis;
-    margin-inline: 3px;
+    margin-inline: 4px;
   }
 
   .timeline-bar:focus-visible,
@@ -2129,20 +2117,15 @@ pre {
 
   .timeline-legend-swatch {
     border-radius: 3px;
-    display: inline-grid;
-    height: 14px;
-    place-items: center;
-    width: 16px;
+    height: 10px;
+    width: 14px;
   }
 
+  /* The outline sets the shape apart from the row; the fill tells the kind. */
   .timeline-bar,
   .timeline-legend-swatch {
+    box-shadow: inset 0 0 0 1px var(--color-text-muted);
     color: var(--color-series-text);
-  }
-
-  .timeline-bar svg,
-  .timeline-legend-swatch svg {
-    flex: none;
   }
 
   :is(.timeline-bar, .timeline-legend-swatch)[data-kind="work"] {
@@ -3055,7 +3038,7 @@ pre {
   .card-control {
     align-items: center;
     background: transparent;
-    border: 1px solid var(--color-control-border);
+    border: 1px solid var(--mantine-color-default-border);
     border-radius: 6px;
     color: var(--color-text-subtle);
     cursor: pointer;
@@ -3181,12 +3164,12 @@ pre {
   }
 
   .card.parent {
-    background: var(--color-bg-hover-subtle);
+    background: var(--color-brand-bg-subtle);
   }
 
   /* The new-ticket group also has its own icon and label. */
   .card.fresh {
-    background: var(--color-bg-panel-subtle);
+    background: var(--color-info-bg);
     cursor: default;
   }
 

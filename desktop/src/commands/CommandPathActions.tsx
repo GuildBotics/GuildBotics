@@ -11,7 +11,6 @@ export function CommandPathActions({ path }: { path: string }) {
       <ActionIcon
         aria-label={t("commands.copyScriptPath")}
         size="sm"
-        variant="default"
         disabled={!path}
         onClick={() => void navigator.clipboard?.writeText(path).catch(() => {})}
       >

@@ -457,7 +457,6 @@ function CloseButton({
       <Menu position="bottom-end" withinPortal>
         <Menu.Target>
           <ActionIcon
-            variant="default"
             size={36}
             aria-label={t("ticket.closeReason")}
             disabled={pending}
@@ -519,7 +518,6 @@ function UpstreamIssueField({
             </Text>
           )}
           <ActionIcon
-            variant="default"
             color="gray"
             size="sm"
             aria-label={t("ticket.editUpstreamIssue")}

@@ -21,8 +21,9 @@ export function MemberMenu({
   return (
     <Menu position={position} closeOnItemClick={closeOnItemClick} withinPortal>
       <Menu.Target>
+        {/* The avatar shows what the control is, so it has no border, like an icon-only action. */}
         <Button
-          variant="default"
+          variant="subtle"
           size="compact-xs"
           h="auto"
           py={2}

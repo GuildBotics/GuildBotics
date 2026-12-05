@@ -320,15 +320,14 @@ describe("TicketTimelinePage", () => {
       expect(bar).toHaveAttribute("data-kind", "work");
     }
     const track = screen.getByTestId(`track-${ticket.url}`);
-    const symbols = ["hammer", "message-square", "clipboard-check", "cloud"];
-    [...legend.children].forEach((item, index) => {
+    // The fill tells the kind: an icon would be clipped on a short bar, so neither has one.
+    for (const item of legend.children) {
       const swatch = item.querySelector<HTMLElement>(".timeline-legend-swatch")!;
-      const symbol = `.lucide-${symbols[index]}`;
-      expect(swatch.querySelector(symbol)).not.toBeNull();
+      expect(swatch.querySelector("svg")).toBeNull();
       const bars = track.querySelectorAll(`.timeline-bar[data-kind="${swatch.dataset.kind}"]`);
       expect(bars.length).toBeGreaterThan(0);
-      for (const bar of bars) expect(bar.querySelector(symbol)).not.toBeNull();
-    });
+      for (const bar of bars) expect(bar.querySelector("svg")).toBeNull();
+    }
     expect(screen.getByText("GitHub", { selector: ".timeline-label-text" })).toBeInTheDocument();
     expect(host.getByRole("img", { name: /clippy-macos.*取り消し/ })).toHaveTextContent(
       "clippy-macos",
@@ -505,7 +504,7 @@ describe("TicketTimelinePage", () => {
     const work = await screen.findByTestId(`track-${HUB}/pulls/7:work`);
     const bar = within(work).getByRole("img", { name: /Aiko のワークフロー/ });
     expect(bar.textContent).toBe("");
-    expect(bar.querySelector(".lucide-hammer")).not.toBeNull();
+    expect(bar.querySelector("svg")).toBeNull();
     expect(within(work.parentElement!).getAllByRole("img", { name: "Aiko (aiko)" })).toHaveLength(
       1,
     );

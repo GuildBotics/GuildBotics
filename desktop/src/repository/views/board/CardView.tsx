@@ -1,5 +1,5 @@
 import { PullStateIcon } from "../pull/PullStateBadge";
-import { Menu, Text, Tooltip, useMenuContext } from "@mantine/core";
+import { ActionIcon, Menu, Text, Tooltip, useMenuContext } from "@mantine/core";
 import { useClipboard } from "@mantine/hooks";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Trash2 } from "lucide-react";
@@ -281,15 +281,9 @@ export function ChildrenToggle({ open, onToggle }: { open: boolean; onToggle: ()
   const label = t(open ? "relations.closeChildren" : "relations.openChildren");
   return (
     <Tooltip label={label}>
-      <button
-        type="button"
-        className="card-control"
-        aria-label={label}
-        aria-expanded={open}
-        onClick={onToggle}
-      >
+      <ActionIcon size="sm" fz={12} aria-label={label} aria-expanded={open} onClick={onToggle}>
         {open ? "▼" : "▶"}
-      </button>
+      </ActionIcon>
     </Tooltip>
   );
 }

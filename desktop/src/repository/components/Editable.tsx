@@ -84,7 +84,7 @@ export function EditableTitle({
 /** The pencil of a body's header strip. */
 export function EditPencil({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <ActionIcon variant="default" color="gray" ml="auto" aria-label={label} onClick={onClick}>
+    <ActionIcon color="gray" ml="auto" aria-label={label} onClick={onClick}>
       <Pencil size={16} />
     </ActionIcon>
   );

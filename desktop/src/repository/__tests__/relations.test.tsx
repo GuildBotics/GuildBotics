@@ -152,7 +152,8 @@ describe("relations", () => {
     fakeApi(routes());
     await shown();
     const toggle = within(article("1")).getByRole("button", { name: "Open child tickets" });
-    expect(toggle).toHaveClass("card-control");
+    // An icon-only action: borderless, unlike the card's text controls.
+    expect(toggle).toHaveClass("mantine-ActionIcon-root");
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).toHaveTextContent(/^▶$/);
     // First in the card, before the key. A parent does not count its children on the card.
