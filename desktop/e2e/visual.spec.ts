@@ -21,6 +21,8 @@ const screens = {
   commands: "/commands",
   diagnostics: "/diagnostics?tab=executions",
   memory: "/diagnostics?tab=memory",
+  "member-editor": "/setup?section=members&person_id=local-agent",
+  "member-patrol": "/setup?section=members&person_id=local-agent&tab=patrol",
   setup: "/setup",
   "settings-ci": "/settings/repositories/ci",
   "settings-repositories": "/settings/repositories",
@@ -52,6 +54,9 @@ for (const width of [1440, 1024]) {
           json: { ...(await response.json()), machine_name: "Example device" },
         });
       });
+      await page.route("**/api/v1/admin/webhook", (route) =>
+        route.fulfill({ json: { set: true, host: "hooks.example.test", problem: null } }),
+      );
       await page.route("**/-/guildbotics/api/scheduler/status", async (route) => {
         const response = await route.fetch();
         const status = await response.json();
@@ -116,7 +121,8 @@ for (const width of [1440, 1024]) {
       );
       for (const [screen, route] of Object.entries(screens)) {
         await page.goto(route);
-        await expect(page.locator("main")).toBeVisible();
+        const main = page.locator("main");
+        await expect(main).toBeVisible();
         await page.waitForLoadState("networkidle");
         if (phase === "after" && screen === "service") {
           const running = page.locator("main .activity-dot:not([data-transition])").first();
@@ -141,24 +147,41 @@ for (const width of [1440, 1024]) {
           await expect(page.locator(".cm-content")).toBeVisible();
           await expect(page.getByText("Cannot run this command", { exact: true })).toBeVisible();
         }
-        await page.screenshot({
-          path: `${directory}/${screen}-${width}-${scheme}.png`,
-          fullPage: true,
-          animations: "disabled",
-          caret: "hide",
-          style:
-            '.shell { height: auto; } .workspace { overflow: visible; } [aria-label="System health alerts"] { display: none !important; }',
-          mask: [
-            page.getByRole("textbox", { name: "Workspace", exact: true }),
-            page.locator(
-              ".secret, .mantine-PasswordInput-input, input[value^='/'], .mantine-InputWrapper-description",
-            ),
-            page.getByLabel(/Private key|秘密鍵/),
-            page.locator("code, pre").filter({
-              hasText: /\/(?:tmp|home|Users|Volumes|private)\//,
-            }),
-          ],
-        });
+        if (screen === "settings-repositories") {
+          await main.getByRole("button", { name: "Edit", exact: true }).first().click();
+        }
+        if (screen === "settings-notifications") {
+          await expect(main.getByRole("heading", { name: "Notifications" })).toBeVisible();
+          await expect(main.getByRole("button", { name: "Remove", exact: true })).toBeVisible();
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        const capture = (name: string) =>
+          page.screenshot({
+            path: `${directory}/${name}-${width}-${scheme}.png`,
+            fullPage: true,
+            animations: "disabled",
+            caret: "hide",
+            style:
+              '.shell { height: auto; overflow: visible; } .workspace { overflow: visible; } [aria-label="System health alerts"], [aria-label="Warnings"] { display: none !important; }',
+            mask: [
+              page.getByRole("textbox", { name: "Workspace", exact: true }),
+              page.locator(
+                ".secret, .mantine-PasswordInput-input, input[value^='/'], .mantine-InputWrapper-description",
+              ),
+              page.getByLabel(/Private key|秘密鍵/),
+              page.getByText(/\/(?:tmp|home|Users|Volumes|private|root)\//),
+            ],
+          });
+        await capture(screen);
+        if (phase === "after" && width === 1024 && screen === "settings-notifications") {
+          const session = await page.context().newCDPSession(page);
+          for (const type of ["protanopia", "deuteranopia", "achromatopsia"] as const) {
+            await session.send("Emulation.setEmulatedVisionDeficiency", { type });
+            await capture(type);
+          }
+          await session.send("Emulation.setEmulatedVisionDeficiency", { type: "none" });
+          await session.detach();
+        }
       }
     });
   }

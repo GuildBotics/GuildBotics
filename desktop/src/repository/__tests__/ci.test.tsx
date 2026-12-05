@@ -1020,7 +1020,7 @@ describe("CI settings", () => {
     expect(within(limits()).getByRole("textbox", { name: "CPUs" })).toHaveValue("4");
   });
 
-  it("deletes a stopped runner after a confirmation and says why a running one stays", async () => {
+  async function runnerDeletionFixture() {
     const runner = { ...CI.runner, runners: [HUB_RUNNER, REMOTE_RUNNER, NEW_RUNNER] };
     const path = (name: string) => `/api/v1/admin/ci/runners/${name}`;
     const fake = fakeApi({
@@ -1051,39 +1051,29 @@ describe("CI settings", () => {
         runner: { ...runner, runners: [HUB_RUNNER, NEW_RUNNER] },
       }),
     });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
     const user = userEvent.setup();
     renderApp("/settings/repositories/ci");
     const list = await screen.findByRole("list", { name: "Runners" });
-    const remove = (name: string) =>
-      user.click(within(list).getByRole("button", { name: `Delete runner ${name}` }));
+    const remove = async (name: string) => {
+      await user.click(within(list).getByRole("radio", { name }));
+      await user.click(within(list).getByRole("button", { name: `Delete runner ${name}` }));
+      return within(await screen.findByRole("dialog", { name: "Delete" }));
+    };
+    return { user, fake, list, path, remove };
+  }
 
-    await user.click(within(list).getByRole("radio", { name: "Gaming PC (desktop-runner)" }));
-    await remove("Gaming PC (desktop-runner)");
-    expect(confirm).toHaveBeenLastCalledWith(
+  it("deletes a stopped runner only after confirming and selects the next runner", async () => {
+    const { user, fake, list, path, remove } = await runnerDeletionFixture();
+    const name = "Gaming PC (desktop-runner)";
+    const dialog = await remove(name);
+    expect(screen.getByRole("dialog", { name: "Delete" })).toHaveTextContent(
       "Delete the runner Gaming PC (desktop-runner)? All its tokens are revoked, and it leaves the list and the job resource settings. Past jobs keep its name.",
     );
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
     expect(fake.calls("DELETE", path("desktop-runner"))).toHaveLength(0);
 
-    await user.click(within(list).getByRole("radio", { name: "hub-runner" }));
-    await remove("hub-runner");
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This runner is running (it reported recently). Stop it on its machine before deleting it.",
-    );
-    await user.click(within(list).getByRole("radio", { name: "new-runner" }));
-    await remove("new-runner");
-    await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "This runner still holds attempts. Stop it and let them finish or be queued again before deleting it.",
-      ),
-    );
-    expect(within(list).getAllByRole("radio")).toHaveLength(3);
-
-    // The selected runner: its panels go with it, and the next runner's
-    // take their place.
-    await user.click(within(list).getByRole("radio", { name: "Gaming PC (desktop-runner)" }));
-    expect(screen.getByRole("textbox", { name: "Display name" })).toHaveValue("Gaming PC");
-    await remove("Gaming PC (desktop-runner)");
+    const second = await remove(name);
+    await user.click(second.getByRole("button", { name: "Delete" }));
     await waitFor(() =>
       expect(
         within(list).queryByRole("radio", { name: "Gaming PC (desktop-runner)" }),
@@ -1095,7 +1085,23 @@ describe("CI settings", () => {
     }
     expect(screen.getByRole("textbox", { name: "Display name" })).toHaveValue("hub-runner");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    confirm.mockRestore();
+  });
+
+  it.each([
+    [
+      "hub-runner",
+      "This runner is running (it reported recently). Stop it on its machine before deleting it.",
+    ],
+    [
+      "new-runner",
+      "This runner still holds attempts. Stop it and let them finish or be queued again before deleting it.",
+    ],
+  ])("keeps runner %s when deletion is refused and reports the reason", async (name, message) => {
+    const { user, list, remove } = await runnerDeletionFixture();
+    const dialog = await remove(name);
+    await user.click(dialog.getByRole("button", { name: "Delete" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(within(list).getAllByRole("radio")).toHaveLength(3);
   });
 
   it("follows a runner switched on until it reports", async () => {

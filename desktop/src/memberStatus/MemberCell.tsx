@@ -1,4 +1,4 @@
-import { Group, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
+import { Button, Group, Stack, Text, Tooltip } from "@mantine/core";
 import type { TFunction } from "i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useId, useState, type CSSProperties, type ReactNode } from "react";
@@ -62,15 +62,18 @@ export function MemberCell({
             avatarUrl={memberAvatarUrl(member.person_id)}
           />
           <div className="member-status-info">
-            <UnstyledButton
+            <Button
+              variant="default"
+              size="compact-xs"
               className="list-line-group"
+              maw="100%"
               aria-expanded={expanded}
               aria-controls={detailsId}
               onClick={() => setExpanded(!expanded)}
             >
               <span className="list-line">{name}</span>
               {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            </UnstyledButton>
+            </Button>
             {agent && (
               <Text size="xs" c="dimmed" truncate>
                 {agent}

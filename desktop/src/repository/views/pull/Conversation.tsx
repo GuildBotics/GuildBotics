@@ -2,7 +2,7 @@
 // in one frame, in the order they were posted (a commit when it was committed),
 // with one box for a comment or a verdict and one line for a commit.
 
-import { Anchor, Button, Card, Group, Text } from "@mantine/core";
+import { Button, Card, Group, Text } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, GitCommitHorizontal, MessageSquare } from "lucide-react";
 import { useState } from "react";
@@ -168,20 +168,22 @@ function ThreadView({
           }}
         />
         <MessageSquare size={14} color="var(--mantine-color-dimmed)" />
-        <Anchor
+        <Button
+          variant="default"
+          size="compact-xs"
           component="button"
           type="button"
-          size="sm"
+          maw="100%"
           title={t("thread.openFile")}
           onClick={(e) => {
             e.preventDefault();
             onOpenFile(thread.path);
           }}
         >
-          <code>
+          <code className="list-line">
             {thread.path}:{thread.line}
           </code>
-        </Anchor>
+        </Button>
         <StateBadge tone="neutral">
           {thread.side === "LEFT" ? t("thread.left") : t("thread.right")}
         </StateBadge>
@@ -380,7 +382,7 @@ export function Conversation({
                     {t("verdict.request_changes")}
                   </Button>
                   <Button
-                    variant="light"
+                    variant="default"
                     disabled={review.isPending || !pull.head_sha}
                     onClick={() =>
                       review.mutate({ verdict: "approve", body }, { onSuccess: clear })

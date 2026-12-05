@@ -204,7 +204,7 @@ function PointMark({ repo, point }: { repo: string; point: ReleasePoint }) {
       {point.notes.length > 0 && (
         <Popover position="bottom-start" trapFocus returnFocus>
           <Popover.Target>
-            <ActionIcon size="sm" variant="subtle" aria-label={t("release.pointDetails")}>
+            <ActionIcon size="sm" variant="default" aria-label={t("release.pointDetails")}>
               <Info size={14} />
             </ActionIcon>
           </Popover.Target>
@@ -232,7 +232,7 @@ function ReleaseTags({ names }: { names: string[] }) {
       <StateBadge>{first}</StateBadge>
       <Popover position="bottom-start" returnFocus>
         <Popover.Target>
-          <Button size="compact-xs" variant="subtle" aria-label={t("release.tags")}>
+          <Button size="compact-xs" variant="default" aria-label={t("release.tags")}>
             {rest.length > 0 ? (
               t("release.moreTags", { count: rest.length })
             ) : (
@@ -395,7 +395,7 @@ function CandidatesCard({
       {commits && query.error && <ErrorMessage error={query.error} />}
       {query.hasNextPage && (
         <Button
-          variant="light"
+          variant="default"
           mt="sm"
           loading={query.isFetchingNextPage}
           onClick={() => void query.fetchNextPage()}
@@ -481,6 +481,7 @@ function ReleaseModal({
             {t("common.cancel")}
           </Button>
           <Button
+            variant="filled"
             leftSection={<Tag size={14} />}
             loading={release.isPending}
             disabled={name.trim() === ""}

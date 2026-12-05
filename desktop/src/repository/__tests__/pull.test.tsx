@@ -2186,7 +2186,10 @@ describe("pull request review", () => {
     expect(editor).toHaveValue(public_text.body);
     await user.clear(editor);
     await user.type(editor, "Explain the fix.");
-    await user.click(card.getByRole("button", { name: "Save" }));
+    const save = card.getByRole("button", { name: "Save" });
+    expect(save).toHaveAttribute("data-variant", "filled");
+    expect(card.getByRole("button", { name: "Cancel" })).toHaveAttribute("data-variant", "default");
+    await user.click(save);
     expect(
       await within(preview).findByText(compose("Explain the fix."), rawText),
     ).toBeInTheDocument();

@@ -34,7 +34,7 @@ export function Tickets({ pull }: { pull: PullRequest }) {
           {t("pull.tickets")}
         </Text>
         {pull.state === "open" && !editing && (
-          <Button size="compact-xs" variant="subtle" onClick={() => setEditing(true)}>
+          <Button size="compact-xs" variant="default" onClick={() => setEditing(true)}>
             {t("pull.editTickets")}
           </Button>
         )}
@@ -172,7 +172,7 @@ function TicketsEditor({
                   </Text>
                 )}
                 <ActionIcon
-                  variant="subtle"
+                  variant="default"
                   color="gray"
                   disabled={save.isPending}
                   aria-label={t("pull.removeTicket", { ticket: label(tk.url) })}
@@ -216,7 +216,7 @@ function TicketsEditor({
           <Button variant="default" disabled={save.isPending} onClick={onDone}>
             {t("common.cancel")}
           </Button>
-          <Button type="submit" disabled={save.isPending || conflict}>
+          <Button variant="filled" type="submit" disabled={save.isPending || conflict}>
             {t("common.save")}
           </Button>
         </Group>

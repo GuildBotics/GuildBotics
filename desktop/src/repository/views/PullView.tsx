@@ -198,10 +198,11 @@ export function PullView({
             <Text span c="dimmed">
               ·
             </Text>
-            <Anchor
+            <Button
+              variant="default"
+              size="compact-xs"
               component="button"
               type="button"
-              size="sm"
               onClick={() => setFilesOpen({ focus: null })}
             >
               <Group gap={4} wrap="nowrap">
@@ -214,7 +215,7 @@ export function PullView({
                   </>
                 )}
               </Group>
-            </Anchor>
+            </Button>
           </>
         }
         action={
@@ -245,8 +246,7 @@ export function PullView({
               )}
               <Stack gap="xs" align="flex-end" maw="10rem">
                 <Button
-                  color={isOpen ? "danger" : undefined}
-                  variant={isOpen ? undefined : "default"}
+                  variant="default"
                   onClick={() => closeReopen.mutate(isOpen)}
                   disabled={closeReopen.isPending}
                 >
@@ -282,6 +282,7 @@ export function PullView({
               pr.draft && (
                 <Stack gap={4} align="flex-start">
                   <Button
+                    variant="filled"
                     size="xs"
                     onClick={() => setDraft.mutate(false)}
                     loading={setDraft.isPending}

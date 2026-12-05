@@ -682,6 +682,7 @@ export const en = {
   "ticket.delete_upstream_issue":
     "This ticket is linked to an upstream issue. Remove the link before deleting it.",
   "ticket.repository": "Repository",
+  "ticket.move": "Move ticket",
   "ticket.moveConfirm":
     "Move {{key}} to {{repository}}? It takes the next number of {{repository}}, so its URL changes. Its current URL keeps leading to it.",
   "ticket.moveDropsLabels": "Labels {{repository}} does not define are removed: {{labels}}",

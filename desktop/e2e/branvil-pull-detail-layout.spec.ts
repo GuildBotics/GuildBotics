@@ -341,7 +341,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         );
 
         const capture = async (
-          screen: "pull" | "ticket" | "preview" | "published" | "merged" | "files",
+          screen: "pull" | "ticket" | "preview" | "published" | "merged" | "files" | "public-edit",
         ) => {
           const file = `detail-${screen}-${width}-${colorScheme}.png`;
           await page.screenshot({
@@ -358,7 +358,11 @@ for (const colorScheme of ["light", "dark"] as const) {
             ],
           });
         };
-        if (colorScheme === "light" || process.env.GUILDBOTICS_SCREENSHOT_DIR)
+        if (
+          colorScheme === "light" ||
+          process.env.GUILDBOTICS_SCREENSHOT_DIR ||
+          process.env.GUILDBOTICS_SCREENSHOT_PHASE
+        )
           await capture("pull");
 
         if (process.env.GUILDBOTICS_SCREENSHOT_DIR) {
@@ -385,7 +389,11 @@ for (const colorScheme of ["light", "dark"] as const) {
 
         await link.click();
         await expect(page.getByRole("heading", { name: `#12 ${ticket.title}` })).toBeVisible();
-        if (colorScheme === "light" || process.env.GUILDBOTICS_SCREENSHOT_DIR)
+        if (
+          colorScheme === "light" ||
+          process.env.GUILDBOTICS_SCREENSHOT_DIR ||
+          process.env.GUILDBOTICS_SCREENSHOT_PHASE
+        )
           await capture("ticket");
 
         await page.unroute("**/api/v1/**");
@@ -407,7 +415,8 @@ for (const colorScheme of ["light", "dark"] as const) {
           expect(
             await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
           ).toBe(true);
-          if (colorScheme === "light") await capture("preview");
+          if (colorScheme === "light" || process.env.GUILDBOTICS_SCREENSHOT_PHASE)
+            await capture("preview");
           await page.unroute("**/api/v1/**");
         }
         await fixture(page, baseURL!, "published");
@@ -431,7 +440,11 @@ for (const colorScheme of ["light", "dark"] as const) {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
-        if (colorScheme === "light" || process.env.GUILDBOTICS_SCREENSHOT_DIR)
+        if (
+          colorScheme === "light" ||
+          process.env.GUILDBOTICS_SCREENSHOT_DIR ||
+          process.env.GUILDBOTICS_SCREENSHOT_PHASE
+        )
           await capture("published");
         const card = page.getByRole("region", { name: "GitHub に出す" });
         await expect(card.getByText("絞り込みのたびに件数を更新します。")).toBeVisible();
@@ -441,6 +454,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         await expect(publicTitle).toHaveValue("検索結果の件数表示");
         await publicTitle.fill("検索結果の件数を更新する");
         await publicBody.fill("絞り込み後の件数をフォームの下に表示します。");
+        if (process.env.GUILDBOTICS_SCREENSHOT_PHASE) await capture("public-edit");
         await card.getByRole("button", { name: "保存" }).click();
         await expect(card.getByText("絞り込み後の件数をフォームの下に表示します。")).toBeVisible();
         await expect(
@@ -459,7 +473,11 @@ for (const colorScheme of ["light", "dark"] as const) {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
-        if (colorScheme === "light" || process.env.GUILDBOTICS_SCREENSHOT_DIR)
+        if (
+          colorScheme === "light" ||
+          process.env.GUILDBOTICS_SCREENSHOT_DIR ||
+          process.env.GUILDBOTICS_SCREENSHOT_PHASE
+        )
           await capture("merged");
       });
     }

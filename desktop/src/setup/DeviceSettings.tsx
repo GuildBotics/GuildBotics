@@ -40,6 +40,7 @@ export function DeviceSettings({ gitAvailable = false }: { gitAvailable?: boolea
           <Text size="sm">{t("setup.device.clientBody")}</Text>
           <Group>
             <Button
+              variant="default"
               component="a"
               href="/-/guildbotics/api/clients/x86_64-pc-windows-gnu/binary"
               download="guildbotics.exe"
@@ -47,6 +48,7 @@ export function DeviceSettings({ gitAvailable = false }: { gitAvailable?: boolea
               {t("setup.device.clientDownload")}
             </Button>
             <Button
+              variant="default"
               component="a"
               href="/-/guildbotics/api/clients/x86_64-unknown-linux-gnu/binary"
               download="guildbotics"
@@ -81,7 +83,7 @@ function GitConfig() {
         <Group>
           <CopyButton value={config}>
             {({ copied, copy }) => (
-              <Button size="compact-sm" variant="light" onClick={copy}>
+              <Button size="compact-sm" variant="default" onClick={copy}>
                 {t(copied ? "setup.device.git.copied" : "setup.device.git.copy")}
               </Button>
             )}
@@ -129,7 +131,7 @@ function RegisteredWorkspacesCard() {
             ) : null}
             <Button
               size="xs"
-              variant="light"
+              variant="default"
               color="danger"
               loading={remove.isPending && remove.variables === path}
               disabled={

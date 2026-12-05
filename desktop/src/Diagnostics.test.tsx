@@ -188,7 +188,9 @@ describe("Diagnostics settings tab", () => {
     await fill(user, retention, "14");
     await user.tab();
     expect(updateTranscriptSettings).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: t("diagnostics.transcripts.save") }));
+    const save = screen.getByRole("button", { name: t("diagnostics.transcripts.save") });
+    expect(save).toHaveAttribute("data-variant", "filled");
+    await user.click(save);
 
     await waitFor(() => expect(updateTranscriptSettings).toHaveBeenCalled());
     const calls = vi.mocked(updateTranscriptSettings).mock.calls;

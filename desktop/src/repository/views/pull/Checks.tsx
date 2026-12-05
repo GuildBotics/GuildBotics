@@ -1012,6 +1012,7 @@ function JobDetails({
             <Button
               size="xs"
               variant="default"
+              color="danger"
               onClick={() => cancel.mutate()}
               disabled={cancel.isPending || j.status === "completed"}
             >

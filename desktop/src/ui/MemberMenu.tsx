@@ -1,4 +1,4 @@
-import { Menu, Text, UnstyledButton, type MenuProps } from "@mantine/core";
+import { Button, Menu, Text, type MenuProps } from "@mantine/core";
 import type { ReactNode } from "react";
 
 export function MemberMenu({
@@ -21,9 +21,18 @@ export function MemberMenu({
   return (
     <Menu position={position} closeOnItemClick={closeOnItemClick} withinPortal>
       <Menu.Target>
-        <UnstyledButton className={className} aria-label={label} title={title} disabled={disabled}>
+        <Button
+          variant="default"
+          size="compact-xs"
+          h="auto"
+          py={2}
+          className={className}
+          aria-label={label}
+          title={title}
+          disabled={disabled}
+        >
           {avatar}
-        </UnstyledButton>
+        </Button>
       </Menu.Target>
       <Menu.Dropdown>{children}</Menu.Dropdown>
     </Menu>

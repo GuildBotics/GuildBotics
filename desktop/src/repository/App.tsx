@@ -76,7 +76,7 @@ export function RepositoryPage({
           <Card p="lg">
             <Stack gap="sm" align="flex-start">
               <Code style={{ overflowWrap: "anywhere" }}>{route.pathname}</Code>
-              <Button component={Link} to={href.home()} variant="light">
+              <Button component={Link} to={href.home()} variant="default">
                 {t("nav.home")}
               </Button>
             </Stack>
@@ -99,7 +99,9 @@ function Home({ current }: { current: CurrentWorkspace }) {
       <Text size="sm" c="dimmed">
         {t("workspace.noneHelp")}
       </Text>
-      <Button onClick={() => setCreating(true)}>{t("workspace.new")}</Button>
+      <Button variant="filled" onClick={() => setCreating(true)}>
+        {t("workspace.new")}
+      </Button>
       <NewWorkspaceModal opened={creating} onClose={() => setCreating(false)} />
     </Stack>
   );

@@ -19,6 +19,7 @@ import type {
 import { ErrorMessage, errorText, Loading, Notice, Refusal, Sha } from "../../components/common";
 import { useT, type Translate } from "../../i18n";
 import { usePublishPreview, useSession } from "../../query/hooks";
+import { useConfirmation } from "../../components/Confirmation";
 import { EditPencil } from "../../components/Editable";
 import { keys } from "../../query/keys";
 import { Header } from "../../../ui/Header";
@@ -72,6 +73,7 @@ export function MergeCard({ pull, repo }: { pull: PullRequest; repo: Repository 
         )}
         <Group justify="flex-end">
           <Button
+            variant="filled"
             leftSection={<GitMerge size={16} />}
             disabled={merge.isPending || pull.draft || !pull.head_sha || !pull.base_sha || blocked}
             onClick={() => merge.mutate()}
@@ -193,6 +195,7 @@ function PublicTextEditor({
                 {t("common.cancel")}
               </Button>
               <Button
+                variant="filled"
                 type="submit"
                 loading={update.isPending}
                 disabled={!draft.title.trim() || !draft.body.trim()}
@@ -253,6 +256,7 @@ export function PublishCard({
   upstream: Upstream;
 }) {
   const t = useT();
+  const { ask, dialog } = useConfirmation();
   const blocked = pull.landing?.next !== "owner_publish";
   const client = useQueryClient();
   const host = upstream.host;
@@ -265,7 +269,13 @@ export function PublishCard({
   const published = x !== null && x.number !== null && x.stopped === null;
   const preview = usePublishPreview(pull.repository, pull.number, !published);
   const publish = useMutation({
-    mutationFn: () => api.pulls.publish(pull.repository, pull.number, pull.head_sha, pull.base_sha),
+    mutationFn: ({
+      head,
+      base,
+    }: {
+      head: PullRequest["head_sha"];
+      base: PullRequest["base_sha"];
+    }) => api.pulls.publish(pull.repository, pull.number, head, base),
     onSuccess: (p) => client.setQueryData(keys.pull(pull.repository, pull.number), p),
     onSettled: () =>
       void client.invalidateQueries({ queryKey: keys.pull(pull.repository, pull.number) }),
@@ -281,6 +291,7 @@ export function PublishCard({
       tabIndex={-1}
     >
       <Stack gap="sm">
+        {dialog}
         <Header order={4} grow title={t("publish.title", { host })} />
         <Text size="sm" c="var(--color-text-subtle)">
           {t(published ? "publish.mergeThere" : "publish.explain", {
@@ -306,6 +317,7 @@ export function PublishCard({
         {!published && (
           <Group justify="flex-end">
             <Button
+              variant="filled"
               leftSection={<CloudUpload size={16} />}
               disabled={
                 publish.isPending ||
@@ -315,9 +327,18 @@ export function PublishCard({
                 blocked ||
                 (p !== undefined && p.login === null)
               }
-              onClick={() =>
-                (!again || window.confirm(t("publish.confirmAgain", { host }))) && publish.mutate()
-              }
+              onClick={() => {
+                const revision = { head: pull.head_sha, base: pull.base_sha };
+                if (again) {
+                  ask({
+                    label: t("publish.again", { host }),
+                    message: t("publish.confirmAgain", { host }),
+                    onConfirm: () => publish.mutate(revision),
+                  });
+                } else {
+                  publish.mutate(revision);
+                }
+              }}
             >
               {publish.isPending
                 ? t("publish.publishing")

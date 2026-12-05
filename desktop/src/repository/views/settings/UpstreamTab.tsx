@@ -14,6 +14,7 @@ import {
   shownName,
   type Tone,
 } from "../../components/common";
+import { useConfirmation } from "../../components/Confirmation";
 import { useT } from "../../i18n";
 import { useMembers } from "../../query/hooks";
 import { keys } from "../../query/keys";
@@ -35,6 +36,7 @@ export function upstreamTone(repo: Repository): Tone {
  */
 export function UpstreamTab({ repo }: { repo: Repository }) {
   const t = useT();
+  const { ask, dialog } = useConfirmation();
   const client = useQueryClient();
   const up = repo.upstream;
   const [form, setForm] = useState({
@@ -82,6 +84,7 @@ export function UpstreamTab({ repo }: { repo: Repository }) {
 
   return (
     <Stack gap="md">
+      {dialog}
       <Text size="sm" c="var(--color-text-subtle)">
         {t("upstream.explain")}
       </Text>
@@ -202,11 +205,15 @@ export function UpstreamTab({ repo }: { repo: Repository }) {
             {t("upstream.checkNow")}
           </Button>
           <Button
-            variant="light"
+            variant="default"
             color="danger"
             onClick={() =>
-              window.confirm(t("upstream.confirmRemove", { repository: up.repository })) &&
-              remove.mutate()
+              ask({
+                label: t("upstream.remove"),
+                message: t("upstream.confirmRemove", { repository: up.repository }),
+                onConfirm: () => remove.mutate(),
+                danger: true,
+              })
             }
             disabled={remove.isPending}
           >

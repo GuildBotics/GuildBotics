@@ -189,7 +189,7 @@ export function CopyButton({ value, label }: { value: string; label?: string }) 
       {({ copied, copy }) => (
         <Tooltip label={copied ? t("common.copied") : (label ?? t("common.copy"))} withArrow>
           <ActionIcon
-            variant="subtle"
+            variant="default"
             color="gray"
             size="sm"
             onClick={copy}
@@ -477,9 +477,10 @@ export function Reactions({
           <Tooltip key={r} label={`${t(`reaction.${r}`)}: ${who.join(", ")}`} withArrow>
             <Button
               size="compact-xs"
-              variant={mine(r) ? "light" : "default"}
+              variant="default"
               aria-label={`${t(`reaction.${r}`)} (${who.length})`}
               aria-pressed={mine(r)}
+              leftSection={mine(r) ? <Check size={12} aria-hidden /> : undefined}
               onClick={() => onReact(r, !mine(r))}
             >
               {REACTION_EMOJI[r]} {who.length}
@@ -492,7 +493,7 @@ export function Reactions({
       <Menu position="bottom-start" withinPortal transitionProps={{ duration: 0 }}>
         <Menu.Target>
           <Tooltip label={t("reaction.add")} withArrow>
-            <ActionIcon variant="subtle" color="gray" size="sm" aria-label={t("reaction.add")}>
+            <ActionIcon variant="default" color="gray" size="sm" aria-label={t("reaction.add")}>
               <SmilePlus size={14} />
             </ActionIcon>
           </Tooltip>

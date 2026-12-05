@@ -49,7 +49,7 @@ export function NoSessionGuide({
       <Code block>ssh &lt;server&gt; guildbotics open --print</Code>
       {onRetry ? (
         <Group>
-          <Button variant="light" onClick={onRetry}>
+          <Button variant="default" onClick={onRetry}>
             {t("common.retry")}
           </Button>
         </Group>
@@ -81,7 +81,7 @@ export function UnreachableNotice({
       <Stack gap="md">
         <ErrorMessage message={t("session.unreachable.body")} />
         <Group justify="flex-end">
-          <Button loading={retrying} onClick={onRetry}>
+          <Button variant="filled" loading={retrying} onClick={onRetry}>
             {t("common.retry")}
           </Button>
         </Group>

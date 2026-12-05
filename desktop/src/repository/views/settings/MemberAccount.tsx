@@ -24,6 +24,7 @@ import {
   StateBadge,
   Time,
 } from "../../components/common";
+import { useConfirmation } from "../../components/Confirmation";
 import { Header } from "../../../ui/Header";
 import { PeopleToggle } from "../../components/PeoplePicker";
 import { useT } from "../../i18n";
@@ -191,6 +192,7 @@ function AccountRow({
   label: string;
 }) {
   const t = useT();
+  const { ask, dialog } = useConfirmation();
   const client = useQueryClient();
   const account = member.accounts.find((a) => a.provider === provider);
   // The secrets live only in this form until they are sent; they are never shown again.
@@ -217,6 +219,7 @@ function AccountRow({
     setForm({ ...form, [k]: e.currentTarget.value });
   return (
     <Stack gap="xs">
+      {dialog}
       <Group gap="xs">
         <Text fw={600} size="sm">
           {label}
@@ -230,12 +233,16 @@ function AccountRow({
             </Text>
             <Button
               size="compact-xs"
-              variant="light"
+              variant="default"
               color="danger"
               disabled={remove.isPending}
               onClick={() =>
-                window.confirm(t("account.confirmRemove", { host: label, login: account.login })) &&
-                remove.mutate()
+                ask({
+                  label: t("account.remove"),
+                  message: t("account.confirmRemove", { host: label, login: account.login }),
+                  onConfirm: () => remove.mutate(),
+                  danger: true,
+                })
               }
             >
               {t("account.remove")}
@@ -334,6 +341,7 @@ function AccountRow({
 /** A member's tokens (a runner's on Settings → CI): issued once, listed, revoked. */
 export function Tokens({ name }: { name: string }) {
   const t = useT();
+  const { ask, dialog } = useConfirmation();
   const client = useQueryClient();
   const tokens = useMemberTokens(name);
   const [label, setLabel] = useState("");
@@ -355,6 +363,7 @@ export function Tokens({ name }: { name: string }) {
 
   return (
     <Stack gap="md">
+      {dialog}
       {issued && (
         <Card
           p="sm"
@@ -399,12 +408,16 @@ export function Tokens({ name }: { name: string }) {
               </Text>
               <Button
                 size="xs"
-                variant="light"
+                variant="default"
                 color="danger"
                 disabled={revoke.isPending}
                 onClick={() =>
-                  window.confirm(t("token.confirmRevoke", { label: tk.label || tk.id })) &&
-                  revoke.mutate(tk.id)
+                  ask({
+                    label: t("token.revoke"),
+                    message: t("token.confirmRevoke", { label: tk.label || tk.id }),
+                    onConfirm: () => revoke.mutate(tk.id),
+                    danger: true,
+                  })
                 }
               >
                 {t("token.revoke")}

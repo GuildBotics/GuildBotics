@@ -46,7 +46,12 @@ export function HubUpdateNotice({ update }: { update: HubUpdate }) {
         {update.confirmed || confirm.isSuccess ? (
           <Notice>{t("hub.manualConfirmed")}</Notice>
         ) : (
-          <Button size="xs" loading={confirm.isPending} onClick={() => confirm.mutate()}>
+          <Button
+            variant="filled"
+            size="xs"
+            loading={confirm.isPending}
+            onClick={() => confirm.mutate()}
+          >
             {t("hub.confirmManual")}
           </Button>
         )}

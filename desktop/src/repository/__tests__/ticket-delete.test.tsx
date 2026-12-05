@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { apiError, fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
 import { applyChange } from "../query/events";
 import { card } from "./fixtures";
@@ -51,27 +51,28 @@ describe("ticket deletion in the task flow", () => {
         },
       }),
     );
-    const confirm = vi
-      .spyOn(window, "confirm")
-      .mockReturnValueOnce(false)
-      .mockReturnValueOnce(true);
     const user = userEvent.setup();
     renderApp("/workspaces/acme/task-flow");
     await user.click(await screen.findByRole("button", { name: "Actions of acme/demo#1" }));
     const menu = await screen.findByRole("menu");
     expect(within(menu).getAllByRole("menuitem").at(-1)).toHaveTextContent("Delete");
     await user.click(within(menu).getByRole("menuitem", { name: "Delete" }));
-    expect(confirm).toHaveBeenCalledWith(
+    expect(await screen.findByRole("dialog", { name: "Delete" })).toHaveTextContent(
       "Delete acme/demo#1 and all its comments? This cannot be undone.",
+    );
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }),
     );
     expect(fake.calls("DELETE", "/api/v1/repos/acme/demo/tickets/1")).toHaveLength(0);
     expect(screen.getByText("Title of 1")).toBeInTheDocument();
     await user.click(within(menu).getByRole("menuitem", { name: "Delete" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }),
+    );
     await waitFor(() => expect(screen.queryByText("Title of 1")).not.toBeInTheDocument());
     const calls = fake.calls("DELETE", "/api/v1/repos/acme/demo/tickets/1");
     expect(calls).toHaveLength(1);
     expect(calls[0]?.headers["X-GuildBotics-CSRF"]).toBe("csrf-123");
-    confirm.mockRestore();
   });
 
   it.each([
@@ -96,14 +97,15 @@ describe("ticket deletion in the task flow", () => {
     fakeApi(
       routes({ "DELETE /api/v1/repos/acme/demo/tickets/1": apiError(409, code, "Storage busy.") }),
     );
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const user = userEvent.setup();
     renderApp("/workspaces/acme/task-flow");
     await user.click(await screen.findByRole("button", { name: "Actions of acme/demo#1" }));
     await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }),
+    );
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
     expect(screen.getByText("Title of 1")).toBeInTheDocument();
-    confirm.mockRestore();
   });
 
   it("deletes from the ticket detail and returns to the task flow", async () => {
@@ -118,12 +120,14 @@ describe("ticket deletion in the task flow", () => {
         "DELETE /api/v1/repos/acme/demo/tickets/1": json(204, null),
       }),
     );
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     renderApp("/workspaces/acme/repos/demo/tickets/1");
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Delete" }));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }),
+    );
     await waitFor(() => expect(window.location.pathname).toBe("/workspaces/acme/task-flow"));
     expect(fake.calls("DELETE", "/api/v1/repos/acme/demo/tickets/1")).toHaveLength(1);
-    confirm.mockRestore();
   });
 
   it("does not offer deletion to an agent", async () => {

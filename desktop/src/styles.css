@@ -58,6 +58,9 @@
   --color-brand-active: var(--literal-teal-800);
   --color-brand-bg-subtle: light-dark(var(--literal-teal-50), var(--literal-teal-900));
   --color-brand-border-subtle: light-dark(var(--literal-teal-200), var(--literal-teal-800));
+  --color-primary-button-bg: light-dark(var(--literal-teal-700), var(--literal-teal-200));
+  --color-primary-button-hover: light-dark(var(--literal-teal-800), var(--literal-teal-100));
+  --color-primary-button-text: light-dark(var(--mantine-color-white), var(--literal-slate-950));
 
   /* Semantic Alerts */
   --color-success: oklch(0.62 0.17 150);
@@ -3693,18 +3696,7 @@ pre {
     padding: 0;
   }
 
-  /* ---- people: avatar triggers and review marks ---- */
-  .people-trigger {
-    align-items: center;
-    background: none;
-    border: 0;
-    border-radius: 999px;
-    cursor: pointer;
-    display: inline-flex;
-    gap: 2px;
-    padding: 0;
-  }
-
+  /* ---- people: review marks ---- */
   .review-mark-anchor {
     display: inline-flex;
     position: relative;

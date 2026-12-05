@@ -99,6 +99,7 @@ export function CommandRunPanel(props: CommandRunPanelProps) {
           </Text>
         </Group>
         <Button
+          variant="filled"
           leftSection={<Play size={16} />}
           loading={props.runBusy}
           disabled={runDisabled}

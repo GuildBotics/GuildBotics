@@ -310,7 +310,11 @@ function AddImage({
               <ErrorMessage error={add.error} />
             ))}
           <Group justify="flex-end">
-            <Button type="submit" disabled={running || add.isPending || !value.trim()}>
+            <Button
+              variant="filled"
+              type="submit"
+              disabled={running || add.isPending || !value.trim()}
+            >
               {repoT("ci.settings.addSubmit")}
             </Button>
           </Group>
