@@ -111,12 +111,12 @@ export function CommandInput({
         }}
       />
       {dropActive ? (
-        <Text size="xs" c="blue" role="status">
+        <Text size="xs" c="var(--color-info-text)" role="status">
           {t("commands.inputFileDropActive")}
         </Text>
       ) : null}
       {folderRefused ? (
-        <Text size="xs" c="red" role="alert">
+        <Text size="xs" c="var(--color-danger-text)" role="alert">
           {t("commands.inputFolderRefused")}
         </Text>
       ) : null}
@@ -126,7 +126,7 @@ export function CommandInput({
         </Text>
       ) : null}
       {uploadError ? (
-        <Text size="xs" c="red" role="alert">
+        <Text size="xs" c="var(--color-danger-text)" role="alert">
           {t("commands.inputFileSaveError", { message: uploadError })}
         </Text>
       ) : null}

@@ -7,7 +7,6 @@ import {
   Person,
   Refusal,
   StateBadge,
-  type Tone,
 } from "../repository/components/common";
 import { useMembers } from "../repository/query/hooks";
 import { keys as hostKeys } from "../repository/query/keys";
@@ -1733,7 +1732,7 @@ function OptionCard({
   label: string;
   active: boolean;
   enabled: boolean;
-  statusTone: Tone;
+  statusTone: ReturnType<typeof cliToolStatusTone>;
   statusText: string;
   disabledTooltip: string;
   onSelect?: () => void;
@@ -4191,7 +4190,7 @@ function MembersSection({
                             ))}
                         </Group>
                         {avatarError && (
-                          <Text size="xs" c="danger">
+                          <Text size="xs" c="var(--color-danger-text)">
                             {avatarError}
                           </Text>
                         )}
@@ -5035,7 +5034,7 @@ function CommandOptionRow({
         </Text>
       ) : null}
       {note ? (
-        <Text size="xs" c="danger">
+        <Text size="xs" c="var(--color-danger-text)">
           {note}
         </Text>
       ) : null}
@@ -5444,7 +5443,7 @@ function DefaultableLabel({
       <Text size="sm" fw={500}>
         {text}
         {required ? (
-          <Text span c="danger" inherit aria-hidden="true">
+          <Text span c="var(--color-danger-text)" inherit aria-hidden="true">
             {" *"}
           </Text>
         ) : null}

@@ -655,7 +655,9 @@ describe("AgentEnvironmentCard", () => {
     expect(
       await screen.findByText(t("setup.intelligence.environment.snapshotStates.failed")),
     ).toBeInTheDocument();
-    expect(screen.getByText("Build step 'apt' failed with exit code 100.")).toBeInTheDocument();
+    expect(screen.getByText("Build step 'apt' failed with exit code 100.")).toHaveStyle({
+      color: "var(--color-danger-text)",
+    });
     expect(
       screen.getByLabelText(t("setup.intelligence.environment.buildOutput")),
     ).toHaveTextContent("E: Unable to locate package nope");

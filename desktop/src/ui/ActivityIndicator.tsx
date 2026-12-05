@@ -17,7 +17,12 @@ export function ActivityIndicator({
     return <span className="activity-dot" title={label} {...accessibility} />;
   }
   return (
-    <Text span size="xs" className="activity-indicator">
+    <Text
+      span
+      size="xs"
+      className="activity-indicator"
+      aria-hidden={compact === "decorative" || undefined}
+    >
       <span
         className="activity-dot"
         data-transition={state !== "running" || undefined}

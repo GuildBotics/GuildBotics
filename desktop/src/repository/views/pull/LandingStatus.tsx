@@ -14,6 +14,7 @@ import {
   CircleDashed,
   CircleX,
   Cloud,
+  Hand,
   GitBranch,
   GitMerge,
   ListChecks,
@@ -403,7 +404,14 @@ export function LandingJourney({
         <ol className="journey">
           {stops.map((stop, index) => {
             const state = index < stops.indexOf(at) ? "done" : stop === at ? mark : "todo";
-            const Icon = state === "done" ? Check : state === "failed" ? X : stopIcons[stop];
+            const Icon =
+              state === "done"
+                ? Check
+                : state === "failed"
+                  ? X
+                  : state === "turn"
+                    ? Hand
+                    : stopIcons[stop];
             return (
               <li
                 key={stop}

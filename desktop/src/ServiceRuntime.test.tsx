@@ -253,7 +253,7 @@ describe("Service Runtime screen", () => {
     }
   });
 
-  it("shows blinking sidebar indicators while stopping", async () => {
+  it("shows the stopping label next to both sidebar indicators", async () => {
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
         scheduler: runtimeUnit("scheduler", { state: "stopping", running: true }),
@@ -271,16 +271,15 @@ describe("Service Runtime screen", () => {
     renderApp("/service");
     await screen.findByRole("heading", { name: t("app.nav.service") });
 
-    expect(
-      (
-        await screen.findByRole("status", { name: t("app.navStatus.service.stopping") })
-      ).querySelector(".activity-dot[data-transition]"),
-    ).toBeVisible();
-    expect(
-      (
-        await screen.findByRole("status", { name: t("app.navStatus.commands.stopping") })
-      ).querySelector(".activity-dot[data-transition]"),
-    ).toBeVisible();
+    for (const kind of ["service", "commands"]) {
+      const indicator = await screen.findByRole("status", {
+        name: t(`app.navStatus.${kind}.stopping`),
+      });
+      const transition = indicator.querySelector(".activity-indicator");
+      expect(transition).toHaveAttribute("aria-hidden", "true");
+      expect(transition).toHaveTextContent(t("overview.runtimeStates.stopping"));
+      expect(indicator.querySelector(".activity-dot[data-transition]")).toBeVisible();
+    }
   });
 
   it("saves each change on the server and starts with what is saved", async () => {

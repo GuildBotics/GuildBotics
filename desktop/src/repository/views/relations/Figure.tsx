@@ -1,6 +1,7 @@
 // The relations figure: the levels of cards and frames laid out by CSS, the
 // lines between them drawn over it in SVG, and the drags that relate and order tickets.
 
+import { FilePlus } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -488,6 +489,7 @@ export function Figure({
           <div className="card fresh">
             <div className="card-row">
               <ChildrenToggle open={freshOpen} onToggle={() => onFreshOpen(!freshOpen)} />
+              <FilePlus size={16} aria-hidden />
               <span className="title">{label}</span>
             </div>
           </div>

@@ -28,6 +28,25 @@ describe("svgImage", () => {
     expect(alt).toBe("承認の流れ: レビューを経てマージ");
   });
 
+  it("links same-colored slices to their legend entries after a zero-size entry", () => {
+    const { src } = svgImage(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">' +
+        '<text class="slice">50%</text><text class="slice">50%</text>' +
+        '<g class="legend"><rect fill="gray"/><text>Missing</text></g>' +
+        '<g class="legend"><rect fill="gray"/><text>First</text></g>' +
+        '<g class="legend"><rect fill="gray"/><text>Second</text></g></svg>',
+      { values: [0, 5, 5], text: "#ffffff" },
+    );
+    const image = decode(src);
+    expect([...image.querySelectorAll(".slice")].map((label) => label.textContent)).toEqual([
+      "2 · 50%",
+      "3 · 50%",
+    ]);
+    expect(
+      [...image.querySelectorAll(".legend text:last-child")].map((key) => key.textContent),
+    ).toEqual(["1", "2", "3"]);
+  });
+
   it("names nothing when the source gives no title", () => {
     expect(svgImage('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>').alt).toBe(
       "",
