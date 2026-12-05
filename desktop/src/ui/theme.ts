@@ -7,6 +7,7 @@ import {
   CloseButton,
   createTheme,
   defaultVariantColorsResolver,
+  type CSSVariablesResolver,
 } from "@mantine/core";
 
 import { comboboxThemeComponents } from "./comboboxTheme";
@@ -56,6 +57,23 @@ const BADGE_COLORS: Record<string, ReturnType<typeof badgeColors>> = {
 
 const OUTLINE_BADGE = badgeColors("transparent", "var(--color-text-muted)", "var(--color-border)");
 const OUTLINE_COLOR = "var(--color-text-muted)";
+
+const mantineColors = {
+  "--mantine-color-dimmed": "var(--color-text-muted)",
+  "--mantine-color-placeholder": "var(--color-text-muted)",
+  "--mantine-color-anchor": "var(--color-link)",
+  "--mantine-color-teal-filled": "var(--color-primary-fill)",
+  "--mantine-color-teal-filled-hover": "var(--color-primary-fill-hover)",
+  "--mantine-color-teal-light-color": "var(--color-link)",
+  "--mantine-color-error": "var(--color-danger-text)",
+  "--mantine-color-success": "var(--color-success-text)",
+};
+
+export const cssVariablesResolver: CSSVariablesResolver = () => ({
+  variables: {},
+  light: mantineColors,
+  dark: mantineColors,
+});
 
 export const theme = createTheme({
   primaryColor: "teal",

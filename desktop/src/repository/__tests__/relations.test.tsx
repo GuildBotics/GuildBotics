@@ -1035,7 +1035,7 @@ describe("relations: the selected ticket", () => {
       .filter((r) => r.search.includes("state=all"));
   const background = () => document.querySelector(".relations-content") as HTMLElement;
 
-  it("selects a card with a click, shows its closed direct relations faintly, and lets it go on the background", async () => {
+  it("selects a card with a click, marks its closed direct relations, and lets it go on the background", async () => {
     const user = userEvent.setup();
     const fake = fakeApi(routes({ open, all }));
     renderApp("/workspaces/acme/task-flow");
@@ -1047,14 +1047,22 @@ describe("relations: the selected ticket", () => {
     await user.click(article("8"));
     expect(isSelected("8")).toBe(true);
     expect(draggable("8")).toHaveClass("selected");
-    // Its closed blocker and child are read and shown, faint; an unrelated closed ticket is not.
-    expect(await screen.findByRole("article", { name: /^acme\/demo#9 / })).toHaveClass("closed");
+    // Its closed blocker and child are read and marked Closed; an unrelated closed ticket is not.
+    expect(
+      within(await screen.findByRole("article", { name: /^acme\/demo#9 / })).getByText("Closed", {
+        exact: true,
+      }),
+    ).toBeInTheDocument();
     expect(allReads(fake).length).toBeGreaterThan(0);
     expect(edge("9", "8")).not.toBeNull();
     expect(screen.queryByRole("article", { name: /^acme\/demo#4 / })).not.toBeInTheDocument();
-    expect(article("8")).not.toHaveClass("closed");
+    expect(within(article("8")).queryByText("Closed", { exact: true })).not.toBeInTheDocument();
     // Its frame opens by itself, so its closed child is seen with the click alone.
-    expect(await screen.findByRole("article", { name: /^acme\/demo#6 / })).toHaveClass("closed");
+    expect(
+      within(await screen.findByRole("article", { name: /^acme\/demo#6 / })).getByText("Closed", {
+        exact: true,
+      }),
+    ).toBeInTheDocument();
 
     await user.click(background());
     expect(isSelected("8")).toBe(false);
@@ -1192,7 +1200,11 @@ describe("relations: the selected ticket", () => {
     expect(isSelected("12")).toBe(true);
     failing = false;
     await user.click(retry);
-    expect(await screen.findByRole("article", { name: /^acme\/demo#4 / })).toHaveClass("closed");
+    expect(
+      within(await screen.findByRole("article", { name: /^acme\/demo#4 / })).getByText("Closed", {
+        exact: true,
+      }),
+    ).toBeInTheDocument();
     expect(isSelected("12")).toBe(true);
   });
 
@@ -1217,11 +1229,13 @@ describe("relations: the selected ticket", () => {
       all: [...all.filter((c) => c.key !== "5"), closed5],
     };
     act(() => applyChange({ kind: "ticket", path: "acme/demo", id: "5" }, client));
-    await waitFor(() => expect(article("5")).toHaveClass("closed"));
+    await waitFor(() =>
+      expect(within(article("5")).getByText("Closed", { exact: true })).toBeInTheDocument(),
+    );
     expect(isSelected("5")).toBe(true);
   });
 
-  it("shows faintly the closed tickets a matching ticket waits for while filtering, without a click", async () => {
+  it("marks the closed tickets a matching ticket waits for while filtering, without a click", async () => {
     const user = userEvent.setup();
     const fake = fakeApi(routes({ open, all }));
     renderApp("/workspaces/acme/task-flow");
@@ -1309,7 +1323,11 @@ describe("relations: the selected ticket", () => {
       expect(screen.queryByRole("article", { name: /^acme\/demo#12 / })).not.toBeInTheDocument(),
     );
     release();
-    expect(await screen.findByRole("article", { name: /^acme\/demo#12 / })).toHaveClass("closed");
+    expect(
+      within(await screen.findByRole("article", { name: /^acme\/demo#12 / })).getByText("Closed", {
+        exact: true,
+      }),
+    ).toBeInTheDocument();
     expect(isSelected("12")).toBe(true);
     expect(edge("4", "12")).not.toBeNull();
   });

@@ -15,7 +15,7 @@ import {
 } from "../repository/views/SettingsView";
 import { WorkspaceLink } from "../ui/workspaceLinks";
 import { Header } from "../ui/Header";
-import { cliToolStatusColor, cliToolStatusKey } from "../cliAgent";
+import { cliToolStatusColor, cliToolStatusKey, cliToolStatusTone } from "../cliAgent";
 import { DecisionSettings } from "./DecisionSettings";
 import { MASKED_SECRET_PLACEHOLDER } from "./secretInput";
 import { InfoCallout, RequiredLabel } from "../ui/formParts";
@@ -1723,7 +1723,7 @@ function OptionCard({
   label,
   active,
   enabled,
-  statusColor,
+  statusTone,
   statusText,
   disabledTooltip,
   onSelect,
@@ -1733,7 +1733,7 @@ function OptionCard({
   label: string;
   active: boolean;
   enabled: boolean;
-  statusColor: string;
+  statusTone: ReturnType<typeof cliToolStatusTone>;
   statusText: string;
   disabledTooltip: string;
   onSelect?: () => void;
@@ -1761,7 +1761,13 @@ function OptionCard({
         <span
           id={statusId}
           className="detection"
-          style={{ userSelect: "none", color: `var(--mantine-color-${statusColor}-6)` }}
+          style={{
+            userSelect: "none",
+            color:
+              statusTone === "neutral"
+                ? "var(--color-text-muted)"
+                : `var(--color-${statusTone}-text)`,
+          }}
         >
           <i />
           {statusText}
@@ -1813,7 +1819,7 @@ function DefaultProviderCards({
             label={option.label}
             active={isActive(option.provider)}
             enabled={available}
-            statusColor={available ? "success" : "danger"}
+            statusTone={available ? "success" : "danger"}
             statusText={
               available
                 ? t("setup.intelligence.apiKeyConfigured")
@@ -1855,7 +1861,7 @@ function DefaultCliAgentCards({
             label={tool.label}
             active={isActive(tool)}
             enabled={tool.provisioned}
-            statusColor={cliToolStatusColor(tool)}
+            statusTone={cliToolStatusTone(tool)}
             statusText={t(`setup.intelligence.environment.${cliToolStatusKey(tool)}`, { machine })}
             disabledTooltip={t("setup.intelligence.toolNotProvisionedTooltip")}
             onSelect={onSelect ? () => onSelect(tool) : undefined}
@@ -4193,7 +4199,7 @@ function MembersSection({
                             ))}
                         </Group>
                         {avatarError && (
-                          <Text size="xs" c="danger">
+                          <Text size="xs" c="var(--color-danger-text)">
                             {avatarError}
                           </Text>
                         )}
@@ -5037,7 +5043,7 @@ function CommandOptionRow({
         </Text>
       ) : null}
       {note ? (
-        <Text size="xs" c="danger">
+        <Text size="xs" c="var(--color-danger-text)">
           {note}
         </Text>
       ) : null}
@@ -5445,7 +5451,7 @@ function DefaultableLabel({
       <Text size="sm" fw={500}>
         {text}
         {required ? (
-          <Text span c="danger" inherit aria-hidden="true">
+          <Text span c="var(--color-danger-text)" inherit aria-hidden="true">
             {" *"}
           </Text>
         ) : null}

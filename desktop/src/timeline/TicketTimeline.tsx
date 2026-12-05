@@ -3,7 +3,15 @@
 import { Card, Stack, Text, Tooltip } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardCheck,
+  Cloud,
+  Hammer,
+  MessageSquare,
+} from "lucide-react";
 import {
   Fragment,
   useMemo,
@@ -46,11 +54,17 @@ import {
 import { focusSpan, ticks, tickLabel } from "./scale";
 
 const BAR_KINDS = ["work", "review", "job", "upstreamCheck"] as const;
+const BAR_ICONS = {
+  work: Hammer,
+  review: MessageSquare,
+  job: ClipboardCheck,
+  upstreamCheck: Cloud,
+};
 
 function barKind(bar: TimedBar) {
   return bar.kind === "interactive" || bar.kind === "workflow" ? "work" : bar.kind;
 }
-const MIN_BAR_WIDTH = 8;
+const MIN_BAR_WIDTH = 16;
 
 type Names = Map<string, string>;
 type TimelineMember = TicketTimelineResponse["members"][number];
@@ -534,12 +548,17 @@ function TimelineChart({
     <Stack gap="sm">
       {visibleKinds.size > 0 && (
         <div className="timeline-legend" role="group" aria-label={t("timeline.legend.label")}>
-          {BAR_KINDS.filter((kind) => visibleKinds.has(kind)).map((kind) => (
-            <Text key={kind} component="span" size="xs">
-              <span className="timeline-legend-swatch" data-kind={kind} aria-hidden />
-              {t(`timeline.legend.${kind}`)}
-            </Text>
-          ))}
+          {BAR_KINDS.filter((kind) => visibleKinds.has(kind)).map((kind) => {
+            const Icon = BAR_ICONS[kind];
+            return (
+              <Text key={kind} component="span" size="xs">
+                <span className="timeline-legend-swatch" data-kind={kind} aria-hidden>
+                  <Icon size={11} />
+                </span>
+                {t(`timeline.legend.${kind}`)}
+              </Text>
+            );
+          })}
         </div>
       )}
       <div className="timeline-chart">
@@ -679,6 +698,8 @@ function TimelineChart({
                   {lanes.flatMap((lane, index) =>
                     lane.map((bar) => {
                       const label = barText(t, bar, names, day.start);
+                      const kind = barKind(bar);
+                      const Icon = BAR_ICONS[kind];
                       const key =
                         bar.checkId ?? `${bar.kind}:${bar.start}:${bar.person_id}:${bar.job ?? ""}`;
                       const { left, width } = spanStyle(bar, day, 0);
@@ -690,7 +711,7 @@ function TimelineChart({
                         >
                           <div
                             className="timeline-bar"
-                            data-kind={barKind(bar)}
+                            data-kind={kind}
                             style={{
                               left: `min(${left}, 100% - ${MIN_BAR_WIDTH}px)`,
                               minWidth: MIN_BAR_WIDTH,
@@ -703,6 +724,7 @@ function TimelineChart({
                             tabIndex={0}
                             role="img"
                           >
+                            <Icon size={11} aria-hidden />
                             {!row.summary && bar.job && <span>{bar.runner ?? bar.job}</span>}
                           </div>
                         </Tooltip>

@@ -30,6 +30,7 @@ export const resources = {
           setup: "Settings",
         },
         navStatus: {
+          stopping: "Stopping",
           service: {
             running: "Service is running",
             stopping: "Service is stopping",
@@ -1596,6 +1597,7 @@ export const resources = {
           setup: "設定",
         },
         navStatus: {
+          stopping: "停止中",
           service: {
             running: "サービス実行中",
             stopping: "サービス停止中",

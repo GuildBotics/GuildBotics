@@ -691,6 +691,7 @@ function GuardedNavLink({
 }
 
 function NavStatusIndicator({ state, label }: { state: NavRuntimeState; label: string }) {
+  const { t } = useTranslation();
   if (state === "stopped") {
     return null;
   }
@@ -700,7 +701,9 @@ function NavStatusIndicator({ state, label }: { state: NavRuntimeState; label: s
       className={`nav-status-indicator ${state}`}
       role="status"
       title={label}
-    />
+    >
+      {state === "stopping" && <span aria-hidden="true">{t("app.navStatus.stopping")}</span>}
+    </span>
   );
 }
 

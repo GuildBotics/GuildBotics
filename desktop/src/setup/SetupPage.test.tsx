@@ -4663,7 +4663,7 @@ describe("IntelligenceEditor (team default)", () => {
       t("setup.intelligence.environment.toolCredentialsSaved", { machine: "studio" }),
     )) {
       if (label.classList.contains("detection")) {
-        expect(label).toHaveStyle({ color: "var(--mantine-color-gray-6)" });
+        expect(label).toHaveStyle({ color: "var(--color-text-muted)" });
       }
     }
   });

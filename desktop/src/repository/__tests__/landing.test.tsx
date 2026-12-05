@@ -486,6 +486,17 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
       expect(container.textContent).not.toMatch(/queue|gate|検問|列/i);
     },
   );
+  it("uses a hand for the owner's turn and the stage icon for an automatic merge", () => {
+    const owner = component("owner_merge_host", [], true);
+    const ownerStop = owner.container.querySelector('[aria-current="step"]');
+    expect(ownerStop?.querySelector(".lucide-hand")).not.toBeNull();
+    owner.unmount();
+
+    const automatic = component("auto_merge", [], true);
+    const currentStop = automatic.container.querySelector('[aria-current="step"]');
+    expect(currentStop?.querySelector(".lucide-git-merge")).not.toBeNull();
+  });
+
   it("shows all three ready PRs as ready to merge in the list", async () => {
     const items = [1, 2, 3].map((number) =>
       pull({ number, landing: landing({ next: "owner_merge_host" }) }),

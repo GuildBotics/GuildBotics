@@ -162,13 +162,18 @@ async function screenshot(page: Page, name: string, width: number) {
   const dir = process.env.GUILDBOTICS_SCREENSHOT_DIR;
   if (!dir) return;
   mkdirSync(dir, { recursive: true });
-  await page.screenshot({
-    path: join(dir, `${name}-${width}.png`),
-    animations: "disabled",
-    style:
-      '[aria-label="警告"], [aria-label="システム健全性アラート"], [aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
-    mask: [page.locator(".secret, .mantine-PasswordInput-input")],
-  });
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+    await page.screenshot({
+      path: join(dir, `${name}-${width}-${colorScheme}.png`),
+      animations: "disabled",
+      style:
+        '[aria-label="警告"], [aria-label="システム健全性アラート"], [aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
+      mask: [page.locator(".secret, .mantine-PasswordInput-input")],
+    });
+  }
+  await page.emulateMedia({ colorScheme: "light" });
 }
 
 for (const width of [1440, 1024]) {

@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page, type Route } from "@playwright/test";
 
 import { readStackContext, test } from "./stack-context";
 
@@ -221,47 +221,102 @@ async function captureScreens(
   membersUrl: string,
 ) {
   mkdirSync(directory, { recursive: true });
+  const tool = "demo-tool";
+  const reading = (route: Route) =>
+    route.fulfill({
+      json: {
+        agent: tool,
+        usage: {
+          agent: tool,
+          checked_at: "2026-11-01T13:00:00Z",
+          limit_reached: false,
+          windows: [
+            {
+              window: "primary",
+              label: "",
+              window_minutes: 300,
+              used_percent: 42,
+              resets_at: "2026-11-01T17:00:00Z",
+            },
+            {
+              window: "weekly",
+              label: "",
+              window_minutes: 10080,
+              used_percent: 85,
+              resets_at: "2026-11-02T08:00:00Z",
+            },
+          ],
+        },
+        check: { status: "failed", checked_at: "2026-11-01T14:00:00Z", trace_id: "fixture" },
+        refreshing: false,
+      },
+    });
+  const config = (route: Route) =>
+    route.fulfill({
+      json: {
+        cli_agent_mapping: { default: `cli_agents/${tool}/default.yml` },
+      },
+    });
+  const environment = (route: Route) =>
+    route.fulfill({
+      json: { tools: [{ name: tool, label: "Demo CLI", usage_supported: true }] },
+    });
+  const meterRoutes = [
+    [`**/intelligences/cli-agents/${tool}/usage`, reading],
+    ["**/config/intelligences?person_id=local-agent", config],
+    ["**/intelligences/agent-environment", environment],
+  ] as const;
   for (const width of [1440, 1024]) {
     await page.setViewportSize({ width, height: 1440 });
-    await page.emulateMedia({
-      colorScheme: width === 1440 ? "light" : "dark",
-      reducedMotion: "reduce",
-    });
-    for (const [screen, route, heading] of [
-      ["service", serviceUrl, "Service"],
-      ["members", membersUrl, "Member status"],
-      ["settings-reference", "/setup?section=members&tab=patrol", "Settings"],
-      ["pulls-reference", "/workspaces/acme/pulls", "Pull requests"],
-    ]) {
-      await page.goto(route);
-      await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
-      if (screen === "service") {
-        await expect(
-          panel(page, "Member workers").getByRole("textbox", { name: "Open PR limit per member" }),
-        ).toHaveValue("2");
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+      for (const [screen, route, heading] of [
+        ["service", serviceUrl, "Service"],
+        ["members", membersUrl, "Member status"],
+        ["settings-reference", "/setup?section=members&tab=patrol", "Settings"],
+        ["pulls-reference", "/workspaces/acme/pulls", "Pull requests"],
+      ]) {
+        if (screen === "members") {
+          for (const [url, response] of meterRoutes) await page.route(url, response);
+        }
+        await page.goto(route);
+        await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+        if (screen === "service") {
+          await expect(
+            panel(page, "Member workers").getByRole("textbox", {
+              name: "Open PR limit per member",
+            }),
+          ).toHaveValue("2");
+        }
+        if (screen === "members") {
+          await expect(page.getByText("0 / 2 open PRs", { exact: true })).toBeVisible();
+          await expect(page.getByRole("meter", { name: /42%/ })).toBeVisible();
+          await expect(page.getByRole("meter", { name: /85%/ })).toBeVisible();
+        }
+        await expect
+          .poll(() => page.locator(".workspace").evaluate((el) => el.scrollWidth - el.clientWidth))
+          .toBeLessThanOrEqual(1);
+        await page.screenshot({
+          path: resolve(directory, `${screen}-${width}-${colorScheme}.png`),
+          fullPage: true,
+          animations: "disabled",
+          caret: "hide",
+          style:
+            '[aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
+          mask: [
+            page.locator(
+              '.secret, .mantine-PasswordInput-input, [aria-label*="the machine the GuildBotics server runs on"]',
+            ),
+            page.getByRole("textbox", { name: "Workspace", exact: true }),
+            page.getByLabel("Private key (PEM)", { exact: true }),
+            page.getByText(/Enter a path on .*the machine the GuildBotics server runs on/),
+          ],
+        });
+        if (screen === "members") {
+          for (const [url, response] of meterRoutes) await page.unroute(url, response);
+        }
       }
-      if (screen === "members") {
-        await expect(page.getByText("0 / 2 open PRs", { exact: true })).toBeVisible();
-      }
-      await expect
-        .poll(() => page.locator(".workspace").evaluate((el) => el.scrollWidth - el.clientWidth))
-        .toBeLessThanOrEqual(1);
-      await page.screenshot({
-        path: resolve(directory, `${screen}-${width}.png`),
-        fullPage: true,
-        animations: "disabled",
-        caret: "hide",
-        style:
-          '[aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
-        mask: [
-          page.locator(
-            '.secret, .mantine-PasswordInput-input, [aria-label*="the machine the GuildBotics server runs on"]',
-          ),
-          page.getByRole("textbox", { name: "Workspace", exact: true }),
-          page.getByLabel("Private key (PEM)", { exact: true }),
-          page.getByText(/Enter a path on .*the machine the GuildBotics server runs on/),
-        ],
-      });
     }
   }
 }

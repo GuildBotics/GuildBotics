@@ -195,7 +195,12 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                       ) : null}
                     </Group>
                     {data.snapshot.detail ? (
-                      <Text size="sm" c={data.snapshot.state === "failed" ? "danger" : undefined}>
+                      <Text
+                        size="sm"
+                        c={
+                          data.snapshot.state === "failed" ? "var(--color-danger-text)" : undefined
+                        }
+                      >
                         {data.snapshot.detail}
                       </Text>
                     ) : null}
@@ -268,7 +273,7 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                       </Text>
                     ) : null}
                     {data.network?.mode === "unrestricted" ? (
-                      <Text size="xs" c="danger">
+                      <Text size="xs" c="var(--color-danger-text)">
                         {t("setup.intelligence.environment.networkUnrestricted")}
                       </Text>
                     ) : null}
@@ -292,7 +297,7 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                     ) : null}
                   </Text>
                   {data.dns.problem ? (
-                    <Text size="sm" c="danger">
+                    <Text size="sm" c="var(--color-danger-text)">
                       {data.dns.problem}
                     </Text>
                   ) : null}

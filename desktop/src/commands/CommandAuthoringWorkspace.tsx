@@ -49,7 +49,7 @@ export function CommandAuthoringWorkspace({
           {current ? (
             <Tabs.Tab value="current">
               <Group component="span" gap={6} wrap="nowrap">
-                <Badge color="gray" size="xs" variant="light">
+                <Badge color="neutral" size="xs" variant="light">
                   {t("commands.authoringProposal.current")}
                 </Badge>
                 <Text component="span" size="sm" title={current.relativePath} truncate="end">
@@ -64,7 +64,7 @@ export function CommandAuthoringWorkspace({
               value={`proposal-${index}`}
             >
               <Group component="span" gap={6} wrap="nowrap">
-                <Badge color={change.operation === "create" ? "blue" : "orange"} size="xs">
+                <Badge color={change.operation === "create" ? "info" : "neutral"} size="xs">
                   {t(`commands.authoringProposal.operations.${change.operation}`)}
                 </Badge>
                 <Text component="span" size="sm" title={change.relative_path} truncate="end">
