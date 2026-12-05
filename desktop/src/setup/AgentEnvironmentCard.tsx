@@ -196,7 +196,12 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                       ) : null}
                     </Group>
                     {data.snapshot.detail ? (
-                      <Text size="sm" c={data.snapshot.state === "failed" ? "danger" : undefined}>
+                      <Text
+                        size="sm"
+                        c={
+                          data.snapshot.state === "failed" ? "var(--color-danger-text)" : undefined
+                        }
+                      >
                         {data.snapshot.detail}
                       </Text>
                     ) : null}
