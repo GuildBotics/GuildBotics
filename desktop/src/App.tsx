@@ -3140,6 +3140,7 @@ function TranscriptSettingsPanel() {
         action={
           settings.data && (
             <Button
+              variant="filled"
               loading={mutation.isPending}
               disabled={
                 !dirty ||

@@ -206,6 +206,7 @@ function PublicTextEditor({
                 {t("common.cancel")}
               </Button>
               <Button
+                variant="filled"
                 type="submit"
                 loading={update.isPending}
                 disabled={!draft.title.trim() || !draft.body.trim()}

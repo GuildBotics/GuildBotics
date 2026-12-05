@@ -364,5 +364,21 @@ test("keeps executions and their records readable at both widths", async ({ page
       await page.setViewportSize({ width, height: 900 });
       await capture("settings", width);
     }
+    const retention = page.getByRole("textbox", { name: "Retention days" });
+    await retention.fill((await retention.inputValue()) === "14" ? "15" : "14");
+    const save = page.getByRole("button", { name: "Save transcript settings" });
+    await expect(save).toBeEnabled();
+    for (const width of [1440, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        await expect(page.locator("html")).toHaveAttribute(
+          "data-mantine-color-scheme",
+          colorScheme,
+        );
+        await expect(save).toBeInViewport();
+        await capture(`settings-edit-${colorScheme}`, width);
+      }
+    }
   }
 });

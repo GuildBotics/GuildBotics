@@ -340,7 +340,9 @@ for (const colorScheme of ["light", "dark"] as const) {
           true,
         );
 
-        const capture = async (screen: "pull" | "ticket" | "preview" | "published" | "merged") => {
+        const capture = async (
+          screen: "pull" | "ticket" | "preview" | "published" | "merged" | "public-edit",
+        ) => {
           const file = `detail-${screen}-${width}-${colorScheme}.png`;
           await page.screenshot({
             path: process.env.GUILDBOTICS_SCREENSHOT_DIR
@@ -431,6 +433,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         await expect(publicTitle).toHaveValue("検索結果の件数表示");
         await publicTitle.fill("検索結果の件数を更新する");
         await publicBody.fill("絞り込み後の件数をフォームの下に表示します。");
+        if (process.env.GUILDBOTICS_SCREENSHOT_PHASE) await capture("public-edit");
         await card.getByRole("button", { name: "保存" }).click();
         await expect(card.getByText("絞り込み後の件数をフォームの下に表示します。")).toBeVisible();
         await expect(
