@@ -19,7 +19,7 @@ description: Use when running or updating the desktop Playwright E2E specs (desk
 ## Screenshots for visual changes
 
 - `visual.spec.ts` captures a fixed set of screens only when `GUILDBOTICS_SCREENSHOT_PHASE=before|after` is set. In a workflow run, set `GUILDBOTICS_SCREENSHOT_DIR` to an absolute path in the run's artifact directory.
-- To capture a screen outside that set, add the capture to the spec that opens it. Hide tokens and other secrets with Playwright `mask`, then open every image yourself before attaching it (`desktop/docs/screen-design.md`, section 12). Never commit the images.
+- To capture a screen outside that set, add the capture to the spec that opens it. Hide tokens and other secrets with Playwright `mask`, then open every image yourself before attaching it (`desktop/docs/screen-design.md`, section 4, 「画像に秘密を写さない」). Never commit the images.
 
 ## Real microVM journey (`environment.spec.ts`)
 
