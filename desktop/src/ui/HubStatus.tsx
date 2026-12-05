@@ -1,7 +1,8 @@
-import { Alert, Text } from "@mantine/core";
+import { Text } from "@mantine/core";
 import { Fragment, useState, type ReactNode } from "react";
 
 import { Sha } from "../repository/components/common";
+import { AlertBand } from "./AlertBand";
 
 export interface HubVersion {
   sha: string;
@@ -29,7 +30,7 @@ export interface HubStatus {
   };
 }
 type HubTranslate = (
-  key: `hub.${"versionLabel" | "dismiss" | "title" | "preparing" | "preparingVersions" | "update" | "updateVersions" | "restart" | "stop"}`,
+  key: `hub.${"versionLabel" | "preparingTitle" | "updateTitle" | "restartTitle" | "stopTitle" | "preparing" | "preparingVersions" | "update" | "updateVersions" | "restart" | "stop"}`,
   params?: Record<string, string | number>,
 ) => string;
 function HubVersionLabel({ version, t }: { version: HubVersion; t: HubTranslate }) {
@@ -71,14 +72,8 @@ export function HubStatusBand({ status, t }: { status?: HubStatus | null; t: Hub
     target: "__HUB_TARGET_VERSION__",
   });
   return (
-    <Alert
-      color="warning"
-      withCloseButton
-      closeButtonLabel={t("hub.dismiss")}
-      onClose={() => setDismissed(id)}
-      title={t("hub.title")}
-    >
-      <Text span>
+    <AlertBand tone="warning" onClose={() => setDismissed(id)} title={t(`hub.${phaseKey}Title`)}>
+      <Text size="sm" span>
         {message.split(/(__HUB_CURRENT_VERSION__|__HUB_TARGET_VERSION__)/).map((part, index) => (
           <Fragment key={index}>
             {part === "__HUB_CURRENT_VERSION__"
@@ -90,12 +85,12 @@ export function HubStatusBand({ status, t }: { status?: HubStatus | null; t: Hub
         ))}
       </Text>
       {!hasVersions && (status?.current || status?.target) ? (
-        <Text component="div">
+        <Text component="div" size="sm">
           {version(status.current)}
           {status.current && status.target ? " → " : null}
           {version(status.target)}
         </Text>
       ) : null}
-    </Alert>
+    </AlertBand>
   );
 }

@@ -934,9 +934,9 @@ describe("App routing and layout", () => {
     await screen.findByRole("heading", { name: t("app.nav.service") });
 
     const serviceLink = screen.getByRole("link", { name: new RegExp(t("app.nav.service")) });
-    expect(serviceLink).toHaveClass("active");
+    expect(serviceLink).toHaveAttribute("aria-current", "page");
     const setupLink = screen.getByRole("link", { name: new RegExp(t("app.nav.setup")) });
-    expect(setupLink).not.toHaveClass("active");
+    expect(setupLink).not.toHaveAttribute("aria-current");
   });
 
   it("calls setAppLanguage when the language select changes", async () => {

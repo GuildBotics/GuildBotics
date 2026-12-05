@@ -1046,7 +1046,7 @@ function SetupSectionNav({
         .map(({ label, to, selected, ready, icon: Icon }) => (
           <Link
             key={to}
-            className={`setup-nav-item ${selected ? "active" : ""}`}
+            className="nav-item setup-nav-item"
             aria-current={selected ? "page" : undefined}
             to={to}
           >

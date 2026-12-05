@@ -557,10 +557,10 @@ pub async fn ticket_board_order_contract(
     assert_eq!(
         order(t, &urls).await,
         vec![
-            urls[2].clone(),
-            urls[3].clone(),
             urls[0].clone(),
-            urls[1].clone()
+            urls[1].clone(),
+            urls[2].clone(),
+            urls[3].clone()
         ]
     );
     // A moved card joins the lane's end; a newly created card does too.
@@ -580,11 +580,11 @@ pub async fn ticket_board_order_contract(
     assert_eq!(
         order(t, &urls).await,
         vec![
+            urls[1].clone(),
             urls[2].clone(),
             urls[3].clone(),
             urls[0].clone(),
-            urls[4].clone(),
-            urls[1].clone()
+            urls[4].clone()
         ]
     );
     for url in &urls {

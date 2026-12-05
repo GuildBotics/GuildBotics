@@ -306,21 +306,6 @@ body {
   gap: 4px;
 }
 
-.setup-nav-item {
-  align-items: center;
-  border-radius: 8px;
-  color: var(--color-text-main);
-  display: flex;
-  gap: 10px;
-  min-height: 44px;
-  padding: 0 10px;
-  text-decoration: none;
-}
-
-.setup-nav-item:hover {
-  background: var(--color-bg-hover);
-}
-
 .setup-nav-item > svg {
   margin-inline: 2px;
 }
@@ -586,7 +571,7 @@ body {
 .nav-item {
   align-items: center;
   border-radius: 6px;
-  color: var(--color-text-subtle);
+  color: var(--color-text-main);
   display: flex;
   gap: 10px;
   min-height: 38px;
@@ -598,13 +583,26 @@ body {
   background: var(--color-bg-hover);
 }
 
-.nav-item.active,
-.setup-nav-item.active {
+.nav-item.setup-nav-item {
+  min-height: 44px;
+  padding-inline: 10px;
+}
+
+.nav-item[aria-current="page"] {
   background: var(--color-brand-bg-subtle);
-  border-top-left-radius: 2px;
-  border-bottom-left-radius: 2px;
   box-shadow: inset 4px 0 0 var(--color-brand);
-  color: light-dark(var(--literal-teal-800), #ffffff);
+}
+
+.alert-band .mantine-Alert-label,
+.alert-band .mantine-Alert-message {
+  overflow-wrap: anywhere;
+}
+
+.alert-band .mantine-Alert-closeButton {
+  border: 1px solid var(--color-control-border);
+  color: var(--alert-color);
+  min-height: 24px;
+  min-width: 24px;
 }
 
 dl {
@@ -846,11 +844,6 @@ pre {
   .activity-dot[data-transition] {
     animation: activity-pulse 1s ease-in-out infinite;
   }
-}
-
-.nav-item.active:hover {
-  background: var(--color-brand-bg-subtle);
-  opacity: 0.9;
 }
 
 .sidebar-language {
@@ -2682,7 +2675,6 @@ pre {
   }
 
   .nav-item:hover,
-  .setup-nav-item:hover,
   .list-row:hover,
   .card .key:hover {
     text-decoration: none;

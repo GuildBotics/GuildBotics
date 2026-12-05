@@ -516,37 +516,75 @@ test("keeps warning feedback, page recovery, and entry guidance readable", async
   const capture = async (target: typeof page, name: string) => {
     for (const width of [1440, 1024]) {
       await target.setViewportSize({ width, height: 900 });
-      expect(await target.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-      if (directory) {
-        await target.screenshot({
-          path: join(directory, `${name}-${width}.png`),
-          animations: "disabled",
-          caret: "hide",
-          mask: [
-            target.locator(".secret, .mantine-PasswordInput-input"),
-            target.getByLabel("Private key (PEM)", { exact: true }),
-          ],
-        });
+      for (const colorScheme of ["light", "dark"] as const) {
+        await target.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        expect(await target.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        if (!directory) continue;
+        const screenshot = (suffix = "") =>
+          target.screenshot({
+            path: join(directory, `${name}-${width}-${colorScheme}${suffix}.png`),
+            animations: "disabled",
+            caret: "hide",
+            mask: [
+              target.locator(".secret, .mantine-PasswordInput-input, input[value^='/']"),
+              target.getByLabel(/Private key|秘密鍵/),
+              target.getByRole("textbox", { name: "Workspace", exact: true }),
+              target.getByText(/\/(?:tmp|home|Users|Volumes|private|root)\//),
+            ],
+          });
+        await screenshot();
+        if (name === "shell-warnings-not-found" && width === 1024) {
+          const session = await target.context().newCDPSession(target);
+          try {
+            for (const type of ["protanopia", "deuteranopia", "achromatopsia"] as const) {
+              await session.send("Emulation.setEmulatedVisionDeficiency", { type });
+              await screenshot(`-${type}`);
+            }
+          } finally {
+            await session.send("Emulation.setEmulatedVisionDeficiency", { type: "none" });
+            await session.detach();
+          }
+        }
       }
     }
   };
 
   // Synthetic band states keep this journey independent of providers and Hub updates.
+  await page.route("**/-/guildbotics/api/health", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), machine_name: "Example device" },
+    });
+  });
+  let showWarnings = true;
+  await page.route("**/api/config/status", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: {
+        ...(await response.json()),
+        workspace_problem: showWarnings ? "Fixture registry failure" : "",
+      },
+    });
+  });
   await page.route("**/-/guildbotics/api/system-alerts", (route) =>
     route.fulfill({
       json: {
-        alerts: [
-          {
-            id: "warning",
-            code: "command_failed",
-            severity: "warning",
-            dismissible: true,
-            occurrence_count: 1,
-            person_id: "local-agent",
-            command: "demo-command",
-            actions: ["diagnostics", "setup"],
-          },
-        ],
+        alerts: showWarnings
+          ? [
+              {
+                id: "warning",
+                code: "command_failed",
+                severity: "warning",
+                dismissible: true,
+                occurrence_count: 1,
+                person_id: "local-agent",
+                command: "demo-command",
+                actions: ["diagnostics", "setup"],
+              },
+            ]
+          : [],
       },
     }),
   );
@@ -557,26 +595,34 @@ test("keeps warning feedback, page recovery, and entry guidance readable", async
   await page.route("**/-/guildbotics/api/system-alerts/dismiss", (route) =>
     route.fulfill({ status: 500, json: { code: "internal_error", message: "Fixture failure" } }),
   );
-  await page.route("**/api/v1/admin/diagnostics", (route) => route.fulfill({ json: {} }));
+  await page.route("**/api/v1/admin/diagnostics", (route) =>
+    route.fulfill({
+      json: showWarnings
+        ? { upstream: { problems: [{ repository: "acme/demo", problem: "Fixture failure" }] } }
+        : {},
+    }),
+  );
   await page.route("**/-/guildbotics/api/hub-status", (route) =>
     route.fulfill({
-      json: {
-        current: { sha: "a123456789".repeat(4), subject: "Current release", url: null },
-        target: { sha: "b123456789".repeat(4), subject: "Next release", url: null },
-        operation: {
-          kind: "update",
-          phase: "preparing",
-          since: "2026-12-03T00:00:00Z",
-          waiting: { runs: 0, ci_jobs: 0 },
-        },
-        update: {
-          kind: "manual",
-          sha: "b123456789".repeat(4),
-          release: "release/2",
-          steps: [{ version: 2, ticket: "/workspaces/acme/repos/demo/tickets/42" }],
-          confirmed: false,
-        },
-      },
+      json: showWarnings
+        ? {
+            current: { sha: "a123456789".repeat(4), subject: "Current release", url: null },
+            target: { sha: "b123456789".repeat(4), subject: "Next release", url: null },
+            operation: {
+              kind: "update",
+              phase: "preparing",
+              since: "2026-12-03T00:00:00Z",
+              waiting: { runs: 0, ci_jobs: 0 },
+            },
+            update: {
+              kind: "manual",
+              sha: "b123456789".repeat(4),
+              release: "release/2",
+              steps: [{ version: 2, ticket: "/workspaces/acme/repos/demo/tickets/42" }],
+              confirmed: false,
+            },
+          }
+        : { current: null, target: null, operation: null },
     }),
   );
   await page.route("**/api/v1/repos/*/tickets/42", (route) =>
@@ -602,15 +648,34 @@ test("keeps warning feedback, page recovery, and entry guidance readable", async
   ).toBeVisible();
   await expect(page.locator(".sha").filter({ hasText: "a123456789" })).toBeVisible();
   await expect(page.getByRole("status", { name: "Service is running" })).toBeVisible();
-  const band = page.getByRole("region", { name: "System health alerts" });
+  const band = page.getByRole("alert", { name: "demo-command failed for Local Agent." });
+  await expect(band).toBeVisible();
   await band.getByRole("button", { name: "Run diagnostics" }).click();
   await expect(band.getByRole("status")).toHaveText("Diagnostics completed successfully.");
-  await band.getByRole("button", { name: "Dismiss" }).click();
+  await band.getByRole("button", { name: "Close" }).click();
   await expect(band.getByText("Could not dismiss this warning. Try again.")).toBeVisible();
   await capture(page, "shell-warnings-not-found");
 
   await page.getByRole("link", { name: "Home" }).click();
   await expect(page).toHaveURL(/\/workspaces\/acme\/task-flow$/);
+
+  showWarnings = false;
+  await page.goto("/workspaces/acme/setup?section=project");
+  const settingsNav = page.getByRole("navigation", { name: "Settings sections" });
+  const selectedSection = settingsNav.getByRole("link", { name: "Workspace", exact: true });
+  const mainNav = page.getByRole("navigation", { name: "Main", exact: true });
+  const selectedPage = mainNav.getByRole("link", { name: "Settings" });
+  await expect(selectedPage).toHaveAttribute("aria-current", "page");
+  await expect(selectedSection).toHaveAttribute("aria-current", "page");
+  const sectionAppearance = await selectedSection.evaluate((element) => {
+    const { backgroundColor, boxShadow } = getComputedStyle(element);
+    return { backgroundColor, boxShadow };
+  });
+  await expect(selectedPage).toHaveCSS("background-color", sectionAppearance.backgroundColor);
+  await expect(selectedPage).toHaveCSS("box-shadow", sectionAppearance.boxShadow);
+  await expect(selectedPage).toHaveCSS("font-weight", "400");
+  await expect(selectedSection).toHaveCSS("font-weight", "400");
+  if (directory) await capture(page, "shell-settings");
 
   const entry = await browser.newPage({ baseURL });
   try {
