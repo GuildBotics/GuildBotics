@@ -36,7 +36,7 @@ for (const width of [1440, 1024]) {
         device: "/setup?section=device",
         environment: "/setup?section=environment",
         repositories: "/workspaces/acme/settings/repositories",
-        notifications: "/workspaces/acme/setup?section=notifications",
+        notifications: "/workspaces/acme/settings/repositories/notifications",
       };
       await page.setViewportSize({ width, height: 1000 });
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
@@ -51,6 +51,10 @@ for (const width of [1440, 1024]) {
         }
         if (screen === "repositories") {
           await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+        }
+        if (screen === "notifications") {
+          await expect(main.getByRole("heading", { name: "Notifications" })).toBeVisible();
+          await expect(main.getByRole("button", { name: "Remove", exact: true })).toBeVisible();
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
         const capture = (name: string) =>
