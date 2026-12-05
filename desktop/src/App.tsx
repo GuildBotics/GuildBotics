@@ -582,7 +582,7 @@ export function systemAlertCopy(
   displayName?: string,
 ) {
   const title = t(`systemAlerts.codes.${alert.code}`, {
-    person: displayName?.trim() || t("systemAlerts.unknownMember"),
+    person: displayName?.trim() || alert.person_id || t("systemAlerts.unknownMember"),
     command: alert.command || t("systemAlerts.unknownCommand"),
     provider:
       providers.find((provider) => provider.name === alert.provider)?.title || alert.provider,

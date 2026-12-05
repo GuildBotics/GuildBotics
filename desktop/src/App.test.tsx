@@ -27,6 +27,7 @@ import {
   dismissSystemAlert,
   getConfigStatus,
   getSystemAlerts,
+  getTeam,
   runScenarioDiagnostics,
   verify,
 } from "./api/client";
@@ -315,20 +316,33 @@ describe("App", () => {
       ],
     };
     vi.mocked(getSystemAlerts).mockResolvedValue(alertResponse);
+    const team = await getTeam();
+    let finishTeam!: (result: typeof team) => void;
+    vi.mocked(getTeam).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishTeam = resolve;
+      }),
+    );
     window.location.hash = "#/service";
 
     renderApp();
 
-    const title = "Slack credentials for Alice could not be verified.";
-    const band = await screen.findByRole("alert", { name: title });
+    const band = await screen.findByRole("alert", {
+      name: "Slack credentials for alice could not be verified.",
+    });
     expect(band).toBeVisible();
+    const setup = within(band).getByRole("link", { name: "Open setup" });
+    const setupTarget = "#/setup?section=members&person_id=alice&tab=slack";
+    expect(setup).toHaveAttribute("href", setupTarget);
+    finishTeam(team);
+    await waitFor(() =>
+      expect(band).toHaveAccessibleName("Slack credentials for Alice could not be verified."),
+    );
+    expect(band).toBeVisible();
+    expect(setup).toHaveAttribute("href", setupTarget);
     expect(within(band).getByRole("link", { name: "Open execution" })).toHaveAttribute(
       "href",
       "#/diagnostics?tab=executions&trace_id=run%2Fexample",
-    );
-    expect(screen.getByRole("link", { name: "Open setup" })).toHaveAttribute(
-      "href",
-      "#/setup?section=members&person_id=alice&tab=slack",
     );
     const run = screen.getByRole("button", { name: "Run diagnostics" });
     const diagnostic = await runScenarioDiagnostics();
@@ -609,11 +623,14 @@ describe("App", () => {
     it("names a missing token and links to the affected member account", () => {
       const alert = { ...credentialAlert("slack", "alice"), code: "credential_missing" as const };
       expect(systemAlertCopy(t(), alert, "studio")).toEqual({
-        title: "No slack token is configured for an unknown member.",
+        title: "No slack token is configured for alice.",
         detail: t()("systemAlerts.details.credential_missing"),
       });
       expect(systemAlertSetupTarget(alert)).toBe(
         "/setup?section=members&person_id=alice&tab=slack",
+      );
+      expect(systemAlertCopy(t(), { ...alert, person_id: "" }, "studio").title).toBe(
+        "No slack token is configured for an unknown member.",
       );
     });
 
