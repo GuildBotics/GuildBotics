@@ -2131,14 +2131,23 @@ describe("pull request review", () => {
     expect(fake.calls("GET", "/api/v1/repos/acme/demo/jobs/github-41")).toHaveLength(0);
   });
 
-  it("updates the publication preview only when public text is edited", async () => {
-    const public_text = { title: "Public title", body: "Public words." };
+  it.each([
+    { kind: "unchanged", compose: (body: string) => body },
+    { kind: "composed", compose: (body: string) => body.replace("!21", "#9") + "\n\nCloses #7" },
+  ])("shows one $kind publication preview and edits the saved text", async ({ compose }) => {
+    const public_text = { title: "Public title", body: "Follow-up to !21." };
+    const rawText = { normalizer: (text: string) => text };
     let current = pull({ public_text });
     const fake = fakeApi(
       pullRoutes({
         "GET /api/v1/repos/acme/demo": UPSTREAM_REPO,
         [`GET ${P}`]: () => json(200, current),
-        [`GET ${P}/publish`]: () => json(200, { ...PREVIEW, ...current.public_text }),
+        [`GET ${P}/publish`]: () =>
+          json(200, {
+            ...PREVIEW,
+            title: current.public_text!.title,
+            body: compose(current.public_text!.body),
+          }),
         [`PATCH ${P}`]: (req) => {
           current = {
             ...current,
@@ -2152,24 +2161,77 @@ describe("pull request review", () => {
     const user = userEvent.setup();
     renderApp("/workspaces/acme/repos/demo/pulls/3");
     const preview = await screen.findByRole("figure", { name: "What will be posted" });
+    const card = within(screen.getByRole("region", { name: "Publish to GitHub" }));
+    expect(card.getAllByText(public_text.title, { exact: true })).toHaveLength(1);
+    expect(card.getAllByText(compose(public_text.body), rawText)).toHaveLength(1);
+    expect(within(preview).getByText("Posted on GitHub as aiko-bot.")).toBeVisible();
+    if (compose(public_text.body) !== public_text.body) {
+      expect(card.queryByText(public_text.body, { exact: true })).not.toBeInTheDocument();
+    }
+    const pencil = within(preview).getByRole("button", { name: "Edit public PR text" });
     await user.click(screen.getByRole("button", { name: "Edit the body" }));
     const description = within(screen.getByRole("region", { name: "Description" }));
     await user.type(description.getByRole("textbox"), "Team notes.");
     await user.click(description.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(description.queryByRole("textbox")).not.toBeInTheDocument());
-    expect(within(preview).getByText("Public words.")).toBeInTheDocument();
+    expect(within(preview).getByText(compose(public_text.body), rawText)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Edit public PR text" }));
-    const card = within(screen.getByRole("region", { name: "Publish to GitHub" }));
+    await user.click(pencil);
+    expect(card.getByRole("textbox", { name: "Public title" })).toHaveValue(public_text.title);
+    expect(
+      card.queryByText(compose(public_text.body), { ...rawText, selector: "pre" }),
+    ).not.toBeInTheDocument();
+    expect(card.getByText("Posted on GitHub as aiko-bot.")).toBeVisible();
     const editor = card.getByRole("textbox", { name: "Public description" });
+    expect(editor).toHaveValue(public_text.body);
     await user.clear(editor);
     await user.type(editor, "Explain the fix.");
     await user.click(card.getByRole("button", { name: "Save" }));
-    expect(await within(preview).findByText("Explain the fix.")).toBeInTheDocument();
+    expect(
+      await within(preview).findByText(compose("Explain the fix."), rawText),
+    ).toBeInTheDocument();
     expect(fake.calls("PATCH", P).map((call) => call.body)).toEqual([
       { body: "Team notes.", revision: 1 },
       { public_text: { ...public_text, body: "Explain the fix." }, revision: 2 },
     ]);
+  });
+
+  it("keeps the saved text editable when the publication preview fails", async () => {
+    const public_text = { title: "Public title", body: "Follow-up to !21." };
+    fakeApi(
+      pullRoutes({
+        "GET /api/v1/repos/acme/demo": UPSTREAM_REPO,
+        [`GET ${P}`]: json(200, pull({ public_text })),
+        [`GET ${P}/publish`]: apiError(500, "internal", "Preview unavailable"),
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp("/workspaces/acme/repos/demo/pulls/3");
+    const card = within(await screen.findByRole("region", { name: "Publish to GitHub" }));
+    expect(await card.findByText("Preview unavailable")).toBeVisible();
+    expect(card.getByText(public_text.title)).toBeVisible();
+    expect(card.getByText(public_text.body)).toBeVisible();
+    await user.click(card.getByRole("button", { name: "Edit public PR text" }));
+    expect(card.getByRole("textbox", { name: "Public description" })).toHaveValue(public_text.body);
+  });
+
+  it("shows missing public text and the missing account warning without a composed draft", async () => {
+    fakeApi(
+      pullRoutes({
+        "GET /api/v1/repos/acme/demo": UPSTREAM_REPO,
+        [`GET ${P}`]: json(200, pull({ landing: landing({ next: "owner_publish" }) })),
+        [`GET ${P}/publish`]: json(200, { ...PREVIEW, login: null }),
+      }),
+    );
+    renderApp("/workspaces/acme/repos/demo/pulls/3");
+    const card = within(await screen.findByRole("region", { name: "Publish to GitHub" }));
+    expect(
+      await card.findByText("aiko has no GitHub account; set it under Members."),
+    ).toBeVisible();
+    expect(card.getByText("Not provided")).toBeVisible();
+    expect(card.queryByText(/Closes #7/)).not.toBeInTheDocument();
+    expect(card.getByRole("button", { name: "Edit public PR text" })).toBeEnabled();
+    expect(card.getByRole("button", { name: "Publish to GitHub" })).toBeDisabled();
   });
 
   it("opens a job's address as its pull request with the job's drawer, and closing it leaves the job's address", async () => {

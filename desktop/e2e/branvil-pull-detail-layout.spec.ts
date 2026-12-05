@@ -45,9 +45,16 @@ const ticket = {
 const title = "検索結果の件数を表示する";
 const pageOf = (items: unknown[]) => ({ items, next_cursor: null });
 
-async function fixture(page: Page, origin: string, published = false, merged = false) {
-  const reviewed = published || merged;
-  const repository = { ...repo, upstream: published ? upstream : null };
+async function fixture(
+  page: Page,
+  origin: string,
+  state: "draft" | "preview" | "published" | "merged" = "draft",
+) {
+  const published = state === "published";
+  const merged = state === "merged";
+  const reviewed = state !== "draft";
+  const hasUpstream = published || state === "preview";
+  const repository = { ...repo, upstream: hasUpstream ? upstream : null };
   const linked = { ...ticket, url: origin + pagePath + "/tickets/12" };
   const pull = {
     url: origin + pagePath + "/pulls/3",
@@ -56,7 +63,7 @@ async function fixture(page: Page, origin: string, published = false, merged = f
     repository: repoPath,
     title,
     body: "検索結果を更新すると、フォームの下に一致した項目の件数を表示します。",
-    public_text: published
+    public_text: hasUpstream
       ? { title: "検索結果の件数表示", body: "絞り込みのたびに件数を更新します。" }
       : null,
     state: merged ? "closed" : "open",
@@ -97,10 +104,10 @@ async function fixture(page: Page, origin: string, published = false, merged = f
         }
       : null,
     revision: 1,
-    landing: published
+    landing: hasUpstream
       ? {
-          next: "host_checks",
-          host_url: publishedUrl,
+          next: published ? "host_checks" : "owner_publish",
+          ...(published ? { host_url: publishedUrl } : {}),
           blockers: [],
           met: [
             { code: "draft", jobs: [] },
@@ -134,6 +141,19 @@ async function fixture(page: Page, origin: string, published = false, merged = f
     [`/repos/${repoPath}/tickets/12/comments`, pageOf([])],
     [`/repos/${repoPath}/tickets/12/pulls`, pageOf([{ ...pull, closes: true }])],
     [`/repos/${repoPath}/pulls/3`, pull],
+    [
+      `/repos/${repoPath}/pulls/3/publish`,
+      {
+        ...pull.public_text,
+        body: `${pull.public_text?.body}\n\nCloses #12`,
+        host: upstream.host,
+        repository: upstream.repository,
+        head: pull.head,
+        base: pull.base,
+        account: "dev",
+        login: "example-dev",
+      },
+    ],
     [`/repos/${repoPath}/pulls/3/activity`, { comments: [], reviews: [] }],
     ...["threads", "commits"].map((part): [string, unknown] => [
       `/repos/${repoPath}/pulls/3/${part}`,
@@ -158,7 +178,7 @@ async function fixture(page: Page, origin: string, published = false, merged = f
           {
             name: "browser-tests",
             status: "completed",
-            conclusion: published ? "success" : "failure",
+            conclusion: hasUpstream ? "success" : "failure",
             attempt_id: "attempt_fixture",
             attempt: 1,
             runner: "linux",
@@ -225,7 +245,10 @@ for (const colorScheme of ["light", "dark"] as const) {
         page,
         baseURL,
       }, info) => {
-        await page.setViewportSize({ width, height: 1320 });
+        await page.setViewportSize({
+          width,
+          height: process.env.GUILDBOTICS_SCREENSHOT_PHASE ? 1700 : 1320,
+        });
         await fixture(page, baseURL!);
         await page.goto(pagePath + "/pulls/3");
         const heading = page.getByRole("heading", { name: `!3 ${title}` });
@@ -239,12 +262,15 @@ for (const colorScheme of ["light", "dark"] as const) {
         const [unmetRow, metRow] = [panel.getByRole("list").nth(0), panel.getByRole("list").nth(1)];
         await expect(unmetRow.getByRole("listitem")).toHaveCount(3);
         await expect(metRow.getByRole("listitem")).toHaveCount(2);
-        const [first, second] = [
-          (await conditions.nth(0).boundingBox())!,
-          (await conditions.nth(1).boundingBox())!,
-        ];
-        expect(second.y).toBe(first.y);
-        expect(second.x).toBeGreaterThan(first.x);
+        await expect
+          .poll(() =>
+            conditions.evaluateAll(([first, second]) => {
+              const left = first.getBoundingClientRect();
+              const right = second.getBoundingClientRect();
+              return { sameRow: right.y === left.y, secondOnRight: right.x > left.x };
+            }),
+          )
+          .toEqual({ sameRow: true, secondOnRight: true });
         expect((await metRow.boundingBox())!.y).toBeGreaterThan(
           (await unmetRow.boundingBox())!.y + (await unmetRow.boundingBox())!.height - 1,
         );
@@ -314,7 +340,7 @@ for (const colorScheme of ["light", "dark"] as const) {
           true,
         );
 
-        const capture = async (screen: "pull" | "ticket" | "published" | "merged") => {
+        const capture = async (screen: "pull" | "ticket" | "preview" | "published" | "merged") => {
           const file = `detail-${screen}-${width}.png`;
           await page.screenshot({
             path: process.env.GUILDBOTICS_SCREENSHOT_DIR
@@ -324,7 +350,10 @@ for (const colorScheme of ["light", "dark"] as const) {
             animations: "disabled",
             caret: "hide",
             style: '[aria-label="システム健全性アラート"] { display: none !important; }',
-            mask: [page.locator(".secret, .mantine-PasswordInput-input")],
+            mask: [
+              page.locator(".secret, .mantine-PasswordInput-input"),
+              page.getByLabel("秘密鍵（PEM）"),
+            ],
           });
         };
         if (colorScheme === "light") await capture("pull");
@@ -347,7 +376,28 @@ for (const colorScheme of ["light", "dark"] as const) {
         if (colorScheme === "light") await capture("ticket");
 
         await page.unroute("**/api/v1/**");
-        await fixture(page, baseURL!, true);
+        if (process.env.GUILDBOTICS_SCREENSHOT_PHASE) {
+          await fixture(page, baseURL!, "preview");
+          await page.goto(pagePath + "/pulls/3");
+          const card = page.getByRole("region", { name: "GitHub に出す" });
+          await expect(card.getByText(/Closes #12/)).toBeVisible();
+          const pencil = card.getByRole("button", { name: "公開用の文面を編集" });
+          await expect(pencil).toBeVisible();
+          await expect
+            .poll(() =>
+              pencil.evaluate((button) => {
+                const card = button.closest("section")!;
+                return card.getBoundingClientRect().right - button.getBoundingClientRect().right;
+              }),
+            )
+            .toBeLessThan(45);
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          ).toBe(true);
+          if (colorScheme === "light") await capture("preview");
+          await page.unroute("**/api/v1/**");
+        }
+        await fixture(page, baseURL!, "published");
         await page.goto(pagePath + "/pulls/3");
         const publishedLink = page.locator(".page-meta").getByRole("link", {
           name: `${upstream.host} ${upstream.repository}#42`,
@@ -384,7 +434,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         ).toBeVisible();
 
         await page.unroute("**/api/v1/**");
-        await fixture(page, baseURL!, false, true);
+        await fixture(page, baseURL!, "merged");
         await page.goto(pagePath + "/pulls/3");
         // A merged PR keeps who approved it beside its state, and no picker.
         await expect(page.locator(".page-meta").getByText("マージ済み")).toBeInViewport();
