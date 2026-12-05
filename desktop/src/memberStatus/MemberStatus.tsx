@@ -203,7 +203,7 @@ function OpenPull({ pulls, repo }: { pulls: PullSummary[]; repo: string | null }
 
 function RunningDot() {
   const { t } = useTranslation();
-  return <ActivityIndicator state="running" label={t("memberStatus.running")} compact />;
+  return <ActivityIndicator state="running" label={t("memberStatus.running")} compact="labeled" />;
 }
 
 function ticketLabel(card: TicketCard, onlyRepo?: string) {

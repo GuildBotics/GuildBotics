@@ -243,16 +243,14 @@ describe("Service Runtime screen", () => {
     renderApp("/service");
     await screen.findByRole("heading", { name: t("app.nav.service") });
 
-    expect(
-      (
-        await screen.findByRole("status", { name: t("app.navStatus.service.running") })
-      ).querySelector(".activity-dot:not([data-transition])"),
-    ).toBeVisible();
-    expect(
-      (
-        await screen.findByRole("status", { name: t("app.navStatus.commands.running") })
-      ).querySelector(".activity-dot:not([data-transition])"),
-    ).toBeVisible();
+    for (const name of [t("app.navStatus.service.running"), t("app.navStatus.commands.running")]) {
+      const indicator = await screen.findByRole("status", { name });
+      expect(within(indicator).queryByRole("img")).not.toBeInTheDocument();
+      const dot = indicator.querySelector(".activity-dot:not([data-transition])");
+      expect(dot).toBeVisible();
+      expect(dot).toHaveAttribute("aria-hidden", "true");
+      expect(dot).toHaveAttribute("title", name);
+    }
   });
 
   it("shows blinking sidebar indicators while stopping", async () => {

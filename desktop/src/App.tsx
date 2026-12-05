@@ -700,7 +700,7 @@ function NavStatusIndicator({ state, label }: { state: NavRuntimeState; label: s
       <ActivityIndicator
         state={state}
         label={state === "running" ? label : t(`overview.runtimeStates.${state}`)}
-        compact
+        compact="decorative"
       />
     </span>
   );

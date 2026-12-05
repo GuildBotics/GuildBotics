@@ -9,10 +9,12 @@ export function ActivityIndicator({
 }: {
   state: ActivityState;
   label: string;
-  compact?: boolean;
+  compact?: "labeled" | "decorative";
 }) {
   if (compact && state === "running") {
-    return <span className="activity-dot" role="img" aria-label={label} title={label} />;
+    const accessibility =
+      compact === "labeled" ? { role: "img", "aria-label": label } : { "aria-hidden": true };
+    return <span className="activity-dot" title={label} {...accessibility} />;
   }
   return (
     <Text span size="xs" className="activity-indicator">
