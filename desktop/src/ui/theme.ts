@@ -9,6 +9,7 @@ import {
   Text,
   createTheme,
   defaultVariantColorsResolver,
+  rem,
   type CSSVariablesResolver,
 } from "@mantine/core";
 
@@ -80,6 +81,7 @@ export const cssVariablesResolver: CSSVariablesResolver = () => ({
 export const theme = createTheme({
   primaryColor: "teal",
   defaultRadius: "md",
+  spacing: { xxs: rem(6) },
   headings: {
     sizes: {
       h3: { fontSize: "var(--mantine-font-size-md)" },

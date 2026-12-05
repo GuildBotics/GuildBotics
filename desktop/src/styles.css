@@ -1,8 +1,6 @@
 :root {
   color-scheme: light dark;
 
-  --mantine-spacing-xxs: calc(0.375rem * var(--mantine-scale));
-
   /* Tier 1: Literal Tokens (oklch) */
   --literal-slate-50: oklch(0.98 0.005 240);
   --literal-slate-100: oklch(0.95 0.01 240);
