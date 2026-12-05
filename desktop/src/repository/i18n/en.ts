@@ -655,17 +655,17 @@ export const en = {
   "workspace.noneTitle": "No workspace yet",
   "workspace.noneHelp": "A workspace holds repositories and one board. Create one to begin.",
   "alert.region": "Warnings",
-  "alert.title": "Warning",
-  "alert.dismiss": "Dismiss",
+  "alert.noRunnerTitle": "No CI runner is connected.",
   "alert.noRunner":
-    "No CI runner is connected. Checks do not run; their jobs end as startup failures. Check the runner on the Hub.",
-  "alert.streamLost":
-    "The connection to the server is lost, so what you see may be out of date. Reconnecting…",
-  "alert.executorUnavailable": "The CI runner cannot run jobs. Check the runner’s status and logs.",
-  "alert.stopping":
-    "GuildBotics is stopping for an update or a restart once the running CI jobs finish. New jobs wait and start after it runs again.",
-  "alert.upstream":
-    "The upstream of {{repository}} cannot be followed. Check the repository settings.",
+    "Checks do not run; their jobs end as startup failures. Check the runner on the Hub.",
+  "alert.streamLostTitle": "The connection to the server is lost.",
+  "alert.streamLost": "What you see may be out of date. Reconnecting…",
+  "alert.executorUnavailableTitle": "The CI runner cannot run jobs.",
+  "alert.executorUnavailable": "Check the runner’s status and logs.",
+  "alert.stoppingTitle": "GuildBotics is waiting for CI jobs before stopping.",
+  "alert.stopping": "New jobs wait and start after GuildBotics restarts.",
+  "alert.upstreamTitle": "The upstream of {{repository}} cannot be followed.",
+  "alert.upstream": "Check the repository settings.",
   "alert.openSettings": "Open the repository settings",
   "board.summary": "{{workspace}} · {{count}} open",
   "board.filterTextPlaceholder": "Title or #number",

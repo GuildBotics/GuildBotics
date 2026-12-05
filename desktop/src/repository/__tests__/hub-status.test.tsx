@@ -38,9 +38,13 @@ it.each([true, false])(
         "href",
         "https://example.com/commit/abcdef012345",
       );
-      expect(screen.queryByText(/GuildBotics is stopping/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(/GuildBotics is waiting for CI jobs before stopping/),
+      ).not.toBeInTheDocument();
     } else {
-      expect(await screen.findByText(/GuildBotics is stopping/)).toBeInTheDocument();
+      expect(
+        await screen.findByText(/GuildBotics is waiting for CI jobs before stopping/),
+      ).toBeInTheDocument();
     }
   },
 );

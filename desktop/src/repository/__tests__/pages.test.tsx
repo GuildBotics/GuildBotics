@@ -970,20 +970,17 @@ describe("pages", () => {
     const user = userEvent.setup();
     renderApp("/workspaces/acme/settings/repositories/notifications");
     const warnings = await screen.findByRole("region", { name: "Warnings" });
-    expect(await within(warnings).findByText(/No CI runner is connected/)).toBeInTheDocument();
+    const runner = within(warnings).getByRole("alert", { name: "No CI runner is connected." });
+    const upstream = within(warnings).getByRole("alert", {
+      name: "The upstream of acme/demo cannot be followed.",
+    });
+    expect(runner).toBeVisible();
     expect(
-      within(warnings).getByText(
-        "The upstream of acme/demo cannot be followed. Check the repository settings.",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(warnings).getByRole("link", { name: "Open the repository settings" }),
+      within(upstream).getByRole("link", { name: "Open the repository settings" }),
     ).toHaveAttribute("href", "/workspaces/acme/settings/repositories");
-    await user.click(
-      within(warnings).getAllByRole("button", { name: "Dismiss" })[0] as HTMLElement,
-    );
-    expect(within(warnings).queryByText(/No CI runner is connected/)).not.toBeInTheDocument();
-    expect(within(warnings).getByText(/cannot be followed/)).toBeInTheDocument();
+    await user.click(within(runner).getByRole("button", { name: "Close" }));
+    expect(runner).not.toBeInTheDocument();
+    expect(upstream).toBeInTheDocument();
   });
 
   it("warns while Branvil waits for the running CI jobs to stop, also when CI runs on another machine", async () => {
@@ -998,9 +995,7 @@ describe("pages", () => {
     renderApp("/settings/repositories/notifications");
     const warnings = await screen.findByRole("region", { name: "Warnings" });
     expect(
-      await within(warnings).findByText(
-        /GuildBotics is stopping for an update or a restart once the running CI jobs finish/,
-      ),
+      await within(warnings).findByText(/GuildBotics is waiting for CI jobs before stopping/),
     ).toBeInTheDocument();
   });
 
@@ -1019,9 +1014,7 @@ describe("pages", () => {
     await act(() => vi.advanceTimersByTimeAsync(1_100));
     const warnings = await screen.findByRole("region", { name: "Warnings" });
     expect(
-      within(warnings).getByText(
-        /GuildBotics is stopping for an update or a restart once the running CI jobs finish/,
-      ),
+      within(warnings).getByText(/GuildBotics is waiting for CI jobs before stopping/),
     ).toBeInTheDocument();
   });
 
@@ -1062,27 +1055,24 @@ describe("pages", () => {
     stream.open();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
 
-    const offlineWarning =
-      "The connection to the server is lost, so what you see may be out of date. Reconnecting…";
+    const offlineWarning = { name: "The connection to the server is lost." };
     // A moment's drop, back before the warning is due, is not worth one.
     stream.drop();
     act(() => vi.advanceTimersByTime(LOST_AFTER_MS - 1));
     stream.open();
     act(() => vi.advanceTimersByTime(LOST_AFTER_MS));
-    expect(screen.queryByText(offlineWarning)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert", offlineWarning)).not.toBeInTheDocument();
 
     // A longer one is, counted from its own start, and cannot be dismissed.
     stream.drop();
     act(() => vi.advanceTimersByTime(LOST_AFTER_MS - 1));
-    expect(screen.queryByText(offlineWarning)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert", offlineWarning)).not.toBeInTheDocument();
     act(() => vi.advanceTimersByTime(1));
-    const warning = screen.getByText(offlineWarning).closest("[role=alert]")!;
-    expect(warning).toBeInTheDocument();
-    expect(
-      within(warning as HTMLElement).queryByRole("button", { name: "Dismiss" }),
-    ).not.toBeInTheDocument();
+    const warning = screen.getByRole("alert", offlineWarning);
+    expect(warning).toBeVisible();
+    expect(within(warning).queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
 
     stream.open();
-    expect(screen.queryByText(offlineWarning)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert", offlineWarning)).not.toBeInTheDocument();
   });
 });
