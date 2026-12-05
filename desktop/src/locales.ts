@@ -31,6 +31,7 @@ export const resources = {
         },
         navStatus: {
           service: {
+            starting: "Service is starting",
             running: "Service is running",
             stopping: "Service is stopping",
             stopped: "Service is stopped",
@@ -652,8 +653,6 @@ export const resources = {
           force: "Force stop",
         },
         status: {
-          readyTitle: "Required setup complete",
-          readyMessage: "GuildBotics can run. Integrations can be added later when you need them.",
           progressTitle: "Required setup: {{done}} of {{total}} items configured",
           progressMessage:
             "Fill the missing items to complete the minimum setup required to run GuildBotics. Integrations can be added later.",
@@ -1597,6 +1596,7 @@ export const resources = {
         },
         navStatus: {
           service: {
+            starting: "サービス開始中",
             running: "サービス実行中",
             stopping: "サービス停止中",
             stopped: "サービス停止状態",
@@ -1865,8 +1865,6 @@ export const resources = {
           force: "強制停止",
         },
         status: {
-          readyTitle: "必須設定 完了",
-          readyMessage: "実行できます。連携は必要になったタイミングで追加できます。",
           progressTitle: "必須設定: {{total}}項目中 {{done}}項目 設定済み",
           progressMessage:
             "不足項目を埋めると、GuildBoticsの実行に必要な初期設定が完了します。連携は後から追加できます。",
@@ -2907,8 +2905,8 @@ export const resources = {
         none: "なし",
         unknown: "不明",
         runtimeStates: {
-          starting: "起動中",
-          running: "稼働中",
+          starting: "開始中",
+          running: "実行中",
           stopping: "停止中",
           stopped: "停止済み",
           failed: "エラー停止",

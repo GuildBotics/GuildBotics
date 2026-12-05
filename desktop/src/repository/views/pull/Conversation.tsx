@@ -192,7 +192,7 @@ function ThreadView({
         )}
         <Group gap={6} ml="auto">
           {thread.outdated && <StateBadge>{t("thread.outdated")}</StateBadge>}
-          {thread.resolved && <StateBadge tone="success">{t("thread.resolved")}</StateBadge>}
+          {thread.resolved && <StateBadge>{t("thread.resolved")}</StateBadge>}
         </Group>
       </summary>
       {/* Keep replies mounted so a fragment can reveal a collapsed thread. */}

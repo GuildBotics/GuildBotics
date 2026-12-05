@@ -1,3 +1,4 @@
+import { PullStateIcon } from "./PullStateBadge";
 import {
   href,
   LANDING_ACTION_FRAGMENT,
@@ -565,7 +566,7 @@ export function JourneyBadge({
             ? "warning"
             : "neutral";
   const badge = (
-    <StateBadge tone={color} title={title}>
+    <StateBadge tone={color} title={title} leftSection={<PullStateIcon state="open" />}>
       {pull.base === repo.default_branch ? text : `${pull.base} · ${text}`}
     </StateBadge>
   );

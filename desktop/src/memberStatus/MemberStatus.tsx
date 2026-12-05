@@ -1,3 +1,4 @@
+import { ActivityIndicator } from "../ui/ActivityIndicator";
 import { Card, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
@@ -202,7 +203,7 @@ function OpenPull({ pulls, repo }: { pulls: PullSummary[]; repo: string | null }
 
 function RunningDot() {
   const { t } = useTranslation();
-  return <span className="member-status-dot" role="img" aria-label={t("memberStatus.running")} />;
+  return <ActivityIndicator state="running" label={t("memberStatus.running")} compact />;
 }
 
 function ticketLabel(card: TicketCard, onlyRepo?: string) {

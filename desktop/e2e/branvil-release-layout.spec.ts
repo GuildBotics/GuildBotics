@@ -58,7 +58,7 @@ for (const width of [1440, 1024]) {
     };
     if (screenshotDir) {
       await page.screenshot({
-        path: join(screenshotDir, `releases-${width}.png`),
+        path: join(screenshotDir, `releases-${width}-light.png`),
         ...screenshotOptions,
       });
     }
@@ -103,9 +103,9 @@ for (const width of [1440, 1024]) {
     }
     await page.emulateMedia({ colorScheme: "dark" });
     await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "dark");
-    if (screenshotDir && width === 1440) {
+    if (screenshotDir) {
       await page.screenshot({
-        path: join(screenshotDir, "releases-1440-dark.png"),
+        path: join(screenshotDir, `releases-${width}-dark.png`),
         ...screenshotOptions,
       });
     }

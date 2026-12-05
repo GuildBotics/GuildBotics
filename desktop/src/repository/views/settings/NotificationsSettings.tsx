@@ -34,7 +34,7 @@ export function NotificationsSettings() {
       ) : (
         <Stack gap="md">
           <Group gap="xs">
-            <StateBadge tone={webhook.data.set ? "success" : "neutral"}>
+            <StateBadge tone={webhook.data.set ? "neutral" : "warning"}>
               {webhook.data.set
                 ? t("notifications.set", { host: webhook.data.host ?? "" })
                 : t("notifications.unset")}

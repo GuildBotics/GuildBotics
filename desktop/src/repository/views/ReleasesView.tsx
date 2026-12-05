@@ -191,7 +191,7 @@ function ListMessage({ children }: { children: ReactNode }) {
 }
 
 const verificationTone: Record<NonNullable<VerificationCommit["mark"]>, Tone> = {
-  verified: "success",
+  verified: "neutral",
   verifying: "warning",
   failed: "danger",
 };

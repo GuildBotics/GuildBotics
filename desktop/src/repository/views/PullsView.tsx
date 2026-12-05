@@ -1,3 +1,4 @@
+import { PullStateBadge } from "./pull/PullStateBadge";
 import { useNavigate } from "react-router";
 import { Button, Card, Group, Select, Stack, Text, TextInput } from "@mantine/core";
 import { Search } from "lucide-react";
@@ -155,9 +156,7 @@ export function PullsView({ workspace, repo }: { workspace: string; repo: string
                     </span>
                     <span className="pull-list-state" role="cell">
                       {s !== "open" ? (
-                        <StateBadge tone={s === "closed" ? "neutral" : "success"}>
-                          {t(`pull.state.${s}`)}
-                        </StateBadge>
+                        <PullStateBadge state={s} />
                       ) : (
                         repository && <JourneyBadge pull={p} repo={repository} load={load} />
                       )}

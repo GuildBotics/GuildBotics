@@ -25,7 +25,7 @@ export function upstreamTone(repo: Repository): Tone {
   const f = repo.upstream?.following;
   if (f?.stopped) return "danger";
   if (f?.error) return "warning";
-  return "success";
+  return "neutral";
 }
 
 /**

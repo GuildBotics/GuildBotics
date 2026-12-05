@@ -1,3 +1,4 @@
+import { PullStateBadge } from "./pull/PullStateBadge";
 import { useNavigate } from "react-router";
 import { Anchor, Button, Group, Stack, Text } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -157,9 +158,7 @@ export function PullView({
             <Text span c="dimmed">
               ·
             </Text>
-            <StateBadge tone={state === "closed" ? "neutral" : "success"}>
-              {t(`pull.state.${state}`)}
-            </StateBadge>
+            <PullStateBadge state={state} />
             {!isOpen && pr.review_states.length > 0 && <ReviewersCell pull={pr} />}
             {pr.draft && <StateBadge tone="warning">{t("pull.draft")}</StateBadge>}
             <Text span c="dimmed">

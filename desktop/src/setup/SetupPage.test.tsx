@@ -4653,17 +4653,12 @@ describe("IntelligenceEditor (team default)", () => {
     await openTeamIntelligenceAdvanced(user);
 
     await screen.findByText(t("setup.intelligence.tabs.cli"));
-    expect(
-      screen.getAllByText(
-        t("setup.intelligence.environment.toolCredentialsSaved", { machine: "studio" }),
-      ).length,
-    ).toBeGreaterThan(0);
-    for (const label of screen.getAllByText(
-      t("setup.intelligence.environment.toolCredentialsSaved", { machine: "studio" }),
-    )) {
-      if (label.classList.contains("detection")) {
-        expect(label).toHaveStyle({ color: "var(--mantine-color-gray-6)" });
-      }
+    const configuredLabels = screen
+      .getAllByText(t("setup.intelligence.environment.toolCredentialsSaved", { machine: "studio" }))
+      .filter((label) => label.classList.contains("detection"));
+    expect(configuredLabels.length).toBeGreaterThan(0);
+    for (const label of configuredLabels) {
+      expect(label).toHaveStyle({ color: "var(--color-text-subtle)" });
     }
   });
 

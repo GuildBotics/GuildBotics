@@ -964,7 +964,9 @@ describe("CI settings", () => {
       );
     const tone = (label: HTMLElement) =>
       label.closest<HTMLElement>(".mantine-Badge-root")?.style.getPropertyValue("--badge-bg");
-    expect(tone(row(HUB_RUNNER.name).getByText("Hub version (hub-build)"))).toContain("success");
+    for (const label of ["Connected", "microsandbox · Ready", "Hub version (hub-build)"]) {
+      expect(tone(row(HUB_RUNNER.name).getByText(label))).toBe("var(--color-bg-hover)");
+    }
     expect(row(HUB_RUNNER.name).getByText("1 / 1 running attempts")).toBeInTheDocument();
     for (const offline of [REMOTE_RUNNER, offlineMatch]) {
       await user.click(within(list).getByRole("radio", { name: offline.name }));

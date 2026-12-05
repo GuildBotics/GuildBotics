@@ -172,7 +172,18 @@ body {
   width: 1px;
 }
 
-.sidebar.compact .nav-status-indicator {
+.sidebar.compact .nav-item:has(.activity-indicator) {
+  flex-direction: column;
+  gap: 2px;
+  height: auto;
+  padding-block: 4px;
+}
+
+.sidebar.compact .nav-status-indicator:has(.activity-indicator) {
+  margin-left: 0;
+}
+
+.sidebar.compact .nav-status-indicator:has(> .activity-dot) {
   position: absolute;
   right: 8px;
   top: 8px;
@@ -754,11 +765,11 @@ pre {
   white-space: nowrap;
 }
 
-@keyframes nav-status-pulse {
+@keyframes activity-pulse {
   0%,
   100% {
-    opacity: 0.35;
-    transform: scale(0.86);
+    opacity: 0.75;
+    transform: scale(0.82);
   }
 
   50% {
@@ -775,20 +786,33 @@ pre {
 }
 
 .nav-status-indicator {
-  background: var(--color-success);
-  border-radius: 999px;
-  box-shadow: 0 0 0 2px var(--color-success-bg);
-  display: inline-block;
-  flex: 0 0 auto;
-  height: 9px;
+  display: inline-flex;
   margin-left: auto;
-  width: 9px;
 }
 
-.nav-status-indicator.stopping {
-  animation: nav-status-pulse 1s ease-in-out infinite;
-  background: var(--color-warning);
-  box-shadow: 0 0 0 2px var(--color-warning-bg);
+.activity-indicator {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+}
+
+.activity-dot {
+  background: var(--color-success);
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+  height: 7px;
+  width: 7px;
+}
+
+.activity-dot[data-transition] {
+  background: var(--color-warning-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .activity-dot[data-transition] {
+    animation: activity-pulse 1s ease-in-out infinite;
+  }
 }
 
 .nav-item.active:hover {
@@ -1152,7 +1176,7 @@ pre {
   }
 
   .command-bar-status-dot {
-    background: var(--color-success);
+    background: var(--color-text-muted);
     border-radius: 50%;
     flex: none;
     height: 7px;
@@ -1786,13 +1810,6 @@ pre {
     grid-auto-rows: auto;
   }
 
-  .member-status-dot {
-    background: var(--color-success);
-    border-radius: 50%;
-    flex: 0 0 7px;
-    height: 7px;
-  }
-
   /* One grid for the whole member: label / 52px bar / value. display:contents
    on the row lets every window share those columns, so bars stay aligned
    without subgrid (which WebView may ignore). The bar track is a fixed 52px
@@ -1838,7 +1855,7 @@ pre {
   }
 
   .member-status-usage-fill {
-    background: var(--color-brand);
+    background: var(--color-text-muted);
     border-radius: 2px;
     display: block;
     height: 100%;
@@ -2847,7 +2864,7 @@ pre {
     height: 1em;
     margin-right: 0.25em;
     vertical-align: -0.12em;
-    background: var(--color-success-text);
+    background: var(--color-text-muted);
     mask: var(--reference-icon) center / contain no-repeat;
   }
 
@@ -2859,25 +2876,24 @@ pre {
     --reference-icon: url("./repository/assets/references/ticket-closed.svg");
   }
 
-  .markdown a[data-branvil-kind="pull"] {
+  .pull-state-icon {
+    display: block;
+    width: 1em;
+    height: 1em;
+    background: currentColor;
+    mask: var(--reference-icon) center / contain no-repeat;
+  }
+
+  :is(.markdown a[data-branvil-kind="pull"], .pull-state-icon) {
     --reference-icon: url("./repository/assets/references/pull-open.svg");
   }
 
-  .markdown a[data-branvil-kind="pull"][data-branvil-state="closed"] {
+  :is(.markdown a[data-branvil-kind="pull"], .pull-state-icon)[data-branvil-state="closed"] {
     --reference-icon: url("./repository/assets/references/pull-closed.svg");
   }
 
-  .markdown a[data-branvil-kind="pull"][data-branvil-state="merged"] {
+  :is(.markdown a[data-branvil-kind="pull"], .pull-state-icon)[data-branvil-state="merged"] {
     --reference-icon: url("./repository/assets/references/pull-merged.svg");
-  }
-
-  .markdown a[data-branvil-state="closed"]::before {
-    background: var(--color-danger-text);
-  }
-
-  .markdown a[data-branvil-kind="ticket"][data-branvil-state="closed"]::before,
-  .markdown a[data-branvil-state="merged"]::before {
-    background: var(--color-info-text);
   }
 
   code,
@@ -3136,12 +3152,12 @@ pre {
   }
 
   .card.parent {
-    background: var(--color-brand-bg-subtle);
+    background: var(--color-bg-hover-subtle);
   }
 
   /* The header of the frame of new tickets: a parent's, in another colour, and not dragged. */
   .card.fresh {
-    background: var(--color-info-bg);
+    background: var(--color-bg-panel-subtle);
     cursor: default;
   }
 

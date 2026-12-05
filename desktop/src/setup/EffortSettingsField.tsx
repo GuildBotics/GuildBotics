@@ -1,5 +1,5 @@
+import { StateBadge } from "../repository/components/common";
 import {
-  Badge,
   Box,
   Button,
   Fieldset,
@@ -289,11 +289,7 @@ export function EffortSettingsField({
           <Text fw={500} size="sm">
             {t("setup.intelligence.effort.title")}
           </Text>
-          {isInherited ? (
-            <Badge size="xs" variant="light">
-              {t("setup.intelligence.effort.inherited")}
-            </Badge>
-          ) : null}
+          {isInherited ? <StateBadge>{t("setup.intelligence.effort.inherited")}</StateBadge> : null}
         </Group>
         <Stack gap={2}>
           {EDITABLE_LEVELS.map((level) => (

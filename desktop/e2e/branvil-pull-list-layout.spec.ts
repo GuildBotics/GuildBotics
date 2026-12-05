@@ -1,4 +1,5 @@
 // Browser layout regression coverage against the Desktop Branvil stack.
+import { resolve } from "node:path";
 import { expect } from "@playwright/test";
 import { test } from "./stack-context";
 
@@ -183,7 +184,9 @@ for (const locale of ["en-US", "ja-JP"]) {
             await page.emulateMedia({ colorScheme: scheme });
             await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
             await page.screenshot({
-              path: info.outputPath(`pull-list-${scheme}.png`),
+              path: process.env.GUILDBOTICS_SCREENSHOT_DIR
+                ? resolve(process.env.GUILDBOTICS_SCREENSHOT_DIR, `pull-list-${width}-${scheme}.png`)
+                : info.outputPath(`pull-list-${scheme}.png`),
               fullPage: true,
               mask: [page.locator(".secret, .mantine-PasswordInput-input")],
             });

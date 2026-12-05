@@ -1,3 +1,4 @@
+import { PullStateBadge } from "./pull/PullStateBadge";
 import { useNavigate } from "react-router";
 import {
   ActionIcon,
@@ -186,9 +187,7 @@ export function TicketView({
         meta={
           <>
             {tk.repair && <StateBadge tone="warning">{t("ticket.repair")}</StateBadge>}
-            <StateBadge tone={tk.state === "open" ? "success" : "neutral"}>
-              {t(tk.state === "open" ? "ticket.open" : "ticket.closed")}
-            </StateBadge>
+            <StateBadge>{t(tk.state === "open" ? "ticket.open" : "ticket.closed")}</StateBadge>
             {tk.state_reason && (
               <Text span size="sm" c="dimmed">
                 {t(`ticket.reason.${tk.state_reason}`)}
@@ -396,11 +395,7 @@ export function TicketView({
                       {p.label} {p.title}
                     </Anchor>
                     <Group gap={6} mt={4}>
-                      <StateBadge
-                        tone={p.merged ? "success" : p.state === "open" ? "success" : "neutral"}
-                      >
-                        {t(`pull.state.${p.merged ? "merged" : p.state}`)}
-                      </StateBadge>
+                      <PullStateBadge state={p.merged ? "merged" : p.state} />
                       {p.closes && (
                         <Text span size="xs" c="dimmed">
                           {t("ticket.closesThis")}

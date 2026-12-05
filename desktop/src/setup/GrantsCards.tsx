@@ -423,9 +423,7 @@ function PresenceBadge({ present }: { present: boolean | undefined }) {
   const machine = useServerMachineLabel();
   if (present === undefined) return null;
   return present ? (
-    <StateBadge tone="success">
-      {t("setup.intelligence.grants.presentHere", { machine })}
-    </StateBadge>
+    <StateBadge>{t("setup.intelligence.grants.presentHere", { machine })}</StateBadge>
   ) : (
     <StateBadge tone="warning">{t("setup.intelligence.grants.absentHere", { machine })}</StateBadge>
   );

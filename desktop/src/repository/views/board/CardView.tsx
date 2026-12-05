@@ -1,7 +1,8 @@
+import { PullStateIcon } from "../pull/PullStateBadge";
 import { Menu, Text, Tooltip, useMenuContext } from "@mantine/core";
 import { useClipboard } from "@mantine/hooks";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, GitPullRequest, Trash2 } from "lucide-react";
+import { Check, Copy, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
@@ -83,10 +84,9 @@ function PullBadges({ pull, loadChecks }: { pull: PullSummary; loadChecks: boole
     <li className="card-row">
       <ReferenceBadge
         url={pull.url}
-        icon={GitPullRequest}
+        icon={<PullStateIcon state={state} />}
         reference={pull.label}
         state={t(`pull.state.${state}`)}
-        tone={state === "closed" ? "neutral" : "success"}
       />
       {headStatus && (
         <StateBadge tone={CI_TONE[headStatus]}>

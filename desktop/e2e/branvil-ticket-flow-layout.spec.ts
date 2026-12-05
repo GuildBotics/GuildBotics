@@ -162,13 +162,17 @@ async function screenshot(page: Page, name: string, width: number) {
   const dir = process.env.GUILDBOTICS_SCREENSHOT_DIR;
   if (!dir) return;
   mkdirSync(dir, { recursive: true });
-  await page.screenshot({
-    path: join(dir, `${name}-${width}.png`),
-    animations: "disabled",
-    style:
-      '[aria-label="警告"], [aria-label="システム健全性アラート"], [aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
-    mask: [page.locator(".secret, .mantine-PasswordInput-input")],
-  });
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+    await page.screenshot({
+      path: join(dir, `${name}-${width}-${scheme}.png`),
+      animations: "disabled",
+      style:
+        '[aria-label="警告"], [aria-label="システム健全性アラート"], [aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
+      mask: [page.locator(".secret, .mantine-PasswordInput-input")],
+    });
+  }
+  await page.emulateMedia({ colorScheme: "light" });
 }
 
 for (const width of [1440, 1024]) {
@@ -258,7 +262,10 @@ for (const width of [1440, 1024]) {
     const pull = card.getByRole("link", { name: "!3 オープン" });
     const pullLabel = pull.locator(".mantine-Badge-label");
     await expect(pull).toBeVisible();
-    await expect(pull.locator(".mantine-Badge-root")).toHaveAttribute("style", /success/);
+    await expect(pull.locator(".mantine-Badge-root")).toHaveAttribute("style", /--color-bg-hover/);
+    const stateIcon = pull.locator(".pull-state-icon");
+    await expect(stateIcon).toHaveAttribute("data-branvil-state", "open");
+    await expect(stateIcon).toHaveCSS("mask-image", /pull-open/);
     await expect(pullLabel).toHaveCSS("text-decoration-line", "none");
     await pull.hover();
     await expect(pullLabel).toHaveCSS("text-decoration-line", "underline");
