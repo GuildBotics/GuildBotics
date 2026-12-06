@@ -375,13 +375,7 @@ async fn run_at(
                     ))
                 })?;
         let cwd = &source;
-        gb_environment::contract::working_directory(
-            workspace,
-            request.person.as_deref().unwrap_or(""),
-            cwd,
-            &access.denied,
-        )
-        .map_err(|reason| {
+        gb_environment::contract::working_directory(cwd, &access.denied).map_err(|reason| {
             anyhow::anyhow!(i18n::t(
                 language,
                 "cli.run.worktree_refused",
@@ -393,8 +387,6 @@ async fn run_at(
         } else {
             Some(
                 gb_environment::contract::copy_plan(
-                    workspace,
-                    request.person.as_deref().unwrap_or(""),
                     cwd,
                     &access,
                     &[],

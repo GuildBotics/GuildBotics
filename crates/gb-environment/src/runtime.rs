@@ -492,6 +492,23 @@ pub async fn run_with_capture<T>(
             1024,
         )
         .await?;
+        // A named disk keeps on the host what its files once took until the
+        // guest discards the blocks: give back what earlier commands deleted.
+        let disks: Vec<String> = boot
+            .mounts
+            .iter()
+            .filter(|mount| mount.volume.is_some() && !mount.readonly)
+            .map(|mount| mount.guest.clone())
+            .collect();
+        if !disks.is_empty() {
+            let mut argv = ["sh", "-ec", "for d; do fstrim \"$d\"; done", "sh"]
+                .map(String::from)
+                .to_vec();
+            argv.extend(disks);
+            if let Err(error) = capture(&sandbox, &argv, &[], &[], 1024).await {
+                tracing::warn!("Discarding the unused blocks of named disks failed: {error:?}");
+            }
+        }
         for link in boot.links {
             capture(
                 &sandbox,
@@ -2191,6 +2208,47 @@ pub async fn place_snapshot(
     Ok(path)
 }
 
+/// Run `operation` against the runtime at `home` without binding this
+/// process to it.
+async fn in_runtime<T>(home: &Path, operation: impl Future<Output = T>) -> Result<T, String> {
+    let backend = microsandbox::LocalBackend::builder()
+        .home(home)
+        .build()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(microsandbox::with_backend(backend, operation).await)
+}
+
+/// The keys of the named disks at `home` whose names start with `prefix`.
+pub async fn volume_keys(
+    home: &Path,
+    prefix: &str,
+) -> Result<std::collections::BTreeSet<String>, String> {
+    in_runtime(home, async {
+        let volumes = microsandbox::Volume::list()
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(volumes
+            .iter()
+            .filter_map(|volume| volume.name().strip_prefix(prefix).map(str::to_owned))
+            .collect())
+    })
+    .await?
+}
+
+/// Delete the named disk at `home`; one already gone counts as deleted. A
+/// disk a microVM still has attached stays, and the error says so. The name
+/// stays usable: a later command may attach a new disk of the same name.
+pub async fn remove_volume(home: &Path, name: &str) -> Result<(), String> {
+    in_runtime(home, async {
+        match microsandbox::Volume::remove(name).await {
+            Ok(()) | Err(microsandbox::MicrosandboxError::VolumeNotFound(_)) => Ok(()),
+            Err(error) => Err(error.to_string()),
+        }
+    })
+    .await?
+}
+
 /// Delete the runtime's snapshot registration together with its files.
 pub async fn remove_snapshot(path: PathBuf) -> Result<(), String> {
     microsandbox::Snapshot::remove(&path.to_string_lossy(), true)
@@ -2344,7 +2402,9 @@ async fn create_vm(boot: &Boot<'_>, scratch_mib: u32) -> Result<OwnedVm, Failure
         copy.validate()
             .map_err(|e| Failure::Command(Sentence::Text(e.to_string())))?;
     }
-    let sandbox = OwnedVm::start(builder, boot.files.clone())
+    // The disks stay held until the microVM has stopped.
+    let held = hold_disks(boot.mounts).await;
+    let sandbox = OwnedVm::start(builder, (boot.files.clone(), held))
         .await
         .map_err(|e| {
             Failure::Runtime(Sentence::Key(
@@ -2357,6 +2417,24 @@ async fn create_vm(boot: &Boot<'_>, scratch_mib: u32) -> Result<OwnedVm, Failure
             ))
         })?;
     Ok(sandbox)
+}
+
+/// A named disk attaches to one microVM at a time, and a microVM keeps its
+/// disks until it has stopped, which a cancelled command leaves to happen in
+/// the background. The next microVM with one of the disks waits for that.
+async fn hold_disks(mounts: &[Mount]) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
+    type Held = std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>;
+    static HELD: std::sync::LazyLock<std::sync::Mutex<Held>> =
+        std::sync::LazyLock::new(Default::default);
+    // Taking them in one order keeps two microVMs from waiting on each other.
+    let names: std::collections::BTreeSet<_> =
+        mounts.iter().filter_map(|m| m.volume.clone()).collect();
+    let mut held = vec![];
+    for name in names {
+        let disk = HELD.lock().unwrap().entry(name).or_default().clone();
+        held.push(disk.lock_owned().await);
+    }
+    held
 }
 
 fn command_builder(
@@ -2403,14 +2481,19 @@ fn command_builder(
     Ok(builder)
 }
 
-/// Bind the host directory, create a private disk of the declared capacity,
-/// or use tmpfs for an empty scratch directory.
+/// Reuse or create the named disk, bind the host directory, create a private
+/// disk of the declared capacity, or use tmpfs for an empty scratch directory.
 fn volume(m: MountBuilder, mount: &Mount, scratch_mib: u32, disk_name: &str) -> MountBuilder {
-    let m = match (&mount.host, mount.quota_mib) {
-        (Some(host), Some(quota)) => m.bind(host).quota(quota),
-        (Some(host), None) => m.bind(host),
-        (None, Some(capacity)) => m.named_with(disk_name, |v| v.create().disk().size(capacity)),
-        (None, None) => m.tmpfs().size(scratch_mib),
+    let m = match (&mount.volume, &mount.host, mount.quota_mib) {
+        (Some(name), _, capacity) => m.named_with(name, |v| {
+            v.ensure_exists().disk().size(capacity.unwrap_or_default())
+        }),
+        (None, Some(host), Some(quota)) => m.bind(host).quota(quota),
+        (None, Some(host), None) => m.bind(host),
+        (None, None, Some(capacity)) => {
+            m.named_with(disk_name, |v| v.create().disk().size(capacity))
+        }
+        (None, None, None) => m.tmpfs().size(scratch_mib),
     };
     if mount.readonly { m.readonly() } else { m }
 }
@@ -2524,6 +2607,7 @@ mod volume_tests {
             host,
             readonly,
             quota_mib,
+            volume: None,
         };
         let host = Some(dir.path().to_path_buf());
         let quota = Some(crate::contract::CLONE_QUOTA_MIB);
@@ -2553,6 +2637,7 @@ mod volume_tests {
             host: None,
             readonly: false,
             quota_mib: Some(crate::contract::CLONE_QUOTA_MIB),
+            volume: None,
         };
         match built(&mount) {
             VolumeMount::Named {
@@ -2564,6 +2649,60 @@ mod volume_tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn a_microvm_waits_for_the_one_still_holding_its_disks() {
+        let disk = |guest: &str, name: &str| Mount {
+            guest: guest.into(),
+            host: None,
+            readonly: false,
+            quota_mib: Some(4096),
+            volume: Some(name.into()),
+        };
+        let first = hold_disks(&[disk("/a", "fixture-a"), disk("/b", "fixture-b")]).await;
+        // Another disk is free at once; a shared one waits for the stop.
+        drop(hold_disks(&[disk("/c", "fixture-c")]).await);
+        let shared = [disk("/b", "fixture-b")];
+        let mut next = std::pin::pin!(hold_disks(&shared));
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(next.as_mut().poll(&mut context).is_pending());
+        drop(first);
+        assert_eq!(next.await.len(), 1);
+    }
+
+    #[test]
+    fn a_named_disk_is_reused_as_the_last_microvm_left_it_and_outlives_the_vm() {
+        let name = crate::contract::clone_volume("fixture");
+        let mount = Mount {
+            guest: "/clones".into(),
+            host: None,
+            readonly: false,
+            quota_mib: Some(crate::contract::CLONE_VOLUME_MIB),
+            volume: Some(name.clone()),
+        };
+        let built = built(&mount);
+        match &built {
+            VolumeMount::Named {
+                name: attached,
+                create: Some(create),
+                ..
+            } => {
+                assert_eq!(attached, &name);
+                assert!(matches!(
+                    create.mode,
+                    microsandbox::sandbox::NamedVolumeMode::EnsureExists
+                ));
+                assert_eq!(create.kind, microsandbox::VolumeKind::Disk);
+                assert_eq!(create.capacity_mib, Some(256 * 1024));
+            }
+            other => panic!("{other:?}"),
+        }
+        // Removing the microVM's own disks leaves it for the next run.
+        assert_eq!(
+            gb_vm::temporary_disk_names("guildbotics-0123456789ab", &[built]).count(),
+            0
+        );
     }
 
     #[test]

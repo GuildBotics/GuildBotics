@@ -439,6 +439,7 @@ async fn hold_synthetic_login(home: &Path, snapshot: &Path) {
             host: None,
             readonly: false,
             quota_mib: None,
+            volume: None,
         }],
         links: &[],
         network: &Network::default(),

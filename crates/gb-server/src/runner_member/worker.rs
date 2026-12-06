@@ -40,7 +40,6 @@ struct State {
     next_check: Option<Instant>,
     snapshots: BTreeSet<String>,
     prune_due: bool,
-    checkout_caches_removed: bool,
     preparation: Option<PreparationState>,
 }
 
@@ -112,8 +111,26 @@ impl MemberRuns for Worker {
     }
 
     fn retain(&self, keys: Vec<String>) {
-        retain(&self.root.join("work"), |key| {
-            keys.iter().any(|keep| keep == key)
+        // A checkout's directory marks its clones' disk, and goes after it.
+        let work = self.root.join("work");
+        let gone: Vec<_> = slots(&work)
+            .into_iter()
+            .filter(|key| !keys.contains(key))
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        let home = self.vm_home.clone();
+        tokio::spawn(async move {
+            for key in gone {
+                let disk = gb_environment::contract::clone_volume(&key);
+                match runtime::remove_volume(&home, &disk).await {
+                    Ok(()) => {
+                        remove_storage(&work.join(key));
+                    }
+                    Err(error) => tracing::warn!("cannot remove unused member clones: {error}"),
+                }
+            }
         });
     }
 
@@ -143,14 +160,6 @@ fn slots(root: &Path) -> Vec<String> {
         .collect()
 }
 
-fn retain(root: &Path, keep: impl Fn(&str) -> bool) {
-    for key in slots(root) {
-        if !keep(&key) {
-            remove_storage(&root.join(key));
-        }
-    }
-}
-
 fn remove_storage(path: &Path) -> bool {
     if let Err(error) = std::fs::remove_dir_all(path)
         && error.kind() != std::io::ErrorKind::NotFound
@@ -159,11 +168,6 @@ fn remove_storage(path: &Path) -> bool {
         return false;
     }
     true
-}
-
-fn build_cache(root: &Path, key: &str) -> anyhow::Result<PathBuf> {
-    anyhow::ensure!(valid_key(key), "invalid member build cache key");
-    Ok(root.join("build-cache").join(key).join("sccache"))
 }
 
 fn valid_key(key: &str) -> bool {
@@ -186,8 +190,9 @@ async fn prepare(
     stage: &mut PreparationFailure,
     snapshots: &mut BTreeSet<String>,
 ) -> anyhow::Result<Option<PreparationState>> {
-    let caches = root.join("build-cache");
-    let existing: BTreeSet<_> = slots(&caches).into_iter().collect();
+    use gb_environment::contract::{SCCACHE_VOLUME_PREFIX, sccache_volume};
+    // A cache made after this listing belongs to a member the status may not name yet.
+    let existing = runtime::volume_keys(home, SCCACHE_VOLUME_PREFIX).await;
     let status: Preparation = checked(api.member_request(reqwest::Method::GET, "preparation"))
         .await?
         .json()
@@ -197,18 +202,19 @@ async fn prepare(
         "member VM package version differs from runner"
     );
     if let Ok(_idle) = active.try_write() {
-        if let Some(keep) = &status.build_caches {
-            retain(&caches, |key| keep.contains(key) || !existing.contains(key));
-        }
-        let checkout_caches_removed = state.lock().unwrap().checkout_caches_removed;
-        if !checkout_caches_removed {
-            let work = root.join("work");
-            let mut removed = true;
-            for key in slots(&work) {
-                removed &= remove_storage(&work.join(key).join("sccache"));
+        match (&status.build_caches, existing) {
+            (Some(keep), Ok(existing)) => {
+                for key in existing.iter().filter(|key| !keep.contains(*key)) {
+                    if let Err(error) = runtime::remove_volume(home, &sccache_volume(key)).await {
+                        tracing::warn!("cannot remove unused member build cache: {error}");
+                    }
+                }
             }
-            state.lock().unwrap().checkout_caches_removed = removed;
+            (Some(_), Err(error)) => tracing::warn!("cannot list member build caches: {error}"),
+            (None, _) => {}
         }
+        // The build caches from before they moved to disks.
+        remove_storage(&root.join("build-cache"));
     }
     if !status.enabled {
         return Ok(None);
@@ -541,10 +547,22 @@ impl Worker {
         for (index, mount) in plan.mounts.into_iter().enumerate() {
             let src = files.staged.join(index.to_string());
             let capture = files.returned.join(index.to_string());
-            let (path, readonly) = match mount.source {
-                Source::Code => (package_at(&self.root), true),
-                Source::Checkout => (persistent.join("clones"), false),
-                Source::BuildCache => (build_cache(&self.root, &plan.build_cache)?, false),
+            let (path, volume, readonly) = match mount.source {
+                Source::Code => (Some(package_at(&self.root)), None, true),
+                // The checkout's directory marks its clones' disk.
+                Source::Checkout => {
+                    std::fs::create_dir_all(&persistent)?;
+                    let disk = gb_environment::contract::clone_volume(&plan.key);
+                    (None, Some(disk), false)
+                }
+                Source::BuildCache => {
+                    anyhow::ensure!(
+                        valid_key(&plan.build_cache),
+                        "invalid member build cache key"
+                    );
+                    let disk = gb_environment::contract::sccache_volume(&plan.build_cache);
+                    (None, Some(disk), false)
+                }
                 Source::Artifacts | Source::SessionDir | Source::SessionFile => {
                     if src.exists() {
                         std::fs::rename(src, &capture)?;
@@ -552,15 +570,18 @@ impl Worker {
                     if matches!(mount.source, Source::SessionDir) {
                         session_dirs.insert(index, capture.clone());
                     }
-                    (capture, false)
+                    (Some(capture), None, false)
                 }
-                Source::ReadOnly => (src, true),
-                Source::StandIn => (src, false),
+                Source::ReadOnly => (Some(src), None, true),
+                Source::StandIn => (Some(src), None, false),
             };
-            if !path.exists() {
-                std::fs::create_dir_all(&path)?;
+            if let Some(path) = path.as_ref().filter(|path| !path.exists()) {
+                std::fs::create_dir_all(path)?;
             }
             for (leaf, id) in mount.generated {
+                let path = path
+                    .as_ref()
+                    .context("generated tool state outside a directory")?;
                 let mut components = Path::new(&leaf).components();
                 anyhow::ensure!(
                     matches!(components.next(), Some(std::path::Component::Normal(_)))
@@ -571,9 +592,10 @@ impl Worker {
             }
             mounts.push(gb_environment::Mount {
                 guest: mount.at,
-                host: Some(path),
+                host: path,
                 readonly,
                 quota_mib: mount.quota_mib,
+                volume,
             });
         }
         let mut listeners = tokio::task::JoinSet::new();
@@ -986,12 +1008,13 @@ mod tests {
             "fixture",
         );
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let worker = Worker::new(root.path().into(), home);
-        let old_caches = ["1".repeat(64), "2".repeat(64)]
-            .map(|slot| root.path().join("work").join(slot).join("sccache"));
-        for old in &old_caches {
-            std::fs::create_dir_all(old).unwrap();
-        }
+        let worker = Worker::new(root.path().into(), home.clone());
+        let old_cache = root
+            .path()
+            .join("build-cache")
+            .join("1".repeat(64))
+            .join("sccache");
+        std::fs::create_dir_all(&old_cache).unwrap();
         let check_again = || worker.state.lock().unwrap().next_check = Some(Instant::now());
         async fn settled(worker: &Worker, api: &Api) -> Inventory {
             while worker.state.lock().unwrap().updating {
@@ -1042,18 +1065,18 @@ mod tests {
             assert_eq!(report.preparation, Some(PreparationState::Ready));
             assert_eq!(report.snapshots, BTreeSet::from([snapshot.clone()]));
 
+            use crate::runner_member::hub::tests::create_volumes;
+            use gb_environment::contract::{
+                CLONE_VOLUME_PREFIX, SCCACHE_VOLUME_PREFIX, clone_volume, sccache_volume,
+            };
             let kept_key = "a".repeat(64);
             let removed_key = "b".repeat(64);
-            let kept = build_cache(root.path(), &kept_key).unwrap();
-            let removed = build_cache(root.path(), &removed_key).unwrap();
-            assert!(kept.starts_with(root.path().join("build-cache")));
-            assert_ne!(kept, removed);
-            for old in &old_caches {
-                assert!(!old.exists());
-                assert!(old.parent().unwrap().is_dir());
-            }
-            std::fs::create_dir_all(&kept).unwrap();
-            std::fs::create_dir_all(&removed).unwrap();
+            assert!(!root.path().join("build-cache").exists());
+            create_volumes(
+                &home,
+                [sccache_volume(&kept_key), sccache_volume(&removed_key)],
+            )
+            .await;
 
             check_again();
             let report = worker.inventory(&api);
@@ -1065,7 +1088,7 @@ mod tests {
             assert_eq!(report.preparation, Some(PreparationState::Ready));
             assert_eq!(report.snapshots, BTreeSet::from([snapshot.clone()]));
             let keep = Preparation {
-                build_caches: Some(BTreeSet::from([kept_key])),
+                build_caches: Some(BTreeSet::from([kept_key.clone()])),
                 ..preparation.clone()
             };
             assert!(reply.send(Json(keep).into_response()).is_ok());
@@ -1073,8 +1096,23 @@ mod tests {
                 settled(&worker, &api).await.preparation,
                 Some(PreparationState::Ready)
             );
-            assert!(kept.is_dir());
-            assert!(!removed.exists());
+            let kept = BTreeSet::from([kept_key.clone()]);
+            let disks = |prefix| runtime::volume_keys(&home, prefix);
+            assert_eq!(disks(SCCACHE_VOLUME_PREFIX).await.unwrap(), kept);
+
+            // A checkout the Hub no longer keeps loses its clones' disk, and
+            // then its directory, which the inventory reports.
+            let work = root.path().join("work");
+            for key in [&kept_key, &removed_key] {
+                std::fs::create_dir_all(work.join(key).join("clones")).unwrap();
+            }
+            create_volumes(&home, [clone_volume(&kept_key), clone_volume(&removed_key)]).await;
+            worker.retain(vec![kept_key.clone()]);
+            while work.join(&removed_key).exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(work.join(&kept_key).is_dir());
+            assert_eq!(disks(CLONE_VOLUME_PREFIX).await.unwrap(), kept);
 
             let obsolete = "previous-custom-snapshot".to_owned();
             worker

@@ -63,6 +63,7 @@ libc = "0.2"
 
 [dev-dependencies]
 clap = { version = "4.6.7", features = ["derive", "env"] }
+gb-vm = { path = "../gb-vm", features = ["host"] }
 syn = { version = "2", features = ["full", "visit"] }
 tokio = { version = "1.53.3", features = ["test-util"] }
 x509-parser = "0.18"

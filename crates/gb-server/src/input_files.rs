@@ -102,6 +102,7 @@ impl InputFileStore {
                     host: Some(host),
                     readonly: true,
                     quota_mib: None,
+                    volume: None,
                 });
             }
             Ok(mounts)

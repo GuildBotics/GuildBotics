@@ -520,6 +520,7 @@ pub fn resolve_values(
             host: Some(checked),
             readonly: read_only || matches!(access, Access::Read),
             quota_mib: None,
+            volume: None,
         });
     }
     // A link inside another would be made in the host's directory.
@@ -877,36 +878,22 @@ pub fn managed_clone(workspace: &Path, person: &str, cwd: &Path) -> bool {
         })
 }
 
-/// Member checkouts are host-owned precise children of workspace state. This
-/// exception never opens state itself or any credential directory as cwd.
-pub fn working_directory(
-    workspace: &Path,
-    person: &str,
-    cwd: &Path,
-    denied: &[PathBuf],
-) -> Result<PathBuf, String> {
+/// A local command's working directory: an existing host directory outside
+/// every denied one.
+pub fn working_directory(cwd: &Path, denied: &[PathBuf]) -> Result<PathBuf, String> {
     let cwd = gb_base::host_path::directory(cwd, false).map_err(|e| e.to_string())?;
-    let managed = managed_clone(workspace, person, &cwd);
-    if managed {
-        let state = workspace.join(".guildbotics");
-        let remaining: Vec<_> = denied.iter().filter(|p| **p != state).cloned().collect();
-        validate_source(&cwd, &remaining, true, false)
-    } else {
-        validate_source(&cwd, denied, true, false)
-    }
+    validate_source(&cwd, denied, true, false)
 }
 
 /// A copy cannot turn a covering read-only mount into a writable directory.
 /// Every nested mount is excluded from both copying and writing back.
 pub fn copy_plan(
-    workspace: &Path,
-    person: &str,
     cwd: &Path,
     access: &Resolved,
     mounts: &[Mount],
     lock: PathBuf,
 ) -> Result<crate::worktree::Copy, String> {
-    let source = working_directory(workspace, person, cwd, &access.denied)?;
+    let source = working_directory(cwd, &access.denied)?;
     if access
         .grants
         .iter()
@@ -1021,15 +1008,8 @@ pub fn received_plan(
     {
         return Err("Client copy overlaps a server mount".into());
     }
-    let clones = workspace.join(".guildbotics/local/clones").join(person);
-    if clones.exists() {
-        let checked = validate_source(&clones, &access.denied, false, false)?;
-        mounts.push(Mount {
-            guest: spelled(&checked)?,
-            host: Some(checked),
-            readonly: read_only,
-            quota_mib: Some(CLONE_QUOTA_MIB),
-        });
+    if !read_only {
+        mounts.push(clone_mount(workspace, person)?);
     }
     mounts.retain(|m| m.guest != guest);
     let mut excluded = vec![".guildbotics".into()];
@@ -1043,6 +1023,7 @@ pub fn received_plan(
         host: None,
         readonly: false,
         quota_mib: (!read_only).then_some(CLONE_QUOTA_MIB),
+        volume: None,
     });
     let copy = if read_only {
         if upload.is_some() {
@@ -1067,15 +1048,59 @@ pub fn received_plan(
     })
 }
 
-/// The write budget of the member's clone mount and the disk capacity of a
-/// private working copy: a full Rust workspace build exceeds the runtime's
-/// default, including when a command builds inside a received copy.
+/// The disk capacity of a private working copy: a full Rust workspace build
+/// exceeds the runtime's default when a command builds inside a received copy.
 pub const CLONE_QUOTA_MIB: u32 = 16 * 1024;
 
-/// Where a member's writable commands keep sccache's compilation results,
-/// so the member's next clone reuses its dependencies' compilation. One per
-/// workspace and member: a result one member's command wrote never reaches
-/// another member's build.
+/// The capacity of the named disk with a member's clones at one place: all
+/// of them with their build outputs. The host keeps only what the disk's
+/// files use, so the capacity is the most they may grow to.
+pub const CLONE_VOLUME_MIB: u32 = 256 * 1024;
+
+/// The digest of a member's directory on the Hub, which names the workspace
+/// and the member: the key of its clones' or build cache's named disk.
+pub fn volume_key(path: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(path.to_string_lossy().as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The named disk with the clones of a place: a runner's checkout key, the
+/// slot of the Hub's checkout moved from a runner, or the [`volume_key`] of
+/// the member's Hub clones.
+pub fn clone_volume(key: &str) -> String {
+    format!("{CLONE_VOLUME_PREFIX}{key}")
+}
+pub const CLONE_VOLUME_PREFIX: &str = "gb-member-clones-";
+
+/// The named disk with a member's sccache directory: the [`volume_key`] of
+/// [`sccache_dir`].
+pub fn sccache_volume(key: &str) -> String {
+    format!("{SCCACHE_VOLUME_PREFIX}{key}")
+}
+pub const SCCACHE_VOLUME_PREFIX: &str = "gb-member-sccache-";
+
+/// A writable command's clones: the named disk of the member's Hub clones,
+/// at their guest path. A read-only command has none: a disk is attached to
+/// one microVM at a time, and the member's writing command may hold it.
+fn clone_mount(workspace: &Path, person: &str) -> Result<Mount, String> {
+    let clones = workspace.join(".guildbotics/local/clones").join(person);
+    Ok(Mount {
+        guest: spelled(&clones)?,
+        host: None,
+        readonly: false,
+        quota_mib: Some(CLONE_VOLUME_MIB),
+        volume: Some(clone_volume(&volume_key(&clones))),
+    })
+}
+
+/// Where a member's writable commands find sccache's compilation results,
+/// so the member's next clone reuses its dependencies' compilation: the
+/// guest path of the member's [`sccache_volume`]. One per workspace and
+/// member: a result one member's command wrote never reaches another
+/// member's build.
 pub fn sccache_dir(workspace: &Path, person: &str) -> PathBuf {
     workspace
         .join(".guildbotics/local/build-cache")
@@ -1083,9 +1108,8 @@ pub fn sccache_dir(workspace: &Path, person: &str) -> PathBuf {
         .join("sccache")
 }
 
-/// What a run may add to the member's sccache directory: more than the
-/// image's `SCCACHE_CACHE_SIZE`, so even a run that fills the whole cache
-/// stays within it (the runtime's default is no more than the cache).
+/// The capacity of the member's sccache disk: more than the image's
+/// `SCCACHE_CACHE_SIZE`, so a full cache still fits.
 pub const SCCACHE_QUOTA_MIB: u32 = 8 * 1024;
 
 pub struct Plan {
@@ -1106,16 +1130,8 @@ pub fn plan(
     let cwd = gb_base::host_path::directory(cwd, read_only).map_err(|e| e.to_string())?;
     let guest = spelled(&cwd)?;
     mounts.retain(|m| m.guest != guest || m.host.is_some());
-    let clones = workspace.join(".guildbotics/local/clones").join(person);
-    let managed = managed_clone(workspace, person, &cwd);
-    if clones.exists() {
-        let checked = validate_source(&clones, &access.denied, false, false)?;
-        let mount = Mount {
-            guest: spelled(&checked)?,
-            host: Some(checked),
-            readonly: read_only,
-            quota_mib: Some(CLONE_QUOTA_MIB),
-        };
+    if !read_only {
+        let mount = clone_mount(workspace, person)?;
         if !mounts.iter().any(|m| m.guest == mount.guest) {
             mounts.push(mount);
         }
@@ -1128,10 +1144,10 @@ pub fn plan(
     if !read_only && covering.is_some_and(|m| m.readonly) {
         return Err("The working directory is inside a read-only grant".into());
     }
-    let copy = if read_only || managed || covering.is_some() {
+    let copy = if read_only || covering.is_some() {
         None
     } else {
-        Some(copy_plan(workspace, person, &cwd, access, &mounts, lock)?)
+        Some(copy_plan(&cwd, access, &mounts, lock)?)
     };
     if copy.is_some() || (read_only && !mounts.iter().any(|m| m.guest == guest)) {
         mounts.push(Mount {
@@ -1139,6 +1155,7 @@ pub fn plan(
             host: None,
             readonly: false,
             quota_mib: (!read_only).then_some(CLONE_QUOTA_MIB),
+            volume: None,
         });
     }
     mounts.sort_by_key(|mount| Path::new(&mount.guest).components().count());
@@ -1353,6 +1370,7 @@ mod frozen_tests {
             guest: "/work".into(),
             readonly: true,
             quota_mib: None,
+            volume: None,
         };
         assert!(
             reject_windows_temp_mounts(&[mount(Some(source.clone()))], true, Some(&local)).is_err()
@@ -1855,7 +1873,8 @@ mod client_tests {
                     guest: "/c/Users".into(),
                     host: Some("/hub/code".into()),
                     readonly: true,
-                    quota_mib: None
+                    quota_mib: None,
+                    volume: None,
                 }]
             )
             .is_err()

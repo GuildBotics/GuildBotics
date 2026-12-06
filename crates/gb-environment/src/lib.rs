@@ -43,16 +43,21 @@ pub use runtime::load_image;
 #[cfg(feature = "vm")]
 pub use runtime::placed_files;
 
-/// One mount: a bound host directory or a private directory.
+/// One mount: a bound host directory, a private directory, or a named disk
+/// that outlives the microVM.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mount {
     pub guest: String,
     pub host: Option<PathBuf>,
     pub readonly: bool,
-    /// The write budget of a bound directory, or the capacity of a private
-    /// disk, in MiB. Without it, binds use the runtime's 4 GiB default and
-    /// private directories use tmpfs.
+    /// The write budget of a bound directory, or the capacity of a private or
+    /// named disk, in MiB. Without it, binds use the runtime's 4 GiB default
+    /// and private directories use tmpfs.
     pub quota_mib: Option<u32>,
+    /// The runtime's name of a disk the next microVM finds as this one left
+    /// it. It holds the member's clones and build cache: on a disk, a file
+    /// operation stays inside the microVM instead of crossing to the host.
+    pub volume: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -277,6 +282,17 @@ pub fn launch(
     session: &Session,
 ) -> Result<Launch, Failure> {
     let mut shape = shape(host, workspace, command, language)?;
+    // A checkout the Hub took over from a runner keeps its clones on a disk
+    // of its own, which goes away with the checkout.
+    if let Some((_, slot)) = session.guest_process.location() {
+        for mount in &mut shape.mounts {
+            if let Some(volume) = &mut mount.volume
+                && volume.starts_with(contract::CLONE_VOLUME_PREFIX)
+            {
+                *volume = contract::clone_volume(slot);
+            }
+        }
+    }
     let resolved_dir =
         tempfile::tempdir().map_err(|e| Failure::Runtime(Sentence::Text(e.to_string())))?;
     let resolved_path = resolved_dir.path().join("resolved.json");
@@ -290,6 +306,7 @@ pub fn launch(
         host: Some(resolved_dir.path().into()),
         readonly: true,
         quota_mib: None,
+        volume: None,
     });
     shape.mounts.extend(session.mounts.clone());
     shape.env.extend(session.env.clone());
@@ -379,6 +396,7 @@ pub fn shape(
         host: Some(checked_directory(&host.package)?),
         readonly: true,
         quota_mib: None,
+        volume: None,
     }];
     if command.access.read_only {
         mounts.push(Mount {
@@ -386,6 +404,7 @@ pub fn shape(
             host: None,
             readonly: false,
             quota_mib: None,
+            volume: None,
         });
     }
     let registered = device::registered_workspaces(&host.data)
@@ -409,6 +428,7 @@ pub fn shape(
             host: Some(command.cwd.clone()),
             readonly: false,
             quota_mib: None,
+            volume: None,
         });
     }
     mounts.extend(access.grants.clone());
@@ -418,16 +438,13 @@ pub fn shape(
         None
     } else {
         let dir = contract::sccache_dir(workspace, &command.person_id);
-        gb_base::host_path::open_directory(&dir, true)
-            .map_err(|e| Failure::Command(Sentence::Text(e.to_string())))?;
-        let dir = contract::validate_source(&dir, &access.denied, false, false)
-            .map_err(|e| Failure::Command(Sentence::Text(e)))?;
         let guest = guest_path(&dir)?;
         mounts.push(Mount {
             guest: guest.clone(),
-            host: Some(dir),
+            host: None,
             readonly: false,
             quota_mib: Some(contract::SCCACHE_QUOTA_MIB),
+            volume: Some(contract::sccache_volume(&contract::volume_key(&dir))),
         });
         Some(guest)
     };
@@ -591,6 +608,7 @@ fn inspected_mounts(
                     host: Some(checked),
                     readonly: true,
                     quota_mib: None,
+                    volume: None,
                 },
             ));
         }
