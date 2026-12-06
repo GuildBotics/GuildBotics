@@ -49,6 +49,8 @@ pub struct Api {
     pub(crate) usage_runner: std::sync::Mutex<Option<crate::environment::UsageRunner>>,
     #[cfg(test)]
     pub(crate) login_runner: std::sync::Mutex<Option<crate::tool_login::browser::LoginRunner>>,
+    #[cfg(test)]
+    pub(crate) manual_runner: std::sync::Mutex<Option<crate::commands::ManualRunner>>,
     selection: std::sync::RwLock<Arc<Selected>>,
     /// Read while work for the selected workspace is admitted, and written
     /// while another workspace is selected, so that none is admitted for a
@@ -58,9 +60,8 @@ pub struct Api {
     /// backend and service reach in process.
     pub branvil: Arc<std::sync::OnceLock<branvil::api::DataApi>>,
     pub events: Arc<crate::events::EventBus>,
-    /// The one manual run that writes, by its trace, while it runs.
     pub(crate) command_results: crate::commands::Results,
-    pub(crate) manual: Arc<std::sync::Mutex<Option<String>>>,
+    pub(crate) manual: crate::commands::ManualSlot,
     pub inputs: crate::input_files::InputFileStore,
     pub auth: Arc<ServerAuth>,
     /// This run of the server, so a screen sees a restart.
@@ -128,11 +129,13 @@ impl Api {
             usage_runner: Default::default(),
             #[cfg(test)]
             login_runner: Default::default(),
+            #[cfg(test)]
+            manual_runner: Default::default(),
             selection: std::sync::RwLock::new(Arc::new(selected)),
             switching: Arc::default(),
             branvil,
             events,
-            manual: Arc::default(),
+            manual: Default::default(),
             command_results: Default::default(),
             inputs,
             auth: Arc::new(auth),
@@ -495,6 +498,12 @@ routes!(
         get,
         "/commands/runs/{id}",
         crate::commands::result
+    ),
+    (
+        OwnerOrConsent,
+        post,
+        "/commands/runs/{id}/cancel",
+        crate::commands::cancel
     ),
     (
         OwnerOrConsent,
@@ -1555,6 +1564,7 @@ mod tests {
             ("get", "/clients/{target}/binary"),
             ("post", "/commands/run"),
             ("get", "/commands/runs/{id}"),
+            ("post", "/commands/runs/{id}/cancel"),
             ("get", "/member/redaction-keys"),
             ("post", "/member/run"),
             ("post", "/member/plan"),

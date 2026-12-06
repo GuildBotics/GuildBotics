@@ -619,8 +619,13 @@ impl Worker {
             interrupted: CancellationToken::new(),
         };
         let (acknowledge, acknowledgement) = tokio::sync::oneshot::channel();
-        let vm =
-            runtime::run_with_capture(&boot, &process, &commands, &command_stop, async |reply| {
+        let vm = runtime::run_with_capture(
+            &boot,
+            &process,
+            &commands,
+            &command_stop,
+            || true,
+            async |reply| {
                 let result = files
                     .send_result(generated, reply, language, relay, acknowledgement, stop)
                     .await;
@@ -629,7 +634,8 @@ impl Worker {
                         "cli.server.member_runner_interrupted",
                     ))
                 })
-            });
+            },
+        );
         let bridge = serve_until_finished(
             &commands,
             relay,

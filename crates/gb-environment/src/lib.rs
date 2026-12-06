@@ -193,6 +193,58 @@ pub struct Session {
     pub ports: Vec<u16>,
 }
 
+/// Arbitrates a user cancellation against the run's final result or write-back.
+#[cfg(feature = "host")]
+#[derive(Default)]
+pub struct RunCancellation {
+    cancelled: tokio_util::sync::CancellationToken,
+    finishing: std::sync::Mutex<bool>,
+}
+
+#[cfg(feature = "host")]
+impl RunCancellation {
+    pub fn cancel(&self) -> bool {
+        let finishing = self.finishing.lock().unwrap();
+        if *finishing {
+            return false;
+        }
+        self.cancelled.cancel();
+        true
+    }
+
+    pub async fn cancelled(&self) {
+        self.cancelled.cancelled().await;
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.is_cancelled()
+    }
+
+    /// Once write-back or finalization starts, cancellation can no longer win.
+    pub fn finish(&self) -> bool {
+        let mut finishing = self.finishing.lock().unwrap();
+        if self.cancelled.is_cancelled() {
+            return false;
+        }
+        *finishing = true;
+        true
+    }
+
+    pub async fn until_finished<T>(
+        cancellation: Option<&Self>,
+        run: impl std::future::Future<Output = T>,
+    ) -> Option<T> {
+        let Some(cancellation) = cancellation else {
+            return Some(run.await);
+        };
+        tokio::select! {
+            biased;
+            () = cancellation.cancelled() => None,
+            result = run => cancellation.finish().then_some(result),
+        }
+    }
+}
+
 /// Runs `command` of the workspace `workspace` in a microVM of its own, which
 /// is gone when this returns, and says how the command ended.
 #[cfg(feature = "host")]
@@ -202,6 +254,7 @@ pub async fn run(
     command: Command,
     on_warning: impl Fn(Sentence),
     session: &Session,
+    cancellation: Option<&RunCancellation>,
 ) -> Result<CommandReply, Failure> {
     let device = device::read(host, workspace).await;
     if let Some(refusal) = device.refusal {
@@ -248,6 +301,7 @@ pub async fn run(
             cancelled: Default::default(),
             interrupted: command.interrupted.clone(),
         },
+        || cancellation.is_none_or(RunCancellation::finish),
         // The microVM goes on running the member window's processes until
         // the writes it accepted before the entry ended have settled.
         async |reply| {

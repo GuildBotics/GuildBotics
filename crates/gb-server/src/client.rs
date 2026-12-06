@@ -494,18 +494,39 @@ pub async fn resume_command(id: &str) -> anyhow::Result<String> {
     collect_command(&owner, id, language, &data).await
 }
 
+/// Cancel an active writable manual run on the selected server.
+pub async fn cancel_command(id: &str) -> anyhow::Result<String> {
+    let language = language().await;
+    validate_run_id(id, language)?;
+    let (owner, data, _) = command_server(language).await?;
+    let answer = owner
+        .post(&format!("/commands/runs/{id}/cancel"), None, Some(TIMEOUT))
+        .await?;
+    if let Some(receipt) = answer["request_id"].as_str() {
+        validate_run_id(receipt, language)?;
+        writeback::remove(&data, receipt)?;
+    }
+    Ok(i18n::t(language, "cli.run.cancelled", &[("id", id)]))
+}
+
+fn validate_run_id(id: &str, language: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !matches!(id, "" | "." | "..")
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-'),
+        i18n::t(language, "cli.run.invalid_id", &[])
+    );
+    Ok(())
+}
+
 async fn collect_command(
     owner: &OwnerClient,
     id: &str,
     language: &str,
     data: &Path,
 ) -> anyhow::Result<String> {
-    anyhow::ensure!(
-        id.bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-')
-            && !id.is_empty(),
-        i18n::t(language, "cli.run.invalid_id", &[])
-    );
+    validate_run_id(id, language)?;
     let saved = writeback::load(data, id)?;
     loop {
         let response = checked(

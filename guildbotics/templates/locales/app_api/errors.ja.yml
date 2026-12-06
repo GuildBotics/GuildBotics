@@ -11,6 +11,7 @@ ja:
   cli_agent_usage_failed: "%{label} の利用レートを取得できませんでした。原因はまだ特定できていません。対象ツールの設定で再確認するか、エラー詳細を開いてください。"
   command_workspace_changing: "サーバーのワークスペースを切り替えています。完了後にもう一度実行してください。"
   command_cancelled: "サービスまたはサーバーが止まったため、実行を取り消しました。どこまで進んだかは実行の記録で確かめられます。"
+  command_cancelled_by_user: "要求により実行を取り消しました。どこまで進んだかは実行の記録で確かめられます。"
   # errors.en.yml と 1 key = 1 文で対応する。片方だけの変更は
   # tests/guildbotics/app_api/test_api_error_messages.py が検出する。
   unauthorized: "有効なセッションまたはトークンがありません。サーバーのマシンで `guildbotics open` を実行して開き直してください。"
@@ -56,6 +57,10 @@ ja:
   invalid_ticket_timeline_range: "チケットタイムラインの開始は終了より前である必要があります。"
   config_not_found: "GuildBotics の設定がありません。先に config init を実行してください。"
   command_already_running: "別のコマンドがすでに実行中です。"
+  command_already_running_with_id: "コマンドが実行中です（ID: %{id}）。取り消すには guildbotics run --cancel %{id} を実行してください。"
+  command_run_not_active: "その ID に該当する書き込み可能な手動実行はありません。"
+  command_run_finishing: "実行は終了処理に入っているため、取り消せません。"
+  command_run_cancel_forbidden: "この実行を取り消せるのは、実行を開始した CLI の認可または Hub のオーナーです。"
   command_file_not_found:
     unknown: "コマンドファイルが見つかりません: '%{file_id}'。"
     escapes: "コマンドのパスが共有ルートの外を指しています: '%{relative}'。"

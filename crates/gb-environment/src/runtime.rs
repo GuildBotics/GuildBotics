@@ -439,6 +439,7 @@ pub async fn run_once(
         process,
         &crate::guest_process::Channel::new(),
         &Stop::default(),
+        || true,
         async |reply| reply,
     )
     .await
@@ -453,6 +454,7 @@ pub async fn run_with_capture<T>(
     process: &Process<'_>,
     channel: &crate::guest_process::Channel,
     stop: &Stop,
+    begin_write_back: impl FnOnce() -> bool,
     settle: impl AsyncFnOnce(Result<gb_wire::CommandReply, Failure>) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     let cancelled = &stop.cancelled;
@@ -558,13 +560,7 @@ pub async fn run_with_capture<T>(
                     1024 * 1024 * 1024,
                 )
                 .await?;
-                if copy.upload.is_some() {
-                    *copy.returned.0.lock().unwrap() = Some(changes);
-                } else {
-                    crate::worktree::write_back_async(copy, &copied, &changes)
-                        .await
-                        .map_err(Failure::Command)?;
-                }
+                return_worktree(copy, &copied, changes, begin_write_back).await?;
             }
             Ok(())
         })
@@ -573,6 +569,27 @@ pub async fn run_with_capture<T>(
     let settled = settle_before_stopping(ran, settle, guest, &stopped).await;
     sandbox.close().await;
     settled
+}
+
+async fn return_worktree(
+    copy: &crate::worktree::Copy,
+    copied: &[u8],
+    changes: Vec<u8>,
+    begin_write_back: impl FnOnce() -> bool,
+) -> Result<(), Failure> {
+    if !begin_write_back() {
+        return Err(Failure::Command(Sentence::key(
+            "app_api.errors.command_cancelled_by_user",
+        )));
+    }
+    if copy.upload.is_some() {
+        *copy.returned.0.lock().unwrap() = Some(changes);
+        Ok(())
+    } else {
+        crate::worktree::write_back_async(copy, copied, &changes)
+            .await
+            .map_err(Failure::Command)
+    }
 }
 
 /// Settles the command's reply while `guest` still runs the host's
@@ -827,6 +844,49 @@ where
 #[cfg(test)]
 mod command_tests {
     use super::*;
+
+    #[cfg(feature = "host")]
+    #[tokio::test]
+    async fn cancelling_before_write_back_leaves_the_host_copy_untouched() {
+        let root = tempfile::tempdir().unwrap();
+        let copy = crate::worktree::Copy::new(
+            root.path().to_owned(),
+            "/work".into(),
+            vec![],
+            root.path().join("lock"),
+        )
+        .unwrap();
+        let changes = br#"{"path":"new-file","content":"b2s="}"#.to_vec();
+        let cancellation = crate::RunCancellation::default();
+        assert!(cancellation.cancel());
+        assert!(
+            return_worktree(&copy, b"", changes.clone(), || cancellation.finish())
+                .await
+                .is_err()
+        );
+        assert!(!root.path().join("new-file").exists());
+        let uploaded = crate::worktree::Copy::received(
+            "/work".into(),
+            std::sync::Arc::new(crate::worktree::transfer::Upload::capture(&copy).unwrap()),
+            Default::default(),
+        );
+        assert!(
+            return_worktree(&uploaded, b"", changes.clone(), || cancellation.finish())
+                .await
+                .is_err()
+        );
+        assert!(uploaded.returned.0.lock().unwrap().is_none());
+
+        let cancellation = crate::RunCancellation::default();
+        return_worktree(&copy, b"", changes, || {
+            assert!(cancellation.finish());
+            assert!(!cancellation.cancel());
+            true
+        })
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(root.path().join("new-file")).unwrap(), b"ok");
+    }
 
     #[tokio::test]
     async fn only_successful_command_replies_write_back() {

@@ -2637,7 +2637,10 @@ pub(crate) mod tests {
         runtime.config = Some(config.clone());
         // A save after the run read the configuration does not reach it.
         std::fs::write(&workflow, "---\nbrain: none\n---\nSaved later.\n").unwrap();
-        runtime.manual_ticket(|trace| trace).await.unwrap();
+        runtime
+            .manual_ticket(None, |trace| trace, |_| {})
+            .await
+            .unwrap();
         let (path, held) = driver.ran.lock().unwrap()[0].clone();
         assert!(path.starts_with(config.path()), "{}", path.display());
         assert_eq!(held, "---\nbrain: none\n---\nAs read.\n");
@@ -4712,7 +4715,7 @@ pub(crate) mod tests {
             .lock()
             .unwrap()
             .push_back(crate::dispatcher::DispatchFailure::Cancelled);
-        let _ = runtime.manual_ticket(|trace| trace).await;
+        let _ = runtime.manual_ticket(None, |trace| trace, |_| {}).await;
         driver
             .failures
             .lock()
