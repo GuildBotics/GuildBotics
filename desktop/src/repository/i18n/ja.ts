@@ -57,7 +57,6 @@ export const ja: Record<MessageKey, string> = {
   "release.error.release_tag_exists": "この名前のタグはすでにあります。別の名前にしてください。",
   "release.error.release_pipeline_invalid":
     "既定ブランチの .guildbotics-ci.toml が不正なため、リリースのルールがわかりません。",
-  "pull.conflicts": "衝突したファイル：{{files}}",
   "markdown.ticket": "チケット",
   "markdown.pull": "プルリクエスト",
   "common.loading": "読み込み中…",
@@ -201,7 +200,6 @@ export const ja: Record<MessageKey, string> = {
   "pull.onRevision": "対象",
   "pull.olderRevision": "古いrevision",
   "pull.reviewingRevision": "このレビューの対象head",
-  "pull.reviewSubmitted": "レビューを送信しました。",
   "pull.headMoved":
     "{{sha}} を読み込んだ後にheadが移動したため、何も記録されていません。PRを再読み込みしたので、新しいheadをレビューしてください。",
   "pull.otherActions": "PRの操作",
@@ -223,6 +221,7 @@ export const ja: Record<MessageKey, string> = {
   "thread.resolve": "解決にする",
   "thread.unresolve": "未解決に戻す",
 
+  "landing.viewConditions": "着地の条件を見る",
   "landing.badge.publishing": "{{host}}へ送信中",
   "landing.badge.owner_publish": "{{host}}へ公開してください",
   "landing.badge.host_checks": "{{host}}のチェック中",
@@ -310,6 +309,7 @@ export const ja: Record<MessageKey, string> = {
   "landing.statement.comment": "{{author}} のコメント",
   "landing.statement.review": "{{author}} のレビュー",
   "landing.statement.thread": "{{author}} のスレッドのコメント",
+  "merge.revisions": "マージ対象のコミット",
   "merge.title": "マージ",
   "merge.approvals": "承認：{{count}} / {{required}}",
   "merge.expected": "マージ対象（head / base）：",
@@ -334,6 +334,8 @@ export const ja: Record<MessageKey, string> = {
   "files.status.modified": "変更",
   "files.status.renamed": "名前変更",
 
+  "ci.unavailable": "取得できません",
+  "ci.notLoaded": "未取得",
   "ci.label": "CI",
   "ci.passing": "成功",
   "ci.failing": "失敗",

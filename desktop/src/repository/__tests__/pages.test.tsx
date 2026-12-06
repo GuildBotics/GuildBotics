@@ -255,6 +255,49 @@ describe("pages", () => {
     expect(screen.getByRole("button", { name: "New workspace" })).toBeInTheDocument();
   });
 
+  it("distinguishes pending, unrequested and absent checks on open pull requests", async () => {
+    const base = "/api/v1/repos/acme/demo/pulls";
+    const pulls = Array.from({ length: 31 }, (_, i) =>
+      pull({
+        number: i + 1,
+        label: `!${i + 1}`,
+        url: `/workspaces/acme/repos/demo/pulls/${i + 1}`,
+        updated_at: new Date(Date.UTC(2026, 9, 31 - i)).toISOString(),
+      }),
+    );
+    const response = json(200, { head_sha: pulls[0].head_sha, checks: [], checks_expected: false });
+    let resolveChecks!: (result: typeof response) => void;
+    const pending = new Promise<typeof response>((resolve) => {
+      resolveChecks = resolve;
+    });
+    const fake = fakeApi({
+      ...SHELL,
+      "GET /api/v1/repos": page([repo("acme/demo")]),
+      [`GET ${base}`]: page(pulls),
+      ...Object.fromEntries(
+        pulls.map(({ number }) => [
+          `GET ${base}/${number}/checks`,
+          number === 1 ? () => pending : response,
+        ]),
+      ),
+    });
+    renderApp("/workspaces/acme/pulls");
+    const table = await screen.findByRole("table", { name: "Pull requests" });
+    const ciCell = (number: number) =>
+      within(
+        within(table).getByRole("row", { name: `acme/demo !${number} Fix login` })
+          .children[4] as HTMLElement,
+      );
+    expect(ciCell(1).getByText("Loading…")).toBeInTheDocument();
+    expect(await ciCell(2).findByText("no checks")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Load more pull requests" }));
+    await within(table).findByRole("row", { name: "acme/demo !31 Fix login" });
+    expect(ciCell(31).getByText("Not loaded")).toBeInTheDocument();
+    expect(fake.calls("GET", `${base}/31/checks`)).toHaveLength(0);
+    resolveChecks(response);
+    expect(await ciCell(1).findByText("no checks")).toBeInTheDocument();
+  });
+
   it("lists the pull requests of the workspace's repositories, newest first, and narrows them to one repository", async () => {
     const older = pull({ updated_at: "2026-10-13T10:00:00.000Z" });
     const newer = pull({

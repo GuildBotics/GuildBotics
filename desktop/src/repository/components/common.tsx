@@ -587,7 +587,7 @@ export function CommentView({
   return (
     <article
       {...target}
-      className={notice ? "comment notice" : "comment"}
+      className="comment"
       id={comment.id}
       aria-label={notice ? t("comment.notice") : undefined}
     >
@@ -615,6 +615,7 @@ export function ComposeForm({
   onSubmit,
   pending,
   error,
+  feedback,
   hint,
   actions,
   trailing,
@@ -626,6 +627,7 @@ export function ComposeForm({
   onSubmit: (body: string) => Promise<unknown>;
   pending: boolean;
   error?: unknown;
+  feedback?: ReactNode;
   hint?: ReactNode;
   actions?: (body: string, clear: () => void) => ReactNode;
   trailing?: (body: string, clear: () => void) => ReactNode;
@@ -653,13 +655,14 @@ export function ComposeForm({
         attachTo={attachTo}
         onUploading={setUploading}
       />
-      {error ? <ErrorMessage error={error} /> : null}
       <Group justify="flex-end" gap="xs" mt="xs">
         {hint && (
           <Text size="xs" c="dimmed" mr="auto">
             {hint}
           </Text>
         )}
+        {error ? <ErrorMessage error={error} /> : null}
+        {feedback}
         {actions?.(body, clear)}
         <Button
           type="submit"
