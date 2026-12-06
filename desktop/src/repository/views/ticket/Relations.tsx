@@ -203,13 +203,16 @@ function RelationList({
         </Text>
       )}
       {refs.map((r) => (
-        <Group key={r.url} gap={6} wrap="nowrap" align="flex-start">
+        <Group key={r.url} gap="xxs" wrap="nowrap">
           <Anchor
             component={TicketLink}
             repo={r.repository}
             ticketKey={r.key}
             size="sm"
-            style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}
+            truncate
+            flex={1}
+            miw={0}
+            title={`${labelOf(r, ticket)} ${r.title}`}
           >
             {labelOf(r, ticket)} {r.title}
           </Anchor>

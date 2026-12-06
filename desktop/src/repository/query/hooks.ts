@@ -1,7 +1,13 @@
 // Query hooks: one per resource the views show. Views never call the API
 // client for reads directly.
 
-import { QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  QueryClient,
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useMemo } from "react";
 import { ApiError } from "../../api/client";
 import * as api from "../api/endpoints";
@@ -242,12 +248,14 @@ export const usePublishPreview = (repo: string, number: number, enabled = true) 
     enabled,
   });
 
-export const useChecks = (repo: string, number: number, enabled = true) =>
-  useQuery({
+export const checkOptions = (repo: string, number: number) =>
+  queryOptions({
     queryKey: keys.pullPart(repo, number, "checks"),
     queryFn: () => api.pulls.checks(repo, number),
-    enabled,
   });
+
+export const useChecks = (repo: string, number: number, enabled = true) =>
+  useQuery({ ...checkOptions(repo, number), enabled });
 
 export const useJob = (repo: string, id: string, enabled = true) =>
   useQuery({

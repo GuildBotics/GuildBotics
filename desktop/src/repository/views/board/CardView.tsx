@@ -1,8 +1,16 @@
 import { PullStateIcon } from "../pull/PullStateBadge";
-import { ActionIcon, Menu, Text, Tooltip, useMenuContext } from "@mantine/core";
+import {
+  ActionIcon,
+  Group,
+  Menu,
+  Text,
+  Tooltip,
+  VisuallyHidden,
+  useMenuContext,
+} from "@mantine/core";
 import { useClipboard } from "@mantine/hooks";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, Trash2 } from "lucide-react";
+import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
+import { Check, CircleX, Copy, Tag, Trash2, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
@@ -17,11 +25,9 @@ import {
 } from "../../components/common";
 import { CheckSlot, PeopleItems, type Person as PersonChoice } from "../../components/PeoplePicker";
 import { type Translate, useT } from "../../i18n";
-import { useChecks, useMemberKinds } from "../../query/hooks";
+import { checkOptions, useMemberKinds } from "../../query/hooks";
 import { useDeleteTicket } from "../ticket/useDeleteTicket";
-import { Link } from "../../router/Router";
 import { href, routeOfUrl } from "../../router/routes";
-import { PostMergeStatusBadge } from "../pull/PostMergeStatus";
 import { relationRefusal } from "../ticket/Relations";
 import { TicketLink } from "../ticket/TicketLink";
 import { CI_TONE, rollup } from "./ordering";
@@ -32,14 +38,16 @@ const CI_BUDGET = 30;
 /** How long a menu keeps "copied" on screen before it closes. */
 const COPIED_MS = 1500;
 
+const PULL_STATES = ["open", "merged", "closed"] as const;
+const pullState = (pull: PullSummary) => (pull.merged ? "merged" : pull.state);
+
 /** Keep head checks within the budget first, then load post-merge checks. */
 export function ciUrlsOf(cards: Card[]): Set<string> {
   const urls = new Set<string>();
   for (const state of ["open", "merged"]) {
     for (const card of cards) {
       for (const pull of card.pull_requests) {
-        const actual = pull.merged ? "merged" : pull.state;
-        if (actual === state && routeOfUrl(pull.url)?.name === "pull") {
+        if (pullState(pull) === state && routeOfUrl(pull.url)?.name === "pull") {
           urls.add(pull.url);
           if (urls.size === CI_BUDGET) return urls;
         }
@@ -67,38 +75,91 @@ export function moveRefusal(err: unknown, card: Card, t: Translate): Notice {
   };
 }
 
-function PullBadges({ pull, loadChecks }: { pull: PullSummary; loadChecks: boolean }) {
+function PullCounts({ pulls, loadChecks }: { pulls: PullSummary[]; loadChecks: Set<string> }) {
   const t = useT();
-  const route = routeOfUrl(pull.url);
-  const isPull = route?.name === "pull";
-  const checks = useChecks(
-    isPull ? route.repo : "",
-    isPull ? route.number : 0,
-    isPull && loadChecks,
-  );
-  const state = pull.merged ? "merged" : pull.state;
-  const data = loadChecks && !checks.isError ? checks.data : undefined;
-  const verification = state === "merged" ? data?.post_merge_checks?.status : null;
-  const headStatus = state === "open" && data ? rollup(data) : null;
+  const counts = { open: 0, merged: 0, closed: 0 };
+  const checked = pulls.flatMap((pull) => {
+    counts[pullState(pull)]++;
+    if (!loadChecks.has(pull.url) || pullState(pull) === "closed") return [];
+    const route = routeOfUrl(pull.url);
+    return route?.name === "pull" ? [{ pull, route }] : [];
+  });
+  const checks = useQueries({
+    queries: checked.map(({ route }) => checkOptions(route.repo, route.number)),
+  });
+  const problems = checked.flatMap(({ pull, route }, index) => {
+    const query = checks[index];
+    if (query.isError || !query.data) return [];
+    const merged = pull.merged;
+    const status = merged ? query.data.post_merge_checks?.status : rollup(query.data);
+    if (status !== "failing" && status !== "not_registered") return [];
+    return [
+      {
+        pull,
+        status,
+        url: merged ? href.pullVerification(route.repo, route.number) : pull.url,
+        reason: merged
+          ? t("ci.postMergeStatus", { status: t(`ci.${status}`) })
+          : `${t("ci.label")}: ${t(`ci.${status}`)}`,
+      },
+    ];
+  });
+  const problem = problems.find(({ status }) => status === "failing") ?? problems[0];
+
   return (
-    <li className="card-row">
-      <ReferenceBadge
-        url={pull.url}
-        icon={<PullStateIcon state={state} />}
-        reference={pull.label}
-        state={t(`pull.state.${state}`)}
-      />
-      {headStatus && (
-        <StateBadge tone={CI_TONE[headStatus]}>
-          {t("ci.label")}: {t(`ci.${headStatus}`)}
-        </StateBadge>
+    <>
+      {PULL_STATES.filter((state) => counts[state] > 0).map((state) => {
+        const name = t("board.pullCount", {
+          state: t(`pull.state.${state}`),
+          count: counts[state],
+        });
+        return (
+          <Group
+            key={state}
+            component="span"
+            gap="xxs"
+            wrap="nowrap"
+            flex="none"
+            fz="xs"
+            c="dimmed"
+            role="img"
+            aria-label={name}
+            title={name}
+          >
+            <PullStateIcon state={state} />
+            {counts[state]}
+          </Group>
+        );
+      })}
+      {problem && (
+        <span className="card-problem">
+          <ReferenceBadge
+            url={problem.url}
+            icon={
+              problem.status === "failing" ? <CircleX size={14} /> : <TriangleAlert size={14} />
+            }
+            reference={`${problem.pull.label} ${problem.pull.title}`}
+            state={problem.reason}
+            tone={CI_TONE[problem.status]}
+          />
+        </span>
       )}
-      {verification && isPull && (
-        <Link to={href.pullVerification(route.repo, route.number)}>
-          <PostMergeStatusBadge status={verification} />
-        </Link>
+      {problems.length > 1 && (
+        <MoreItems
+          count={problems.length - 1}
+          description={t("board.morePullProblems", { count: problems.length - 1 })}
+        />
       )}
-    </li>
+    </>
+  );
+}
+
+function MoreItems({ count, description }: { count: number; description: string }) {
+  return (
+    <Text span size="xs" c="dimmed" title={description} style={{ whiteSpace: "nowrap" }}>
+      <span aria-hidden>+{count}</span>
+      <VisuallyHidden>{description}</VisuallyHidden>
+    </Text>
   );
 }
 
@@ -395,19 +456,19 @@ export function CardView({
           {card.title}
         </TicketLink>
       </p>
-      <div className="card-row">
+      <div className="card-row card-summary">
         {card.labels.length > 0 && (
-          <ul
-            className="card-row"
-            aria-label={t("ticket.labels")}
-            style={{ listStyle: "none", margin: 0, padding: 0 }}
-          >
-            {card.labels.map((l) => (
-              <li key={l}>
-                <StateBadge>{l}</StateBadge>
-              </li>
-            ))}
-          </ul>
+          <div className="card-row card-labels" role="group" aria-label={t("ticket.labels")}>
+            <StateBadge tone="info" title={card.labels[0]} leftSection={<Tag size={14} />}>
+              {card.labels[0]}
+            </StateBadge>
+            {card.labels.length > 1 && (
+              <MoreItems
+                count={card.labels.length - 1}
+                description={t("board.moreLabels", { count: card.labels.length - 1 })}
+              />
+            )}
+          </div>
         )}
         {assignee ? (
           // A card is narrow, so the assignee is an avatar whose name shows in its description.
@@ -422,17 +483,15 @@ export function CardView({
           assigneeMenu
         )}
       </div>
-      {card.pull_requests.length > 0 && (
-        <ul
-          className="card-row"
-          aria-label={t("ticket.linkedPulls")}
-          style={{ listStyle: "none", margin: 0, padding: 0 }}
-        >
-          {card.pull_requests.map((p) => (
-            <PullBadges key={p.url} pull={p} loadChecks={loadChecks.has(p.url)} />
-          ))}
-        </ul>
-      )}
+      <div className="card-row card-summary" role="group" aria-label={t("ticket.linkedPulls")}>
+        {card.pull_requests.length > 0 ? (
+          <PullCounts pulls={card.pull_requests} loadChecks={loadChecks} />
+        ) : (
+          <Text span size="xs" c="dimmed" truncate>
+            {t("board.noPulls")}
+          </Text>
+        )}
+      </div>
       {assign.isError && <ErrorMessage error={assign.error} />}
       {children}
     </article>

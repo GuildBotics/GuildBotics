@@ -410,6 +410,10 @@ describe("ticket view", () => {
       renderApp("/workspaces/acme/repos/demo/tickets/1");
       const select = await screen.findByRole("combobox", { name: "Repository" });
       expect(select).toHaveValue("acme/demo");
+      expect(select.closest(".page-meta")).toBeInTheDocument();
+      for (const value of screen.queryAllByText("acme/demo", { exact: true })) {
+        expect(value).not.toBeVisible();
+      }
       await user.click(select);
       expect((await screen.findAllByRole("option")).map((o) => o.textContent)).toEqual([
         "acme/demo",
@@ -439,6 +443,20 @@ describe("ticket view", () => {
       await waitFor(() =>
         expect(screen.getByRole("combobox", { name: "Repository" })).toHaveValue("acme/other"),
       );
+    });
+
+    it("shows the repository as a value when there is nowhere to move the ticket", async () => {
+      fakeApi(
+        ticketRoutes({
+          [`GET ${TICKET}`]: json(200, card("1", "new")),
+          "GET /api/v1/repos": json(200, { items: [REPO], next_cursor: null }),
+        }),
+      );
+      renderApp("/workspaces/acme/repos/demo/tickets/1");
+      expect(
+        (await screen.findByText("acme/demo", { exact: true })).closest(".page-meta"),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("combobox", { name: "Repository" })).not.toBeInTheDocument();
     });
 
     it("shows a ticket opened at the address it moved from at its new address", async () => {

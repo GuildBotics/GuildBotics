@@ -155,32 +155,68 @@ describe("task flow cards", () => {
       }),
     );
     const { client } = renderApp("/workspaces/acme/task-flow");
-    expect(await screen.findByRole("link", { name: "!3 Open" })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: /!3 Fix CI: failing/ })).toHaveAttribute(
       "href",
       "/workspaces/acme/repos/demo/pulls/3",
     );
-    expect(await screen.findByText("CI: failing")).toBeInTheDocument();
     merged = true;
     act(() => applyChange({ kind: "pull", path: "acme/demo", id: "3" }, client));
-    expect(await screen.findByRole("link", { name: "!3 Merged" })).toBeInTheDocument();
-    expect(
-      await screen.findByRole("link", { name: "Post-merge verification: pending" }),
-    ).toHaveAttribute("href", "/workspaces/acme/repos/demo/pulls/3#post-merge-checks");
-    expect(screen.queryByText("CI: failing")).not.toBeInTheDocument();
+    expect(await screen.findByLabelText("Merged: 1")).toBeInTheDocument();
+    const issue = () => screen.queryByRole("link", { name: /!3 Fix/ });
+    await waitFor(() => expect(issue()).not.toBeInTheDocument());
     const checkChanged = () =>
       act(() => applyChange({ kind: "check", path: "acme/demo", id: "merge-commit" }, client));
     status = "failing";
     checkChanged();
-    expect(await screen.findByText("Post-merge verification: failing")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("link", { name: /!3 Fix Post-merge verification: failing/ }),
+    ).toHaveAttribute("href", "/workspaces/acme/repos/demo/pulls/3#post-merge-checks");
     status = "passing";
     checkChanged();
-    expect(await screen.findByText("Post-merge verification: passing")).toBeInTheDocument();
-    expect(screen.queryByText("Post-merge verification: pending")).not.toBeInTheDocument();
-    status = null;
-    checkChanged();
-    await waitFor(() =>
-      expect(screen.queryByText(/Post-merge verification:/)).not.toBeInTheDocument(),
+    await waitFor(() => expect(issue()).not.toBeInTheDocument());
+  });
+
+  it("counts linked pull requests and bounds named problems and labels", async () => {
+    const pull = (number: number, state: "open" | "closed", merged = false) => ({
+      url: `${window.location.origin}/workspaces/acme/repos/demo/pulls/${number}`,
+      label: `!${number}`,
+      title: `Change ${number}`,
+      state,
+      merged,
+      updated_at: "",
+    });
+    fakeApi(
+      flowRoutes({
+        "GET /api/v1/workspaces/acme/board/cards": json(200, {
+          items: [
+            card("1", "ready", {
+              labels: ["bug", "docs", "interface"],
+              pull_requests: [
+                pull(3, "open"),
+                pull(4, "open"),
+                pull(5, "closed", true),
+                pull(6, "closed"),
+              ],
+            }),
+          ],
+          next_cursor: null,
+        }),
+        "GET /api/v1/repos/acme/demo/pulls/4/checks": json(200, CHECKS),
+        "GET /api/v1/repos/acme/demo/pulls/5/checks": json(200, { ...CHECKS, checks: [] }),
+      }),
     );
+    renderApp("/workspaces/acme/task-flow");
+    const summary = within(await screen.findByRole("group", { name: "Pull requests" }));
+    for (const count of ["Open: 2", "Merged: 1", "Closed: 1"]) {
+      expect(summary.getByLabelText(count)).toBeInTheDocument();
+    }
+    expect(await summary.findByRole("link", { name: /Change 3 CI: failing/ })).toBeInTheDocument();
+    expect(await summary.findByText("Other PRs needing attention: 1")).toBeInTheDocument();
+    expect(summary.getAllByRole("link")).toHaveLength(1);
+    const labels = within(screen.getByRole("group", { name: "Labels" }));
+    expect(labels.getByText("bug")).toBeInTheDocument();
+    expect(labels.getByText("Other labels: 2")).toBeInTheDocument();
+    expect(labels.queryByText("docs")).not.toBeInTheDocument();
   });
 
   it("renders cards from every page with their lane and PR checks", async () => {
