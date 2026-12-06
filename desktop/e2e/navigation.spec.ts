@@ -536,7 +536,7 @@ test("keeps warning feedback, page recovery, and entry guidance readable", async
         if (name === "shell-warnings-not-found" && width === 1024) {
           const session = await target.context().newCDPSession(target);
           try {
-            for (const type of ["protanopia", "deuteranopia", "achromatopsia"] as const) {
+            for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
               await session.send("Emulation.setEmulatedVisionDeficiency", { type });
               await screenshot(`-${type}`);
             }

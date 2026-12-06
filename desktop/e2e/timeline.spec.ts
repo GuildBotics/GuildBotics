@@ -184,7 +184,7 @@ for (const width of [1440, 1024]) {
       "CI",
       "GitHub checks",
     ]);
-    // The kind is told by the fill alone: an icon would be clipped on a short bar.
+    // The kind is told by the fill and the bar's name: an icon would be clipped on a short bar.
     await expect(memberBar).toHaveAttribute("data-kind", "work");
     await expect(memberBar.locator("svg")).toHaveCount(0);
     for (const [track, name] of [
@@ -269,7 +269,7 @@ for (const width of [1440, 1024]) {
       if (width === 1440) {
         const cdp = await page.context().newCDPSession(page);
         try {
-          for (const type of ["protanopia", "deuteranopia", "achromatopsia"] as const) {
+          for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
             await cdp.send("Emulation.setEmulatedVisionDeficiency", { type });
             await page.screenshot({
               ...screenshotOptions,

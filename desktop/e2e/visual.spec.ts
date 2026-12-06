@@ -135,7 +135,7 @@ for (const width of [1440, 1024]) {
           await expect(stopping).toHaveCSS("animation-name", "activity-pulse");
           await page.emulateMedia({ reducedMotion: "reduce" });
           const session = await page.context().newCDPSession(page);
-          for (const type of ["protanopia", "deuteranopia", "achromatopsia"] as const) {
+          for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
             await session.send("Emulation.setEmulatedVisionDeficiency", { type });
             await expect(stopping.locator("..")).toBeVisible();
             await expect(running).toBeVisible();
@@ -175,7 +175,7 @@ for (const width of [1440, 1024]) {
         await capture(screen);
         if (phase === "after" && width === 1024 && screen === "settings-notifications") {
           const session = await page.context().newCDPSession(page);
-          for (const type of ["protanopia", "deuteranopia", "achromatopsia"] as const) {
+          for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
             await session.send("Emulation.setEmulatedVisionDeficiency", { type });
             await capture(type);
           }
