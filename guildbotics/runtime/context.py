@@ -6,7 +6,6 @@ from typing import Any
 from pydantic import BaseModel
 
 from guildbotics.entities.team import Person, Team
-from guildbotics.loader.yaml.yaml_team_loader import YamlTeamLoader
 from guildbotics.runtime.brain import Brain
 from guildbotics.runtime.brain_factory import BrainFactory
 from guildbotics.runtime.chat_service import ChatService
@@ -27,33 +26,34 @@ class Context:
         self,
         integration_factory: IntegrationFactory,
         brain_factory: BrainFactory,
-        person: Person | None = None,
+        person: Person,
         message: str = "",
         *,
-        team: Team | None = None,
-        resolved_commands: dict[str, str] | None = None,
+        team: Team,
+        resolved_commands: dict[str, str],
         clone_paths: dict[str, str] | None = None,
     ):
         """
-        Initialize the context with the team the workspace's configuration
-        holds, read anew for every context.
+        Initialize the context of a command the host resolved.
         Args:
             integration_factory (IntegrationFactory): Factory for creating integrations.
             brain_factory (BrainFactory): Factory for creating brains.
-            person (Person | None): The current person in the context; a
-                placeholder until :meth:`clone_for` names one.
+            person (Person): The member the command runs as.
             message (str): The message or prompt associated with the context.
+            team (Team): The team the host resolved for the command.
+            resolved_commands (dict[str, str]): The commands the host
+                resolved, by name.
+            clone_paths (dict[str, str] | None): The member's clones, by
+                repository.
         """
         self.integration_factory = integration_factory
         self.brain_factory = brain_factory
         self.logger = get_logger()
-        self.team = team if team is not None else YamlTeamLoader().load()
+        self.team = team
         self.resolved_commands = resolved_commands
         self.clone_paths = dict(clone_paths or {})
         set_language(self.team.project.get_language_code())
-        self.person = person or Person(
-            person_id="default_person", name="Default Person"
-        )
+        self.person = person
         self.ticket_service: TicketService | None = None
         self.chat_service: ChatService | None = None
         self.code_hosting_service: CodeHostingService | None = None
@@ -68,24 +68,6 @@ class Context:
     @property
     def language_name(self) -> str:
         return self.team.project.get_language_name()
-
-    def clone_for(self, person: Person) -> Context:
-        """
-        Create a new context for a specific person.
-        Args:
-            person (Person): The person for whom the context is created.
-        Returns:
-            Context: A new context instance for the specified person.
-        """
-        return Context(
-            self.integration_factory,
-            self.brain_factory,
-            person,
-            self.pipe,
-            team=self.team if self.resolved_commands is not None else None,
-            resolved_commands=self.resolved_commands,
-            clone_paths=self.clone_paths,
-        )
 
     def get_brain(
         self, name: str, config: dict | None, class_resolver: ClassResolver | None

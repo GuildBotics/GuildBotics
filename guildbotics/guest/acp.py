@@ -12,6 +12,7 @@ channels it adds on top of the standard ones.
 from __future__ import annotations
 
 import asyncio
+from abc import abstractmethod
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from logging import getLogger
@@ -81,8 +82,7 @@ _STOP_REASONS = {
     ),
     "refusal": (AgentRuntimeErrorCategory.PROCESS, "{agent} refused the turn."),
 }
-#: Error identifiers every provider spells the same way. A subclass adds its
-#: own rate-limit identifiers through ``rate_limit_codes``.
+#: Error identifiers every provider spells the same way.
 _RATE_LIMIT_CODES = frozenset(
     {
         "rate_limit",
@@ -132,8 +132,6 @@ class AcpAdapterBase(JsonRpcAdapter):
     #: Private channels known to carry only peer UI state. They are counted so
     #: a change stays visible, but never sampled.
     known_extension_noise: frozenset[str] = frozenset()
-    #: Provider error identifiers, added to the shared sets above.
-    rate_limit_codes: frozenset[str] = frozenset()
     #: The catalog name of the tool, which names its provisioning and state.
     tool_name: str = ""
 
@@ -152,7 +150,6 @@ class AcpAdapterBase(JsonRpcAdapter):
         self._capabilities: dict[str, Any] = {}
         self._agent_version = ""
         self._auth_method = ""
-        self._active_session_id = ""
         self._unhandled: dict[str, dict[str, Any]] = {}
         self._tool_kinds: dict[str, str] = {}
         self._context_used = 0
@@ -186,121 +183,117 @@ class AcpAdapterBase(JsonRpcAdapter):
         conversation: ConversationRecord,
         emit: EventSink,
     ) -> AgentTerminalResult:
-        try:
-            async with turn_deadline(self.agent_label, self._timeout, self.interrupt):
-                await self._ensure_started(context, emit)
-                await self._prepare_turn(context)
-                self._warn_unusable_settings(context)
-                self._unhandled = {}
-                self._tool_kinds = {}
-                self._context_used = 0
-                self._context_size = 0
-                self._turn_rate_limit = {}
-                await publish(
-                    emit,
-                    AgentEvent(
-                        AgentEventKind.APPROVAL,
-                        "policy",
-                        approval="never",
-                        details=self._policy_details(context),
-                    ),
-                )
-                session_id = await self._resolve_session(context, conversation, emit)
-                conversation.provider_session_id = session_id
-                self._active_session_id = session_id
-                # The session is named before the prompt goes, so that the
-                # host holds its id even when the turn is stopped before any
-                # update arrives.
-                await publish(
-                    emit,
-                    AgentEvent(
-                        AgentEventKind.TURN,
-                        "session_ready",
-                        provider_session_id=session_id,
-                    ),
-                )
-                events: list[AgentEvent] = []
-                chunks = _AssistantBuffer()
-                usage: dict[str, int] = {}
-
-                async def record(event: AgentEvent) -> None:
-                    events.append(event)
-                    await publish(emit, event)
-
-                prompt_task = asyncio.create_task(
-                    self._transport.request(
-                        "session/prompt",
-                        {
-                            "sessionId": session_id,
-                            "prompt": [
-                                {
-                                    "type": "text",
-                                    "text": self._member_broker.prompt(prompt),
-                                }
-                            ],
-                        },
-                        # ACP answers session/prompt only when the turn ends, so a
-                        # per-request deadline would cut real work short. The whole turn
-                        # is bounded by the adapter's turn deadline instead.
-                        timeout=None,
-                    )
-                )
-                try:
-                    stop_reason = await self._consume_turn(
-                        prompt_task, session_id, record, chunks, usage
-                    )
-                    output = chunks.text().strip()
-                    if stop_reason == "end_turn" and output:
-                        # ACP has no terminal assistant update, but every adapter must
-                        # end a finished stream with the whole reply: the display layer
-                        # drops the per-chunk records once it arrives.
-                        await record(
-                            AgentEvent(
-                                AgentEventKind.ASSISTANT,
-                                "completed",
-                                message=output,
-                                provider_session_id=session_id,
-                            )
-                        )
-                except RpcError as exc:
-                    raise self._agent_error_from_rpc(exc) from exc
-                except asyncio.CancelledError:
-                    await self._end_cancelled_prompt(prompt_task, session_id, record)
-                    raise
-                finally:
-                    prompt_task.cancel()
-                    with suppress(asyncio.CancelledError, Exception):
-                        await prompt_task
-                    with suppress(Exception):
-                        await self._publish_extension_summary(emit, session_id)
-
-                if stop_reason != "end_turn":
-                    raise self._stop_reason_error(stop_reason)
-                if not output:
-                    raise AgentRuntimeError(
-                        AgentRuntimeErrorCategory.PROTOCOL,
-                        f"{self.agent_label} completed the turn without a terminal response.",
-                        rotate_session=True,
-                    )
-                if self._context_size > 0:
-                    usage["context_used_tokens"] = self._context_used
-                    usage["context_size_tokens"] = self._context_size
-                effective_model, effective_effort = self._effective_settings(context)
-                return AgentTerminalResult(
-                    output=output,
-                    events=tuple(events),
+        async with turn_deadline(self.agent_label, self._timeout, self.interrupt):
+            await self._ensure_started(context, emit)
+            await self._prepare_turn(context)
+            self._warn_unusable_settings(context)
+            self._unhandled = {}
+            self._tool_kinds = {}
+            self._context_used = 0
+            self._context_size = 0
+            self._turn_rate_limit = {}
+            await publish(
+                emit,
+                AgentEvent(
+                    AgentEventKind.APPROVAL,
+                    "policy",
+                    approval="never",
+                    details=self._policy_details(context),
+                ),
+            )
+            session_id = await self._resolve_session(context, conversation, emit)
+            conversation.provider_session_id = session_id
+            # The session is named before the prompt goes, so that the
+            # host holds its id even when the turn is stopped before any
+            # update arrives.
+            await publish(
+                emit,
+                AgentEvent(
+                    AgentEventKind.TURN,
+                    "session_ready",
                     provider_session_id=session_id,
-                    # ACP has no standard provider turn identifier; JSON-RPC request ids
-                    # are transport-local and must not be persisted as one.
-                    provider_turn_id="",
-                    finish_reason="completed",
-                    usage=usage,
-                    stderr=self._transport.stderr_text(),
-                    model=effective_model,
-                    effort=effective_effort,
+                ),
+            )
+            events: list[AgentEvent] = []
+            chunks = _AssistantBuffer()
+            usage: dict[str, int] = {}
+
+            async def record(event: AgentEvent) -> None:
+                events.append(event)
+                await publish(emit, event)
+
+            prompt_task = asyncio.create_task(
+                self._transport.request(
+                    "session/prompt",
+                    {
+                        "sessionId": session_id,
+                        "prompt": [
+                            {
+                                "type": "text",
+                                "text": self._member_broker.prompt(prompt),
+                            }
+                        ],
+                    },
+                    # ACP answers session/prompt only when the turn ends, so a
+                    # per-request deadline would cut real work short. The whole turn
+                    # is bounded by the adapter's turn deadline instead.
+                    timeout=None,
                 )
-        finally:
-            self._active_session_id = ""
+            )
+            try:
+                stop_reason = await self._consume_turn(
+                    prompt_task, session_id, record, chunks, usage
+                )
+                output = chunks.text().strip()
+                if stop_reason == "end_turn" and output:
+                    # ACP has no terminal assistant update, but every adapter must
+                    # end a finished stream with the whole reply: the display layer
+                    # drops the per-chunk records once it arrives.
+                    await record(
+                        AgentEvent(
+                            AgentEventKind.ASSISTANT,
+                            "completed",
+                            message=output,
+                            provider_session_id=session_id,
+                        )
+                    )
+            except RpcError as exc:
+                raise self._agent_error_from_rpc(exc) from exc
+            except asyncio.CancelledError:
+                await self._end_cancelled_prompt(prompt_task, session_id, record)
+                raise
+            finally:
+                prompt_task.cancel()
+                with suppress(asyncio.CancelledError, Exception):
+                    await prompt_task
+                with suppress(Exception):
+                    await self._publish_extension_summary(emit, session_id)
+
+            if stop_reason != "end_turn":
+                raise self._stop_reason_error(stop_reason)
+            if not output:
+                raise AgentRuntimeError(
+                    AgentRuntimeErrorCategory.PROTOCOL,
+                    f"{self.agent_label} completed the turn without a terminal response.",
+                    rotate_session=True,
+                )
+            if self._context_size > 0:
+                usage["context_used_tokens"] = self._context_used
+                usage["context_size_tokens"] = self._context_size
+            effective_model, effective_effort = self._effective_settings(context)
+            return AgentTerminalResult(
+                output=output,
+                events=tuple(events),
+                provider_session_id=session_id,
+                # ACP has no standard provider turn identifier; JSON-RPC request ids
+                # are transport-local and must not be persisted as one.
+                provider_turn_id="",
+                finish_reason="completed",
+                usage=usage,
+                stderr=self._transport.stderr_text(),
+                model=effective_model,
+                effort=effective_effort,
+            )
 
     async def _end_cancelled_prompt(
         self,
@@ -315,7 +308,6 @@ class AcpAdapterBase(JsonRpcAdapter):
         A turn that runs out of time or is interrupted for the server to stop
         ends here, before its provider is stopped.
         """
-        self._active_session_id = ""
         with suppress(Exception):
             await self._transport.notify("session/cancel", {"sessionId": session_id})
         try:
@@ -331,13 +323,6 @@ class AcpAdapterBase(JsonRpcAdapter):
                     details={"stop_reason": _stop_reason(response)},
                 )
             )
-
-    async def _cancel_turn(self) -> None:
-        if self._active_session_id:
-            with suppress(asyncio.CancelledError, Exception):
-                await self._transport.notify(
-                    "session/cancel", {"sessionId": self._active_session_id}
-                )
 
     async def _ensure_started(
         self, context: AgentExecutionContext, emit: EventSink
@@ -434,7 +419,7 @@ class AcpAdapterBase(JsonRpcAdapter):
                     f"{self.agent_label} returned no session id.",
                     rotate_session=True,
                 )
-            await self._publish_session_settings(session_id, context, result, emit)
+            await self._configure_session(session_id, context, result)
             return session_id
         session_id = conversation.provider_session_id
         params["sessionId"] = session_id
@@ -462,18 +447,8 @@ class AcpAdapterBase(JsonRpcAdapter):
                     details={"replayed_updates": replayed, "session_method": method},
                 ),
             )
-        await self._publish_session_settings(session_id, context, result, emit)
+        await self._configure_session(session_id, context, result)
         return session_id
-
-    async def _publish_session_settings(
-        self,
-        session_id: str,
-        context: AgentExecutionContext,
-        result: dict[str, Any],
-        emit: EventSink,
-    ) -> None:
-        for event in await self._configure_session(session_id, context, result):
-            await publish(emit, event)
 
     async def _consume_turn(
         self,
@@ -743,7 +718,6 @@ class AcpAdapterBase(JsonRpcAdapter):
                 {
                     "method": _APPROVAL_NOTIFICATION,
                     "params": {
-                        "sessionId": self._active_session_id,
                         "toolCall": as_dict(params.get("toolCall")).get("title", ""),
                         "outcome": outcome["outcome"],
                     },
@@ -794,7 +768,7 @@ class AcpAdapterBase(JsonRpcAdapter):
                 f"{self.product_label} authentication failed.",
                 details=details,
             )
-        if identifiers & (_RATE_LIMIT_CODES | self.rate_limit_codes):
+        if identifiers & _RATE_LIMIT_CODES:
             return AgentRuntimeError(
                 AgentRuntimeErrorCategory.RATE_LIMITED,
                 f"{self.agent_label} account rate limit is active.",
@@ -826,9 +800,9 @@ class AcpAdapterBase(JsonRpcAdapter):
 
     # --- provider hooks ------------------------------------------------------
 
+    @abstractmethod
     def _session_metadata(self) -> dict[str, Any]:
         """Provider extensions sent when creating or reopening a session."""
-        return {}
 
     async def _prepare_turn(self, context: AgentExecutionContext) -> None:
         """Prepare provider-specific services and state for this turn."""
@@ -840,31 +814,31 @@ class AcpAdapterBase(JsonRpcAdapter):
                 details={"agent_version": self._agent_version},
             )
 
+    @abstractmethod
     def _launch_argv(self, context: AgentExecutionContext) -> tuple[str, ...]:
         """The command line that starts this provider's ACP server."""
-        raise NotImplementedError
 
+    @abstractmethod
     def _policy_details(self, context: AgentExecutionContext) -> dict[str, Any]:
         """The boundary this turn runs under, as reported on the policy event."""
-        raise NotImplementedError
 
+    @abstractmethod
     async def _authenticate(self, result: dict[str, Any]) -> None:
         """Establish that the installed CLI has a usable non-interactive login."""
-        raise NotImplementedError
 
+    @abstractmethod
     async def _configure_session(
         self,
         session_id: str,
         context: AgentExecutionContext,
         result: dict[str, Any],
-    ) -> list[AgentEvent]:
+    ) -> None:
         """Apply this turn's settings to a freshly created or reloaded session.
 
         ``result`` is the ``session/new`` or ``session/load`` response. Providers
         may report the session's model and configuration there; others report
-        them during the turn. The events describe confirmed session settings.
+        them during the turn.
         """
-        return []
 
     async def _set_config_options(
         self, session_id: str, desired: dict[str, str], result: dict[str, Any]
@@ -884,6 +858,7 @@ class AcpAdapterBase(JsonRpcAdapter):
                 current = updated
         return current
 
+    @abstractmethod
     def _effective_settings(self, context: AgentExecutionContext) -> tuple[str, str]:
         """The model and effort the finished turn really ran with.
 
@@ -892,7 +867,6 @@ class AcpAdapterBase(JsonRpcAdapter):
         provider that can establish neither reports nothing, because an
         invented effective value is worse than an absent one.
         """
-        return "", ""
 
     def _decode_extension(
         self, update: dict[str, Any], session_id: str
@@ -904,9 +878,9 @@ class AcpAdapterBase(JsonRpcAdapter):
         )
         return []
 
+    @abstractmethod
     def _agent_version_of(self, result: dict[str, Any]) -> str:
         """The installed agent's version as reported by ``initialize``."""
-        return str(as_dict(result.get("agentInfo")).get("version", ""))
 
 
 class _AssistantBuffer:
@@ -938,14 +912,9 @@ def _event_kind_for_tool(tool_kind: str) -> AgentEventKind:
 
 
 def _content_text(value: Any) -> str:
-    if isinstance(value, str):
-        return value
-    if isinstance(value, dict):
-        text = value.get("text")
-        return text if isinstance(text, str) else ""
-    if isinstance(value, list):
-        return "".join(_content_text(item) for item in value)
-    return ""
+    """The text of an ACP content block; other blocks carry none."""
+    text = as_dict(value).get("text")
+    return text if isinstance(text, str) else ""
 
 
 def _stop_reason(response: Any) -> str:

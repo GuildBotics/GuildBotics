@@ -26,6 +26,7 @@ from typing import Any
 
 from pydantic import TypeAdapter
 
+from guildbotics.commands.registry import get_command_extensions
 from guildbotics.guest import entry
 from guildbotics.guest.host_client import HostClient
 from guildbotics.intelligences.agent_runtime.models import (
@@ -54,6 +55,7 @@ from guildbotics.intelligences.agent_runtime.wire import (
     SummaryEntry,
 )
 from guildbotics.intelligences.cli_agents import cli_agent_info
+from guildbotics.utils.fileio import get_template_path
 
 _RECORD = TypeAdapter(ConversationRecord)
 TOKEN = "window-token"
@@ -72,6 +74,22 @@ class Refused(Exception):
         super().__init__(message)
         self.category = category
         self.details = dict(details or {})
+
+
+class Turned(Exception):
+    """What a handler raises for the host to answer with ``status`` and the
+    bare ``body``, as the host turns away a call it does not read (one larger
+    than it takes: 413)."""
+
+    def __init__(self, status: int, body: bytes = b"") -> None:
+        super().__init__(status)
+        self.status = status
+        self.body = body
+
+
+class Gone(Exception):
+    """What a handler raises for the host to drop the call unanswered, as
+    a host that went away does."""
 
 
 @dataclass
@@ -106,6 +124,7 @@ class HostDouble:
         self.members: list[MemberRun] = []
         self.member_answers: list[tuple[tuple[str, ...], Any]] = []
         self.turn_env: dict[str, str] = {}
+        self.turn_files: dict[str, str] = {}
         self.refusal = ""
         self.evidence: list[dict[str, Any]] = []
         self.completed = False
@@ -129,7 +148,10 @@ class HostDouble:
         }
         self._lock = threading.Lock()
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._request_handler())
-        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        # Shutting down waits for the loop's next poll.
+        self._thread = threading.Thread(
+            target=self._server.serve_forever, args=(0.02,), daemon=True
+        )
         self._thread.start()
 
     @property
@@ -214,7 +236,7 @@ class HostDouble:
             "cwd": arguments["cwd"],
             "home": str(self.home),
             "mounts": {arguments["cwd"]: True},
-            "turn_files": {},
+            "turn_files": dict(self.turn_files),
             "member": {
                 "name": "guildbotics_member",
                 "url": "http://127.0.0.1:1/mcp",
@@ -307,6 +329,15 @@ class HostDouble:
                     host.calls.append((name, arguments))
                     try:
                         result = host._handlers[name](arguments)
+                    except Gone:
+                        self.close_connection = True
+                        return
+                    except Turned as exc:
+                        self.send_response(exc.status)
+                        self.send_header("Content-Length", str(len(exc.body)))
+                        self.end_headers()
+                        self.wfile.write(exc.body)
+                        return
                     except Refused as exc:
                         self._send(
                             400,
@@ -335,6 +366,31 @@ class HostDouble:
         return Handler
 
 
+def bundled_commands(language: str) -> dict[str, str]:
+    """The bundled commands, by name, as the host resolves them for a member
+    of a team in ``language``: by extension, then the team's language, then
+    English, then no language."""
+    root = get_template_path() / "commands"
+    extensions = get_command_extensions()
+    names = {
+        path.relative_to(root).with_name(path.name.split(".")[0]).as_posix()
+        for path in root.rglob("*")
+        if path.suffix in extensions and ".metadata" not in path.name
+    }
+    commands = {}
+    for name in names:
+        for extension in extensions:
+            found = [
+                root / f"{name}{variant}{extension}"
+                for variant in (f".{language}", ".en", "")
+                if (root / f"{name}{variant}{extension}").is_file()
+            ]
+            if found:
+                commands[name] = str(found[0])
+                break
+    return commands
+
+
 @dataclass
 class Guest:
     """A command's isolated environment, as the host boots it: what the host
@@ -350,6 +406,7 @@ class Guest:
     language: str = "en"
     brains: dict[str, dict[str, Any]] = field(default_factory=dict)
     commands: dict[str, str] = field(default_factory=dict)
+    clone_paths: dict[str, str] = field(default_factory=dict)
     inference_urls: dict[str, str] = field(default_factory=dict)
     inference_keys: dict[str, str] = field(default_factory=dict)
 
@@ -364,6 +421,9 @@ class Guest:
         self.workspace.mkdir(parents=True, exist_ok=True)
         self.command_dir = self.root / "commands"
         self.command_dir.mkdir(parents=True, exist_ok=True)
+        self.clone = self.root / "clones" / self.person_id
+        self.clone.mkdir(parents=True, exist_ok=True)
+        self.clone_paths.setdefault(self.person_id, str(self.clone))
 
     def ai_cli(self, slot: str, adapter: str, **definition: Any) -> None:
         """Resolve the brain slot ``slot`` to the AI CLI tool ``adapter``."""
@@ -385,6 +445,10 @@ class Guest:
         self.commands[name] = str(path)
         return path
 
+    def table(self) -> dict[str, str]:
+        """The commands the host resolved: the test's own over the bundled."""
+        return {**bundled_commands(self.language), **self.commands}
+
     def facts(self, **fields: Any) -> CommandFacts:
         return CommandFacts(
             **{
@@ -399,6 +463,11 @@ class Guest:
             }
         )
 
+    def environ(self, facts: CommandFacts | None = None) -> dict[str, str]:
+        """The environment of a process the host starts for ``facts``."""
+        self.boot(facts or self.facts())
+        return dict(os.environ)
+
     def boot(self, facts: CommandFacts) -> HostClient:
         """Set up the environment as the host boots it for ``facts``."""
         resolved = ResolvedGuest(
@@ -409,7 +478,8 @@ class Guest:
                 slot: ResolvedBrain.model_validate(brain)
                 for slot, brain in self.brains.items()
             },
-            commands=self.commands,
+            commands=self.table(),
+            clone_paths=self.clone_paths,
             inference_urls=self.inference_urls,
             inference_keys=self.inference_keys,
         )
@@ -429,14 +499,19 @@ class Guest:
         cwd: Path | None = None,
         invocation: Any = None,
         wants_result: bool = True,
+        child: bool = False,
+        serve: bool = False,
         **facts: Any,
     ) -> CommandReply:
         """Run the command ``name`` the host resolved, as the host asks the
-        environment to, and say how it ended."""
+        environment to, and say how it ended; as a subcommand a command
+        started by its name (``child``), when said; with ``serve``, as the
+        entry's process does, interrupted when the host sends it
+        ``SIGTERM``."""
         command_facts = self.facts(**facts)
         client = self.boot(command_facts)
         request = CommandRequest(
-            path=self.commands[name],
+            path=self.table()[name],
             name=name,
             args=list(args),
             cwd=(cwd or self.workspace).as_posix(),
@@ -444,4 +519,6 @@ class Guest:
             invocation=invocation,
             wants_result=wants_result,
         )
-        return await entry.run(request, command_facts, client)
+        if serve:
+            return await entry.serve(request, command_facts, client)
+        return await entry.run(request, command_facts, client, child=child)

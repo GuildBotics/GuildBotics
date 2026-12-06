@@ -26,9 +26,16 @@ def send(message):
     sys.stdout.write(json.dumps(message) + "\n")
     sys.stdout.flush()
 
+def resolve(each):
+    if isinstance(each, dict) and "reply_to" in each:
+        reply = {k: v for k, v in each.items() if k != "reply_to"}
+        return {"jsonrpc": "2.0", "id": asked[each["reply_to"]], **reply}
+    return each
+
 log({"argv": sys.argv[1:]})
 answers = SCENARIO["answers"]
 after = SCENARIO["after"]
+asked = {}
 for line in sys.stdin:
     try:
         message = json.loads(line)
@@ -38,19 +45,19 @@ for line in sys.stdin:
     log({"received": message})
     method = message.get("method")
     if method is None or "id" not in message:
-        for each in after.get(f"notified:{method}", []):
-            send(each)
-        continue
-    answer = answers.get(method, {"result": {}})
-    if isinstance(answer, list):
-        answer = answer.pop(0) if len(answer) > 1 else answer[0]
-    if answer.get("exit") is not None:
+        queued = after.get(f"notified:{method}", [])
+    else:
+        asked[method] = message["id"]
+        answer = answers.get(method, {"result": {}})
+        if isinstance(answer, list):
+            answer = answer.pop(0) if len(answer) > 1 else answer[0]
         sys.stderr.write(answer.get("stderr", ""))
         sys.stderr.flush()
-        sys.exit(answer["exit"])
-    if not answer.get("silent"):
-        send({"jsonrpc": "2.0", "id": message["id"], **answer})
-    queued = after.get(method, [])
+        if answer.get("exit") is not None:
+            sys.exit(answer["exit"])
+        if not answer.get("silent"):
+            send({"jsonrpc": "2.0", "id": message["id"], **answer})
+        queued = after.get(method, [])
     if queued and isinstance(queued[0], list):
         queued = queued.pop(0) if len(queued) > 1 else queued[0]
     for each in queued:
@@ -60,22 +67,31 @@ for line in sys.stdin:
             sys.stdout.write(each["raw"])
             sys.stdout.flush()
             continue
-        send(each)
+        if isinstance(each, dict) and "together" in each:
+            lines = [json.dumps(resolve(one)) + "\n" for one in each["together"]]
+            sys.stdout.write("".join(lines))
+            sys.stdout.flush()
+            continue
+        send(resolve(each))
 sys.stderr.write(SCENARIO.get("stderr", ""))
 sys.exit(SCENARIO.get("exit_code", 0))
 """
 
 _STREAM = r"""
-import json, sys
+import json, os, sys, time
 SCENARIO = json.loads(%(scenario)r)
 LOG = %(log)r
 with open(LOG, "a", encoding="utf-8") as file:
-    file.write(json.dumps({"argv": sys.argv[1:]}) + "\n")
+    file.write(json.dumps({"argv": sys.argv[1:], "pid": os.getpid()}) + "\n")
+    file.write(json.dumps({"env": dict(os.environ)}) + "\n")
     file.write(json.dumps({"stdin": sys.stdin.read()}) + "\n")
 for line in SCENARIO["lines"]:
     sys.stdout.write((line if isinstance(line, str) else json.dumps(line)) + "\n")
 sys.stdout.flush()
 sys.stderr.write(SCENARIO.get("stderr", ""))
+sys.stderr.flush()
+if SCENARIO.get("linger"):
+    time.sleep(3600)
 sys.exit(SCENARIO.get("exit_code", 0))
 """
 
@@ -90,9 +106,13 @@ def rpc_tool(
 ) -> str:
     """A JSON-RPC peer: ``answers`` by method (a response's ``result`` or
     ``error``; a list is answered in turn, its last one from then on;
-    ``{"exit": code}`` ends the peer instead), and the messages it sends
+    ``{"exit": code}`` ends the peer instead; an answer's ``stderr`` is
+    written to standard error first), and the messages it sends
     ``after`` answering a method (``notified:<method>`` after a
-    notification). It ends with ``stderr`` and ``exit_code`` when its input
+    notification). Among those, ``{"reply_to": method, "result": ...}``
+    answers the last request of ``method``, for one answered ``silent`` at
+    first; ``{"together": [...]}`` writes its messages in one write; and
+    ``"exit"`` ends the peer. It ends with ``stderr`` and ``exit_code`` when its input
     does."""
     scenario = {
         "answers": answers,
@@ -104,11 +124,23 @@ def rpc_tool(
 
 
 def stream_tool(
-    log: Path, lines: list[Any], *, stderr: str = "", exit_code: int = 0
+    log: Path,
+    lines: list[Any],
+    *,
+    stderr: str = "",
+    exit_code: int = 0,
+    linger: bool = False,
 ) -> str:
     """A tool that reads its input whole, writes ``lines`` (JSON values, or
-    raw text), then ``stderr``, and exits with ``exit_code``."""
-    scenario = {"lines": lines, "stderr": stderr, "exit_code": exit_code}
+    raw text), then ``stderr``, and exits with ``exit_code`` -- or, when it
+    ``linger``s, keeps running until it is ended. It logs its arguments, its
+    process id (``pid``) and its environment (``env``) too."""
+    scenario = {
+        "lines": lines,
+        "stderr": stderr,
+        "exit_code": exit_code,
+        "linger": linger,
+    }
     return _STREAM % {"scenario": json.dumps(scenario), "log": str(log)}
 
 

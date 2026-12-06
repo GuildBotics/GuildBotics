@@ -24,7 +24,7 @@ import yaml
 _PYPROJECT = Path(__file__).resolve().parents[2] / "pyproject.toml"
 _SHARED = tuple(
     "guildbotics." + name
-    for name in ("commands", "intelligences", "runtime", "loader", "entities", "utils")
+    for name in ("commands", "intelligences", "runtime", "entities", "utils")
 )
 _ALLOWED = ("guildbotics.guest", *_SHARED)
 _HOST_ONLY = {"fastapi", "keyring", "microsandbox", "uvicorn"}
@@ -222,14 +222,12 @@ def test_every_shared_package_is_used_inside_the_environment(graph) -> None:
     assert _unreached_shared_packages(graph) == []
 
     # Remove incoming edges to a package to exercise the failing case.
-    loader = {name for name in graph.modules if name.startswith("guildbotics.loader")}
-    for module in loader:
-        for importer in graph.find_modules_that_directly_import(module) - loader:
+    package = "guildbotics.intelligences.decisions"
+    modules = {name for name in graph.modules if name.startswith(package)}
+    for module in modules:
+        for importer in graph.find_modules_that_directly_import(module) - modules:
             graph.remove_import(importer=importer, imported=module)
-    assert _unreached_shared_packages(graph) == [
-        "guildbotics.loader",
-        "guildbotics.loader.yaml",
-    ]
+    assert _unreached_shared_packages(graph) == [package]
 
 
 def test_python_package_contains_no_host_entries():

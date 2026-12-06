@@ -22,8 +22,7 @@ async def judge_chat(context: Any, turn: Any) -> bool:
     from guildbotics.intelligences.effort import promote_effort
 
     client = command_window()
-    if client is None:
-        return True
+    assert client is not None
     from guildbotics.runtime.workflow_invocation import WORKFLOW_INVOCATION_KEY
 
     invocation = getattr(context, "shared_state", {}).get(WORKFLOW_INVOCATION_KEY)
@@ -106,34 +105,30 @@ async def judge_chat(context: Any, turn: Any) -> bool:
                 *(["--cursor", cursor] if cursor else []),
             )
             messages.extend(snapshot["messages"])
-            if source_cursor := turn.prompt.get("source_cursor"):
-                indexed = {
-                    message_position(
-                        datetime.fromisoformat(m["occurred_at"]), m["message_id"]
-                    ): m
-                    for m in messages
-                }
-                previous = sorted(key for key in indexed if key < source_cursor)
-                for key in previous[:-100]:
-                    del indexed[key]
-                messages = [indexed[key] for key in sorted(indexed)]
+            indexed = {
+                message_position(
+                    datetime.fromisoformat(m["occurred_at"]), m["message_id"]
+                ): m
+                for m in messages
+            }
+            previous = sorted(
+                key for key in indexed if key < turn.prompt["source_cursor"]
+            )
+            for key in previous[:-100]:
+                del indexed[key]
+            messages = [indexed[key] for key in sorted(indexed)]
             cursor = snapshot.get("next_cursor", "")
             if not cursor:
                 break
             if cursor in seen:
                 raise JudgmentIncomplete("The provider repeated a thread page.")
             seen.add(cursor)
-        if (
-            "source_snapshot" not in turn.prompt
-            or messages != turn.prompt["source_snapshot"]
-        ):
+        if messages != turn.prompt["source_snapshot"]:
             raise JudgmentIncomplete("The provider thread changed during judgment.")
         await current()
         if selection.route == "reaction-only":
-            if selection.reaction is None:
-                raise JudgmentIncomplete(
-                    "The reaction judgment has no target reaction."
-                )
+            # A reaction-only route always names its reaction.
+            assert selection.reaction is not None
             await member(
                 "chat",
                 "reaction",

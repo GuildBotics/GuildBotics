@@ -57,13 +57,10 @@ async def turn_deadline(
     Raises:
         AgentRuntimeError: ``timeout`` when the deadline passes.
     """
-    deadline = asyncio.timeout(timeout)
     try:
-        async with deadline:
+        async with asyncio.timeout(timeout):
             yield
     except TimeoutError as exc:
-        if not deadline.expired():
-            raise
         await interrupt()
         raise AgentRuntimeError(
             AgentRuntimeErrorCategory.TIMEOUT,

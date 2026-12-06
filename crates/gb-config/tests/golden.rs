@@ -1,7 +1,8 @@
-//! Commands resolve, declare, and run in their team as the Python version has
-//! them: `records/golden/commands.json`, which
-//! `tests/guildbotics/test_commands_golden.py` checks against the Python
-//! version.
+//! Commands resolve, declare, and run in their team as
+//! `records/golden/commands.json` has them. What a command declares is also
+//! what the Python guest parses, which
+//! `tests/guildbotics/test_commands_golden.py` checks; resolution and the
+//! team are the host's alone.
 
 use std::path::{Path, PathBuf};
 

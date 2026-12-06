@@ -109,36 +109,14 @@ def _agent_execution_context(kwargs: dict[str, Any]) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
-def _attempt(context: dict[str, Any]) -> int:
-    try:
-        return max(1, int(context.get("attempt") or 1))
-    except TypeError, ValueError:
-        return 1
-
-
-def _context_is_complete(context: dict[str, Any]) -> bool:
-    value = context.get("rebuild_context_complete", False)
-    if isinstance(value, bool):
-        return value
-    return str(value).strip().lower() in {"1", "true", "yes", "on"}
-
-
 def _thread_messages_before_current(context: dict[str, Any]) -> list[dict[str, Any]]:
-    try:
-        decoded = json.loads(str(context.get("rebuild_context") or "[]"))
-    except json.JSONDecodeError:
-        return []
-    if not isinstance(decoded, list):
-        return []
-    current_cursor = str(context.get("context_cursor") or "")
-    messages = [dict(item) for item in decoded if isinstance(item, dict)]
-    if current_cursor:
-        messages = [
-            message
-            for message in messages
-            if _cursor_is_before(str(message.get("timestamp") or ""), current_cursor)
-        ]
-    return messages
+    """The thread's messages the host gave the chat turn, before its cursor."""
+    current_cursor = str(context["context_cursor"])
+    return [
+        message
+        for message in json.loads(str(context.get("rebuild_context") or "[]"))
+        if _cursor_is_before(str(message.get("timestamp") or ""), current_cursor)
+    ]
 
 
 def _thread_context_input(
@@ -498,17 +476,13 @@ class CliAgentBrain(Brain):
             work_kind=facts.work_kind,
             work_identity=facts.work_identity,
         )
-        try:
-            policy = ResumePolicy(str(configured.get("resume_policy") or "fresh"))
-        except ValueError:
-            policy = ResumePolicy.FRESH
         context = AgentExecutionContext(
             person_id=self.person_id,
             run_id=facts.run_id,
             cwd=Path(cwd),
             conversation_key=key,
             trace_id=facts.trace_id,
-            resume_policy=policy,
+            resume_policy=ResumePolicy(configured.get("resume_policy") or "fresh"),
             context_cursor=str(configured.get("context_cursor") or ""),
             event_id=str(configured.get("event_id") or ""),
             model=model,
@@ -523,8 +497,8 @@ class CliAgentBrain(Brain):
             ),
             provider_options=dict(effort.provider_options),
             rebuild_context=str(configured.get("rebuild_context") or ""),
-            rebuild_context_complete=_context_is_complete(configured),
-            attempt=_attempt(configured),
+            rebuild_context_complete=bool(configured.get("rebuild_context_complete")),
+            attempt=int(configured.get("attempt") or 1),
             continuation_input=str(configured.get("continuation_input") or ""),
             participant_labels=str(configured.get("participant_labels") or ""),
         )
@@ -550,19 +524,13 @@ class CliAgentBrain(Brain):
         # ends with it, and a session outlives it by being resumed by id.
         adapter = create_native_adapter(adapter_name)
         try:
-            try:
-                conversation = store.resolve(
-                    context.conversation_key,
-                    context.resume_policy,
-                    model=context.model,
-                )
-            except LookupError as exc:
-                return CliAgentExecutionResult(
-                    stdout="",
-                    stderr=str(exc),
-                    returncode=1,
-                    error_category="session_unavailable",
-                )
+            # The host refuses a turn that must resume a conversation with no
+            # healthy session, and the command fails with the refusal.
+            conversation = store.resolve(
+                context.conversation_key,
+                context.resume_policy,
+                model=context.model,
+            )
 
             # The turn's resumable state goes to the host as soon as the
             # provider names a session the host does not hold, then as the
@@ -795,15 +763,10 @@ class CliAgentBrain(Brain):
             raise CliAgentExecutionError(
                 cli_agent=self._agent_name(result), result=result
             )
+        # A turn whose tool answered nothing has failed already: every adapter
+        # fails it.
         if result.returncode != 0:
             raise CliAgentExecutionError(cli_agent=self.cli_agent, result=result)
-        if not result.stdout:
-            detail = result.stderr or "no output"
-            raise CliAgentExecutionError(
-                cli_agent=self.cli_agent,
-                result=result,
-                message=f"AI CLI tool '{self.cli_agent}' produced no response: {detail}",
-            )
 
     def _request_entry(
         self, prompt: str, kwargs: dict[str, Any], effort: EffortDecision

@@ -189,7 +189,7 @@ class CodexAppServerAdapter(JsonRpcAdapter):
                         if event.kind is AgentEventKind.ASSISTANT and event.message:
                             if event.name == "delta":
                                 assistant_deltas.append(event.message)
-                            elif event.name == "completed":
+                            else:  # An agent message item, completed.
                                 assistant_final = event.message
                         if event.usage:
                             usage.update(event.usage)
@@ -216,9 +216,7 @@ class CodexAppServerAdapter(JsonRpcAdapter):
                             raise terminal_error
                         break
 
-                output = ("".join(assistant_deltas) or assistant_final).strip()
-                if not output:
-                    output = _terminal_output(events)
+                output = "".join(assistant_deltas).strip() or assistant_final.strip()
                 if finish_reason not in {"completed", "success"}:
                     category = (
                         AgentRuntimeErrorCategory.CANCELLED
@@ -364,15 +362,13 @@ class CodexAppServerAdapter(JsonRpcAdapter):
         ``settings`` has already been validated, so what it still names is what
         ``turn/start`` carries. A resumed thread keeps whatever the last
         ``turn/start`` imposed, so an omitted setting falls back to the value
-        the conversation last ran with. A thread that never had one imposed
-        runs on the catalog's advertised defaults: the entry Codex marks as the
-        default model, and the effective model's ``defaultReasoningEffort``.
+        the conversation last ran with; a fresh thread's conversation holds
+        none. A thread that never had one imposed runs on the catalog's
+        advertised defaults: the entry Codex marks as the default model, and
+        the effective model's ``defaultReasoningEffort``.
         """
-        model = str(settings.get("model", "") or "")
-        effort = str(settings.get("effort", "") or "")
-        if conversation.provider_session_id:
-            model = model or conversation.effective_model
-            effort = effort or conversation.effective_effort
+        model = str(settings.get("model", "") or "") or conversation.effective_model
+        effort = str(settings.get("effort", "") or "") or conversation.effective_effort
         catalog = await self._models()
         if not model:
             entry = _default_entry(catalog) or {}
@@ -601,7 +597,7 @@ def _sandbox_overrides(spec: TurnSpec) -> dict[str, Any]:
 
 
 def _config_arguments(overrides: dict[str, Any]) -> tuple[str, ...]:
-    """`-c key=value` pairs; values are TOML so tables and lists survive."""
+    """`-c key=value` pairs; values are TOML so tables survive."""
     arguments: list[str] = []
     for key, value in overrides.items():
         arguments.extend(("-c", f"{key}={_toml(value)}"))
@@ -611,14 +607,10 @@ def _config_arguments(overrides: dict[str, Any]) -> tuple[str, ...]:
 def _toml(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, str):
-        return json.dumps(value)
-    if isinstance(value, list):
-        return "[" + ", ".join(_toml(item) for item in value) + "]"
     if isinstance(value, dict):
         entries = ", ".join(f"{json.dumps(k)} = {_toml(v)}" for k, v in value.items())
         return "{" + entries + "}"
-    raise TypeError(f"Unsupported override value: {value!r}")
+    return json.dumps(value)
 
 
 def _decode_notification(method: str, params: dict[str, Any]) -> AgentEvent | None:
@@ -750,13 +742,6 @@ def _belongs_to_turn(params: dict[str, Any], thread_id: str, turn_id: str) -> bo
     return (not event_thread or event_thread == thread_id) and (
         not event_turn or not turn_id or event_turn == turn_id
     )
-
-
-def _terminal_output(events: list[AgentEvent]) -> str:
-    for event in reversed(events):
-        if event.kind is AgentEventKind.ASSISTANT and event.message:
-            return event.message.strip()
-    return ""
 
 
 def _item_text(item: dict[str, Any]) -> str:

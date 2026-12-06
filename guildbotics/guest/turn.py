@@ -22,8 +22,6 @@ from guildbotics.guest.host_client import (
 )
 from guildbotics.intelligences.agent_runtime.models import (
     AgentExecutionContext,
-    AgentRuntimeError,
-    AgentRuntimeErrorCategory,
 )
 from guildbotics.intelligences.agent_runtime.wire import (
     HostCallError,
@@ -171,18 +169,10 @@ class Turn:
 
 
 def turn_window() -> HostClient:
-    """The command's window to the host, which every AI CLI turn goes through.
-
-    Raises:
-        AgentRuntimeError: ``configuration`` outside a command's isolated
-            environment, where no AI CLI turn runs.
-    """
+    """The command's window to the host, which every AI CLI turn goes through:
+    a turn runs only inside a command, which the host starts with one."""
     client = command_window()
-    if client is None:
-        raise AgentRuntimeError(
-            AgentRuntimeErrorCategory.CONFIGURATION,
-            "An AI CLI turn runs only inside a command.",
-        )
+    assert client is not None
     return client
 
 
@@ -201,9 +191,9 @@ async def start_turn(
             gives the turn: the tool's state, its gateway, the broker's token.
 
     Raises:
-        AgentRuntimeError: ``configuration`` outside a command's environment,
-            or what the host refused the turn with (the tool not logged in
-            here, a working directory outside what the microVM mounted).
+        AgentRuntimeError: What the host refused the turn with (the tool
+            not logged in here, a working directory outside what the microVM
+            mounted).
     """
     client = turn_window()
     started = await client.begin_turn(

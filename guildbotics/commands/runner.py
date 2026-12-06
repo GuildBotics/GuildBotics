@@ -32,8 +32,7 @@ class CommandRunner:
             (:func:`~guildbotics.intelligences.agent_runtime.wire.admits`):
             a subcommand working anywhere else is refused.
         ledger: The host's run record, which an invocation driven until its
-            run records completion reads and reports to; without one it is
-            refused.
+            run records completion reads and reports to.
     """
 
     def __init__(
@@ -45,7 +44,7 @@ class CommandRunner:
         *,
         path: Path,
         mounts: Mapping[str, bool],
-        ledger: RunLedger | None = None,
+        ledger: RunLedger,
     ) -> None:
         context.set_invoker(self._invoke)
         self._ledger = ledger
@@ -114,10 +113,6 @@ class CommandRunner:
         if isinstance(execution_context, dict) and execution_context.get(
             "max_completion_attempts"
         ):
-            if self._ledger is None:
-                raise CommandError(
-                    f"'{name}' must record completion, but this run has no run ledger."
-                )
 
             async def _invoke_turn(
                 turn_context: dict[str, Any], parameters: dict[str, str]
