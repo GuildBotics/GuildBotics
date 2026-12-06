@@ -140,6 +140,39 @@ test("keeps warning bands at their content height on a long page and preserves t
     .toBeCloseTo(tall - 50, 0);
 });
 
+test("keeps paired service cards and their settings actions aligned", async ({ page }) => {
+  const patrol = panel(page, "Patrol commands");
+  const scheduled = panel(page, "Scheduled commands");
+  const events = panel(page, "Event triggers");
+  const workers = panel(page, "Member workers");
+  const editSettings = "Edit member settings";
+  const bottom = (locator: Locator) => locator.evaluate((el) => el.getBoundingClientRect().bottom);
+
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 1000 });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+      for (const [left, right] of [
+        [patrol, scheduled],
+        [events, workers],
+      ] as const) {
+        const leftBox = (await left.boundingBox())!;
+        const rightBox = (await right.boundingBox())!;
+        expect(leftBox.x + leftBox.width).toBeLessThan(rightBox.x);
+        expect(leftBox.y).toBeCloseTo(rightBox.y);
+        expect(leftBox.height).toBeCloseTo(rightBox.height);
+      }
+      expect(await bottom(patrol.getByRole("link", { name: editSettings }))).toBeCloseTo(
+        await bottom(scheduled.getByRole("link", { name: editSettings })),
+      );
+      expect(
+        await page.locator(".workspace").evaluate((el) => el.scrollWidth - el.clientWidth),
+      ).toBeLessThanOrEqual(1);
+    }
+  }
+});
+
 test("starts the events target, reaches running via real events, then stops", async ({ page }) => {
   await page.goto("/service");
   await expect(page.getByRole("heading", { name: "Service", exact: true })).toBeVisible();
@@ -164,14 +197,16 @@ test("starts the events target, reaches running via real events, then stops", as
   expect(response.status(), await response.text()).toBe(200);
 
   // The REAL backend reports the events unit running; the UI swaps Start for Stop
-  // and the events panel state badge reads "Running". The state badge lives in the
-  // panel title row (the "Stopped" field label below would otherwise collide).
+  // and the events card shows current activity alongside the saved setting.
   const stop = page.getByRole("button", { name: STOP_BUTTON });
   await expect(stop).toBeVisible({ timeout: 30_000 });
   await expect(eventsPanel.getByText("Running", { exact: true })).toBeVisible({
     timeout: 30_000,
   });
   // The disabled patrol target never reaches a running state.
+  const reset = eventsPanel.getByRole("button", { name: "Discard unprocessed messages" });
+  await expect(reset).toBeDisabled();
+  await expect(eventsPanel.getByText("Available only while the service is stopped.")).toBeVisible();
   await expect(patrolPanel.getByText("Running", { exact: true })).toHaveCount(0);
 
   const workerPanel = panel(page, "Member workers");
@@ -201,9 +236,8 @@ test("starts the events target, reaches running via real events, then stops", as
   // Stop and observe the runtime return to a stopped state driven by the backend.
   await stop.click();
   await expect(start).toBeVisible({ timeout: 30_000 });
-  await expect(eventsPanel.getByText("Stopped", { exact: true })).toBeVisible({
-    timeout: 30_000,
-  });
+  await expect(eventsPanel.getByText("Running", { exact: true })).toHaveCount(0);
+  await expect(reset).toBeEnabled();
 });
 
 async function captureScreens(
@@ -283,7 +317,7 @@ async function captureScreens(
         }
         if (screen === "members") {
           await expect(page.getByText("0 / 2 open PRs", { exact: true })).toBeVisible();
-          await expect(page.getByRole("meter", { name: /42%/ })).toBeVisible();
+          await expect(page.getByRole("meter")).toHaveCount(1);
           await expect(page.getByRole("meter", { name: /85%/ })).toBeVisible();
           // The row itself does nothing when pressed, so it keeps its background on hover.
           const memberRow = page.locator(".member-status-row").first();

@@ -49,7 +49,6 @@ export function MemberCell({
     : reading && (!current || refreshing)
       ? usageReadingStatus(reading, refreshing, current, t)
       : "";
-  const meterCount = status ? 2 : 3;
 
   return (
     <>
@@ -83,17 +82,25 @@ export function MemberCell({
             </div>
           </Group>
           <div className="member-status-readings">
-            {status && (
-              <Text size="xs" c="dimmed" truncate role="status">
-                {status}
-              </Text>
+            {limit ? (
+              <div role="status">
+                <StateBadge tone="warning" title={status}>
+                  {status}
+                </StateBadge>
+              </div>
+            ) : (
+              status && (
+                <Text size="xs" c="dimmed" truncate role="status">
+                  {status}
+                </Text>
+              )
             )}
             {reading && (
               <MemberUsageMeters
                 usage={reading}
                 current={current}
                 refreshing={refreshing}
-                maxWindows={meterCount}
+                compact
               />
             )}
           </div>
@@ -270,21 +277,28 @@ function MemberUsageMeters({
   usage,
   refreshing,
   current,
-  maxWindows,
+  compact = false,
 }: {
   usage: CliAgentUsage;
   refreshing: boolean;
   current: boolean;
-  maxWindows?: number;
+  compact?: boolean;
 }) {
   const { t } = useTranslation();
   if (usage.windows.length === 0) {
     return null;
   }
+  const windows = compact
+    ? [
+        usage.windows.reduce((highest, window) =>
+          window.used_percent > highest.used_percent ? window : highest,
+        ),
+      ]
+    : usage.windows;
   const status = usageReadingStatus(usage, refreshing, current, t);
   return (
     <div className={`member-status-usage${current ? "" : " member-status-usage-previous"}`}>
-      {usage.windows.slice(0, maxWindows).map((window, index) => {
+      {windows.map((window, index) => {
         const percent = Math.max(0, Math.min(100, Math.round(window.used_percent)));
         const elapsed = usageWindowElapsedPercent(window, usage.checked_at);
         const detail = usageWindowDetail(window, percent, elapsed, t);
@@ -309,7 +323,7 @@ function MemberUsageMeters({
               <span
                 className="member-status-usage-bar"
                 role="meter"
-                tabIndex={maxWindows === undefined ? -1 : 0}
+                tabIndex={compact ? 0 : -1}
                 title={title}
                 aria-valuemin={0}
                 aria-valuemax={100}
@@ -327,7 +341,7 @@ function MemberUsageMeters({
               </span>
             </Tooltip>
             <span className="member-status-usage-value" title={title}>
-              {maxWindows === undefined ? detail : `${percent}%${reset ? ` · ${reset}` : ""}`}
+              {compact ? `${percent}%${reset ? ` · ${reset}` : ""}` : detail}
             </span>
           </span>
         );

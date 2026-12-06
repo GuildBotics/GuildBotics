@@ -20,6 +20,7 @@ import {
   ActionIcon,
   Alert,
   Anchor,
+  Box,
   Button,
   Card,
   CopyButton,
@@ -71,6 +72,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useState,
   type KeyboardEvent,
@@ -890,6 +892,11 @@ function ServicePage() {
   const stopDisabled = !runtimeActive;
 
   const stopError = forceStopMutation.error ?? stopMutation.error;
+  const editMemberSettings = (
+    <Button component={WorkspaceNavLink} to="/setup?section=members&tab=patrol" variant="default">
+      {t("overview.openMemberPatrolSettings")}
+    </Button>
+  );
 
   return (
     <Stack gap="lg">
@@ -948,238 +955,192 @@ function ServicePage() {
         <ServiceError title={t("overview.startError")} error={startMutation.error} />
         <ServiceError title={t("overview.stopError")} error={stopError} />
       </Stack>
-      <Card p="lg">
-        <Stack gap="lg">
-          {!hasProjectConfig && (
-            <InfoCallout title={t("overview.setupRequiredTitle")}>
-              <Group justify="space-between" align="center">
-                <Text size="sm">{t("overview.setupRequiredBody")}</Text>
-                <Button component={WorkspaceNavLink} to="/setup" variant="default">
-                  {t("overview.openSetup")}
-                </Button>
-              </Group>
+      {!hasProjectConfig && (
+        <InfoCallout title={t("overview.setupRequiredTitle")}>
+          <Group justify="space-between" align="center">
+            <Text size="sm">{t("overview.setupRequiredBody")}</Text>
+            <Button component={WorkspaceNavLink} to="/setup" variant="default">
+              {t("overview.openSetup")}
+            </Button>
+          </Group>
+        </InfoCallout>
+      )}
+      <ServiceError title={t("service.loadError")} error={loadError} />
+      {!settings && !loadError && <Loading />}
+      {activeWorks.length > 0 && <ActiveWorkNotice works={activeWorks} members={members} />}
+      {runtimeActive && (
+        <Text c="dimmed" size="sm">
+          {t("service.settingsApplyAtNextStart")}
+        </Text>
+      )}
+      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
+        <ServiceRuntimeSection
+          title={t("overview.routineSourceCard.title")}
+          description={t("overview.routineSourceCard.description")}
+          unit={scheduler.data?.scheduler}
+          state={sourceState(
+            scheduler.data?.scheduler,
+            scheduler.data?.scheduler.routine_source_enabled,
+          )}
+          enabled={Boolean(settings?.routine)}
+          disabled={sourceSwitchDisabled(settings?.routine)}
+          switchLabel={t("service.sourceTarget")}
+          onEnabledChange={(routine) => save({ routine })}
+          switchError={saveErrors.get("routine")}
+          footer={editMemberSettings}
+        >
+          <Stack gap="xs">
+            <NumberInput
+              label={t("overview.routineIntervalMinutes")}
+              min={1}
+              max={1440}
+              step={1}
+              allowDecimal={false}
+              clampBehavior="strict"
+              disabled={!settings?.routine}
+              value={settings?.routine_interval_minutes ?? ""}
+              onChange={(value) => {
+                if (typeof value === "number") {
+                  save({ routine_interval_minutes: value });
+                }
+              }}
+            />
+            <ServiceSaveError error={saveErrors.get("routine_interval_minutes")} />
+          </Stack>
+        </ServiceRuntimeSection>
+        <ServiceRuntimeSection
+          title={t("overview.scheduledSourceCard.title")}
+          description={t("overview.scheduledSourceCard.description")}
+          unit={scheduler.data?.scheduler}
+          state={sourceState(
+            scheduler.data?.scheduler,
+            scheduler.data?.scheduler.scheduled_source_enabled,
+          )}
+          enabled={Boolean(settings?.scheduled)}
+          disabled={sourceSwitchDisabled(settings?.scheduled)}
+          switchLabel={t("service.sourceTarget")}
+          onEnabledChange={(scheduled) => save({ scheduled })}
+          switchError={saveErrors.get("scheduled")}
+          footer={editMemberSettings}
+        />
+        <ServiceRuntimeSection
+          title={t("overview.eventsCard.title")}
+          description={t("overview.eventsCard.description")}
+          unit={scheduler.data?.events}
+          state={eventSourceState(scheduler.data?.scheduler, scheduler.data?.events)}
+          enabled={Boolean(settings?.event_queue)}
+          disabled={sourceSwitchDisabled(settings?.event_queue)}
+          switchLabel={t("service.sourceTarget")}
+          onEnabledChange={(event_queue) => save({ event_queue })}
+          switchError={saveErrors.get("event_queue")}
+          footer={<ChatReceiveResetControl disabled={runtimeActive} />}
+          rows={[
+            [
+              t("overview.eventsCard.subscriptions"),
+              String(scheduler.data?.events.subscription_count ?? 0),
+            ],
+            [
+              t("overview.eventsCard.processed"),
+              t("overview.eventsCard.processedValue", {
+                drained: scheduler.data?.events.events_drained_count ?? 0,
+                failures: scheduler.data?.events.cycle_failure_count ?? 0,
+              }),
+            ],
+            [
+              t("overview.eventsCard.workers"),
+              t("overview.eventsCard.workerValue", {
+                workers: scheduler.data?.scheduler.event_queue_source_enabled
+                  ? (scheduler.data?.scheduler.worker_count ?? 0)
+                  : 0,
+              }),
+            ],
+          ]}
+        >
+          {(scheduler.data?.events.events_missing_credential_count ?? 0) > 0 && (
+            <InfoCallout title={t("overview.eventsCard.missingCredentialTitle")}>
+              <Text size="sm">{t("overview.eventsCard.missingCredentialBody")}</Text>
+              <ServiceMembers
+                ids={scheduler.data?.events.events_missing_credential_persons}
+                members={members}
+              />
             </InfoCallout>
           )}
-          <ServiceError title={t("service.loadError")} error={loadError} />
-          {!settings && !loadError && <Loading />}
-          {activeWorks.length > 0 && <ActiveWorkNotice works={activeWorks} members={members} />}
-          {runtimeActive && (
-            <Text c="dimmed" size="sm">
-              {t("service.settingsApplyAtNextStart")}
-            </Text>
+          {(scheduler.data?.events.events_auth_failed_count ?? 0) > 0 && (
+            <Refusal>
+              <Heading order={5}>{t("overview.eventsCard.authFailedTitle")}</Heading>
+              <Text size="sm">{t("overview.eventsCard.authFailedBody")}</Text>
+              <ServiceMembers
+                ids={scheduler.data?.events.events_auth_failed_persons}
+                members={members}
+              />
+            </Refusal>
           )}
-          <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg" verticalSpacing="xl">
-            <ServiceRuntimeSection
-              title={t("overview.routineSourceCard.title")}
-              description={t("overview.routineSourceCard.description")}
-              unit={scheduler.data?.scheduler}
-              state={sourceState(
-                scheduler.data?.scheduler,
-                scheduler.data?.scheduler.routine_source_enabled,
-              )}
-              enabled={Boolean(settings?.routine)}
-              disabled={sourceSwitchDisabled(settings?.routine)}
-              switchLabel={t("service.sourceTarget")}
-              onEnabledChange={(routine) => save({ routine })}
-              switchError={saveErrors.get("routine")}
-              rows={[
-                [
-                  t("overview.routineSourceCard.status"),
-                  sourceEnabledLabel(
-                    t,
-                    scheduler.data?.scheduler.routine_source_enabled ?? settings?.routine,
-                  ),
-                ],
-              ]}
-            >
-              <Stack gap="xs">
-                <Group>
-                  <Button
-                    component={WorkspaceNavLink}
-                    to="/setup?section=members&tab=patrol"
-                    variant="default"
-                  >
-                    {t("overview.openMemberPatrolSettings")}
-                  </Button>
-                </Group>
-                <NumberInput
-                  label={t("overview.routineIntervalMinutes")}
-                  min={1}
-                  max={1440}
-                  step={1}
-                  allowDecimal={false}
-                  clampBehavior="strict"
-                  disabled={!settings?.routine}
-                  value={settings?.routine_interval_minutes ?? ""}
-                  onChange={(value) => {
-                    if (typeof value === "number") {
-                      save({ routine_interval_minutes: value });
-                    }
-                  }}
-                />
-                <ServiceSaveError error={saveErrors.get("routine_interval_minutes")} />
-              </Stack>
-            </ServiceRuntimeSection>
-            <ServiceRuntimeSection
-              title={t("overview.eventsCard.title")}
-              description={t("overview.eventsCard.description")}
-              unit={scheduler.data?.events}
-              state={eventSourceState(scheduler.data?.scheduler, scheduler.data?.events)}
-              enabled={Boolean(settings?.event_queue)}
-              disabled={sourceSwitchDisabled(settings?.event_queue)}
-              switchLabel={t("service.sourceTarget")}
-              onEnabledChange={(event_queue) => save({ event_queue })}
-              switchError={saveErrors.get("event_queue")}
-              rows={[
-                [
-                  t("overview.eventsCard.subscriptions"),
-                  String(scheduler.data?.events.subscription_count ?? 0),
-                ],
-                [
-                  t("overview.eventsCard.processed"),
-                  t("overview.eventsCard.processedValue", {
-                    drained: scheduler.data?.events.events_drained_count ?? 0,
-                    failures: scheduler.data?.events.cycle_failure_count ?? 0,
-                  }),
-                ],
-                [
-                  t("overview.eventsCard.workers"),
-                  t("overview.eventsCard.workerValue", {
-                    workers: scheduler.data?.scheduler.event_queue_source_enabled
-                      ? (scheduler.data?.scheduler.worker_count ?? 0)
-                      : 0,
-                  }),
-                ],
-              ]}
-            >
-              {(scheduler.data?.events.events_missing_credential_count ?? 0) > 0 && (
-                <InfoCallout title={t("overview.eventsCard.missingCredentialTitle")}>
-                  <Text size="sm">{t("overview.eventsCard.missingCredentialBody")}</Text>
-                  <ServiceMembers
-                    ids={scheduler.data?.events.events_missing_credential_persons}
-                    members={members}
-                  />
-                </InfoCallout>
-              )}
-              {(scheduler.data?.events.events_auth_failed_count ?? 0) > 0 && (
-                <Refusal>
-                  <Heading order={5}>{t("overview.eventsCard.authFailedTitle")}</Heading>
-                  <Text size="sm">{t("overview.eventsCard.authFailedBody")}</Text>
-                  <ServiceMembers
-                    ids={scheduler.data?.events.events_auth_failed_persons}
-                    members={members}
-                  />
-                </Refusal>
-              )}
-              <ChatReceiveResetControl disabled={runtimeActive} />
-            </ServiceRuntimeSection>
-            <ServiceRuntimeSection
-              title={t("overview.scheduledSourceCard.title")}
-              description={t("overview.scheduledSourceCard.description")}
-              unit={scheduler.data?.scheduler}
-              state={sourceState(
-                scheduler.data?.scheduler,
-                scheduler.data?.scheduler.scheduled_source_enabled,
-              )}
-              enabled={Boolean(settings?.scheduled)}
-              disabled={sourceSwitchDisabled(settings?.scheduled)}
-              switchLabel={t("service.sourceTarget")}
-              onEnabledChange={(scheduled) => save({ scheduled })}
-              switchError={saveErrors.get("scheduled")}
-              rows={[
-                [
-                  t("overview.scheduledSourceCard.status"),
-                  sourceEnabledLabel(
-                    t,
-                    scheduler.data?.scheduler.scheduled_source_enabled ?? settings?.scheduled,
-                  ),
-                ],
-              ]}
-            >
-              <Group>
-                <Button
-                  component={WorkspaceNavLink}
-                  to="/setup?section=members&tab=patrol"
-                  variant="default"
-                >
-                  {t("overview.openMemberPatrolSettings")}
-                </Button>
-              </Group>
-            </ServiceRuntimeSection>
-            <ServiceRuntimeSection
-              title={t("overview.workerCard.title")}
-              description={t("overview.workerCard.description")}
-              unit={scheduler.data?.scheduler}
-              state={scheduler.data?.scheduler.state}
-              rows={[
-                [
-                  t("overview.workerCard.workers"),
-                  t("overview.workerCard.workerValue", {
-                    workers: scheduler.data?.scheduler.worker_count ?? 0,
-                    members: scheduler.data?.scheduler.active_member_count ?? activeMembers.length,
-                  }),
-                ],
-                [
-                  t("overview.workerCard.sources"),
-                  workerSourceStatusLabel(t, scheduler.data?.scheduler, {
-                    scheduled: Boolean(settings?.scheduled),
-                    routine: Boolean(settings?.routine),
-                    eventQueue: Boolean(settings?.event_queue),
-                  }),
-                ],
-              ]}
-            >
-              <NumberInput
-                label={t("overview.maxConsecutiveErrors")}
-                min={1}
-                max={20}
-                step={1}
-                allowDecimal={false}
-                clampBehavior="strict"
-                disabled={!settings}
-                value={settings?.max_consecutive_errors ?? ""}
-                onChange={(value) => {
-                  if (typeof value === "number") {
-                    save({ max_consecutive_errors: value });
-                  }
-                }}
-              />
-              <ServiceSaveError error={saveErrors.get("max_consecutive_errors")} />
-              <NumberInput
-                label={t("service.openPullRequestLimit")}
-                description={t("service.openPullRequestLimitDescription")}
-                min={1}
-                max={20}
-                allowDecimal={false}
-                clampBehavior="strict"
-                disabled={!settings}
-                value={settings?.max_open_pull_requests ?? ""}
-                onChange={(value) => {
-                  if (typeof value === "number") save({ max_open_pull_requests: value });
-                }}
-              />
-              <ServiceSaveError error={saveErrors.get("max_open_pull_requests")} />
-            </ServiceRuntimeSection>
-          </SimpleGrid>
-          <ServiceSwitchSetting
-            title={t("service.startWithServer.title")}
-            description={t("service.startWithServer.description")}
-            enabled={Boolean(settings?.start_with_server)}
+        </ServiceRuntimeSection>
+        <ServiceRuntimeSection
+          title={t("overview.workerCard.title")}
+          description={t("overview.workerCard.description")}
+          unit={scheduler.data?.scheduler}
+          rows={[
+            [
+              t("overview.workerCard.workers"),
+              t("overview.workerCard.workerValue", {
+                workers: scheduler.data?.scheduler.worker_count ?? 0,
+                members: scheduler.data?.scheduler.active_member_count ?? activeMembers.length,
+              }),
+            ],
+          ]}
+        >
+          <NumberInput
+            label={t("overview.maxConsecutiveErrors")}
+            min={1}
+            max={20}
+            step={1}
+            allowDecimal={false}
+            clampBehavior="strict"
             disabled={!settings}
-            onChange={(start_with_server) => save({ start_with_server })}
-            error={saveErrors.get("start_with_server")}
+            value={settings?.max_consecutive_errors ?? ""}
+            onChange={(value) => {
+              if (typeof value === "number") {
+                save({ max_consecutive_errors: value });
+              }
+            }}
           />
-          <ServiceSwitchSetting
-            title={t("service.keepAwake.title")}
-            description={t("service.keepAwake.description")}
-            serverMachine
-            enabled={Boolean(settings?.keep_awake)}
+          <ServiceSaveError error={saveErrors.get("max_consecutive_errors")} />
+          <NumberInput
+            label={t("service.openPullRequestLimit")}
+            description={t("service.openPullRequestLimitDescription")}
+            min={1}
+            max={20}
+            allowDecimal={false}
+            clampBehavior="strict"
             disabled={!settings}
-            onChange={(keep_awake) => save({ keep_awake })}
-            error={saveErrors.get("keep_awake")}
+            value={settings?.max_open_pull_requests ?? ""}
+            onChange={(value) => {
+              if (typeof value === "number") save({ max_open_pull_requests: value });
+            }}
           />
-        </Stack>
-      </Card>
+          <ServiceSaveError error={saveErrors.get("max_open_pull_requests")} />
+        </ServiceRuntimeSection>
+      </SimpleGrid>
+      <Stack gap="sm" px="lg">
+        <ServiceSwitchSetting
+          title={t("service.startWithServer.title")}
+          description={t("service.startWithServer.description")}
+          enabled={Boolean(settings?.start_with_server)}
+          disabled={!settings}
+          onChange={(start_with_server) => save({ start_with_server })}
+          error={saveErrors.get("start_with_server")}
+        />
+        <ServiceSwitchSetting
+          title={t("service.keepAwake.title")}
+          description={t("service.keepAwake.description")}
+          serverMachine
+          enabled={Boolean(settings?.keep_awake)}
+          disabled={!settings}
+          onChange={(keep_awake) => save({ keep_awake })}
+          error={saveErrors.get("keep_awake")}
+        />
+      </Stack>
     </Stack>
   );
 }
@@ -2863,30 +2824,35 @@ function ChatReceiveResetControl({ disabled }: { disabled: boolean }) {
     },
   });
 
-  const tooltipLabel = disabled
-    ? `${t("overview.eventsCard.chatReset.description")} (${t("overview.eventsCard.chatReset.stoppedOnlyHint")})`
-    : t("overview.eventsCard.chatReset.description");
+  const descriptionId = useId();
 
   return (
     <Stack gap="xs">
-      <Group gap="sm" align="center">
-        <Tooltip label={tooltipLabel} withArrow multiline w={300}>
-          <span style={{ display: "inline-block" }}>
-            <Button
-              color="danger"
-              disabled={disabled}
-              loading={resetMutation.isPending}
-              leftSection={<RotateCcw size={14} />}
-              onClick={() => {
-                setResult(null);
-                resetMutation.reset();
-                setConfirmOpen(true);
-              }}
-            >
-              {t("overview.eventsCard.chatReset.action")}
-            </Button>
-          </span>
-        </Tooltip>
+      <Group gap="xs" align="flex-end">
+        <Stack id={descriptionId} flex="1 1 12rem" gap={0}>
+          <Text c="dimmed" size="xs">
+            {t("overview.eventsCard.chatReset.description")}
+          </Text>
+          {disabled && (
+            <Text c="dimmed" size="xs">
+              {t("overview.eventsCard.chatReset.stoppedOnlyHint")}
+            </Text>
+          )}
+        </Stack>
+        <Button
+          aria-describedby={descriptionId}
+          color="danger"
+          disabled={disabled}
+          loading={resetMutation.isPending}
+          leftSection={<RotateCcw size={14} />}
+          onClick={() => {
+            setResult(null);
+            resetMutation.reset();
+            setConfirmOpen(true);
+          }}
+        >
+          {t("overview.eventsCard.chatReset.action")}
+        </Button>
       </Group>
       {result ? (
         <Notice>
@@ -2941,6 +2907,11 @@ function ServiceSaveError({ error }: { error?: Error }) {
   return <ServiceError title={t("service.saveError")} error={error} />;
 }
 
+const serviceSwitchStyles = {
+  track: { border: "1px solid var(--color-control-border)" },
+  thumb: { backgroundColor: "var(--color-control-border)" },
+};
+
 function ServiceRuntimeSection({
   title,
   description,
@@ -2951,31 +2922,34 @@ function ServiceRuntimeSection({
   switchLabel,
   switchError,
   onEnabledChange,
-  rows,
+  rows = [],
   children,
+  footer,
 }: {
   title: string;
   description: string;
-  unit: RuntimeUnitStatus | undefined;
+  unit?: RuntimeUnitStatus;
   state?: RuntimeUnitStatus["state"];
   enabled?: boolean;
   disabled?: boolean;
   switchLabel?: string;
   switchError?: Error;
   onEnabledChange?: (enabled: boolean) => void;
-  rows: Array<[string, string]>;
+  rows?: Array<[string, string]>;
   children?: ReactNode;
+  footer?: ReactNode;
 }) {
   const { t } = useTranslation();
-  const status = state ?? unit?.state ?? "stopped";
+  const stopPending = isStopTimeoutPending(unit);
+  const status = stopPending ? "stopping" : (state ?? unit?.state ?? "stopped");
   return (
     <Card component="section" aria-label={title} p="lg">
-      <Stack gap="sm">
+      <Stack gap="sm" flex={1}>
         <Header
           order={4}
           grow
           title={title}
-          badge={<RuntimeStateBadge state={isStopTimeoutPending(unit) ? "stopping" : status} />}
+          badge={!onEnabledChange && <RuntimeStateBadge state={status} />}
           action={
             onEnabledChange && (
               <Switch
@@ -2983,6 +2957,11 @@ function ServiceRuntimeSection({
                 disabled={disabled}
                 label={switchLabel}
                 labelPosition="left"
+                styles={{
+                  ...(!disabled && !enabled ? serviceSwitchStyles : undefined),
+                  label: { fontSize: "var(--mantine-font-size-xs)" },
+                  labelWrapper: { paddingInlineEnd: "var(--mantine-spacing-xs)" },
+                }}
                 onChange={(event) => onEnabledChange(event.currentTarget.checked)}
               />
             )
@@ -2992,19 +2971,27 @@ function ServiceRuntimeSection({
         <Text c="dimmed" size="sm">
           {description}
         </Text>
-        {children}
-        <Text component="dl" size="sm" className="status-list" m={0}>
-          {rows.map(([label, value]) => (
-            <FragmentRow key={label} label={label} value={value || t("overview.unknown")} />
-          ))}
-        </Text>
-        {isStopTimeoutPending(unit) ? (
+        {onEnabledChange && status !== "stopped" && (
+          <Group gap="xs">
+            <RuntimeStateBadge state={status} />
+          </Group>
+        )}
+        {rows.length > 0 && (
+          <Text component="dl" size="sm" className="status-list" m={0}>
+            {rows.map(([label, value]) => (
+              <FragmentRow key={label} label={label} value={value || t("overview.unknown")} />
+            ))}
+          </Text>
+        )}
+        {stopPending ? (
           <Text c="dimmed" size="xs">
             {t("overview.stopDelayHint")}
           </Text>
         ) : (
           <ServiceError title={t("overview.runtimeError")} error={unit?.error} />
         )}
+        {children}
+        {footer && <Box mt="auto">{footer}</Box>}
       </Stack>
     </Card>
   );
@@ -3028,26 +3015,27 @@ function ServiceSwitchSetting({
   error?: Error;
 }) {
   return (
-    <Card component="section" aria-label={title} p="lg">
-      <Stack gap="xs">
-        <Header
-          order={4}
-          grow
-          title={title}
-          badge={serverMachine ? <ServerMachineBadge /> : null}
-          description={description}
-          action={
-            <Switch
-              aria-label={title}
-              checked={enabled}
-              disabled={disabled}
-              onChange={(event) => onChange(event.currentTarget.checked)}
-            />
-          }
+    <Stack component="section" aria-label={title} gap="xs">
+      <Box className="setting-row">
+        <Box className="setting-row-name">
+          <Header
+            order={4}
+            grow
+            title={title}
+            badge={serverMachine ? <ServerMachineBadge /> : null}
+            description={description}
+          />
+        </Box>
+        <Switch
+          aria-label={title}
+          checked={enabled}
+          disabled={disabled}
+          styles={!disabled && !enabled ? serviceSwitchStyles : undefined}
+          onChange={(event) => onChange(event.currentTarget.checked)}
         />
-        <ServiceSaveError error={error} />
-      </Stack>
-    </Card>
+      </Box>
+      <ServiceSaveError error={error} />
+    </Stack>
   );
 }
 
@@ -3250,7 +3238,7 @@ function ServiceMember({ id, members }: { id?: string; members: ServiceMembersBy
 
 function ServiceMembers({ ids, members }: { ids?: string[]; members: ServiceMembersById }) {
   return (
-    <Stack gap={4} mt="xs">
+    <Stack gap="xs" mt="xs" mah="7rem" style={{ contain: "inline-size", overflowY: "auto" }}>
       {ids?.length ? (
         ids.map((id) => <ServiceMember key={id} id={id} members={members} />)
       ) : (
@@ -3332,28 +3320,6 @@ function eventSourceState(
     return events.state;
   }
   return sourceState(worker, worker?.event_queue_source_enabled);
-}
-
-function workerSourceStatusLabel(
-  t: TFunction,
-  unit: RuntimeUnitStatus | undefined,
-  fallback: { scheduled: boolean; routine: boolean; eventQueue: boolean },
-) {
-  const enabled: string[] = [];
-  if (unit?.scheduled_source_enabled ?? fallback.scheduled) {
-    enabled.push(t("overview.workerCard.scheduledSource"));
-  }
-  if (unit?.routine_source_enabled ?? fallback.routine) {
-    enabled.push(t("overview.workerCard.routineSource"));
-  }
-  if (unit?.event_queue_source_enabled ?? fallback.eventQueue) {
-    enabled.push(t("overview.workerCard.eventQueueSource"));
-  }
-  return enabled.length ? enabled.join(" / ") : t("overview.none");
-}
-
-function sourceEnabledLabel(t: TFunction, enabled: boolean | null | undefined) {
-  return enabled ? t("overview.enabled") : t("overview.disabled");
 }
 
 // What a command run printed, and how it failed, read from its trace: every
