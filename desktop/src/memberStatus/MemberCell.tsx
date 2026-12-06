@@ -2,7 +2,7 @@ import { Button, Group, Stack, Text, Tooltip } from "@mantine/core";
 import type { TFunction } from "i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useId, useState, type CSSProperties, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import {
   memberAvatarUrl,
   type CliAgentUsage,
@@ -15,7 +15,14 @@ import {
   useMemberCliAgentUsage,
 } from "../cliAgent";
 
-import { ErrorMessage, MemberAvatar, shownName, StateBadge } from "../repository/components/common";
+import {
+  ErrorMessage,
+  MemberAvatar,
+  shownName,
+  StateBadge,
+  Time,
+} from "../repository/components/common";
+import { Heading } from "../ui/Header";
 
 type Member = TeamSummary["members"][number];
 
@@ -42,6 +49,10 @@ export function MemberCell({
   const agent = [cli, turn?.model, turn?.effort].filter(Boolean).join(" · ");
   const reading = usage?.usage;
   const current = usage?.check?.status !== "failed";
+  const resets =
+    current && reading?.agent === "codex" && reading.reset_credits?.available_count
+      ? reading.reset_credits
+      : null;
   const refreshing = usage?.refreshing ?? false;
   const limit = reading && current ? rateLimitFromUsage(reading) : observedLimit;
   const status = limit
@@ -99,6 +110,11 @@ export function MemberCell({
                 compact
               />
             )}
+            {resets && (
+              <Text size="xs" c="dimmed" truncate>
+                {t("memberStatus.resets.count", { count: resets.available_count })}
+              </Text>
+            )}
           </div>
         </Group>
         {children}
@@ -127,6 +143,7 @@ export function MemberCell({
                     {usageReadingStatus(reading, refreshing, current, t)}
                   </Text>
                   <MemberUsageMeters usage={reading} current={current} refreshing={refreshing} />
+                  {resets && <MemberResetCredits resets={resets} />}
                 </Stack>
               )}
               {otherWork}
@@ -135,6 +152,50 @@ export function MemberCell({
         )}
       </div>
     </>
+  );
+}
+
+function MemberResetCredits({ resets }: { resets: NonNullable<CliAgentUsage["reset_credits"]> }) {
+  const { t } = useTranslation();
+  const remaining = resets.available_count - resets.credits.length;
+  return (
+    <Stack gap="xxs" mt="xs">
+      <Heading order={5}>{t("memberStatus.resets.title")}</Heading>
+      {resets.credits.length > 0 && (
+        <Stack component="ul" role="list" gap="xs" p={0} m={0} style={{ listStyleType: "none" }}>
+          {resets.credits.map((credit) => (
+            <Group component="li" key={credit.id} gap="xs" align="baseline" justify="space-between">
+              <Stack gap="xxs" style={{ overflowWrap: "anywhere", minWidth: 0, flex: 1 }}>
+                <Text size="sm">
+                  {credit.title || t(`memberStatus.resets.type.${credit.reset_type}`)}
+                </Text>
+                {credit.description && (
+                  <Text size="xs" c="dimmed">
+                    {credit.description}
+                  </Text>
+                )}
+              </Stack>
+              <Text size="xs" c="dimmed">
+                {credit.expires_at ? (
+                  <Trans
+                    t={t}
+                    i18nKey="memberStatus.resets.expires"
+                    components={{ date: <Time value={credit.expires_at} /> }}
+                  />
+                ) : (
+                  t("memberStatus.resets.noExpiry")
+                )}
+              </Text>
+            </Group>
+          ))}
+        </Stack>
+      )}
+      {remaining > 0 && (
+        <Text size="xs" c="dimmed">
+          {t("memberStatus.resets.more", { count: remaining })}
+        </Text>
+      )}
+    </Stack>
   );
 }
 
