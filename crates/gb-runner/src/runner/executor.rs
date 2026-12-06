@@ -1146,8 +1146,8 @@ impl Executor for Microsandbox {
     }
 }
 
-async fn log_peak_memory(log: &mpsc::Sender<Vec<u8>>, peak_kib: u64) -> Option<u64> {
-    let mib = (peak_kib > 0).then(|| peak_kib.div_ceil(1024))?;
+async fn log_peak_memory(log: &mpsc::Sender<Vec<u8>>, mib: u64) -> Option<u64> {
+    (mib > 0).then_some(())?;
     let note = format!("[guildbotics] peak memory: {mib} MiB\n");
     let _ = log.send(note.into_bytes()).await;
     Some(mib)
@@ -1255,14 +1255,14 @@ mod tests {
     async fn memory_logging_requires_a_positive_sample() {
         // Supply the collected peak directly: neither `ps` nor the lifetime
         // of a real process decides which branch this test exercises.
-        for (peak_kib, expected) in [(0, None), (1, Some(1)), (1024, Some(1)), (1025, Some(2))] {
+        for (peak_mib, expected) in [(0, None), (1, Some(1)), (2, Some(2))] {
             let (log, mut logs) = mpsc::channel(2);
-            assert_eq!(log_peak_memory(&log, peak_kib).await, expected);
+            assert_eq!(log_peak_memory(&log, peak_mib).await, expected);
             drop(log);
             assert_eq!(
                 logs.recv().await,
                 expected.map(|mib| format!("[guildbotics] peak memory: {mib} MiB\n").into_bytes()),
-                "peak {peak_kib} KiB"
+                "peak {peak_mib} MiB"
             );
             assert_eq!(logs.recv().await, None);
         }

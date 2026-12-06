@@ -985,11 +985,6 @@ pub(crate) fn integration(
         identity_root: identity.into(),
         person_id: person.person_id.clone(),
         display_name: person.name.clone(),
-        accounts: person
-            .accounts
-            .iter()
-            .map(|(k, v)| (k.clone(), ActorName(v.clone())))
-            .collect(),
         chat_provider: name("chat_service"),
 
         slack_base_url: services["chat_service"]["base_url"]
@@ -1703,7 +1698,7 @@ pub(crate) mod tests {
                     .read(&command.run_id)
                     .unwrap()
                     .unwrap();
-                assert_eq!(record.attributes["service_run_id"], self.generation.id);
+                assert_eq!(record.attributes["service_run_id"], "service-run");
                 self.arguments.lock().unwrap().push(command.args.clone());
                 self.calls.lock().unwrap().push(invocation.clone());
                 if let Some(error) = self.failures.lock().unwrap().pop_front() {
@@ -2003,7 +1998,7 @@ pub(crate) mod tests {
         .unwrap();
         let generation = Arc::new(crate::execution::Generation::default());
         runtime.generation = Some(generation.clone());
-        runtime.service_run_id = Some(generation.id.clone());
+        runtime.service_run_id = Some("service-run".into());
         let driver = Arc::new(MemberTurn {
             chat_action: Mutex::new("reply"),
             completion: Mutex::new("done"),
@@ -2334,7 +2329,7 @@ pub(crate) mod tests {
             if action == "reply" {
                 let echo = &page.events[1];
                 assert_eq!(echo.message.text, "Handled.");
-                assert!(echo.message.is_from_user(Some("local-aiko")));
+                assert!(echo.message.is_from_user("local-aiko"));
                 assert!(
                     remaining.iter().all(|p| p.event.event_id == echo.event_id),
                     "only the agent's reply echo may remain: {}",
@@ -2992,7 +2987,7 @@ pub(crate) mod tests {
             assert_eq!(worker[0]["person_id"], "aiko");
             assert_eq!(
                 worker[0]["attributes"]["service_run_id"],
-                runtime.generation.as_ref().unwrap().id
+                runtime.service_run_id.as_deref().unwrap()
             );
             assert_eq!(
                 worker[0]["payload"],
@@ -4545,7 +4540,7 @@ pub(crate) mod tests {
             assert_eq!(e["payload"]["max_attempts"], 3);
             assert_eq!(
                 e["attributes"]["service_run_id"],
-                runtime.generation.as_ref().unwrap().id
+                runtime.service_run_id.as_deref().unwrap()
             );
             assert_eq!(e["attributes"]["chat.thread"], "M1");
         }

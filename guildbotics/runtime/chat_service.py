@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TypedDict
 
-from guildbotics.runtime.port import SemanticReaction, WorkflowStatus
+from guildbotics.runtime.port import SemanticReaction
 
 
 def message_position(occurred_at: datetime, message_id: str) -> str:
@@ -82,18 +82,5 @@ class ChatService(ABC):
         text: str,
         *,
         thread_id: str | None = None,
-        status: WorkflowStatus | None = None,
     ) -> ChatPostResult:
-        """Post a message, optionally as a thread reply, carrying ``status``."""
-
-    def normalize_participant_text(
-        self, text: str, participant_labels: dict[str, str]
-    ) -> str:
-        """Normalize service-specific participant syntax into workflow-friendly labels."""
-        return text
-
-    def render_participant_text(
-        self, text: str, participant_labels: dict[str, str]
-    ) -> str:
-        """Render workflow-friendly participant labels into service-specific syntax."""
-        return text
+        """Post a message, optionally as a thread reply."""

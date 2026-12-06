@@ -683,12 +683,18 @@ async fn interactive_exchange_retries_history_and_returns_only_missing_tracking(
     let f = Fixture::new().await;
     let w = f.workspace("one");
     assert_eq!(
-        w.client_git("identity", json!({}), None).await.unwrap().0["user"],
+        w.client_git_with("identity", json!({}), None, &|| {})
+            .await
+            .unwrap()
+            .0["user"],
         "Member"
     );
     let remotes = json!([f.url]);
     let metadata = json!({"remotes":remotes,"repo_path":"/never-open-on-host"});
-    let (known, bytes) = w.client_git("known", metadata.clone(), None).await.unwrap();
+    let (known, bytes) = w
+        .client_git_with("known", metadata.clone(), None, &|| {})
+        .await
+        .unwrap();
     assert!(bytes.is_empty());
     assert!(!known["known"].as_array().unwrap().is_empty());
     git(&f.seed, &["checkout", "-qb", "feature"]);
@@ -699,7 +705,7 @@ async fn interactive_exchange_retries_history_and_returns_only_missing_tracking(
     metadata["branch"] = "feature".into();
     metadata["head"] = head.clone().into();
     assert_eq!(
-        w.client_git("push", metadata.clone(), None)
+        w.client_git_with("push", metadata.clone(), None, &|| {})
             .await
             .unwrap()
             .0["retry"],
@@ -711,10 +717,11 @@ async fn interactive_exchange_retries_history_and_returns_only_missing_tracking(
         &["bundle", "create", bundle.to_str().unwrap(), "feature"],
     );
     let receipt = w
-        .client_git(
+        .client_git_with(
             "push",
             metadata.clone(),
             Some(&std::fs::read(bundle).unwrap()),
+            &|| {},
         )
         .await
         .unwrap()
@@ -726,20 +733,24 @@ async fn interactive_exchange_retries_history_and_returns_only_missing_tracking(
     for count in [1, 1000] {
         metadata["known"] = json!(known[..count]);
         let (_, bytes) = w
-            .client_git("tracking", metadata.clone(), None)
+            .client_git_with("tracking", metadata.clone(), None, &|| {})
             .await
             .unwrap();
         assert!(bytes.is_empty());
     }
     metadata["known"] = json!([]);
     let (tracking, bytes) = w
-        .client_git("tracking", metadata.clone(), None)
+        .client_git_with("tracking", metadata.clone(), None, &|| {})
         .await
         .unwrap();
     assert!(!bytes.is_empty());
     assert!(tracking["refs"]["refs/remotes/origin/feature"].is_string());
     metadata["remotes"] = json!(["https://outside.invalid/repo"]);
-    assert!(w.client_git("push", metadata, None).await.is_err());
+    assert!(
+        w.client_git_with("push", metadata, None, &|| {})
+            .await
+            .is_err()
+    );
 }
 #[tokio::test]
 async fn show_validates_literal_paths_kinds_limits_default_changes_and_failures() {

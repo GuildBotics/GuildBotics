@@ -6,7 +6,7 @@ use gb_base::service::*;
 use gb_config::secrets::SecretStore;
 use sha2::{Digest, Sha256};
 pub use slack::{IntegrationEvent, IntegrationObserver};
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone, Debug)]
 pub struct IntegrationConfig {
@@ -14,7 +14,6 @@ pub struct IntegrationConfig {
     pub identity_root: PathBuf,
     pub person_id: String,
     pub display_name: String,
-    pub accounts: BTreeMap<String, ActorName>,
     pub chat_provider: String,
     pub slack_base_url: String,
 }
@@ -53,17 +52,6 @@ impl<'a> ServiceIntegrationFactory<'a> {
             secrets,
             observer,
         })
-    }
-    fn actor(&self, name: &str) -> ActorName {
-        if name == "local" {
-            ActorName(format!("local-{}", self.config.person_id))
-        } else {
-            self.config
-                .accounts
-                .get(name)
-                .cloned()
-                .unwrap_or(ActorName(String::new()))
-        }
     }
     fn secret(&self, name: &str) -> Result<String, ServiceError> {
         let prefix = gb_config::team::person_secret_prefix(
@@ -109,7 +97,7 @@ impl<'a> ServiceIntegrationFactory<'a> {
         match ChatProvider::parse(&self.config.chat_provider) {
             Some(ChatProvider::Local) => Ok(Arc::new(local::LocalChat::new(
                 self.config.local_root.clone(),
-                &self.actor("local").0,
+                &format!("local-{}", self.config.person_id),
                 &self.config.display_name,
             ))),
             Some(ChatProvider::Slack) => Ok(Arc::new(
@@ -137,22 +125,6 @@ impl<'a> ServiceIntegrationFactory<'a> {
             slack::BASE_URL.into()
         } else {
             self.config.slack_base_url.trim_end_matches('/').into()
-        }
-    }
-    /// Check token presence for a subscribed Slack agent. The host owns
-    /// subscription and human/agent eligibility when selecting this check.
-    pub fn verify_chat_credentials(&self) -> Result<(), ServiceError> {
-        match self.config.chat_provider.as_str() {
-            "slack" => {
-                self.required_secret("SLACK_BOT_TOKEN")?;
-                self.required_secret("SLACK_APP_TOKEN")?;
-                Ok(())
-            }
-            "local" => Ok(()),
-            _ => Err(Self::unsupported_provider(
-                "chat_service",
-                &self.config.chat_provider,
-            )),
         }
     }
     pub fn listener_key(&self) -> Result<String, ServiceError> {

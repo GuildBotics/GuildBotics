@@ -27,6 +27,7 @@ from tests.guildbotics.guest.window_doubles import (
     MemoryConversations,
     WindowDouble,
     enter_command,
+    turn_result,
 )
 from tests.guildbotics.guest.time_helpers import position
 from tests.guildbotics.slot_mappings import use_cli_agent_slots
@@ -165,17 +166,11 @@ async def test_native_chat_context_is_full_then_incremental_without_duplicates(
             "attempt": 1,
         }
     }
-    await brain.run_with_execution_details(
-        "first-turn", cwd=tmp_path, session_state=state
-    )
+    await turn_result(brain, "first-turn", cwd=tmp_path, session_state=state)
     state["agent_execution_context"]["context_cursor"] = position(101.1)
-    await brain.run_with_execution_details(
-        "second-turn", cwd=tmp_path, session_state=state
-    )
+    await turn_result(brain, "second-turn", cwd=tmp_path, session_state=state)
     state["agent_execution_context"]["attempt"] = 2
-    await brain.run_with_execution_details(
-        "duplicate-second-turn", cwd=tmp_path, session_state=state
-    )
+    await turn_result(brain, "duplicate-second-turn", cwd=tmp_path, session_state=state)
 
     assert 'mode="full"' in adapter.prompts[0]
     assert "older-message" in adapter.prompts[0]
@@ -208,7 +203,8 @@ async def test_native_chat_requires_live_inspection_when_snapshot_is_incomplete(
     monkeypatch.setattr(cli_agent, "create_native_adapter", get_adapter)
     brain = cli_agent.CliAgentBrain("aiko", "native", _Logger())
     doing("chat", "slack:bot:C1:100.1")
-    await brain.run_with_execution_details(
+    await turn_result(
+        brain,
         "first-turn",
         cwd=tmp_path,
         session_state={
@@ -326,14 +322,10 @@ async def test_native_brain_persists_cursor_only_after_terminal_success(
             "context_cursor": "cursor-1",
         }
     }
-    result = await brain.run_with_execution_details(
-        "first", cwd=tmp_path, session_state=state
-    )
+    result = await turn_result(brain, "first", cwd=tmp_path, session_state=state)
     adapter.fail = True
     state["agent_execution_context"]["context_cursor"] = "cursor-2"
-    failed = await brain.run_with_execution_details(
-        "second", cwd=tmp_path, session_state=state
-    )
+    failed = await turn_result(brain, "second", cwd=tmp_path, session_state=state)
 
     key = ConversationKey("aiko", "codex", "ticket", "issue-300")
     persisted = in_a_command.conversations.load(key)
@@ -371,14 +363,10 @@ async def test_native_brain_remembers_the_sessions_effective_settings(
             "resume_policy": "auto",
         }
     }
-    first = await brain.run_with_execution_details(
-        "first", cwd=tmp_path, session_state=state
-    )
+    first = await turn_result(brain, "first", cwd=tmp_path, session_state=state)
     adapter.model = ""
     adapter.effort = ""
-    second = await brain.run_with_execution_details(
-        "second", cwd=tmp_path, session_state=state
-    )
+    second = await turn_result(brain, "second", cwd=tmp_path, session_state=state)
 
     key = ConversationKey("aiko", "codex", "ticket", "issue-363")
     persisted = in_a_command.conversations.load(key)
@@ -421,13 +409,15 @@ async def test_native_chat_retries_event_not_sent_by_rate_limit_preflight(
         "continuation_input": "continue-only",
         "attempt": 1,
     }
-    limited = await brain.run_with_execution_details(
+    limited = await turn_result(
+        brain,
         "new-event",
         cwd=tmp_path,
         session_state={"agent_execution_context": execution_context},
     )
     execution_context["attempt"] = 2
-    completed = await brain.run_with_execution_details(
+    completed = await turn_result(
+        brain,
         "new-event",
         cwd=tmp_path,
         session_state={"agent_execution_context": execution_context},
@@ -471,7 +461,8 @@ async def test_native_brain_failure_carries_what_the_tool_said_last(
     monkeypatch.setattr(cli_agent, "create_native_adapter", get_adapter)
     brain = cli_agent.CliAgentBrain("aiko", "native", _Logger())
     doing("ticket", "issue-300")
-    result = await brain.run_with_execution_details(
+    result = await turn_result(
+        brain,
         "hello",
         cwd=tmp_path,
         session_state={
@@ -507,7 +498,8 @@ async def test_native_brain_rotates_after_cancelled_turn(
     brain = cli_agent.CliAgentBrain("aiko", "native", _Logger())
     doing("ticket", "issue-300")
     with pytest.raises(asyncio.CancelledError):
-        await brain.run_with_execution_details(
+        await turn_result(
+            brain,
             "cancel",
             cwd=tmp_path,
             session_state={
@@ -596,15 +588,11 @@ async def test_native_brain_rebuilds_chat_after_context_compaction(
             "rebuild_context_complete": True,
         }
     }
-    await brain.run_with_execution_details(
-        "first-turn", cwd=tmp_path, session_state=state
-    )
+    await turn_result(brain, "first-turn", cwd=tmp_path, session_state=state)
     compacted = in_a_command.conversations.load(
         ConversationKey("aiko", "codex", "chat", "slack:bot:C1:100.1")
     )
-    await brain.run_with_execution_details(
-        "second-turn", cwd=tmp_path, session_state=state
-    )
+    await turn_result(brain, "second-turn", cwd=tmp_path, session_state=state)
 
     assert compacted is not None
     assert compacted.healthy is False
@@ -648,7 +636,8 @@ async def _run_chat_turn(
     event_id: str = "EA",
 ):
     doing("chat", _CHAT_IDENTITY, run_id)
-    return await brain.run_with_execution_details(
+    return await turn_result(
+        brain,
         "retry-turn",
         cwd=tmp_path,
         session_state={
@@ -793,7 +782,8 @@ async def test_a_run_resumed_in_a_chat_threads_work_continues_its_session(
     brain = cli_agent.CliAgentBrain("aiko", "native", _Logger())
     doing("chat", _CHAT_IDENTITY, "run-C")
 
-    result = await brain.run_with_execution_details(
+    result = await turn_result(
+        brain,
         "checks-turn",
         cwd=tmp_path,
         session_state={
@@ -872,7 +862,8 @@ async def test_resumed_chat_receives_whole_unread_batch_and_intervening_context(
         "rebuild_context": "[]",
         "rebuild_context_complete": True,
     }
-    await brain.run_with_execution_details(
+    await turn_result(
+        brain,
         "first request",
         cwd=tmp_path,
         session_state={"agent_execution_context": configured},
@@ -896,7 +887,8 @@ async def test_resumed_chat_receives_whole_unread_batch_and_intervening_context(
         }
     )
     unread = '<unprocessed_messages>["request at 3", "correction at 5"]</unprocessed_messages>'
-    await brain.run_with_execution_details(
+    await turn_result(
+        brain,
         unread,
         cwd=tmp_path,
         session_state={"agent_execution_context": configured},
@@ -927,7 +919,7 @@ async def test_each_turn_speaks_through_an_adapter_of_its_own(
     brain = cli_agent.CliAgentBrain("aiko", "native", _Logger())
 
     for _ in range(2):
-        await brain.run_with_execution_details("go", cwd=tmp_path)
+        await turn_result(brain, "go", cwd=tmp_path)
 
     assert len(adapters) == 2
     assert all(adapter.closed for adapter in adapters)
@@ -940,7 +932,7 @@ async def test_a_turn_runs_only_inside_a_command(tmp_path, native_aiko) -> None:
     brain = cli_agent.CliAgentBrain("aiko", "native", _Logger())
 
     with pytest.raises(AgentRuntimeError) as refused:
-        await brain.run_with_execution_details("go", cwd=tmp_path)
+        await turn_result(brain, "go", cwd=tmp_path)
 
     assert refused.value.category is AgentRuntimeErrorCategory.CONFIGURATION
 
@@ -956,7 +948,8 @@ async def test_a_turn_works_for_the_commands_run_and_work_whatever_it_is_told(
     monkeypatch.setattr(cli_agent, "create_native_adapter", lambda _name: adapter)
     brain = cli_agent.CliAgentBrain("aiko", "native", _Logger())
 
-    await brain.run_with_execution_details(
+    await turn_result(
+        brain,
         "go",
         cwd=tmp_path,
         session_state={

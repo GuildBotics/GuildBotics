@@ -11,11 +11,8 @@ pub fn failed_conclusion(conclusion: &str) -> bool {
     )
 }
 
-pub fn effective_tail_bytes(requested: usize, jobs: usize) -> Result<usize, ServiceError> {
-    if jobs == 0 {
-        return Err(ServiceError::InvalidParameters);
-    }
-    Ok(requested.min((MAX_PAGE_BYTES / jobs).max(1)))
+pub fn effective_tail_bytes(requested: usize, jobs: usize) -> usize {
+    requested.min((MAX_PAGE_BYTES / jobs).max(1))
 }
 
 /// A remark as a provider read it: its author, opaque id, and time. Authors

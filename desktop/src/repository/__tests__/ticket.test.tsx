@@ -238,8 +238,8 @@ describe("ticket view", () => {
           next_cursor: null,
         }),
         [`GET ${TICKET}`]: [
-          json(200, card("1", "new", { assignee: { name: "aiko", assigned_at: at } })),
-          json(200, card("1", "new", { assignee: { name: "mia", assigned_at: at } })),
+          json(200, card("1", "new", { assignee: { name: "aiko" } })),
+          json(200, card("1", "new", { assignee: { name: "mia" } })),
           json(200, card("1", "new")),
         ],
         [`PUT ${TICKET}/assignee`]: json(200, {}),

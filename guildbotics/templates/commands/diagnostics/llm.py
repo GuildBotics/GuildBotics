@@ -23,7 +23,6 @@ async def main(context: Any) -> str:
                 content="Reply with exactly OK.",
                 author="User",
                 author_type=Message.USER,
-                timestamp="",
             )
         ],
     )

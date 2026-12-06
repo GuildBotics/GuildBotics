@@ -95,11 +95,6 @@ pub(crate) fn level(level: Option<&str>) {
 pub struct DiagnosticLayer {
     bus: Option<Arc<EventBus>>,
 }
-impl DiagnosticLayer {
-    pub fn for_bus(bus: Arc<EventBus>) -> Self {
-        Self { bus: Some(bus) }
-    }
-}
 #[derive(Default)]
 struct Fields {
     message: String,
@@ -202,7 +197,7 @@ mod tests {
         let store = Diagnostics::open(root.path());
         let bus = Arc::new(EventBus::default());
         bus.record_in(Some(store.clone()));
-        let subscriber = tracing_subscriber::registry().with(DiagnosticLayer::for_bus(bus));
+        let subscriber = tracing_subscriber::registry().with(DiagnosticLayer { bus: Some(bus) });
         tracing::subscriber::with_default(subscriber, || {
             Trace::open(&store, "diagnostics").event("diagnostics.completed", Map::new());
         });
@@ -225,7 +220,7 @@ mod tests {
             bus.record_in(Some(store.clone()));
             let subscriber = tracing_subscriber::registry()
                 .with(LogFilter::new(log_filter("", level)))
-                .with(DiagnosticLayer::for_bus(bus));
+                .with(DiagnosticLayer { bus: Some(bus) });
             tracing::subscriber::with_default(subscriber, || {
                 tracing::warn!(target: "gb_config::team", "user override filters this");
                 tracing::error!(target: "gb_config::team", "config error");
@@ -273,7 +268,7 @@ mod tests {
                 bus.record_in(Some(store.clone()));
                 let subscriber = tracing_subscriber::registry()
                     .with(LogFilter::new(log_filter(configured, level)))
-                    .with(DiagnosticLayer::for_bus(bus));
+                    .with(DiagnosticLayer { bus: Some(bus) });
                 tracing::subscriber::with_default(subscriber, || {
                     tracing::warn!(target: "gb_config", "config warning");
                     tracing::error!(target: "gb_config", "config error");
@@ -302,7 +297,7 @@ mod tests {
         bus.record_in(Some(store.clone()));
         let subscriber = tracing_subscriber::registry()
             .with(LogFilter::new(log_filter("", None)))
-            .with(DiagnosticLayer::for_bus(bus));
+            .with(DiagnosticLayer { bus: Some(bus) });
         let trace = Trace::open(&store, "diagnostics")
             .command("diagnostics")
             .person("alice");
@@ -356,7 +351,9 @@ mod tests {
         store.start_system_session("test").unwrap();
         let bus = Arc::new(EventBus::default());
         bus.record_in(Some(store.clone()));
-        let tracing = tracing_subscriber::registry().with(DiagnosticLayer::for_bus(bus.clone()));
+        let tracing = tracing_subscriber::registry().with(DiagnosticLayer {
+            bus: Some(bus.clone()),
+        });
         let dispatch = tracing::Dispatch::new(tracing);
         tracing::dispatcher::with_default(&dispatch, || tracing::warn!("disk almost full"));
         let trace = Trace::resume(&store, "manual", "trace-42").unwrap();
@@ -411,7 +408,7 @@ mod tests {
             bus.record_in(Some(store.clone()));
             let subscriber = tracing_subscriber::registry()
                 .with(LogFilter::new(tracing_subscriber::EnvFilter::new(filter)))
-                .with(DiagnosticLayer::for_bus(bus));
+                .with(DiagnosticLayer { bus: Some(bus) });
             let trace = Trace::open(&store, "manual");
             use tracing::instrument::WithSubscriber as _;
             trace

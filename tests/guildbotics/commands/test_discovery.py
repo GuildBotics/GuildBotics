@@ -109,11 +109,7 @@ def test_reserved_metadata_files_are_not_command_candidates(
 ) -> None:
     _shared(command_env, filename, "name: Reserved metadata\n")
 
-    result = discovery.iter_command_candidate_names(
-        [command_env.config / "commands"], language
-    )
-
-    assert result == []
+    assert discovery.resolve_command_path("report.metadata", language) is None
 
 
 @pytest.mark.parametrize("language", ["en", "ja"])

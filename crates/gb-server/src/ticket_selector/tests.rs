@@ -542,7 +542,6 @@ impl Fixture {
 
     fn selector<'a>(&'a self, source: &'a str) -> Selector<'a> {
         Selector {
-            roster: &[],
             person: "aiko",
             source,
             language: "en",

@@ -5,8 +5,8 @@
 //! A trace owns its command boundary (`run_command`); `Trace::join` returns a
 //! participant with no boundary runner. Correlation is passed explicitly, not
 //! inherited from a thread, so asynchronous tasks cannot exchange spans by
-//! accident. `span` creates child operation ids; `bind_span` uses ids received
-//! from the host. Both write through the same diagnostics store.
+//! accident. `span` creates child operation ids, which write through the same
+//! diagnostics store.
 //!
 //! `TraceStatus` folds lifecycle evidence in the Python resolver's precedence
 //! order. Only the declared whole-execution events establish success; a child

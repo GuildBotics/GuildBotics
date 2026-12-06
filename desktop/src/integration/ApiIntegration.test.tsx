@@ -328,7 +328,7 @@ describe("Service Runtime integration (real client + mock server)", () => {
       "GET",
       "/scheduler/status",
       runtimeStatus({
-        scheduler: runtimeUnit("scheduler", { state: "running", running: true }),
+        scheduler: runtimeUnit({ state: "running", running: true }),
         has_active_work: true,
       }),
     );

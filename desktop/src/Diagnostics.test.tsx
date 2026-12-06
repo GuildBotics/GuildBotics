@@ -95,28 +95,25 @@ beforeEach(() => {
   vi.mocked(getTeam)
     .mockReset()
     .mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       members: [
         {
           person_id: "alice",
           name: "Alice",
           person_type: "agent",
           is_active: true,
-          roles: ["developer"],
         },
         {
           person_id: "bob",
           name: "Bob",
           person_type: "agent",
           is_active: false,
-          roles: ["reviewer"],
         },
         {
           person_id: "hana",
           name: "Hana",
           person_type: "human",
           is_active: false,
-          roles: ["product"],
         },
       ],
       default_person_id: "alice",
@@ -131,7 +128,6 @@ beforeEach(() => {
   vi.mocked(getMemoryEvents)
     .mockReset()
     .mockResolvedValue({
-      event_count: 1,
       events: [
         memoryEvent({
           title: "Retry note",
@@ -152,12 +148,8 @@ beforeEach(() => {
     }));
   vi.mocked(runScenarioDiagnostics).mockReset().mockResolvedValue(scenarioResponse());
   vi.mocked(getTraces).mockReset().mockResolvedValue({ traces: [] });
-  vi.mocked(getTraceDetail)
-    .mockReset()
-    .mockResolvedValue({ trace_id: "", summary: null, records: [] });
-  vi.mocked(getGlobalRecords)
-    .mockReset()
-    .mockResolvedValue({ trace_id: "", summary: null, records: [] });
+  vi.mocked(getTraceDetail).mockReset().mockResolvedValue({ summary: null, records: [] });
+  vi.mocked(getGlobalRecords).mockReset().mockResolvedValue({ summary: null, records: [] });
   vi.mocked(troubleshoot)
     .mockReset()
     .mockResolvedValue({
@@ -327,7 +319,6 @@ describe("Diagnostics memory tab", () => {
   it("sorts memory events by timestamp descending", async () => {
     const user = userEvent.setup();
     vi.mocked(getMemoryEvents).mockResolvedValue({
-      event_count: 2,
       events: [
         memoryEvent({
           timestamp: "2026-06-21T09:30:00+09:00",
@@ -353,7 +344,6 @@ describe("Diagnostics memory tab", () => {
 
   it("opens a focused memory event from diagnostics query parameters", async () => {
     vi.mocked(getMemoryEvents).mockResolvedValue({
-      event_count: 2,
       events: [
         memoryEvent({
           timestamp: "2026-01-02T00:00:00Z",
@@ -460,7 +450,6 @@ describe("Diagnostics executions tab", () => {
       ],
     });
     vi.mocked(getTraceDetail).mockResolvedValue({
-      trace_id: "trace-544",
       summary: null,
       records: [],
     });
@@ -513,7 +502,6 @@ describe("Diagnostics executions tab", () => {
       ],
     });
     vi.mocked(getTraceDetail).mockResolvedValue({
-      trace_id: "trace-1",
       summary: null,
       records: [
         makeTraceRecord({
@@ -595,7 +583,6 @@ describe("Diagnostics executions tab", () => {
       ],
     });
     vi.mocked(getTraceDetail).mockResolvedValue({
-      trace_id: "trace-1",
       summary: null,
       records: [
         makeTraceRecord({
@@ -669,7 +656,6 @@ describe("Diagnostics executions tab", () => {
       ],
     });
     vi.mocked(getTraceDetail).mockResolvedValue({
-      trace_id: "trace-1",
       summary: null,
       transcript_available: false,
       records: [
@@ -759,7 +745,6 @@ describe("Diagnostics executions tab", () => {
       ],
     });
     vi.mocked(getTraceDetail).mockResolvedValue({
-      trace_id: "trace-1",
       summary: null,
       records: [
         makeTraceRecord({
@@ -807,12 +792,10 @@ describe("Diagnostics executions tab", () => {
       traces: [executionSummary("trace-1", { person_id: formerMember, title: "Archived run" })],
     });
     vi.mocked(getTraceDetail).mockResolvedValue({
-      trace_id: "trace-1",
       summary: null,
       records: [makeTraceRecord({ person_id: formerMember, message: "Archived record" })],
     });
     vi.mocked(getMemoryEvents).mockResolvedValue({
-      event_count: 1,
       events: [memoryEvent({ person_id: formerMember, title: "Archived note" })],
     });
 
@@ -871,7 +854,6 @@ describe("Diagnostics executions tab", () => {
       ],
     });
     vi.mocked(getTraceDetail).mockResolvedValue({
-      trace_id: "trace-1",
       summary: null,
       records: [
         makeTraceRecord({
@@ -1115,7 +1097,6 @@ describe("Diagnostics executions tab", () => {
     const user = userEvent.setup();
     vi.mocked(getTraces).mockResolvedValue({ traces: [] });
     vi.mocked(getGlobalRecords).mockResolvedValue({
-      trace_id: "",
       summary: null,
       records: [
         makeTraceRecord({
@@ -1200,7 +1181,6 @@ describe("Diagnostics executions tab", () => {
       ],
     });
     vi.mocked(getTraceDetail).mockResolvedValue({
-      trace_id: "trace-1",
       summary: null,
       records: [makeTraceRecord({ message: "started", timestamp: "2026-06-12T00:00:01Z" })],
     });
@@ -1262,7 +1242,6 @@ function transcriptSettings(
   return {
     detail: "standard",
     retention_days: 30,
-    sessions_dir: "/workspace/.guildbotics/data/run/sessions",
     total_size_bytes: 0,
     index_size_bytes: 0,
     index_rewrite_threshold_bytes: 8 * 1024 * 1024,
@@ -1302,10 +1281,7 @@ function scenarioResponse(
   const checks = overrides.checks ?? [diagnosticCheck({ status: "ok", code: "config_load" })];
   return {
     ok: overrides.ok ?? true,
-    active_members: overrides.active_members ?? ["alice"],
     checks,
-    warnings: overrides.warnings ?? checks.filter((c) => c.status === "warning"),
-    errors: overrides.errors ?? checks.filter((c) => c.status === "error"),
   };
 }
 
@@ -1343,7 +1319,6 @@ describe("Diagnostics troubleshooting assistant", () => {
   beforeEach(() => {
     vi.mocked(getTraces).mockResolvedValue({ traces: [failedTrace] });
     vi.mocked(getTraceDetail).mockResolvedValue({
-      trace_id: "trace-1",
       summary: null,
       records: [
         makeTraceRecord({
@@ -1421,21 +1396,19 @@ describe("Diagnostics troubleshooting assistant", () => {
 
   it("switches the member used by the troubleshooting assistant", async () => {
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       members: [
         {
           person_id: "alice",
           name: "Alice",
           person_type: "agent",
           is_active: true,
-          roles: ["developer"],
         },
         {
           person_id: "bob",
           name: "Bob",
           person_type: "agent",
           is_active: true,
-          roles: ["reviewer"],
         },
       ],
       default_person_id: "alice",

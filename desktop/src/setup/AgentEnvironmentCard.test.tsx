@@ -31,7 +31,6 @@ function status(
   overrides: Partial<AgentEnvironmentStatusResponse> = {},
 ): AgentEnvironmentStatusResponse {
   return {
-    platform: "darwin",
     runtime: {
       available: true,
       reason: "",
@@ -99,10 +98,7 @@ function status(
         problem: "Grok Build is not provisioned in the agent environment yet.",
       },
     ],
-    problem: "",
-    problem_setting: "",
-    warning: "",
-    access: { documents: [], paths: [], denied: [], problem: "" },
+    access: { documents: [], paths: [], denied: [] },
     members: [],
     ...overrides,
   };
@@ -284,7 +280,6 @@ describe("AgentEnvironmentCard", () => {
       vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(recovered);
       const invalidate = vi.spyOn(client, "invalidateQueries");
       const reading: CliAgentUsageResponse = {
-        agent: "codex",
         usage: null,
         check: recovered.tools[0].usage_check,
         refreshing: false,
@@ -442,9 +437,7 @@ describe("AgentEnvironmentCard", () => {
   });
 
   it("does not report deny when the declaration could not be read", async () => {
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(
-      status({ network: null, problem: "Invalid declaration", problem_setting: "declaration" }),
-    );
+    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(status({ network: null }));
     renderCard();
 
     expect(
@@ -518,8 +511,6 @@ describe("AgentEnvironmentCard", () => {
     const problem = "The base image local/agent:1 is not loaded on this device.";
     const data = status({
       snapshot: { state: "missing", name: "guildbotics-def", detail: "", output: [] },
-      problem,
-      problem_setting: "image",
     });
     data.image = {
       ...data.image,
@@ -564,7 +555,7 @@ describe("AgentEnvironmentCard", () => {
 
   it("says when turns run on a loaded image the declaration did not name", async () => {
     const held = "sha256:" + "e".repeat(64);
-    const data = status({ warning: "runs on e..." });
+    const data = status();
     data.image = {
       ...data.image,
       reference: "local/agent:1",
@@ -676,8 +667,6 @@ describe("AgentEnvironmentCard", () => {
           home: "",
         },
         snapshot: { state: "missing", name: "guildbotics-abc", detail: "", output: [] },
-        problem: "The microsandbox runtime is not installed.",
-        problem_setting: "runtime",
       }),
     );
     renderCard();

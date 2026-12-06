@@ -319,15 +319,6 @@ fn write_turn_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 impl ToolLogin {
-    pub async fn prepare(
-        data: &Path,
-        catalog: Value,
-        language: &str,
-        vm: LoginVm,
-    ) -> Result<Arc<Self>, String> {
-        Self::prepare_with_keychain(data, catalog, language, vm, Arc::new(SystemKeychain)).await
-    }
-
     pub(crate) async fn prepare_with_keychain(
         data: &Path,
         catalog: Value,
@@ -1219,12 +1210,24 @@ mod tests {
             cpus: 1,
             nameservers: vec![],
         };
-        let first = ToolLogin::prepare(&data, catalog.clone(), "en", vm.clone())
-            .await
-            .unwrap();
-        let second = ToolLogin::prepare(&data, catalog, "en", vm.clone())
-            .await
-            .unwrap();
+        let first = ToolLogin::prepare_with_keychain(
+            &data,
+            catalog.clone(),
+            "en",
+            vm.clone(),
+            Arc::new(FakeKeychain),
+        )
+        .await
+        .unwrap();
+        let second = ToolLogin::prepare_with_keychain(
+            &data,
+            catalog,
+            "en",
+            vm.clone(),
+            Arc::new(FakeKeychain),
+        )
+        .await
+        .unwrap();
         assert_eq!(
             first.command,
             gb_base::shell::managed_cli_command(
@@ -1514,7 +1517,9 @@ mod tests {
             cpus: 1,
             nameservers: vec![],
         };
-        ToolLogin::prepare(data, catalog, "en", vm).await.unwrap()
+        ToolLogin::prepare_with_keychain(data, catalog, "en", vm, Arc::new(FakeKeychain))
+            .await
+            .unwrap()
     }
     #[tokio::test]
     async fn expiring_logins_refresh_again_until_a_provider_rejects_the_refreshed_token() {
@@ -2297,9 +2302,15 @@ mod tests {
                 cpus: 1,
                 nameservers: vec![],
             };
-            let tool = ToolLogin::prepare(dir.path(), catalog.clone(), "en", vm.clone())
-                .await
-                .unwrap();
+            let tool = ToolLogin::prepare_with_keychain(
+                dir.path(),
+                catalog.clone(),
+                "en",
+                vm.clone(),
+                Arc::new(FakeKeychain),
+            )
+            .await
+            .unwrap();
             let environment = tool
                 .begin_with_keychain(Arc::new(FakeKeychain))
                 .await

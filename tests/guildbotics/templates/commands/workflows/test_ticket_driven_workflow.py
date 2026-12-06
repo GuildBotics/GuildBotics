@@ -55,10 +55,10 @@ class _Context:
                     **(resumed or {}),
                     "max_completion_attempts": 3,
                 },
-                work=work or Work.of_ticket(pull_request_url or ISSUE_URL),
+                work=work or Work("ticket", pull_request_url or ISSUE_URL),
             )
         }
-        self.response = AgentResponse(status=AgentResponse.DONE, message="done")
+        self.response = AgentResponse(status="done", message="done")
 
     async def invoke(self, command_name: str, **kwargs):
         self.invocations.append((command_name, kwargs))

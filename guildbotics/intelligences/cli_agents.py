@@ -2,27 +2,16 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from pathlib import Path, PureWindowsPath
-from typing import Any, Literal, cast
+from pathlib import PureWindowsPath
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
-
-from guildbotics.intelligences.effort import validate_effort_overlay
-from guildbotics.utils.fileio import (
-    get_config_path,
-    get_person_config_path,
-    load_person_slot_mapping,
-    load_yaml_file,
-)
 
 #: Every AI CLI tool lives at ``cli_agents/<tool>/default.yml`` and a slot may
 #: add ``cli_agents/<tool>/<slot>.yml`` beside it -- the same two-level shape
 #: model definitions use, so both sides derive identity from the directory.
 CLI_AGENT_DEFAULT_FILENAME = "default.yml"
 CLI_AGENT_ROOT = "cli_agents"
-#: ``cli_agents/<tool>/<slot>.yml``
-_CLI_AGENT_PATH_PARTS = 3
-_CLI_AGENT_TOOL_INDEX = 1
 
 #: The usage panel Claude Code prints headlessly, without an
 #: agent turn. It reads the account, so running one is also what makes the
@@ -540,66 +529,6 @@ def cli_agent_info(name: str) -> CliAgentInfo:
     raise ValueError(f"'{name}' is not a supported AI CLI tool")
 
 
-def cli_agent_name_from_path(path: str) -> str:
-    """Return the tool a definition path belongs to.
-
-    Identity is the directory, exactly as a model definition's provider is
-    (``models/<provider>/<slot>.yml``), so one tool has one spelling.
-    """
-    parts = path.split("/")
-    if len(parts) < _CLI_AGENT_PATH_PARTS or parts[0] != CLI_AGENT_ROOT:
-        return ""
-    return parts[_CLI_AGENT_TOOL_INDEX]
-
-
-def cli_agent_default_path(name: str) -> str:
-    """The definition path of a tool's own default."""
-    return f"{CLI_AGENT_ROOT}/{name}/{CLI_AGENT_DEFAULT_FILENAME}"
-
-
-def require_cli_agent_path(path: str, *, where: str) -> str:
-    """Return the catalog tool a definition path names.
-
-    The catalog is closed: a tool outside ``CLI_AGENTS`` has no adapter and
-    cannot run, so every boundary that accepts a mapping rejects such a path
-    here -- with a message naming the mapping entry -- instead of failing deep
-    inside a turn with an unknown-adapter error.
-
-    Args:
-        path: A definition path such as ``cli_agents/<tool>/<slot>.yml``.
-        where: The mapping entry to name in the error message.
-
-    Returns:
-        The tool name the path belongs to.
-
-    Raises:
-        ValueError: If the path does not name a catalog tool.
-    """
-    tool = cli_agent_name_from_path(path)
-    if any(agent.name == tool for agent in CLI_AGENTS):
-        return tool
-    supported = ", ".join(agent.name for agent in CLI_AGENTS)
-    raise ValueError(
-        f"{where}: '{path}' does not name a supported AI CLI tool"
-        f" (supported: {supported})"
-    )
-
-
-def resolve_default_cli_agent() -> str:
-    """Return the catalog tool of the team's default AI CLI slot, or ""."""
-    try:
-        mapping = cast(
-            dict[str, Any],
-            load_yaml_file(get_config_path("intelligences/cli_agent_mapping.yml")),
-        )
-        default_file = str(mapping.get("default", ""))
-    except Exception:
-        return ""
-
-    tool = cli_agent_name_from_path(default_file)
-    return tool if any(agent.name == tool for agent in CLI_AGENTS) else ""
-
-
 @dataclass(frozen=True)
 class ExecutableInfo:
     """The AI CLI tool a brain slot runs, and the settings it runs it with.
@@ -616,62 +545,3 @@ class ExecutableInfo:
     adapter: str = ""
     effort: dict[str, dict] = field(default_factory=dict)
     parameters: dict = field(default_factory=dict)
-
-
-def get_cli_agent_mapping(person_id: str) -> dict[str, ExecutableInfo]:
-    """Return the person's AI CLI slots, read from configuration each call.
-
-    The mapping is loaded and not stored, so the next brain sees a file that
-    changed after the previous brain was built.
-
-    Args:
-        person_id (str): The person whose ``cli_agent_mapping.yml`` to read.
-
-    Returns:
-        dict[str, ExecutableInfo]: Slot name to the tool and its settings.
-    """
-    mapping = load_person_slot_mapping(person_id, "intelligences/cli_agent_mapping.yml")
-    cli_agent_mapping = {}
-    for slot, definition_path in mapping.items():
-        path = str(definition_path)
-        adapter = require_cli_agent_path(path, where=f"AI CLI tool slot '{slot}'")
-        definition = _cli_agent_definition(person_id, path)
-        cli_agent_mapping[slot] = ExecutableInfo(
-            adapter=adapter,
-            effort=validate_effort_overlay(
-                definition.get("effort"), where=f"AI CLI tool '{slot}'"
-            ),
-            parameters=_parameters_of(definition),
-        )
-    return cli_agent_mapping
-
-
-def _cli_agent_definition(person_id: str, definition_path: str) -> dict:
-    """Read a definition, filling absent keys from its tool's own default.
-
-    Slots live at ``cli_agents/<tool>/<slot>.yml`` beside the tool's
-    ``default.yml``, the same shape model definitions use, so a slot states only
-    what it changes and inherits the rest.
-    """
-    data = _yaml_dict(
-        get_person_config_path(person_id, f"intelligences/{definition_path}")
-    )
-    tool_default = cli_agent_default_path(cli_agent_name_from_path(definition_path))
-    if tool_default != definition_path:
-        inherited = _yaml_dict(
-            get_person_config_path(person_id, f"intelligences/{tool_default}")
-        )
-        data = {**inherited, **data}
-    return data
-
-
-def _yaml_dict(path: Path) -> dict:
-    if not path.exists():
-        return {}
-    data = load_yaml_file(path)
-    return data if isinstance(data, dict) else {}
-
-
-def _parameters_of(definition: dict) -> dict:
-    parameters = definition.get("parameters")
-    return dict(parameters) if isinstance(parameters, dict) else {}

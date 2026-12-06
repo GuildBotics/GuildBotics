@@ -11,12 +11,6 @@ const LOCAL_ONLY: &[&str] = &["stdout", "stderr", "prompt", "response", "message
 pub struct Redactor(Vec<String>);
 
 impl Redactor {
-    /// Host callers supply the names from their secret indexes. Read only
-    /// values already in the process, exactly like Python's shared boundary.
-    pub fn from_environment(keys: impl IntoIterator<Item = String>) -> Self {
-        Self::new(keys.into_iter().filter_map(|key| std::env::var(key).ok()))
-    }
-
     /// Shared records ignore short values to avoid masking common words and IDs.
     pub fn new(values: impl IntoIterator<Item = String>) -> Self {
         Self::with_min_length(values, 8)

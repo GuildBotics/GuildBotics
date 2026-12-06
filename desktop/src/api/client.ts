@@ -98,12 +98,8 @@ export type ConfigStatus = {
   workspace: string | null;
   workspace_name?: string;
   config_dir: string | null;
-  project_file: string | null;
   project_file_exists: boolean;
   storage_dir: string | null;
-  machine_state_dir?: string | null;
-  workspace_state_dir?: string | null;
-  workspace_local_dir?: string | null;
 };
 
 export type WorkspaceChangeRequest = {
@@ -112,16 +108,13 @@ export type WorkspaceChangeRequest = {
 
 export type TeamSummary = {
   project: {
-    name: string;
     language_code: string;
-    language_name: string;
   };
   members: Array<{
     person_id: string;
     name: string;
     person_type?: "human" | "agent" | "";
     is_active: boolean;
-    roles: string[];
   }>;
   // Member a command runs as when none is selected: the configured default,
   // else the first active non-human member in person id order. Empty only when
@@ -133,35 +126,25 @@ export type TeamSummary = {
 export type RuntimeMemberRoutine = {
   person_id: string;
   last_routine_at: string;
-  next_routine_at: string;
 };
 
 export type RuntimeUnitStatus = {
-  target: "scheduler" | "events";
   state: "starting" | "running" | "stopping" | "stopped" | "failed";
   running: boolean;
   started_at: string | null;
-  stopped_at: string | null;
   error: string | null;
-  max_consecutive_errors: number | null;
-  routine_interval_minutes: number | null;
   active_member_count: number | null;
   worker_count: number | null;
   scheduled_source_enabled: boolean | null;
   routine_source_enabled: boolean | null;
   event_queue_source_enabled: boolean | null;
   subscription_count: number | null;
-  listener_count: number | null;
-  cycle_count: number | null;
   cycle_failure_count: number | null;
   events_drained_count: number | null;
   events_auth_failed_count: number | null;
   events_auth_failed_persons: string[];
   events_missing_credential_count: number | null;
   events_missing_credential_persons: string[];
-  /** The provider of the listened chat, whose credentials failed. */
-  events_chat_provider: string;
-  member_routines: RuntimeMemberRoutine[];
 };
 
 export type MemberPullRequests = Record<
@@ -230,7 +213,6 @@ export type SchedulerStopRequest = {
 export type TranscriptSettingsStatus = {
   detail: "standard" | "full";
   retention_days: number;
-  sessions_dir: string;
   total_size_bytes: number;
   index_size_bytes: number;
   index_rewrite_threshold_bytes: number;
@@ -253,21 +235,8 @@ export type RuntimeDebugUpdateRequest = {
   enabled: boolean;
 };
 
-export type VerifyCheck = {
-  code: string;
-  status: "ok" | "warning" | "error";
-  message: string;
-  target: string;
-  context: Record<string, unknown>;
-};
-
 export type VerifyResponse = {
   ok: boolean;
-  config: ConfigStatus;
-  active_members: string[];
-  checks: VerifyCheck[];
-  warnings: VerifyCheck[];
-  errors: VerifyCheck[];
 };
 
 export type DiagnosticCheck = {
@@ -283,10 +252,7 @@ export type DiagnosticCheck = {
 
 export type ScenarioDiagnosticsResponse = {
   ok: boolean;
-  active_members: string[];
   checks: DiagnosticCheck[];
-  warnings: DiagnosticCheck[];
-  errors: DiagnosticCheck[];
 };
 
 export type SystemAlert = {
@@ -307,8 +273,6 @@ export type SystemAlert = {
     | "agent_environment_slot_blocked"
     | "agent_environment_image_differs";
   severity: "critical" | "warning";
-  opened_at: string;
-  updated_at: string;
   occurrence_count: number;
   person_id: string;
   command: string;
@@ -364,31 +328,13 @@ export type CliAgentUsageCheck = {
 // previous reading rather than a current one. `refreshing` says a newer
 // probe is running.
 export type CliAgentUsageResponse = {
-  agent: string;
   usage: CliAgentUsage | null;
   check: CliAgentUsageCheck | null;
   refreshing: boolean;
 };
 
-export type Correlation = {
-  trace_id: string | null;
-  span_id: string | null;
-  parent_id: string | null;
-  source: string | null;
-  person_id: string;
-  command: string;
-  workflow: string;
-  attributes: Record<string, unknown>;
-};
-
-export type CommandRunResponse = {
-  trace_id: string;
-  output: string;
-};
-
 export type CommandInputFileResponse = {
   id: string;
-  path: string;
   /** The path as the agent inside the environment names it: what the input field carries. */
   guest_path: string;
 };
@@ -447,7 +393,6 @@ export type TracesResponse = {
 };
 
 export type TraceDetailResponse = {
-  trace_id: string;
   summary: TraceSummary | null;
   records: TraceRecord[];
   transcript_available?: boolean;
@@ -475,7 +420,6 @@ export type MemoryEvent = {
 };
 
 export type MemoryEventsResponse = {
-  event_count: number;
   events: MemoryEvent[];
 };
 
@@ -508,11 +452,9 @@ export type CommandOption = {
   command: string;
   label: string;
   description: string;
-  category: "workflow" | "function" | "example" | "custom";
   source: "workspace" | "template";
   path: string;
   arguments: CommandArgumentOption[];
-  inputs: CommandInputs;
   requirements: CommandRequirement[];
   // False when a routine candidate still needs caller-supplied input and so
   // cannot run on a schedule. Absent on the general /commands/options listing.
@@ -614,7 +556,6 @@ export type CommandFileBlockingCode =
   | "person_not_found";
 
 export type CommandFileExecutionStatus = {
-  matches_selected_file: boolean;
   requirements: CommandRequirement[];
   blocking_code: CommandFileBlockingCode | null;
   blocking_context: Record<string, string>;
@@ -638,7 +579,6 @@ export type ProjectServices = Partial<Record<ServiceKind, ServiceSelection>>;
 export type ProviderOption = {
   name: string;
   title: string;
-  kinds: ServiceKind[];
   /** Whether a member's avatar can be imported from it. */
   avatar: boolean;
 };
@@ -717,16 +657,12 @@ export type MemberConfig = {
   routine_commands: string[];
   task_schedules: MemberTaskSchedule[];
   avatar_timestamp?: number;
-  /** Whether this workspace has the member yet: false for an identity read so
-   * that it can be added here. */
-  participating: boolean;
 };
 
 /** A member's identity, whichever workspaces it works in. */
 export type IdentitySummary = {
   person_id: string;
   name: string;
-  person_type: MemberPersonType | "";
   /** Whether the selected workspace has the member. */
   participating: boolean;
 };
@@ -747,7 +683,6 @@ export type RoutineCommandOptionsResponse = {
 export type RoleOption = {
   role_id: string;
   summary: string;
-  description: string;
 };
 
 export type RoleOptionsResponse = {
@@ -835,9 +770,6 @@ export type GrantScope = "document" | "local" | "deny";
 
 // What a grant the user is about to add would mean on this device.
 export type GrantEvaluation = {
-  scope: GrantScope;
-  path: string;
-  access: string;
   valid: boolean;
   reason: string;
   present: boolean;
@@ -847,7 +779,6 @@ export type GrantEvaluation = {
 // display; `grant` is the entry as the grant file spells it, which is what the
 // editor's own list holds.
 export type EnvironmentGrantStatus = {
-  path: string;
   grant: string;
   access: string;
   present: boolean;
@@ -864,21 +795,9 @@ export type EnvironmentAccessStatus = {
   documents: EnvironmentGrantStatus[];
   paths: EnvironmentGrantStatus[];
   denied: EnvironmentDenyStatus[];
-  problem: string;
 };
 
-// Which part of the device keeps every turn from starting: the runtime it
-// lacks, the shared declaration (or the resolvers it names), the snapshot to
-// build, or a build to wait for.
-export type DeviceSetting =
-  "runtime" | "declaration" | "image" | "snapshot" | "building" | "filesystem";
-
-// Which setting an environment problem is about: a part of the device, one
-// tool's row in the environment card, or the directory grants.
-export type EnvironmentSetting = DeviceSetting | "image_differs" | "tool" | "grants";
-
 export type EnvironmentProblem = {
-  setting: EnvironmentSetting;
   reason: string;
 };
 
@@ -933,8 +852,6 @@ export type EnvironmentImageStatus = {
 export type EnvironmentImage = {
   reference: string;
   digest: string;
-  size_bytes: number | null;
-  declared: boolean;
 };
 
 // The images this device holds for its own `architecture`.
@@ -973,7 +890,6 @@ export type AgentEnvironmentDeclaration = {
 
 export type EnvironmentSlotStatus = {
   slot: string;
-  tool: string;
   problems: EnvironmentProblem[];
 };
 
@@ -983,7 +899,6 @@ export type EnvironmentMemberStatus = {
 };
 
 export type AgentEnvironmentStatusResponse = {
-  platform: string;
   runtime: EnvironmentRuntimeStatus;
   resources: { memory_mib: number; cpus: number } | null;
   snapshot: EnvironmentSnapshotStatus;
@@ -991,12 +906,6 @@ export type AgentEnvironmentStatusResponse = {
   network: NetworkPolicy | null;
   dns: EnvironmentDnsStatus;
   tools: EnvironmentToolStatus[];
-  // Why no turn at all can start on this device, or "" when one can.
-  problem: string;
-  // What `problem` is about, or "" when there is none.
-  problem_setting: DeviceSetting | "";
-  // What turns that do start here run on that the declaration did not name, or "".
-  warning: string;
   access: EnvironmentAccessStatus;
   members: EnvironmentMemberStatus[];
 };
@@ -1013,8 +922,6 @@ export type BrainAssignment = {
 export type LlmProviderInfo = {
   provider: string;
   label: string;
-  order: number;
-  api_key_env: string;
   model_class: string;
   model_id: string;
   // The provider's default effort overlay, seeded when a slot switches to it.
@@ -1041,7 +948,6 @@ export type IntelligenceConfig = {
   // The workspace's agent environment declaration (the team's, whichever
   // scope is read).
   agent_environment?: AgentEnvironmentDeclaration | null;
-  platform?: string;
   // Team-owned slot/feature names. A member may override their value but cannot
   // delete or rename them. Empty for the team scope.
   inherited_model_slots?: string[];
@@ -1245,7 +1151,6 @@ export type TicketTimelineBar = {
   trace_id: string;
   person_id: string;
   mode: "workflow" | "interactive";
-  title: string;
   started_at: string;
   ended_at: string;
   /** How the stretch ended: the run's completion, or the state it stopped in. */
@@ -1255,10 +1160,8 @@ export type TicketTimelineBar = {
 };
 
 export type TicketTimelineAttempt = {
-  id: string;
   job: string;
   sha: string;
-  attempt: number;
   runner: string | null;
   status: string;
   conclusion: string | null;
@@ -1266,14 +1169,12 @@ export type TicketTimelineAttempt = {
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
-  url: string;
 };
 
 export type TicketTimelineEvent = {
   kind: "comment" | "review" | "pull_created" | "pull_merged";
   at: string;
   person_id: string;
-  url: string;
   verdict?: string;
 };
 
@@ -1294,12 +1195,7 @@ export type TicketTimelinePull = {
   url: string;
   label: string;
   title: string;
-  state: string;
-  merged: boolean;
-  person_id: string;
-  created_at: string;
   merged_at: string | null;
-  closed_at: string | null;
   work: TicketTimelineBar[];
   reviews: TicketTimelineBar[];
   jobs: { name: string; attempts: TicketTimelineAttempt[] }[];
@@ -1311,8 +1207,6 @@ export type TicketTimelineTicket = {
   url: string;
   label: string;
   title: string;
-  state: string;
-  created_at: string;
   closed_at: string | null;
   /** When it first moved into progress: its work, and its waits, began. */
   started_at: string;
@@ -1323,8 +1217,6 @@ export type TicketTimelineTicket = {
 };
 
 export type TicketTimelineResponse = {
-  start: string;
-  end: string;
   /** What the workspace closed in the span; null when it is not on the code host. */
   summary: { closed_tickets: number; merged_pulls: number } | null;
   members: { person_id: string; name: string; person_type: string }[];
@@ -1441,7 +1333,7 @@ export async function getDecisionOptions(): Promise<{
 }> {
   return request("/intelligences/decisions/options");
 }
-export async function saveDecisionCredential(value: string): Promise<{ state: string }> {
+export async function saveDecisionCredential(value: string): Promise<void> {
   return request("/intelligences/decisions/credential", { method: "POST", body: { value } });
 }
 
@@ -1484,7 +1376,7 @@ export async function runCommand(body: {
   cwd?: string;
   expected_command_file_id?: string;
   expected_command_file_revision?: string;
-}): Promise<CommandRunResponse> {
+}): Promise<void> {
   return request("/commands/run", { method: "POST", body });
 }
 

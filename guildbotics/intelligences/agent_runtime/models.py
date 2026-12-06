@@ -68,15 +68,6 @@ class ConversationKey:
         ):
             raise ValueError("Conversation key fields must not be empty.")
 
-    @property
-    def stable_id(self) -> str:
-        import hashlib
-
-        source = "\0".join(
-            (self.person_id, self.adapter, self.work_kind, self.work_identity)
-        )
-        return hashlib.sha256(source.encode()).hexdigest()
-
 
 @dataclass(slots=True)
 class TurnLogin:

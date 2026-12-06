@@ -1,7 +1,6 @@
 import json
 import os
 from pathlib import Path
-from typing import Any
 
 import yaml  # type: ignore
 
@@ -262,41 +261,6 @@ def get_person_config_path(
     return get_config_path(path_str, language_code)
 
 
-def load_person_slot_mapping(person_id: str, path_str: str) -> dict:
-    """Load a slot mapping for a person, merged over the team-level defaults.
-
-    Slot mappings (for example ``intelligences/model_mapping.yml``) map a slot
-    name to a definition reference. A member may define their own mapping file
-    to override individual slots; any slot the member does not define is
-    inherited from the team-level mapping. This per-key merge means a partial
-    member override never drops team-provided slots.
-
-    Args:
-        person_id (str): The ID of the person.
-        path_str (str): The relative path to the mapping file
-            (for example ``"intelligences/model_mapping.yml"``).
-
-    Returns:
-        dict: The merged slot mapping, member entries taking precedence.
-    """
-    mapping: dict = {}
-    team_path = get_config_path(path_str)
-    if team_path.exists():
-        team_mapping = load_yaml_file(team_path)
-        if isinstance(team_mapping, dict):
-            mapping.update(team_mapping)
-    from guildbotics.utils.person_id import person_config_directory
-
-    member_path = get_config_path(
-        (person_config_directory(person_id) / path_str).as_posix()
-    )
-    if member_path.exists() and member_path != team_path:
-        member_mapping = load_yaml_file(member_path)
-        if isinstance(member_mapping, dict):
-            mapping.update(member_mapping)
-    return mapping
-
-
 def load_markdown_with_frontmatter(file: Path) -> dict:
     """
     Load a Markdown file with YAML front matter and return as dict.
@@ -347,30 +311,3 @@ def load_markdown_with_frontmatter(file: Path) -> dict:
 def load_yaml_file(file: Path) -> dict | list[dict]:
     with file.open("r", encoding="utf-8") as f:
         return yaml.safe_load(f)
-
-
-def get_intelligence_roots(
-    config_dir: Path, person_id: str | None, sub_dir: str
-) -> list[Path]:
-    """Resolve member, team, and template intelligence configuration roots in priority order."""
-    roots: list[Path] = []
-    from guildbotics.utils.person_id import person_config_directory
-
-    if person_id is not None:
-        roots.append(
-            config_dir / person_config_directory(person_id) / "intelligences" / sub_dir
-        )
-    roots.append(config_dir / "intelligences" / sub_dir)
-    roots.append(get_template_path() / "intelligences" / sub_dir)
-    return roots
-
-
-def load_yaml_dict(path: Path) -> dict[str, Any]:
-    """Safely load a YAML file as a dictionary, returning empty dict if not found or invalid."""
-    if not path.exists():
-        return {}
-    try:
-        data = load_yaml_file(path)
-    except OSError, yaml.YAMLError:
-        return {}
-    return data if isinstance(data, dict) else {}

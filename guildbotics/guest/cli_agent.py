@@ -41,7 +41,7 @@ from guildbotics.intelligences.agent_runtime.wire import (
     SummaryEntry,
 )
 from guildbotics.intelligences.brains.util import to_plain_text, to_response_class
-from guildbotics.intelligences.cli_agents import ExecutableInfo, get_cli_agent_mapping
+from guildbotics.intelligences.cli_agents import ExecutableInfo
 from guildbotics.intelligences.common import AgentResponse
 from guildbotics.intelligences.effort import (
     ResolvedEffort,
@@ -354,7 +354,7 @@ class CliAgentBrain(Brain):
         self,
         *args: Any,
         cli_agent: str = "default",
-        resolved_cli: ExecutableInfo | None = None,
+        resolved_cli: ExecutableInfo,
         **kwargs: Any,
     ):
         """Take the :class:`Brain` arguments, and the AI CLI tool slot to run."""
@@ -363,11 +363,7 @@ class CliAgentBrain(Brain):
             response_class=self.response_class,
             description=self.description,
         )
-        self.executable_info = (
-            resolved_cli
-            if resolved_cli is not None
-            else get_cli_agent_mapping(self.person_id)[cli_agent]
-        )
+        self.executable_info = resolved_cli
         self.cli_agent = cli_agent
 
     @property
@@ -403,11 +399,6 @@ class CliAgentBrain(Brain):
                     f"{t('intelligences.cli_agent.trace_reference', trace_id=trace_id)}"
                 )
         return output
-
-    async def run_with_execution_details(
-        self, message: str, **kwargs
-    ) -> CliAgentExecutionResult:
-        return await self._run(message, kwargs, _TurnRecords(turn_window()))
 
     async def _run(
         self, message: str, kwargs: dict[str, Any], records: _TurnRecords

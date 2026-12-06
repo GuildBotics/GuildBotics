@@ -29,15 +29,6 @@ def set_language(language_code: str) -> None:
     i18n.set("fallback", "en")
 
 
-def get_language() -> str:
-    """
-    Get the current language code.
-    Returns:
-        str: The current language code.
-    """
-    return i18n.get("locale")
-
-
 def t(key: str, **kwargs: Any) -> str:
     """
     Translate a key to the current language.

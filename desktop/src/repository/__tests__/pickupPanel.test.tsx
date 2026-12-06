@@ -23,7 +23,6 @@ const ref = (c: Card): TicketRef => ({
   key: c.key,
   title: c.title,
   state: c.state,
-  state_reason: null,
 });
 const aiko = { assignee: { name: "aiko", assigned_at: "2026-11-01T00:00:00Z" } };
 
@@ -44,7 +43,7 @@ const CARDS: Card[] = [
   C4,
   card("5", "ready"),
   C6,
-  card("8", "ready", { assignee: { name: "kenji", assigned_at: "2026-11-01T00:00:00Z" } }),
+  card("8", "ready", { assignee: { name: "kenji" } }),
   { ...P, children: [ref(C2)] },
 ];
 
@@ -138,7 +137,7 @@ describe("pickup order", () => {
 
   it("shows every direct wait's assignee and lane, with stuck taking precedence", async () => {
     const working = card("W", "in_progress", aiko);
-    const other = card("K", "ready", { assignee: { name: "kenji", assigned_at: "" } });
+    const other = card("K", "ready", { assignee: { name: "kenji" } });
     const cards = CARDS.map((c) =>
       c.key === "1" ? { ...c, blocked_by: [ref(working), ref(other)] } : c,
     );

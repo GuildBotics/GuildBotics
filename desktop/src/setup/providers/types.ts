@@ -1,4 +1,3 @@
-import type { QueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import type { ReactNode } from "react";
 
@@ -40,16 +39,6 @@ export type MemberAccountUi<Form> = {
     context: MemberContext;
     errors: FieldErrors;
   }): ReactNode;
-  /** After the member was saved; ``failure`` when the save failed. */
-  saved?(
-    form: Form,
-    outcome: {
-      failure?: unknown;
-      context: MemberContext;
-      queryClient: QueryClient;
-      t: Translate;
-    },
-  ): Form;
 };
 
 /** What the setup screens know of a provider beyond what the backend says. */

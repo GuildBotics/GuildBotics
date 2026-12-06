@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 
 from guildbotics.commands.errors import CommandError
@@ -91,49 +91,6 @@ def resolve_named_command(context: Context, identifier: str) -> Path:
     if resolved is None:
         raise CommandError(f"Unable to locate command '{identifier}'.")
     return resolved
-
-
-def iter_command_candidate_names(
-    roots: Iterable[Path], language_code: str
-) -> list[str]:
-    """Collect logical command names present under the given physical roots.
-
-    Files whose locale suffix does not match the active language or English are
-    skipped, as are unsupported extensions and reserved metadata files.
-    Names are de-duplicated while preserving discovery order.
-    """
-    names: list[str] = []
-    seen: set[str] = set()
-    for root in roots:
-        if not root.exists():
-            continue
-        for path in sorted(root.rglob("*")):
-            if not path.is_file() or not is_command_source_path(path):
-                continue
-            name = logical_command_name(root, path, language_code)
-            if name and name not in seen:
-                seen.add(name)
-                names.append(name)
-    return names
-
-
-def logical_command_name(root: Path, path: Path, language_code: str) -> str:
-    """Return the logical command name for a file under ``root``.
-
-    Returns an empty string for files whose locale suffix does not match the
-    active language or English.
-    """
-    relative = path.relative_to(root).with_suffix("")
-    parts = list(relative.parts)
-    if not parts:
-        return ""
-    stem = parts[-1]
-    if "." in stem:
-        base, locale = stem.rsplit(".", 1)
-        if locale not in {language_code, "en"}:
-            return ""
-        parts[-1] = base
-    return "/".join(parts)
 
 
 def resolve_command_reference(base_dir: Path, value: str, context: Context) -> Path:

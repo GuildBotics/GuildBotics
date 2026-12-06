@@ -84,11 +84,11 @@ beforeEach(() => {
   };
   getConfigStatusMock.mockReset().mockResolvedValue(configStatus());
   getTeamMock.mockReset().mockResolvedValue({
-    project: { name: "Demo", language_code: "en", language_name: "English" },
+    project: { language_code: "en" },
     members: [
-      { person_id: "alice", name: "Alice", is_active: true, roles: ["developer"] },
-      { person_id: "bob", name: " ", is_active: true, roles: [] },
-      { person_id: "carol", name: "Carol", is_active: true, roles: [] },
+      { person_id: "alice", name: "Alice", is_active: true },
+      { person_id: "bob", name: " ", is_active: true },
+      { person_id: "carol", name: "Carol", is_active: true },
     ],
     default_person_id: "alice",
   });
@@ -112,8 +112,8 @@ describe("Service Runtime screen", () => {
       const transitioning = state === "starting" || state === "stopping";
       getSchedulerStatusMock.mockResolvedValue(
         runtimeStatus({
-          scheduler: runtimeUnit("scheduler", { running, state, event_queue_source_enabled: true }),
-          events: runtimeUnit("events", { state, running }),
+          scheduler: runtimeUnit({ running, state, event_queue_source_enabled: true }),
+          events: runtimeUnit({ state, running }),
         }),
       );
 
@@ -234,7 +234,7 @@ describe("Service Runtime screen", () => {
   it("shows solid sidebar indicators for running service and manual command", async () => {
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
-        scheduler: runtimeUnit("scheduler", { state: "running", running: true }),
+        scheduler: runtimeUnit({ state: "running", running: true }),
         active_works: [
           {
             id: "manual-1",
@@ -262,7 +262,7 @@ describe("Service Runtime screen", () => {
   it("shows the stopping label next to both sidebar indicators", async () => {
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
-        scheduler: runtimeUnit("scheduler", { state: "stopping", running: true }),
+        scheduler: runtimeUnit({ state: "stopping", running: true }),
         active_works: [
           {
             id: "manual-1",
@@ -471,7 +471,7 @@ describe("Service Runtime screen", () => {
 
   it("keeps this machine awake during the service once switched on, even while running", async () => {
     getSchedulerStatusMock.mockResolvedValue(
-      runtimeStatus({ scheduler: runtimeUnit("scheduler", { state: "running", running: true }) }),
+      runtimeStatus({ scheduler: runtimeUnit({ state: "running", running: true }) }),
     );
     const user = userEvent.setup();
     renderApp("/service");
@@ -590,7 +590,7 @@ describe("Service Runtime screen", () => {
 
   it("keeps the settings editable while the service runs, for its next start", async () => {
     getSchedulerStatusMock.mockResolvedValue(
-      runtimeStatus({ scheduler: runtimeUnit("scheduler", { state: "running", running: true }) }),
+      runtimeStatus({ scheduler: runtimeUnit({ state: "running", running: true }) }),
     );
     const user = userEvent.setup();
     renderApp("/service");
@@ -606,7 +606,7 @@ describe("Service Runtime screen", () => {
   it("renders the running state and offers a stop action", async () => {
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
-        scheduler: runtimeUnit("scheduler", {
+        scheduler: runtimeUnit({
           state: "running",
           running: true,
           scheduled_source_enabled: true,
@@ -662,7 +662,7 @@ describe("Service Runtime screen", () => {
   it("keeps next-start settings separate from the sources running now", async () => {
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
-        scheduler: runtimeUnit("scheduler", {
+        scheduler: runtimeUnit({
           state: "running",
           running: true,
           worker_count: 1,
@@ -671,7 +671,7 @@ describe("Service Runtime screen", () => {
           routine_source_enabled: false,
           event_queue_source_enabled: true,
         }),
-        events: runtimeUnit("events", { state: "running", running: true }),
+        events: runtimeUnit({ state: "running", running: true }),
       }),
     );
     renderApp("/service");
@@ -700,7 +700,7 @@ describe("Service Runtime screen", () => {
   it("renders the failed state with the runtime error message", async () => {
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
-        scheduler: runtimeUnit("scheduler", { state: "failed", error: "worker crashed" }),
+        scheduler: runtimeUnit({ state: "failed", error: "worker crashed" }),
       }),
     );
     renderApp("/service");
@@ -715,13 +715,11 @@ describe("Service Runtime screen", () => {
   it("surfaces a chat auth failure with the affected member name in the events card", async () => {
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
-        events: runtimeUnit("events", {
+        events: runtimeUnit({
           state: "running",
           running: true,
           events_auth_failed_count: 1,
           events_auth_failed_persons: ["alice"],
-          events_chat_provider: "slack",
-          member_routines: [],
         }),
       }),
     );
@@ -743,13 +741,11 @@ describe("Service Runtime screen", () => {
   it("surfaces missing chat credentials with the affected member name in the events card", async () => {
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
-        events: runtimeUnit("events", {
+        events: runtimeUnit({
           state: "running",
           running: true,
           events_missing_credential_count: 1,
           events_missing_credential_persons: ["alice"],
-          events_chat_provider: "slack",
-          member_routines: [],
         }),
       }),
     );
@@ -770,8 +766,8 @@ describe("Service Runtime screen", () => {
     getTeamMock.mockRejectedValue(new Error("team unavailable"));
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
-        scheduler: runtimeUnit("scheduler", { state: "running", running: true }),
-        events: runtimeUnit("events", {
+        scheduler: runtimeUnit({ state: "running", running: true }),
+        events: runtimeUnit({
           state: "running",
           running: true,
           events_auth_failed_count: 1,
@@ -810,7 +806,7 @@ describe("Service Runtime screen", () => {
   it("shows the stop-timeout pending warning instead of an error", async () => {
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
-        scheduler: runtimeUnit("scheduler", {
+        scheduler: runtimeUnit({
           state: "failed",
           running: true,
           error: "worker did not stop before timeout",
@@ -831,7 +827,7 @@ describe("Service Runtime screen", () => {
     const user = userEvent.setup();
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
-        scheduler: runtimeUnit("scheduler", { state: "stopping", running: true }),
+        scheduler: runtimeUnit({ state: "stopping", running: true }),
       }),
     );
     renderApp("/service");
@@ -862,7 +858,7 @@ describe("Service Runtime screen", () => {
     stopSchedulerMock.mockRejectedValue(new Error("stop blew up"));
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
-        scheduler: runtimeUnit("scheduler", { state: "running", running: true }),
+        scheduler: runtimeUnit({ state: "running", running: true }),
       }),
     );
     renderApp("/service");
@@ -904,8 +900,8 @@ describe("Service Runtime screen", () => {
   it("disables the chat receive reset while the runtime is running", async () => {
     getSchedulerStatusMock.mockResolvedValue(
       runtimeStatus({
-        scheduler: runtimeUnit("scheduler", { state: "running", running: true }),
-        events: runtimeUnit("events", { state: "running", running: true }),
+        scheduler: runtimeUnit({ state: "running", running: true }),
+        events: runtimeUnit({ state: "running", running: true }),
       }),
     );
     renderApp("/service");
@@ -1024,7 +1020,7 @@ function runtimeStatus(overrides: Partial<RuntimeStatus> = {}): RuntimeStatus {
 it("saves the shared PR limit without fetching member counts while running", async () => {
   getSchedulerStatusMock.mockResolvedValue(
     runtimeStatus({
-      scheduler: runtimeUnit("scheduler", { state: "running", running: true }),
+      scheduler: runtimeUnit({ state: "running", running: true }),
     }),
   );
   const user = userEvent.setup();
@@ -1047,7 +1043,7 @@ it("does not fetch PR counts while the service is stopped", async () => {
 it("does not fetch PR counts on other pages while the service is running", async () => {
   getSchedulerStatusMock.mockResolvedValue(
     runtimeStatus({
-      scheduler: runtimeUnit("scheduler", { state: "running", running: true }),
+      scheduler: runtimeUnit({ state: "running", running: true }),
     }),
   );
   renderApp("/setup");

@@ -12,7 +12,6 @@ from typing import Any
 from pydantic import BaseModel
 
 from guildbotics.entities import Person, Project, Team
-from guildbotics.utils.correlation import correlation_fields
 
 
 class ScriptedAgent:
@@ -35,7 +34,6 @@ class ScriptedAgent:
                     "agent_execution_context"
                 ),
                 "cwd": kwargs.get("cwd"),
-                "correlation": correlation_fields(),
             }
         )
         reply = self.replies[min(len(self.turns), len(self.replies)) - 1]

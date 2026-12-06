@@ -22,7 +22,6 @@ vi.mock("../../../openExternal", () => ({ openExternal: vi.fn(async () => {}) })
 const t = i18n.getFixedT("en");
 
 const registration: SlackAppRegistrationStatus = {
-  app_name: "alice",
   registration_url: "https://api.slack.com/apps?new_app=1&manifest_json=%7B%7D",
   app_directory_url: "https://api.slack.com/apps",
 };

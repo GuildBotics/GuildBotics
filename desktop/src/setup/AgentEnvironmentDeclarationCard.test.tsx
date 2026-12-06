@@ -68,10 +68,8 @@ describe("AgentEnvironmentDeclarationCard", () => {
         {
           reference: "local/other:2",
           digest: "sha256:" + "a".repeat(64),
-          size_bytes: 1,
-          declared: false,
         },
-        { reference: "local/agent:1", digest: DIGEST, size_bytes: 900, declared: false },
+        { reference: "local/agent:1", digest: DIGEST },
       ],
       problem: "",
     });
@@ -248,7 +246,7 @@ describe("AgentEnvironmentDeclarationCard", () => {
     // reference, so an alias at the same digest does not stand in for it.
     vi.mocked(getAgentEnvironmentImages).mockResolvedValue({
       architecture: "arm64",
-      images: [{ reference: "local/alias:1", digest: DIGEST, size_bytes: 900, declared: false }],
+      images: [{ reference: "local/alias:1", digest: DIGEST }],
       problem: "",
     });
     render(

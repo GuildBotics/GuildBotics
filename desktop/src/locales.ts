@@ -382,7 +382,6 @@ export const resources = {
           indexUsage: "{{current}} (rebuild threshold: {{threshold}})",
           memorySize: "Memory audit",
           memoryUsage: "{{current}} / {{maximum}}",
-          saveError: "Could not save transcript settings",
         },
         executions: {
           history: "Recorded executions",
@@ -461,7 +460,6 @@ export const resources = {
           errorChip: "{{count}} errors",
           meta: {
             trace: "Trace",
-            member: "Member",
             started: "Started",
             duration: "Duration",
           },
@@ -619,9 +617,7 @@ export const resources = {
             archive: "Archive",
             promote: "Promote",
           },
-          searchHits: "{{count}} hits",
           fields: {
-            person: "Person",
             docId: "Document ID",
             scope: "Scope",
             kind: "Kind",
@@ -972,7 +968,6 @@ export const resources = {
           subtitle:
             "See the effective environment formed by workspace-wide declarations and the state and access settings of {{machine}}.",
           scope: {
-            workspace: "Workspace-wide",
             device: "This device",
           },
           currentDevice: {
@@ -989,8 +984,6 @@ export const resources = {
             title: "Settings for this device only",
             description: "Additional and denied directory access stays on this device only.",
           },
-          loading: "Loading environment settings...",
-          loadError: "Failed to load environment settings",
           saveError: "Failed to save environment settings",
           invalidSave: "Correct the highlighted environment settings, then save again.",
           declarationMissing: "The environment declaration is unavailable",
@@ -1333,20 +1326,17 @@ export const resources = {
         config: "Settings file",
         ready: "Configured",
         missing: "Missing",
-        enabled: "Enabled",
         disabled: "Disabled",
         activeMembers: "Active members",
         setupRequiredTitle: "Setup is not complete",
         setupRequiredBody: "Create the workspace settings before starting automatic operation.",
         openSetup: "Open setup",
-        routine: "Command to run",
         routineIntervalMinutes: "Patrol interval (minutes)",
         maxConsecutiveErrors: "Stop after consecutive failures",
         openMemberPatrolSettings: "Edit member settings",
         startError: "Scheduler start failed",
         stopError: "Stop failed",
         runtimeError: "Runtime error",
-        none: "None",
         unknown: "Unknown",
         runtimeStates: {
           starting: "Starting",
@@ -1415,7 +1405,6 @@ export const resources = {
       },
       commands: {
         title: "Edit Command",
-        run: "Run",
         newFile: "New command",
         deleteFile: "Delete",
         deleteConfirmTitle: "Delete this command?",
@@ -2187,7 +2176,6 @@ export const resources = {
           subtitle:
             "ワークスペース共通の宣言と、{{machine}} の状態・アクセス設定を合成した実際の実行環境を確認します。",
           scope: {
-            workspace: "ワークスペース共通",
             device: "この端末",
           },
           currentDevice: {
@@ -2203,8 +2191,6 @@ export const resources = {
             title: "この端末だけの設定",
             description: "追加・禁止ディレクトリアクセスはこの端末だけに保存されます。",
           },
-          loading: "実行環境の設定を読み込み中...",
-          loadError: "実行環境の設定を読み込めませんでした",
           saveError: "実行環境の設定を保存できませんでした",
           invalidSave: "エラーが表示された実行環境の設定を修正して、もう一度保存してください。",
           declarationMissing: "環境の宣言を取得できません",
@@ -2531,7 +2517,6 @@ export const resources = {
           indexUsage: "{{current}}（再構成基準: {{threshold}}）",
           memorySize: "メモリ監査",
           memoryUsage: "{{current}} / {{maximum}}",
-          saveError: "トランスクリプト設定を保存できませんでした",
         },
         executions: {
           history: "記録された実行",
@@ -2610,7 +2595,6 @@ export const resources = {
           errorChip: "エラー {{count}} 件",
           meta: {
             trace: "トレース",
-            member: "メンバー",
             started: "開始",
             duration: "所要",
           },
@@ -2769,9 +2753,7 @@ export const resources = {
             archive: "アーカイブ",
             promote: "チームに共有",
           },
-          searchHits: "{{count}} 件ヒット",
           fields: {
-            person: "メンバー",
             docId: "文書 ID",
             scope: "範囲",
             kind: "種別",
@@ -2900,21 +2882,18 @@ export const resources = {
         config: "設定ファイル",
         ready: "設定済み",
         missing: "未設定",
-        enabled: "有効",
         disabled: "未設定",
         activeMembers: "有効なメンバー",
         setupRequiredTitle: "セットアップが完了していません",
         setupRequiredBody:
           "自動運用を開始する前に、ワークスペースの設定ファイルを作成してください。",
         openSetup: "設定を開く",
-        routine: "実行するコマンド",
         routineIntervalMinutes: "巡回間隔（分）",
         maxConsecutiveErrors: "連続失敗で停止する回数",
         openMemberPatrolSettings: "メンバー設定を編集",
         startError: "自動運用の開始に失敗しました",
         stopError: "停止に失敗しました",
         runtimeError: "実行エラー",
-        none: "なし",
         unknown: "不明",
         runtimeStates: {
           starting: "開始中",
@@ -2984,7 +2963,6 @@ export const resources = {
       },
       commands: {
         title: "コマンド編集",
-        run: "実行",
         newFile: "新規作成",
         deleteFile: "削除",
         deleteConfirmTitle: "このコマンドを削除しますか?",

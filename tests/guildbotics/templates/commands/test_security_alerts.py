@@ -1,26 +1,21 @@
 """The alert command formats provider data; only the host authorizes reads."""
 
+import inspect
 import json
 import shlex
 from types import SimpleNamespace
 
+import i18n  # type: ignore
 import pytest
 from markdown_it import MarkdownIt
 
-from guildbotics.commands.discovery import (
-    iter_command_candidate_names,
-    resolve_command_path,
-)
+from guildbotics.commands.discovery import resolve_command_path
 from guildbotics.commands.errors import CommandError
-from guildbotics.commands.metadata import (
-    load_command_metadata,
-    parse_command_access,
-    parse_command_arguments,
-)
 from guildbotics.commands.python_command import _load_python_module
 from guildbotics.guest.window import MemberCommandError, WindowCodeHostingService
 from guildbotics.utils.fileio import get_template_path
-from guildbotics.utils.i18n_tool import get_language, set_language, t
+from guildbotics.utils.i18n_tool import set_language, t
+from tests.guildbotics.command_metadata import declared_access
 
 
 def _alert(**fields):
@@ -133,7 +128,7 @@ async def test_structured_alert_fields_and_next_page(command):
 @pytest.mark.parametrize("language", ["en", "ja"])
 async def test_empty_missing_fields_and_no_patch_are_localized(command, language):
     module, context, page, _ = command
-    previous = get_language()
+    previous = i18n.get("locale")
     set_language(language)
     try:
         empty = await module.main(context, "org/subgroup/repo")
@@ -192,14 +187,11 @@ async def test_bad_display_arguments_do_not_read(command, options):
 
 
 def test_command_is_discoverable_with_arguments_and_read_only_metadata():
-    root = get_template_path() / "commands"
-    name = "repository/security_alerts"
-    assert name in iter_command_candidate_names([root], "en")
-    path = resolve_command_path(name, "en")
-    metadata = load_command_metadata(path, "en")
-    assert parse_command_access(metadata).read_only
-    arguments = {arg.name: arg for arg in parse_command_arguments(path, metadata, name)}
-    assert arguments["repo"].required
+    path = resolve_command_path("repository/security_alerts", "en")
+    assert path == get_template_path() / "commands/repository/security_alerts.py"
+    assert declared_access(path).read_only
+    arguments = inspect.signature(_load_python_module(path).main).parameters
+    assert arguments["repo"].default is inspect.Parameter.empty
     assert arguments["output"].default == "markdown"
     assert "continuation" in arguments
 
@@ -370,7 +362,7 @@ async def test_python_command_preserves_readable_scalar_values(
         path=tmp_path / "security_alerts.py",
         params={"repo": "org/repo", "alert": alert},
     )
-    previous = get_language()
+    previous = i18n.get("locale")
     set_language(language)
     try:
         outcome = await python_command.PythonCommand(context, spec, tmp_path).run()
@@ -393,7 +385,7 @@ async def test_empty_page_names_filter_and_continuation_is_executable(
 ):
     module, context, page, _ = command
     page["continuation"] = "opaque+cursor=="
-    previous = get_language()
+    previous = i18n.get("locale")
     set_language(language)
     try:
         text = await module.main(

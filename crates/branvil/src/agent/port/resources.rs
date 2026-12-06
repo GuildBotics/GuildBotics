@@ -25,6 +25,7 @@ macro_rules! resources {
             $(#[serde(rename = $name)] $variant),+
         }
         impl Resource {
+            #[cfg(any(test, feature = "test-support"))]
             pub const ALL: &'static [Self] = &[$(Self::$variant),+];
             pub fn name(self) -> &'static str {
                 match self { $(Self::$variant => $name),+ }

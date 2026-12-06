@@ -26,9 +26,6 @@ from guildbotics.utils.i18n_tool import t
 # Artifacts are written to the isolated workspace instead of the broker output,
 # so they can be larger than the shared stdout boundary while remaining bounded.
 MAX_ARTIFACT_BYTES = 100 * 1024 * 1024
-#: The ticket services keep images of at most 10 MiB; an attachment is
-#: written to the isolated workspace as an artifact is.
-MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 #: What a file name written here may not hold, on any host.
 _UNSAFE_NAME = re.compile(r'[\x00-\x1f\x7f/\\:*?"<>|]')
 

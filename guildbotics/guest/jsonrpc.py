@@ -133,17 +133,6 @@ class LineJsonRpcTransport:
     def fatal_error(self) -> AgentRuntimeError | None:
         return self._fatal_error
 
-    @property
-    def running(self) -> bool:
-        """Whether the peer process and its reader are both still healthy."""
-        return (
-            self._process is not None
-            and self._process.returncode is None
-            and self._reader_task is not None
-            and not self._reader_task.done()
-            and self._fatal_error is None
-        )
-
     def start(self, process: ProviderProcess) -> None:
         """Adopt a freshly spawned process and begin reading its streams."""
         self._process = process

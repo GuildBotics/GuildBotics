@@ -94,7 +94,6 @@ pub struct Definition {
 #[derive(Deserialize)]
 pub struct Brain {
     pub name: String,
-    pub brain_class: String,
     #[serde(deserialize_with = "brain_engine")]
     pub engine: String,
     pub target: String,

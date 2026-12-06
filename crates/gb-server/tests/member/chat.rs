@@ -203,8 +203,8 @@ async fn member_chat_identity_posts_replies_reactions_and_sorted_inspections() {
         "reply"
     );
     for result in [
-        c.inspect_thread(&reference, 3).await.unwrap(),
-        c.inspect_thread(&reply, 3).await.unwrap(),
+        c.inspect_thread_page(&reference, 3, None).await.unwrap(),
+        c.inspect_thread_page(&reply, 3, None).await.unwrap(),
         c.inspect_thread_page(&reply, 3, Some("page2".into()))
             .await
             .unwrap(),
@@ -228,7 +228,11 @@ async fn member_chat_identity_posts_replies_reactions_and_sorted_inspections() {
         *provider.cursors.lock().unwrap(),
         vec![None, None, Some("page2".into())]
     );
-    assert!(c.inspect_thread(&Reference::default(), 3).await.is_err());
+    assert!(
+        c.inspect_thread_page(&Reference::default(), 3, None)
+            .await
+            .is_err()
+    );
     assert!(
         c.post(
             &Reference {

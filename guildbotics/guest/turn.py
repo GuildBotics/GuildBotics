@@ -14,7 +14,6 @@ import asyncio
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Protocol
 
 from guildbotics.guest.host_client import (
@@ -151,30 +150,6 @@ class Turn:
         except OSError as exc:
             raise TurnError(f"Could not start {command}: {exc}") from exc
 
-    async def write_file(self, path: str, data: bytes) -> None:
-        """Write ``data`` at ``path``, making the directories it is in.
-
-        Raises:
-            TurnError: When it cannot be written.
-        """
-        try:
-            await asyncio.to_thread(_write, Path(path), data)
-        except OSError as exc:
-            raise TurnError(f"Could not write {path}: {exc}") from exc
-
-    async def read_file(self, path: str) -> bytes | None:
-        """The file at ``path``, or None when there is none.
-
-        Raises:
-            TurnError: When it cannot be read.
-        """
-        try:
-            return await asyncio.to_thread(Path(path).read_bytes)
-        except FileNotFoundError:
-            return None
-        except OSError as exc:
-            raise TurnError(f"Could not read {path}: {exc}") from exc
-
     async def close(self) -> None:
         """End the turn, revoking what it was lent and its broker grant;
         idempotent. Why the login it was lent could not be used, if it could
@@ -193,11 +168,6 @@ class Turn:
             get_logger().warning("The host did not end the turn: %s", exc)
             return
         self._context.login.refusal = lambda: refusal
-
-
-def _write(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
 
 
 def turn_window() -> HostClient:

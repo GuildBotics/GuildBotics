@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import logging
 from datetime import timedelta
 
@@ -16,6 +17,7 @@ from guildbotics.runtime.chat_service import message_position
 from tests.guildbotics.guest.window_doubles import (
     WindowDouble,
     enter_command,
+    turn_result,
 )
 from tests.guildbotics.guest.time_helpers import at, position
 from tests.guildbotics.slot_mappings import use_cli_agent_slots
@@ -36,6 +38,9 @@ def _io(window: WindowDouble) -> list[IoEntry]:
 
 def _spans(window: WindowDouble) -> list[SummaryEntry]:
     return [entry for entry in window.entries if isinstance(entry, SummaryEntry)]
+
+
+_CODEX = cli_agents.ExecutableInfo(adapter="codex")
 
 
 def _test_logger():
@@ -113,7 +118,9 @@ async def test_a_new_run_resumes_the_session_saved_by_its_timed_out_first_turn(
         "create_native_adapter",
         lambda _: SimpleNamespace(run_turn=run_turn, close=AsyncMock()),
     )
-    brain = cli_agent.CliAgentBrain("aiko", "agent", _test_logger())
+    brain = cli_agent.CliAgentBrain(
+        "aiko", "agent", _test_logger(), resolved_cli=_CODEX
+    )
     key = agent_models.ConversationKey("aiko", "claude", "ticket", "T1")
     context = agent_models.AgentExecutionContext(
         person_id="aiko", run_id="first", cwd=tmp_path, conversation_key=key
@@ -201,7 +208,9 @@ async def test_runner_disconnect_keeps_the_active_provider_session(
         "create_native_adapter",
         lambda _: SimpleNamespace(run_turn=run_turn, close=AsyncMock()),
     )
-    brain = cli_agent.CliAgentBrain("aiko", "agent", _test_logger())
+    brain = cli_agent.CliAgentBrain(
+        "aiko", "agent", _test_logger(), resolved_cli=_CODEX
+    )
     key = agent_models.ConversationKey("aiko", tool, "ticket", "T1")
     context = agent_models.AgentExecutionContext(
         person_id="aiko", run_id="interrupted", cwd=tmp_path, conversation_key=key
@@ -284,7 +293,9 @@ async def test_a_turn_interrupted_for_a_stop_keeps_its_session_for_the_next_run(
 
     session_id = f"{tool}-session"
     seen, named = _resumable_brain(monkeypatch, tool, session_id)
-    brain = cli_agent.CliAgentBrain("aiko", "agent", _test_logger())
+    brain = cli_agent.CliAgentBrain(
+        "aiko", "agent", _test_logger(), resolved_cli=_CODEX
+    )
     key = agent_models.ConversationKey("aiko", tool, "ticket", "T1")
     context = agent_models.AgentExecutionContext(
         person_id="aiko", run_id="interrupted", cwd=tmp_path, conversation_key=key
@@ -388,7 +399,9 @@ async def test_a_named_session_keeps_the_cursor_and_a_refused_save_is_not_repeat
         "create_native_adapter",
         lambda _: SimpleNamespace(run_turn=run_turn, close=AsyncMock()),
     )
-    brain = cli_agent.CliAgentBrain("aiko", "agent", _test_logger())
+    brain = cli_agent.CliAgentBrain(
+        "aiko", "agent", _test_logger(), resolved_cli=_CODEX
+    )
     key = agent_models.ConversationKey("aiko", "grok", "chat", "thread")
     context = agent_models.AgentExecutionContext(
         person_id="aiko",
@@ -405,40 +418,6 @@ async def test_a_named_session_keeps_the_cursor_and_a_refused_save_is_not_repeat
         records=cli_agent._TurnRecords(window),
     )
     assert result.stdout == "done"
-
-
-@pytest.mark.parametrize(
-    ("mapping_value", "adapter"),
-    [
-        ("cli_agents/codex/default.yml", "codex"),
-        ("cli_agents/codex/reviewer.yml", "codex"),
-        ("cli_agents/claude/default.yml", "claude"),
-    ],
-)
-def test_cli_agent_mapping_selects_the_tools_adapter(
-    monkeypatch, mapping_value, adapter
-) -> None:
-    monkeypatch.setattr(
-        cli_agents,
-        "load_person_slot_mapping",
-        lambda *_args: {"default": mapping_value},
-    )
-
-    resolved = cli_agents.get_cli_agent_mapping("aiko")
-
-    assert resolved["default"].adapter == adapter
-
-
-def test_cli_agent_mapping_rejects_a_tool_outside_the_catalog(monkeypatch) -> None:
-    """A mapping no adapter can run fails at load, naming the slot."""
-    monkeypatch.setattr(
-        cli_agents,
-        "load_person_slot_mapping",
-        lambda *_args: {"default": "cli_agents/mytool/default.yml"},
-    )
-
-    with pytest.raises(ValueError, match=r"slot 'default'.*mytool"):
-        cli_agents.get_cli_agent_mapping("aiko")
 
 
 @pytest.mark.asyncio
@@ -468,8 +447,8 @@ async def test_cli_agent_execution_details_include_stderr_and_returncode(
     )
 
     brain = cli_agent.CliAgentBrain("p1", "x", logger=_test_logger())
-    result = await brain.run_with_execution_details(
-        "hello", cwd=tmp_path, session_state=_read_only_state(tmp_path)
+    result = await turn_result(
+        brain, "hello", cwd=tmp_path, session_state=_read_only_state(tmp_path)
     )
 
     assert result.stdout == ""
@@ -709,8 +688,11 @@ async def test_span_records_the_model_selection_sent_to_the_turn(
 
     monkeypatch.setattr(cli_agent.CliAgentBrain, "_execute_native_turn", execute)
     brain = cli_agent.CliAgentBrain("p1", "x", logger=_test_logger(), effort="high")
-    call = brain.run_with_execution_details(
-        "hello", cwd=tmp_path, session_state={"agent_execution_context": configured}
+    call = turn_result(
+        brain,
+        "hello",
+        cwd=tmp_path,
+        session_state={"agent_execution_context": configured},
     )
     if outcome == "exception":
         with pytest.raises(RuntimeError, match="provider unavailable"):
@@ -748,8 +730,8 @@ async def test_a_record_the_host_refuses_does_not_undo_the_turn(
     brain = cli_agent.CliAgentBrain("p1", "x", logger=_test_logger())
 
     with caplog.at_level(logging.WARNING, logger="guildbotics"):
-        result = await brain.run_with_execution_details(
-            "hello", cwd=tmp_path, session_state=_read_only_state(tmp_path)
+        result = await turn_result(
+            brain, "hello", cwd=tmp_path, session_state=_read_only_state(tmp_path)
         )
 
     assert (result.returncode, result.stdout) == (0, "done")
@@ -799,8 +781,8 @@ async def test_execution_details_carry_the_effective_model_and_effort(
     )
 
     brain = cli_agent.CliAgentBrain("p1", "x", logger=_test_logger())
-    result = await brain.run_with_execution_details(
-        "hello", cwd=tmp_path, session_state=_read_only_state(tmp_path)
+    result = await turn_result(
+        brain, "hello", cwd=tmp_path, session_state=_read_only_state(tmp_path)
     )
 
     assert (result.model, result.effort) == ("gpt-5-codex", "low")
@@ -889,10 +871,15 @@ async def test_a_default_effort_turn_states_no_settings(
     monkeypatch.setattr(
         cli_agent.CliAgentBrain, "_execute_native_turn", fake_execute_native_turn
     )
-    brain = cli_agent.CliAgentBrain("p1", "x", logger=_test_logger(), effort="high")
-    brain.executable_info = cli_agents.ExecutableInfo(
-        adapter="claude-stream-json",
-        effort={"high": {"model": "big-model"}},
+    brain = cli_agent.CliAgentBrain(
+        "p1",
+        "x",
+        logger=_test_logger(),
+        effort="high",
+        resolved_cli=cli_agents.ExecutableInfo(
+            adapter="claude-stream-json",
+            effort={"high": {"model": "big-model"}},
+        ),
     )
 
     await brain._execute(
@@ -937,10 +924,15 @@ async def test_an_unmapped_effort_level_is_not_claimed_as_the_turns_effort(
     monkeypatch.setattr(
         cli_agent.CliAgentBrain, "_execute_native_turn", fake_execute_native_turn
     )
-    brain = cli_agent.CliAgentBrain("p1", "x", logger=_test_logger(), effort="high")
-    brain.executable_info = cli_agents.ExecutableInfo(
-        adapter="claude-stream-json",
-        parameters={"model": "base-model"},
+    brain = cli_agent.CliAgentBrain(
+        "p1",
+        "x",
+        logger=_test_logger(),
+        effort="high",
+        resolved_cli=cli_agents.ExecutableInfo(
+            adapter="claude-stream-json",
+            parameters={"model": "base-model"},
+        ),
     )
 
     await brain._execute(
@@ -967,89 +959,6 @@ async def test_an_unmapped_effort_level_is_not_claimed_as_the_turns_effort(
 # --------------------------------------------------------------------------- #
 # Effort: mapping discovery and the settings a turn hands the adapter
 # --------------------------------------------------------------------------- #
-
-
-def _write_definition(root, relative: str, body: str):
-    path = root / "intelligences" / relative
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(body, encoding="utf-8")
-
-
-def test_a_tool_reads_its_own_definition(monkeypatch, tmp_path) -> None:
-    _write_definition(
-        tmp_path, "cli_agents/codex/default.yml", "effort:\n  high:\n    effort: high\n"
-    )
-    monkeypatch.setenv("GUILDBOTICS_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr(
-        cli_agents,
-        "load_person_slot_mapping",
-        lambda *_args: {"default": "cli_agents/codex/default.yml"},
-    )
-
-    resolved = cli_agents.get_cli_agent_mapping("aiko")
-
-    assert resolved["default"].adapter == "codex"
-    assert resolved["default"].effort == {"high": {"effort": "high"}}
-
-
-def test_two_slots_on_one_tool_keep_their_own_settings(monkeypatch, tmp_path) -> None:
-    """The reason slots exist: two features on one tool, configured apart.
-
-    Before definitions were per-slot, both slots read the same tool file and
-    could not differ at all.
-    """
-    _write_definition(
-        tmp_path,
-        "cli_agents/codex/default.yml",
-        "effort:\n  high:\n    model: strong\n",
-    )
-    _write_definition(
-        tmp_path,
-        "cli_agents/codex/reviewer.yml",
-        "effort:\n  high:\n    model: cheap\n",
-    )
-    monkeypatch.setenv("GUILDBOTICS_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr(
-        cli_agents,
-        "load_person_slot_mapping",
-        lambda *_args: {
-            "default": "cli_agents/codex/default.yml",
-            "reviewer": "cli_agents/codex/reviewer.yml",
-        },
-    )
-
-    resolved = cli_agents.get_cli_agent_mapping("aiko")
-
-    assert resolved["default"].effort == {"high": {"model": "strong"}}
-    assert resolved["reviewer"].effort == {"high": {"model": "cheap"}}
-    # Both still run on the same adapter.
-    assert {info.adapter for info in resolved.values()} == {"codex"}
-
-
-def test_a_slot_inherits_the_keys_it_does_not_state(monkeypatch, tmp_path) -> None:
-    _write_definition(
-        tmp_path,
-        "cli_agents/codex/default.yml",
-        "parameters:\n  model: steady\neffort:\n  high:\n    effort: high\n",
-    )
-    _write_definition(
-        tmp_path,
-        "cli_agents/codex/writer.yml",
-        "effort:\n  high:\n    effort: max\n",
-    )
-    monkeypatch.setenv("GUILDBOTICS_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr(
-        cli_agents,
-        "load_person_slot_mapping",
-        lambda *_args: {"writer": "cli_agents/codex/writer.yml"},
-    )
-
-    resolved = cli_agents.get_cli_agent_mapping("aiko")
-
-    # Its own effort wins; the baseline parameters come from the tool's default.
-    assert resolved["writer"].effort == {"high": {"effort": "max"}}
-    assert resolved["writer"].parameters == {"model": "steady"}
-    assert resolved["writer"].adapter == "codex"
 
 
 @pytest.mark.asyncio
@@ -1138,27 +1047,23 @@ async def test_request_diagnostics_record_effort_keys_not_values(
     assert "secret-value" not in str(effort_payload)
 
 
-def test_a_tools_own_settings_apply_whatever_effort_was_asked_for(
-    monkeypatch, tmp_path
-) -> None:
+def test_a_tools_own_settings_apply_whatever_effort_was_asked_for() -> None:
     """`default` is the common case, so a model must not depend on a level.
 
     Without a baseline the only place to name a model was inside an effort
     level, which left every `default` turn -- every ordinary chat reply --
     unable to state one at all.
     """
-    _write_definition(
-        tmp_path,
-        "cli_agents/codex/default.yml",
-        "parameters:\n  model: steady\neffort:\n  high:\n    model: stronger\n",
+    brain = cli_agent.CliAgentBrain(
+        "aiko",
+        "x",
+        logger=_stub_logger(),
+        resolved_cli=cli_agents.ExecutableInfo(
+            adapter="codex",
+            parameters={"model": "steady"},
+            effort={"high": {"model": "stronger"}},
+        ),
     )
-    monkeypatch.setenv("GUILDBOTICS_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr(
-        cli_agents,
-        "load_person_slot_mapping",
-        lambda *_args: {"default": "cli_agents/codex/default.yml"},
-    )
-    brain = cli_agent.CliAgentBrain("aiko", "x", logger=_stub_logger())
     models = {
         requested: brain._resolve_provider_effort(
             {"session_state": {"effort": requested} if requested else {}}
@@ -1169,25 +1074,23 @@ def test_a_tools_own_settings_apply_whatever_effort_was_asked_for(
     assert models == {"high": "stronger", "default": "steady", "": "steady"}
 
 
-def test_diagnostics_reflect_the_level_not_the_baseline(monkeypatch, tmp_path) -> None:
+def test_diagnostics_reflect_the_level_not_the_baseline() -> None:
     """A baseline must not disguise an unmapped level as a supported one.
 
     The tool still runs with its standing settings, but the *effort decision*
     contributed nothing — diagnostics have to say so, exactly as the LLM API
     path does, or an ignored `high` would look applied.
     """
-    _write_definition(
-        tmp_path,
-        "cli_agents/codex/default.yml",
-        "parameters:\n  model: steady\neffort:\n  low:\n    effort: low\n",
+    brain = cli_agent.CliAgentBrain(
+        "aiko",
+        "x",
+        logger=_stub_logger(),
+        resolved_cli=cli_agents.ExecutableInfo(
+            adapter="codex",
+            parameters={"model": "steady"},
+            effort={"low": {"effort": "low"}},
+        ),
     )
-    monkeypatch.setenv("GUILDBOTICS_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr(
-        cli_agents,
-        "load_person_slot_mapping",
-        lambda *_args: {"default": "cli_agents/codex/default.yml"},
-    )
-    brain = cli_agent.CliAgentBrain("aiko", "x", logger=_stub_logger())
     unmapped = brain._resolve_provider_effort({"session_state": {"effort": "high"}})
     mapped = brain._resolve_provider_effort({"session_state": {"effort": "low"}})
 
@@ -1202,25 +1105,6 @@ def test_diagnostics_reflect_the_level_not_the_baseline(monkeypatch, tmp_path) -
     assert mapped_payload["unsupported"] is False
     # Only the level's own contribution counts as applied, not the baseline.
     assert mapped_payload["applied_keys"] == ["effort"]
-
-
-def test_a_tool_definition_network_block_is_ignored(monkeypatch, tmp_path) -> None:
-    _write_definition(
-        tmp_path,
-        "cli_agents/codex/default.yml",
-        "network:\n  mode: allowlist\n  allowed_domains: [registry.npmjs.org]\n"
-        "  allow_local_network: false\n",
-    )
-    monkeypatch.setenv("GUILDBOTICS_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr(
-        cli_agents,
-        "load_person_slot_mapping",
-        lambda *_args: {"writer": "cli_agents/codex/default.yml"},
-    )
-
-    resolved = cli_agents.get_cli_agent_mapping("aiko")
-
-    assert resolved["writer"] == cli_agents.ExecutableInfo(adapter="codex")
 
 
 @pytest.mark.asyncio
@@ -1240,29 +1124,6 @@ async def test_a_turn_the_provider_answered_records_the_credential_as_verified(
     assert [(entry.tool, entry.failed) for entry in window.credentials()] == [
         ("claude", False)
     ]
-
-
-@pytest.mark.asyncio
-async def test_the_workflow_path_records_the_credential_outcome_too(
-    monkeypatch, tmp_path, window
-):
-    """`run_with_execution_details` leaves the judgement to the workflow but
-    still records what the turn proved, so a Slack or ticket turn opens and
-    closes the credential alert like a command does."""
-    _native_brain(
-        monkeypatch,
-        agent_models.CliAgentExecutionResult(
-            stdout="",
-            stderr="not logged in",
-            returncode=1,
-            error_category="authentication",
-        ),
-    )
-    brain = cli_agent.CliAgentBrain("p1", "x", logger=_test_logger())
-    await brain.run_with_execution_details(
-        "hello", cwd=tmp_path, session_state=_read_only_state(tmp_path)
-    )
-    assert [entry.failed for entry in window.credentials()] == [True]
 
 
 @pytest.mark.asyncio
@@ -1289,9 +1150,8 @@ async def test_only_what_a_turn_proves_of_its_login_is_recorded(
     )
     brain = cli_agent.CliAgentBrain("p1", "x", logger=_test_logger())
 
-    await brain.run_with_execution_details(
-        "hello", cwd=tmp_path, session_state=_read_only_state(tmp_path)
-    )
+    with contextlib.suppress(agent_models.CliAgentExecutionError):
+        await brain.run("hello", cwd=tmp_path, session_state=_read_only_state(tmp_path))
 
     assert [entry.failed for entry in window.credentials()] == expected
 
@@ -1319,7 +1179,9 @@ async def test_a_turn_says_where_it_works_for_the_host_to_record_its_confinement
         close=AsyncMock(),
     )
     monkeypatch.setattr(cli_agent, "create_native_adapter", lambda _name: adapter)
-    brain = cli_agent.CliAgentBrain("aiko", "troubleshoot", _test_logger())
+    brain = cli_agent.CliAgentBrain(
+        "aiko", "troubleshoot", _test_logger(), resolved_cli=_CODEX
+    )
     context = cli_agent.AgentExecutionContext(
         person_id="aiko",
         run_id="turn",

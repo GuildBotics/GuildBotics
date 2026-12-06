@@ -85,9 +85,6 @@ impl CodeAgent {
         Box::pin(async move {
             self.fault("read", subject).await?;
             let c = read_conditions(resource, parameters, continuation)?;
-            if resource.is_ticket_service() {
-                return Err(ServiceError::InvalidResource);
-            }
             if resource == Resource::DependencyAlerts {
                 self.repository(subject)?;
                 let m = self.member().await?;
@@ -729,9 +726,6 @@ impl CodeAgent {
         logs: bool,
         tail: usize,
     ) -> Result<Readiness, ServiceError> {
-        if tail == 0 || tail > MAX_LOG_TAIL_BYTES {
-            return Err(ServiceError::InvalidParameters);
-        }
         let (repo, key) = self.item(url, "pulls")?;
         let m = self.member().await?;
         let report = m
@@ -767,7 +761,7 @@ impl CodeAgent {
                 primary
             };
             if !selected.is_empty() {
-                let bytes = super::pr_readiness::effective_tail_bytes(tail, selected.len())?;
+                let bytes = super::pr_readiness::effective_tail_bytes(tail, selected.len());
                 for c in selected {
                     let id = c.attempt_id.as_deref().ok_or(ServiceError::InvalidResult)?;
                     let v = m
