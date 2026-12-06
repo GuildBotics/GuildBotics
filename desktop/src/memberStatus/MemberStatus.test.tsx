@@ -7,6 +7,7 @@ import {
   getSchedulerStatus,
   getTeam,
   getTraceDetail,
+  type CliAgentUsageResponse,
   type RuntimeActiveWork,
   type TraceRecord,
 } from "../api/client";
@@ -71,6 +72,24 @@ const pull = (number: number, title: string, state: "open" | "closed" = "open") 
   merged: false,
   updated_at: old,
 });
+
+function renderMemberUsage(usage: CliAgentUsageResponse) {
+  vi.mocked(useMemberCliAgentUsage).mockReturnValue(usage);
+  renderWithProviders(
+    <MemberCell
+      member={{
+        person_id: "sample",
+        name: "Sample",
+        person_type: "agent",
+        roles: [],
+        is_active: true,
+      }}
+      otherWork={[]}
+    >
+      {null}
+    </MemberCell>,
+  );
+}
 
 describe("member status", () => {
   it("shows the running service's PR quota and exposes a failed count in member details", async () => {
@@ -280,38 +299,24 @@ describe("member status", () => {
       ["weekly", "", 10080, 70],
       ["model", "Fable", 10080, 100],
     ] as const;
-    vi.mocked(useMemberCliAgentUsage).mockReturnValue({
-      agent: "fixture",
-      check: null,
-      refreshing: false,
-      usage: {
-        agent: "fixture",
-        checked_at: old,
-        limit_reached: true,
-        windows: windows.map(([window, label, window_minutes, used_percent]) => ({
-          window,
-          label,
-          window_minutes,
-          used_percent,
-          resets_at: "2026-12-08T12:00:00Z",
-        })),
-      },
-    });
     try {
-      renderWithProviders(
-        <MemberCell
-          member={{
-            person_id: "sample",
-            name: "Sample",
-            person_type: "agent",
-            roles: [],
-            is_active: true,
-          }}
-          otherWork={[]}
-        >
-          {null}
-        </MemberCell>,
-      );
+      renderMemberUsage({
+        agent: "fixture",
+        check: null,
+        refreshing: false,
+        usage: {
+          agent: "fixture",
+          checked_at: old,
+          limit_reached: true,
+          windows: windows.map(([window, label, window_minutes, used_percent]) => ({
+            window,
+            label,
+            window_minutes,
+            used_percent,
+            resets_at: "2026-12-08T12:00:00Z",
+          })),
+        },
+      });
       const row = within(screen.getByRole("row"));
       expect(row.getAllByRole("meter")).toHaveLength(1);
       expect(row.getByRole("meter", { name: "1w Fable 100%" })).toHaveAttribute("tabindex", "0");
@@ -325,6 +330,118 @@ describe("member status", () => {
       vi.mocked(useMemberCliAgentUsage).mockReturnValue(null);
     }
   });
+
+  const resetUsage = {
+    agent: "codex",
+    check: null,
+    refreshing: false,
+    usage: {
+      agent: "codex",
+      checked_at: old,
+      limit_reached: false,
+      windows: [],
+      reset_credits: {
+        available_count: 4,
+        credits: [
+          {
+            id: "first",
+            reset_type: "codex_rate_limits",
+            title: "Plan credit",
+            description: "Granted with the plan",
+            expires_at: "2026-12-02T13:00:00Z",
+          },
+          {
+            id: "second",
+            reset_type: "codex_rate_limits",
+            title: null,
+            description: null,
+            expires_at: "2027-01-10T13:00:00Z",
+          },
+          {
+            id: "third",
+            reset_type: "unknown",
+            title: null,
+            description: null,
+            expires_at: null,
+          },
+        ],
+      },
+    },
+  } satisfies CliAgentUsageResponse;
+
+  it("summarizes available resets in the row and shows the ordered details on expansion", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(old));
+    try {
+      renderMemberUsage(resetUsage);
+      const row = within(screen.getByRole("row"));
+      expect(row.getByText("4 usage limit resets")).toBeVisible();
+      expect(row.queryByText("Plan credit")).toBeNull();
+      await userEvent.click(row.getByRole("button", { name: "Sample" }));
+
+      const items = screen.getAllByRole("listitem");
+      const [early, later, noExpiry] = items;
+      expect(items).toHaveLength(3);
+      expect(early).toHaveTextContent("Plan creditGranted with the planExpires");
+      expect(early.querySelector("time")).toHaveAttribute("datetime", "2026-12-02T13:00:00Z");
+      expect(later).toHaveTextContent("Codex usage limit resetExpires");
+      expect(later.querySelector("time")).toHaveAttribute("datetime", "2027-01-10T13:00:00Z");
+      expect(noExpiry).toHaveTextContent("Usage limit resetNo expiration");
+      expect(screen.getByText("1 more")).toBeVisible();
+      expect(early.className).toBe(later.className);
+      expect(early.querySelector("time")?.parentElement?.className).toBe(
+        later.querySelector("time")?.parentElement?.className,
+      );
+      expect(screen.queryByRole("button", { name: /reset|redeem/i })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      vi.mocked(useMemberCliAgentUsage).mockReturnValue(null);
+    }
+  });
+
+  it("keeps the count visible when no individual reset details were returned", async () => {
+    try {
+      renderMemberUsage({
+        ...resetUsage,
+        usage: { ...resetUsage.usage, reset_credits: { available_count: 3, credits: [] } },
+      });
+      expect(screen.getByText("3 usage limit resets")).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Sample" }));
+      expect(screen.getByRole("heading", { name: "Usage limit resets" })).toBeVisible();
+      expect(screen.getByText("3 more")).toBeVisible();
+      expect(screen.queryByRole("listitem")).toBeNull();
+    } finally {
+      vi.mocked(useMemberCliAgentUsage).mockReturnValue(null);
+    }
+  });
+
+  it.each([
+    ["a reading without reset data", { ...resetUsage.usage, reset_credits: null }, null],
+    [
+      "no available resets",
+      { ...resetUsage.usage, reset_credits: { available_count: 0, credits: [] } },
+      null,
+    ],
+    ["a non-Codex reading", { ...resetUsage.usage, agent: "claude" }, null],
+    ["a missing reading", null, null],
+    [
+      "a failed refresh with a previous reading",
+      resetUsage.usage,
+      { status: "failed", checked_at: old, trace_id: "sample" },
+    ],
+  ] satisfies [string, CliAgentUsageResponse["usage"], CliAgentUsageResponse["check"]][])(
+    "omits resets for %s",
+    async (_label, usage, check) => {
+      try {
+        renderMemberUsage({ ...resetUsage, agent: usage?.agent ?? "codex", usage, check });
+        await userEvent.click(screen.getByRole("button", { name: "Sample" }));
+        expect(screen.queryByText(/usage limit reset/i)).toBeNull();
+        expect(screen.queryByText("Plan credit")).toBeNull();
+      } finally {
+        vi.mocked(useMemberCliAgentUsage).mockReturnValue(null);
+      }
+    },
+  );
 
   it("reserves a line for overflow only when the tickets and open PRs exceed five lines", () => {
     const linked = card("1", "in_progress", { pull_requests: [pull(1, "Linked")] });

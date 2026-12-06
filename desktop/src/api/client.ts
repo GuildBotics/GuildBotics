@@ -339,6 +339,16 @@ export type CliAgentUsage = {
   windows: CliAgentUsageWindow[];
   limit_reached: boolean;
   checked_at: string;
+  reset_credits?: {
+    available_count: number;
+    credits: {
+      id: string;
+      reset_type: "codex_rate_limits" | "unknown";
+      title: string | null;
+      description: string | null;
+      expires_at: string | null;
+    }[];
+  } | null;
 };
 
 export type CliAgentUsageCheck = {

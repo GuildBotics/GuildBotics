@@ -1,5 +1,5 @@
 """Account usage snapshots of native AI CLI tools, read from what each tool
-reports: the rate-limit windows (used percent and reset time).
+reports: rate-limit windows and available resets.
 
 Pure parsing, shared by the usage probes (:mod:`.usage`) on the host and the
 Codex adapter's pre-turn rate-limit check inside the command's environment,
@@ -12,7 +12,7 @@ import math
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 LIMIT_REACHED_PERCENT = 100.0
@@ -34,6 +34,25 @@ class CliAgentUsageWindow:
 
 
 @dataclass(frozen=True)
+class RateLimitResetCredit:
+    """One available reset, with its presentation fields."""
+
+    id: str
+    reset_type: Literal["codex_rate_limits", "unknown"]
+    title: str | None
+    description: str | None
+    expires_at: str | None
+
+
+@dataclass(frozen=True)
+class RateLimitResetCredits:
+    """The provider's total and whichever individual credits it returned."""
+
+    available_count: int
+    credits: list[RateLimitResetCredit]
+
+
+@dataclass(frozen=True)
 class CliAgentUsageSnapshot:
     """Current account usage of one AI CLI tool."""
 
@@ -41,6 +60,7 @@ class CliAgentUsageSnapshot:
     windows: list[CliAgentUsageWindow] = field(default_factory=list)
     limit_reached: bool = False
     checked_at: str = ""
+    reset_credits: RateLimitResetCredits | None = None
 
 
 _CODEX_MAIN_LIMIT_ID = "codex"
@@ -83,6 +103,56 @@ def parse_codex_rate_limits(result: Any) -> CliAgentUsageSnapshot:
         windows=main_windows + extra_windows,
         limit_reached=limit_reached,
         checked_at=datetime.now(UTC).isoformat(),
+        reset_credits=_parse_reset_credits(data.get("rateLimitResetCredits")),
+    )
+
+
+def _parse_reset_credits(raw: Any) -> RateLimitResetCredits | None:
+    if not isinstance(raw, dict):
+        return None
+    count = raw.get("availableCount")
+    if type(count) is not int or count <= 0:
+        return None
+    entries = raw.get("credits")
+    credits = []
+    if isinstance(entries, list):
+        for entry in entries:
+            credit = _parse_reset_credit(entry)
+            if credit is not None:
+                credits.append(credit)
+    credits.sort(
+        key=lambda credit: (credit.expires_at is None, credit.expires_at or "")
+    )
+    return RateLimitResetCredits(count, credits)
+
+
+def _parse_reset_credit(raw: Any) -> RateLimitResetCredit | None:
+    if not isinstance(raw, dict) or raw.get("status") != "available":
+        return None
+    credit_id = raw.get("id")
+    if not isinstance(credit_id, str) or not credit_id:
+        return None
+    expiry = raw.get("expiresAt")
+    expires_at = None
+    if expiry is not None:
+        if type(expiry) is not int:
+            return None
+        try:
+            expires_at = datetime.fromtimestamp(expiry, UTC).isoformat()
+        except OverflowError, OSError, ValueError:
+            return None
+    title = raw.get("title")
+    description = raw.get("description")
+    return RateLimitResetCredit(
+        id=credit_id,
+        reset_type="codex_rate_limits"
+        if raw.get("resetType") == "codexRateLimits"
+        else "unknown",
+        title=(title.strip() or None) if isinstance(title, str) else None,
+        description=(description.strip() or None)
+        if isinstance(description, str)
+        else None,
+        expires_at=expires_at,
     )
 
 

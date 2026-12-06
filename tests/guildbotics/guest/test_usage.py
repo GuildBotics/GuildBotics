@@ -98,6 +98,74 @@ def test_parse_codex_rate_limits_reads_snake_case_flat_shape() -> None:
     assert snapshot.windows[0].window_minutes is None
 
 
+def test_parse_codex_rate_limits_orders_only_available_reset_credits() -> None:
+    def credit(credit_id: str, expiry: int | None, **fields: str) -> dict[str, Any]:
+        return {
+            "id": credit_id,
+            "resetType": "codexRateLimits",
+            "status": "available",
+            "expiresAt": expiry,
+            **fields,
+        }
+
+    snapshot = parse_codex_rate_limits(
+        {
+            "rateLimits": {"primary": {"usedPercent": 99}},
+            "rateLimitResetCredits": {
+                "availableCount": 4,
+                "credits": [
+                    credit("no-expiry", None, resetType="unknown"),
+                    credit("later", 2_000_500_000),
+                    credit(
+                        "early",
+                        2_000_000_000,
+                        title="Plan credit",
+                        description="Sample",
+                    ),
+                    credit("redeeming", 1, status="redeeming"),
+                    credit("redeemed", 2, status="redeemed"),
+                    credit("invalid", 10**30),
+                ],
+            },
+        }
+    )
+
+    assert not snapshot.limit_reached
+    assert snapshot.windows[0].used_percent == 99
+    resets = snapshot.reset_credits
+    assert resets is not None
+    assert resets.available_count == 4
+    assert [entry.id for entry in resets.credits] == ["early", "later", "no-expiry"]
+    early, later, no_expiry = resets.credits
+    assert early.reset_type == "codex_rate_limits"
+    assert early.title == "Plan credit"
+    assert early.description == "Sample"
+    assert early.expires_at == "2033-05-18T03:33:20+00:00"
+    assert later.title is None
+    assert no_expiry.reset_type == "unknown"
+    assert no_expiry.expires_at is None
+
+
+def test_parse_codex_rate_limits_keeps_reset_count_without_credit_details() -> None:
+    snapshot = parse_codex_rate_limits(
+        {"rateLimitResetCredits": {"availableCount": 2, "credits": None}}
+    )
+    assert snapshot.reset_credits == usage_snapshots.RateLimitResetCredits(2, [])
+    assert not snapshot.limit_reached
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {},
+        {"rateLimitResetCredits": None},
+        {"rateLimitResetCredits": {"availableCount": 0, "credits": []}},
+    ],
+)
+def test_parse_codex_rate_limits_omits_unavailable_reset_credits(result: dict) -> None:
+    assert parse_codex_rate_limits(result).reset_credits is None
+
+
 def test_parse_codex_rate_limits_labels_extra_buckets() -> None:
     # Codex App Server reports a separate weekly quota (gpt-reserve) alongside
     # the main 5h/1w windows. Same duration is not a duplicate; the extra

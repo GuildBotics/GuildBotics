@@ -2663,6 +2663,16 @@ mod tests {
         }
     }
     #[test]
+    fn completed_usage_accepts_codex_resets_without_usage_windows() {
+        let root = tempfile::tempdir().unwrap();
+        let reply = br#"{"windows":[],"limit_reached":false,"reset_credits":{"available_count":2,"credits":[]}}"#;
+        let snapshot = complete_usage(root.path(), "codex", reply).unwrap();
+        assert_eq!(snapshot["reset_credits"]["available_count"], 2);
+        assert_eq!(snapshot["limit_reached"], false);
+        assert!(complete_usage(root.path(), "claude", reply).is_err());
+    }
+
+    #[test]
     fn completed_usage_requires_windows_or_explicit_gate_before_clearing_authentication_failure() {
         for (reply, succeeded) in [
             (b"{".as_slice(), false),
@@ -3010,10 +3020,15 @@ fn complete_probe(
 fn complete_usage(data: &Path, tool: &str, reply: &[u8]) -> Result<Value, String> {
     let snapshot: Value =
         serde_json::from_slice(reply).map_err(|_| "The usage probe did not return JSON.")?;
+    let has_resets = tool == "codex"
+        && snapshot["reset_credits"]["available_count"]
+            .as_u64()
+            .is_some_and(|count| count > 0);
     if snapshot["windows"]
         .as_array()
         .is_none_or(|windows| windows.is_empty())
         && snapshot["limit_reached"] != true
+        && !has_resets
     {
         return Err("The usage probe reported no usage windows.".into());
     }

@@ -402,6 +402,34 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
                 { ...weekly, window: "model", label: "Fable", used_percent: 92 },
               ]
             : [{ ...weekly, used_percent: 73 }],
+          reset_credits: codex
+            ? {
+                available_count: 4,
+                credits: [
+                  {
+                    id: "plan-credit",
+                    reset_type: "codex_rate_limits",
+                    title: "Plan reset",
+                    description: "Granted with the subscription.",
+                    expires_at: "2026-12-02T09:00:00Z",
+                  },
+                  {
+                    id: "benefit-credit",
+                    reset_type: "codex_rate_limits",
+                    title: "Additional reset for the workspace subscription",
+                    description: null,
+                    expires_at: "2027-01-10T12:00:00Z",
+                  },
+                  {
+                    id: "undated-credit",
+                    reset_type: "codex_rate_limits",
+                    title: null,
+                    description: null,
+                    expires_at: null,
+                  },
+                ],
+              }
+            : null,
         },
       },
     });
@@ -436,6 +464,10 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
   await expect(table).not.toContainText("Synthetic diff output");
   await expect(alex.getByRole("meter")).toHaveCount(1);
   await expect(alex.getByRole("meter", { name: "1w Fable 92%" })).toBeVisible();
+  const resets = alex.getByText("4 usage limit resets", { exact: true });
+  await expect(resets).toBeVisible();
+  await expect(mira).not.toContainText("usage limit reset");
+  await expect(sam).not.toContainText("usage limit reset");
   await expect(mira.getByRole("meter", { name: "1w 73%" })).toBeVisible();
   await expect(mira.getByRole("status").getByText("Rate limited 12:00")).toHaveClass(
     /\bmantine-Badge-label\b/,
@@ -468,6 +500,8 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
   };
   const modelLine = alex.getByText(model, { exact: false });
   await expect(modelLine).toBeVisible();
+  const identity = alex.getByRole("button", { name: "Alex Rivera" });
+  const details = page.locator(`[id="${await identity.getAttribute("aria-controls")}"]`);
   for (const width of [1440, 1024]) {
     await page.setViewportSize({ width, height: 900 });
     const bounds = await table
@@ -475,6 +509,7 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
       .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
     expect(bounds).toHaveLength(3);
     expect(new Set(bounds).size).toBe(1);
+    expect(await resets.evaluate((line) => line.scrollWidth <= line.clientWidth)).toBe(true);
     expect(await modelLine.evaluate((line) => line.scrollWidth > line.clientWidth)).toBe(true);
     const usageLabelsFit = await alex
       .locator(".member-status-usage-window")
@@ -508,14 +543,34 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
         }
       }
     }
+    if (directory) {
+      await identity.press("Enter");
+      await expect(details.getByRole("heading", { name: "Usage limit resets" })).toBeVisible();
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        await expect(page.locator("html")).toHaveAttribute(
+          "data-mantine-color-scheme",
+          colorScheme,
+        );
+        expect(await table.evaluate((list) => list.scrollWidth)).toBe(
+          await table.evaluate((list) => list.clientWidth),
+        );
+        await capture("member-status-details", width, colorScheme);
+      }
+      await identity.press("Enter");
+    }
   }
 
-  const identity = alex.getByRole("button", { name: "Alex Rivera" });
   await identity.press("Enter");
   await expect(identity).toHaveAttribute("aria-expanded", "true");
-  const details = page.locator(`[id="${await identity.getAttribute("aria-controls")}"]`);
   await expect(details.getByText(model, { exact: false })).toBeVisible();
   await expect(details.getByRole("meter")).toHaveCount(3);
+  await expect(details.getByRole("listitem")).toHaveText([
+    /Plan reset.*Granted with the subscription.*Expires/,
+    /Additional reset for the workspace subscription.*Expires/,
+    "Codex usage limit resetNo expiration",
+  ]);
+  await expect(details.getByText("1 more", { exact: true })).toBeVisible();
   await identity.press("Enter");
   await step.press("Enter");
   await expect(page).toHaveURL(/\/diagnostics\?tab=executions&trace_id=active-run$/);

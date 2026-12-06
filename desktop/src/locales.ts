@@ -256,6 +256,18 @@ export const resources = {
         chat: "Chat thread {{channel}} / {{thread}}",
         elapsed: "{{count}} min",
         rateLimit: "Rate limited",
+        resets: {
+          title: "Usage limit resets",
+          count_one: "{{count}} usage limit reset",
+          count_other: "{{count}} usage limit resets",
+          more: "{{count}} more",
+          expires: "Expires <date/>",
+          noExpiry: "No expiration",
+          type: {
+            codex_rate_limits: "Codex usage limit reset",
+            unknown: "Usage limit reset",
+          },
+        },
         usage: {
           weeks: "{{count}}w",
           days: "{{count}}d",
@@ -1813,6 +1825,18 @@ export const resources = {
         chat: "チャットスレッド {{channel}} / {{thread}}",
         elapsed: "{{count}}分",
         rateLimit: "レート制限中",
+        resets: {
+          title: "利用上限のリセット",
+          count_one: "利用上限のリセット {{count}} 本",
+          count_other: "利用上限のリセット {{count}} 本",
+          more: "ほか {{count}} 件",
+          expires: "有効期限 <date/>",
+          noExpiry: "期限なし",
+          type: {
+            codex_rate_limits: "Codex の利用上限のリセット",
+            unknown: "利用上限のリセット",
+          },
+        },
         usage: {
           weeks: "{{count}}週",
           days: "{{count}}日",
