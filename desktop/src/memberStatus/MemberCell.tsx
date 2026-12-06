@@ -54,31 +54,35 @@ export function MemberCell({
   return (
     <>
       <div className="list-row member-status-cols member-status-row" role="row">
-        <Group role="rowheader" aria-label={name} gap="xs" wrap="nowrap" align="flex-start">
-          {/* Only the mark opens the details: the row's other cells hold their own links. */}
-          <ActionIcon
-            size="sm"
-            mt={5}
-            aria-label={name}
-            aria-expanded={expanded}
-            aria-controls={detailsId}
-            onClick={() => setExpanded(!expanded)}
-          >
-            {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          </ActionIcon>
-          <MemberAvatar
-            name={name}
-            kind="agent"
-            size={32}
-            avatarUrl={memberAvatarUrl(member.person_id)}
-          />
-          <div className="member-status-info">
-            <span className="list-line">{name}</span>
-            {agent && (
-              <Text size="xs" c="dimmed" truncate>
-                {agent}
-              </Text>
-            )}
+        <div role="rowheader" aria-label={name}>
+          <Group gap="xs" wrap="nowrap" align="flex-start">
+            {/* Only the mark opens the details: the row's other cells hold their own links. */}
+            <ActionIcon
+              size="sm"
+              mt={5}
+              aria-label={name}
+              aria-expanded={expanded}
+              aria-controls={detailsId}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </ActionIcon>
+            <MemberAvatar
+              name={name}
+              kind="agent"
+              size={32}
+              avatarUrl={memberAvatarUrl(member.person_id)}
+            />
+            <div className="member-status-info">
+              <span className="list-line">{name}</span>
+              {agent && (
+                <Text size="xs" c="dimmed" truncate>
+                  {agent}
+                </Text>
+              )}
+            </div>
+          </Group>
+          <div className="member-status-readings">
             {status && (
               <Text size="xs" c="dimmed" truncate role="status">
                 {status}
@@ -93,7 +97,7 @@ export function MemberCell({
               />
             )}
           </div>
-        </Group>
+        </div>
         {children}
       </div>
       <div className="member-status-details" role="row" hidden={!expanded} id={detailsId}>

@@ -1759,8 +1759,7 @@ pre {
   }
 
   .member-status-list {
-    /* The member column also holds the 22px open/close mark and its gap. */
-    grid-template-columns: minmax(262px, 1fr) minmax(100px, 1.2fr) minmax(180px, 1.2fr) minmax(
+    grid-template-columns: minmax(230px, 1fr) minmax(100px, 1.2fr) minmax(180px, 1.2fr) minmax(
         130px,
         0.8fr
       );
@@ -1792,6 +1791,13 @@ pre {
   .member-status-info {
     min-width: 0;
     flex: 1;
+  }
+
+  /* The status and meters run from the avatar's left edge, under the open/close mark's row,
+     so the mark takes no width from them. 32px: the mark (22px) and its gap (10px). */
+  .member-status-readings {
+    margin-left: 32px;
+    min-width: 0;
   }
 
   .member-status-lines {
