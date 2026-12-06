@@ -1,6 +1,5 @@
 from typing import Any
 
-import langcodes
 from langcodes import Language
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
@@ -44,23 +43,10 @@ class Project(BaseModel):
 
     _language: Language | None = PrivateAttr(default=None)
 
-    def __str__(self):
-        return f"Project(name={self.name})"
-
     def _get_language(self) -> Language:
+        # The host resolves the language to the code of its tag.
         if self._language is None:
-            tag = "en"
-            if self.language:
-                tag = self.language
-
-            try:
-                lang = Language.get(tag)
-            except langcodes.LanguageTagError:
-                try:
-                    lang = langcodes.find(tag)
-                except Exception:
-                    lang = Language.get("en")
-            self._language = lang
+            self._language = Language.get(self.language)
         return self._language
 
     def get_language_code(self) -> str:
@@ -144,9 +130,6 @@ class Role(BaseModel):
     summary: str = Field(..., description="A brief summary of the role.")
     description: str = Field(..., description="A brief description of the role.")
 
-    def __str__(self):
-        return f"{self.id}. {self.summary} {self.description}"
-
 
 class Person(BaseModel):
     """
@@ -206,19 +189,6 @@ class Person(BaseModel):
     routine_commands: list[str] = Field(
         default_factory=list, description="A list of routine commands for the person."
     )
-
-    def __str__(self):
-        return f"Person(person_id={self.person_id}, name={self.name})"
-
-    def __eq__(self, other):
-        """Check equality based on person_id."""
-        if isinstance(other, Person):
-            return self.person_id == other.person_id
-        return False
-
-    def __hash__(self):
-        """Return hash based on person_id."""
-        return hash(self.person_id)
 
 
 class Team(BaseModel):

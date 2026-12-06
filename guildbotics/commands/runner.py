@@ -156,9 +156,5 @@ class CommandRunner:
         return outcome.result if outcome else None
 
     def _current_spec(self) -> CommandSpec:
-        if self._call_stack:
-            current_name = self._call_stack[-1]
-            current_spec = self._registry.get(current_name)
-            if current_spec is not None:
-                return current_spec
-        return self._main_spec
+        # A command invokes another while it runs: it is on the stack.
+        return self._registry[self._call_stack[-1]]

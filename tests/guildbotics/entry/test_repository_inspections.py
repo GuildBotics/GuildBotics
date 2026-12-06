@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from guildbotics.runtime.resources import MAX_LOG_TAIL_BYTES
+from guildbotics.utils.process_limits import STREAM_READ_LIMIT
 from guildbotics.utils.i18n_tool import t
 
 TICKET_URL = "https://tickets.example.com/browse/OPS-7"
@@ -320,3 +321,31 @@ async def test_a_log_size_out_of_range_is_explained_without_reading(guest, host,
         "commands.repository.inspect.log_size", maximum=MAX_LOG_TAIL_BYTES
     )
     assert pages.reads == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("arguments", "pages", "message"),
+    [
+        (["include_comments=maybe"], {}, t("commands.repository.inspect.flag")),
+        (
+            [],
+            {"pull_requests": [page()]},
+            t("commands.repository.inspect.incomplete", resource="pull_requests"),
+        ),
+        (
+            [],
+            {"pull_requests": [page({"body": "x" * (STREAM_READ_LIMIT // 4)})]},
+            t("commands.repository.inspect.incomplete", resource="pull_requests"),
+        ),
+    ],
+)
+async def test_an_inspection_that_cannot_be_whole_fails(
+    guest, host, arguments, pages, message
+):
+    Pages(host, pages)
+
+    reply = await guest.run("repository/pr_inspect", f"url={PR_URL}", *arguments)
+
+    assert reply.failure is not None
+    assert reply.failure.message == message

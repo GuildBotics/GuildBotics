@@ -4,6 +4,7 @@ and input, and what reaches the member's brains."""
 
 from __future__ import annotations
 
+import base64
 import builtins
 import json
 import sys
@@ -60,8 +61,13 @@ async def test_a_prompt_without_a_brain_renders_its_arguments(
 
 
 @pytest.mark.asyncio
-async def test_a_template_reads_the_member_and_the_language_the_host_resolved(guest):
-    guest.language = "ja"
+@pytest.mark.parametrize(
+    ("language", "name"), [("ja", "日本語"), ("en", "English"), ("fr", "français")]
+)
+async def test_a_template_reads_the_member_and_the_language_the_host_resolved(
+    guest, language, name
+):
+    guest.language = language
     guest.member = {"name": "Aiko Test"}
     guest.__post_init__()
     guest.command(
@@ -83,8 +89,8 @@ async def test_a_template_reads_the_member_and_the_language_the_host_resolved(gu
     reply = await guest.run("context-info")
 
     assert reply.text_output.split() == [
-        "ja",
-        "日本語",
+        language,
+        name,
         "aiko",
         "Aiko",
         "Test",
@@ -501,3 +507,184 @@ async def test_to_pdf_without_weasyprint_says_what_it_needs(guest, monkeypatch, 
     assert reply.failure is not None
     assert reply.failure.command
     assert "WeasyPrint native dependencies" in reply.failure.message
+
+
+_ARGS = "---\nbrain: none\nargs:\n{}\n---\nHello ${{who}}\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "suffix", "source", "args", "message"),
+    [
+        ("p", ".py", "value = 1\n", [], "must define a callable 'main'"),
+        ("p", ".py", "def main(context, one):\n    return one\n", [], "one"),
+        ("s", ".sh", "#!/bin/sh\necho no >&2\nexit 3\n", [], "exit code 3. no"),
+        ("s", ".sh", "#!/no/such/interpreter\n", [], "could not be executed"),
+        ("m", ".md", _ARGS.format("  'bad name': {}"), [], "argument name"),
+        ("m", ".md", _ARGS.format("  who: text"), [], "must be a mapping"),
+        ("m", ".md", _ARGS.format("  who: {kind: x}"), [], "unsupported fields"),
+        ("m", ".md", _ARGS.format("  who: {default: [1]}"), [], "scalar value"),
+        ("m", ".md", _ARGS.format("  who: {required: maybe}"), [], "true or false"),
+        (
+            "m",
+            ".md",
+            _ARGS.format("  who: {required: true, default: x}"),
+            [],
+            "required",
+        ),
+        ("m", ".md", _ARGS.format("  who: {required: true}"), [], "who"),
+        ("m", ".md", "---\nargs: [who]\n---\nHello\n", [], "must be a mapping"),
+        ("y", ".yml", "commands:\n  - params: [1]\n    print: x\n", [], "mapping"),
+        ("y", ".yml", "commands:\n  - args: [1]\n", [], "'path', 'name' or 'script'"),
+        (
+            "p",
+            ".py",
+            "async def main(context):\n    await context.invoke('p')\n",
+            [],
+            "Cyclic command invocation",
+        ),
+    ],
+)
+async def test_a_command_the_guest_cannot_run_says_why(
+    guest, name, suffix, source, args, message
+):
+    path = guest.command(name, source, suffix=suffix)
+    path.chmod(0o755)
+
+    reply = await guest.run(name, *args)
+
+    assert reply.failure is not None
+    assert reply.failure.command
+    assert message in reply.failure.message
+
+
+@pytest.mark.asyncio
+async def test_arguments_and_shared_results_fill_a_steps_placeholders(guest):
+    guest.command(
+        "echo", "def main(context, *args, **kwargs):\n    return [*args, kwargs]\n"
+    )
+    guest.command("info", "def main():\n    return {'name': 'Ren'}\n")
+    guest.command(
+        "steps",
+        _source(
+            """
+            commands:
+              - name: first
+                script: printf one
+              - name: info
+                command: info
+              - name: echoed
+                command: echo
+                args: [$first, "${who}", $missing, $info.name, $info.missing]
+                params:
+                  nested: $first
+              - name: single
+                command: echo
+                args: alone
+              - print: "{{ echoed }} {{ single }}"
+            """
+        ),
+        suffix=".yml",
+    )
+
+    reply = await guest.run("steps", "who=Aiko")
+
+    assert reply.failure is None
+    echoed, single = reply.text_output.split("] [")
+    assert echoed.startswith("['one', 'Aiko', 'missing', 'Ren', 'info.missing', {")
+    assert "'nested': 'one'" in echoed
+    assert single.startswith("'alone'")
+
+
+@pytest.mark.asyncio
+async def test_a_subcommand_cannot_work_outside_the_commands_mounts(guest):
+    guest.command("child", "def main():\n    return 'ran'\n")
+    guest.command(
+        "driver",
+        "async def main(context):\n    return await context.invoke('child', cwd='/')\n",
+    )
+
+    reply = await guest.run("driver")
+
+    assert reply.failure is not None
+    assert reply.failure.command
+    assert "ran" not in reply.text_output
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("step", "message"),
+    [
+        ("to_html: 3", "must be a string or mapping"),
+        ("to_html: {css: missing.css}", "CSS file 'missing.css' could not be found"),
+        ("to_html: {input: missing.md}", "Input file 'missing.md' could not be found"),
+    ],
+)
+async def test_a_conversion_it_cannot_make_says_why(guest, step, message):
+    _converting(guest, step)
+
+    reply = await guest.run("convert", pipe="# Heading")
+
+    assert reply.failure is not None
+    assert message in reply.failure.message
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("weasyprint_libraries")
+async def test_a_pdf_without_an_output_file_is_its_text(guest):
+    _converting(guest, "to_pdf:")
+
+    reply = await guest.run("convert", pipe="<html><body>x</body></html>")
+
+    assert base64.b64decode(reply.text_output).startswith(b"%PDF")
+
+
+_MODELS = (
+    "from pydantic import BaseModel\n"
+    "class Item(BaseModel):\n    name: str\n"
+    "def main():\n    return {}\n"
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("returned", "text"),
+    [
+        ("[]", ""),
+        ("42", "42"),
+        ("['a', 'b']", "a\nb"),
+        ("[{'name': 'a'}]", "- name: a"),
+        ("[Item(name='a')]", "- name: a"),
+        ("Item(name='a')", "name: a"),
+    ],
+)
+async def test_what_a_python_command_returns_is_its_text(guest, returned, text):
+    guest.command("returns", _MODELS.replace("{}", returned))
+    guest.command(
+        "driver",
+        "async def main(context):\n"
+        "    await context.invoke('returns')\n"
+        "    return context.pipe\n",
+    )
+
+    reply = await guest.run("driver")
+
+    assert reply.failure is None
+    assert reply.result.strip() == text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response_class", ["no_such_module.Answer", "guildbotics.intelligences.Nothing"]
+)
+async def test_a_response_class_that_does_not_exist_fails_the_command(
+    guest, response_class
+):
+    guest.command(
+        "ask", f"---\nresponse_class: {response_class}\n---\nHello\n", suffix=".md"
+    )
+
+    reply = await guest.run("ask")
+
+    assert reply.failure is not None
+    assert response_class.rsplit(".", 1)[0] in reply.failure.message

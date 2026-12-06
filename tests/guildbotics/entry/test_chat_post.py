@@ -19,6 +19,12 @@ class Chat:
 
     def _resolve(self, arguments: list[str], _stdin: str) -> Any:
         name = arguments[arguments.index("--channel-name") + 1]
+        if name == "../etc":
+            return {
+                "exit_code": 1,
+                "stdout": "",
+                "stderr": "Error: Unsupported local chat channel\n",
+            }
         return {"channel_id": "dev-chat" if name.lstrip("#") == "dev-chat" else ""}
 
     def _post(self, arguments: list[str], stdin: str) -> Any:
@@ -85,6 +91,7 @@ async def test_an_empty_output_posts_nothing(guest, chat):
         (["channel_id=dev-chat", 'command=summary "OpenAI'], "Invalid command syntax"),
         (["channel_id=dev-chat", "command=  "], "A command to post is required"),
         (["channel_id=../etc", "command=summary"], "Unsupported local chat channel"),
+        (["channel_name=../etc", "command=summary"], "Unsupported local chat channel"),
     ],
 )
 async def test_a_post_that_cannot_be_made_fails_the_command(

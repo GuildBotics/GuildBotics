@@ -120,8 +120,7 @@ class Context:
         self._invoker = invoker
 
     async def invoke(self, name: str, /, *args: Any, **kwargs: Any) -> Any:
-        if self._invoker is None:
-            raise RuntimeError("Invoker function is not set.")
+        assert self._invoker is not None
         return await self._invoker(name, *args, **kwargs)
 
     def update(self, key: str, value: Any, text_value: str) -> None:

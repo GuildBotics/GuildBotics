@@ -77,8 +77,8 @@ async def run_agent_turn(
             caller is responsible for reporting the failure to the requester.
     """
     context = dict(execution_context)
-    attempts = _positive_int(context.get("max_completion_attempts"), 1)
-    first_attempt = _positive_int(context.get("attempt"), 1)
+    attempts = max(1, int(context["max_completion_attempts"]))
+    first_attempt = max(1, int(context.get("attempt") or 1))
     retry_invoke_exceptions = bool(context.get("retry_invoke_exceptions", True))
     last_error: Exception = RuntimeError("no attempts were made")
 
@@ -142,13 +142,6 @@ def _continuation_input(ledger: RunLedger, context: Mapping[str, Any]) -> str:
             event_id=str(context.get("event_id") or ""),
         )
     return t("commands.workflows.common.agent_continuation", run_id=ledger.run_id)
-
-
-def _positive_int(value: Any, default: int) -> int:
-    try:
-        return max(1, int(value))
-    except TypeError, ValueError:
-        return default
 
 
 def _raise_terminal_failure(exc: Exception) -> None:

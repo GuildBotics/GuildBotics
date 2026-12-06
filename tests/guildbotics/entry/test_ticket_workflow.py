@@ -14,7 +14,7 @@ import pytest
 
 from guildbotics.utils.i18n_tool import t
 from tests.guildbotics.entry.answers import codex_answering
-from tests.guildbotics.entry.fake_tools import received
+from tests.guildbotics.entry.fake_tools import received, rpc_tool
 from tests.guildbotics.entry.host_double import Refused
 
 ISSUE_URL = "https://github.com/GuildBotics/GuildBotics/issues/1"
@@ -177,3 +177,50 @@ async def test_a_run_never_completed_fails_after_its_budget(guest, host, workflo
     assert f"did not complete after {ATTEMPTS} attempt(s)" in reply.failure.message
     assert len(received(workflow, "turn/start")) == ATTEMPTS
     assert host.names().count("record_completion_missing") == ATTEMPTS
+
+
+def _codex_refusing_turns(host, log, error: dict) -> None:
+    host.tool(
+        "codex",
+        rpc_tool(
+            log,
+            {
+                "account/read": {"result": {"account": {"type": "chatgpt"}}},
+                "thread/start": {"result": {"thread": {"id": "thread-1"}}},
+                "thread/resume": {"result": {"thread": {"id": "thread-1"}}},
+                "turn/start": {"error": error},
+            },
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_failed_turn_is_tried_again_within_the_budget(guest, host, workflow):
+    _codex_refusing_turns(host, workflow, {"code": -1, "message": "broken"})
+
+    reply = await guest.run(
+        "workflows/ticket_driven_workflow", invocation=_invocation(ISSUE_URL)
+    )
+
+    assert reply.failure is not None
+    assert reply.failure.type == "CompletionRetryExhausted"
+    assert len(received(workflow, "turn/start")) == ATTEMPTS
+    assert "record_completion_missing" not in host.names()
+
+
+@pytest.mark.asyncio
+async def test_a_rate_limited_turn_ends_the_run_at_once(guest, host, workflow):
+    _codex_refusing_turns(
+        host,
+        workflow,
+        {"code": 429, "data": {"category": "rate_limited", "retryAfterSeconds": 12}},
+    )
+
+    reply = await guest.run(
+        "workflows/ticket_driven_workflow", invocation=_invocation(ISSUE_URL)
+    )
+
+    assert reply.failure is not None
+    assert reply.failure.cli_agent_result is not None
+    assert reply.failure.cli_agent_result["error_category"] == "rate_limited"
+    assert len(received(workflow, "turn/start")) == 1

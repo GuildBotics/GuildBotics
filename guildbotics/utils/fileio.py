@@ -4,10 +4,7 @@ from pathlib import Path
 
 import yaml  # type: ignore
 
-CONFIG_PATH = ".guildbotics/config"
-GUILDBOTICS_WORKSPACE_ROOT = "GUILDBOTICS_WORKSPACE_ROOT"
 GUILDBOTICS_CONFIG_DIR = "GUILDBOTICS_CONFIG_DIR"
-GUILDBOTICS_IDENTITY_ROOT = "GUILDBOTICS_IDENTITY_ROOT"
 RESOLVED_GUEST_ENV = "GUILDBOTICS_RESOLVED_GUEST"
 
 # Installed launchers may enter through a symlink/junction. Canonicalize the
@@ -15,126 +12,12 @@ RESOLVED_GUEST_ENV = "GUILDBOTICS_RESOLVED_GUEST"
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 
 
-class WorkspaceNotConfiguredError(RuntimeError):
-    """Raised when a workspace path is required but none is selected."""
-
-
-def find_package_subdir(subpath: Path) -> Path:
-    """
-    Find the project subdirectory relative to the current working directory.
-    Args:
-        subpath (Path): The subdirectory path to find.
-    Returns:
-        Path: The path to the found subdirectory.
-    """
-    current = PACKAGE_ROOT
-    while True:
-        candidate = current / subpath
-        if candidate.exists():
-            return candidate
-        if current.parent == current:
-            raise FileNotFoundError(f"Could not locate directory: {subpath}")
-        current = current.parent
-
-
-def get_machine_root() -> Path:
-    """Return the machine-wide GuildBotics directory, ``~/.guildbotics``.
-
-    Everything that belongs to the machine rather than to a workspace lives
-    under it: the managed CLI, this device's state, and the members'
-    identities.
-    """
-    return Path.home() / ".guildbotics"
-
-
-def get_identity_root() -> Path:
-    """Return the root of the members' identities, which every workspace shares.
-
-    A member is one person -- a name, a character, accounts with each service
-    and their credentials -- whichever workspace it works in, so that much is
-    kept once per machine rather than in each workspace. The root is laid out
-    like a workspace root, with ``.guildbotics/config``, ``state``, and
-    ``local`` under it, so the stores and locks that take a workspace root take
-    this one unchanged. A command's isolated environment
-    is told where it is mounted through ``GUILDBOTICS_IDENTITY_ROOT``.
-    """
-    configured = os.getenv(GUILDBOTICS_IDENTITY_ROOT, "").strip()
-    return Path(configured) if configured else get_machine_root() / "identity"
-
-
-def get_identity_config_dir() -> Path:
-    """Return ``<identity root>/.guildbotics/config``."""
-    return get_identity_root() / CONFIG_PATH
-
-
-def workspace_root_from_config_dir(config_dir: Path) -> Path | None:
-    """Return the workspace root when ``config_dir`` is ``<ws>/.guildbotics/config``."""
-    from guildbotics.utils.safe_paths import inspect_host_path
-
-    resolved = inspect_host_path(config_dir, missing=True).path
-    if resolved.name == "config" and resolved.parent.name == ".guildbotics":
-        return resolved.parent.parent
-    return None
-
-
-def get_workspace_root(workspace_root: Path | None = None) -> Path:
-    """Return the selected GuildBotics workspace root.
-
-    Resolution order:
-    1. The explicit ``workspace_root`` argument
-    2. ``GUILDBOTICS_WORKSPACE_ROOT``
-    3. ``GUILDBOTICS_CONFIG_DIR`` when it points at ``<ws>/.guildbotics/config``
-
-    The process cwd and member working clones are never used as a workspace.
-    """
-    if workspace_root is not None:
-        from guildbotics.utils.safe_paths import inspect_host_path
-
-        return inspect_host_path(workspace_root, missing=True).path
-    configured = os.getenv(GUILDBOTICS_WORKSPACE_ROOT, "").strip()
-    if configured:
-        from guildbotics.utils.safe_paths import inspect_host_path
-
-        return inspect_host_path(Path(configured), missing=True).path
-    config_dir = os.getenv(GUILDBOTICS_CONFIG_DIR, "").strip()
-    if config_dir:
-        derived = workspace_root_from_config_dir(Path(config_dir))
-        if derived is not None:
-            return derived
-    raise WorkspaceNotConfiguredError(
-        "No GuildBotics workspace is selected. Use --workspace, "
-        "`guildbotics workspace use <path>`, or set GUILDBOTICS_WORKSPACE_ROOT."
-    )
-
-
-def get_workspace_config_dir(workspace_root: Path | None = None) -> Path:
-    """Return ``<workspace>/.guildbotics/config``."""
-    return get_workspace_root(workspace_root) / ".guildbotics" / "config"
-
-
-def get_workspace_local_path(
-    *parts: str,
-    workspace_root: Path | None = None,
-) -> Path:
-    """Return a path under ``<workspace>/.guildbotics/local``."""
-    return get_workspace_root(workspace_root).joinpath(".guildbotics", "local", *parts)
-
-
-def get_member_clone_path(person_id: str, workspace_root: Path | None = None) -> Path:
-    """Return the member working clone directory (this machine's own)."""
-    from guildbotics.utils.person_id import validate_person_id
-
-    person_id = validate_person_id(person_id)
-    resolved_path = os.environ.get(RESOLVED_GUEST_ENV)
-    if resolved_path is not None:
-        data = json.loads(Path(resolved_path).read_text(encoding="utf-8"))
-        if data["member"]["person_id"] != person_id or workspace_root is not None:
-            raise ValueError("A guest can only use its resolved member clone path.")
-        path = Path(data["clone_paths"][person_id])
-        if not path.is_absolute():
-            raise ValueError("The resolved member clone path must be absolute.")
-        return path
-    return get_workspace_local_path("clones", person_id, workspace_root=workspace_root)
+def get_member_clone_path(person_id: str) -> Path:
+    """Return the member's working clone, as the host resolved it."""
+    data = json.loads(Path(os.environ[RESOLVED_GUEST_ENV]).read_text(encoding="utf-8"))
+    if data["member"]["person_id"] != person_id:
+        raise ValueError("A guest can only use its resolved member clone path.")
+    return Path(data["clone_paths"][person_id])
 
 
 def get_template_path() -> Path:
@@ -143,45 +26,13 @@ def get_template_path() -> Path:
     Returns:
         Path: The path to the templates directory.
     """
-    return find_package_subdir(Path("templates"))
-
-
-def get_primary_config_dir() -> Path | None:
-    """Return the selected workspace config dir, or ``None`` when unset."""
-    configured = os.getenv(GUILDBOTICS_CONFIG_DIR, "").strip()
-    if configured:
-        config_dir = Path(configured).expanduser()
-        if not config_dir.is_absolute():
-            config_dir = Path.cwd() / config_dir
-        return config_dir
-    try:
-        return get_workspace_config_dir()
-    except WorkspaceNotConfiguredError:
-        return None
+    return PACKAGE_ROOT / "templates"
 
 
 def get_primary_config_path(path: Path) -> Path:
-    """
-    Get the primary configuration path from the selected workspace.
-
-    The returned path may not exist; check with .exists() if needed.
-
-    Args:
-        path (Path): The relative path to the configuration file.
-
-    Returns:
-        Path: The absolute path to the configuration file.
-
-    Raises:
-        WorkspaceNotConfiguredError: When no workspace is selected. Reads
-            that want the package-template fallback use ``get_config_path``;
-            the primary path is also a write target and must never point
-            into the package templates.
-    """
-    config_dir = get_primary_config_dir()
-    if config_dir is None:
-        raise WorkspaceNotConfiguredError("No GuildBotics workspace is selected.")
-    return config_dir / path
+    """The path of ``path`` in the workspace's configuration, which the host
+    mounts at ``GUILDBOTICS_CONFIG_DIR``; it may not exist."""
+    return Path(os.environ[GUILDBOTICS_CONFIG_DIR]) / path
 
 
 def _get_config_path(path: Path) -> Path:
@@ -198,11 +49,8 @@ def _get_config_path(path: Path) -> Path:
     Returns:
         Path: An absolute path to an existing file, or the template path fallback.
     """
-    try:
-        p = get_primary_config_path(path)
-    except WorkspaceNotConfiguredError:
-        p = None
-    if p is not None and p.exists():
+    p = get_primary_config_path(path)
+    if p.exists():
         return p
 
     return get_template_path() / path
@@ -251,10 +99,10 @@ def get_person_config_path(
         Path: The absolute path to the configuration file.
     """
 
-    from guildbotics.utils.person_id import person_config_directory
+    from guildbotics.utils.person_id import validate_person_id
 
     p = get_config_path(
-        (person_config_directory(person_id) / path_str).as_posix(), language_code
+        f"team/members/{validate_person_id(person_id)}/{path_str}", language_code
     )
     if p.exists():
         return p
