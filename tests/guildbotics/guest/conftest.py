@@ -19,9 +19,9 @@ from guildbotics.intelligences.cli_agents import cli_agent_info
 
 class FakeEnvironment:
     """Stands in for a turn: what the adapter asked to start, the member
-    broker bound to the turn, the files written for it, and the process the
-    test scripted, started through ``asyncio``'s ``create_subprocess_exec`` so
-    a test's own fake process is what runs."""
+    broker bound to the turn, and the process the test scripted, started
+    through ``asyncio``'s ``create_subprocess_exec`` so a test's own fake
+    process is what runs."""
 
     started: list[FakeEnvironment] = []
 
@@ -29,7 +29,6 @@ class FakeEnvironment:
         self.tool = tool
         self.kwargs = kwargs
         self.commands: list[tuple[str, ...]] = []
-        self.files: dict[str, bytes] = {}
         self.closed = False
         self.broker = TurnBroker(
             name="guildbotics-member-test",
@@ -80,12 +79,6 @@ class FakeEnvironment:
             error = TurnError
             raise error(str(exc)) from exc
         return _ProcessInEnvironment(process)
-
-    async def write_file(self, path: str, data: bytes) -> None:
-        self.files[path] = data
-
-    async def read_file(self, path: str) -> bytes | None:
-        return self.files.get(path)
 
     async def close(self) -> None:
         self.closed = True

@@ -234,10 +234,6 @@ impl Server {
         self.start_services = start;
     }
 
-    pub fn shutdown_requests(&self) -> Shutdown {
-        self.api.shutdown.clone()
-    }
-
     /// Resolve current eligible identities before embedded workers can create repairs.
     pub fn active_agents(&self) -> branvil::agent::ActiveAgents {
         let roster_api = Arc::downgrade(&self.api);
@@ -261,18 +257,6 @@ impl Server {
                 .map(|m| (m.person_id, m.name))
                 .collect())
         })
-    }
-
-    pub fn attach_branvil(&mut self, branvil: branvil::api::DataApi) -> anyhow::Result<()> {
-        branvil.attach_active_agents(self.active_agents());
-        let workspace = self.api.selected().workspace.clone();
-        self.api
-            .branvil
-            .set(branvil.clone())
-            .map_err(|_| anyhow::anyhow!("the code host is already attached"))?;
-        self.api
-            .select(Selected::open(workspace, &self.api, Some(branvil)));
-        Ok(())
     }
 
     /// Serves until `stop`, then waits for the work it started, and hands

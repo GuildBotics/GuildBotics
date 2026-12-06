@@ -81,11 +81,6 @@ impl EventBus {
         }
     }
 
-    /// Records a log line of `level` (`INFO`, `WARNING`, ...).
-    pub fn publish_log(&self, level: &str, message: &str, trace: Option<&Trace>) {
-        self.record_log(level, message, trace.map(Trace::event_fields));
-    }
-
     pub(crate) fn record_log(
         &self,
         level: &str,
@@ -198,7 +193,7 @@ mod tests {
             payload(json!({"command": "hello"})),
             Origin::default(),
         );
-        bus.publish_log("INFO", "log line", None);
+        bus.record_log("INFO", "log line", None);
         let recorded = records(workspace.path());
         assert_eq!(bus.snapshot()[0]["type"], "command.started");
         assert!(recorded.contains(&bus.snapshot()[0]), "{recorded:?}");

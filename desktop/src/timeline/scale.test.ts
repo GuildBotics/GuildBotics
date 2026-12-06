@@ -12,8 +12,6 @@ function ticket(overrides: Partial<TicketTimelineTicket>): TicketTimelineTicket 
     url: "http://hub.test/workspaces/w/repos/r/tickets/1",
     label: "#1",
     title: "Ticket",
-    state: "open",
-    created_at: new Date(2026, 5, 20, 8).toISOString(),
     closed_at: null,
     started_at: new Date(at(1, 9)).toISOString(),
     work: [],

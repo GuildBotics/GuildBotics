@@ -1,24 +1,17 @@
 import json
-from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, Field
 
 from guildbotics.intelligences.brains.inference import AgnoCall, inference
 from guildbotics.intelligences.brains.util import to_plain_text, to_response_class
-from guildbotics.intelligences.effort import resolve_effort, validate_effort_overlay
+from guildbotics.intelligences.effort import resolve_effort
 from guildbotics.runtime.brain import (
     Brain,
     ExecutionMetadata,
     public_parameters,
 )
 from guildbotics.utils.correlation import span_scope
-from guildbotics.utils.fileio import (
-    get_person_config_path,
-    get_template_path,
-    load_person_slot_mapping,
-    load_yaml_file,
-)
 from guildbotics.utils.text_utils import replace_placeholders
 
 
@@ -44,98 +37,18 @@ class ModelConfig(BaseModel):
     #: Replacing ``id`` here is allowed, so a level may switch models entirely.
     effort: dict[str, dict] = Field(default_factory=dict)
 
-    @field_validator("effort", mode="before")
-    @classmethod
-    def _validate_effort(cls, value: Any, info: ValidationInfo) -> dict[str, dict]:
-        return validate_effort_overlay(
-            value, where=f"model '{info.data.get('name', '')}'"
-        )
-
-
-#: `models/<provider>/<slot>.yml`
-MODEL_PATH_PARTS = 3
-
-
-def _inherited_effort(person_id: str, model_file: str) -> dict:
-    """The effort mapping a model definition inherits when it states none.
-
-    Two fallbacks, in order:
-
-    1. the provider's ``default.yml`` -- slots live at
-       ``models/<provider>/<slot>.yml`` and only ``default.yml`` is packaged, so
-       a second slot on the same provider would otherwise have no mapping;
-    2. the packaged definition of the same path -- a workspace file shadows the
-       template wholesale, so a definition written before it had an ``effort:``
-       block would otherwise permanently lose the provider's mapping.
-
-    Stating ``effort: {}`` still means "none": only an absent key inherits.
-    """
-    from guildbotics.intelligences.llm_providers import PROVIDER_DEFAULT_FILENAME
-
-    parts = model_file.split("/")
-    if len(parts) < MODEL_PATH_PARTS:
-        return {}
-    provider_default = f"{'/'.join(parts[:-1])}/{PROVIDER_DEFAULT_FILENAME}"
-    if parts[-1] != PROVIDER_DEFAULT_FILENAME:
-        effort = _effort_of(
-            get_person_config_path(person_id, f"intelligences/{provider_default}")
-        )
-        if effort:
-            return effort
-    # The packaged fallback is the provider's own default definition: only
-    # `default.yml` is packaged, so this slot's own path would find nothing.
-    return _effort_of(get_template_path() / f"intelligences/{provider_default}")
-
-
-def _effort_of(path: Path) -> dict:
-    if not path.exists():
-        return {}
-    data = load_yaml_file(path)
-    return data.get("effort", {}) if isinstance(data, dict) else {}
-
-
-def get_model_mapping(person_id: str) -> dict[str, ModelConfig]:
-    """Return the person's model slots, read from configuration each call.
-
-    The mapping is loaded and not stored, so the next brain sees a file that
-    changed after the previous brain was built.
-
-    Args:
-        person_id (str): The person whose ``model_mapping.yml`` to read.
-
-    Returns:
-        dict[str, ModelConfig]: Slot name to the validated model definition.
-    """
-    mapping = load_person_slot_mapping(person_id, "intelligences/model_mapping.yml")
-    model_mapping = {}
-    for name, model_file in mapping.items():
-        model_file_path = get_person_config_path(
-            person_id, f"intelligences/{model_file}"
-        )
-        model = cast(dict, load_yaml_file(model_file_path))
-        model["name"] = model_file
-        if model.get("effort") is None:
-            model["effort"] = _inherited_effort(person_id, str(model_file))
-        model_mapping[name] = ModelConfig.model_validate(model)
-
-    return model_mapping
-
 
 class AgnoAgentDefaultBrain(Brain):
     def __init__(
         self,
         *args: Any,
         model: str = "default",
-        resolved_model: ModelConfig | None = None,
+        resolved_model: ModelConfig,
         **kwargs: Any,
     ):
         """Take the :class:`Brain` arguments, and the model slot to run."""
         super().__init__(*args, **kwargs)
-        self.model_config = (
-            resolved_model
-            if resolved_model is not None
-            else get_model_mapping(self.person_id)[model]
-        )
+        self.model_config = resolved_model
         self.model_slot = model
 
     @property

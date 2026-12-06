@@ -109,7 +109,7 @@ def test_to_text_with_model_and_list():
 def test_messages_to_json_basic():
     msgs = [
         Message(content="hi", author="u", author_type=Message.USER),
-        Message(content="ok", author="b", author_type=Message.ASSISTANT),
+        Message(content="ok", author="b", author_type="Assistant"),
     ]
     s = f.messages_to_json(msgs)
     data = json.loads(s)
@@ -183,7 +183,7 @@ async def test_get_content_variants(monkeypatch, fake_context, stub_brain):
     assert await f.get_content(ctx, "a", message="m") == {"k": 1}
 
     # get_content: response_class match -> returns instance
-    ar = AgentResponse(status=AgentResponse.DONE, message="ok")
+    ar = AgentResponse(status="done", message="ok")
     stub_brain("b", ar, response_class=AgentResponse)
     assert await f.get_content(ctx, "b", message="m") == ar
 

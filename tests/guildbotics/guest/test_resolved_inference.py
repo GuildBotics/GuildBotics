@@ -26,14 +26,7 @@ def data():
     )
 
 
-def test_resolved_brain_uses_the_definition_without_loading_a_mapping(monkeypatch):
-    from guildbotics.intelligences.brains import agno_agent
-
-    monkeypatch.setattr(
-        agno_agent,
-        "get_model_mapping",
-        lambda *_: pytest.fail("guest read a model mapping"),
-    )
+def test_resolved_brain_uses_the_definition_the_host_resolved():
     brain = ResolvedBrainFactory(data()).create_brain(
         "aiko", "fixture", "ja", logging.getLogger(), config={"body": "instruction"}
     )

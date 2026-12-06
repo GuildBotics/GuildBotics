@@ -6,12 +6,12 @@ from types import SimpleNamespace
 import pytest
 
 from guildbotics.commands.errors import CommandError
-from guildbotics.commands.metadata import load_command_metadata, parse_command_access
 from guildbotics.commands.python_command import _load_python_module
 from guildbotics.runtime.port import ServiceError
 from guildbotics.runtime.resources import ReadPage
 from guildbotics.utils.fileio import get_template_path
 from guildbotics.utils.i18n_tool import t
+from tests.guildbotics.command_metadata import declared_access
 
 TICKET_URL = "https://tickets.example.com/browse/OPS-7"
 PR_URL = "https://code.example.com/org/repo/pull/7"
@@ -339,7 +339,7 @@ async def test_attachments_that_cannot_be_listed_fail_the_inspection():
 @pytest.mark.parametrize("name", ["issue_inspect", "pr_inspect", "pr_checks"])
 def test_inspections_are_read_only(name):
     path = get_template_path() / f"commands/repository/{name}.py"
-    assert parse_command_access(load_command_metadata(path, "en")).read_only
+    assert declared_access(path).read_only
 
 
 @pytest.mark.asyncio

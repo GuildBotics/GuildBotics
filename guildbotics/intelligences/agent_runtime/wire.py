@@ -296,11 +296,6 @@ class CommandAccess:
     inspects: frozenset[InspectionScope] = frozenset()
 
 
-#: The most the copied files' list may take, and the changes.
-MAX_WORKTREE_LIST_BYTES = 64 * 1024 * 1024
-MAX_WORKTREE_CHANGE_BYTES = 1024 * 1024 * 1024
-
-
 class CopiedFile(TypedDict):
     """A regular file copied: its path relative to the copy, and its state."""
 

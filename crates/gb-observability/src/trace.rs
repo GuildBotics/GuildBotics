@@ -335,12 +335,6 @@ pub struct JoinedTrace {
 }
 
 impl JoinedTrace {
-    /// Bind the host's span when recording work received from another process.
-    pub fn bind_span(mut self, span: SpanContext) -> Self {
-        self.trace.span = Some(span);
-        self
-    }
-
     pub fn command(mut self, command: &str) -> Self {
         self.trace.command = command.into();
         self

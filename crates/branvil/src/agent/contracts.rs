@@ -201,10 +201,6 @@ pub async fn ticket_contract(t: &TicketAgent, tracker: &str, label: &str, author
         .is_err()
     );
     assert!(t.read(Resource::Tickets, url, None, "2").await.is_err());
-    assert!(matches!(
-        t.read(Resource::PullRequests, url, None, "").await,
-        Err(ServiceError::InvalidResource)
-    ));
     assert!("not_a_resource".parse::<Resource>().is_err());
     let close = || UpdateTicket {
         state: Some("closed".into()),

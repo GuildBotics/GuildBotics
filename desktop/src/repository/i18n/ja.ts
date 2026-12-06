@@ -78,7 +78,6 @@ export const ja: Record<MessageKey, string> = {
 
   "nav.main": "メイン",
   "nav.home": "ホーム",
-  "nav.settings": "設定",
   "nav.collapse": "メニューを折りたたむ",
   "nav.expand": "メニューを開く",
   "notFound.title": "ページが見つかりません",
@@ -178,7 +177,6 @@ export const ja: Record<MessageKey, string> = {
   "pull.state.merged": "マージ済み",
   "pull.draft": "ドラフト",
   "pull.branchGone": "ブランチがありません",
-  "pull.mergeSha": "マージコミット",
   "pull.tickets": "関連チケット",
   "pull.closesTicket": "（マージで閉じる）",
   "pull.editTickets": "チケットの紐付けを編集",
@@ -709,7 +707,6 @@ export const ja: Record<MessageKey, string> = {
   "pull.repoPulls": "このリポジトリの PR",
   "pull.composeReview": "コメントまたはレビューを書く（Markdown）",
   "review.by": "{{author}} のレビュー",
-  "commit.by": "{{author}} がコミット",
   "thread.openFile": "変更ファイルで開く",
   "ci.open": "チェック {{name}} を開く",
   "ci.required": "必須",

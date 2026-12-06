@@ -165,7 +165,7 @@ impl TicketAgent {
         }
     }
     pub fn writable(&self, repo: &str) -> Result<(), ServiceError> {
-        self.scope.authorize(repo).map(|_| ()).inspect_err(|error| {
+        self.scope.authorize(repo).inspect_err(|error| {
             tracing::warn!(
                 provider = "branvil",
                 key = error.translation_key(),
@@ -354,11 +354,6 @@ mod ticket_parity;
 pub type ActiveAgents = std::sync::Arc<
     dyn Fn() -> Result<std::collections::BTreeMap<String, String>, String> + Send + Sync,
 >;
-impl DataApi {
-    pub fn attach_active_agents(&self, roster: ActiveAgents) {
-        let _ = self.app.active_agents.set(roster);
-    }
-}
 
 fn move_lane(l: MoveLane) -> String {
     match l {

@@ -34,7 +34,6 @@ fn config(root: &std::path::Path) -> IntegrationConfig {
         identity_root: root.join("identity"),
         person_id: "aiko".into(),
         display_name: "Aiko".into(),
-        accounts: BTreeMap::new(),
         chat_provider: "local".into(),
         slack_base_url: String::new(),
     }
@@ -104,7 +103,6 @@ fn factory_refuses_workspace_secrets_and_unknown_providers() {
     let f = ServiceIntegrationFactory::new(c, &identity, Arc::new(|_| {})).unwrap();
     for (service, error) in [
         ("chat_service", f.create_chat_service().err().unwrap()),
-        ("chat_service", f.verify_chat_credentials().unwrap_err()),
         ("chat_service", f.listener_key().unwrap_err()),
         (
             "chat_service",
@@ -276,26 +274,6 @@ fn slack_shared_connections_base_and_required_token_population() {
     assert_eq!(shared, factory(c.clone()).listener_key().unwrap());
     c.slack_base_url = "https://other.invalid/api".into();
     assert_ne!(shared, factory(c.clone()).listener_key().unwrap());
-    for (bot, app) in [(false, false), (true, false), (false, true), (true, true)] {
-        for (suffix, present) in [("BOT_TOKEN", bot), ("APP_TOKEN", app)] {
-            let name = format!("ALICE_SLACK_{suffix}");
-            if present {
-                secrets.set(&name, "synthetic").unwrap();
-            } else {
-                secrets.delete(&name).unwrap();
-            }
-        }
-        let result = factory(c.clone()).verify_chat_credentials();
-        assert_eq!(result.is_ok(), bot && app);
-        if !(bot && app) {
-            assert_eq!(
-                result.unwrap_err(),
-                ServiceError::MissingCredential {
-                    name: format!("ALICE_SLACK_{}_TOKEN", if bot { "APP" } else { "BOT" }),
-                }
-            );
-        }
-    }
 }
 
 #[tokio::test]

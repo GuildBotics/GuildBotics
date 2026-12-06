@@ -544,6 +544,7 @@ impl Cache {
 
     /// Hard-link a published raw backing image into the attempt directory.
     /// The caller must open the image only for reading.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn restore(&self, key: &str, into: &Path) -> io::Result<Option<u64>> {
         let _reading = self.lock.read().unwrap_or_else(|e| e.into_inner());
         restore_entry(&self.root.join(key), into)

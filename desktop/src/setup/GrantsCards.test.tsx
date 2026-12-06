@@ -28,19 +28,15 @@ const t = i18n.getFixedT("en");
 const macStatus: EnvironmentAccessStatus = {
   documents: [
     {
-      path: "$HOME/Documents/GuildBotics",
       grant: "Documents/GuildBotics",
       access: "read_write",
       present: true,
       builtin: true,
     },
-    { path: "$HOME/Documents", grant: "Documents", access: "read", present: true, builtin: false },
+    { grant: "Documents", access: "read", present: true, builtin: false },
   ],
-  paths: [
-    { path: "/opt/nowhere", grant: "/opt/nowhere", access: "read", present: false, builtin: false },
-  ],
+  paths: [{ grant: "/opt/nowhere", access: "read", present: false, builtin: false }],
   denied: [{ path: "$HOME/.ssh", builtin: true }],
-  problem: "",
 };
 
 function Harness({
@@ -98,11 +94,8 @@ async function openGrantDialog(
   return within(screen.getByRole("dialog", { name: addLabel }));
 }
 
-function evaluation(overrides: Partial<GrantEvaluation>): GrantEvaluation {
+function evaluation(overrides: Partial<GrantEvaluation> = {}): GrantEvaluation {
   return {
-    scope: "document",
-    path: "",
-    access: "read",
     valid: true,
     reason: "",
     present: true,
@@ -111,23 +104,17 @@ function evaluation(overrides: Partial<GrantEvaluation>): GrantEvaluation {
 }
 
 beforeEach(() => {
-  vi.mocked(evaluateGrant).mockImplementation(async ({ scope, path, access }) => {
+  vi.mocked(evaluateGrant).mockImplementation(async ({ scope, path }) => {
     if (path === "..") {
       return evaluation({
-        scope,
-        path,
-        access,
         valid: false,
         reason: "'..' must name a directory",
       });
     }
     if (scope === "deny") {
-      return evaluation({ scope, path, access: "" });
+      return evaluation();
     }
     return evaluation({
-      scope,
-      path,
-      access,
       present: path !== "Projects/new",
       valid: !path.startsWith(".ssh"),
       reason: path.startsWith(".ssh") ? "Protected path: ~/.ssh" : "",

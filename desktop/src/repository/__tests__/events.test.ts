@@ -69,7 +69,6 @@ describe("change events", () => {
   client.setQueryData(keys.commit("acme/demo", "aaa"), {});
   client.setQueryData(keys.commit("acme/demo", "ccc"), { sha: "ccc" });
   client.setQueryData(keys.commitChecks("acme/demo", "ccc"), { sha: "ccc" });
-  client.setQueryData(keys.branch("acme/demo", "main"), { name: "main", sha: "ccc" });
   client.setQueryData(keys.repo("acme/other"), {});
 
   it("maps a ticket change to that ticket of that repository and the cards of its workspace's board", () => {
@@ -230,10 +229,9 @@ describe("change events", () => {
     ]);
   });
 
-  it("maps a repository change (a push, new settings) to its pull requests, branch tips, and commits' checks but not diffs, commits, or tickets", () => {
+  it("maps a repository change (a push, new settings) to its pull requests and commits' checks but not diffs, commits, or tickets", () => {
     expect(stale(client, { kind: "repo", path: "acme/demo", id: "" })).toEqual(
       [
-        k(keys.branch("acme/demo", "main")),
         k(keys.commitChecks("acme/demo", "ccc")),
         k(keys.pull("acme/demo", 3)),
         k(keys.pullPart("acme/demo", 3, "checks")),

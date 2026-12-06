@@ -21,7 +21,7 @@ export type HubUpdate =
       steps: { version: number; ticket: string }[];
       confirmed: boolean;
     }
-  | { kind: "failed"; sha: string; stage: string; reason: string; next: string };
+  | { kind: "failed"; sha: string; stage: string };
 export interface HubStatus {
   current: (HubVersion & { tag: string | null }) | null;
   target: HubVersion | null;

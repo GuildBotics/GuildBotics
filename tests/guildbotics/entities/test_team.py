@@ -6,25 +6,11 @@ from guildbotics.entities.team import (
     CommandSchedule,
     Person,
     Project,
-    Service,
 )
 
 # -----------------------------
 # Project tests
 # -----------------------------
-
-
-def test_project_service_names():
-    project = Project(
-        name="p",
-        services={
-            Service.TICKET_SERVICE.value: {"name": "Jira"},
-            # Intentionally leave CODE_HOSTING_SERVICE missing
-        },
-    )
-
-    # Name is lower-cased by implementation
-    assert project.get_service_name(Service.TICKET_SERVICE) == "jira"
 
 
 @pytest.mark.parametrize(

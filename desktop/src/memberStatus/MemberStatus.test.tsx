@@ -81,7 +81,6 @@ function renderMemberUsage(usage: CliAgentUsageResponse) {
         person_id: "sample",
         name: "Sample",
         person_type: "agent",
-        roles: [],
         is_active: true,
       }}
       otherWork={[]}
@@ -94,7 +93,7 @@ function renderMemberUsage(usage: CliAgentUsageResponse) {
 describe("member status", () => {
   it("shows the running service's PR quota and exposes a failed count in member details", async () => {
     vi.mocked(getSchedulerStatus).mockResolvedValueOnce(
-      runtimeStatus({ scheduler: runtimeUnit("scheduler", { state: "running", running: true }) }),
+      runtimeStatus({ scheduler: runtimeUnit({ state: "running", running: true }) }),
     );
     vi.mocked(getMemberPullRequests).mockResolvedValueOnce({
       aiko: { count: 2, limit: 2, deferred: true },
@@ -102,7 +101,7 @@ describe("member status", () => {
       kenji: { error: "Code host unavailable" },
     });
     vi.mocked(getTeam).mockResolvedValueOnce({
-      project: { name: "demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       members: ["aiko", "yuki", "kenji"].map((id) => ({
         person_id: id,
         name: id,
@@ -157,7 +156,7 @@ describe("member status", () => {
     });
     const agents = ["aiko", "yuki", "reviewer", "chat", "manual", "mention", "human", "disabled"];
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       members: agents.map((id) => ({
         person_id: id,
         name: id,
@@ -199,7 +198,7 @@ describe("member status", () => {
         run("t6", "human"),
         run("t8", "disabled"),
       ],
-      member_routines: [{ person_id: "yuki", last_routine_at: old, next_routine_at: "" }],
+      member_routines: [{ person_id: "yuki", last_routine_at: old }],
       rate_limits: { aiko: { retry_after_at: "", retry_after_text: "shortly" } },
     });
     const traceOutput = "Full diff: " + "+ added line\n".repeat(200);
@@ -301,7 +300,6 @@ describe("member status", () => {
     ] as const;
     try {
       renderMemberUsage({
-        agent: "fixture",
         check: null,
         refreshing: false,
         usage: {
@@ -332,7 +330,6 @@ describe("member status", () => {
   });
 
   const resetUsage = {
-    agent: "codex",
     check: null,
     refreshing: false,
     usage: {
@@ -433,7 +430,7 @@ describe("member status", () => {
     "omits resets for %s",
     async (_label, usage, check) => {
       try {
-        renderMemberUsage({ ...resetUsage, agent: usage?.agent ?? "codex", usage, check });
+        renderMemberUsage({ ...resetUsage, usage, check });
         await userEvent.click(screen.getByRole("button", { name: "Sample" }));
         expect(screen.queryByText(/usage limit reset/i)).toBeNull();
         expect(screen.queryByText("Plan credit")).toBeNull();

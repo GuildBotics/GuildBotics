@@ -167,7 +167,6 @@ impl crate::scheduler::Engine for Engine {
             };
             let diagnostics = self.runtime.diagnostics();
             let selector = Selector {
-                roster: &self.runtime.roster,
                 diagnostics: &diagnostics,
                 person: &self.runtime.person.person_id,
                 source: "routine",
@@ -620,7 +619,6 @@ mod cycle_tests {
         ) -> (Result<Outcome, ServiceError>, bool, Option<String>) {
             let diagnostics = self.runtime.diagnostics();
             let selector = Selector {
-                roster: &self.runtime.roster,
                 diagnostics: &diagnostics,
                 person: "aiko",
                 source: "routine",

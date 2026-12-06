@@ -133,8 +133,11 @@ pub async fn code_contract(service: &CodeAgent, repository: &str, head_branch: &
     }
     for limit in [0, MAX_LOG_TAIL_BYTES + 1] {
         for logs in [false, true] {
+            let conditions = json!({"failed_logs": logs, "log_tail_bytes": limit});
             assert!(matches!(
-                service.readiness(url, logs, limit).await,
+                service
+                    .read(Resource::PullRequestReadiness, url, Some(&conditions), "")
+                    .await,
                 Err(ServiceError::InvalidParameters)
             ));
         }

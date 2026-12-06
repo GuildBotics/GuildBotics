@@ -20,16 +20,14 @@ import pytest
 
 from guildbotics.commands.discovery import is_command_source_path, resolve_command_path
 from guildbotics.commands.errors import CommandError
-from guildbotics.commands.metadata import (
-    command_access,
-    parse_python_metadata_from_module,
-)
+from guildbotics.commands.metadata import parse_python_metadata_from_module
 from guildbotics.loader.yaml.yaml_team_loader import YamlTeamLoader
 from guildbotics.utils.fileio import (
     GUILDBOTICS_CONFIG_DIR,
     GUILDBOTICS_IDENTITY_ROOT,
     get_template_path,
 )
+from tests.guildbotics.command_metadata import declared_access
 
 GOLDEN = Path(__file__).resolve().parents[2] / "records" / "golden" / "commands.json"
 FIXTURE = json.loads(GOLDEN.read_text(encoding="utf-8"))
@@ -48,7 +46,7 @@ def _relative(path: Path | None, roots: dict[str, Path]) -> str | None:
 def _access(path: Path) -> dict | None:
     """What the command declares, or None when the declaration is refused."""
     try:
-        declared = command_access(path)
+        declared = declared_access(path)
     except CommandError:
         return None
     return {"read_only": declared.read_only, "inspects": sorted(declared.inspects)}

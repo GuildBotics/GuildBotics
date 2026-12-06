@@ -24,14 +24,6 @@ async fn member_identity_scope_and_resource_boundaries() {
         "agent1".into(),
         "Agent One".into(),
     );
-    for limit in [0, MAX_LOG_TAIL_BYTES + 1] {
-        for logs in [false, true] {
-            assert!(matches!(
-                service.readiness("not-a-url", logs, limit).await,
-                Err(ServiceError::InvalidParameters)
-            ));
-        }
-    }
     assert_eq!(
         service.commit_url("test/repo", "sha"),
         format!(
@@ -148,11 +140,6 @@ async fn member_identity_scope_and_resource_boundaries() {
         )
         .await
         .is_err()
-    );
-    assert!(
-        TicketAgent::read(&tickets, Resource::PullRequests, &t.target.url, None, "")
-            .await
-            .is_err()
     );
     // The owner is not an agent, so a member named like it cannot act.
     let owner_named = crate::agent::TicketAgent::new(

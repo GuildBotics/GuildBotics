@@ -23,7 +23,6 @@ pub(crate) fn recover(workspace: &std::path::Path, writes: &SharedWrites) -> any
 #[derive(Clone, Default)]
 pub struct Coordinator(Arc<std::sync::Mutex<Arc<Generation>>>);
 pub struct Generation {
-    pub id: String,
     pub draining: CancellationToken,
     pub cancelled: CancellationToken,
     /// Asks the runs the patrol starts again to interrupt their work for the
@@ -36,7 +35,6 @@ pub struct Generation {
 impl Default for Generation {
     fn default() -> Self {
         Self {
-            id: uuid::Uuid::new_v4().simple().to_string(),
             draining: CancellationToken::new(),
             cancelled: CancellationToken::new(),
             interrupted: CancellationToken::new(),
@@ -174,20 +172,6 @@ pub struct Execution {
     admission: Option<Admission>,
     lease: Option<FileLock>,
     active: Option<Active>,
-}
-
-pub fn failure_state(source: &str, error: &anyhow::Error) -> RunState {
-    if source != "manual"
-        && error.chain().any(|cause| {
-            cause
-                .downcast_ref::<gb_base::service::ServiceError>()
-                .is_some_and(gb_base::service::ServiceError::is_unavailable)
-        })
-    {
-        RunState::Deferred
-    } else {
-        RunState::Failed
-    }
 }
 
 impl Execution {
@@ -454,30 +438,6 @@ mod tests {
             .finish(RunState::Succeeded)
             .await
             .unwrap();
-    }
-
-    #[test]
-    fn only_operations_that_never_reached_the_service_are_autonomously_deferred() {
-        use gb_base::service::ServiceError;
-        for source in ["manual", "scheduled", "routine", "event_queue"] {
-            for error in [
-                ServiceError::Failed,
-                ServiceError::NotFound,
-                ServiceError::Unsupported,
-                ServiceError::Unavailable,
-            ] {
-                let unavailable = error.is_unavailable();
-                let error = anyhow::Error::new(error).context("outer boundary");
-                assert_eq!(
-                    failure_state(source, &error),
-                    if source != "manual" && unavailable {
-                        RunState::Deferred
-                    } else {
-                        RunState::Failed
-                    }
-                );
-            }
-        }
     }
 
     #[tokio::test]

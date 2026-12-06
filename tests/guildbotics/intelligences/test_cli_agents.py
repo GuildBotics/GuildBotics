@@ -3,58 +3,11 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from guildbotics.intelligences import cli_agents
 from guildbotics.intelligences.cli_agents import (
     CLI_AGENTS,
     CliAgentProvision,
     CredentialBroker,
-    cli_agent_default_path,
-    cli_agent_name_from_path,
-    require_cli_agent_path,
-    resolve_default_cli_agent,
 )
-
-
-def test_a_tool_is_identified_by_its_definition_directory() -> None:
-    """One tool, one spelling -- the same rule a model path follows."""
-    assert cli_agent_name_from_path("cli_agents/codex/default.yml") == "codex"
-    assert cli_agent_name_from_path("cli_agents/codex/reviewer.yml") == "codex"
-    assert cli_agent_name_from_path("cli_agents/grok/default.yml") == "grok"
-    # Anything that is not a definition path names no tool.
-    assert cli_agent_name_from_path("codex") == ""
-    assert cli_agent_name_from_path("cli_agents/codex.yml") == ""
-
-
-def test_a_tools_default_definition_path_is_derived_from_its_name() -> None:
-    assert cli_agent_default_path("codex") == "cli_agents/codex/default.yml"
-
-
-def test_a_catalog_tools_definition_path_is_accepted() -> None:
-    assert require_cli_agent_path("cli_agents/codex/default.yml", where="x") == "codex"
-    assert require_cli_agent_path("cli_agents/codex/reviewer.yml", where="x") == "codex"
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        # The catalog is closed: no adapter, no run.
-        "cli_agents/mytool/default.yml",
-        # A path that names no tool at all is just as unrunnable.
-        "codex",
-        "cli_agents/codex.yml",
-    ],
-)
-def test_a_path_outside_the_catalog_is_rejected_with_the_entry_named(
-    path: str,
-) -> None:
-    with pytest.raises(ValueError) as excinfo:
-        require_cli_agent_path(path, where="AI CLI tool slot 'default'")
-
-    message = str(excinfo.value)
-    assert "AI CLI tool slot 'default'" in message
-    assert path in message
-    # The message teaches the fix: it lists every tool that can run.
-    assert "codex, claude, grok" in message
 
 
 def test_every_catalog_tool_ships_a_definition_template() -> None:
@@ -79,38 +32,6 @@ def test_the_catalog_is_ordered_and_names_each_tools_binary() -> None:
     assert [agent.order for agent in CLI_AGENTS] == sorted(
         agent.order for agent in CLI_AGENTS
     )
-
-
-def test_resolve_default_cli_agent_names_the_catalog_tool(
-    tmp_path: Path, monkeypatch
-) -> None:
-    monkeypatch.setenv("GUILDBOTICS_CONFIG_DIR", str(tmp_path))
-    mapping = tmp_path / "intelligences/cli_agent_mapping.yml"
-    mapping.parent.mkdir(parents=True, exist_ok=True)
-    mapping.write_text("default: cli_agents/claude/default.yml\n", encoding="utf-8")
-
-    assert resolve_default_cli_agent() == "claude"
-
-
-def test_resolve_default_cli_agent_mapping_load_failure(monkeypatch) -> None:
-    def _raise(*_args, **_kwargs):
-        raise OSError("boom")
-
-    monkeypatch.setattr(cli_agents, "load_yaml_file", _raise)
-
-    assert resolve_default_cli_agent() == ""
-
-
-def test_resolve_default_cli_agent_outside_the_catalog(
-    tmp_path: Path, monkeypatch
-) -> None:
-    monkeypatch.setenv("GUILDBOTICS_CONFIG_DIR", str(tmp_path))
-    mapping = tmp_path / "intelligences/cli_agent_mapping.yml"
-    mapping.parent.mkdir(parents=True, exist_ok=True)
-    mapping.write_text("default: cli_agents/ghost/default.yml\n", encoding="utf-8")
-
-    # No catalog tool is named "ghost".
-    assert resolve_default_cli_agent() == ""
 
 
 def test_every_provisioned_tool_names_its_api_domains_and_login() -> None:

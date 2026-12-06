@@ -121,7 +121,6 @@ impl PullRequestQuota {
 pub struct Selector<'a> {
     pub diagnostics: &'a Diagnostics,
     pub person: &'a str,
-    pub roster: &'a [gb_member::context::PublicMember],
     pub source: &'a str,
     pub language: &'a str,
     pub ticket: &'a TicketAgent,

@@ -114,7 +114,6 @@ impl Repository<'_> {
         parameters: Option<&Value>,
         continuation: &str,
     ) -> Result<Value> {
-        read_conditions(resource, parameters, continuation)?;
         let page = if resource.is_ticket_service() {
             self.services
                 .tickets()?

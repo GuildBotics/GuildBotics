@@ -151,11 +151,7 @@ fn oversized_evidence_preserves_the_failure_logs_and_marks_what_was_omitted() {
 
 #[test]
 fn download_budgets() {
-    assert_eq!(
-        effective_tail_bytes(MAX_PAGE_BYTES, 2),
-        Ok(MAX_PAGE_BYTES / 2)
-    );
-    assert_eq!(effective_tail_bytes(10, 2), Ok(10));
-    assert_eq!(effective_tail_bytes(10, MAX_PAGE_BYTES + 1), Ok(1));
-    assert!(effective_tail_bytes(10, 0).is_err());
+    assert_eq!(effective_tail_bytes(MAX_PAGE_BYTES, 2), MAX_PAGE_BYTES / 2);
+    assert_eq!(effective_tail_bytes(10, 2), 10);
+    assert_eq!(effective_tail_bytes(10, MAX_PAGE_BYTES + 1), 1);
 }

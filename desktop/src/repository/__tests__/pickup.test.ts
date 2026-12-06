@@ -20,7 +20,6 @@ const ref = (c: Card): TicketRef => ({
   key: c.key,
   title: c.title,
   state: c.state,
-  state_reason: null,
 });
 const by = (name: string) => ({ assignee: { name, assigned_at: "2026-11-01T00:00:00Z" } });
 

@@ -1,5 +1,4 @@
-from enum import Enum
-from typing import Any, ClassVar
+from typing import Any
 
 import langcodes
 from langcodes import Language
@@ -11,16 +10,6 @@ KNOWN_LANGUAGE_NAMES = {
     "en": "English",
     "ja": "日本語",
 }
-
-
-class Service(Enum):
-    """
-    Enum representing different services used in the project.
-    """
-
-    TICKET_SERVICE = "ticket_service"
-    CODE_HOSTING_SERVICE = "code_hosting_service"
-    CHAT_SERVICE = "chat_service"
 
 
 class Project(BaseModel):
@@ -57,28 +46,6 @@ class Project(BaseModel):
 
     def __str__(self):
         return f"Project(name={self.name})"
-
-    def get_service_config(self, service: Service) -> dict[str, str | dict[str, str]]:
-        """
-        Get the configuration for a specific service.
-        Args:
-            service (Service): The service enum to get the configuration for.
-        Returns:
-            dict[str, str]: The configuration dictionary for the specified service.
-        """
-        return self.services.get(service.value, {})
-
-    def get_service_name(self, service: Service) -> str:
-        """
-        Get the name of the service from the team's project services.
-        Args:
-            service (Service): The service enum to get the name for.
-            team (Team): The team associated with the service.
-        Returns:
-            str: The name of the service.
-        """
-        config = self.get_service_config(service)
-        return str(config.get("name", "")).lower()
 
     def _get_language(self) -> Language:
         if self._language is None:
@@ -232,8 +199,6 @@ class Person(BaseModel):
         message_channels (list[MessageChannel]): A list of message channels the person uses.
     """
 
-    DEFINED_ROLES: ClassVar[dict[str, Role]] = {}
-
     person_id: str = Field(..., description="The unique identifier for the person.")
 
     _person_id = field_validator("person_id")(validate_person_id)
@@ -287,18 +252,6 @@ class Person(BaseModel):
     def __hash__(self):
         """Return hash based on person_id."""
         return hash(self.person_id)
-
-    def get_account_info(self, key: str) -> str:
-        """Return a non-secret account identifier from person configuration."""
-        value = self.account_info.get(key)
-        if value is None or str(value) == "":
-            raise KeyError(f"account_info '{key}' is not set.")
-        return str(value)
-
-    def has_account_info(self, key: str) -> bool:
-        """True when ``account_info`` has a non-empty value for ``key``."""
-        value = self.account_info.get(key)
-        return value is not None and str(value) != ""
 
 
 class Team(BaseModel):

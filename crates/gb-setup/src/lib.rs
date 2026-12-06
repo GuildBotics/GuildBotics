@@ -179,15 +179,6 @@ impl SavedMember {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Brain {
-    AiCli { cli_agent: String },
-    Model { model: String },
-    Jev { model: String },
-}
-pub type BrainMapping = BTreeMap<String, Brain>;
-
 /// The project screen's form.
 #[derive(Deserialize)]
 pub struct ProjectSetupInput {
@@ -579,40 +570,6 @@ impl Setup<'_> {
                 )
             },
             |view| view.revisions(&PROJECT_CONFIG_PATHS),
-        )
-    }
-
-    pub fn read_brains(&self) -> anyhow::Result<BrainMapping> {
-        self.repository
-            .write(
-                &Revisions::new(),
-                |view, _| {
-                    Ok(serde_json::from_value(Value::Object(mapping(
-                        view,
-                        "intelligences/brain_mapping.yml",
-                    )?))?)
-                },
-                |_| Ok(Revisions::new()),
-            )
-            .map(|r| r.result)
-    }
-    pub fn save_brains(
-        &self,
-        mapping: &BrainMapping,
-        expected: &Revisions,
-    ) -> anyhow::Result<ConfigWriteReceipt<()>> {
-        for brain in mapping.values() {
-            let slot = match brain {
-                Brain::AiCli { cli_agent } => cli_agent,
-                Brain::Model { model } | Brain::Jev { model } => model,
-            };
-            anyhow::ensure!(!slot.trim().is_empty(), "brain selection is required");
-        }
-        let path = "intelligences/brain_mapping.yml";
-        self.repository.write(
-            expected,
-            |view, writer| writer.write_json(&view.path(path)?, mapping),
-            |view| view.revisions(&[path]),
         )
     }
 }

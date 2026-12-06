@@ -77,7 +77,6 @@ export const en = {
 
   "nav.main": "Main",
   "nav.home": "Home",
-  "nav.settings": "Settings",
   "nav.collapse": "Collapse the menu",
   "nav.expand": "Expand the menu",
   "notFound.title": "Page not found",
@@ -177,7 +176,6 @@ export const en = {
   "pull.state.merged": "Merged",
   "pull.draft": "Draft",
   "pull.branchGone": "branch is gone",
-  "pull.mergeSha": "Merge commit",
   "pull.tickets": "Related tickets",
   "pull.closesTicket": "(closed on merge)",
   "pull.editTickets": "Edit related tickets",
@@ -707,7 +705,6 @@ export const en = {
   "pull.repoPulls": "This repository's pull requests",
   "pull.composeReview": "Write a comment or a review (Markdown)",
   "review.by": "Review by {{author}}",
-  "commit.by": "{{author}} committed",
   "thread.openFile": "Open in the changed files",
   "ci.open": "Open check {{name}}",
   "ci.required": "Required",

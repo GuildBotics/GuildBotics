@@ -509,11 +509,6 @@ impl MemberApi {
         let caller = self.caller().await?;
         tickets::get_ticket(&self.api.app, &caller, repo_path, key).await
     }
-    pub async fn tickets_delete_ticket(&self, repo_path: &str, key: &str) -> AppResult<()> {
-        let _open = self.api.guard()?;
-        let caller = self.caller().await?;
-        tickets::delete_ticket(&self.api.app, &caller, repo_path, key).await
-    }
     pub async fn tickets_update_ticket(
         &self,
         repo_path: &str,
@@ -564,17 +559,6 @@ impl MemberApi {
         let _open = self.api.guard()?;
         let caller = self.caller().await?;
         tickets::add_comment(&self.api.app, &caller, repo_path, key, input).await
-    }
-    pub async fn tickets_change_comment(
-        &self,
-        repo_path: &str,
-        key: &str,
-        id: &str,
-        body: Option<String>,
-    ) -> AppResult<Option<CommentView>> {
-        let _open = self.api.guard()?;
-        let caller = self.caller().await?;
-        tickets::change_comment(&self.api.app, &caller, repo_path, key, id, body).await
     }
     pub async fn tickets_react(
         &self,
@@ -681,27 +665,6 @@ impl MemberApi {
         let caller = self.caller().await?;
         pulls::update(&self.api.app, &caller, repo_path, number, patch).await
     }
-    pub async fn pulls_set_reviewer(
-        &self,
-        repo_path: &str,
-        number: u64,
-        name: &str,
-        add: bool,
-    ) -> AppResult<pulls::PullView> {
-        let _open = self.api.guard()?;
-        let caller = self.caller().await?;
-        pulls::set_reviewer(&self.api.app, &caller, repo_path, number, name, add).await
-    }
-    pub async fn pulls_set_open(
-        &self,
-        repo_path: &str,
-        number: u64,
-        open: bool,
-    ) -> AppResult<pulls::PullView> {
-        let _open = self.api.guard()?;
-        let caller = self.caller().await?;
-        pulls::set_open(&self.api.app, &caller, repo_path, number, open).await
-    }
     pub async fn pulls_list_comments(
         &self,
         repo_path: &str,
@@ -776,17 +739,6 @@ impl MemberApi {
         let caller = self.caller().await?;
         pulls::reply(&self.api.app, &caller, repo_path, number, id, input).await
     }
-    pub async fn pulls_resolve(
-        &self,
-        repo_path: &str,
-        number: u64,
-        id: &str,
-        input: pulls::Resolution,
-    ) -> AppResult<pulls::ThreadView> {
-        let _open = self.api.guard()?;
-        let caller = self.caller().await?;
-        pulls::resolve(&self.api.app, &caller, repo_path, number, id, input).await
-    }
     pub async fn pulls_react(
         &self,
         repo_path: &str,
@@ -834,16 +786,6 @@ impl MemberApi {
         let caller = self.caller().await?;
         pulls::checks(&self.api.app, &caller, repo_path, number).await
     }
-    pub async fn pulls_merge(
-        &self,
-        repo_path: &str,
-        number: u64,
-        input: pulls::MergeInput,
-    ) -> AppResult<pulls::PullView> {
-        let _open = self.api.guard()?;
-        let caller = self.caller().await?;
-        pulls::merge(&self.api.app, &caller, repo_path, number, input).await
-    }
     pub async fn repos_visible(&self, path: &str) -> AppResult<Repo> {
         let _open = self.api.guard()?;
         let caller = self.caller().await?;
@@ -865,25 +807,6 @@ impl MemberApi {
         let caller = self.caller().await?;
         repos::create(&self.api.app, &caller, input).await
     }
-    pub async fn repos_update(
-        &self,
-        path: &str,
-        patch: repos::RepoPatch,
-    ) -> AppResult<repos::RepoView> {
-        let _open = self.api.guard()?;
-        let caller = self.caller().await?;
-        repos::update(&self.api.app, &caller, path, patch).await
-    }
-    pub async fn repos_branch(&self, path: &str, branch: &str) -> AppResult<repos::BranchView> {
-        let _open = self.api.guard()?;
-        let caller = self.caller().await?;
-        repos::branch(&self.api.app, &caller, path, branch).await
-    }
-    pub async fn repos_verification(&self, path: &str) -> AppResult<crate::ci::verify::MainState> {
-        let _open = self.api.guard()?;
-        let caller = self.caller().await?;
-        repos::verification(&self.api.app, &caller, path).await
-    }
     pub async fn repos_verification_commits(
         &self,
         path: &str,
@@ -893,25 +816,6 @@ impl MemberApi {
         let caller = self.caller().await?;
         let page = self.bound_page(page, &caller, "repos_verification_commits", path)?;
         repos::verification_commits(&self.api.app, &caller, path, page).await
-    }
-    pub async fn repos_commit(&self, path: &str, sha: &str) -> AppResult<repos::CommitView> {
-        let _open = self.api.guard()?;
-        let caller = self.caller().await?;
-        repos::commit(&self.api.app, &caller, path, sha).await
-    }
-    pub async fn repos_commit_checks(
-        &self,
-        path: &str,
-        sha: &str,
-    ) -> AppResult<repos::CommitChecksView> {
-        let _open = self.api.guard()?;
-        let caller = self.caller().await?;
-        repos::commit_checks(&self.api.app, &caller, path, sha).await
-    }
-    pub async fn repos_get_workspace(&self, name: &str) -> AppResult<repos::WorkspaceView> {
-        let _open = self.api.guard()?;
-        let caller = self.caller().await?;
-        repos::get_workspace(&self.api.app, &caller, name).await
     }
     pub async fn assign_execution_root(
         &self,
@@ -986,16 +890,6 @@ impl MemberApi {
         let caller = self.caller().await?;
         members::update(&self.api.app, &caller, name, patch).await
     }
-    pub async fn members_set_reviewer(
-        &self,
-        name: String,
-        reviewer: String,
-        add: bool,
-    ) -> AppResult<members::MemberView> {
-        let _open = self.api.guard()?;
-        let caller = self.caller().await?;
-        members::set_reviewer(&self.api.app, &caller, name, reviewer, add).await
-    }
     pub async fn members_issue_token(
         &self,
         name: String,
@@ -1048,6 +942,88 @@ impl MemberApi {
     }
 }
 
+/// Operations only tests drive in process; HTTP calls the domain functions directly.
+#[cfg(any(test, feature = "test-support"))]
+impl MemberApi {
+    pub async fn tickets_delete_ticket(&self, repo_path: &str, key: &str) -> AppResult<()> {
+        let _open = self.api.guard()?;
+        let caller = self.caller().await?;
+        tickets::delete_ticket(&self.api.app, &caller, repo_path, key).await
+    }
+    pub async fn pulls_merge(
+        &self,
+        repo_path: &str,
+        number: u64,
+        input: pulls::MergeInput,
+    ) -> AppResult<pulls::PullView> {
+        let _open = self.api.guard()?;
+        let caller = self.caller().await?;
+        pulls::merge(&self.api.app, &caller, repo_path, number, input).await
+    }
+    pub async fn pulls_resolve(
+        &self,
+        repo_path: &str,
+        number: u64,
+        id: &str,
+        input: pulls::Resolution,
+    ) -> AppResult<pulls::ThreadView> {
+        let _open = self.api.guard()?;
+        let caller = self.caller().await?;
+        pulls::resolve(&self.api.app, &caller, repo_path, number, id, input).await
+    }
+    pub async fn pulls_set_open(
+        &self,
+        repo_path: &str,
+        number: u64,
+        open: bool,
+    ) -> AppResult<pulls::PullView> {
+        let _open = self.api.guard()?;
+        let caller = self.caller().await?;
+        pulls::set_open(&self.api.app, &caller, repo_path, number, open).await
+    }
+    pub async fn pulls_set_reviewer(
+        &self,
+        repo_path: &str,
+        number: u64,
+        name: &str,
+        add: bool,
+    ) -> AppResult<pulls::PullView> {
+        let _open = self.api.guard()?;
+        let caller = self.caller().await?;
+        pulls::set_reviewer(&self.api.app, &caller, repo_path, number, name, add).await
+    }
+    pub async fn repos_branch(&self, path: &str, branch: &str) -> AppResult<repos::BranchView> {
+        let _open = self.api.guard()?;
+        let caller = self.caller().await?;
+        repos::branch(&self.api.app, &caller, path, branch).await
+    }
+    pub async fn repos_update(
+        &self,
+        path: &str,
+        patch: repos::RepoPatch,
+    ) -> AppResult<repos::RepoView> {
+        let _open = self.api.guard()?;
+        let caller = self.caller().await?;
+        repos::update(&self.api.app, &caller, path, patch).await
+    }
+    pub async fn repos_verification(&self, path: &str) -> AppResult<crate::ci::verify::MainState> {
+        let _open = self.api.guard()?;
+        let caller = self.caller().await?;
+        repos::verification(&self.api.app, &caller, path).await
+    }
+    pub async fn tickets_change_comment(
+        &self,
+        repo_path: &str,
+        key: &str,
+        id: &str,
+        body: Option<String>,
+    ) -> AppResult<Option<CommentView>> {
+        let _open = self.api.guard()?;
+        let caller = self.caller().await?;
+        tickets::change_comment(&self.api.app, &caller, repo_path, key, id, body).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1067,9 +1043,11 @@ mod tests {
         .await
         .unwrap();
         running.data.agent("agent1", "Agent One").await.unwrap();
-        running
+        let _ = running
             .data
-            .attach_active_agents(std::sync::Arc::new(|| Err("invalid team config".into())));
+            .app
+            .active_agents
+            .set(std::sync::Arc::new(|| Err("invalid team config".into())));
         let owner = running.data.owner();
         owner
             .repos_create_workspace(input(json!({"name":"test"})))

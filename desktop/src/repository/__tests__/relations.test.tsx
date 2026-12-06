@@ -26,7 +26,6 @@ const ref = (key: string, state: TicketRef["state"] = "open"): TicketRef => ({
   key,
   title: `Title of ${key}`,
   state,
-  state_reason: null,
 });
 
 /**

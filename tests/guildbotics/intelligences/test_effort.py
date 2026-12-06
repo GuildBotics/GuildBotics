@@ -13,8 +13,6 @@ from guildbotics.intelligences.effort import (
     normalize_effort,
     promote_effort,
     resolve_effort,
-    validate_effort_fields,
-    validate_effort_overlay,
 )
 
 
@@ -96,30 +94,6 @@ def test_nothing_specified_resolves_to_no_intervention() -> None:
     assert resolved.intervenes is False
 
 
-def test_validate_effort_overlay_accepts_known_levels() -> None:
-    assert validate_effort_overlay(
-        {"high": {"reasoning_effort": "high"}, "low": {"thinking_budget": 0}},
-        where="model 'x'",
-    ) == {"high": {"reasoning_effort": "high"}, "low": {"thinking_budget": 0}}
-
-
-def test_validate_effort_overlay_accepts_an_absent_block() -> None:
-    assert validate_effort_overlay(None, where="model 'x'") == {}
-
-
-@pytest.mark.parametrize(
-    "overlay",
-    [
-        {"extreme": {"a": 1}},
-        {"high": "reasoning_effort=high"},
-        ["high"],
-    ],
-)
-def test_validate_effort_overlay_rejects_malformed_blocks(overlay) -> None:
-    with pytest.raises(EffortError):
-        validate_effort_overlay(overlay, where="model 'x'")
-
-
 def test_effort_settings_returns_the_mapping_for_the_resolved_level() -> None:
     overlay = {"high": {"reasoning_effort": "high"}}
     resolved = ResolvedEffort(requested="high", resolved="high", source="runtime")
@@ -163,36 +137,6 @@ def test_diagnostics_flag_an_explicit_level_with_no_mapping_as_unsupported() -> 
     payload = effort_diagnostics(resolved, {})
     assert payload["unsupported"] is True
     assert payload["applied_keys"] == []
-
-
-def test_field_descriptors_reject_a_malformed_block() -> None:
-    """A broken descriptor is an error, not something to skip silently.
-
-    Dropping it would degrade the editor to free-text with no indication why.
-    """
-    with pytest.raises(EffortError):
-        validate_effort_fields([{"key": "x"}], where="test")
-    with pytest.raises(EffortError):
-        validate_effort_fields([{"key": "x", "type": "enum"}], where="test")
-    with pytest.raises(EffortError):
-        validate_effort_fields([{"key": "x", "type": "nope"}], where="test")
-    assert validate_effort_fields(None, where="test") == []
-
-
-def test_a_mapping_for_default_is_rejected_rather_than_ignored() -> None:
-    """`default` means "do not intervene", so such a mapping can never fire.
-
-    Accepting it would store configuration that looks live, applies nothing, and
-    gives no hint why.
-    """
-    with pytest.raises(EffortError) as error:
-        validate_effort_overlay({"default": {"reasoning_effort": "medium"}}, where="m")
-
-    assert "parameters" in str(error.value)
-    assert validate_effort_overlay({"low": {}, "high": {}}, where="m") == {
-        "low": {},
-        "high": {},
-    }
 
 
 def test_default_remains_a_valid_request_even_though_it_maps_to_nothing() -> None:

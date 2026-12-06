@@ -380,9 +380,6 @@ impl<'a> SecretStore<'a> {
             current.remove(key);
         })
     }
-    pub fn ensure_initialized(&self) -> anyhow::Result<()> {
-        self.update(|_| ())
-    }
     fn update(&self, apply: impl FnOnce(&mut BTreeMap<String, String>)) -> anyhow::Result<()> {
         self.writes
             .transaction(|writer| self.update_with(writer, apply))

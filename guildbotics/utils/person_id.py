@@ -1,7 +1,7 @@
 """Member identifiers are directory components on every supported OS."""
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated
 
@@ -88,26 +88,6 @@ def person_secret_prefix(person_id: str) -> str:
             identity_members_dir() / person_id, conflicts
         )
     return prefix
-
-
-def is_member_secret(key: str) -> bool:
-    """Whether ``key`` is a member's secret: one under a stored identity's
-    prefix, which belongs in the identities' store alone."""
-    return any(key.startswith(prefix) for prefix in _namespaces())
-
-
-def ambiguous_person_secret() -> Callable[[str], bool]:
-    """Whether a key belongs to a member whose owner cannot be identified
-    uniquely: the member of the longest prefix the key has is shared."""
-    namespaces = sorted(_namespaces().items(), key=lambda item: -len(item[0]))
-
-    def ambiguous(key: str) -> bool:
-        return next(
-            (len(dirs) > 1 for prefix, dirs in namespaces if key.startswith(prefix)),
-            False,
-        )
-
-    return ambiguous
 
 
 def validate_member_directory_name(value: str) -> str:

@@ -73,11 +73,6 @@ export function useRequiredChecks(
   });
 }
 
-export const useMissingChecks = (pull: PullRequest, required: string[]): string[] =>
-  useRequiredChecks(pull, required)
-    .filter((c) => !satisfied(c.state))
-    .map((c) => c.name);
-
 export type Stop = "conditions" | "host" | "merge" | "base";
 export type Mark = "now" | "turn" | "failed";
 export function whereabouts(

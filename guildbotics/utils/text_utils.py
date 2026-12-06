@@ -2,15 +2,6 @@ import re
 from typing import Any
 
 
-def first_line(text: str) -> str:
-    """The first line of ``text`` that holds anything, stripped."""
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped:
-            return stripped
-    return ""
-
-
 def get_json_str(raw_output: str) -> str:
     # Try to find a fenced JSON block first
     match = re.search(r"```json\s*(\{[\s\S]*\})\s*```", raw_output)
