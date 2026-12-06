@@ -10,14 +10,14 @@ import { ticketRef, type Card, type Lane, type PullSummary } from "../../api/typ
 import {
   ErrorMessage,
   errorText,
-  Person,
+  MemberAvatar,
   ReferenceBadge,
   usePersonLabel,
   StateBadge,
 } from "../../components/common";
 import { CheckSlot, PeopleItems, type Person as PersonChoice } from "../../components/PeoplePicker";
 import { type Translate, useT } from "../../i18n";
-import { useChecks } from "../../query/hooks";
+import { useChecks, useMemberKinds } from "../../query/hooks";
 import { useDeleteTicket } from "../ticket/useDeleteTicket";
 import { Link } from "../../router/Router";
 import { href, routeOfUrl } from "../../router/routes";
@@ -326,6 +326,39 @@ export function CardView({
   });
   const assignee = card.assignee?.name ?? null;
   const personLabel = usePersonLabel();
+  const kindOf = useMemberKinds();
+  const assigneeMenu = (
+    <LazyMenu
+      trigger={(open) =>
+        assignee ? (
+          <ActionIcon
+            size={24}
+            aria-label={t("board.assignee", { key: ref, name: personLabel(assignee) })}
+            onClick={open}
+            disabled={busy}
+          >
+            <MemberAvatar name={assignee} kind={kindOf(assignee)} size={20} decorative />
+          </ActionIcon>
+        ) : (
+          <button
+            type="button"
+            className="card-control card-who"
+            aria-label={t("board.assignee", { key: ref, name: t("board.unassigned") })}
+            onClick={open}
+            disabled={busy}
+          >
+            {t("board.unassigned")}
+          </button>
+        )
+      }
+    >
+      <PeopleItems
+        current={assignee}
+        people={people}
+        onChoose={(name) => name !== assignee && assign.mutate(name)}
+      />
+    </LazyMenu>
+  );
 
   return (
     <article
@@ -376,32 +409,18 @@ export function CardView({
             ))}
           </ul>
         )}
-        <LazyMenu
-          trigger={(open) => (
-            <button
-              type="button"
-              className="card-control card-who"
-              aria-label={t("board.assignee", {
-                key: ref,
-                name: assignee ? personLabel(assignee) : t("board.unassigned"),
-              })}
-              onClick={open}
-              disabled={busy}
-            >
-              {assignee ? (
-                <Person name={assignee} size={20} className="assignee" />
-              ) : (
-                t("board.unassigned")
-              )}
-            </button>
-          )}
-        >
-          <PeopleItems
-            current={assignee}
-            people={people}
-            onChoose={(name) => name !== assignee && assign.mutate(name)}
-          />
-        </LazyMenu>
+        {assignee ? (
+          // A card is narrow, so the assignee is an avatar whose name shows in its description.
+          // The tooltip sits outside the menu so the menu's own attributes reach its button.
+          <Tooltip
+            label={personLabel(assignee)}
+            events={{ hover: true, focus: true, touch: false }}
+          >
+            <span className="card-who">{assigneeMenu}</span>
+          </Tooltip>
+        ) : (
+          assigneeMenu
+        )}
       </div>
       {card.pull_requests.length > 0 && (
         <ul

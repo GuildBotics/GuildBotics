@@ -3009,6 +3009,13 @@ pre {
     margin-left: auto;
   }
 
+  /* A busy card dims its assignee's avatar the way it dims the other controls, without a fill. */
+  .card-who .mantine-ActionIcon-root:disabled {
+    background: transparent;
+    cursor: default;
+    opacity: 0.6;
+  }
+
   .card-menu {
     position: absolute;
     right: 6px;
