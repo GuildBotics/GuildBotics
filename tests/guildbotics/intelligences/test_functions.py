@@ -109,7 +109,7 @@ def test_to_text_with_model_and_list():
 def test_messages_to_json_basic():
     msgs = [
         Message(content="hi", author="u", author_type=Message.USER),
-        Message(content="ok", author="b", author_type=Message.ASSISTANT),
+        Message(content="ok", author="b", author_type="Assistant"),
     ]
     s = f.messages_to_json(msgs)
     data = json.loads(s)

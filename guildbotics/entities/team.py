@@ -1,4 +1,3 @@
-from enum import Enum
 from typing import Any
 
 import langcodes
@@ -11,16 +10,6 @@ KNOWN_LANGUAGE_NAMES = {
     "en": "English",
     "ja": "日本語",
 }
-
-
-class Service(Enum):
-    """
-    Enum representing different services used in the project.
-    """
-
-    TICKET_SERVICE = "ticket_service"
-    CODE_HOSTING_SERVICE = "code_hosting_service"
-    CHAT_SERVICE = "chat_service"
 
 
 class Project(BaseModel):

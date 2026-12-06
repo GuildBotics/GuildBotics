@@ -354,11 +354,6 @@ mod ticket_parity;
 pub type ActiveAgents = std::sync::Arc<
     dyn Fn() -> Result<std::collections::BTreeMap<String, String>, String> + Send + Sync,
 >;
-impl DataApi {
-    pub fn attach_active_agents(&self, roster: ActiveAgents) {
-        let _ = self.app.active_agents.set(roster);
-    }
-}
 
 fn move_lane(l: MoveLane) -> String {
     match l {

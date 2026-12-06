@@ -1043,9 +1043,11 @@ mod tests {
         .await
         .unwrap();
         running.data.agent("agent1", "Agent One").await.unwrap();
-        running
+        let _ = running
             .data
-            .attach_active_agents(std::sync::Arc::new(|| Err("invalid team config".into())));
+            .app
+            .active_agents
+            .set(std::sync::Arc::new(|| Err("invalid team config".into())));
         let owner = running.data.owner();
         owner
             .repos_create_workspace(input(json!({"name":"test"})))
