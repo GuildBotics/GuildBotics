@@ -364,17 +364,22 @@ impl Hub {
                 }
             };
             let hub = hub.clone();
-            let _ = tokio::task::spawn_blocking(move || {
+            let Ok(workspaces) = tokio::task::spawn_blocking(move || {
                 hub.collect(
                     |name| registered.contains(name),
                     workspaces.iter().map(PathBuf::as_path),
                 );
                 drop(admission);
-                for workspace in &workspaces {
-                    crate::member::git::remove_retired_runner_checkouts(workspace);
-                }
+                workspaces
             })
-            .await;
+            .await
+            else {
+                continue;
+            };
+            let runtime = gb_environment::runtime::home(&api.data);
+            for workspace in &workspaces {
+                crate::member::git::remove_retired_runner_checkouts(workspace, &runtime).await;
+            }
         }
     }
 
@@ -543,7 +548,7 @@ impl Hub {
                 Err(error) => return Err(error),
             };
             for member in team.members {
-                keep.insert(super::wire::build_cache_key(&workspace, &member.person_id)?);
+                keep.insert(super::wire::build_cache_key(&workspace, &member.person_id));
             }
         }
         Ok(keep)
@@ -1592,9 +1597,9 @@ pub(crate) mod tests {
         }
 
         register(&[&first, &without_team, &second]);
-        let first_alice = build_cache_key(&first, "alice").unwrap();
-        let first_bob = build_cache_key(&first, "bob").unwrap();
-        let second_alice = build_cache_key(&second, "alice").unwrap();
+        let first_alice = build_cache_key(&first, "alice");
+        let first_bob = build_cache_key(&first, "bob");
+        let second_alice = build_cache_key(&second, "alice");
         let keep = || Hub::build_caches(root, &identity).unwrap();
         assert_eq!(keep().len(), 3);
         assert_eq!(
@@ -2005,15 +2010,17 @@ pub(crate) mod tests {
         assert_eq!(Hub::open(file).unwrap().keep("new"), [slot]);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn collection_retries_hub_clones_and_preserves_live_checkouts() {
+    #[tokio::test]
+    async fn collection_deletes_taken_over_clones_and_preserves_live_checkouts() {
         use crate::member::git::{remove_retired_runner_checkouts, runner_checkout_key};
+        use gb_environment::contract::{CLONE_VOLUME_PREFIX, clone_volume, volume_key};
 
+        tokio::time::pause();
         let root = tempfile::tempdir().unwrap();
+        let runtime = root.path().join("msb");
         let hub = Arc::new(Hub::open(root.path().join("placements.json")).unwrap());
         let local = root.path().join(".guildbotics/local");
         let member = local.join("member_git/bot");
-        let clones = local.join("clones/bot");
         let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
 
         let warm = hub.enqueue(work("warm", "a-warm"));
@@ -2040,6 +2047,8 @@ pub(crate) mod tests {
         else {
             panic!("the resumed work must have a Hub checkout");
         };
+        // The runtime's database waits in real time.
+        tokio::time::resume();
 
         let write_record = |group: &Path, slot: &str| {
             std::fs::create_dir_all(group).unwrap();
@@ -2050,82 +2059,66 @@ pub(crate) mod tests {
         let hub_group = groups.join(&hub_key);
         let remote_group = groups.join(runner_checkout_key(("runner", "ticket")));
         let ordinary_group = member.join("checkouts");
-        let hub_slot = "1".repeat(64);
-        let remote_slot = "2".repeat(64);
-        let ordinary_slot = "3".repeat(64);
-        write_record(&hub_group, &hub_slot);
-        write_record(&remote_group, &remote_slot);
-        write_record(&ordinary_group, &ordinary_slot);
-        let clone = clones.join(&hub_slot);
-        let ordinary = clones.join(ordinary_slot);
-        let unrecorded = clones.join("4".repeat(64));
-        let remote_clone = root.path().join("runner-workspace").join(remote_slot);
-        for path in [&clone, &ordinary, &unrecorded, &remote_clone] {
-            std::fs::create_dir_all(path).unwrap();
-        }
+        write_record(&hub_group, &"1".repeat(64));
+        write_record(&remote_group, &"2".repeat(64));
+        write_record(&ordinary_group, &"3".repeat(64));
+        // The disks of the taken-over checkout, the member's own Hub clones,
+        // and a disk no checkout names.
+        let own = volume_key(&local.join("clones/bot"));
+        let unrelated = "4".repeat(64);
+        let disks = [&slot, &own, &unrelated].map(|key| clone_volume(key));
+        gb_environment::runtime::create_disks(&runtime, disks.clone(), 1024)
+            .await
+            .unwrap();
+        let clones = || async {
+            gb_environment::runtime::volume_keys(&runtime, CLONE_VOLUME_PREFIX)
+                .await
+                .unwrap()
+        };
+        let everything = BTreeSet::from([slot.clone(), own.clone(), unrelated.clone()]);
 
         let collect = || hub.collect(|name| name == "runner", std::iter::once(root.path()));
+        let remove = || remove_retired_runner_checkouts(root.path(), &runtime);
         hub.close_subject("ticket");
         collect();
-        assert!(hub_group.is_dir() && clone.is_dir());
+        remove().await;
+        assert!(hub_group.is_dir());
         assert!(!remote_group.exists());
-        assert!(remote_clone.is_dir());
+        assert_eq!(clones().await, everything);
 
         drop(moved.registration);
         collect();
-        assert!(hub_group.is_dir() && clone.is_dir());
+        remove().await;
+        assert!(hub_group.is_dir());
 
+        // Records stay until the disk is gone: an unreadable runtime keeps
+        // them for the next upkeep.
         hub.close_subject("ticket");
         assert_eq!(hub.keep(HUB), ["a-warm"]);
-        std::fs::remove_dir(&clone).unwrap();
-        std::fs::write(&clone, "blocks directory removal").unwrap();
         collect();
-        assert!(hub_group.is_dir() && clone.is_file());
+        let retired = groups.join(format!(".retired-{hub_key}"));
+        assert!(!hub_group.exists() && retired.is_dir());
+        remove_retired_runner_checkouts(root.path(), &root.path().join("placements.json")).await;
+        assert!(retired.is_dir());
+        assert_eq!(clones().await, everything);
 
-        std::fs::remove_file(&clone).unwrap();
-        std::fs::create_dir_all(clone.join("target")).unwrap();
-        std::fs::write(clone.join("target/cache"), "old clone").unwrap();
-        let unrelated = clones.join(format!(".retired-{hub_key}"));
-        std::fs::create_dir_all(&unrelated).unwrap();
-        collect();
-        assert!(!hub_group.exists() && !clone.exists());
-        let retired_records = groups.join(format!(".retired-{hub_key}"));
-        assert!(
-            retired_records.is_dir(),
-            "retired records must survive the locked phase"
+        remove().await;
+        assert!(!retired.exists());
+        assert_eq!(
+            clones().await,
+            BTreeSet::from([own.clone(), unrelated.clone()])
         );
-        let retired = clones.join(
-            std::fs::read_dir(&retired_records)
-                .unwrap()
-                .map(|entry| entry.unwrap().file_name())
-                .find(|name| name.to_string_lossy().starts_with(".retired-"))
-                .unwrap(),
-        );
-        assert!(retired.join("target/cache").is_file());
-        let record = retired_records.join(format!("{hub_slot}.json"));
-        assert!(record.is_file());
+        assert!(ordinary_group.is_dir());
 
-        // A deletion error keeps the detached records. A later checkout at the
-        // same slot can be prepared independently while that deletion is retried.
-        let blocked = retired.with_extension("blocked");
-        std::fs::rename(&retired, &blocked).unwrap();
-        std::fs::write(&retired, "blocks directory removal").unwrap();
-        write_record(&hub_group, &hub_slot);
-        std::fs::create_dir(&clone).unwrap();
-        collect();
-        remove_retired_runner_checkouts(root.path());
-        assert!(record.is_file() && retired.is_file());
-        assert!(hub_group.is_dir() && clone.is_dir());
-        std::fs::remove_file(&retired).unwrap();
-        std::fs::rename(blocked, &retired).unwrap();
-
-        remove_retired_runner_checkouts(root.path());
-        assert!(!retired_records.exists() && !retired.exists());
-        assert!(hub_group.is_dir() && clone.is_dir());
-        assert!(ordinary_group.is_dir() && ordinary.is_dir());
-        assert!(unrecorded.is_dir());
-        assert!(unrelated.is_dir());
-        assert!(remote_clone.is_dir());
+        // A checkout placed again at the slot keeps the disk.
+        gb_environment::runtime::create_disks(&runtime, [clone_volume(&slot)], 1024)
+            .await
+            .unwrap();
+        std::fs::create_dir(&retired).unwrap();
+        write_record(&hub_group, &"1".repeat(64));
+        remove().await;
+        assert!(!retired.exists() && hub_group.is_dir());
+        assert_eq!(clones().await, everything);
     }
 
     #[test]
