@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { join } from "node:path";
+import { captureRepositoryScreen } from "./repository-screenshot";
 import { test } from "./stack-context";
 
 const repo = "acme/demo";
@@ -44,9 +44,12 @@ for (const width of [1440, 1024]) {
   test(`keeps release list columns aligned at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1240 });
     let candidatesData = commits;
+    let historyData = releases.releases;
     await page.route("**/api/v1/**", async (route) => {
       const path = decodeURIComponent(new URL(route.request().url()).pathname);
-      if (path.endsWith(`/repos/${repo}/releases`)) return route.fulfill({ json: releases });
+      if (path.endsWith(`/repos/${repo}/releases`)) {
+        return route.fulfill({ json: { ...releases, releases: historyData } });
+      }
       if (path.endsWith(`/repos/${repo}/verification/commits`)) {
         return route.fulfill({
           json: {
@@ -69,6 +72,34 @@ for (const width of [1440, 1024]) {
       if (path.endsWith(`/repos/${repo}/commits/${covered.sha}`)) {
         return route.fulfill({ json: { ...covered, message: covered.title, parents: [] } });
       }
+      if (path.endsWith(`/repos/${repo}/pulls`)) {
+        return route.fulfill({
+          json: {
+            next_cursor: null,
+            items: [
+              {
+                url: "/workspaces/acme/repos/demo/pulls/16",
+                repository: repo,
+                number: 16,
+                label: "!16",
+                title: "リリース一覧の列と操作を見直す",
+                state: "open",
+                base: "main",
+                head_sha: oldCommit.sha,
+                author: "local-agent",
+                updated_at: authoredAt,
+                merge_order: [0, 0, 0],
+                unanswered: [],
+                reviewers: [],
+                review_states: [],
+              },
+            ],
+          },
+        });
+      }
+      if (path.endsWith(`/repos/${repo}/pulls/16/checks`)) {
+        return route.fulfill({ json: { head_sha: oldCommit.sha, checks: [] } });
+      }
       return route.fallback();
     });
     await page.goto("/workspaces/acme/repos/demo/releases");
@@ -76,25 +107,13 @@ for (const width of [1440, 1024]) {
     await expect(candidates.getByRole("row")).toHaveCount(commits.length + 1);
     const history = page.getByRole("table", { name: "これまでのリリース" });
     await expect(history.getByRole("row")).toHaveCount(3);
-    const screenshotDir = process.env.GUILDBOTICS_SCREENSHOT_DIR;
-    const screenshotOptions = {
-      fullPage: true,
-      animations: "disabled" as const,
-      style:
-        '[aria-label="警告"], [aria-label="システム健全性アラート"] { display: none !important; }',
-      mask: [page.locator(".secret, .mantine-PasswordInput-input")],
-    };
-    if (screenshotDir) {
-      for (const scheme of ["light", "dark"] as const) {
-        await page.emulateMedia({ colorScheme: scheme });
-        await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
-        await page.screenshot({
-          path: join(screenshotDir, `releases-${width}-${scheme}.png`),
-          ...screenshotOptions,
-        });
-      }
-      await page.emulateMedia({ colorScheme: "light" });
-    }
+    await captureRepositoryScreen(page, "releases", width);
+    await expect(candidates.getByRole("columnheader")).toHaveCount(7);
+    await expect(history.getByRole("columnheader")).toHaveCount(5);
+    await expect(history.getByRole("button", { name: "タグ" })).toHaveCount(0);
+    expect(await history.evaluate((list) => list.scrollWidth)).toBe(
+      await history.evaluate((list) => list.clientWidth),
+    );
     const inherited = candidates.getByRole("row").filter({ hasText: covered.title });
     const timing = inherited.getByText("bbbbbbbb 以降のリリースに含まれます");
     await expect(inherited.getByText("bbbbbbbb で失敗")).toBeVisible();
@@ -121,7 +140,6 @@ for (const width of [1440, 1024]) {
       });
     });
     for (const size of sizes) {
-      expect(size.header).toEqual(sizes[0].header);
       expect(
         size.rows.every((row) => row.every((left, i) => Math.abs(left - size.header[i]) <= 1)),
       ).toBeTruthy();
@@ -130,18 +148,16 @@ for (const width of [1440, 1024]) {
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     if (width === 1024) {
-      for (const list of [candidates, history]) {
-        expect(
-          await list.evaluate((element) => {
-            element.scrollLeft = element.scrollWidth;
-            const reachedEnd =
-              element.scrollLeft > 0 &&
-              element.scrollWidth - element.clientWidth - element.scrollLeft < 1;
-            element.scrollLeft = 0;
-            return reachedEnd;
-          }),
-        ).toBe(true);
-      }
+      expect(
+        await candidates.evaluate((element) => {
+          element.scrollLeft = element.scrollWidth;
+          const reachedEnd =
+            element.scrollLeft > 0 &&
+            element.scrollWidth - element.clientWidth - element.scrollLeft < 1;
+          element.scrollLeft = 0;
+          return reachedEnd;
+        }),
+      ).toBe(true);
     }
     await page.emulateMedia({ colorScheme: "dark" });
     await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "dark");
@@ -168,28 +184,34 @@ for (const width of [1440, 1024]) {
     );
     await expect(checks.getByText("bbbbbbbb 以降のリリースに含まれます")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    if (screenshotDir) {
-      for (const scheme of ["light", "dark"] as const) {
-        await page.emulateMedia({ colorScheme: scheme });
-        await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
-        await page.screenshot({
-          path: join(screenshotDir, `commit-checks-${width}-${scheme}.png`),
-          ...screenshotOptions,
-        });
-      }
-    }
+    await captureRepositoryScreen(page, "commit-checks", width);
     await source.tap();
     await expect(page).toHaveURL(new RegExp(`/commits/${commits[2].sha}$`));
 
     candidatesData = [];
+    historyData = [];
     await page.goto("/workspaces/acme/repos/demo/releases");
     await expect(candidates.locator(".empty-row")).toBeVisible();
+    await expect(history.locator(".empty-row")).toBeVisible();
     candidatesData = Array.from({ length: 30 }, (_, index) => ({
       ...covered,
       sha: (index + 1).toString(16).padStart(40, "0"),
     }));
+    historyData = candidatesData.map((commit, index) => ({
+      ...commit,
+      name: `release/2026-11-25-${index + 1}`,
+    }));
     await page.reload();
+    await expect(history.locator(".list-row")).toHaveCount(30);
+    expect(await history.evaluate((list) => list.scrollWidth - list.clientWidth)).toBe(0);
     await expect(candidates.getByText("bbbbbbbb で失敗")).toHaveCount(30);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+
+    if (process.env.GUILDBOTICS_SCREENSHOT_DIR) {
+      await page.goto("/workspaces/acme/repos/demo");
+      const pulls = page.getByRole("table", { name: "プルリクエスト" });
+      await expect(pulls.getByRole("row", { name: /!16/ })).toBeVisible();
+      await captureRepositoryScreen(page, "pulls", width);
+    }
   });
 }

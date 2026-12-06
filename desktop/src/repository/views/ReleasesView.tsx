@@ -5,13 +5,13 @@ import {
   Group,
   Modal,
   Popover,
-  Select,
   Stack,
   Text,
   TextInput,
+  Tooltip,
 } from "@mantine/core";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ellipsis, Info, Tag } from "lucide-react";
+import { Info, Tag } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import * as api from "../api/endpoints";
@@ -25,6 +25,7 @@ import {
   StateBadge,
   Time,
 } from "../components/common";
+import { RepositorySelect } from "../components/RepositorySelect";
 import { Header } from "../../ui/Header";
 import { InfoCallout } from "../../ui/formParts";
 import { useT, type Translate } from "../i18n";
@@ -48,14 +49,7 @@ export function ReleasesView({ workspace, repo }: { workspace: string; repo: str
   const shown = repo ?? paths[0] ?? null;
   return (
     <Stack gap="lg">
-      <Header
-        title={t("release.title")}
-        meta={
-          <Text size="sm" c="dimmed">
-            {shown ?? workspace}
-          </Text>
-        }
-      />
+      <Header title={t("release.title")} />
       {!shown && (
         <Card p="lg">
           {repos.error ? (
@@ -70,25 +64,26 @@ export function ReleasesView({ workspace, repo }: { workspace: string; repo: str
         </Card>
       )}
       {shown && (
-        <>
-          <Select
-            label={t("pulls.repository")}
-            w={320}
-            maw="100%"
-            value={shown}
-            allowDeselect={false}
-            onChange={(v) => v && navigate(href.releases(workspace, v))}
-            data={paths.includes(shown) ? paths : [shown, ...paths]}
-          />
-          {repos.error && <ErrorMessage error={repos.error} />}
-          <RepositoryReleases key={shown} repo={shown} />
-        </>
+        <RepositoryReleases
+          key={shown}
+          repo={shown}
+          filter={
+            <>
+              <RepositorySelect
+                selected={shown}
+                paths={paths}
+                onChange={(path) => navigate(href.releases(workspace, path))}
+              />
+              {repos.error && <ErrorMessage error={repos.error} />}
+            </>
+          }
+        />
       )}
     </Stack>
   );
 }
 
-function RepositoryReleases({ repo }: { repo: string }) {
+function RepositoryReleases({ repo, filter }: { repo: string; filter: ReactNode }) {
   const owner = useSession().data?.me.kind === "owner";
   const releases = useQuery({
     queryKey: keys.releases(repo),
@@ -98,12 +93,16 @@ function RepositoryReleases({ repo }: { repo: string }) {
   const data = releases.data;
   return (
     <>
-      {(releases.error || releases.isPending) && (
-        <Card p="lg">{releases.error ? <ErrorMessage error={releases.error} /> : <Loading />}</Card>
-      )}
+      <Card p="lg">
+        <Stack gap="sm">
+          {filter}
+          {releases.error && <ErrorMessage error={releases.error} />}
+          {releases.isPending && <Loading />}
+          {data && <ReleaseRule data={data} />}
+        </Stack>
+      </Card>
       {data && (
         <>
-          <RuleCard data={data} />
           <CandidatesCard repo={repo} data={data} owner={owner} onRelease={setTarget} />
           <HistoryCard repo={repo} data={data} />
           {target && (
@@ -120,38 +119,36 @@ const timeLabel = (t: Translate, time: string) =>
     ? t("release.hourly", { minute: time.slice(2) })
     : t("release.daily", { time });
 
-function RuleCard({ data }: { data: Releases }) {
+function ReleaseRule({ data }: { data: Releases }) {
   const t = useT();
   return (
-    <Card p="lg" component="section" aria-label={t("release.rule")}>
-      <Stack gap="sm">
-        <Header order={4} grow title={t("release.rule")} />
-        {data.problem ? (
-          <Refusal>{t("release.problem", { problem: data.problem })}</Refusal>
-        ) : data.schedule.length > 0 ? (
-          <>
-            <Text size="sm">
-              {t("release.schedule", {
-                times: data.schedule.map((time) => timeLabel(t, time)).join(t("release.and")),
-                zone: data.time_zone,
-              })}
-            </Text>
-            {data.next_at && (
-              <Text size="sm">
-                {t("release.nextAt")}: <Time value={data.next_at} />
-              </Text>
-            )}
-          </>
-        ) : (
-          <Text size="sm" c="dimmed">
-            {t("release.manualOnly")}
+    <Stack gap="sm" component="section" aria-label={t("release.rule")}>
+      <Header order={4} grow title={t("release.rule")} />
+      {data.problem ? (
+        <Refusal>{t("release.problem", { problem: data.problem })}</Refusal>
+      ) : data.schedule.length > 0 ? (
+        <>
+          <Text size="sm">
+            {t("release.schedule", {
+              times: data.schedule.map((time) => timeLabel(t, time)).join(t("release.and")),
+              zone: data.time_zone,
+            })}
           </Text>
-        )}
+          {data.next_at && (
+            <Text size="sm">
+              {t("release.nextAt")}: <Time value={data.next_at} />
+            </Text>
+          )}
+        </>
+      ) : (
         <Text size="sm" c="dimmed">
-          {t("release.prefix", { prefix: data.tag_prefix })}
+          {t("release.manualOnly")}
         </Text>
-      </Stack>
-    </Card>
+      )}
+      <Text size="sm" c="dimmed">
+        {t("release.prefix", { prefix: data.tag_prefix })}
+      </Text>
+    </Stack>
   );
 }
 
@@ -162,28 +159,41 @@ const tagsByCommit = (data: Releases) => {
   return tags;
 };
 
-function ReleaseList({ label, children }: { label: string; children: ReactNode }) {
+function ReleaseList({
+  label,
+  candidates = false,
+  children,
+}: {
+  label: string;
+  candidates?: boolean;
+  children: ReactNode;
+}) {
   const t = useT();
   return (
-    <div className="list release-list" role="table" aria-label={label} tabIndex={0}>
+    <div
+      className={`list release-list ${candidates ? "release-candidates" : "release-history"}`}
+      role="table"
+      aria-label={label}
+      tabIndex={candidates ? 0 : undefined}
+    >
       <div className="list-header release-cols" role="row">
         <span role="columnheader">{t("release.sha")}</span>
         <span role="columnheader">{t("ticket.title")}</span>
-        <span role="columnheader">{t("pulls.state")}</span>
+        {candidates && <span role="columnheader">{t("pulls.state")}</span>}
         <span role="columnheader">{t("release.tags")}</span>
         <span role="columnheader">{t("ticket.author")}</span>
         <span role="columnheader">{t("commit.authoredAt")}</span>
-        <span role="columnheader">{t("release.actions")}</span>
+        {candidates && <span role="columnheader">{t("release.actions")}</span>}
       </div>
       {children}
     </div>
   );
 }
 
-function ListMessage({ children }: { children: ReactNode }) {
+function ListMessage({ columns, children }: { columns: number; children: ReactNode }) {
   return (
     <div role="row">
-      <div className="empty-row" role="cell" aria-colspan={7}>
+      <div className="empty-row" role="cell" aria-colspan={columns}>
         {children}
       </div>
     </div>
@@ -221,17 +231,27 @@ function ReleaseTags({ names }: { names: string[] }) {
   const t = useT();
   const [first, ...rest] = names;
   if (!first) return null;
+  if (rest.length === 0)
+    return (
+      <Tooltip
+        label={first}
+        events={{ hover: true, focus: true, touch: true }}
+        multiline
+        maw={360}
+        styles={{ tooltip: { overflowWrap: "anywhere" } }}
+      >
+        <span className="release-tag-label" tabIndex={0}>
+          <StateBadge>{first}</StateBadge>
+        </span>
+      </Tooltip>
+    );
   return (
-    <Group gap={4} wrap="nowrap" className="release-tags">
+    <Group gap="xxs" wrap="nowrap" className="release-tags">
       <StateBadge>{first}</StateBadge>
       <Popover position="bottom-start" returnFocus>
         <Popover.Target>
           <Button size="compact-xs" variant="default" aria-label={t("release.tags")}>
-            {rest.length > 0 ? (
-              t("release.moreTags", { count: rest.length })
-            ) : (
-              <Ellipsis size={14} />
-            )}
+            {t("release.moreTags", { count: rest.length })}
           </Button>
         </Popover.Target>
         <Popover.Dropdown maw={360}>
@@ -256,8 +276,7 @@ function ReleaseRow({
   authorMember,
   at,
   tags,
-  status,
-  action,
+  candidate,
 }: {
   repo: string;
   sha: string;
@@ -266,8 +285,7 @@ function ReleaseRow({
   authorMember?: string | null;
   at: string;
   tags: string[];
-  status?: ReactNode;
-  action?: ReactNode;
+  candidate?: { status: ReactNode; action: ReactNode };
 }) {
   return (
     <div className="list-row release-cols" role="row">
@@ -277,9 +295,11 @@ function ReleaseRow({
       <span className="list-line" role="cell" title={title}>
         {title}
       </span>
-      <Group gap={4} wrap="nowrap" role="cell">
-        {status}
-      </Group>
+      {candidate && (
+        <Group gap="xxs" wrap="nowrap" role="cell">
+          {candidate.status}
+        </Group>
+      )}
       <div role="cell">
         <ReleaseTags names={tags} />
       </div>
@@ -289,7 +309,7 @@ function ReleaseRow({
       <Text span size="xs" c="dimmed" className="list-line" role="cell">
         <Time value={at} />
       </Text>
-      <div role="cell">{action}</div>
+      {candidate && <div role="cell">{candidate.action}</div>}
     </div>
   );
 }
@@ -327,18 +347,18 @@ function CandidatesCard({
         {data.points.length > 0 && (
           <InfoCallout title={t("release.point")}>{t("release.pointsHelp")}</InfoCallout>
         )}
-        <ReleaseList label={t("release.candidates")}>
+        <ReleaseList label={t("release.candidates")} candidates>
           {query.isPending && (
-            <ListMessage>
+            <ListMessage columns={7}>
               <Loading />
             </ListMessage>
           )}
           {query.error && !commits && (
-            <ListMessage>
+            <ListMessage columns={7}>
               <ErrorMessage error={query.error} />
             </ListMessage>
           )}
-          {commits?.length === 0 && <ListMessage>{t("release.noCommits")}</ListMessage>}
+          {commits?.length === 0 && <ListMessage columns={7}>{t("release.noCommits")}</ListMessage>}
           {commits?.map((commit) => {
             const names = tags.get(commit.sha) ?? [];
             const newer = !released && names.length === 0;
@@ -359,37 +379,38 @@ function CandidatesCard({
                 authorMember={commit.author_member}
                 at={commit.authored_at}
                 tags={names}
-                status={
-                  <>
-                    {mark && (
-                      <StateBadge tone={verificationTone[mark]}>
-                        {covered
-                          ? t(`verification.covered.${covered.mark}`, {
-                              sha: covered.sha.slice(0, VERIFICATION_SHA_LENGTH),
-                            })
-                          : t(`verification.${mark}`)}
-                      </StateBadge>
-                    )}
-                    {point && <PointMark repo={repo} point={point} />}
-                  </>
-                }
-                action={
-                  owner && newer && commit.mark === "verified" ? (
-                    <Button
-                      size="xs"
-                      variant="default"
-                      leftSection={<Tag size={14} />}
-                      disabled={blocked}
-                      onClick={() => onRelease(commit)}
-                    >
-                      {t("release.release")}
-                    </Button>
-                  ) : timing ? (
-                    <Text size="xs" c="dimmed" className="list-line">
-                      {timing}
-                    </Text>
-                  ) : null
-                }
+                candidate={{
+                  status: (
+                    <>
+                      {mark && (
+                        <StateBadge tone={verificationTone[mark]}>
+                          {covered
+                            ? t(`verification.covered.${covered.mark}`, {
+                                sha: covered.sha.slice(0, VERIFICATION_SHA_LENGTH),
+                              })
+                            : t(`verification.${mark}`)}
+                        </StateBadge>
+                      )}
+                      {point && <PointMark repo={repo} point={point} />}
+                    </>
+                  ),
+                  action:
+                    owner && newer && commit.mark === "verified" ? (
+                      <Button
+                        size="xs"
+                        variant="default"
+                        leftSection={<Tag size={14} />}
+                        disabled={blocked}
+                        onClick={() => onRelease(commit)}
+                      >
+                        {t("release.release")}
+                      </Button>
+                    ) : timing ? (
+                      <Text size="xs" c="dimmed" className="list-line">
+                        {timing}
+                      </Text>
+                    ) : null,
+                }}
               />
             );
           })}
@@ -417,7 +438,7 @@ function HistoryCard({ repo, data }: { repo: string; data: Releases }) {
       <Stack gap="sm">
         <Header order={4} grow title={t("release.history")} />
         <ReleaseList label={t("release.history")}>
-          {data.releases.length === 0 && <ListMessage>{t("release.none")}</ListMessage>}
+          {data.releases.length === 0 && <ListMessage columns={5}>{t("release.none")}</ListMessage>}
           {data.releases.map((release) => (
             <ReleaseRow
               key={release.name}

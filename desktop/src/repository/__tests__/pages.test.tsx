@@ -63,12 +63,12 @@ it("finds test failures by exact name and links to each recorded attempt", async
   await user.click(screen.getByRole("button", { name: "Search" }));
   const results = await screen.findByRole("table", { name });
   expect(new URLSearchParams(window.location.search).get("name")).toBe(name);
-  expect(within(results).getByRole("link", { name: "rust-test" })).toHaveAttribute("href", attempt);
-  expect(within(results).getByRole("cell", { name: "runner-linux" })).toBeVisible();
-  expect(within(results).getByRole("link", { name: sha.slice(0, 10) })).toHaveAttribute(
-    "href",
-    `/workspaces/acme/repos/demo/commits/${sha}`,
-  );
+  const row = within(results).getByRole("row", { name: /rust-test/ });
+  const attemptLink = within(row).getByRole("link", { name: "rust-test" });
+  expect(attemptLink).toHaveAttribute("href", attempt);
+  expect(within(row).getByRole("cell", { name: "runner-linux" })).toBeVisible();
+  expect(within(row).getByRole("cell", { name: sha.slice(0, 10) })).toBeVisible();
+  expect(within(row).getAllByRole("link")).toEqual([attemptLink]);
   expect(within(results).getByText((_, element) => element?.tagName === "TIME")).toHaveAttribute(
     "datetime",
     "2026-11-27T13:00:00Z",
@@ -84,6 +84,9 @@ it("finds test failures by exact name and links to each recorded attempt", async
   act(() => window.history.back());
   expect(await screen.findByRole("table", { name })).toBeVisible();
   expect(input).toHaveValue(name);
+  within(screen.getByRole("table", { name })).getByRole("link", { name: "rust-test" }).focus();
+  await user.keyboard("{Enter}");
+  expect(window.location.pathname).toBe(attempt);
 });
 
 it("opens a shared test failure search and displays the Japanese input hint", async () => {

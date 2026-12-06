@@ -169,15 +169,14 @@ describe("releases page", () => {
         /Released every day at 12:00, every hour at minute 30 \(Asia\/Tokyo\)/,
       ),
     ).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Releases" }).nextElementSibling).toHaveTextContent(
-      "acme/demo",
-    );
+    const picker = screen.getByRole("combobox", { name: "Repository" });
+    const ruleCard = picker.closest(".mantine-Card-root")!;
+    expect(ruleCard).toContainElement(screen.getByText(/Released every day/));
+    expect(picker).toHaveValue("acme/demo");
     await choose(user, "Repository", "acme/web");
     expect(window.location.pathname).toBe("/workspaces/acme/repos/web/releases");
     expect(await screen.findByText(/Releases are made only from this page/)).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Releases" }).nextElementSibling).toHaveTextContent(
-      "acme/web",
-    );
+    expect(screen.getByRole("combobox", { name: "Repository" })).toHaveValue("acme/web");
     expect(screen.getByText("No verified commits yet.")).toHaveClass("empty-row");
     expect(screen.getByText("Nothing has been released yet.")).toHaveClass("empty-row");
   });
@@ -231,6 +230,19 @@ describe("releases page", () => {
     renderApp("/workspaces/acme/repos/demo/releases");
     const candidates = within(await screen.findByRole("table", { name: "Verified commits" }));
     const history = within(screen.getByRole("table", { name: "Releases so far" }));
+    expect(history.getAllByRole("columnheader").map((column) => column.textContent)).toEqual([
+      "SHA",
+      "Title",
+      "Tags",
+      "Author",
+      "Authored",
+    ]);
+    const historyRows = history.getAllByRole("row").slice(1);
+    expect(historyRows).toHaveLength(3);
+    for (const row of historyRows) {
+      expect(within(row).getAllByRole("cell")).toHaveLength(5);
+      expect(within(row).queryByRole("button", { name: "Tags" })).not.toBeInTheDocument();
+    }
     const candidatesTag = await candidates.findByText(tag.name);
     const historyTag = history.getByText(tag.name);
     expect(candidatesTag.closest(".mantine-Badge-root")?.getAttribute("style")).toEqual(
@@ -245,6 +257,9 @@ describe("releases page", () => {
       const unresolved = within(rowOf(list.getByText("Newest")));
       expect(unresolved.getByRole("img", { name: "Test" })).toBeVisible();
     }
+    expect(
+      within(rowOf(candidates.getByText("Newest"))).queryByRole("button", { name: "Tags" }),
+    ).not.toBeInTheDocument();
     const mappedHistoryRows = history.getAllByText("Old").map(rowOf);
     expect(mappedHistoryRows).toHaveLength(2);
     for (const row of mappedHistoryRows) {
@@ -254,6 +269,9 @@ describe("releases page", () => {
     expect(screen.queryByText("Test")).not.toBeInTheDocument();
     await user.click(within(mappedHistoryRows[0]!).getByRole("img", { name: authorLabel }));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(authorLabel);
+    within(mappedHistoryRows[1]!).getByRole("link").focus();
+    await user.tab();
+    expect(await screen.findByText(secondTag, { selector: '[role="tooltip"]' })).toBeVisible();
     expect(candidates.getByRole("link", { name: `${RELEASED.slice(0, 10)} Old` })).toHaveAttribute(
       "href",
       `/workspaces/acme/repos/demo/commits/${RELEASED}`,
