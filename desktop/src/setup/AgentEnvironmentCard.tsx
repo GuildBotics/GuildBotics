@@ -96,6 +96,13 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
   }, [focused, loaded, focusElement]);
 
   const data = status.data;
+  const snapshot = data?.snapshot;
+  const failureDetail = snapshot?.state === "failed" ? snapshot.detail : "";
+  const buildOutput =
+    snapshot && (snapshot.state === "building" || snapshot.state === "failed")
+      ? snapshot.output
+      : [];
+  const buildDiagnostics = failureDetail ? [failureDetail, ...buildOutput] : buildOutput;
   const narrow = { whiteSpace: "nowrap" as const, width: 1, verticalAlign: "top" as const };
   return (
     <>
@@ -220,15 +227,20 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                         <Code>{data.snapshot.name}</Code>
                       </Text>
                     )}
-                    {data.snapshot.output.length > 0 &&
-                      ["building", "failed"].includes(data.snapshot.state) && (
-                        <Text component="details" size="xs" c="dimmed">
-                          <summary>{t("setup.intelligence.environment.buildOutput")}</summary>
-                          <ScrollArea.Autosize mah={160} type="auto">
-                            <Code block>{data.snapshot.output.join("\n")}</Code>
-                          </ScrollArea.Autosize>
-                        </Text>
-                      )}
+                    {buildDiagnostics.length > 0 && (
+                      <Text key={data.snapshot.state} component="details" size="xs" c="dimmed">
+                        <summary>
+                          {t(
+                            failureDetail
+                              ? "setup.intelligence.environment.buildFailureDetails"
+                              : "setup.intelligence.environment.buildOutput",
+                          )}
+                        </summary>
+                        <ScrollArea.Autosize mah={160} type="auto">
+                          <Code block>{buildDiagnostics.join("\n")}</Code>
+                        </ScrollArea.Autosize>
+                      </Text>
+                    )}
                   </Stack>
                 </Table.Td>
               </Table.Tr>
