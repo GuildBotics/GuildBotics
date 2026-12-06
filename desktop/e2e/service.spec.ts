@@ -283,7 +283,7 @@ async function captureScreens(
         }
         if (screen === "members") {
           await expect(page.getByText("0 / 2 open PRs", { exact: true })).toBeVisible();
-          await expect(page.getByRole("meter", { name: /42%/ })).toBeVisible();
+          await expect(page.getByRole("meter")).toHaveCount(1);
           await expect(page.getByRole("meter", { name: /85%/ })).toBeVisible();
         }
         await expect

@@ -223,14 +223,14 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
         members: [
           {
             person_id: "local-agent",
-            name: "Aiko Takahashi",
+            name: "Alex Rivera",
             person_type: "agent",
             is_active: true,
             roles: [],
           },
           {
-            person_id: "yuki",
-            name: "Yuki Nakamura",
+            person_id: "mira",
+            name: "Mira Chen",
             person_type: "agent",
             is_active: true,
             roles: [],
@@ -243,8 +243,8 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
             roles: [],
           },
           {
-            person_id: "kenji",
-            name: "Kenji Saito",
+            person_id: "sam",
+            name: "Sam Reed",
             person_type: "agent",
             is_active: true,
             roles: [],
@@ -284,7 +284,7 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
         items: [
           active,
           ticket("43", "Confirm that the latest usage reading is visible", "local-agent"),
-          ticket("44", "Review the deployment procedure", "yuki", {
+          ticket("44", "Review the deployment procedure", "mira", {
             interactive_ancestor: active,
           }),
           ticket("45", "Review the release notes", "owner"),
@@ -292,6 +292,7 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
           ticket("47", "Document the support procedure", "local-agent"),
           ticket("48", "Verify the deployment log", "local-agent"),
           ticket("49", "Update the rollout plan for the next release", "local-agent"),
+          ticket("50", "Check release notes", "local-agent"),
         ],
         next_cursor: null,
       },
@@ -310,8 +311,8 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
             target: { kind: "pull_request", authored: true, ...change },
           },
         ],
-        member_routines: [{ person_id: "yuki", last_routine_at: "2026-12-02T08:06:00Z" }],
-        rate_limits: {},
+        member_routines: [{ person_id: "mira", last_routine_at: "2026-12-02T08:06:00Z" }],
+        rate_limits: { mira: { retry_after_at: "", retry_after_text: "12:00" } },
       },
     }),
   );
@@ -349,7 +350,7 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
   );
   await page.route("**/config/intelligences?person_id=*", (route) => {
     const person = new URL(route.request().url()).searchParams.get("person_id");
-    const tool = person === "local-agent" ? "codex" : "claude";
+    const tool = person === "local-agent" ? "codex" : person === "mira" ? "claude" : "other";
     return route.fulfill({
       json: { cli_agent_mapping: { default: `cli_agents/${tool}/default.yml` } },
     });
@@ -359,7 +360,8 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
       json: {
         tools: [
           { name: "codex", label: "Codex", usage_supported: true },
-          { name: "claude", label: "Claude Code", usage_supported: false },
+          { name: "claude", label: "Claude Code", usage_supported: true },
+          { name: "other", label: "Demo CLI", usage_supported: false },
         ],
       },
     }),
@@ -369,35 +371,41 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
       json: [{ person_id: "local-agent", agent: "codex", model, effort: "high" }],
     }),
   );
-  await page.route("**/intelligences/cli-agents/codex/usage", (route) =>
-    route.fulfill({
+  const weekly = {
+    window: "weekly",
+    window_minutes: 10080,
+    label: "",
+    used_percent: 18,
+    resets_at: "2026-12-08T13:00:00Z",
+  };
+  await page.route("**/intelligences/cli-agents/*/usage", (route) => {
+    const codex = route.request().url().endsWith("/codex/usage");
+    const agent = codex ? "codex" : "claude";
+    return route.fulfill({
       json: {
         refreshing: false,
-        check: null,
+        check: codex ? null : { status: "failed", checked_at: started, trace_id: "fixture" },
         usage: {
-          agent: "codex",
+          agent,
           limit_reached: false,
           checked_at: started,
-          windows: [
-            {
-              window: "short",
-              window_minutes: 300,
-              label: "",
-              used_percent: 9,
-              resets_at: "2026-12-02T12:00:00Z",
-            },
-            {
-              window: "weekly",
-              window_minutes: 10080,
-              label: "",
-              used_percent: 18,
-              resets_at: "2026-12-08T13:00:00Z",
-            },
-          ],
+          windows: codex
+            ? [
+                {
+                  window: "short",
+                  window_minutes: 300,
+                  label: "",
+                  used_percent: 9,
+                  resets_at: "2026-12-02T12:00:00Z",
+                },
+                weekly,
+                { ...weekly, window: "model", label: "Fable", used_percent: 92 },
+              ]
+            : [{ ...weekly, used_percent: 73 }],
         },
       },
-    }),
-  );
+    });
+  });
   await page.route("**/api/v1/repos/*/pulls?*", (route) => {
     const path = decodeURIComponent(new URL(route.request().url()).pathname);
     const items = path.endsWith("/acme/demo/pulls") ? [change] : [];
@@ -408,42 +416,57 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
   );
   await page.goto("/workspaces/acme/members");
   const table = page.getByRole("table", { name: "Member status" });
-  const aiko = table.getByRole("row").filter({ hasText: "Aiko Takahashi" });
-  const yuki = table.getByRole("row").filter({ hasText: "Yuki Nakamura" });
-  await expect(aiko.getByRole("link", { name: /#42 Align the member status layout/ })).toHaveCount(
-    2,
+  const alex = table
+    .getByRole("row")
+    .filter({ has: page.getByRole("rowheader", { name: "Alex Rivera" }) });
+  const mira = table
+    .getByRole("row")
+    .filter({ has: page.getByRole("rowheader", { name: "Mira Chen" }) });
+  const sam = table
+    .getByRole("row")
+    .filter({ has: page.getByRole("rowheader", { name: "Sam Reed" }) });
+  await expect(alex.getByRole("link", { name: /#42 Align the member status layout/ })).toHaveCount(
+    1,
   );
   await expect(
-    aiko.getByRole("link", { name: "!16 Show active work and assigned tickets" }),
-  ).toHaveCount(2);
-  const step = aiko.getByRole("link", { name: /repository\/pr_inspect 12 min/ });
+    alex.getByRole("link", { name: "!16 Show active work and assigned tickets" }),
+  ).toHaveCount(1);
+  const step = alex.getByRole("link", { name: /repository\/pr_inspect 12 min/ });
   await expect(step).toBeVisible();
   await expect(table).not.toContainText("Synthetic diff output");
-  await expect(aiko.getByRole("meter", { name: "5h 9%" })).toBeVisible();
-  await expect(yuki.getByRole("cell").first()).toContainText("Idle · Last patrol");
-  await expect(yuki.getByRole("cell").nth(1)).toContainText("Interactive via #42");
+  await expect(alex.getByRole("meter")).toHaveCount(1);
+  await expect(alex.getByRole("meter", { name: "1w Fable 92%" })).toBeVisible();
+  await expect(mira.getByRole("meter", { name: "1w 73%" })).toBeVisible();
+  await expect(mira.getByRole("status").getByText("Rate limited 12:00")).toHaveClass(
+    /\bmantine-Badge-label\b/,
+  );
+  await expect(sam.getByRole("meter")).toHaveCount(0);
+  await expect(mira.getByRole("cell").first()).toContainText("Idle · Last patrol");
+  await expect(mira.getByRole("cell").nth(1)).toContainText("Interactive via #42");
   await expect(table.getByRole("rowheader")).toHaveCount(3);
-  const more = aiko.getByRole("link", { name: "3 more tickets" });
+  const more = alex.getByRole("link", { name: "2 more tickets" });
   await expect(more).toBeVisible();
-  await expect(aiko).not.toContainText("Verify the deployment log");
+  await expect(alex).not.toContainText("Update the rollout plan");
 
   const directory = process.env.GUILDBOTICS_SCREENSHOT_DIR;
   if (directory) mkdirSync(directory, { recursive: true });
-  const capture = async (name: string, width: number) => {
+  const capture = async (name: string, width: number, scheme: string, suffix = "") => {
     if (!directory) return;
     await page.screenshot({
-      path: join(directory, `${name}-${width}.png`),
+      path: join(directory, `${name}-${width}-${scheme}${suffix}.png`),
       animations: "disabled",
       caret: "hide",
       style:
         '[aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
       mask: [
-        page.locator(".secret, .mantine-PasswordInput-input"),
+        page.locator(
+          '.secret, .mantine-PasswordInput-input, [aria-label*="the machine the GuildBotics server runs on"]',
+        ),
         page.getByLabel("Private key (PEM)", { exact: true }),
       ],
     });
   };
-  const modelLine = aiko.getByText(model, { exact: false });
+  const modelLine = alex.getByText(model, { exact: false });
   await expect(modelLine).toBeVisible();
   for (const width of [1440, 1024]) {
     await page.setViewportSize({ width, height: 900 });
@@ -453,11 +476,11 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
     expect(bounds).toHaveLength(3);
     expect(new Set(bounds).size).toBe(1);
     expect(await modelLine.evaluate((line) => line.scrollWidth > line.clientWidth)).toBe(true);
-    const usageLabelsFit = await aiko
+    const usageLabelsFit = await alex
       .locator(".member-status-usage-window")
       .evaluateAll((labels) => labels.every((label) => label.scrollWidth <= label.clientWidth));
     expect(usageLabelsFit).toBe(true);
-    const badge = yuki.getByText("Interactive via #42");
+    const badge = mira.getByText("Interactive via #42");
     await expect(badge).toHaveCSS("font-size", "12px");
     const label = await badge.evaluate(({ scrollWidth, clientWidth }) => ({
       scrollWidth,
@@ -468,20 +491,31 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
       await table.evaluate((list) => list.clientWidth),
     );
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    await capture("member-status", width);
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+      await capture("member-status", width, colorScheme);
+      if (directory && width === 1024) {
+        const session = await page.context().newCDPSession(page);
+        try {
+          for (const type of ["protanopia", "deuteranopia", "achromatopsia"] as const) {
+            await session.send("Emulation.setEmulatedVisionDeficiency", { type });
+            await capture("member-status", width, colorScheme, `-${type}`);
+          }
+        } finally {
+          await session.send("Emulation.setEmulatedVisionDeficiency", { type: "none" });
+          await session.detach();
+        }
+      }
+    }
   }
 
-  if (directory) {
-    await page.emulateMedia({ colorScheme: "dark" });
-    await capture("member-status-dark", 1024);
-    await page.emulateMedia({ colorScheme: "light" });
-  }
-
-  const identity = aiko.getByRole("button", { name: "Aiko Takahashi" });
+  const identity = alex.getByRole("button", { name: "Alex Rivera" });
   await identity.press("Enter");
   await expect(identity).toHaveAttribute("aria-expanded", "true");
   const details = page.locator(`[id="${await identity.getAttribute("aria-controls")}"]`);
   await expect(details.getByText(model, { exact: false })).toBeVisible();
+  await expect(details.getByRole("meter")).toHaveCount(3);
   await identity.press("Enter");
   await step.press("Enter");
   await expect(page).toHaveURL(/\/diagnostics\?tab=executions&trace_id=active-run$/);
@@ -491,7 +525,7 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
   await page.goBack();
   await more.tap();
   await expect(page).toHaveURL(/\/task-flow\?assignee=local-agent&lane=in_progress$/);
-  await expect(page.getByRole("main")).toContainText("Verify the deployment log");
+  await expect(page.getByRole("main")).toContainText("Update the rollout plan");
   await expect(page.getByRole("main")).not.toContainText("Review the deployment procedure");
 
   if (directory) {
@@ -501,7 +535,14 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
     ).toBeVisible();
     for (const width of [1440, 1024]) {
       await page.setViewportSize({ width, height: 900 });
-      await capture("pull-requests", width);
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await expect(page.locator("html")).toHaveAttribute(
+          "data-mantine-color-scheme",
+          colorScheme,
+        );
+        await capture("pull-requests", width, colorScheme);
+      }
     }
   }
 });
