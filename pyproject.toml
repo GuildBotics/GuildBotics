@@ -163,14 +163,21 @@ ignore-docstrings = true
 ignore-imports = true
 ignore-signatures = true
 
-# Shared command code never imports the guest's execution adapters.
+# Packages import only the layers below them, from the guest down to utils.
 [tool.importlinter]
 root_package = "guildbotics"
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-id = "shared-imports-no-guest"
-name = "Shared code imports no guest implementation"
-type = "forbidden"
-source_modules = ["guildbotics.commands", "guildbotics.intelligences", "guildbotics.runtime", "guildbotics.loader", "guildbotics.entities", "guildbotics.utils"]
-forbidden_modules = ["guildbotics.guest"]
+id = "package-layers"
+name = "Packages import only lower layers"
+type = "layers"
+layers = [
+  "guildbotics.guest",
+  "guildbotics.commands",
+  "guildbotics.intelligences",
+  "guildbotics.runtime",
+  "guildbotics.loader",
+  "guildbotics.entities",
+  "guildbotics.utils",
+]

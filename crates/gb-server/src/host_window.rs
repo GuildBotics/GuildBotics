@@ -588,7 +588,6 @@ pub(crate) mod tests {
         )
         .unwrap();
         let clones = workspace.join(".guildbotics/local/clones/aiko");
-        std::fs::create_dir_all(clones.join("repo")).unwrap();
         std::fs::create_dir_all(&host.home).unwrap();
         let copy = Arc::new(gb_environment::Configuration::copy(&host, &workspace).unwrap());
         let command = gb_environment::Command {
@@ -641,8 +640,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             resolved["clone_paths"],
-            json!({"aiko": clones.display().to_string(),
-                "aiko/repo": clones.join("repo").display().to_string()})
+            json!({"aiko": clones.display().to_string()})
         );
         // Even what the guest is told of a broken file names the file.
         let copied = copy.path().display().to_string();
@@ -834,30 +832,35 @@ pub(crate) mod tests {
                 host: Some("/host/code".into()),
                 readonly: true,
                 quota_mib: None,
+                volume: None,
             },
             gb_environment::Mount {
                 guest: "/work/config".into(),
                 host: Some("/host/config".into()),
                 readonly: true,
                 quota_mib: None,
+                volume: None,
             },
             gb_environment::Mount {
                 guest: "/exchange".into(),
                 host: Some("/host/exchange".into()),
                 readonly: false,
                 quota_mib: None,
+                volume: None,
             },
             gb_environment::Mount {
                 guest: "/member/clone".into(),
                 host: Some("/host/clone".into()),
                 readonly: false,
                 quota_mib: None,
+                volume: None,
             },
             gb_environment::Mount {
                 guest: "/readonly-grant".into(),
                 host: Some("/host/grant".into()),
                 readonly: true,
                 quota_mib: None,
+                volume: None,
             },
         ];
         let extra = vec![gb_environment::Mount {
@@ -865,6 +868,7 @@ pub(crate) mod tests {
             host: Some("/host/stub".into()),
             readonly: false,
             quota_mib: None,
+            volume: None,
         }];
         let directories = turn_directories(&mounts, &extra, Some("/copied-cwd"));
         assert!(directories["/code"]);
@@ -2192,15 +2196,6 @@ pub(crate) async fn prepare_command(
     checkpoints: Option<tokio::sync::mpsc::Sender<Checkpoint>>,
     #[cfg(test)] test: Option<&CommandTestServices>,
 ) -> Result<CommandServices, String> {
-    if !command.access.read_only {
-        gb_base::host_path::open_directory(
-            &workspace
-                .join(".guildbotics/local/clones")
-                .join(&command.person_id),
-            true,
-        )
-        .map_err(|e| e.to_string())?;
-    }
     let roots = gb_config::commands::CommandRoots {
         config: command.config.path(),
         templates: host.package.join("templates"),
@@ -2335,6 +2330,7 @@ pub(crate) async fn prepare_command(
             host: Some(loan.host_root.path().into()),
             readonly: false,
             quota_mib: None,
+            volume: None,
         });
         tool_mounts.extend(loan.persisted_mounts(command.access.read_only)?);
         tool_ports.push(loan.gateway.port);

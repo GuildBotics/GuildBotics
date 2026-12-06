@@ -85,6 +85,7 @@ fn scratch(guest: impl Into<String>) -> Mount {
         host: None,
         readonly: false,
         quota_mib: None,
+        volume: None,
     }
 }
 
@@ -94,6 +95,7 @@ fn read(guest: impl Into<String>, host: &Path) -> Mount {
         host: Some(host.to_path_buf()),
         readonly: true,
         quota_mib: None,
+        volume: None,
     }
 }
 
@@ -449,11 +451,10 @@ fn shape_keeps_guest_spelling_through_plan_copy_and_packaged_command_paths() {
 fn only_the_clone_mount_lets_the_guest_add_more_than_the_runtime_default() {
     let machine = machine();
     let clones = machine.workspace.join(".guildbotics/local/clones/yuki");
-    let clone = clones.join("a".repeat(64));
-    std::fs::create_dir_all(&clone).unwrap();
-    for granted in ["Documents/read", "Documents/write"] {
+    for granted in ["Documents/read", "Documents/write/work"] {
         std::fs::create_dir_all(machine.host.home.join(granted)).unwrap();
     }
+    let cwd = machine.host.home.join("Documents/write/work");
     let grants = machine
         .workspace
         .join(".guildbotics/config/intelligences/cli_agent_filesystem_grants.yml");
@@ -476,27 +477,27 @@ fn only_the_clone_mount_lets_the_guest_add_more_than_the_runtime_default() {
             vec![InspectsItem::Config, InspectsItem::Diagnostics],
         );
         request.access.read_only = read_only;
-        request.cwd = clone.clone();
+        request.cwd = cwd.clone();
         let made = shape(&machine.host, &machine.workspace, &request, None).unwrap();
         // Every kind of mount is there: the code, what the command inspects,
-        // the grants of either access, the clone, and
-        // a read-only command's empty working directory.
+        // the grants of either access, and a read-only command's empty
+        // working directory or a writable command's clones and sccache disks.
         let mut kinds = vec![
             "/opt/guildbotics/code/guildbotics".to_string(),
             spelled(&named(&machine.workspace.join(".guildbotics/config"))),
             spelled(&named(&machine.workspace.join(".guildbotics/local/run"))),
             home("Documents/read"),
             home("Documents/write"),
-            clone_guest.clone(),
         ];
         let sccache = spelled(&named(&gb_environment::contract::sccache_dir(
             &machine.workspace,
             "yuki",
         )));
         if read_only {
-            kinds.push(spelled(&named(&clone)));
+            kinds.push(spelled(&named(&cwd)));
+            assert!(made.mounts.iter().all(|m| m.guest != clone_guest));
         } else {
-            kinds.push(sccache.clone());
+            kinds.extend([clone_guest.clone(), sccache.clone()]);
         }
         for guest in &kinds {
             assert!(
@@ -522,7 +523,7 @@ fn only_the_clone_mount_lets_the_guest_add_more_than_the_runtime_default() {
         );
         for mount in &made.mounts {
             let expected = if mount.guest == clone_guest {
-                Some(gb_environment::contract::CLONE_QUOTA_MIB)
+                Some(gb_environment::contract::CLONE_VOLUME_MIB)
             } else if mount.guest == sccache {
                 Some(gb_environment::contract::SCCACHE_QUOTA_MIB)
             } else {
@@ -531,46 +532,52 @@ fn only_the_clone_mount_lets_the_guest_add_more_than_the_runtime_default() {
             assert_eq!(mount.quota_mib, expected, "{mount:?}");
         }
     }
-    assert_eq!(gb_environment::contract::CLONE_QUOTA_MIB, 16 * 1024);
+    assert_eq!(gb_environment::contract::CLONE_VOLUME_MIB, 256 * 1024);
 }
 
 #[test]
-fn only_a_writable_command_binds_its_own_members_sccache_directory() {
+fn only_a_writable_command_attaches_its_own_members_sccache_disk() {
     let machine = machine();
     let path = machine
         .host
         .package
         .join("templates/commands/functions/get_os_ui_language.py");
-    let caches = named(&machine.workspace.join(".guildbotics/local/build-cache"));
     let cached = |made: &gb_environment::Shape| -> Vec<Mount> {
         made.mounts
             .iter()
-            .filter(|m| m.host.as_ref().is_some_and(|h| h.starts_with(&caches)))
+            .filter(|m| {
+                m.volume
+                    .as_ref()
+                    .is_some_and(|v| v.starts_with(gb_environment::contract::SCCACHE_VOLUME_PREFIX))
+            })
             .cloned()
             .collect()
     };
-    // The second member's command runs after the first one's directory
-    // exists, and still sees only its own.
+    let mut volumes = vec![];
     for person in ["yuki", "aiko"] {
         let mut request = command(&machine, path.clone(), vec![]);
         request.person_id = person.into();
         request.access.read_only = false;
         std::fs::create_dir_all(&request.cwd).unwrap();
         let made = shape(&machine.host, &machine.workspace, &request, None).unwrap();
-        let own = caches.join(person).join("sccache");
-        assert!(own.is_dir(), "{person}");
+        let own = named(&gb_environment::contract::sccache_dir(
+            &machine.workspace,
+            person,
+        ));
+        let [mount] = cached(&made).try_into().unwrap();
+        assert_eq!(mount.guest, spelled(&own), "{person}");
+        assert_eq!(mount.host, None, "{person}");
+        assert!(!mount.readonly, "{person}");
         assert_eq!(
-            cached(&made),
-            [Mount {
-                guest: spelled(&own),
-                host: Some(own.clone()),
-                readonly: false,
-                quota_mib: Some(gb_environment::contract::SCCACHE_QUOTA_MIB),
-            }],
+            mount.quota_mib,
+            Some(gb_environment::contract::SCCACHE_QUOTA_MIB),
             "{person}"
         );
+        volumes.push(mount.volume.unwrap());
+        // The cache lives on the microVM's disk; the host has no directory.
+        assert!(!own.exists(), "{person}");
         assert_eq!(env(&made.env, "SCCACHE_DIR"), Some(spelled(&own).as_str()));
-        // GuildBotics binds it for the builds; work does not happen there.
+        // GuildBotics attaches it for the builds; work does not happen there.
         let facts: CommandFacts =
             serde_json::from_str(env(&made.env, "GUILDBOTICS_COMMAND").unwrap()).unwrap();
         assert_eq!(facts.mounts.get(&spelled(&own)), Some(&false));
@@ -581,6 +588,8 @@ fn only_a_writable_command_binds_its_own_members_sccache_directory() {
         assert_eq!(cached(&read), [], "{person}");
         assert_eq!(env(&read.env, "SCCACHE_DIR"), None);
     }
+    // Each member's build results stay on a disk of its own.
+    assert_ne!(volumes[0], volumes[1]);
 }
 
 #[test]

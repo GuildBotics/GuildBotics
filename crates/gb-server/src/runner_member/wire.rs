@@ -3,13 +3,11 @@ use gb_environment::Failure;
 use gb_environment::Sentence;
 use serde::{Deserialize, Serialize};
 
+/// The key of the member's build cache disk on every runner.
 #[cfg(feature = "server")]
-pub(super) fn build_cache_key(workspace: &std::path::Path, person: &str) -> anyhow::Result<String> {
-    use sha2::{Digest, Sha256};
-    let path = gb_environment::contract::sccache_dir(workspace, person);
-    Ok(loopback_auth::hex(&Sha256::digest(serde_json::to_vec(
-        &path,
-    )?)))
+pub(super) fn build_cache_key(workspace: &std::path::Path, person: &str) -> String {
+    use gb_environment::contract::{sccache_dir, volume_key};
+    volume_key(&sccache_dir(workspace, person))
 }
 
 #[derive(Serialize, Deserialize)]

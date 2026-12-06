@@ -739,6 +739,7 @@ impl ToolLogin {
                 host: Some(path),
                 readonly: false,
                 quota_mib: None,
+                volume: None,
             });
         }
         Ok(mounts)
@@ -3265,18 +3266,21 @@ fn private_plan(
             host: None,
             readonly: false,
             quota_mib: None,
+            volume: None,
         },
         gb_environment::Mount {
             guest: root.clone(),
             host: None,
             readonly: false,
             quota_mib: None,
+            volume: None,
         },
         gb_environment::Mount {
             guest: gb_environment::CODE_ROOT.into(),
             host: Some(vm.package.clone()),
             readonly: true,
             quota_mib: None,
+            volume: None,
         },
     ];
     let network = private_network(catalog, &vm.nameservers, interactive);

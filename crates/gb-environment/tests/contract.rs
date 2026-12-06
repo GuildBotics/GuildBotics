@@ -124,24 +124,26 @@ fn network_is_closed_for_readonly_and_rejects_inconsistent_declarations() {
 }
 
 #[test]
-fn only_managed_member_clones_are_precise_host_owned_working_directories() {
+fn no_directory_under_workspace_state_is_a_local_working_directory() {
     let (_dir, root) = temporary();
     let workspace = root.join("workspace");
-    let hash = "a".repeat(64);
-    let clone = workspace.join(".guildbotics/local/clones/aiko").join(hash);
-    std::fs::create_dir_all(&clone).unwrap();
     let denied = vec![workspace.join(".guildbotics")];
-    assert!(contract::working_directory(&workspace, "aiko", &clone, &denied).is_ok());
+    // Member clones live on the microVM's disks; a directory left where they
+    // once were on the host is workspace state like any other.
     for rejected in [
         workspace.join(".guildbotics"),
         workspace.join(".guildbotics/local"),
         workspace.join(".guildbotics/local/clones/aiko"),
-        workspace.join(".guildbotics/local/clones/aiko/ordinary"),
+        workspace
+            .join(".guildbotics/local/clones/aiko")
+            .join("a".repeat(64)),
     ] {
         std::fs::create_dir_all(&rejected).unwrap();
-        assert!(contract::working_directory(&workspace, "aiko", &rejected, &denied).is_err());
+        assert!(contract::working_directory(&rejected, &denied).is_err());
     }
-    assert!(contract::working_directory(&workspace, "other", &clone, &denied).is_err());
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    assert!(contract::working_directory(&project, &denied).is_ok());
 }
 
 #[test]
@@ -157,9 +159,7 @@ fn worktree_planning_preserves_covering_readonly_and_nested_mount_boundaries() {
     );
     let access = contract::resolve(&workspace, &home, &[], false, false).unwrap();
     let cwd = home.join("Documents/project");
-    assert!(
-        contract::copy_plan(&workspace, "aiko", &cwd, &access, &[], root.join("lock")).is_err()
-    );
+    assert!(contract::copy_plan(&cwd, &access, &[], root.join("lock")).is_err());
     write(
         &workspace,
         ".guildbotics/config/intelligences/cli_agent_filesystem_grants.yml",
@@ -171,69 +171,12 @@ fn worktree_planning_preserves_covering_readonly_and_nested_mount_boundaries() {
         host: Some(cwd.join("nested")),
         readonly: true,
         quota_mib: None,
+        volume: None,
     }];
-    let plan = contract::copy_plan(
-        &workspace,
-        "aiko",
-        &cwd,
-        &access,
-        &mounts,
-        root.join("lock"),
-    )
-    .unwrap();
+    let plan = contract::copy_plan(&cwd, &access, &mounts, root.join("lock")).unwrap();
     assert!(plan.excluded.contains(&"nested".into()));
     assert!(plan.excluded.contains(&".git".into()));
     assert!(plan.excluded.contains(&".guildbotics".into()));
-}
-
-#[test]
-fn managed_clones_remain_open_under_denied_ancestors() {
-    let (_dir, root) = temporary();
-    let home = root.join("home");
-    let workspace = root.join("workspace");
-    let clone = workspace
-        .join(".guildbotics/local/clones/aiko")
-        .join("a".repeat(64));
-    std::fs::create_dir_all(&home).unwrap();
-    std::fs::create_dir_all(&clone).unwrap();
-    let access = contract::resolve(&workspace, &home, &[], false, false).unwrap();
-    let plan = contract::plan(
-        &workspace,
-        "aiko",
-        &clone,
-        &access,
-        vec![],
-        root.join("lock"),
-        false,
-    )
-    .unwrap();
-    assert!(plan.copy.is_none());
-    for denied in [
-        workspace.join(".guildbotics"),
-        workspace.join(".guildbotics/local"),
-        workspace.join(".guildbotics/local/clones"),
-    ] {
-        write(
-            &workspace,
-            ".guildbotics/local/cli_agent_filesystem_grants.yml",
-            &format!("deny: [{}]\n", serde_json::to_string(&denied).unwrap()),
-        );
-        let access = contract::resolve(&workspace, &home, &[], false, false).unwrap();
-        assert!(
-            contract::plan(
-                &workspace,
-                "aiko",
-                &clone,
-                &access,
-                vec![],
-                root.join("lock"),
-                false
-            )
-            .is_ok(),
-            "{}",
-            denied.display()
-        );
-    }
 }
 
 #[test]
@@ -330,7 +273,12 @@ fn client_copies_shadow_only_their_cwd_inside_grants_and_member_clones() {
         assert!(at_cwd[0].host.is_none());
         assert!(!at_cwd[0].readonly);
         assert_eq!(at_cwd[0].quota_mib, Some(16 * 1024));
-        assert!(plan.mounts.iter().any(|m| m.host.as_ref() == Some(&clones)));
+        // The member's clones are a disk of the microVM, not a host directory.
+        assert!(plan.mounts.iter().any(|m| {
+            m.guest == gb_environment::guest_path(&clones).unwrap()
+                && m.host.is_none()
+                && m.volume == Some(contract::clone_volume(&contract::volume_key(&clones)))
+        }));
         if cwd != &exchange {
             assert!(
                 plan.mounts
@@ -351,6 +299,8 @@ fn client_copies_shadow_only_their_cwd_inside_grants_and_member_clones() {
         )
         .unwrap();
         assert!(readonly.copy.is_none());
+        // A read-only command changes no clone, so it attaches none.
+        assert!(readonly.mounts.iter().all(|m| m.volume.is_none()));
         assert!(
             readonly
                 .mounts

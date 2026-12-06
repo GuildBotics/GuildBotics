@@ -98,8 +98,7 @@ impl Lease {
         let env = launch.shape.env;
         let plan = Plan {
             key,
-            build_cache: wire::build_cache_key(&dispatcher.workspace, &command.person_id)
-                .map_err(io)?,
+            build_cache: wire::build_cache_key(&dispatcher.workspace, &command.person_id),
             snapshot: self.snapshot().into(),
             memory_mib: device.resources.memory_mib,
             cpus: device.resources.cpus,
@@ -420,10 +419,13 @@ fn stage(
     let mut outputs = Vec::new();
     let mut next_output = shape.mounts.len();
     for (index, mount) in shape.mounts.iter().enumerate() {
-        let source = mount
-            .host
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("member mount has no source"))?;
+        // The runner keeps the clones and the build cache on its own disks.
+        let source = || {
+            mount
+                .host
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("member mount has no source"))
+        };
         let stage = root.join(index.to_string());
         let mut generated = Vec::new();
         let class = if mount.guest == gb_environment::CODE_ROOT {
@@ -435,18 +437,18 @@ fn stage(
         } else if mount.guest == shape.cwd {
             outputs.push(Output {
                 index,
-                path: source.clone(),
+                path: source()?.clone(),
                 baseline: None,
                 session: None,
             });
             Source::Artifacts
         } else if mount.readonly && launch.shareable_readonly.contains(&mount.guest) {
-            transfer::copy(source, &stage)?;
+            transfer::copy(source()?, &stage)?;
             Source::ReadOnly
         } else if let Some((tool, directory, patterns)) = persisted(&catalog, &mount.guest) {
             outputs.push(Output {
                 index,
-                path: source.clone(),
+                path: source()?.clone(),
                 baseline: Some(stage.clone()),
                 session: directory.then(|| (tool.to_owned(), patterns.clone())),
             });
@@ -460,11 +462,11 @@ fn stage(
                 )?;
                 std::fs::create_dir(&stage)?;
                 if let Some(id) = id {
-                    transfer::copy_session(source, &stage, &patterns, &id)?;
+                    transfer::copy_session(source()?, &stage, &patterns, &id)?;
                 }
                 Source::SessionDir
             } else {
-                transfer::copy(source, &stage)?;
+                transfer::copy(source()?, &stage)?;
                 Source::SessionFile
             }
         } else if session
@@ -479,7 +481,7 @@ fn stage(
                     })
             })
         {
-            transfer::copy(source, &stage)?;
+            transfer::copy(source()?, &stage)?;
             let provision = &tool["provision"];
             let state = provision["state_root"].as_str().expect("matched tool root");
             let name = tool["name"]
@@ -779,7 +781,11 @@ mod tests {
         std::fs::write(clone_root.join("local-only"), "fixture-host-checkout").unwrap();
         std::fs::write(diagnostics.join("state"), "fixture-diagnostic").unwrap();
         let identity_config = dispatcher.host.identity_root.join(".guildbotics/config");
-        let excluded = ["fixture-hub-only-credential", "fixture-identity-index"];
+        let excluded = [
+            "fixture-hub-only-credential",
+            "fixture-identity-index",
+            "fixture-host-checkout",
+        ];
         std::fs::write(private.join("credential"), excluded[0]).unwrap();
         std::fs::write(identity_config.join("secrets.fixture"), excluded[1]).unwrap();
         std::fs::write(stand_in.join("ready"), "fixture-stand-in").unwrap();
@@ -788,7 +794,12 @@ mod tests {
             host: Some(stand_in),
             readonly: false,
             quota_mib: None,
+            volume: None,
         }]);
+        let slot = "f".repeat(64);
+        session
+            .guest_process
+            .set_location("fixture-runner".into(), slot.clone());
         let mut launch = gb_environment::launch(
             &dispatcher.host,
             &dispatcher.workspace,
@@ -797,6 +808,25 @@ mod tests {
             &session,
         )
         .unwrap();
+        // A placed checkout's clones are on the disk of its slot; the build
+        // cache stays the member's own.
+        let cache = gb_environment::contract::sccache_dir(&dispatcher.workspace, "aiko");
+        let volumes = launch
+            .shape
+            .mounts
+            .iter()
+            .filter_map(|m| m.volume.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            volumes,
+            [
+                gb_environment::contract::clone_volume(&slot),
+                gb_environment::contract::sccache_volume(&gb_environment::contract::volume_key(
+                    &cache
+                )),
+            ]
+            .into()
+        );
         let staged = tempfile::tempdir().unwrap();
         let (mounts, _) = stage(&launch, &session, &dispatcher, &command, staged.path()).unwrap();
         let readonly = mounts
@@ -814,6 +844,25 @@ mod tests {
                 "/run/guildbotics/resolved".into(),
             ]
             .into()
+        );
+        // The runner puts the clones and the build cache on disks of its own.
+        let disks = mounts
+            .iter()
+            .filter(|m| matches!(m.source, Source::Checkout | Source::BuildCache))
+            .map(|m| (m.at.clone(), m.quota_mib))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            disks,
+            [
+                (
+                    gb_environment::guest_path(&clone_root).unwrap(),
+                    Some(gb_environment::contract::CLONE_VOLUME_MIB)
+                ),
+                (
+                    gb_environment::guest_path(&cache).unwrap(),
+                    Some(gb_environment::contract::SCCACHE_QUOTA_MIB)
+                ),
+            ]
         );
         assert_eq!(mounts.len(), launch.shape.mounts.len());
         for (index, (sent, guest)) in mounts.iter().zip(&launch.shape.mounts).enumerate() {
@@ -890,6 +939,7 @@ mod tests {
             host: Some(private),
             readonly: true,
             quota_mib: None,
+            volume: None,
         });
         let staged = tempfile::tempdir().unwrap();
         let error = stage(&launch, &session, &dispatcher, &command, staged.path())
@@ -959,6 +1009,7 @@ mod tests {
                 host: Some(source.clone()),
                 readonly: false,
                 quota_mib: None,
+                volume: None,
             }]);
             let launch = gb_environment::launch(
                 &dispatcher.host,

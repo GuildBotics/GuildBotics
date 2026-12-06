@@ -271,17 +271,6 @@ pub fn resolve(
         person.to_owned(),
         member_clones.to_string_lossy().to_string(),
     );
-    if member_clones.is_dir() {
-        for entry in std::fs::read_dir(&member_clones)? {
-            let entry = entry?;
-            if entry.file_type()?.is_dir() {
-                clone_paths.insert(
-                    format!("{person}/{}", entry.file_name().to_string_lossy()),
-                    entry.path().to_string_lossy().to_string(),
-                );
-            }
-        }
-    }
     let project = read(&roots.config.join("team/project.yml"))?;
     Ok(
         json!({"language":team.language,"project":project,"member":member,"brains":brains,"commands":commands,"clone_paths":clone_paths,"inference_urls":{},"inference_keys":{}}),
