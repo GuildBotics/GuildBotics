@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import {
   ActionIcon,
   Anchor,
+  Box,
   Button,
   Card,
   Chip,
@@ -15,7 +16,7 @@ import {
   TextInput,
 } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Pencil } from "lucide-react";
+import { ChevronDown, Pencil, TicketCheck } from "lucide-react";
 import { useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { isApiError } from "../../api/client";
 import * as api from "../api/endpoints";
@@ -46,7 +47,7 @@ import {
 } from "../query/hooks";
 import { keys } from "../query/keys";
 import { Link, ServiceLink } from "../router/Router";
-import { href } from "../router/routes";
+import { href, routeOfUrl } from "../router/routes";
 import { labelOf, Relations, relationRefusal } from "./ticket/Relations";
 import { RepositoryField } from "./ticket/RepositoryField";
 import { TicketComment } from "./ticket/TicketComment";
@@ -193,7 +194,7 @@ export function TicketView({
                 {t(`ticket.reason.${tk.state_reason}`)}
               </Text>
             )}
-            <span>{tk.repository}</span>
+            <RepositoryField ticket={tk} onMoved={relocate} />
           </>
         }
         action={
@@ -310,7 +311,6 @@ export function TicketView({
                 />
                 {assignee.isError && <ErrorMessage error={assignee.error} />}
               </Stack>
-              <RepositoryField ticket={tk} onMoved={relocate} />
               <Select
                 label={t("ticket.lane")}
                 value={tk.lane}
@@ -389,23 +389,29 @@ export function TicketView({
                 {t("ticket.noPulls")}
               </Text>
             ) : (
-              <Stack gap="xs">
-                {pulls.data.items.map((p) => (
-                  <div key={p.url}>
-                    <Anchor component={ServiceLink} url={p.url} size="sm">
-                      {p.label} {p.title}
-                    </Anchor>
-                    <Group gap={6} mt={4}>
-                      <PullStateBadge state={p.merged ? "merged" : p.state} />
-                      {p.closes && (
-                        <Text span size="xs" c="dimmed">
-                          {t("ticket.closesThis")}
+              <div className="list" style={{ gridAutoRows: "1fr" }}>
+                {pulls.data.items.map((p) => {
+                  const route = routeOfUrl(p.url);
+                  const prefix = route?.name === "pull" && route.repo !== repo ? route.repo : "";
+                  const title = [prefix, p.label, p.title].filter(Boolean).join(" ");
+                  const closes = p.closes ? t("ticket.closesThis") : undefined;
+                  return (
+                    <Anchor key={p.url} component={ServiceLink} url={p.url} className="list-row">
+                      <Group gap="xxs" wrap="nowrap" miw={0}>
+                        <Text size="sm" truncate flex={1} miw={0} title={title}>
+                          {title}
                         </Text>
-                      )}
-                    </Group>
-                  </div>
-                ))}
-              </Stack>
+                        <Group gap="xxs" wrap="nowrap" flex="none">
+                          <PullStateBadge state={p.merged ? "merged" : p.state} />
+                          <Box w={14} c="dimmed" display="flex" title={closes}>
+                            {closes && <TicketCheck size={14} role="img" aria-label={closes} />}
+                          </Box>
+                        </Group>
+                      </Group>
+                    </Anchor>
+                  );
+                })}
+              </div>
             )}
           </Card>
         </aside>

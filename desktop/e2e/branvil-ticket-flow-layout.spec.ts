@@ -10,7 +10,7 @@ const at = "2026-11-06T09:00:00Z";
 const workspace = { name: "acme", lanes: ["new", "ready", "in_progress", "done"] };
 const pageOf = (items: unknown[]) => ({ items, next_cursor: null });
 
-async function fixture(page: Page, withFilters = false) {
+async function fixture(page: Page, withFilters = false, dense = false) {
   const origin = new URL(page.url()).origin;
   const ticket = {
     url: origin + repoPage + "/tickets/1",
@@ -47,14 +47,43 @@ async function fixture(page: Page, withFilters = false) {
     merged: false,
     closes: true,
   };
+  const title = "検索条件を変えても、キーボードで結果を確認しながら操作を続けられるようにする";
+  const linkedPulls = dense
+    ? [
+        { ...pull, title },
+        ...Array.from({ length: 12 }, (_, i) => ({
+          ...pull,
+          url: origin + repoPage + `/pulls/${i + 4}`,
+          label: `!${i + 4}`,
+          title: title.repeat(i + 1),
+          state: i < 4 ? "open" : "closed",
+          merged: i >= 4 && i < 8,
+          closes: i % 2 === 0,
+        })),
+      ]
+    : [pull];
+  const labels = dense
+    ? ["アクセシビリティ", "UI", ...Array.from({ length: 12 }, (_, i) => `ラベル ${i + 1}`)]
+    : ticket.labels;
+  const relations = dense
+    ? Array.from({ length: 3 }, (_, index) => ({
+        ...ticket,
+        key: String(index + 4),
+        url: origin + repoPage + `/tickets/${index + 4}`,
+        title: title.repeat(index),
+        state: index === 1 ? "closed" : "open",
+      }))
+    : [];
+  if (dense) relations[0].title = "検索欄を作る";
   const ready = [
-    { ...ticket, pull_requests: [pull] },
+    { ...ticket, labels, pull_requests: linkedPulls },
     {
       ...ticket,
       key: "2",
       rank: "0|b",
       url: origin + repoPage + "/tickets/2",
       title: "該当する項目がないときに案内を表示する",
+      labels: [],
       blocked_by: [ticket],
       pull_requests: [],
     },
@@ -63,7 +92,8 @@ async function fixture(page: Page, withFilters = false) {
       key: "3",
       rank: "0|c",
       url: origin + repoPage + "/tickets/3",
-      title: "キーボードで検索条件を消せるようにする",
+      title: dense ? ticket.title : "キーボードで検索条件を消せるようにする",
+      labels: [],
       pull_requests: [],
     },
   ];
@@ -82,7 +112,17 @@ async function fixture(page: Page, withFilters = false) {
     ["/session", { me: { name: "demo-owner", kind: "owner" }, csrf: "fixture-only" }],
     ["/workspaces", pageOf([workspace])],
     ["/workspaces/acme", workspace],
-    ["/repos", pageOf([repo])],
+    [
+      "/repos",
+      pageOf(
+        dense
+          ? [
+              { ...repo, labels },
+              { ...repo, path: "acme/web" },
+            ]
+          : [repo],
+      ),
+    ],
     [
       "/members",
       pageOf([
@@ -91,10 +131,10 @@ async function fixture(page: Page, withFilters = false) {
       ]),
     ],
     ["/admin/diagnostics", {}],
-    [`/repos/${repository}`, repo],
-    [`/repos/${repository}/tickets/1`, ticket],
+    [`/repos/${repository}`, { ...repo, labels }],
+    [`/repos/${repository}/tickets/1`, { ...ticket, children: relations, labels }],
     [`/repos/${repository}/tickets/1/comments`, pageOf([])],
-    [`/repos/${repository}/tickets/1/pulls`, pageOf([pull])],
+    [`/repos/${repository}/tickets/1/pulls`, pageOf(linkedPulls)],
     [
       `/repos/${repository}/pulls/3`,
       {
@@ -120,7 +160,11 @@ async function fixture(page: Page, withFilters = false) {
     ],
     [
       `/repos/${repository}/pulls/3/checks`,
-      { checks: [], required_names: [], checks_expected: false },
+      {
+        checks: dense ? [] : [{ name: "test", status: "completed", conclusion: "failure" }],
+        required_names: [],
+        checks_expected: !dense,
+      },
     ],
   ]);
   await page.route("**/api/v1/**", async (route) => {
@@ -145,6 +189,10 @@ async function fixture(page: Page, withFilters = false) {
         status: 409,
         json: { error: { code: "children_open", message: "Children are still open." } },
       });
+    } else if (/\/pulls\/[89]\/checks$/.test(path)) {
+      await route.fulfill({ json: { checks: [], post_merge_checks: { status: "failing" } } });
+    } else if (path.endsWith("/checks") && !reads.has(path)) {
+      await route.fulfill({ json: { checks: [], checks_expected: false } });
     } else if (reads.has(path)) {
       await route.fulfill({ json: reads.get(path) });
     } else {
@@ -227,6 +275,106 @@ for (const width of [1440, 1024]) {
     await expect(interactive).toBeVisible();
   });
 
+  test(`bounds ticket relations, pull requests and card labels at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1100 });
+    await fixture(page, false, true);
+    const capturingBefore = process.env.GUILDBOTICS_SCREENSHOT_PHASE === "before";
+    await page.goto(repoPage + "/tickets/1");
+    const pulls = page.getByRole("region", { name: "プルリクエスト" });
+    const relations = page.getByRole("group", { name: "子チケット", exact: true });
+    await expect(pulls.getByRole("link")).toHaveCount(13);
+    await expect(relations.getByRole("link")).toHaveCount(3);
+    await screenshot(page, "ticket-dense", width);
+    if (process.env.GUILDBOTICS_SCREENSHOT_DIR) {
+      await page
+        .getByRole("heading", { name: "関係", exact: true })
+        .evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await screenshot(page, "ticket-links", width);
+    }
+    if (!capturingBefore) {
+      const repo = page.locator(".page-meta").getByRole("combobox", { name: "リポジトリ" });
+      await expect(repo).toHaveValue("acme/demo");
+      await expect(
+        page.getByText("acme/demo", { exact: true }).filter({ visible: true }),
+      ).toHaveCount(0);
+      for (const group of [pulls, relations]) {
+        const dimensions = await group.getByRole("link").evaluateAll((links) =>
+          links.map((link) => ({
+            height: link.getBoundingClientRect().height,
+            spills:
+              link.getBoundingClientRect().right >
+              link.parentElement!.getBoundingClientRect().right,
+          })),
+        );
+        const name = group === pulls ? "pull requests" : "child tickets";
+        expect(dimensions, name).toEqual(
+          dimensions.map(() => ({ height: dimensions[0].height, spills: false })),
+        );
+        const title =
+          group === pulls
+            ? pulls.getByRole("link").last().locator(".mantine-Text-root").first()
+            : relations.getByRole("link").last();
+        await expect(title).toHaveCSS("text-overflow", "ellipsis");
+        expect(await title.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+      }
+      const hiddenStates = await pulls
+        .locator(".mantine-Badge-root")
+        .evaluateAll(
+          (badges) =>
+            badges.filter(
+              (badge) =>
+                badge.getBoundingClientRect().right >
+                badge.closest("a")!.getBoundingClientRect().right,
+            ).length,
+        );
+      expect(hiddenStates).toBe(0);
+      await expect(pulls.getByRole("img", { name: /マージでこのチケット/ })).toHaveCount(7);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
+    await page.goto(flowPage);
+    const dense = page.getByRole("article", { name: /^acme\/demo#1 / });
+    const empty = page.getByRole("article", { name: /^acme\/demo#3 / });
+    await expect(dense).toBeVisible();
+    await expect(empty).toBeVisible();
+    if (capturingBefore) {
+      await screenshot(page, "flow-dense", width);
+      return;
+    }
+
+    const summary = dense.getByRole("group", { name: "プルリクエスト" });
+    for (const name of ["オープン：5 件", "マージ済み：4 件", "クローズ：4 件"]) {
+      const count = summary.getByRole("img", { name });
+      await expect(count).toBeVisible();
+      expect(await count.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+    await expect(summary.getByText("+1", { exact: true })).toBeVisible();
+    await expect(summary.getByRole("link")).toHaveCount(1);
+    const problem = summary.getByRole("link", { name: /マージ後の確認/ });
+    await expect(problem).toHaveAttribute("href", repoPage + "/pulls/8#post-merge-checks");
+    const problemLabel = problem.locator(".mantine-Badge-label");
+    await expect(problemLabel).toHaveCSS("text-decoration-line", "none");
+    await problem.hover();
+    await expect(problemLabel).toHaveCSS("text-decoration-line", "underline");
+    await problem.blur();
+    await page.mouse.move(0, 0);
+    await screenshot(page, "flow-dense", width);
+    if (width === 1024 && process.env.GUILDBOTICS_SCREENSHOT_PHASE === "after") {
+      const cdp = await page.context().newCDPSession(page);
+      for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
+        await cdp.send("Emulation.setEmulatedVisionDeficiency", { type });
+        await screenshot(page, `flow-${type}`, width);
+      }
+      await cdp.send("Emulation.setEmulatedVisionDeficiency", { type: "none" });
+      await cdp.detach();
+    }
+    const labels = dense.getByRole("group", { name: "ラベル", exact: true });
+    await expect(labels.getByText("+13", { exact: true })).toBeVisible();
+    await expect(labels.locator("svg.lucide-tag")).toBeVisible();
+    await expect(empty).toContainText("紐付いた PR はありません");
+    expect((await dense.boundingBox())?.height).toBe((await empty.boundingBox())?.height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  });
+
   test(`keeps ticket and task-flow controls close to their results at ${width}px`, async ({
     page,
   }) => {
@@ -245,6 +393,7 @@ for (const width of [1440, 1024]) {
     );
     await fitsViewport();
     await screenshot(page, "ticket-detail", width);
+    if (process.env.GUILDBOTICS_SCREENSHOT_PHASE === "before") return;
 
     await page.getByRole("heading", { name: /検索結果の件数と絞り込み/ }).click();
     await expect(page.getByRole("textbox", { name: "タイトル" })).toBeVisible();
@@ -260,13 +409,12 @@ for (const width of [1440, 1024]) {
     const lane = card.getByRole("button", { name: /^acme\/demo#1 のレーン/ });
     const graph = page.locator(".relations-board");
     await expect(graph.getByRole("search")).toBeVisible();
-    const pull = card.getByRole("link", { name: "!3 オープン" });
+    const pull = card.getByRole("link", { name: /^!3 検索結果の件数を表示する CI/ });
     const pullLabel = pull.locator(".mantine-Badge-label");
     await expect(pull).toBeVisible();
-    await expect(pull.locator(".mantine-Badge-root")).toHaveAttribute("style", /--color-bg-hover/);
-    const stateIcon = pull.locator(".pull-state-icon");
-    await expect(stateIcon).toHaveAttribute("data-branvil-state", "open");
-    await expect(stateIcon).toHaveCSS("mask-image", /pull-open/);
+    await expect(
+      card.getByRole("img", { name: "オープン：1 件" }).locator(".pull-state-icon"),
+    ).toHaveCSS("mask-image", /pull-open/);
     await expect(pullLabel).toHaveCSS("text-decoration-line", "none");
     await pull.hover();
     await expect(pullLabel).toHaveCSS("text-decoration-line", "underline");

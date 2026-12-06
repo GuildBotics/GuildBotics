@@ -218,22 +218,25 @@ export function StateBadge({
   );
 }
 
-/** A titleless reference and its state, presented as one link. */
+/** A compact reference and its state, presented as one link. */
 export function ReferenceBadge({
   url,
   icon,
   reference,
   state,
+  tone,
 }: {
   url: string;
   icon: ReactNode;
   reference: string;
   state: string;
+  tone?: Tone;
 }) {
+  const label = `${reference} ${state}`;
   return (
     <ServiceLink url={url} className="reference-badge">
-      <StateBadge leftSection={icon}>
-        {reference} {state}
+      <StateBadge leftSection={icon} tone={tone} title={label}>
+        {label}
       </StateBadge>
     </ServiceLink>
   );
