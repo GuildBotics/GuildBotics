@@ -199,6 +199,8 @@ for (const locale of ["en-US", "ja-JP"]) {
           await rows.first().focus();
           await page.keyboard.press("Tab");
           await expect(author).toBeFocused();
+          // A description shows on hover; the pointer stays the row link's, not a help mark.
+          await expect(author).toHaveCSS("cursor", "pointer");
           await expect(page.getByRole("tooltip", { name: authorName, exact: true }).first()).toBeVisible();
           await page.keyboard.press("Tab");
           const reviewer = rows.nth(1).getByRole("img", {name: /^Example Reviewer \(review-bot-0\)/});

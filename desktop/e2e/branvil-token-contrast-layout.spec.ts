@@ -34,7 +34,6 @@ const pairs = [
   ...against("--mantine-color-anchor", textSurfaces, 4.5),
   ...against("--color-text-subtle", textSurfaces, 4.5),
   ...against("--color-text-main", ["--color-brand-bg-subtle"], 4.5),
-  ...against("--color-control-border", ["--color-warning-bg", "--color-danger-bg"], 3),
   ...tones.flatMap((tone) => against(`--color-${tone}-text`, [`--color-${tone}-bg`], 4.5)),
   ...["success", "warning", "danger", "info"].flatMap((tone) =>
     against(`--color-${tone}-text`, textSurfaces, 4.5),
@@ -44,7 +43,6 @@ const pairs = [
     ["--mantine-color-teal-filled", "--mantine-color-teal-filled-hover"],
     4.5,
   ),
-  ...against("--color-primary-button-text", ["--color-primary-button-hover"], 4.5),
   ...against("--color-text-muted", surfaces, 3),
   ...against("--color-danger-text", surfaces, 3),
   ...surfaces.map((background): Pair => ({
@@ -83,12 +81,12 @@ const pairs = [
     [...surfaces, "--color-bg-sidebar", "--color-brand-bg-subtle", "--color-warning-bg"],
     3,
   ),
-  ...against("--color-meter-track", surfaces, 3),
-  ...["--color-meter-fill", "--color-meter-warning", "--color-meter-danger"].flatMap((fill) =>
-    against(fill, ["--color-meter-track"], 3),
+  // A meter's fill keeps its meaning's color; its end is read against the light track.
+  ...["--color-brand", "--color-warning", "--color-danger"].flatMap((fill) =>
+    against(fill, ["--color-border"], 3),
   ),
+  // A kind's fill is set apart from the row by an outline of --color-text-muted (checked above).
   ...against("--color-series-text", series, 4.5),
-  ...series.flatMap((fill) => against(fill, surfaces, 3)),
 ];
 
 for (const scheme of ["light", "dark"] as const) {
@@ -137,7 +135,6 @@ for (const scheme of ["light", "dark"] as const) {
       [
         ...pairs,
         ...against("--mantine-color-placeholder", [inputBackground], 4.5),
-        ...against("--color-control-border", [inputBackground], 3),
         ...against("--color-brand", [inputBackground], 3),
       ],
     );

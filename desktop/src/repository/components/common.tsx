@@ -188,13 +188,7 @@ export function CopyButton({ value, label }: { value: string; label?: string }) 
     <MantineCopy value={value} timeout={2000}>
       {({ copied, copy }) => (
         <Tooltip label={copied ? t("common.copied") : (label ?? t("common.copy"))} withArrow>
-          <ActionIcon
-            variant="default"
-            color="gray"
-            size="sm"
-            onClick={copy}
-            aria-label={label ?? t("common.copy")}
-          >
+          <ActionIcon color="gray" size="sm" onClick={copy} aria-label={label ?? t("common.copy")}>
             {copied ? <Check size={14} /> : <Copy size={14} />}
           </ActionIcon>
         </Tooltip>
@@ -493,7 +487,7 @@ export function Reactions({
       <Menu position="bottom-start" withinPortal transitionProps={{ duration: 0 }}>
         <Menu.Target>
           <Tooltip label={t("reaction.add")} withArrow>
-            <ActionIcon variant="default" color="gray" size="sm" aria-label={t("reaction.add")}>
+            <ActionIcon color="gray" size="sm" aria-label={t("reaction.add")}>
               <SmilePlus size={14} />
             </ActionIcon>
           </Tooltip>

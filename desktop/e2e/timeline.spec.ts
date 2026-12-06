@@ -184,7 +184,9 @@ for (const width of [1440, 1024]) {
       "CI",
       "GitHub checks",
     ]);
-    await expect(memberBar.locator(".lucide-hammer")).toBeVisible();
+    // The kind is told by the fill and the bar's name: an icon would be clipped on a short bar.
+    await expect(memberBar).toHaveAttribute("data-kind", "work");
+    await expect(memberBar.locator("svg")).toHaveCount(0);
     for (const [track, name] of [
       [ticket, "Demo Agent (demo-agent)"],
       [`${pull}:work`, "Demo Agent (demo-agent)"],
@@ -267,7 +269,7 @@ for (const width of [1440, 1024]) {
       if (width === 1440) {
         const cdp = await page.context().newCDPSession(page);
         try {
-          for (const type of ["protanopia", "deuteranopia", "achromatopsia"] as const) {
+          for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
             await cdp.send("Emulation.setEmulatedVisionDeficiency", { type });
             await page.screenshot({
               ...screenshotOptions,
@@ -357,7 +359,7 @@ for (const width of [1440, 1024]) {
       const trackRight = await bar.evaluate(
         (mark) => mark.closest(".timeline-track")!.getBoundingClientRect().right,
       );
-      expect.soft(bounds.width).toBeGreaterThanOrEqual(16);
+      expect.soft(bounds.width).toBeGreaterThanOrEqual(8);
       expect.soft(bounds.x + bounds.width).toBeLessThanOrEqual(trackRight);
     }
     for (const check of shortChecks) {

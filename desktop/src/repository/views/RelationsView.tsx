@@ -19,25 +19,23 @@ import { readied, type Change, type Edit } from "./relations/edits";
 import { Figure } from "./relations/Figure";
 import type { Addition, PickupTag } from "./relations/RelationCard";
 import { buildGraph, directRelations, type Level } from "./relations/graph";
-import { pickupOrders, placements, reordered, restoring, type PickupRow } from "./relations/pickup";
+import { pickupOrders, placements, reordered, type PickupRow } from "./relations/pickup";
 import { PickupPanel, reasonText, type Drop } from "./relations/PickupPanel";
 
-/** A relation written: what it changes, what the notice then says, and what undoes it. */
+/** A relation written: what it changes, and where a refusal of it is said. */
 interface Write {
   at: NoticeLocation;
   /** Written in order. */
   changes: Change[];
-  done: string;
-  undo?: Undo;
   /** The ticket to bring into view once written (a new one), whether or not the change is made. */
   reveal?: string;
 }
 
-/** What undoes a change: the changes, made against the board as it is when Undo is clicked (it may have changed since). */
-type Undo = (cards: readonly Card[]) => Change[];
-
-/** What the page says after a change: the board's notice with an undo, or a refusal of the service as the ticket page shows it. */
-type Said = (BoardNotice & { undo?: Undo }) | { tone: "error"; error: unknown };
+/**
+ * What the page says when a change was not made: the board's notice, or a refusal of the service
+ * as the ticket page shows it. A change that was made shows in the figure itself, so it says nothing.
+ */
+type Said = BoardNotice | { tone: "error"; error: unknown };
 
 type NoticeLocation = { card: string } | { assignee: string };
 type LocatedNotice = { at: NoticeLocation; result: Said };
@@ -46,28 +44,7 @@ type Move = {
   card: Card;
   lane: Lane;
   at?: { before: string } | { after: string };
-  originalLane: string[];
 };
-
-function undoMove({ card, lane, originalLane }: Move): Undo {
-  const ref = ticketRef(card);
-  return (now) => {
-    const current = now.find((c) => ticketRef(c) === ref);
-    // A move to Done can hide the ticket from the open-ticket query.
-    if (current ? current.lane !== lane : lane !== "done") return [];
-    const original = new Set(now.filter((c) => c.lane === card.lane).map(ticketRef));
-    original.add(ref);
-    const [placement] = restoring(originalLane, [ref], original);
-    const ticket = { repo: card.repository, key: card.key };
-    const restore = { ...ticket, lane: card.lane, at: placement?.at };
-    if (card.lane === "done" && lane !== "done" && card.state_reason === "not_planned") {
-      // Placing an open ticket in Done completes it, which can refuse open children.
-      const close = { ...ticket, patch: { state: "closed", state_reason: "not_planned" } } as const;
-      return restore.at ? [close, restore] : [close];
-    }
-    return [restore];
-  };
-}
 
 /** What a new ticket made from a card's menu is made as. */
 function addingNote(to: Card, as: Addition | undefined, t: Translate): string {
@@ -321,12 +298,9 @@ export function RelationsView({ workspace }: { workspace: string }) {
     },
     onMutate: () => setNotice(null),
     // Wait for the updated figure before attaching a result that can scroll it.
-    onSettled: async (_ticket, error, { at, done, undo, reveal }) => {
+    onSettled: async (_ticket, error, { at, reveal }) => {
       await refresh();
-      setNotice({
-        at,
-        result: error ? { tone: "error", error } : { tone: "info", text: done, undo },
-      });
+      if (error) setNotice({ at, result: { tone: "error", error } });
       if (reveal) setReveal(reveal);
     },
   });
@@ -334,66 +308,33 @@ export function RelationsView({ workspace }: { workspace: string }) {
     mutationFn: ({ card, lane, at }: Move) =>
       api.tickets.place(card.repository, card.key, { lane, ...at }),
     onMutate: () => setNotice(null),
-    onSettled: async (_ticket, error, change) => {
+    onSettled: async (_ticket, error, { card }) => {
       await refresh();
-      const { card, lane, at } = change;
-      const ref = ticketRef(card);
-      const result: Said = error
-        ? moveRefusal(error, card, t)
-        : {
-            tone: "info",
-            text: at
-              ? t("board.reordered", { key: ref })
-              : t("board.moved", { key: ref, lane: t(`lane.${lane}`) }),
-            undo: undoMove(change),
-          };
-      setNotice({ at: { card: ref }, result });
+      if (error) setNotice({ at: { card: ticketRef(card) }, result: moveRefusal(error, card, t) });
     },
   });
 
-  // Written in turn; a refusal stops it, and what was written can be undone.
+  // Written in turn; a refusal stops it.
   const reorder = useMutation({
-    mutationFn: async ({ moved, order, group, lane, cards: latest }: Reorder): Promise<Said> => {
+    mutationFn: async ({ order, group, cards: latest }: Reorder): Promise<Said | null> => {
       const byRef = new Map(latest.map((c) => [ticketRef(c), c]));
       const readyNow = new Set(
         latest.filter((c) => c.state === "open" && c.lane === "ready").map(ticketRef),
       );
       const plan = placements(order, group, readyNow);
       if ("stale" in plan) return { tone: "info", text: t("pickup.stale", { key: plan.stale }) };
-      const done: string[] = [];
-      // Put back against the board as it is then: a ticket may have left the Ready lane meanwhile.
-      const undo = (): Undo | undefined => {
-        const moved = [...done];
-        if (moved.length === 0) return undefined;
-        return (now) => {
-          const nowByRef = new Map(now.map((c) => [ticketRef(c), c]));
-          const ready = new Set(
-            now.filter((c) => c.state === "open" && c.lane === "ready").map(ticketRef),
-          );
-          return restoring(lane, moved, ready).map(({ ref, at }) => {
-            const c = nowByRef.get(ref) as Card;
-            return { repo: c.repository, key: c.key, lane: "ready" as const, at };
-          });
-        };
-      };
       for (const { ref, at } of plan.writes) {
         const c = byRef.get(ref) as Card;
         try {
           await api.tickets.place(c.repository, c.key, { lane: "ready", ...at });
         } catch (err) {
-          return { ...moveRefusal(err, c, t), undo: undo() };
+          return moveRefusal(err, c, t);
         }
-        done.push(ref);
       }
-      const others = group.filter((r) => r !== moved);
-      const text =
-        others.length > 0
-          ? t("pickup.reorderedWith", { key: moved, tickets: others.join(", ") })
-          : t("pickup.reordered", { key: moved });
-      return { tone: "info", text, undo: undo() };
+      return null;
     },
     onMutate: () => setNotice(null),
-    onSuccess: (result, { assignee }) => setNotice({ at: { assignee }, result }),
+    onSuccess: (result, { assignee }) => result && setNotice({ at: { assignee }, result }),
     onError: (error, { assignee }) =>
       setNotice({ at: { assignee }, result: { tone: "error", error } }),
     // The order shown while it is written stays until the cards are read again with it.
@@ -406,24 +347,12 @@ export function RelationsView({ workspace }: { workspace: string }) {
   const { mutate: write } = relate;
   const { mutate: place } = move;
   const moveCard = useCallback(
-    (card: Card, lane: Lane, at?: Move["at"]) =>
-      place({
-        card,
-        lane,
-        at,
-        originalLane: cards.filter((c) => c.lane === card.lane).map(ticketRef),
-      }),
-    [cards, place],
+    (card: Card, lane: Lane, at?: Move["at"]) => place({ card, lane, at }),
+    [place],
   );
   const onEdit = useCallback(
-    (edit: Edit, card: string) =>
-      write({
-        at: { card },
-        changes: edit.changes,
-        done: t(edit.message, edit.params),
-        undo: () => edit.inverse,
-      }),
-    [write, t],
+    (edit: Edit, card: string) => write({ at: { card }, changes: edit.changes }),
+    [write],
   );
   const onLane = useCallback((card: Card, lane: Lane) => moveCard(card, lane), [moveCard]);
   const onPlace = useCallback(
@@ -451,20 +380,14 @@ export function RelationsView({ workspace }: { workspace: string }) {
       setReveal(made);
       return;
     }
-    const key = ticketRef(to);
     const madeChange = (patch: api.TicketPatch) => ({
       repo: ticket.repository,
       key: ticket.key,
       patch,
     });
     // The relation, then the new tickets it relates made ready.
-    const related = (changes: Change[], done: string) =>
-      write({
-        at: { card: made },
-        changes: [...changes, ...readied([ticket, to])],
-        done,
-        reveal: made,
-      });
+    const related = (changes: Change[]) =>
+      write({ at: { card: made }, changes: [...changes, ...readied([ticket, to])], reveal: made });
     if (adding.as === "parent") {
       // A parent made for a child keeps it where it was: under the child's parent, if it had one.
       const changes = [
@@ -473,17 +396,11 @@ export function RelationsView({ workspace }: { workspace: string }) {
       ];
       // Opened, so the child is seen in it.
       keepOpened(JSON.stringify([...open, made]));
-      related(changes, t("relations.createdParent", { parent: made, child: key }));
+      related(changes);
     } else if (adding.as === "child") {
-      related(
-        [madeChange({ parent: to.url })],
-        t("relations.createdChild", { child: made, parent: key }),
-      );
+      related([madeChange({ parent: to.url })]);
     } else {
-      related(
-        [madeChange({ add_blocked_by: [to.url] })],
-        t("relations.createdNext", { blocked: made, blocker: key }),
-      );
+      related([madeChange({ add_blocked_by: [to.url] })]);
     }
   };
   const onToggle = useCallback(
@@ -513,39 +430,15 @@ export function RelationsView({ workspace }: { workspace: string }) {
   if (boardQuery.isPending) return <Loading />;
   if (boardQuery.isError) return <ErrorMessage error={boardQuery.error} />;
 
-  const feedback = notice && (
-    <Group gap="xs">
-      {"error" in notice.result ? (
-        <ErrorMessage error={notice.result.error} />
-      ) : notice.result.tone === "error" ? (
-        <Refusal>{notice.result.text}</Refusal>
-      ) : (
-        <Notice>{notice.result.text}</Notice>
-      )}
-      {"undo" in notice.result && notice.result.undo && (
-        <Button
-          size="compact-sm"
-          variant="default"
-          disabled={relate.isPending || reorder.isPending || move.isPending || required.isFetching}
-          onClick={() => {
-            const changes = "undo" in notice.result ? (notice.result.undo?.(cards) ?? []) : [];
-            if (changes.length > 0) write({ at: notice.at, changes, done: t("relations.undone") });
-            else
-              setNotice({
-                at: notice.at,
-                result: {
-                  tone: "info",
-                  text: t("assignee" in notice.at ? "pickup.undoGone" : "board.undoGone"),
-                },
-              });
-          }}
-        >
-          {t("relations.undo")}
-        </Button>
-      )}
-    </Group>
-  );
-
+  const feedback =
+    notice &&
+    ("error" in notice.result ? (
+      <ErrorMessage error={notice.result.error} />
+    ) : notice.result.tone === "error" ? (
+      <Refusal>{notice.result.text}</Refusal>
+    ) : (
+      <Notice>{notice.result.text}</Notice>
+    ));
   return (
     <div className="workspace-fill">
       <Header
@@ -603,14 +496,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
               moving={move.isPending && move.variables ? ticketRef(move.variables.card) : null}
               editable={complete && !relate.isPending && !reorder.isPending && !move.isPending}
               feedback={
-                notice &&
-                "card" in notice.at &&
-                (!reveal ||
-                  notice.at.card !== reveal ||
-                  revealing ||
-                  notice.result.tone === "error")
-                  ? { card: notice.at.card, content: feedback }
-                  : null
+                notice && "card" in notice.at ? { card: notice.at.card, content: feedback } : null
               }
               onToggle={onToggle}
               onLane={onLane}

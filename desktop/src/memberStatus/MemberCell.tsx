@@ -1,4 +1,4 @@
-import { Button, Group, Stack, Text, Tooltip } from "@mantine/core";
+import { ActionIcon, Group, Stack, Text, Tooltip } from "@mantine/core";
 import type { TFunction } from "i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useId, useState, type CSSProperties, type ReactNode } from "react";
@@ -53,31 +53,35 @@ export function MemberCell({
   return (
     <>
       <div className="list-row member-status-cols member-status-row" role="row">
-        <Group role="rowheader" aria-label={name} gap="xs" wrap="nowrap" align="flex-start">
-          <MemberAvatar
-            name={name}
-            kind="agent"
-            size={32}
-            avatarUrl={memberAvatarUrl(member.person_id)}
-          />
-          <div className="member-status-info">
-            <Button
-              variant="default"
-              size="compact-xs"
-              className="list-line-group"
-              maw="100%"
+        <div role="rowheader" aria-label={name}>
+          <Group gap="xs" wrap="nowrap" align="flex-start">
+            {/* Only the mark opens the details: the row's other cells hold their own links. */}
+            <ActionIcon
+              size="sm"
+              mt={5}
+              aria-label={name}
               aria-expanded={expanded}
               aria-controls={detailsId}
               onClick={() => setExpanded(!expanded)}
             >
-              <span className="list-line">{name}</span>
               {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            </Button>
-            {agent && (
-              <Text size="xs" c="dimmed" truncate>
-                {agent}
-              </Text>
-            )}
+            </ActionIcon>
+            <MemberAvatar
+              name={name}
+              kind="agent"
+              size={32}
+              avatarUrl={memberAvatarUrl(member.person_id)}
+            />
+            <div className="member-status-info">
+              <span className="list-line">{name}</span>
+              {agent && (
+                <Text size="xs" c="dimmed" truncate>
+                  {agent}
+                </Text>
+              )}
+            </div>
+          </Group>
+          <div className="member-status-readings">
             {limit ? (
               <div role="status">
                 <StateBadge tone="warning" title={status}>
@@ -100,7 +104,7 @@ export function MemberCell({
               />
             )}
           </div>
-        </Group>
+        </div>
         {children}
       </div>
       <div className="member-status-details" role="row" hidden={!expanded} id={detailsId}>

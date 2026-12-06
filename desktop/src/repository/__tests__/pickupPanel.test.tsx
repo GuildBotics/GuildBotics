@@ -272,7 +272,7 @@ describe("pickup order", () => {
     expect(tagOf("4")).toHaveTextContent(/^4$/);
   });
 
-  it("puts a dragged row before another, bringing what it waits for along, and undoes it", async () => {
+  it("puts a dragged row before another, bringing what it waits for along, and says nothing", async () => {
     const user = userEvent.setup();
     const fake = await opened(user, "1", {
       "PUT /api/v1/repos/acme/demo/tickets/4/board": json(200, {}),
@@ -280,99 +280,20 @@ describe("pickup order", () => {
     });
     expect(within(rowOf("1")).getByText("Starts next")).toBeInTheDocument();
     dragRow("3", "1");
-    await within(panel() as HTMLElement).findByText(
-      "Changed the pickup order: acme/demo#3, with acme/demo#4 it waits for moved before it.",
+    await waitFor(() =>
+      expect(
+        fake.requests.filter((r) => r.method === "PUT").map((r) => [r.path.split("/")[7], r.body]),
+      ).toEqual([
+        ["4", { lane: "ready", before: "acme/demo#1" }],
+        ["3", { lane: "ready", before: "acme/demo#1" }],
+      ]),
     );
-    const puts = () =>
-      fake.requests.filter((r) => r.method === "PUT").map((r) => [r.path.split("/")[7], r.body]);
-    expect(puts()).toEqual([
-      ["4", { lane: "ready", before: "acme/demo#1" }],
-      ["3", { lane: "ready", before: "acme/demo#1" }],
-    ]);
-
-    await user.click(within(panel() as HTMLElement).getByRole("button", { name: "Undo" }));
-    await within(panel() as HTMLElement).findByText("Undone.");
-    // Bottom up: #4 back before #5 (what followed it), then #3 before #4.
-    expect(puts().slice(2)).toEqual([
-      ["4", { lane: "ready", before: "acme/demo#5" }],
-      ["3", { lane: "ready", before: "acme/demo#4" }],
-    ]);
-  });
-
-  it("undoes against the board as it is when Undo is clicked", async () => {
-    const user = userEvent.setup();
-    // Once written, #5 (what followed #4) and #3 (moved) are started before Undo is clicked.
-    let written = false;
-    const started = CARDS.map((c) =>
-      c.key === "5" || c.key === "3" ? { ...c, lane: "in_progress" as const } : c,
-    );
-    const put = () => {
-      written = true;
-      return json(200, {});
-    };
-    const fake = await opened(user, "1", {
-      "PUT /api/v1/repos/acme/demo/tickets/4/board": put,
-      "PUT /api/v1/repos/acme/demo/tickets/3/board": put,
-      "GET /api/v1/workspaces/acme/board/cards": (req) => {
-        const board = written ? started : CARDS;
-        return json(200, {
-          items: req.search.includes("lane=ready")
-            ? board.filter((c) => c.lane === "ready").map((c) => ({ ...c, comments: [] }))
-            : board,
-          next_cursor: null,
-        });
-      },
-    });
-    dragRow("3", "1");
-    await screen.findByText(
-      "Changed the pickup order: acme/demo#3, with acme/demo#4 it waits for moved before it.",
-    );
-    await waitFor(() => expect(tagOf("3")).not.toBeInTheDocument());
-
-    await user.click(screen.getByRole("button", { name: "Undo" }));
-    await screen.findByText("Undone.");
-    // #4 goes before #6, the next still in Ready; #3, started, stays in progress.
-    expect(
-      fake.requests
-        .filter((r) => r.method === "PUT")
-        .slice(2)
-        .map((r) => [r.path.split("/")[7], r.body]),
-    ).toEqual([["4", { lane: "ready", before: "acme/demo#6" }]]);
-  });
-
-  it("says there is nothing to put back when every moved ticket has left Ready", async () => {
-    const user = userEvent.setup();
-    let written = false;
-    const started = CARDS.map((c) => (c.key === "1" ? { ...c, lane: "in_progress" as const } : c));
-    const fake = await opened(user, "1", {
-      "PUT /api/v1/repos/acme/demo/tickets/1/board": () => {
-        written = true;
-        return json(200, {});
-      },
-      "GET /api/v1/workspaces/acme/board/cards": (req) => {
-        const board = written ? started : CARDS;
-        return json(200, {
-          items: req.search.includes("lane=ready")
-            ? board.filter((c) => c.lane === "ready").map((c) => ({ ...c, comments: [] }))
-            : board,
-          next_cursor: null,
-        });
-      },
-    });
-    for (const key of ["1", "6"])
-      rowOf(key).getBoundingClientRect = () => new DOMRect(0, 0, 300, 40);
-    fireEvent.dragStart(rowOf("1"), { dataTransfer: dataTransfer() });
-    dragAt("dragover", rowOf("6"), 35);
-    dragAt("drop", rowOf("6"), 35);
-    await screen.findByText("Changed the pickup order: acme/demo#1.");
-    await waitFor(() => expect(tagOf("1")).not.toBeInTheDocument());
-    await user.click(screen.getByRole("button", { name: "Undo" }));
-    expect(
-      await screen.findByText(
-        "The moved tickets have all left the Ready lane meanwhile: there is nothing to put back.",
-      ),
-    ).toBeInTheDocument();
-    expect(fake.requests.filter((r) => r.method === "PUT")).toHaveLength(1);
+    // Settled: the rows can be dragged again, and the panel says nothing of the change.
+    await waitFor(() => expect(rowOf("1")).toHaveAttribute("draggable", "true"));
+    expect(within(panel() as HTMLElement).queryByRole("status")).not.toBeInTheDocument();
+    expect(within(panel() as HTMLElement).queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Changed the pickup order/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
   });
 
   it("puts a row dropped below the last after the last row only", async () => {
@@ -397,27 +318,30 @@ describe("pickup order", () => {
     expect(tagOf("4")).toHaveTextContent(/^3$/);
     expect(tagOf("1")).toHaveTextContent(/^5$/);
     dragAt("drop", rowOf("6"), 35);
-    await screen.findByText("Changed the pickup order: acme/demo#1.");
-    expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/1/board").map((r) => r.body)).toEqual(
-      [{ lane: "ready", after: "acme/demo#6" }],
+    await waitFor(() =>
+      expect(
+        fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/1/board").map((r) => r.body),
+      ).toEqual([{ lane: "ready", after: "acme/demo#6" }]),
     );
   });
 
-  it("stops at a refusal, says it, and leaves what was written undoable", async () => {
+  it("stops at a refusal and says it in the panel, offering no Undo for what was written", async () => {
     const user = userEvent.setup();
     const fake = await opened(user, "1", {
       "PUT /api/v1/repos/acme/demo/tickets/4/board": json(200, {}),
       "PUT /api/v1/repos/acme/demo/tickets/3/board": apiError(422, "invalid", "no"),
     });
     dragRow("3", "1");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not move acme/demo#3");
-    expect(fake.requests.filter((r) => r.method === "PUT")).toHaveLength(2);
-    await user.click(screen.getByRole("button", { name: "Undo" }));
-    await screen.findByText("Undone.");
-    expect(fake.requests.filter((r) => r.method === "PUT").at(-1)?.body).toEqual({
-      lane: "ready",
-      before: "acme/demo#5",
-    });
+    expect(await within(panel() as HTMLElement).findByRole("alert")).toHaveTextContent(
+      "Could not move acme/demo#3",
+    );
+    expect(
+      fake.requests.filter((r) => r.method === "PUT").map((r) => [r.path.split("/")[7], r.body]),
+    ).toEqual([
+      ["4", { lane: "ready", before: "acme/demo#1" }],
+      ["3", { lane: "ready", before: "acme/demo#1" }],
+    ]);
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
   });
 
   it("ends a move shown before it is written when the panel closes", async () => {
@@ -527,7 +451,7 @@ describe("pickup order", () => {
     expect(document.querySelector(".pickup-tag")).toBeNull();
   });
 
-  it("is reordered with the keyboard, and says so", async () => {
+  it("is reordered with the keyboard, announcing each step", async () => {
     const user = userEvent.setup();
     const fake = await opened(user, "1", {
       "PUT /api/v1/repos/acme/demo/tickets/4/board": json(200, {}),
@@ -553,9 +477,10 @@ describe("pickup order", () => {
     rowOf("4").focus();
     await user.keyboard(" {ArrowUp} ");
     expect(screen.getByText("acme/demo#4 dropped at number 3 of 5.")).toBeInTheDocument();
-    await screen.findByText("Changed the pickup order: acme/demo#4.");
-    expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/4/board").map((r) => r.body)).toEqual(
-      [{ lane: "ready", before: "acme/demo#3" }],
+    await waitFor(() =>
+      expect(
+        fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/4/board").map((r) => r.body),
+      ).toEqual([{ lane: "ready", before: "acme/demo#3" }]),
     );
   });
 });

@@ -4,7 +4,6 @@ import {
   Badge,
   Button,
   Card,
-  CloseButton,
   Input,
   Text,
   createTheme,
@@ -59,7 +58,6 @@ const BADGE_COLORS: Record<string, ReturnType<typeof badgeColors>> = {
 };
 
 const OUTLINE_BADGE = badgeColors("transparent", "var(--color-text-muted)", "var(--color-border)");
-const OUTLINE_COLOR = "var(--color-text-muted)";
 
 const mantineColors = {
   "--mantine-color-dimmed": "var(--color-text-muted)",
@@ -91,16 +89,29 @@ export const theme = createTheme({
     },
   },
   variantColorResolver: (input) => {
-    if (input.variant !== "default") return defaultVariantColorsResolver(input);
     const danger = input.color === "danger";
-    const color = danger ? "var(--color-danger-text)" : "var(--color-text-main)";
-    return {
-      background: "transparent",
-      color,
-      border: `1px solid ${danger ? color : OUTLINE_COLOR}`,
-      hover: danger ? "var(--color-danger-bg)" : "var(--color-bg-hover)",
-      hoverColor: color,
-    };
+    if (input.variant === "default") {
+      const color = danger ? "var(--color-danger-text)" : "var(--color-text-main)";
+      return {
+        background: "transparent",
+        color,
+        border: `1px solid ${danger ? color : "var(--mantine-color-default-border)"}`,
+        hover: danger ? "var(--color-danger-bg)" : "var(--color-bg-hover)",
+        hoverColor: color,
+      };
+    }
+    // An icon-only control: its icon shows the action, and the hover background shows it can be pressed.
+    if (input.variant === "subtle") {
+      const tone = danger ? "danger" : input.color === "success" ? "success" : undefined;
+      return {
+        background: "transparent",
+        color: tone ? `var(--color-${tone}-text)` : "var(--color-text-subtle)",
+        border: "1px solid transparent",
+        hover: danger ? "var(--color-danger-bg)" : "var(--color-bg-hover)",
+        hoverColor: tone ? `var(--color-${tone}-text)` : "var(--color-text-main)",
+      };
+    }
+    return defaultVariantColorsResolver(input);
   },
   colors: {
     neutral: [
@@ -235,17 +246,14 @@ export const theme = createTheme({
         root:
           variant === "filled" && !color
             ? {
-                "--button-bg": "var(--color-primary-button-bg)",
-                "--button-hover": "var(--color-primary-button-hover)",
-                "--button-color": "var(--color-primary-button-text)",
-                "--button-hover-color": "var(--color-primary-button-text)",
+                "--button-bg": "var(--color-primary-fill)",
+                "--button-hover": "var(--color-primary-fill-hover)",
+                "--button-color": "var(--mantine-color-white)",
+                "--button-hover-color": "var(--mantine-color-white)",
               }
             : {},
       }),
     }),
-    ActionIcon: ActionIcon.extend({ defaultProps: { variant: "default" } }),
-    CloseButton: CloseButton.extend({
-      styles: { root: { borderWidth: 1, borderStyle: "solid", borderColor: OUTLINE_COLOR } },
-    }),
+    ActionIcon: ActionIcon.extend({ defaultProps: { variant: "subtle" } }),
   },
 });

@@ -498,7 +498,7 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
       if (directory && width === 1024) {
         const session = await page.context().newCDPSession(page);
         try {
-          for (const type of ["protanopia", "deuteranopia", "achromatopsia"] as const) {
+          for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
             await session.send("Emulation.setEmulatedVisionDeficiency", { type });
             await capture("member-status", width, colorScheme, `-${type}`);
           }
@@ -577,7 +577,7 @@ test("keeps warning feedback, page recovery, and entry guidance readable", async
         if (name === "shell-warnings-not-found" && width === 1024) {
           const session = await target.context().newCDPSession(target);
           try {
-            for (const type of ["protanopia", "deuteranopia", "achromatopsia"] as const) {
+            for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
               await session.send("Emulation.setEmulatedVisionDeficiency", { type });
               await screenshot(`-${type}`);
             }
@@ -693,7 +693,10 @@ test("keeps warning feedback, page recovery, and entry guidance readable", async
   await expect(band).toBeVisible();
   await band.getByRole("button", { name: "Run diagnostics" }).click();
   await expect(band.getByRole("status")).toHaveText("Diagnostics completed successfully.");
-  await band.getByRole("button", { name: "Close" }).click();
+  const close = band.getByRole("button", { name: "Close" });
+  // An icon-only action: no border, a background on hover.
+  await expect(close).toHaveCSS("border-top-style", "none");
+  await close.click();
   await expect(band.getByText("Could not dismiss this warning. Try again.")).toBeVisible();
   await capture(page, "shell-warnings-not-found");
 
@@ -716,6 +719,8 @@ test("keeps warning feedback, page recovery, and entry guidance readable", async
   await expect(selectedPage).toHaveCSS("box-shadow", sectionAppearance.boxShadow);
   await expect(selectedPage).toHaveCSS("font-weight", "400");
   await expect(selectedSection).toHaveCSS("font-weight", "400");
+  await expect(selectedPage).toHaveCSS("font-size", "16px");
+  await expect(selectedSection).toHaveCSS("font-size", "16px");
   if (directory) await capture(page, "shell-settings");
 
   const entry = await browser.newPage({ baseURL });

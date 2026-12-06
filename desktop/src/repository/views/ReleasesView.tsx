@@ -204,7 +204,7 @@ function PointMark({ repo, point }: { repo: string; point: ReleasePoint }) {
       {point.notes.length > 0 && (
         <Popover position="bottom-start" trapFocus returnFocus>
           <Popover.Target>
-            <ActionIcon size="sm" variant="default" aria-label={t("release.pointDetails")}>
+            <ActionIcon size="sm" aria-label={t("release.pointDetails")}>
               <Info size={14} />
             </ActionIcon>
           </Popover.Target>

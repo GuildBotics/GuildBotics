@@ -57,7 +57,6 @@ export function TicketComment({
         !editing && (
           <Group gap={4} ml="auto">
             <ActionIcon
-              variant="default"
               color="gray"
               aria-label={t("comment.edit")}
               disabled={change.isPending}
@@ -69,7 +68,6 @@ export function TicketComment({
               <Pencil size={16} />
             </ActionIcon>
             <ActionIcon
-              variant="default"
               color="danger"
               aria-label={t("comment.delete")}
               disabled={change.isPending}

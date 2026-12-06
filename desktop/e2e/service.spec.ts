@@ -319,6 +319,10 @@ async function captureScreens(
           await expect(page.getByText("0 / 2 open PRs", { exact: true })).toBeVisible();
           await expect(page.getByRole("meter")).toHaveCount(1);
           await expect(page.getByRole("meter", { name: /85%/ })).toBeVisible();
+          // The row itself does nothing when pressed, so it keeps its background on hover.
+          const memberRow = page.locator(".member-status-row").first();
+          await memberRow.hover();
+          await expect(memberRow).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
         }
         await expect
           .poll(() => page.locator(".workspace").evaluate((el) => el.scrollWidth - el.clientWidth))

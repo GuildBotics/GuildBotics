@@ -60,7 +60,7 @@ function RailMenu({
     <Menu position="right-start">
       <Tooltip label={label} position="right">
         <Menu.Target>
-          <ActionIcon variant="default" size="lg" aria-label={label}>
+          <ActionIcon size="lg" aria-label={label}>
             {target}
           </ActionIcon>
         </Menu.Target>

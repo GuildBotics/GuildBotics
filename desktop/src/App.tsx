@@ -1514,7 +1514,6 @@ function MemoryEventsPanel({
             hasSearch ? (
               <ActionIcon
                 size="sm"
-                variant="default"
                 color="neutral"
                 aria-label={t("diagnostics.memory.searchClear")}
                 onClick={clearSearch}
@@ -1905,7 +1904,6 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
             searchInput || query || attrFilter ? (
               <ActionIcon
                 size="sm"
-                variant="default"
                 color="neutral"
                 aria-label={t("diagnostics.executions.searchClear")}
                 onClick={clearSearch}
@@ -2138,7 +2136,6 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
                               <Tooltip label={label} withArrow>
                                 <ActionIcon
                                   aria-label={label}
-                                  variant="default"
                                   size="sm"
                                   color={copied ? "success" : "neutral"}
                                   onClick={copy}

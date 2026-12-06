@@ -326,14 +326,37 @@ describe("task flow cards", () => {
     });
   });
 
-  it("shows a card's one assignee and clears it", async () => {
+  it("shows a card's assignee as a borderless avatar named on hover or focus, and clears it", async () => {
     const fake = fakeApi(
       flowRoutes({ "DELETE /api/v1/repos/acme/demo/tickets/1/assignee": json(200, {}) }),
     );
     const user = userEvent.setup();
     renderApp("/workspaces/acme/task-flow");
     const card1 = await screen.findByRole("article", { name: "acme/demo#1 Title of 1" });
-    expect(within(card1).getAllByText("Aiko", { exact: true })).toHaveLength(1);
+    // The card is narrow: the avatar alone, an icon-only control, with the name in its description.
+    expect(within(card1).queryByText("Aiko", { exact: true })).not.toBeInTheDocument();
+    const assigned = within(card1).getByRole("button", {
+      name: "Assignee of acme/demo#1: Aiko — click to change",
+    });
+    expect(assigned).toHaveClass("mantine-ActionIcon-root");
+    expect(assigned).not.toHaveClass("card-control");
+    // The name shows on keyboard focus as well as on hover.
+    await user.tab();
+    while (document.activeElement !== assigned) await user.tab();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Aiko");
+    // The open menu belongs to the avatar's own button.
+    await user.keyboard("{Enter}");
+    await screen.findByRole("menu");
+    expect(
+      within(card1).getByRole("button", {
+        name: "Assignee of acme/demo#1: Aiko — click to change",
+      }),
+    ).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard("{Escape}");
+    // With no one assigned, the card still says so in words, as a bordered control.
+    expect(
+      screen.getByRole("button", { name: "Assignee of acme/web#2: Unassigned — click to change" }),
+    ).toHaveClass("card-control");
 
     await pickFromMenu(user, "Assignee of acme/demo#1: Aiko — click to change", "No one");
 

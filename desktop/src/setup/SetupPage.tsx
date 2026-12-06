@@ -1274,7 +1274,6 @@ function IntelligenceSection({
                 <Popover position="bottom" withArrow shadow="md" trapFocus>
                   <Popover.Target>
                     <ActionIcon
-                      variant="default"
                       color="neutral"
                       size="sm"
                       aria-label={t("setup.intelligence.apiKeyButtonLabel", {
@@ -2491,12 +2490,7 @@ function IntelligenceEditor({
           />
         )}
         {assignment && !isBrainFeatureLocked(name) ? (
-          <ActionIcon
-            color="danger"
-            variant="default"
-            onClick={() => handleDeleteBrain(index)}
-            mb="xs"
-          >
+          <ActionIcon color="danger" onClick={() => handleDeleteBrain(index)} mb="xs">
             <Trash2 size={16} />
           </ActionIcon>
         ) : (
@@ -2663,7 +2657,6 @@ function IntelligenceEditor({
                             {!isModelSlotLocked(slotKey) ? (
                               <ActionIcon
                                 color="danger"
-                                variant="default"
                                 onClick={() => handleDeleteLlmSlot(slotKey)}
                                 mb="xs"
                               >
@@ -2757,7 +2750,6 @@ function IntelligenceEditor({
                               {!isCliSlotLocked(slotKey) ? (
                                 <ActionIcon
                                   color="danger"
-                                  variant="default"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     handleDeleteCliSlot(slotKey);
@@ -3660,7 +3652,6 @@ function MembersSection({
                   aria-label={t("setup.members.chatChannelRemove")}
                   color="danger"
                   mt={25}
-                  variant="default"
                   onClick={() => removeChatChannel(index)}
                 >
                   <Trash2 size={16} />
@@ -4815,7 +4806,6 @@ function PatrolSettingsEditor({
                     <ActionIcon
                       aria-label={t("setup.members.patrol.removeSchedule")}
                       color="danger"
-                      variant="default"
                       onClick={() =>
                         onScheduledCommandsChange(
                           scheduledCommands.filter((command) => command.id !== draft.id),
@@ -5055,7 +5045,6 @@ function CommandOptionSummary({ option }: { option: CommandOption }) {
           <ActionIcon
             aria-label={t("commands.copyScriptPath")}
             size="sm"
-            variant="default"
             onClick={() => void navigator.clipboard?.writeText(option.path).catch(console.error)}
           >
             <Copy size={14} />
@@ -5420,7 +5409,7 @@ function DefaultableLabel({
         ) : null}
       </Text>
       <Tooltip label={tooltip} withArrow>
-        <ActionIcon variant="default" size="sm" onClick={onApply} aria-label={tooltip}>
+        <ActionIcon size="sm" onClick={onApply} aria-label={tooltip}>
           <WandSparkles size={14} />
         </ActionIcon>
       </Tooltip>

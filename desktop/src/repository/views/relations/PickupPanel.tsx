@@ -18,13 +18,12 @@ import { ticketRef, type Card } from "../../api/types";
 import { type Translate, useT } from "../../i18n";
 import { arrange, nextPickup, stepped, type PickupRow, type Stuck } from "./pickup";
 
-/** A row being moved: the order it started from, where it would go, and the Ready lane then (for the undo). */
+/** A row being moved: the order it started from, and where it would go. */
 interface Moving {
   moved: string;
   start: string[];
   /** Just before which row it goes (null: last); undefined until it is moved, where it stays as it was. */
   before: string | null | undefined;
-  lane: string[];
   keyboard: boolean;
 }
 
@@ -34,12 +33,10 @@ const arranged = (m: Moving, cards: readonly Card[]) =>
     ? { order: m.start, group: [] }
     : arrange(m.start, m.moved, m.before, cards);
 
-/** A row put somewhere else: what moved, in which new order, and the Ready lane before. */
+/** A row put somewhere else: the new order, and the tickets moved together (`arrange`'s group). */
 export interface Drop {
-  moved: string;
   order: string[];
   group: string[];
-  lane: string[];
 }
 
 /** Why a ticket will not start: each ticket it waits for and what keeps that one. */
@@ -126,9 +123,7 @@ export function PickupPanel({
   }, [rows, moving]);
 
   const start = (moved: string, keyboard: boolean): Moving => {
-    const order = rows.map((r) => r.ref);
-    const lane = cards.filter((c) => c.state === "open" && c.lane === "ready").map(ticketRef);
-    return { moved, start: order, before: undefined, lane, keyboard };
+    return { moved, start: rows.map((r) => r.ref), before: undefined, keyboard };
   };
   const positionOf = (m: Moving) => {
     const order = arranged(m, cards).order;
@@ -148,7 +143,7 @@ export function PickupPanel({
     setMovingState(null);
     // Unchanged: nothing to write, and nothing to show but the order as it was.
     if (order.every((r, i) => r === m.start[i])) onPreview(null);
-    else onDrop({ moved: m.moved, order, group, lane: m.lane });
+    else onDrop({ order, group });
   };
   /** Moves the row being moved before another of the rows it started among (null: last). */
   const aim = (before: string | null) => {
@@ -210,7 +205,6 @@ export function PickupPanel({
         title={t("pickup.title")}
         action={
           <ActionIcon
-            variant="default"
             color="neutral"
             size="sm"
             aria-label={t("pickup.close")}
