@@ -1,4 +1,4 @@
-use gb_observability::{Diagnostics, SpanContext, Trace};
+use gb_observability::{Diagnostics, Trace};
 use serde_json::{Map, json};
 
 #[test]
@@ -33,22 +33,6 @@ fn joined_operations_share_trace_and_nested_spans_without_recording_boundaries()
     assert!(records[3]["span_id"].is_null());
     assert_eq!(records[1]["span"], "nested");
     assert_eq!(records[0]["attributes"], json!({"target.title":"work"}));
-
-    Trace::join(&store, owner.id())
-        .command("inspect")
-        .bind_span(SpanContext {
-            id: "remote-span".into(),
-            call_id: "remote-call".into(),
-            parent_id: Some("remote-parent".into()),
-            name: "remote".into(),
-        })
-        .event("span.finished", Map::new());
-    let detail = store.trace_detail(owner.id()).unwrap();
-    let remote = &detail["records"][4];
-    assert_eq!(remote["command"], "inspect");
-    assert_eq!(remote["span_id"], "remote-span");
-    assert_eq!(remote["call_id"], "remote-call");
-    assert_eq!(remote["parent_id"], "remote-parent");
 }
 
 #[tokio::test]

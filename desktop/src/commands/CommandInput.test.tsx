@@ -59,12 +59,10 @@ describe("CommandInput", () => {
     uploadMock
       .mockResolvedValueOnce({
         id: "upload-id",
-        path: "/in/a-notes.md",
         guest_path: "/in/a-notes.md",
       })
       .mockResolvedValueOnce({
         id: "upload-id",
-        path: "/in/b-shot.png",
         guest_path: "/in/b-shot.png",
       });
     renderInput("describe");
@@ -81,7 +79,7 @@ describe("CommandInput", () => {
   });
 
   it("refuses a dropped folder, asking for its server path, and still uploads the files", async () => {
-    uploadMock.mockResolvedValue({ id: "upload-id", path: "/in/a.md", guest_path: "/in/a.md" });
+    uploadMock.mockResolvedValue({ id: "upload-id", guest_path: "/in/a.md" });
     renderInput();
     const input = screen.getByRole("textbox", { name: t("commands.message") });
 
@@ -103,7 +101,6 @@ describe("CommandInput", () => {
 
   it("uploads a pasted image and appends the returned temporary path", async () => {
     uploadMock.mockResolvedValue({
-      path: "/workspace/.guildbotics/data/input.png",
       id: "upload-id",
       guest_path: "/workspace/.guildbotics/data/input.png",
     });

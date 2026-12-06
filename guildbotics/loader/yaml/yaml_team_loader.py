@@ -52,7 +52,6 @@ class YamlTeamLoader:
             person_secret_prefix(d.name)
         if participants:
             role_loader = YamlRoleLoader(project.get_language_code())
-            Person.DEFINED_ROLES = role_loader.load_all()
         for d in participants:
             identity_file = identity_members_dir() / d.name / IDENTITY_FILE
             if not identity_file.is_file():

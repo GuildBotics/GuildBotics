@@ -47,7 +47,6 @@ export function configStatus(overrides: Partial<ConfigStatus> = {}): ConfigStatu
     cwd: "/workspace",
     workspace: "/workspace",
     config_dir: "/workspace/.guildbotics/config",
-    project_file: "/workspace/.guildbotics/config/project.yml",
     project_file_exists: true,
     storage_dir: "/workspace/.guildbotics",
     ...overrides,
@@ -68,43 +67,32 @@ export function projectConfig(overrides: Partial<ProjectConfig> = {}): ProjectCo
   };
 }
 
-export function runtimeUnit(
-  target: "scheduler" | "events",
-  overrides: Partial<RuntimeUnitStatus> = {},
-): RuntimeUnitStatus {
+export function runtimeUnit(overrides: Partial<RuntimeUnitStatus> = {}): RuntimeUnitStatus {
   return {
-    target,
     state: "stopped",
     running: false,
     started_at: null,
-    stopped_at: null,
     error: null,
-    max_consecutive_errors: null,
-    routine_interval_minutes: null,
     active_member_count: 1,
     worker_count: 0,
     scheduled_source_enabled: null,
     routine_source_enabled: null,
     event_queue_source_enabled: null,
     subscription_count: 0,
-    listener_count: 0,
-    cycle_count: 0,
     cycle_failure_count: 0,
     events_drained_count: 0,
     events_auth_failed_count: 0,
     events_auth_failed_persons: [],
     events_missing_credential_count: 0,
     events_missing_credential_persons: [],
-    events_chat_provider: "",
-    member_routines: [],
     ...overrides,
   };
 }
 
 export function runtimeStatus(overrides: Partial<RuntimeStatus> = {}): RuntimeStatus {
   return {
-    scheduler: runtimeUnit("scheduler"),
-    events: runtimeUnit("events"),
+    scheduler: runtimeUnit(),
+    events: runtimeUnit(),
     has_active_work: false,
     ...overrides,
   };

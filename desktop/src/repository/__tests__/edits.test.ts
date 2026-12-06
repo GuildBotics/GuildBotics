@@ -9,7 +9,6 @@ const ref = (c: Card): TicketRef => ({
   key: c.key,
   title: c.title,
   state: c.state,
-  state_reason: null,
 });
 
 const url = (key: string) => `${window.location.origin}/workspaces/acme/repos/demo/tickets/${key}`;

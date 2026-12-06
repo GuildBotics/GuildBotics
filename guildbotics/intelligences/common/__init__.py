@@ -25,7 +25,6 @@ class AgentResponse(BaseModel):
         message (str): If status is 'done', a summary of the completed task. If 'asking', the question to the user.
     """
 
-    DONE: ClassVar[Literal["done"]] = "done"
     ASKING: ClassVar[Literal["asking"]] = "asking"
 
     status: Literal["done", "asking"] = Field(

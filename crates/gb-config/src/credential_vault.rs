@@ -345,10 +345,6 @@ impl<'a> Login<'a> {
         serde_json::from_slice(self.files.get(name).context("credential file missing")?)
             .context("credential file malformed")
     }
-    pub fn replace_json(&mut self, name: String, value: &serde_json::Value) -> anyhow::Result<()> {
-        self.files.insert(name, serde_json::to_vec(value)?);
-        checked(&self.files)
-    }
 }
 impl Drop for Login<'_> {
     fn drop(&mut self) {

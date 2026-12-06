@@ -18,9 +18,8 @@ const REPO: Repository = {
   path: "acme/demo",
   default_branch: "main",
   clone_url: "",
-  url: "",
   protected_branches: ["main"],
-  responder: { member: "aiko", chosen: false, automatic: "aiko" },
+  responder: { member: "aiko", chosen: false },
   required_approvals: 1,
   auto_land: false,
   hold_while_failing: false,
@@ -35,7 +34,7 @@ const REPO: Repository = {
     repository: "example/demo",
     url: "https://github.com/example/demo",
     reader: { member: "agent", chosen: false },
-    following: { tip: BASE, checked_at: null, followed_at: null, error: null, stopped: null },
+    following: { tip: BASE, checked_at: null, error: null, stopped: null },
   },
 };
 const PREVIEW = {
@@ -49,7 +48,7 @@ const PREVIEW = {
   login: "agent-bot",
 };
 function routes(l: Landing | null, extra: Parameters<typeof fakeApi>[0] = {}) {
-  const p = pull({ landing: l, author: "agent", approvals: 1 });
+  const p = pull({ landing: l, author: "agent" });
   return {
     "GET /api/v1/session": json(200, SESSION),
     "GET /api/v1/workspaces": json(200, {
@@ -116,7 +115,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
     const p = pull({
       landing: landing({ next, blockers }),
       unanswered: blockers.some((b) => b.code === "unanswered")
-        ? [{ kind: "comment", id: "question", author: "reviewer", url: "#question" }]
+        ? [{ kind: "comment", id: "question", author: "reviewer" }]
         : [],
     });
     const client = createQueryClient();
@@ -357,7 +356,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
           status: "completed",
           conclusion: "success",
           runner: null,
-          reused_from: { attempt_id: "previous", sha: BASE, url: "/previous", basis: "paths" },
+          reused_from: { attempt_id: "previous", sha: BASE, basis: "paths" },
         },
         ...(["paths", "post_merge"] as const).map((reason) => ({
           name: reason,
@@ -633,7 +632,6 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
     const l = landing({ next: "owner_publish" });
     const p = pull({
       landing: l,
-      approvals: 1,
       upstream: {
         provider: "github",
         repository: "example/demo",
@@ -641,9 +639,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
         number: 4,
         url: "https://host.test/pull/4",
         state: "open",
-        pushed: HEAD,
         host: "GitHub",
-        published_at: "now",
         stopped: "host refused",
         error: null,
         auto: false,

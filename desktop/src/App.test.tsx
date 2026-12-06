@@ -70,12 +70,12 @@ vi.mock("./api/client", async (importOriginal) => {
       default_person_id: "alice",
     })),
     getSchedulerStatus: vi.fn(async () => ({
-      scheduler: runtimeUnit("scheduler"),
-      events: runtimeUnit("events"),
+      scheduler: runtimeUnit(),
+      events: runtimeUnit(),
     })),
     startScheduler: vi.fn(async () => ({
-      scheduler: runtimeUnit("scheduler"),
-      events: runtimeUnit("events"),
+      scheduler: runtimeUnit(),
+      events: runtimeUnit(),
     })),
     getProjectConfig: vi.fn(async () => ({
       config_dir: "/workspace/.guildbotics/config",
@@ -242,7 +242,6 @@ describe("App", () => {
       cwd: "/exchange",
       workspace: null,
       config_dir: null,
-      project_file: null,
       project_file_exists: false,
       storage_dir: null,
       workspace_problem: "Workspace registry needs repair",
@@ -285,7 +284,6 @@ describe("App", () => {
       cwd: "/workspace",
       workspace: "/workspace",
       config_dir: "/workspace/.guildbotics/config",
-      project_file: "/workspace/.guildbotics/config/project.yml",
       project_file_exists: false,
       storage_dir: "/workspace/.guildbotics",
     });
@@ -303,8 +301,6 @@ describe("App", () => {
           id: "credential:slack:alice",
           code: "credential",
           severity: "critical",
-          opened_at: "2026-07-11T10:00:00+09:00",
-          updated_at: "2026-07-11T10:00:00+09:00",
           dismissible: true,
           occurrence_count: 1,
           person_id: "alice",
@@ -394,8 +390,6 @@ describe("App", () => {
           code: "agent_environment_tool_unavailable",
           severity: "warning",
           dismissible: false,
-          opened_at: "",
-          updated_at: "",
           occurrence_count: 1,
           person_id: "",
           command: "codex",
@@ -425,8 +419,6 @@ describe("App", () => {
             id: "runtime:events",
             code: "events_failed",
             severity: "critical",
-            opened_at: "",
-            updated_at: "",
             dismissible: true,
             occurrence_count: 1,
             person_id: "",
@@ -518,8 +510,6 @@ describe("App", () => {
           id: "agent-environment:device",
           code: "agent_environment_unavailable",
           severity: "warning",
-          opened_at: "",
-          updated_at: "",
           dismissible: true,
           occurrence_count: 1,
           person_id: "",
@@ -1026,7 +1016,7 @@ describe("recordAttributeRows", () => {
 
 describe("isStopTimeoutPending", () => {
   function unit(overrides: Partial<RuntimeUnitStatus>): RuntimeUnitStatus {
-    return { ...runtimeUnit("scheduler"), ...overrides };
+    return { ...runtimeUnit(), ...overrides };
   }
 
   it("is true when a failed unit is still running due to stop timeout", () => {

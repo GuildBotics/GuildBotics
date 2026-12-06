@@ -2892,7 +2892,6 @@ function MembersSection({
     name: string;
     person_type?: string;
     is_active: boolean;
-    roles: string[];
   }>;
   /** Whether `members` is still to be read. */
   teamPending: boolean;
@@ -3711,18 +3710,6 @@ function MembersSection({
     return request;
   };
 
-  /** The accounts as they follow what the save did with them. */
-  const settledAccounts = (failure?: unknown) =>
-    Object.fromEntries(
-      Object.entries(accounts).map(([name, form]) => {
-        const saved = PROVIDER_UIS[name]?.member?.saved;
-        return [
-          name,
-          saved ? saved(form, { failure, context: memberContext, queryClient, t }) : form,
-        ];
-      }),
-    );
-
   const handleSaveMember = async () => {
     if (!canSubmit || memberChanged || memberLoading) {
       return;
@@ -3742,7 +3729,6 @@ function MembersSection({
           body: composedRequest(request, memberRead),
         });
         memberWritten = true;
-        setAccounts(settledAccounts());
         if (!isHumanMember) {
           await memberIntelligenceSaveRef.current?.save?.();
         }
@@ -3754,13 +3740,7 @@ function MembersSection({
         joiningPersonId && memberRead ? composedRequest(request, memberRead) : request,
       );
       memberWritten = true;
-      // The added member's form is cleared by now; what its accounts do after
-      // a save still happens.
-      settledAccounts();
     } catch (error) {
-      if (!memberWritten) {
-        setAccounts(settledAccounts(error));
-      }
       if (isStaleConfigSave(error) && editingPersonId) {
         // Reload the member rather than resend this form: the input it holds
         // is what would have overwritten the change that arrived.

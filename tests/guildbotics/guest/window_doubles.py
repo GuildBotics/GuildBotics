@@ -15,12 +15,13 @@ from typing import Any
 import pytest
 from pydantic import TypeAdapter
 
-from guildbotics.guest import turn
+from guildbotics.guest import cli_agent, turn
 from guildbotics.guest.host_client import (
     HostClient,
 )
 from guildbotics.intelligences.agent_runtime.models import (
     AgentEvent,
+    CliAgentExecutionResult,
     ConversationKey,
     ConversationRecord,
     ResumePolicy,
@@ -115,10 +116,10 @@ class MemoryConversations:
         self.records = {}
 
     def load(self, key):
-        return self.records.get(key.stable_id)
+        return self.records.get(key)
 
     def save(self, record):
-        self.records[record.key.stable_id] = record
+        self.records[record.key] = record
 
     def resolve(self, key, policy, *, model=""):
         record = self.load(key)
@@ -138,3 +139,12 @@ class MemoryConversations:
         record.healthy = False
         record.rotation_reason = reason
         self.save(record)
+
+
+async def turn_result(
+    brain: cli_agent.CliAgentBrain, message: str, **kwargs: Any
+) -> CliAgentExecutionResult:
+    """What a turn of ``brain`` reached, as :meth:`CliAgentBrain.run` runs it
+    before it reads the answer or raises for a failure."""
+    records = cli_agent._TurnRecords(cli_agent.turn_window())
+    return await brain._run(message, kwargs, records)

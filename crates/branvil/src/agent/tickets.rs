@@ -11,9 +11,6 @@ impl TicketAgent {
         Box::pin(async move {
             self.fault("read", subject).await?;
             let c = read_conditions(resource, parameters, continuation)?;
-            if !resource.is_ticket_service() {
-                return Err(ServiceError::InvalidResource);
-            }
             let m = self.member().await?;
             if resource == Resource::TrackerTickets {
                 self.repository(subject)?;

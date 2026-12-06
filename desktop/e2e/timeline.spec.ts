@@ -19,8 +19,6 @@ for (const width of [1440, 1024]) {
     const start = at("07:50");
     const end = at("08:25");
     const timeline: TicketTimelineResponse = {
-      start,
-      end,
       summary: null,
       members: [
         { person_id: "demo-agent", name: "Demo Agent", person_type: "agent" },
@@ -31,9 +29,7 @@ for (const width of [1440, 1024]) {
           url: ticket,
           label: "#1",
           title: "Follow GitHub checks",
-          state: "closed",
           assignee_person_id: "demo-agent",
-          created_at: start,
           started_at: start,
           closed_at: at("08:22"),
           work: [
@@ -41,7 +37,6 @@ for (const width of [1440, 1024]) {
               trace_id: "talk",
               person_id: "demo-owner",
               mode: "interactive",
-              title: "Discuss the checks",
               started_at: start,
               ended_at: at("07:53"),
               outcome: null,
@@ -53,18 +48,12 @@ for (const width of [1440, 1024]) {
               url: pull,
               label: "!1",
               title: "Show GitHub checks",
-              state: "closed",
-              merged: true,
-              person_id: "demo-agent",
-              created_at: at("07:55"),
               merged_at: at("08:22"),
-              closed_at: at("08:22"),
               work: [
                 {
                   trace_id: "work",
                   person_id: "demo-agent",
                   mode: "workflow",
-                  title: "Run the tests",
                   started_at: at("07:53"),
                   ended_at: at("07:55"),
                   outcome: "done",
@@ -75,7 +64,6 @@ for (const width of [1440, 1024]) {
                   trace_id: "review",
                   person_id: "demo-owner",
                   mode: "workflow",
-                  title: "Review the changes",
                   started_at: at("07:59"),
                   ended_at: at("08:03"),
                   outcome: "done",
@@ -86,17 +74,14 @@ for (const width of [1440, 1024]) {
                   name: "test",
                   attempts: [
                     {
-                      id: "test-1",
                       job: "test",
                       sha: "abc",
-                      attempt: 1,
                       runner: "demo-runner",
                       status: "completed",
                       conclusion: "success",
                       created_at: at("07:55"),
                       started_at: at("07:55"),
                       finished_at: at("07:57"),
-                      url: `${repo}/jobs/test-1`,
                     },
                   ],
                 },
@@ -293,7 +278,6 @@ for (const width of [1440, 1024]) {
         repair: false,
         upstream_issue: null,
         lane: "in_progress",
-        rank: "0|a",
         labels: [],
         interactive: true,
         interactive_ancestor: null,
@@ -301,12 +285,9 @@ for (const width of [1440, 1024]) {
         children: [],
         blocked_by: [],
         blocks: [],
-        comments: [],
         pull_requests: [],
         assignee: null,
         created_at: start,
-        updated_at: end,
-        closed_at: null,
         revision: 1,
       };
       await page.route("**/board/cards?*", (route) =>

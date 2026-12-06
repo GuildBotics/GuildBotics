@@ -108,9 +108,6 @@ impl Chat<'_> {
             "next_cursor":page.cursor.unwrap_or_default(),"messages":events(page.events)}),
         )
     }
-    pub async fn inspect_thread(&self, reference: &Reference<'_>, limit: usize) -> Result<Value> {
-        self.inspect_thread_page(reference, limit, None).await
-    }
     pub async fn inspect_thread_page(
         &self,
         reference: &Reference<'_>,

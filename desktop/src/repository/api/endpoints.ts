@@ -14,7 +14,6 @@ import type {
   AccountCredential,
   Activity,
   Attachment,
-  Branch,
   Card,
   Checks,
   CiLimits,
@@ -44,7 +43,6 @@ import type {
   Session,
   TestFailure,
   Thread,
-  ThreadComment,
   Ticket,
   TicketLink,
   TokenInfo,
@@ -89,8 +87,6 @@ export const members = {
     request<Member>("DELETE", `/members/${enc(name)}/accounts/${enc(provider)}`),
 };
 
-export const me = () => get<Member>("/me");
-
 // Repositories ---------------------------------------------------------------
 
 export interface RepoPatch {
@@ -128,7 +124,6 @@ export const repos = {
       limit: 30,
     }),
 
-  branch: (repo: string, name: string) => get<Branch>(`/repos/${enc(repo)}/branches/${enc(name)}`),
   commit: (repo: string, sha: string) => get<Commit>(`/repos/${enc(repo)}/commits/${enc(sha)}`),
   verificationCommits: (repo: string, cursor?: string | null) =>
     get<Page<VerificationCommit>>(`/repos/${enc(repo)}/verification/commits`, {
@@ -181,7 +176,7 @@ export const tickets = {
   get: (repo: string, key: string) => get<Ticket>(ticketPath(repo, key)),
   delete: (repo: string, key: string) => request<void>("DELETE", ticketPath(repo, key)),
   update: (repo: string, key: string, body: TicketPatch) =>
-    request<{ ticket: Ticket; state_changed: boolean }>("PATCH", ticketPath(repo, key), { body }),
+    request<{ ticket: Ticket }>("PATCH", ticketPath(repo, key), { body }),
   comments: (repo: string, key: string) => getAll<Comment>(`${ticketPath(repo, key)}/comments`),
   addComment: (repo: string, key: string, body: string) =>
     create<Comment>(`${ticketPath(repo, key)}/comments`, { body }),
@@ -206,11 +201,7 @@ export const tickets = {
     request<Ticket>("DELETE", `${ticketPath(repo, key)}/assignee`),
   /** Moves the ticket to another repository of its workspace, under that repository's next number; its old URL keeps leading to it. */
   move: (repo: string, key: string, body: { repository: string; revision?: number }) =>
-    request<{ ticket: Ticket; removed_labels: string[] }>(
-      "PUT",
-      `${ticketPath(repo, key)}/repository`,
-      { body },
-    ),
+    request<{ ticket: Ticket }>("PUT", `${ticketPath(repo, key)}/repository`, { body }),
   /** Moves the ticket to a lane of its workspace's board; `before`/`after` name a card of the lane by its `ticketRef`. */
   place: (repo: string, key: string, body: { lane: Lane; before?: string; after?: string }) =>
     request<unknown>("PUT", `${ticketPath(repo, key)}/board`, { body }),
@@ -266,7 +257,7 @@ export const pulls = {
     base: string,
   ) => create<Review>(`${pullPath(repo, number)}/reviews`, { verdict, body, commit, base }),
   reply: (repo: string, number: number, threadId: string, body: string) =>
-    create<ThreadComment>(`${pullPath(repo, number)}/threads/${enc(threadId)}/replies`, { body }),
+    create<Comment>(`${pullPath(repo, number)}/threads/${enc(threadId)}/replies`, { body }),
   resolve: (repo: string, number: number, threadId: string, resolved: boolean) =>
     request<unknown>("PUT", `${pullPath(repo, number)}/threads/${enc(threadId)}/resolved`, {
       body: { resolved },

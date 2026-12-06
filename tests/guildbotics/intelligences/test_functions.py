@@ -183,7 +183,7 @@ async def test_get_content_variants(monkeypatch, fake_context, stub_brain):
     assert await f.get_content(ctx, "a", message="m") == {"k": 1}
 
     # get_content: response_class match -> returns instance
-    ar = AgentResponse(status=AgentResponse.DONE, message="ok")
+    ar = AgentResponse(status="done", message="ok")
     stub_brain("b", ar, response_class=AgentResponse)
     assert await f.get_content(ctx, "b", message="m") == ar
 

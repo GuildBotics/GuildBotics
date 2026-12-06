@@ -45,17 +45,18 @@ def isolate_i18n_state() -> Generator[None, None, None]:
         i18n.translations.container.update(translations_backup)
 
 
-def test_set_and_get_language_roundtrip() -> None:
-    """set_language updates locale and get_language returns it."""
+def test_set_language_updates_the_locale() -> None:
+    """set_language updates the locale translations are read in."""
+    import i18n  # type: ignore
+
     i18n_tool = _load_i18n_tool()
 
     # Set to a locale (may or may not exist in available_locales)
     i18n_tool.set_language("ja")
-    assert i18n_tool.get_language() == "ja"
+    assert i18n.get("locale") == "ja"
 
-    # Change to another locale and verify roundtrip
     i18n_tool.set_language("fr")
-    assert i18n_tool.get_language() == "fr"
+    assert i18n.get("locale") == "fr"
 
 
 def test_sets_fallback_to_english() -> None:

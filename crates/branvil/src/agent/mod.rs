@@ -165,7 +165,7 @@ impl TicketAgent {
         }
     }
     pub fn writable(&self, repo: &str) -> Result<(), ServiceError> {
-        self.scope.authorize(repo).map(|_| ()).inspect_err(|error| {
+        self.scope.authorize(repo).inspect_err(|error| {
             tracing::warn!(
                 provider = "branvil",
                 key = error.translation_key(),

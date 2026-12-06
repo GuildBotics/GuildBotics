@@ -23,7 +23,6 @@ function board(specs: Record<string, Spec>): Card[] {
       key,
       title: c.title,
       state: c.state,
-      state_reason: null,
     };
   };
   const loaded = (key: string) => cards.find((c) => c.key === key);
@@ -180,7 +179,7 @@ describe("relations graph", () => {
     Object.assign(
       cards.find((c) => c.key === "R")!,
       {
-        assignee: { name: "agent-one", assigned_at: "2026-10-14T10:00:00Z" },
+        assignee: { name: "agent-one" },
         labels: ["bug"],
         body: "Needle in the body",
         interactive: true,

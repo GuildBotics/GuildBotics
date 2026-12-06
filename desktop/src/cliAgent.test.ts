@@ -14,7 +14,6 @@ import type {
 
 describe("usageRefetchMs", () => {
   const usage = (overrides: Partial<CliAgentUsageResponse>): CliAgentUsageResponse => ({
-    agent: "codex",
     usage: null,
     check: { status: "succeeded", checked_at: "2026-09-22T03:00:00Z", trace_id: "" },
     refreshing: false,

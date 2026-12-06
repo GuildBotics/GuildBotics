@@ -1279,7 +1279,7 @@ mod tests {
         assert!(controller.execution.spawn(|_| async {}).is_err());
         release.cancel();
         task.await.unwrap();
-        while controller.execution.generation().id == generation.id {
+        while Arc::ptr_eq(&controller.execution.generation(), &generation) {
             tokio::task::yield_now().await;
         }
         assert!(
@@ -1315,7 +1315,7 @@ mod tests {
         release.cancel();
         task.await.unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while controller.execution.generation().id == generation.id {
+            while Arc::ptr_eq(&controller.execution.generation(), &generation) {
                 tokio::task::yield_now().await;
             }
         })
@@ -1338,7 +1338,7 @@ mod tests {
         let generation = execution.generation();
         let worker = Arc::new(NativeWorker {
             service: Default::default(),
-            service_instance_id: generation.id.clone(),
+            service_instance_id: "instance".into(),
             scheduler: Default::default(),
             quota: Arc::new(PullRequestQuota::new(
                 Settings::default().max_open_pull_requests,
@@ -1395,7 +1395,7 @@ mod tests {
         assert!(!manual.is_finished());
         assert!(!generation.cancelled.is_cancelled());
         assert!(execution.spawn(|_| async {}).unwrap().await.is_ok());
-        assert_eq!(execution.generation().id, generation.id);
+        assert!(Arc::ptr_eq(&execution.generation(), &generation));
         release.cancel();
         manual.await.unwrap();
     }
@@ -1431,7 +1431,7 @@ mod tests {
         .await
         .unwrap();
         assert_ne!(first.service_instance_id, second.service_instance_id);
-        assert_eq!(execution.generation().id, generation.id);
+        assert!(Arc::ptr_eq(&execution.generation(), &generation));
     }
 
     #[tokio::test]
@@ -1457,7 +1457,10 @@ mod tests {
         release.cancel();
         manual.await.unwrap();
         assert!(start.await.unwrap().is_err());
-        assert_ne!(controller.execution.generation().id, generation.id);
+        assert!(!Arc::ptr_eq(
+            &controller.execution.generation(),
+            &generation
+        ));
         assert!(!controller.execution.generation().draining.is_cancelled());
     }
 

@@ -58,12 +58,12 @@ describe("API client", () => {
   });
   it("sends the CSRF header on non-GET requests only, with same-origin credentials", async () => {
     const fake = fakeApi({
-      "GET /api/v1/me": json(200, { name: "owner" }),
+      "GET /api/v1/repos/acme/demo": json(200, { path: "acme/demo" }),
       "POST /api/v1/repos/acme/demo/tickets/1/comments": json(201, { id: "c1" }),
       "DELETE /api/v1/members/aiko/tokens/tok_1": { status: 204 },
     });
     setCsrfToken("csrf-xyz");
-    await api.me();
+    await api.repos.get("acme/demo");
     await api.tickets.addComment("acme/demo", "1", "hello");
     await api.members.revokeToken("aiko", "tok_1");
 

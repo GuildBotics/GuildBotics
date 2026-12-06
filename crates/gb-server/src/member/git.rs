@@ -1107,14 +1107,6 @@ impl Workspace<'_> {
     }
     /// Interactive clients exchange only history and identity metadata. The
     /// repo_path in a receipt is never opened by the host.
-    pub async fn client_git(
-        &self,
-        phase: &str,
-        data: Value,
-        incoming: Option<&[u8]>,
-    ) -> Result<(Value, Vec<u8>)> {
-        self.client_git_with(phase, data, incoming, &|| {}).await
-    }
     pub async fn client_git_with(
         &self,
         phase: &str,

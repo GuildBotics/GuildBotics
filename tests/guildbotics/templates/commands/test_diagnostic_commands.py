@@ -10,7 +10,6 @@ import pytest
 
 from guildbotics.commands.discovery import resolve_named_command
 from guildbotics.commands.errors import CommandError
-from guildbotics.commands.metadata import command_access
 from guildbotics.commands.runner import CommandRunner
 from guildbotics.guest.entry import _failure
 from guildbotics.intelligences.agent_runtime.models import (
@@ -20,6 +19,7 @@ from guildbotics.intelligences.agent_runtime.models import (
 from guildbotics.intelligences.agent_runtime.wire import CommandAccess
 from guildbotics.intelligences.common import MessageResponse
 from guildbotics.intelligences.troubleshooting import TroubleshootingResult
+from tests.guildbotics.command_metadata import declared_access
 from tests.guildbotics.templates.commands.assistant_doubles import (
     AgentContext,
     ScriptedAgent,
@@ -59,7 +59,7 @@ async def test_troubleshooting_is_one_read_only_resumable_turn(
     assert turn["execution"] == {"resume_policy": "auto"}
     assert turn["cwd"] == tmp_path / "work"
     path = resolve_named_command(AgentContext(brain), "assistants/troubleshoot")
-    assert command_access(path) == CommandAccess(
+    assert declared_access(path) == CommandAccess(
         read_only=True, inspects=frozenset({"diagnostics", "config"})
     )
 
@@ -93,7 +93,7 @@ async def test_cli_check_is_one_read_only_turn_and_preserves_tool_failure(
         )
     (turn,) = brain.turns
     assert turn["message"] == "Reply with exactly OK."
-    assert command_access(
+    assert declared_access(
         resolve_named_command(AgentContext(brain), "diagnostics/cli_agent")
     ) == CommandAccess(read_only=True)
 
@@ -121,6 +121,6 @@ async def test_llm_command_asks_the_members_model_for_one_minimal_request(
     assert json.loads(calls[0]["conversation_history"]) == [
         {"content": "Reply with exactly OK.", "author": "User", "author_type": "User"}
     ]
-    assert command_access(
+    assert declared_access(
         resolve_named_command(AgentContext(brain), "diagnostics/llm")
     ) == CommandAccess(read_only=True)

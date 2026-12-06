@@ -292,36 +292,6 @@ fn page(channel: &str, payload: Value) -> Result<ChatEventPage, ServiceError> {
     Ok(ChatEventPage { events, cursor })
 }
 impl ChatService for SlackChatService {
-    fn get_user_avatar_url<'a>(&'a self, user: &'a str) -> ServiceFuture<'a, String> {
-        Box::pin(async move {
-            let payload = self
-                .post("users.info", form(&[("user", user)]))
-                .await
-                .map_err(SlackFailure::port)?;
-            for key in ["image_512", "image_192", "image_72", "image_original"] {
-                let image = text(&payload["user"]["profile"], key);
-                if !image.is_empty() {
-                    return Ok(image.into());
-                }
-            }
-            Err(ServiceError::InvalidResult)
-        })
-    }
-    fn probe_read_scopes(&self) -> ServiceFuture<'_, ()> {
-        Box::pin(async move {
-            self.post(
-                "conversations.list",
-                form(&[
-                    ("limit", "1"),
-                    ("exclude_archived", "true"),
-                    ("types", "public_channel,private_channel"),
-                ]),
-            )
-            .await
-            .map(|_| ())
-            .map_err(SlackFailure::port)
-        })
-    }
     fn get_bot_identity(&self) -> ServiceFuture<'_, ChatIdentity> {
         Box::pin(async move {
             let p = self

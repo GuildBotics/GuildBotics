@@ -149,7 +149,7 @@ impl Probe {
         let diagnostics = Mutex::new(Vec::new());
         let result = tokio::time::timeout(
             Duration::from_secs(160),
-            runtime::run_private_session(
+            runtime::run_private_session_cancelled(
                 &plan.boot(&self.device.vm, &runtime_home),
                 &plan.process(),
                 &plan.injection,
@@ -159,6 +159,7 @@ impl Probe {
                     let remaining = 16_384_usize.saturating_sub(output.len());
                     output.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
                 },
+                std::future::pending(),
             ),
         )
         .await

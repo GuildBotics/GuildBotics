@@ -698,17 +698,6 @@ fn project_model_validation_defaults_and_kind_based_brains_round_trip() {
         assert!(error.is::<InvalidInput>(), "{error:#}");
         assert_eq!(bytes_under(&world.workspace()), before);
     }
-    let mapping = BrainMapping::from([(
-        "default".to_owned(),
-        Brain::AiCli {
-            cli_agent: "codex".into(),
-        },
-    )]);
-    world
-        .setup()
-        .save_brains(&mapping, &Revisions::new())
-        .unwrap();
-    assert_eq!(world.setup().read_brains().unwrap(), mapping);
 }
 
 #[test]

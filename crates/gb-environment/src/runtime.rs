@@ -2600,17 +2600,6 @@ mod volume_tests {
     }
 }
 
-/// Login/probe output reaches only the caller, never the host's logger. The
-/// microVM runtime still copies it into its exec log on the host's disk, so it
-/// must carry no credential.
-/// State mounts remain owned by the caller through shutdown and resealing.
-pub async fn run_private(boot: &Boot<'_>, process: &Process<'_>) -> Result<Ended, Failure> {
-    let sandbox = create_vm(boot, SCRATCH_MIB).await?;
-    let result = execute_private(&sandbox, process, |_| {}).await;
-    sandbox.close().await;
-    result
-}
-
 async fn execute_private(
     sandbox: &Sandbox,
     process: &Process<'_>,
@@ -3030,25 +3019,9 @@ async fn capture_files(
 /// Credentials enter the guest on standard input and leave it through file
 /// reads, neither of which the runtime records. Capture precedes shutdown
 /// even when the provider fails or reaches its time limit.
-pub async fn run_private_session(
-    boot: &Boot<'_>,
-    process: &Process<'_>,
-    files: &std::collections::BTreeMap<String, Vec<u8>>,
-    capture: &[String],
-    on_output: impl Fn(&[u8]) + Send + Sync,
-) -> Result<PrivateSession, Failure> {
-    private_session_inner(
-        boot,
-        process,
-        files,
-        capture,
-        on_output,
-        (false, None),
-        std::future::pending(),
-    )
-    .await
-}
-
+/// Login/probe output reaches only the caller, never the host's logger. The
+/// microVM runtime still copies it into its exec log on the host's disk, so it
+/// must carry no credential.
 pub async fn run_private_session_cancelled(
     boot: &Boot<'_>,
     process: &Process<'_>,

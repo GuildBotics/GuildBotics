@@ -114,11 +114,10 @@ async fn web_requests_and_metadata() {
     assert_eq!(calls[4].2["name"], "heart");
 }
 #[tokio::test]
-async fn channel_pagination_cache_and_narrow_scope_probe() {
+async fn channel_pagination_and_cache() {
     let http = MockHttp::with(vec![
         json!({"ok":true,"channels":[],"response_metadata":{"next_cursor":"two"}}),
         json!({"ok":true,"channels":[{"id":"C1","name":"dev","name_normalized":"dev-normalized"}]}),
-        json!({"ok":true}),
     ]);
     let chat = service(http.clone());
     assert_eq!(
@@ -136,11 +135,9 @@ async fn channel_pagination_cache_and_narrow_scope_probe() {
         Some("C1")
     );
     assert_eq!(chat.resolve_channel_id(" # ").await.unwrap(), None);
-    chat.probe_read_scopes().await.unwrap();
     let calls = http.calls.lock().unwrap();
-    assert_eq!(calls.len(), 3);
+    assert_eq!(calls.len(), 2);
     assert_eq!(calls[1].2["cursor"], "two");
-    assert_eq!(calls[2].2["limit"], "1");
 }
 #[tokio::test]
 async fn strict_answers_and_error_taxonomy() {
@@ -540,19 +537,6 @@ async fn socket_open_timeout_retries_and_stop_cancels_backoff() {
     tokio::time::advance(Duration::from_secs(20)).await;
     assert_eq!(http.0.load(Ordering::SeqCst), 2);
 }
-#[tokio::test]
-async fn avatar_prefers_largest_profile_image_and_requires_one() {
-    let chat = service(MockHttp::with(vec![
-        json!({"ok":true,"user":{"profile":{"image_512":"largest","image_72":"small"}}}),
-        json!({"ok":true,"user":{"profile":{}}}),
-    ]));
-    assert_eq!(chat.get_user_avatar_url("U1").await.unwrap(), "largest");
-    assert_eq!(
-        chat.get_user_avatar_url("U1").await,
-        Err(ServiceError::InvalidResult)
-    );
-}
-
 #[tokio::test]
 async fn credential_failure_observation_records_bot_checks_only() {
     let observations = Arc::new(Mutex::new(Vec::new()));

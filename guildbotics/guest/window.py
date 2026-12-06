@@ -20,7 +20,7 @@ from guildbotics.guest.host_client import HostClient
 from guildbotics.runtime.chat_service import ChatPostResult, ChatService
 from guildbotics.runtime.code_hosting_service import CodeHostingService
 from guildbotics.runtime.integration_factory import IntegrationFactory
-from guildbotics.runtime.port import ServiceError, WorkflowStatus
+from guildbotics.runtime.port import ServiceError
 from guildbotics.runtime.resources import RESOURCE_SUBJECTS, ReadPage, ReadSubject
 from guildbotics.runtime.ticket_service import TicketService
 from guildbotics.utils.i18n_tool import t
@@ -169,10 +169,7 @@ class WindowChatService(ChatService):
         text: str,
         *,
         thread_id: str | None = None,
-        status: WorkflowStatus | None = None,
     ) -> ChatPostResult:
-        if status is not None:
-            raise _unavailable("Posting a workflow status")
         where = ("reply", "--thread-id", thread_id) if thread_id else ("post",)
         posted = await self._member(
             *where, "--channel-id", channel_id, "--content-stdin", stdin=text
@@ -222,9 +219,3 @@ class WindowIntegrationFactory(IntegrationFactory):
         self, logger: Logger, person: Person, team: Team
     ) -> ChatService:
         return WindowChatService(self._client, person.person_id)
-
-
-def _unavailable(what: str) -> NotImplementedError:
-    return NotImplementedError(
-        f"{what} is not available inside a command's isolated environment."
-    )

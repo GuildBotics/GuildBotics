@@ -90,7 +90,7 @@ vi.mock("../api/client", async (importOriginal) => {
       images: [],
       problem: "",
     })),
-    saveDecisionCredential: vi.fn(async () => ({ state: "unverified" })),
+    saveDecisionCredential: vi.fn(async () => {}),
     addMemberConfig: vi.fn(async () => configWriteResponse()),
     getRegisteredWorkspaces: vi.fn(async () => ["/workspace", "/other-workspace"]),
     getServerMachineName: vi.fn(async () => "studio"),
@@ -585,7 +585,6 @@ describe("SetupPage", () => {
         cwd: "/empty-workspace",
         workspace: "/empty-workspace",
         config_dir: "/empty-workspace/.guildbotics/config",
-        project_file: "/empty-workspace/.guildbotics/config/team/project.yml",
         project_file_exists: false,
       }),
     );
@@ -661,7 +660,6 @@ describe("SetupPage", () => {
         cwd: "/empty-workspace",
         workspace: "/empty-workspace",
         config_dir: "/empty-workspace/.guildbotics/config",
-        project_file: "/empty-workspace/.guildbotics/config/team/project.yml",
         project_file_exists: false,
       }),
     );
@@ -732,7 +730,6 @@ describe("SetupPage", () => {
         cwd: "/empty-workspace",
         workspace: "/empty-workspace",
         config_dir: "/empty-workspace/.guildbotics/config",
-        project_file: "/empty-workspace/.guildbotics/config/team/project.yml",
         project_file_exists: false,
       }),
     );
@@ -745,7 +742,6 @@ describe("SetupPage", () => {
         cwd: "/configured-workspace",
         workspace: "/configured-workspace",
         config_dir: "/configured-workspace/.guildbotics/config",
-        project_file: "/configured-workspace/.guildbotics/config/team/project.yml",
         project_file_exists: true,
       }),
     );
@@ -756,9 +752,9 @@ describe("SetupPage", () => {
       }),
     );
     vi.mocked(getTeam).mockResolvedValueOnce({
-      project: { name: "Configured", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
-      members: [{ person_id: "bob", name: "Bob", is_active: true, roles: ["product"] }],
+      members: [{ person_id: "bob", name: "Bob", is_active: true }],
     });
 
     await openWorkspace(user, "/configured-workspace");
@@ -1329,7 +1325,6 @@ function environmentStatus(
   overrides: Partial<AgentEnvironmentStatusResponse> = {},
 ): AgentEnvironmentStatusResponse {
   return {
-    platform: "darwin",
     runtime: {
       available: true,
       reason: "",
@@ -1380,10 +1375,7 @@ function environmentStatus(
         problem: "No credentials are saved for Claude Code on this device.",
       },
     ],
-    problem: "",
-    problem_setting: "",
-    warning: "",
-    access: { documents: [], paths: [], denied: [], problem: "" },
+    access: { documents: [], paths: [], denied: [] },
     members: [],
     ...overrides,
   };
@@ -1393,13 +1385,11 @@ const PROVIDERS: ProviderOption[] = [
   {
     name: "branvil",
     title: "Branvil",
-    kinds: ["code_hosting_service", "ticket_service"],
     avatar: true,
   },
   {
     name: "slack",
     title: "Slack",
-    kinds: ["chat_service"],
     avatar: true,
   },
 ];
@@ -1429,7 +1419,6 @@ function memberConfig(): MemberConfig {
     chat_channel_participation: {},
     routine_commands: [],
     task_schedules: [],
-    participating: true,
   };
 }
 
@@ -1491,11 +1480,9 @@ function commandOption(overrides: Partial<CommandOption> = {}): CommandOption {
     command: "workflows/ticket_driven_workflow",
     label: "Ticket workflow",
     description: "",
-    category: "workflow",
     source: "template",
     path: "workflows/ticket_driven_workflow.md",
     arguments: [],
-    inputs: { defined_args: "auto", extra_args: "hidden", message: "optional" },
     requirements: [],
     ...overrides,
   };
@@ -1517,10 +1504,7 @@ function scenarioResponse(
   const checks = overrides.checks ?? [diagnosticCheck({ status: "ok", code: "config_load" })];
   return {
     ok: overrides.ok ?? true,
-    active_members: overrides.active_members ?? ["alice"],
     checks,
-    warnings: overrides.warnings ?? checks.filter((c) => c.status === "warning"),
-    errors: overrides.errors ?? checks.filter((c) => c.status === "error"),
   };
 }
 
@@ -2077,7 +2061,6 @@ function memberConfigDetail(overrides: Partial<MemberConfig> = {}): MemberConfig
     chat_channel_participation: {},
     routine_commands: [],
     task_schedules: [],
-    participating: true,
     ...overrides,
   };
 }
@@ -2509,7 +2492,7 @@ describe("MembersSection", () => {
       vi.mocked(getConfigStatus).mockResolvedValue(configStatus({ project_file_exists: true }));
       if (members) {
         vi.mocked(getTeam).mockResolvedValue({
-          project: { name: "Demo", language_code: "en", language_name: "English" },
+          project: { language_code: "en" },
           default_person_id: "",
           members: [...members],
         });
@@ -2629,7 +2612,7 @@ describe("MembersSection", () => {
 
   it("shows the add form when there are no members", async () => {
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -2652,11 +2635,11 @@ describe("MembersSection", () => {
 
   it("marks a member whose AI CLI slot cannot start on this device, with the reasons", async () => {
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [
-        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true, roles: [] },
-        { person_id: "kenji", name: "Kenji", person_type: "agent", is_active: true, roles: [] },
+        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true },
+        { person_id: "kenji", name: "Kenji", person_type: "agent", is_active: true },
       ],
     });
     vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(
@@ -2667,7 +2650,6 @@ describe("MembersSection", () => {
             slots: [
               {
                 slot: "default",
-                tool: "codex",
                 problems: [],
               },
             ],
@@ -2677,10 +2659,8 @@ describe("MembersSection", () => {
             slots: [
               {
                 slot: "default",
-                tool: "grok",
                 problems: [
                   {
-                    setting: "grants",
                     reason: "local path '/opt/nowhere' does not exist on this device",
                   },
                 ],
@@ -2704,12 +2684,12 @@ describe("MembersSection", () => {
 
   it("sorts members by name and shows the AI CLI tool badge only for agents", async () => {
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [
-        { person_id: "charlie", name: "Charlie", person_type: "agent", is_active: true, roles: [] },
-        { person_id: "bob", name: "Bob", person_type: "human", is_active: false, roles: [] },
-        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true, roles: [] },
+        { person_id: "charlie", name: "Charlie", person_type: "agent", is_active: true },
+        { person_id: "bob", name: "Bob", person_type: "human", is_active: false },
+        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true },
       ],
     });
     renderSetupPage("/setup?section=members");
@@ -2730,11 +2710,11 @@ describe("MembersSection", () => {
   it("saves the picked default executor and marks that member in the list", async () => {
     const user = userEvent.setup();
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "alice",
       members: [
-        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true, roles: [] },
-        { person_id: "charlie", name: "Charlie", person_type: "agent", is_active: true, roles: [] },
+        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true },
+        { person_id: "charlie", name: "Charlie", person_type: "agent", is_active: true },
       ],
     });
     renderSetupPage("/setup?section=members");
@@ -2749,12 +2729,12 @@ describe("MembersSection", () => {
 
   it("hides the default executor select when only one member can run commands", async () => {
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "alice",
       members: [
-        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true, roles: [] },
-        { person_id: "bob", name: "Bob", person_type: "human", is_active: false, roles: [] },
-        { person_id: "carol", name: "Carol", person_type: "agent", is_active: false, roles: [] },
+        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true },
+        { person_id: "bob", name: "Bob", person_type: "human", is_active: false },
+        { person_id: "carol", name: "Carol", person_type: "agent", is_active: false },
       ],
     });
     renderSetupPage("/setup?section=members");
@@ -2766,11 +2746,11 @@ describe("MembersSection", () => {
 
   it("keeps a deactivated default executor selectable so it can be changed", async () => {
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "carol",
       members: [
-        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true, roles: [] },
-        { person_id: "carol", name: "Carol", person_type: "agent", is_active: false, roles: [] },
+        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true },
+        { person_id: "carol", name: "Carol", person_type: "agent", is_active: false },
       ],
     });
     const user = userEvent.setup();
@@ -2785,7 +2765,7 @@ describe("MembersSection", () => {
   it("adds a member through addMemberConfig with the built payload", async () => {
     const user = userEvent.setup();
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -2815,7 +2795,7 @@ describe("MembersSection", () => {
   it("sends each provider's account and the neutral chat channels of a new agent", async () => {
     const user = userEvent.setup();
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -2849,7 +2829,7 @@ describe("MembersSection", () => {
       projectConfig({ services: { chat_service: { name: "slack" } } }),
     );
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -2865,7 +2845,7 @@ describe("MembersSection", () => {
       projectConfig({ services: { ticket_service: { name: "branvil" } } }),
     );
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -2884,7 +2864,7 @@ describe("MembersSection", () => {
     const saved = projectConfig({ services: {} });
     vi.mocked(getProjectConfig).mockResolvedValue(saved);
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -2916,7 +2896,7 @@ describe("MembersSection", () => {
       projectConfig({ services: { chat_service: { name: "local" } } }),
     );
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -2961,7 +2941,7 @@ describe("MembersSection", () => {
   it("marks the account tab and blocks saving while the account is incomplete", async () => {
     const user = userEvent.setup();
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -2993,7 +2973,7 @@ describe("MembersSection", () => {
       const user = userEvent.setup();
       vi.mocked(getProjectConfig).mockResolvedValue(projectConfig({ services }));
       vi.mocked(getTeam).mockResolvedValue({
-        project: { name: "Demo", language_code: "en", language_name: "English" },
+        project: { language_code: "en" },
         default_person_id: "",
         members: [],
       });
@@ -3013,7 +2993,7 @@ describe("MembersSection", () => {
     const user = userEvent.setup();
     vi.mocked(getRoutineCommandOptions).mockResolvedValue({ options: [], default_command: "" });
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -3029,7 +3009,7 @@ describe("MembersSection", () => {
   it("does not touch the Agent field when the saved member has no GitHub link", async () => {
     const user = userEvent.setup();
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -3043,7 +3023,7 @@ describe("MembersSection", () => {
 
   it("preselects patrol commands for a new agent when the project has a ticket service", async () => {
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -3098,13 +3078,12 @@ describe("MembersSection", () => {
   it("adds a member another workspace has, as its identity was read", async () => {
     const user = userEvent.setup();
     vi.mocked(listIdentities).mockResolvedValue([
-      { person_id: "bob", name: "Bob", person_type: "agent", participating: false },
+      { person_id: "bob", name: "Bob", participating: false },
     ]);
     vi.mocked(getMemberConfig).mockResolvedValue(
       memberConfigDetail({
         person_id: "bob",
         person_name: "Bob",
-        participating: false,
         revisions: { "team/members/bob/identity.yml": "rev-1" },
       }),
     );
@@ -3153,7 +3132,7 @@ describe("MembersSection", () => {
 
   it("offers no avatar import until the member is saved", async () => {
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -3169,7 +3148,7 @@ describe("MembersSection", () => {
   it("defaults a new member to registering a Slack app and can switch to an existing one", async () => {
     const user = userEvent.setup();
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -3216,7 +3195,7 @@ describe("MembersSection", () => {
   it("keeps the Slack registration name when moving between tabs", async () => {
     const user = userEvent.setup();
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -3233,11 +3212,11 @@ describe("MembersSection", () => {
 
   it("resets the Slack app registration panel when switching members", async () => {
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [
-        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true, roles: [] },
-        { person_id: "bob", name: "Bob", person_type: "agent", is_active: true, roles: [] },
+        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true },
+        { person_id: "bob", name: "Bob", person_type: "agent", is_active: true },
       ],
     });
     vi.mocked(getMemberConfig).mockImplementation(async (personId: string) =>
@@ -3284,7 +3263,7 @@ describe("MembersSection", () => {
     });
     const user = userEvent.setup();
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -3451,7 +3430,7 @@ describe("MembersSection", () => {
   it("loads saved members again after remounting first setup", async () => {
     vi.mocked(getConfigStatus).mockResolvedValue(configStatus({ project_file_exists: false }));
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [
         {
@@ -3459,7 +3438,6 @@ describe("MembersSection", () => {
           name: "Carol",
           person_type: "agent",
           is_active: true,
-          roles: ["product"],
         },
       ],
     });
@@ -3477,7 +3455,7 @@ describe("MembersSection", () => {
   it("locks human members inactive and uses Slack User ID settings", async () => {
     const user = userEvent.setup();
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -3529,7 +3507,7 @@ describe("MembersSection", () => {
   it("saves human members with agent execution settings cleared", async () => {
     const user = userEvent.setup();
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -3564,7 +3542,7 @@ describe("MembersSection", () => {
   it("validates Slack channels and tokens", async () => {
     const user = userEvent.setup();
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -3593,7 +3571,7 @@ describe("MembersSection", () => {
   it("applies and clears the character preset on the Basic tab", async () => {
     const user = userEvent.setup();
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -3615,7 +3593,7 @@ describe("MembersSection", () => {
   it("surfaces a roles loading error", async () => {
     vi.mocked(getRoleOptions).mockRejectedValue(new Error("roles down"));
     vi.mocked(getTeam).mockResolvedValue({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
+      project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
@@ -3629,7 +3607,6 @@ describe("MembersSection", () => {
     vi.mocked(getMemberConfig).mockResolvedValue(memberConfigDetail());
     vi.mocked(runScenarioDiagnostics).mockResolvedValue({
       ok: false,
-      active_members: ["alice"],
       checks: [
         {
           section: "github",
@@ -3641,8 +3618,6 @@ describe("MembersSection", () => {
           context: {},
         },
       ],
-      warnings: [],
-      errors: [],
     });
     renderSetupPage("/setup?section=members");
 

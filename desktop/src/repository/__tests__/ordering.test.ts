@@ -30,8 +30,8 @@ describe("card helpers", () => {
       state_reason: null,
     } as const;
     const cards = [
-      card("a", "ready", { assignee: { name: "aiko", assigned_at: "" } }),
-      card("y", "ready", { assignee: { name: "yuki", assigned_at: "" }, interactive: true }),
+      card("a", "ready", { assignee: { name: "aiko" } }),
+      card("y", "ready", { assignee: { name: "yuki" }, interactive: true }),
       card("n", "ready", { interactive_ancestor: parent }),
     ];
     const keys = (filter: typeof NO_FILTER) =>
@@ -51,11 +51,9 @@ describe("card helpers", () => {
     const base: Checks = {
       conflicts: [],
       head_sha: "",
-      base_sha: "",
       behind_by: 0,
       checks: [],
       checks_expected: true,
-      base_checks: 0,
       base_failure: null,
       required_names: [],
     };

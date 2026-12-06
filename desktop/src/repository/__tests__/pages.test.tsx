@@ -922,7 +922,7 @@ describe("pages", () => {
   });
 
   it("refreshes review status in the list after a pull event, preserving row navigation", async () => {
-    const pr = pull({ reviewers: [], review_states: [] });
+    const pr = pull({ review_states: [] });
     const fake = fakeApi({
       ...SHELL,
       "GET /api/v1/repos": page([repo("acme/demo")]),

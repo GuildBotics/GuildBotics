@@ -8,7 +8,6 @@ export type AccountView = {
 };
 
 export type SlackAppRegistrationStatus = {
-  app_name: string;
   registration_url: string;
   app_directory_url: string;
 };

@@ -36,7 +36,6 @@ describe("pull request list reviewers", () => {
   it("shows reviewer marks and the remaining count without reading activity", () => {
     const { container, fake } = renderReviewers(
       pull({
-        reviewers: [],
         review_states: [
           { member: "approved-agent", requested: false, verdict: "approve", outdated: false },
           { member: "comment-agent", requested: false, verdict: "comment", outdated: true },

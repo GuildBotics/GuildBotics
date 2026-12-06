@@ -156,7 +156,6 @@ fn python_device_key_is_reused_and_unavailable_keychain_leaves_no_records() {
     // Python stores exactly this base64 encoding of a 32-byte AES key.
     *fake.key.lock().unwrap() = Some(B64.encode([19; 32]));
     let store = store(dir.path(), &writes, &fake, Scope::Workspace);
-    store.ensure_initialized().unwrap();
     store.set("KEY", "synthetic-credential").unwrap();
     assert_eq!(fake.creates.load(Ordering::SeqCst), 0);
     assert_eq!(
@@ -169,7 +168,7 @@ fn python_device_key_is_reused_and_unavailable_keychain_leaves_no_records() {
     )
     .unwrap();
     *fake.unavailable.lock().unwrap() = true;
-    assert!(store.ensure_initialized().is_err());
+    assert!(store.set("KEY", "synthetic-credential").is_err());
     assert_eq!(
         fs::read(
             dir.path()
@@ -188,11 +187,11 @@ fn unreadable_indices_and_failed_record_write_are_not_an_empty_store() {
     let store = store(dir.path(), &writes, &fake, Scope::Workspace);
     let config = dir.path().join("workspace/.guildbotics/config");
     fs::create_dir_all(config.join("secrets.yml")).unwrap();
-    assert!(store.ensure_initialized().is_err());
+    assert!(store.set("KEY", "synthetic-credential").is_err());
     fs::remove_dir(config.join("secrets.yml")).unwrap();
     let local = dir.path().join("workspace/.guildbotics/local");
     fs::create_dir_all(local.join("secrets.json")).unwrap();
-    assert!(store.ensure_initialized().is_err());
+    assert!(store.set("KEY", "synthetic-credential").is_err());
     fs::remove_dir(local.join("secrets.json")).unwrap();
     fs::create_dir_all(local.join("secrets.enc.json")).unwrap();
     assert!(store.set("KEY", "synthetic-credential").is_err());

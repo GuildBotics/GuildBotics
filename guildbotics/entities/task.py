@@ -21,9 +21,6 @@ class Task(BaseModel):
 
     # Status constant definitions
     NEW: ClassVar[str] = "new"
-    READY: ClassVar[str] = "ready"
-    IN_PROGRESS: ClassVar[str] = "in_progress"
-    DONE: ClassVar[str] = "done"
 
     repair: bool = Field(
         default=False,
@@ -70,25 +67,6 @@ class Task(BaseModel):
         description="For a pull request whose awaited checks settled: the run "
         "that awaited them, whose work the task resumes.",
     )
-
-    def trace_attributes(self) -> dict[str, str]:
-        """Correlation attributes that name this ticket in diagnostics.
-
-        The patrol opens the run's trace with them and the ticket selector
-        sets them on a trace opened before selection, so the run names its
-        ticket / PR.
-        """
-        attributes = {
-            "target.kind": "pull_request" if self.pull_request_url else "ticket",
-            "target.provider": self.provider,
-            "target.label": self.label,
-        }
-        if self.title:
-            attributes["target.title"] = self.title
-        url = self.pull_request_url or self.url
-        if url:
-            attributes["target.url"] = url
-        return attributes
 
     def __lt__(self, other: Task) -> bool:
         """

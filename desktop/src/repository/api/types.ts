@@ -38,7 +38,6 @@ export const PROVIDERS = [{ name: "github", label: "GitHub" }] as const;
 
 export interface Session {
   me: Member;
-  csrf: string;
 }
 
 export interface TokenInfo {
@@ -49,17 +48,13 @@ export interface TokenInfo {
 }
 
 export interface IssuedToken {
-  id: string;
-  label: string;
   token: string;
-  created_at: string;
 }
 
 export interface Repository {
   path: string;
   default_branch: string;
   clone_url: string;
-  url: string;
   protected_branches: string[];
   /** The approvals a merge or a publish needs; 0 needs none. */
   required_approvals: number;
@@ -70,7 +65,7 @@ export interface Repository {
   review_rounds: number;
   /** Whether its CI jobs may reach public network destinations. */
   ci_network: boolean;
-  responder: { member: string; chosen: boolean; automatic: string };
+  responder: { member: string; chosen: boolean };
   /** The labels its tickets may carry. */
   labels: string[];
   /** The upstream host it follows and publishes to. */
@@ -91,7 +86,6 @@ export interface Upstream {
   following: {
     tip: string | null;
     checked_at: string | null;
-    followed_at: string | null;
     error: string | null;
     stopped: string | null;
   };
@@ -134,26 +128,15 @@ export interface Comment {
   meta: Record<string, unknown> | null;
   created_at: string;
   reactions: ReactionEntry[];
-  url: string;
 }
 
 /** An image attached to a repository's tickets; `url` is the same-origin path a ticket's Markdown shows it by. */
 export interface Attachment {
-  id: string;
-  name: string;
-  media_type: string;
-  size: number;
   url: string;
-  created_at: string;
-}
-
-export interface ThreadComment extends Comment {
-  reply_to_id?: string | null;
 }
 
 export interface Assignee {
   name: string;
-  assigned_at: string;
 }
 
 export interface Ticket {
@@ -177,7 +160,6 @@ export interface Ticket {
   upstream_issue: string | null;
   /** The lane on its workspace's board (every ticket is on it). */
   lane: Lane;
-  rank: string;
   /** The ticket this one is a part of: it completes only once its children are closed. */
   parent: TicketRef | null;
   children: TicketRef[];
@@ -186,8 +168,6 @@ export interface Ticket {
   /** The tickets this one must be closed before. */
   blocks: TicketRef[];
   created_at: string;
-  updated_at: string;
-  closed_at: string | null;
   revision: number;
 }
 
@@ -198,7 +178,6 @@ export interface TicketRef {
   key: string;
   title: string;
   state: "open" | "closed";
-  state_reason: "completed" | "not_planned" | null;
 }
 
 /**
@@ -214,12 +193,10 @@ export interface PullSummary {
   title: string;
   state: "open" | "closed";
   merged: boolean;
-  updated_at: string;
   closes?: boolean;
 }
 
 export interface Card extends Ticket {
-  comments: Comment[];
   pull_requests: PullSummary[];
 }
 
@@ -240,7 +217,6 @@ export interface Unanswered {
   kind: "comment" | "review" | "thread";
   id: string;
   author: string;
-  url: string;
 }
 
 export interface PublicPullText {
@@ -249,7 +225,6 @@ export interface PublicPullText {
 }
 
 export interface PullRequest {
-  repair: boolean;
   url: string;
   repository: string;
   number: number;
@@ -262,26 +237,17 @@ export interface PullRequest {
   draft: boolean;
   author: string;
   head: string;
-  head_repository: string;
   head_sha: string;
   base: string;
   base_sha: string;
-  reviewers: string[];
   /** Every member's part in the review, as the server decides it. */
   review_states: ReviewState[];
-  /** The members whose state approves: not requested again, `approve` on the current head. */
-  approvals: number;
   /** The statements that wait on the author's answer; none while the pull request awaits none (its author is the owner, or it links an interactive ticket). */
   unanswered: Unanswered[];
   tickets: TicketLink[];
-  labels: string[];
   changed_files: number;
-  ready_at: string | null;
   created_at: string;
   updated_at: string;
-  closed_at: string | null;
-  merged_at: string | null;
-  merge_sha: string | null;
   /** Set once published to the repository's upstream host. */
   upstream: Published | null;
   landing: Landing | null;
@@ -316,13 +282,6 @@ export interface LandingCondition {
   required?: number;
 }
 export interface Landing {
-  number: number;
-  head_sha: string;
-  base_sha: string;
-  conflicts: string[];
-  told: string[];
-  notified_at: string | null;
-  error: string | null;
   blockers: LandingCondition[];
   /** The conditions every pull is held to that this head meets, under their blocker codes. */
   met: LandingCondition[];
@@ -343,8 +302,6 @@ export interface Published {
   url: string | null;
   /** The host's state; `none` until a pull request is open there. */
   state: "none" | "open" | "closed" | "merged";
-  pushed: string | null;
-  published_at: string;
   error: string | null;
   /** Why sending the branch stopped; publishing again replaces what the host has. */
   stopped: string | null;
@@ -362,10 +319,6 @@ export interface Webhook {
 
 /** What publishing would post. */
 export interface PublishPreview {
-  host: string;
-  repository: string;
-  head: string;
-  base: string;
   title: string;
   body: string;
   account: string;
@@ -390,7 +343,6 @@ export interface Review {
   body: string;
   commit: string;
   submitted_at: string;
-  reply_only?: boolean;
   reactions: ReactionEntry[];
 }
 
@@ -401,16 +353,12 @@ export interface Thread {
   path: string;
   line: number;
   side: "LEFT" | "RIGHT";
-  start_line?: number | null;
-  start_side?: "LEFT" | "RIGHT" | null;
-  commit?: string;
-  comments: ThreadComment[];
+  comments: Comment[];
 }
 
 export interface Activity {
   comments: Comment[];
   reviews: Review[];
-  threads: Thread[];
 }
 
 export interface FileChange {
@@ -429,7 +377,6 @@ export type CheckConclusion =
 
 export interface ReusedFrom {
   attempt_id: string;
-  url: string;
   sha: string;
   /** `tree`: the source's commit has the same tree; `paths`: only the job's `paths` have the same contents. */
   basis: "tree" | "paths";
@@ -472,8 +419,6 @@ type RetryWait =
 
 export interface Check {
   runner_recovery?: RunnerRecovery | null;
-  retry_decision?: RetryDecision | null;
-  retry_wait?: RetryWait | null;
   path_skip?: PathSkip | null;
   name: string;
   status: CheckStatus;
@@ -484,7 +429,6 @@ export interface Check {
   details_url?: string;
   details?: string;
   ci_disabled_runners?: string[];
-  artifact_names?: string[];
   reused_from?: ReusedFrom;
   started_at?: string;
   finished_at?: string;
@@ -502,7 +446,6 @@ export interface MergeChecks {
   source: "merge" | "publication" | "upstream_merge";
   required_checks: "passed" | "running" | "failed";
   head_sha: string;
-  base_sha: string;
   checks: Pick<Check, "name" | "status" | "conclusion" | "attempt_id" | "attempt" | "path_skip">[];
 }
 
@@ -518,15 +461,13 @@ export interface PostMergeChecks extends CheckSet {
 export interface Checks extends CheckSet {
   conflicts: string[] | null;
   head_sha: string;
-  base_sha: string;
   /** null when a branch is gone. */
   behind_by: number | null;
-  base_checks: number;
   base_failure: {
     branch: string;
     sha: string;
-    failed_jobs: { name: string; attempt_id: string | null; details: string | null }[];
-    repair: { number: number; assignee: string | null; url: string } | null;
+    failed_jobs: { name: string; attempt_id: string | null }[];
+    repair: { number: number } | null;
   } | null;
   /** What the pull request's base requires of this head. */
   required_names: string[];
@@ -536,13 +477,7 @@ export interface Checks extends CheckSet {
 
 export interface CommitChecks extends CheckSet {
   sha: string;
-  run_registered: boolean;
   verification?: CommitVerification;
-}
-
-export interface Branch {
-  name: string;
-  sha: string;
 }
 
 export type TestFailure = {
@@ -618,7 +553,7 @@ export interface Job {
 export type JobAttempt = Pick<
   Job,
   "id" | "attempt" | "runner" | "status" | "conclusion" | "started_at" | "finished_at"
-> & { url: string };
+>;
 
 export interface JobLog {
   log: string;
@@ -635,14 +570,13 @@ export interface Diagnostics {
     detail: string;
     version_mismatch?: RunnerVersionMismatch | null;
   };
-  upstream?: { state: string; problems?: { repository: string; problem: string }[] };
+  upstream?: { problems?: { repository: string; problem: string }[] };
 }
 
 /** The CI runner, its executor, job limits, and image cache, as `/admin/ci` shows them to the owner. */
 export interface CiSettings {
   runner: {
     state: "ready" | "no_runner" | "executor_unavailable" | "stopping" | "disabled";
-    detail: string;
     absent_secs: number;
     stopping_until: string | null;
     version_mismatch?: RunnerVersionMismatch | null;
@@ -655,7 +589,6 @@ export interface CiSettings {
     /** The image cache. */
     home: string;
   };
-  limits: CiLimits;
   images: {
     /** Why the cache could not be read, or null. */
     error: string | null;
@@ -699,7 +632,6 @@ export interface CiRunner {
     logical_cpus: number;
     total_memory_mib: number;
     available_memory_mib: number;
-    commit?: { available_mib: number };
   } | null;
   resource_wait: ({ attempt_id: string; repo: string; job: string } & ResourceShortfall) | null;
   missing_images: string[] | null;
@@ -742,12 +674,10 @@ export interface MissingImage {
 }
 
 export interface ImageOperation {
-  kind: "pull" | "load";
   /** The reference pulled or the path loaded. */
   target: string;
   state: "running" | "succeeded" | "failed";
   detail: string | null;
-  started_at: string;
   finished_at: string | null;
   /** The images the operation brought, also those already in the cache. */
   loaded: { reference: string }[];

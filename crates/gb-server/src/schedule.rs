@@ -61,10 +61,6 @@ impl ScheduledCommand {
         })
     }
 
-    pub fn due_at(&self) -> NaiveDateTime {
-        self.due
-    }
-
     pub fn should_run(&mut self, now: NaiveDateTime) -> anyhow::Result<bool> {
         if !self.executed && now >= self.due {
             self.executed = true;
@@ -168,7 +164,7 @@ mod tests {
         let mut job = ScheduledCommand::new("test".into(), "0 0 * * *".into(), now).unwrap();
         assert!(!job.should_run(now).unwrap());
         let first = at("2025-05-17 00:00");
-        assert_eq!(job.due_at(), first);
+        assert_eq!(job.due, first);
         assert!(job.should_run(first).unwrap());
         job.defer();
         assert!(job.should_run(first).unwrap());
@@ -188,7 +184,7 @@ mod tests {
             // Freeze the sampled instant just as the frozen test replaces its RNG.
             job.due = due;
             assert!(!job.should_run(now).unwrap());
-            assert_eq!(job.due_at(), due);
+            assert_eq!(job.due, due);
             assert_eq!(
                 job.to_string(),
                 format!(
@@ -244,8 +240,8 @@ mod tests {
             assert!(ScheduledCommand::new("test".into(), invalid.into(), now).is_err());
         }
         let mut job = ScheduledCommand::new("test".into(), "? ? * * 0".into(), now).unwrap();
-        assert_eq!(job.due_at().weekday().num_days_from_sunday(), 0);
-        assert!(job.should_run(job.due_at()).unwrap());
+        assert_eq!(job.due.weekday().num_days_from_sunday(), 0);
+        assert!(job.should_run(job.due).unwrap());
         assert!(job.to_string().contains("executed=True"));
         assert!(job.to_string().contains("command=test, schedule=? ? * * 0"));
     }

@@ -30,8 +30,6 @@ function workflow(start: string, end: string, outcome: string | null) {
 }
 
 const TIMELINE: TicketTimelineResponse = {
-  start: DAY.toISOString(),
-  end: new Date(2026, 6, 2).toISOString(),
   // Closed on the day: also tickets no bar of the day belongs to.
   summary: { closed_tickets: 4, merged_pulls: 2 },
   members: [
@@ -45,25 +43,16 @@ const TIMELINE: TicketTimelineResponse = {
       label: "#445",
       assignee_person_id: "aiko",
       title: "Timeline",
-      state: "open",
-      created_at: new Date(2026, 5, 30).toISOString(),
       closed_at: null,
       started_at: new Date(2026, 5, 30, 17).toISOString(),
       work: [],
-      events: [
-        { kind: "comment", at: at(12, 10), person_id: "otota", url: `${HUB}/tickets/445#c1` },
-      ],
+      events: [{ kind: "comment", at: at(12, 10), person_id: "otota" }],
       pulls: [
         {
           url: `${HUB}/pulls/7`,
           label: "!7",
           title: "Draw the timeline",
-          state: "open",
-          merged: false,
-          person_id: "aiko",
-          created_at: at(9, 30),
           merged_at: null,
-          closed_at: null,
           // One run, resumed after it asked: two bars with the wait between.
           work: [workflow(at(9), at(10, 5), "asking"), workflow(at(12, 19), at(13), null)],
           reviews: [
@@ -71,7 +60,6 @@ const TIMELINE: TicketTimelineResponse = {
               trace_id: "review",
               person_id: "yuki",
               mode: "workflow",
-              title: "Review",
               started_at: at(13, 30),
               ended_at: at(13, 40),
               outcome: "done",
@@ -83,17 +71,14 @@ const TIMELINE: TicketTimelineResponse = {
               name: "test",
               attempts: [
                 {
-                  id: "att_1",
                   job: "test",
                   sha: "abc",
-                  attempt: 1,
                   runner: "r1",
                   status: "completed",
                   conclusion: "success",
                   created_at: at(13),
                   started_at: at(13, 20),
                   finished_at: at(13, 25),
-                  url: `${HUB}/jobs/att_1`,
                 },
               ],
             },
@@ -102,17 +87,14 @@ const TIMELINE: TicketTimelineResponse = {
               name: "lint",
               attempts: [
                 {
-                  id: "att_2",
                   job: "lint",
                   sha: "abc",
-                  attempt: 1,
                   runner: "r2",
                   status: "completed",
                   conclusion: "success",
                   created_at: at(13),
                   started_at: at(13, 21),
                   finished_at: at(13, 22),
-                  url: `${HUB}/jobs/att_2`,
                 },
               ],
             },
@@ -125,8 +107,6 @@ const TIMELINE: TicketTimelineResponse = {
       label: "#446",
       assignee_person_id: null,
       title: "Other work",
-      state: "closed",
-      created_at: at(8),
       closed_at: at(16),
       // Created at 8:00 but only moved into progress at 10:30.
       started_at: at(10, 30),
@@ -135,7 +115,6 @@ const TIMELINE: TicketTimelineResponse = {
           trace_id: "other",
           person_id: "yuki",
           mode: "workflow",
-          title: "Run",
           started_at: at(11),
           ended_at: at(12),
           outcome: null,
@@ -149,8 +128,6 @@ const TIMELINE: TicketTimelineResponse = {
       label: "#447",
       assignee_person_id: "yuki",
       title: "Talked about",
-      state: "open",
-      created_at: at(8),
       closed_at: null,
       started_at: at(13),
       // A conversation goes on alongside other work.
@@ -159,7 +136,6 @@ const TIMELINE: TicketTimelineResponse = {
           trace_id: "talk",
           person_id: "yuki",
           mode: "interactive",
-          title: "Talk",
           started_at: at(13, 32),
           ended_at: at(13, 38),
           outcome: null,

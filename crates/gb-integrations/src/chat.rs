@@ -104,8 +104,8 @@ impl ChatMessage {
     pub fn position(&self) -> String {
         message_position(self.occurred_at, &self.message_id)
     }
-    pub fn is_from_user(&self, user_id: Option<&str>) -> bool {
-        user_id.is_some_and(|id| !id.is_empty() && self.author_id.as_deref() == Some(id))
+    pub fn is_from_user(&self, user_id: &str) -> bool {
+        self.author_id.as_deref() == Some(user_id)
     }
 }
 
@@ -174,12 +174,6 @@ impl Default for ChannelEventsQuery {
 /// Identity syntax takes a service account resolved from the member roster,
 /// so the port does not depend on host config or re-resolve a Person.
 pub trait ChatService: Send + Sync {
-    fn get_user_avatar_url<'a>(&'a self, _user: &'a str) -> ServiceFuture<'a, String> {
-        Box::pin(async { Err(ServiceError::Unsupported) })
-    }
-    fn probe_read_scopes(&self) -> ServiceFuture<'_, ()> {
-        Box::pin(async { Err(ServiceError::Unsupported) })
-    }
     fn get_bot_identity(&self) -> ServiceFuture<'_, ChatIdentity>;
     fn check_credentials(&self) -> ServiceFuture<'_, Vec<CredentialCheck>>;
     fn self_user_id(&self, account: &ActorName) -> String;

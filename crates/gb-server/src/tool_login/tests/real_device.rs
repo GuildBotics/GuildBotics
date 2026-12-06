@@ -603,12 +603,13 @@ async fn real_device_private_login_keeps_synthetic_credentials_in_memory() {
                 )
                 .await
             } else {
-                runtime::run_private_session(
+                runtime::run_private_session_cancelled(
                     &boot,
                     &process,
                     &plan.injection,
                     &plan.capture,
                     &on_output,
+                    std::future::pending(),
                 )
                 .await
             }
@@ -707,12 +708,13 @@ async fn real_device_production_commands_record_no_login() {
                 )
                 .await
             } else {
-                runtime::run_private_session(
+                runtime::run_private_session_cancelled(
                     &boot,
                     &process,
                     &plan.injection,
                     &plan.capture,
                     |_: &[u8]| {},
+                    std::future::pending(),
                 )
                 .await
             };
@@ -1033,7 +1035,7 @@ async fn real_device_snapshot_has_no_saved_login() {
     let input = serde_json::to_vec(&auth).unwrap();
     let result = tokio::time::timeout(
         Duration::from_secs(180),
-        runtime::run_private(
+        runtime::run_private_session_cancelled(
             &device.boot(&device.vm.data.join("msb"), &[], &Network::default()),
             &Process {
                 argv: &argv,
@@ -1041,10 +1043,16 @@ async fn real_device_snapshot_has_no_saved_login() {
                 env: &[],
                 stdin: &input,
             },
+            &Default::default(),
+            &[],
+            |_| {},
+            std::future::pending(),
         ),
     )
     .await
     .expect("snapshot inspection timed out")
+    .unwrap()
+    .ended
     .unwrap();
     assert_eq!(result.code, 0);
     assert_eq!(result.reply, b"no login\n");
@@ -1144,12 +1152,13 @@ async fn real_device_codex_refreshes_an_expired_synthetic_login() {
     let runtime_home = device.vm.data.join("msb");
     let result = tokio::time::timeout(
         Duration::from_secs(180),
-        runtime::run_private_session(
+        runtime::run_private_session_cancelled(
             &plan.boot(&device.vm, &runtime_home),
             &plan.process(),
             &plan.injection,
             &plan.capture,
             |_| {},
+            std::future::pending(),
         ),
     )
     .await

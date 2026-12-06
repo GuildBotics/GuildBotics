@@ -99,7 +99,6 @@ function run(
   records: Partial<TraceRecord>[] = [],
 ): TraceDetailResponse {
   return {
-    trace_id: traceId,
     summary: {
       trace_id: traceId,
       source: "manual",
@@ -134,8 +133,8 @@ const runCommandMock = vi.mocked(runCommand);
 
 function team(overrides: Partial<TeamSummary> = {}): TeamSummary {
   return {
-    project: { name: "Demo", language_code: "en", language_name: "English" },
-    members: [{ person_id: "bot", name: "Bot", is_active: true, roles: [] }],
+    project: { language_code: "en" },
+    members: [{ person_id: "bot", name: "Bot", is_active: true }],
     default_person_id: "bot",
     ...overrides,
   };
@@ -166,7 +165,6 @@ function detail(overrides: Partial<CommandFileDetail> = {}): CommandFileDetail {
 
 function status(overrides: Partial<CommandFileExecutionStatus> = {}): CommandFileExecutionStatus {
   return {
-    matches_selected_file: true,
     requirements: [],
     blocking_code: null,
     blocking_context: {},
@@ -177,11 +175,7 @@ function status(overrides: Partial<CommandFileExecutionStatus> = {}): CommandFil
 beforeEach(() => {
   notifications.clean();
   window.localStorage.clear();
-  getConfigStatusMock
-    .mockReset()
-    .mockResolvedValue(
-      configStatus({ project_file: "/workspace/.guildbotics/config/team/project.yml" }),
-    );
+  getConfigStatusMock.mockReset().mockResolvedValue(configStatus());
   authorCommandMock.mockReset().mockResolvedValue({
     trace_id: "author-trace-1",
     message: "This is possible.",
@@ -203,8 +197,7 @@ beforeEach(() => {
     .mockImplementation(async () => ({ traces: runs.flatMap((item) => item.summary ?? []) }));
   getTraceDetailMock.mockReset().mockImplementation(
     async (traceId) =>
-      runs.find((item) => item.trace_id === traceId) ?? {
-        trace_id: traceId,
+      runs.find((item) => item.summary?.trace_id === traceId) ?? {
         summary: null,
         records: [],
       },
@@ -223,7 +216,6 @@ beforeEach(() => {
   executionStatusMock.mockReset().mockResolvedValue(status());
   runCommandMock.mockReset().mockImplementation(async () => {
     runs.unshift(run("run-1", "success", [printed("done")]));
-    return { trace_id: "run-1", output: "done" };
   });
 });
 
@@ -572,8 +564,8 @@ describe("Command editor screen", () => {
     getTeamMock.mockResolvedValue(
       team({
         members: [
-          { person_id: "bot", name: "Bot", is_active: true, roles: [] },
-          { person_id: "aiko", name: "Aiko", is_active: true, roles: [] },
+          { person_id: "bot", name: "Bot", is_active: true },
+          { person_id: "aiko", name: "Aiko", is_active: true },
         ],
       }),
     );
@@ -668,7 +660,6 @@ describe("Command editor screen", () => {
       Promise.resolve(
         params.expected_revision === "rev-2"
           ? status({
-              matches_selected_file: false,
               blocking_code: "command_file_invalid_source",
               blocking_context: { message: "Command 'args' must be a mapping." },
             })
@@ -895,7 +886,6 @@ describe("Command editor screen", () => {
   it("blocks the run with a member-shadow message and disables save-and-run", async () => {
     executionStatusMock.mockResolvedValue(
       status({
-        matches_selected_file: false,
         blocking_code: "command_file_shadowed",
         blocking_context: { shadow_source: "member" },
       }),
@@ -977,12 +967,10 @@ describe("Command editor screen", () => {
     vi.mocked(uploadCommandInputFile)
       .mockResolvedValueOnce({
         id: "first",
-        path: "/inputs/first/a.txt",
         guest_path: "/inputs/first/a.txt",
       })
       .mockResolvedValueOnce({
         id: "second",
-        path: "/inputs/second/b.txt",
         guest_path: "/inputs/second/b.txt",
       });
     const user = userEvent.setup();
@@ -1015,8 +1003,8 @@ describe("Command editor screen", () => {
     getTeamMock.mockResolvedValue(
       team({
         members: [
-          { person_id: "bot", name: "Bot", is_active: true, roles: [] },
-          { person_id: "aiko", name: "Aiko", is_active: true, roles: [] },
+          { person_id: "bot", name: "Bot", is_active: true },
+          { person_id: "aiko", name: "Aiko", is_active: true },
         ],
         default_person_id: "aiko",
       }),
@@ -1039,8 +1027,8 @@ describe("Command editor screen", () => {
     getTeamMock.mockResolvedValue(
       team({
         members: [
-          { person_id: "bot", name: "Bot", is_active: true, roles: [] },
-          { person_id: "aiko", name: "Aiko", is_active: true, roles: [] },
+          { person_id: "bot", name: "Bot", is_active: true },
+          { person_id: "aiko", name: "Aiko", is_active: true },
         ],
         default_person_id: "aiko",
       }),
@@ -1070,9 +1058,7 @@ describe("Command editor screen", () => {
     // A human member cannot run commands, so the backend reports no default.
     getTeamMock.mockResolvedValue(
       team({
-        members: [
-          { person_id: "hana", name: "Hana", person_type: "human", is_active: true, roles: [] },
-        ],
+        members: [{ person_id: "hana", name: "Hana", person_type: "human", is_active: true }],
         default_person_id: "",
       }),
     );

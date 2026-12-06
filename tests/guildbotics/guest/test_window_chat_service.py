@@ -17,7 +17,7 @@ from guildbotics.guest.window import (
     WindowTicketService,
 )
 from guildbotics.intelligences.agent_runtime.wire import HostCallError
-from guildbotics.runtime.port import ServiceError, WorkflowStatus
+from guildbotics.runtime.port import ServiceError
 
 _PERSON = Person(person_id="aiko", name="Aiko")
 _TICKET_URL = "local://tickets/acme/team/demo/T-1"
@@ -79,19 +79,6 @@ async def test_chat_failure_contract(method, args, failure):
     error_type, message = expected[failure]
     with pytest.raises(error_type, match=message):
         await getattr(WindowChatService(client, "aiko"), method)(*args)
-
-
-@pytest.mark.asyncio
-async def test_a_workflow_status_is_not_posted_from_inside_a_command():
-    client = _client()
-    status = WorkflowStatus(reason="failed", person_id="aiko", run_id="run-1")
-
-    with pytest.raises(NotImplementedError, match="workflow status"):
-        await WindowChatService(client, "aiko").post_message(
-            "C1", "notice", status=status
-        )
-
-    client.acall.assert_not_called()
 
 
 @pytest.mark.asyncio

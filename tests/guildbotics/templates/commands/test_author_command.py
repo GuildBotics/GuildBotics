@@ -21,10 +21,10 @@ from guildbotics.commands.authoring import (
 )
 from guildbotics.commands.discovery import resolve_named_command
 from guildbotics.commands.errors import CommandError
-from guildbotics.commands.metadata import command_access
 from guildbotics.commands.runner import CommandRunner
 from guildbotics.commands.validation import CommandValidationError
 from guildbotics.intelligences.agent_runtime.wire import CommandAccess
+from tests.guildbotics.command_metadata import declared_access
 from tests.guildbotics.templates.commands.assistant_doubles import (
     AgentContext,
     ScriptedAgent,
@@ -126,7 +126,7 @@ async def test_authoring_sends_its_scope_in_one_read_only_turn(tmp_path: Path) -
     assert turn["cwd"] == tmp_path / "work"
     # The deleted host read this access via prepare_command; main reads the
     # command's own declaration, which the host binds the run to.
-    assert command_access(_path(brain)) == CommandAccess(read_only=True)
+    assert declared_access(_path(brain)) == CommandAccess(read_only=True)
 
 
 @pytest.mark.asyncio

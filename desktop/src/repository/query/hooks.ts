@@ -69,13 +69,6 @@ export const useCommitChecks = (repo: string, sha: string) =>
     queryFn: () => api.repos.commitChecks(repo, sha),
   });
 
-export const useBranch = (repo: string, name: string, enabled = true) =>
-  useQuery({
-    queryKey: keys.branch(repo, name),
-    queryFn: () => api.repos.branch(repo, name),
-    enabled,
-  });
-
 export const useRepo = (repo: string) =>
   useQuery({ queryKey: keys.repo(repo), queryFn: () => api.repos.get(repo) });
 

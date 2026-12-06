@@ -228,7 +228,7 @@ impl Dispatcher {
         if self.runner.stopping() {
             return Ok(None);
         }
-        if event.message.is_from_user(Some(&identity.user_id)) || event.status.is_some() {
+        if event.message.is_from_user(&identity.user_id) || event.status.is_some() {
             self.store.acknowledge(
                 &self.service,
                 &self.person,
@@ -296,7 +296,7 @@ impl Dispatcher {
             .any(|m| m.mentions.contains(&identity.user_id));
         if batch
             .iter()
-            .filter(|e| !e.message.is_from_user(Some(&identity.user_id)))
+            .filter(|e| !e.message.is_from_user(&identity.user_id))
             .all(|e| {
                 skip(
                     &pending.chat_participation,
@@ -324,7 +324,7 @@ impl Dispatcher {
         let target = batch
             .iter()
             .rev()
-            .find(|e| !e.message.is_from_user(Some(&identity.user_id)))
+            .find(|e| !e.message.is_from_user(&identity.user_id))
             .ok_or_else(|| anyhow::anyhow!("empty unread batch"))?;
         let state = self
             .store
@@ -427,7 +427,7 @@ impl Dispatcher {
         }
         let message = |m: &ChatMessage| {
             json!({"content":self.chat.normalize_participant_text(&m.text,&labels),"author":m.author_id.as_ref().and_then(|id|labels.get(id)).map(String::as_str).unwrap_or(if m.is_bot_message {"agent"} else {"user"}),
-            "author_type":if m.is_bot_message && m.is_from_user(Some(self_id)) {"Assistant"} else {"User"},"timestamp":m.position()})
+            "author_type":if m.is_bot_message && m.is_from_user(self_id) {"Assistant"} else {"User"},"timestamp":m.position()})
         };
         let mut context = BTreeMap::new();
         for m in cached

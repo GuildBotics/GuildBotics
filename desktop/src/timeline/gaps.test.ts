@@ -33,8 +33,6 @@ function ticket(overrides: Partial<TicketTimelineTicket> = {}): TicketTimelineTi
     url: "http://hub.test/workspaces/w/repos/r/tickets/1",
     label: "#1",
     title: "Ticket",
-    state: "open",
-    created_at: at(-60),
     closed_at: null,
     started_at: at(-60),
     work: [],
@@ -100,7 +98,7 @@ describe("the day's first wait", () => {
       ended_at: at(150),
     };
     const { gaps } = ticketGaps(
-      ticket({ created_at: at(90), started_at: at(300), work: [planning, work] }),
+      ticket({ started_at: at(300), work: [planning, work] }),
       day,
       700 * MIN,
     );
@@ -193,12 +191,7 @@ describe("the open span and the ticket's bars", () => {
       url: "http://hub.test/pulls/4",
       label: "!4",
       title: "checks",
-      state: "open",
-      merged: false,
-      person_id: "alice",
-      created_at: at(0),
       merged_at: null,
-      closed_at: null,
       work: [],
       reviews: [],
       jobs: [],

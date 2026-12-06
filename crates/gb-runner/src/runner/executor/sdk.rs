@@ -357,8 +357,7 @@ impl Microsandbox {
             self.started.lock().unwrap().remove(job.attempt_id);
         }
         vm.close().await;
-        *job.peak_memory_mib =
-            log_peak_memory(log, job.peak_memory_mib.unwrap_or_default() * 1024).await;
+        *job.peak_memory_mib = log_peak_memory(log, job.peak_memory_mib.unwrap_or_default()).await;
         outcome
     }
 }

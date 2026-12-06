@@ -724,11 +724,11 @@ async fn global_records_exclude_scoped_logs() {
     let f = fixture();
     let store = gb_observability::Diagnostics::open(&f.workspace());
     store.start_system_session("test").unwrap();
-    f.api.events.publish_log("INFO", "global line", None);
+    f.api.events.record_log("INFO", "global line", None);
     let trace = gb_observability::Trace::open(&store, "manual");
     f.api
         .events
-        .publish_log("INFO", "scoped line", Some(&trace));
+        .record_log("INFO", "scoped line", Some(trace.event_fields()));
     let body = f.get("/diagnostics/global").await;
     assert!(
         body["records"]

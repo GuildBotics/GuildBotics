@@ -50,7 +50,7 @@ function flowRoutes(extra: Record<string, Parameters<typeof fakeApi>[0][string]>
             items: [
               card("1", "ready", {
                 labels: ["bug"],
-                assignee: { name: "aiko", assigned_at: "2026-10-14T10:00:00.000Z" },
+                assignee: { name: "aiko" },
                 pull_requests: [
                   {
                     url: `${origin}/workspaces/acme/repos/demo/pulls/3`,
@@ -58,7 +58,6 @@ function flowRoutes(extra: Record<string, Parameters<typeof fakeApi>[0][string]>
                     title: "Fix",
                     state: "open",
                     merged: false,
-                    updated_at: "",
                   },
                 ],
               }),
@@ -136,7 +135,6 @@ describe("task flow cards", () => {
                     title: "Fix",
                     state: merged ? "closed" : "open",
                     merged,
-                    updated_at: "",
                   },
                 ],
               }),

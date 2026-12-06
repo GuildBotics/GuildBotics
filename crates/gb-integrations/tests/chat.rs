@@ -76,16 +76,6 @@ fn payload_preserves_recorded_offset_while_position_orders_utc() {
 }
 
 #[test]
-fn empty_or_absent_actor_is_never_a_sender_match() {
-    for author in [None, Some(""), Some("account")] {
-        let m = message("2026-11-04T00:00:00Z", "id", author);
-        assert!(!m.is_from_user(None));
-        assert!(!m.is_from_user(Some("")));
-        assert_eq!(m.is_from_user(Some("account")), author == Some("account"));
-    }
-}
-
-#[test]
 fn scope_refusal_has_an_actionable_fixed_message() {
     assert_eq!(
         ServiceError::OutOfScope.to_string(),

@@ -269,7 +269,7 @@ fn domain_recording_uses_existing_storage_redaction_and_correlation() {
     );
 }
 #[test]
-fn audit_bounds_only_its_device_and_compares_timestamps_as_instants() {
+fn audit_bounds_only_its_device() {
     let d = tempfile::tempdir().unwrap();
     let writes = SharedWrites::new(d.path().into(), None);
     let dir = d.path().join(".guildbotics/state/documents/memory_events");
@@ -279,7 +279,7 @@ fn audit_bounds_only_its_device_and_compares_timestamps_as_instants() {
         device_id: "one",
         max_bytes: 800,
     };
-    assert_eq!(audit.usage().unwrap(), (0, 800));
+    assert!(!audit.path().unwrap().exists());
     for i in 0..20 {
         audit.record(json!({"kind":"memory","timestamp":"2026-01-01T09:00:00+09:00","person_id":"aiko","payload":{"index":i}})).unwrap();
     }
@@ -293,23 +293,17 @@ fn audit_bounds_only_its_device_and_compares_timestamps_as_instants() {
         .record(json!({"timestamp":"2026-01-01T00:00:01Z"}))
         .unwrap();
     assert_eq!(fs::read(audit.path().unwrap()).unwrap(), first);
-    let start = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z").unwrap();
-    let end = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z").unwrap();
-    assert!(
-        !audit
-            .list(&json!({"person_id":"aiko"}), Some(start), Some(end), None)
-            .unwrap()
-            .is_empty()
-    );
     audit.record(json!({"timestamp":"2026-01-01T00:00:02Z","payload":{"large":"x".repeat(1000)},"attributes":{"memory.action":"get"}})).unwrap();
-    let rows = audit.list(&json!({}), None, None, Some(1)).unwrap();
-    assert!(rows[0]["message"].as_str().unwrap().contains("omitted"));
+    let journal = fs::read_to_string(audit.path().unwrap()).unwrap();
+    let last: Value = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
+    assert!(last["message"].as_str().unwrap().contains("omitted"));
     let tiny = Audit {
         max_bytes: 10,
         ..audit
     };
     tiny.record(json!({"large":"x".repeat(1000)})).unwrap();
-    assert!(audit.usage().unwrap().0 <= 1600);
+    let size = |a: &Audit| fs::metadata(a.path().unwrap()).unwrap().len();
+    assert!(size(&audit) + size(&other) <= 1600);
 }
 fn member(kind: &str) -> PublicMember {
     PublicMember {
@@ -514,7 +508,7 @@ fn mapped_domain_and_roster_conditions_are_complete() {
     }
 }
 #[test]
-fn audit_filters_and_trimming_preserve_other_journals_and_unwritable_rows() {
+fn audit_trimming_preserves_other_journals_and_unwritable_rows() {
     let d = tempfile::tempdir().unwrap();
     let writes = SharedWrites::new(d.path().into(), None);
     let dir = d.path().join(".guildbotics/state/documents/memory_events");
@@ -534,18 +528,8 @@ fn audit_filters_and_trimming_preserve_other_journals_and_unwritable_rows() {
         audit.record(json!({"type":"memory.record","message":"Find This","payload":{"source":[{"url":"https://GITHUB.example/1"}]}})).unwrap();
     }
     assert_eq!(fs::read(other.path().unwrap()).unwrap(), original);
-    assert!(
-        !audit
-            .list(&json!({"source":"github"}), None, None, None)
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        !audit
-            .list(&json!({"query":"find this"}), None, None, None)
-            .unwrap()
-            .is_empty()
-    );
+    let journal = fs::read_to_string(audit.path().unwrap()).unwrap();
+    assert!(journal.lines().all(|line| line.contains("Find This")));
     let before = fs::read(audit.path().unwrap()).unwrap();
     let tiny = Audit {
         max_bytes: 1,
