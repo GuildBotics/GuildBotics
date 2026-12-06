@@ -108,9 +108,17 @@ export function predicatesFor(event: ChangeEvent, client: QueryClient): Predicat
       ];
     case "verification":
     case "release":
-      // A release changes the commit list's tags; verification its candidates.
+      // Verification changes candidate rows and the checks of commits they cover.
       return [
-        (q) => isRepo(q, path) && ["verification", "releases"].includes(keyOf(q)[2] as string),
+        (q) => {
+          const k = keyOf(q);
+          return (
+            isRepo(q, path) &&
+            (k[2] === "verification" ||
+              k[2] === "releases" ||
+              (event.kind === "verification" && k[2] === "commit" && k[4] === "checks"))
+          );
+        },
       ];
     case "check":
       return [

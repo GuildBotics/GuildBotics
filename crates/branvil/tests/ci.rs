@@ -3384,7 +3384,8 @@ async fn a_commit_shows_its_checks_with_or_without_a_pull_request() {
     let initial = git_ok(&w.work, &["rev-parse", "HEAD"]);
     assert_eq!(
         commit_checks(&initial).await,
-        json!({"sha": initial, "checks": [], "checks_expected": false, "run_registered": true})
+        json!({"sha": initial, "checks": [], "checks_expected": false, "run_registered": true,
+            "verification": {"mark": "verified"}})
     );
 
     // The default branch's new tip is followed from queued to its conclusion.
@@ -4530,6 +4531,58 @@ mod yield_noops_for_closed_protected_approved_outdated_and_answered_heads {
 }
 
 #[tokio::test]
+async fn verification_waits_for_the_next_batch_and_keeps_the_nearest_result() {
+    let w = World::new().await;
+    let runner = Runner::new(&w, "batch-runner").await;
+    let verification = format!("{}/verification", w.repo_path());
+    let commits = format!("{verification}/commits");
+    let first = land(
+        &w,
+        "first-batch",
+        &[(".guildbotics-ci.toml", &pipeline(&["verify"]))],
+        None,
+    )
+    .await;
+    let first_attempt = runner.claim_head(&first).await;
+    let included = land(&w, "included", &[("one", "1")], None).await;
+    let next = land(&w, "next-batch", &[("two", "2")], None).await;
+    let read_checks = format!("{}/commits/{included}/checks", w.repo_path());
+    let waiting = w.server.ok(&commits, &w.owner).await;
+    for (row, sha) in waiting["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip([&next, &included])
+    {
+        assert_eq!(row["sha"], sha.as_str());
+        assert_eq!(row["mark"], "waiting");
+        assert!(row["covered_by"].is_null());
+    }
+    assert_eq!(
+        w.server.ok(&read_checks, &w.owner).await["verification"]["mark"],
+        "waiting"
+    );
+    assert_eq!(runner.finish(&first_attempt, "success").await.0, 200);
+    eventually("the next batch covers the waiting commit", || async {
+        w.server.ok(&read_checks, &w.owner).await["verification"]["covered_by"]
+            == json!({"sha": next, "mark": "verifying"})
+    })
+    .await;
+
+    let next_attempt = runner.claim_head(&next).await;
+    assert_eq!(runner.finish(&next_attempt, "success").await.0, 200);
+    eventually("the batch passes", || async {
+        w.server.ok(&verification, &w.owner).await["state"] == "verified"
+    })
+    .await;
+    land(&w, "later-batch", &[("three", "3")], None).await;
+    assert_eq!(
+        w.server.ok(&read_checks, &w.owner).await["verification"]["covered_by"],
+        json!({"sha": next, "mark": "verified"})
+    );
+}
+
+#[tokio::test]
 async fn verification_api_auth_first_parent_and_cursor_pages() {
     let w = World::new().await;
     let path = "acme/history";
@@ -4568,6 +4621,9 @@ async fn verification_api_auth_first_parent_and_cursor_pages() {
     git_ok(&work, &["commit", "--allow-empty", "-qm", "side only"]);
     git_ok(&work, &["checkout", "-q", "main"]);
     git_ok(&work, &["merge", "--no-ff", "-qm", "merge side", "side"]);
+    let merge = git_ok(&work, &["rev-parse", "HEAD"]);
+    let side = git_ok(&work, &["rev-parse", "side"]);
+    let covered = git_ok(&work, &["rev-parse", "HEAD~30"]);
     git_as_ok(
         &work,
         "alice",
@@ -4582,6 +4638,28 @@ async fn verification_api_auth_first_parent_and_cursor_pages() {
     assert_eq!(
         w.server.ok(&format!("{url}/commits"), &w.aiko).await["items"][0]["mark"],
         "verifying"
+    );
+    let commits_url = format!("{url}/commits");
+    let first = w.server.ok(&commits_url, &w.aiko).await;
+    let next = first["next_cursor"].as_str().unwrap();
+    let second = w
+        .server
+        .ok(&format!("{commits_url}?cursor={next}"), &w.aiko)
+        .await;
+    assert_eq!(second["items"][0]["sha"], covered);
+    assert!(second["items"][0]["mark"].is_null());
+    assert_eq!(
+        second["items"][0]["covered_by"],
+        json!({"sha": merge, "mark": "verifying"})
+    );
+    let check_url = |sha: &str| format!("/repos/{}/commits/{sha}/checks", encode(path));
+    assert!(
+        w.server.ok(&check_url(&side), &w.aiko).await["verification"].is_null(),
+        "the merge's second parent is outside the first-parent list"
+    );
+    assert_eq!(
+        w.server.ok(&check_url(&covered), &w.aiko).await["verification"]["covered_by"],
+        json!({"sha": merge, "mark": "verifying"})
     );
     let alternate = Runner::new(&w, "runner2").await;
     let mut last = Value::Null;
@@ -4634,6 +4712,10 @@ async fn verification_api_auth_first_parent_and_cursor_pages() {
         w.server.ok(&format!("{url}/commits"), &w.aiko).await["items"][0]["mark"],
         "failed"
     );
+    assert_eq!(
+        w.server.ok(&check_url(&covered), &w.aiko).await["verification"]["covered_by"],
+        json!({"sha": merge, "mark": "failed"})
+    );
     let retry_url = format!(
         "/repos/{}/jobs/{}/retry",
         encode(path),
@@ -4661,6 +4743,10 @@ async fn verification_api_auth_first_parent_and_cursor_pages() {
     assert_eq!(repaired["lane"], "done");
     let state = w.server.ok(&url, &w.aiko).await;
     assert_eq!(state["ahead"], 0);
+    assert_eq!(
+        w.server.ok(&check_url(&covered), &w.aiko).await["verification"]["covered_by"],
+        json!({"sha": merge, "mark": "verified"})
+    );
     assert_eq!(state["tip"], state["latest_verified"]["sha"]);
     assert_eq!(state["current"]["retry"], json!({"number": 3, "max": 3}));
     let first = w.server.ok(&format!("{url}/commits"), &w.owner).await;

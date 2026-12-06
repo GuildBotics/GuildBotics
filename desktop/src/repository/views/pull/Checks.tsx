@@ -56,6 +56,7 @@ import { keys } from "../../query/keys";
 import { Link, useFragmentTarget } from "../../router/Router";
 import { href, POST_MERGE_FRAGMENT, PULL_CHECKS_FRAGMENT } from "../../router/routes";
 import { CI_TONE, rollup, type CiRollup } from "../board/ordering";
+import { releaseTiming, VERIFICATION_SHA_LENGTH, verificationTone } from "../verification";
 
 export const TAIL_SIZES = [16 * 1024, 64 * 1024, 256 * 1024];
 
@@ -358,7 +359,19 @@ export function CommitChecksCard({
   embedded?: boolean;
   onOpen: (check: Check) => void;
 }) {
+  const t = useT();
   const checks = useCommitChecks(repo, sha);
+  const verification = checks.data?.verification;
+  const covered = verification?.covered_by;
+  const mark = covered?.mark ?? (verification?.mark === "waiting" ? "waiting" : null);
+  const timing = verification && releaseTiming(t, verification);
+  const sentence =
+    covered &&
+    t(
+      covered.mark === "verifying"
+        ? "verification.covered.running"
+        : "verification.covered.finished",
+    ).split("{{sha}}");
   return (
     <CheckList
       repo={repo}
@@ -367,8 +380,25 @@ export function CommitChecksCard({
       data={checks.data}
       sha={checks.data?.sha}
       embedded={embedded}
+      badge={
+        mark && <StateBadge tone={verificationTone[mark]}>{t(`verification.${mark}`)}</StateBadge>
+      }
+      showChecks={!mark || !!checks.data?.checks.length}
       onOpen={onOpen}
-    />
+    >
+      {covered && sentence && (
+        <Text size="sm">
+          {sentence[0]}
+          <Sha repo={repo} value={covered.sha} shortLength={VERIFICATION_SHA_LENGTH} />
+          {sentence[1]}
+        </Text>
+      )}
+      {timing && (
+        <Text size="xs" c="dimmed">
+          {timing}
+        </Text>
+      )}
+    </CheckList>
   );
 }
 
@@ -383,6 +413,8 @@ function CheckList({
   requiredChecks = [],
   empty,
   state = data ? rollup(data) : undefined,
+  badge,
+  showChecks = true,
   onOpen,
   children,
 }: {
@@ -396,6 +428,8 @@ function CheckList({
   requiredChecks?: string[];
   empty?: string;
   state?: CiRollup | null;
+  badge?: React.ReactNode;
+  showChecks?: boolean;
   onOpen: (check: Check) => void;
   children?: React.ReactNode;
 }) {
@@ -416,8 +450,8 @@ function CheckList({
           order={4}
           title={title}
           badge={
-            state &&
-            !query.error && <StateBadge tone={CI_TONE[state]}>{t(`ci.${state}`)}</StateBadge>
+            !query.error &&
+            (badge ?? (state && <StateBadge tone={CI_TONE[state]}>{t(`ci.${state}`)}</StateBadge>))
           }
           action={
             sha !== undefined && (
@@ -435,32 +469,34 @@ function CheckList({
         ) : (
           <>
             {children}
-            <ul className="list check-list">
-              <li className="list-header check-cols" aria-hidden="true">
-                <span>{t("pull.checks")}</span>
-                <span>{t("ci.duration")}</span>
-                <span>{t("ci.statusLabel")}</span>
-              </li>
-              {!data?.checks.length ? (
-                <li className="empty-row">
-                  {empty ?? t(data?.checks_expected ? "ci.notRegisteredHelp" : "ci.noneHelp")}
+            {showChecks && (
+              <ul className="list check-list">
+                <li className="list-header check-cols" aria-hidden="true">
+                  <span>{t("pull.checks")}</span>
+                  <span>{t("ci.duration")}</span>
+                  <span>{t("ci.statusLabel")}</span>
                 </li>
-              ) : (
-                data.checks.map((c) => (
-                  <li className="check-list-item" key={`${c.name}#${c.attempt_id ?? "pending"}`}>
-                    <CheckRow
-                      check={c}
-                      repo={repo}
-                      required={
-                        requiredChecks.includes(c.name) ||
-                        (c.name.startsWith("gate/") && requiredChecks.includes(c.name.slice(5)))
-                      }
-                      onOpen={onOpen}
-                    />
+                {!data?.checks.length ? (
+                  <li className="empty-row">
+                    {empty ?? t(data?.checks_expected ? "ci.notRegisteredHelp" : "ci.noneHelp")}
                   </li>
-                ))
-              )}
-            </ul>
+                ) : (
+                  data.checks.map((c) => (
+                    <li className="check-list-item" key={`${c.name}#${c.attempt_id ?? "pending"}`}>
+                      <CheckRow
+                        check={c}
+                        repo={repo}
+                        required={
+                          requiredChecks.includes(c.name) ||
+                          (c.name.startsWith("gate/") && requiredChecks.includes(c.name.slice(5)))
+                        }
+                        onOpen={onOpen}
+                      />
+                    </li>
+                  ))
+                )}
+              </ul>
+            )}
           </>
         )}
       </Stack>

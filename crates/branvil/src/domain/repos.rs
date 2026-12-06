@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::App;
 use crate::auth::Caller;
+use crate::ci::verify::{CommitVerification, History};
 use crate::domain::{Page, PageReq, repo_by_path, workspace_by_name};
 use crate::error::{AppError, AppResult};
 use crate::model::{self, LANES, Repo, Workspace};
@@ -400,6 +401,8 @@ async fn commit_of(app: &App, repo: &Repo, sha: &str) -> AppResult<CommitView> {
 #[derive(Serialize, Debug)]
 pub struct CommitChecksView {
     pub sha: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verification: Option<CommitVerification>,
     #[serde(flatten)]
     pub checks: crate::ci::Checks,
 }
@@ -413,10 +416,33 @@ pub async fn commit_checks(
 ) -> AppResult<CommitChecksView> {
     let repo = visible(app, caller, path).await?;
     let sha = commit_of(app, &repo, sha).await?.sha;
-    let mut checks = app.ci.head_checks(&repo, &sha).await?;
-    app.ci.estimate(&repo, &sha, &mut checks.checks).await;
-    app.ci.order_checks(&mut checks.checks).await?;
-    Ok(CommitChecksView { checks, sha })
+    let id = repo.id.clone();
+    app.locked(&id, move |app| async move {
+        let history = History::load(&app, &repo).await?;
+        let verification = if let Some(newer) = history.newer(&app, &repo, &sha).await? {
+            let target = sha.clone();
+            let repo = repo.clone();
+            Some(
+                app.store
+                    .read(move |r| {
+                        let mut nearest = history.nearest(r, &repo, newer)?;
+                        history.at(r, &repo, &target, &mut nearest)
+                    })
+                    .await?,
+            )
+        } else {
+            None
+        };
+        let mut checks = app.ci.head_checks(&repo, &sha).await?;
+        app.ci.estimate(&repo, &sha, &mut checks.checks).await;
+        app.ci.order_checks(&mut checks.checks).await?;
+        Ok(CommitChecksView {
+            checks,
+            sha,
+            verification,
+        })
+    })
+    .await
 }
 
 // ---------------------------------------------------------------- workspaces
@@ -581,7 +607,8 @@ pub struct VerificationCommit {
     pub author: String,
     pub author_member: Option<String>,
     pub authored_at: String,
-    pub mark: Option<&'static str>,
+    #[serde(flatten)]
+    pub verification: CommitVerification,
 }
 
 pub async fn verification_commits(
@@ -593,15 +620,14 @@ pub async fn verification_commits(
     let repo = visible(app, caller, path).await?;
     let id = repo.id.clone();
     app.locked(&id, move |app| async move {
-        let state = crate::ci::verify::main_state(&app, &repo).await?;
-        let Some(tip) = state.tip else {
+        let history = History::load(&app, &repo).await?;
+        let Some(tip) = history.tip(&repo) else {
             return Ok(Page {
                 items: vec![],
                 next_cursor: None,
             });
         };
         let dir = app.git.repo_dir(&repo.path);
-        let refs = app.git.all_refs(&dir).await?;
         // SHA positions keep pagination stable if main advances between pages.
         let after = page
             .after
@@ -610,7 +636,27 @@ pub async fn verification_commits(
         if after.as_ref().is_some_and(|s| !util::is_sha(s)) {
             return Err(AppError::invalid_cursor());
         }
-        let start = after.as_ref().map_or(tip, |sha| format!("{sha}^"));
+        let (start, newer) = if let Some(sha) = &after {
+            let Some(parent) = app
+                .git
+                .commit_info(&dir, sha)
+                .await?
+                .and_then(|c| c.parents.into_iter().next())
+            else {
+                return Ok(Page {
+                    items: vec![],
+                    next_cursor: None,
+                });
+            };
+            let newer = history
+                .newer(&app, &repo, sha)
+                .await?
+                .map(|newer| std::iter::once(sha.clone()).chain(newer).collect())
+                .unwrap_or_default();
+            (parent, newer)
+        } else {
+            (tip.to_owned(), Vec::new())
+        };
         let max_count = format!("--max-count={}", page.limit + 1);
         let args = [
             "log",
@@ -620,70 +666,35 @@ pub async fn verification_commits(
             &start,
             "--",
         ];
-        // A root used as a cursor has no parent.
-        let text = if let Some(sha) = &after {
-            if app
-                .git
-                .commit_info(&dir, sha)
-                .await?
-                .is_none_or(|c| c.parents.is_empty())
-            {
-                String::new()
-            } else {
-                app.git.run_ok(Some(&dir), &args).await?
-            }
-        } else {
-            app.git.run_ok(Some(&dir), &args).await?
-        };
+        let text = app.git.run_ok(Some(&dir), &args).await?;
         let authors = crate::upstream::CommitAuthors::load(&app).await?;
-        let mut items = Vec::new();
-        let mut more = false;
-        for line in text.lines() {
-            if items.len() == page.limit {
-                more = true;
-                break;
-            }
-            let fields: Vec<_> = line.splitn(5, '\0').collect();
-            if fields.len() != 5 {
-                return Err(AppError::internal("Invalid Git log record"));
-            }
-            let sha = fields[0];
-            let mark = if refs
-                .get(&format!("refs/branvil/verified/{sha}"))
-                .is_some_and(|v| v == sha)
-            {
-                Some("verified")
-            } else if state
-                .current
-                .as_ref()
-                .is_some_and(|v| v.sha == sha && v.state == "running")
-            {
-                Some("verifying")
-            } else if state.failing_since.as_deref() == Some(sha)
-                || state
-                    .current
-                    .as_ref()
-                    .is_some_and(|v| v.sha == sha && v.state == "failed")
-            {
-                Some("failed")
-            } else {
-                None
-            };
-            items.push(VerificationCommit {
-                sha: sha.into(),
-                title: fields[1].into(),
-                author: fields[2].into(),
-                author_member: authors.member(fields[3]),
-                authored_at: util::parse_time(fields[4])?,
-                mark,
-            });
-        }
-        let next_cursor = if more {
-            items.last().map(|c| page.cursor(c.sha.as_bytes()))
-        } else {
-            None
-        };
-        Ok(Page { items, next_cursor })
+        app.store
+            .read(move |r| {
+                let mut nearest = history.nearest(r, &repo, newer)?;
+                let mut items = Vec::new();
+                let mut lines = text.lines();
+                for line in lines.by_ref().take(page.limit) {
+                    let fields: Vec<_> = line.splitn(5, '\0').collect();
+                    let [sha, title, author, email, at] = fields[..] else {
+                        return Err(AppError::internal("Invalid Git log record"));
+                    };
+                    items.push(VerificationCommit {
+                        sha: sha.into(),
+                        title: title.into(),
+                        author: author.into(),
+                        author_member: authors.member(email),
+                        authored_at: util::parse_time(at)?,
+                        verification: history.at(r, &repo, sha, &mut nearest)?,
+                    });
+                }
+                let next_cursor = if lines.next().is_some() {
+                    items.last().map(|c| page.cursor(c.sha.as_bytes()))
+                } else {
+                    None
+                };
+                Ok(Page { items, next_cursor })
+            })
+            .await
     })
     .await
 }

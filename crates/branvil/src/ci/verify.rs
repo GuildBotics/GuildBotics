@@ -1,6 +1,9 @@
 //! Durable, serial verification of the default branch.
+use std::collections::BTreeMap;
+
 use super::{Ci, queue, release};
-use crate::error::AppResult;
+use crate::app::App;
+use crate::error::{AppError, AppResult};
 use crate::model::Repo;
 use crate::store::{self, Key, Rd};
 use serde::{Deserialize, Serialize};
@@ -106,6 +109,166 @@ pub struct MainState {
     pub current: Option<Current>,
     pub runner_recoveries: Vec<VerificationRecovery>,
     pub failing_since: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mark {
+    Verified,
+    Verifying,
+    Failed,
+    Waiting,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct VerificationSource {
+    sha: String,
+    mark: Mark,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CommitVerification {
+    pub mark: Option<Mark>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub covered_by: Option<VerificationSource>,
+}
+
+/// A repository-locked snapshot for resolving verification along main's first parents.
+pub(crate) struct History {
+    refs: BTreeMap<String, String>,
+    current: Option<Verification>,
+}
+
+impl History {
+    pub(crate) async fn load(app: &App, repo: &Repo) -> AppResult<Self> {
+        let refs = app.git.all_refs(&app.git.repo_dir(&repo.path)).await?;
+        let id = repo.id.clone();
+        let current = app.store.read(move |r| get(r, &id)).await?;
+        Ok(Self { refs, current })
+    }
+
+    pub(crate) fn tip(&self, repo: &Repo) -> Option<&str> {
+        self.refs
+            .get(&format!("refs/heads/{}", repo.default_branch))
+            .map(String::as_str)
+    }
+
+    fn own_mark(&self, r: &impl Rd, repo: &Repo, sha: &str) -> AppResult<Option<Mark>> {
+        if self
+            .refs
+            .get(&format!("refs/branvil/verified/{sha}"))
+            .is_some_and(|v| v == sha)
+        {
+            return Ok(Some(Mark::Verified));
+        }
+        if let Some(current) = &self.current {
+            if current.sha == sha {
+                match current.state.as_str() {
+                    "running" => return Ok(Some(Mark::Verifying)),
+                    "failed" => return Ok(Some(Mark::Failed)),
+                    _ => {}
+                }
+            }
+            if current.failing_since.as_deref() == Some(sha) {
+                return Ok(Some(Mark::Failed));
+            }
+        }
+        // Verification moves off a registered main commit only after it finishes.
+        // Success has a verified ref, failure keeps the run's protected branch.
+        Ok(queue::get_run(r, &repo.id, sha)?
+            .filter(|run| run.protected_branches.contains(&repo.default_branch))
+            .map(|_| Mark::Failed))
+    }
+
+    /// Commits newer than `sha`, with the nearest first. A merge's other
+    /// parents and a cursor from an earlier branch history don't establish coverage.
+    pub(crate) async fn newer(
+        &self,
+        app: &App,
+        repo: &Repo,
+        sha: &str,
+    ) -> AppResult<Option<Vec<String>>> {
+        let Some(tip) = self.tip(repo) else {
+            return Ok(None);
+        };
+        if tip == sha {
+            return Ok(Some(vec![]));
+        }
+        let range = format!("{sha}..{tip}");
+        let log = app
+            .git
+            .run_ok(
+                Some(&app.git.repo_dir(&repo.path)),
+                &[
+                    "rev-list",
+                    "--first-parent",
+                    "--exclude-first-parent-only",
+                    "--parents",
+                    &range,
+                    "--",
+                ],
+            )
+            .await?;
+        let mut lines = log.lines().rev().peekable();
+        if lines
+            .peek()
+            .and_then(|line| line.split_ascii_whitespace().nth(1))
+            != Some(sha)
+        {
+            return Ok(None);
+        }
+        lines
+            .map(|line| {
+                line.split_ascii_whitespace()
+                    .next()
+                    .map(str::to_owned)
+                    .ok_or_else(|| AppError::internal("Invalid Git history record"))
+            })
+            .collect::<AppResult<_>>()
+            .map(Some)
+    }
+
+    pub(crate) fn nearest(
+        &self,
+        r: &impl Rd,
+        repo: &Repo,
+        shas: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> AppResult<Option<VerificationSource>> {
+        for sha in shas {
+            let sha = sha.as_ref();
+            if let Some(mark) = self.own_mark(r, repo, sha)? {
+                return Ok(Some(VerificationSource {
+                    sha: sha.into(),
+                    mark,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn at(
+        &self,
+        r: &impl Rd,
+        repo: &Repo,
+        sha: &str,
+        nearest: &mut Option<VerificationSource>,
+    ) -> AppResult<CommitVerification> {
+        let mark = self.own_mark(r, repo, sha)?;
+        if let Some(mark) = mark {
+            *nearest = Some(VerificationSource {
+                sha: sha.into(),
+                mark,
+            });
+            return Ok(CommitVerification {
+                mark: Some(mark),
+                covered_by: None,
+            });
+        }
+        Ok(CommitVerification {
+            mark: nearest.is_none().then_some(Mark::Waiting),
+            covered_by: nearest.clone(),
+        })
+    }
 }
 
 /// Shared view for HTTP and internal consumers. The repository lock keeps refs
