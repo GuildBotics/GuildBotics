@@ -741,6 +741,144 @@ async fn run(f: &Fixture, body: Value) -> (StatusCode, Value) {
 }
 
 #[tokio::test]
+async fn cancelling_a_writing_run_releases_its_slot_and_leaves_other_work_running() {
+    use tokio_util::sync::CancellationToken;
+
+    let f = workspace("en").await;
+    f.add(agent("other")).await;
+    f.write(&commands(&f).join("write.md"), "---\nbrain: none\n---\n");
+    f.write(
+        &commands(&f).join("look.md"),
+        "---\nbrain: none\nread_only: true\n---\n",
+    );
+    let writing = CancellationToken::new();
+    let reading = CancellationToken::new();
+    let finished = CancellationToken::new();
+    let dropped = CancellationToken::new();
+    *f.api.manual_runner.lock().unwrap() = Some(Arc::new({
+        let (writing, reading, finished, dropped) = (
+            writing.clone(),
+            reading.clone(),
+            finished.clone(),
+            dropped.clone(),
+        );
+        move |command| {
+            let started = if command == "blocked" {
+                &writing
+            } else {
+                &reading
+            }
+            .clone();
+            let finished = finished.clone();
+            let dropped = dropped.clone();
+            Box::pin(async move {
+                let _dropped = (command == "blocked").then(|| dropped.drop_guard());
+                started.cancel();
+                finished.cancelled().await;
+                "finished".into()
+            })
+        }
+    }));
+
+    let caller = f.api.auth.test_consent_for("first-cli");
+    let other = f.api.auth.test_consent_for("second-cli");
+    let receipt = format!(
+        "instance.{}.{}",
+        crate::commands::Results::now(),
+        uuid::Uuid::new_v4()
+    );
+    let submit = f
+        .request("POST", "/commands/run")
+        .header("content-type", "application/json")
+        .body(HttpBody::from(
+            json!({
+                "command": "write", "message": "blocked", "person": "bot", "request_id": receipt,
+                "client_cwd": f.root.join("other-device"),
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let mut submit = submit;
+    submit
+        .headers_mut()
+        .insert("authorization", format!("Bearer {caller}").parse().unwrap());
+    assert_eq!(f.respond(submit).await.status(), StatusCode::OK);
+    let look = run(
+        &f,
+        json!({"command":"look","person":"other","message":"look"}),
+    );
+    let exercise = async {
+        writing.cancelled().await;
+        reading.cancelled().await;
+        let (status, answer) = run(&f, json!({"command":"write","person":"other"})).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+        let trace = answer["context"]["trace_id"].as_str().unwrap();
+        assert!(
+            answer["message"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("guildbotics run --cancel {trace}"))
+        );
+        let by_trace = format!("/commands/runs/{trace}/cancel");
+        let by_receipt = format!("/commands/runs/{receipt}/cancel");
+        for (path, credential, expected) in [
+            (by_trace.as_str(), None, StatusCode::UNAUTHORIZED),
+            (by_receipt.as_str(), Some(&other), StatusCode::FORBIDDEN),
+            (by_receipt.as_str(), Some(&caller), StatusCode::OK),
+        ] {
+            let mut request = f.request("POST", path).body(HttpBody::empty()).unwrap();
+            request.headers_mut().remove("authorization");
+            if let Some(credential) = credential {
+                request.headers_mut().insert(
+                    "authorization",
+                    format!("Bearer {credential}").parse().unwrap(),
+                );
+            }
+            assert_eq!(f.respond(request).await.status(), expected);
+            assert_eq!(dropped.is_cancelled(), expected == StatusCode::OK);
+        }
+        assert_eq!(
+            f.call("POST", &by_trace, Value::Null).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let records = gb_observability::runs::RunStore::open(&f.workspace());
+        assert_eq!(
+            records.read(trace).unwrap().unwrap().status,
+            gb_observability::runs::RunState::Cancelled,
+        );
+        assert!(!f.api.cancelled.is_cancelled());
+        assert!(
+            !f.api
+                .selected()
+                .service
+                .execution
+                .generation()
+                .cancelled
+                .is_cancelled()
+        );
+        assert_eq!(f.events("command.finished").len(), 0);
+        finished.cancel();
+        let (status, answer) = run(&f, json!({"command":"write","person":"bot"})).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let result = loop {
+            let answer = f.get(&format!("/commands/runs/{receipt}")).await;
+            if answer["state"] == "finished" {
+                break answer;
+            }
+            tokio::task::yield_now().await;
+        };
+        assert_eq!(result["result"]["code"], "command_cancelled");
+        assert!(result["result"]["worktree_changes"].is_null());
+    };
+    let ((status, answer), ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(look, exercise)
+    })
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
 async fn a_run_refused_for_its_member_publishes_a_failed_event_without_a_trace() {
     let f = workspace("en").await;
     f.write(&commands(&f).join("demo.md"), "---\nbrain: none\n---\n");
@@ -802,13 +940,17 @@ async fn a_writing_run_while_another_holds_the_manual_slot_is_a_conflict() {
         &commands(&f).join("look.md"),
         "---\nbrain: none\nread_only: true\n---\n",
     );
-    *f.api.manual.lock().unwrap() = Some("inflight-id".into());
+    let _place = f.api.manual.occupy("inflight-id");
     let (status, answer) = run(&f, json!({"command": "write", "person": "bot"})).await;
     assert_eq!(status, StatusCode::CONFLICT, "{answer}");
     assert_eq!(answer["code"], "command_already_running");
     assert_eq!(
         answer["message"],
-        crate::i18n::t("en", "app_api.errors.command_already_running", &[])
+        crate::i18n::t(
+            "en",
+            "app_api.errors.command_already_running_with_id",
+            &[("id", "inflight-id")],
+        )
     );
     assert_eq!(answer["context"], json!({"trace_id": "inflight-id"}));
     assert!(f.events("command.started").is_empty());
@@ -819,7 +961,7 @@ async fn a_writing_run_while_another_holds_the_manual_slot_is_a_conflict() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
     assert_eq!(answer["code"], "command_error");
     assert_eq!(f.events("command.started").len(), 1);
-    assert_eq!(*f.api.manual.lock().unwrap(), Some("inflight-id".into()));
+    assert!(!f.api.manual.is_empty());
 }
 
 #[tokio::test]
@@ -835,7 +977,7 @@ async fn a_run_records_and_publishes_its_start_and_failure_and_releases_its_plac
         assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
         assert_eq!(answer["code"], "command_error");
         let trace = answer["context"]["trace_id"].as_str().unwrap().to_owned();
-        assert_eq!(*f.api.manual.lock().unwrap(), None, "the place is released");
+        assert!(f.api.manual.is_empty(), "the place is released");
         let started = f.events("command.started").pop().unwrap();
         let failed = f.events("command.failed").pop().unwrap();
         assert_eq!(started["trace_id"], trace);
@@ -1039,7 +1181,7 @@ async fn an_authoring_turn_is_a_read_only_run_of_its_conversation_answered_as_a_
     );
     // The manual place is taken and a routine holds the member's lease: a
     // read-only assistant runs anyway.
-    *f.api.manual.lock().unwrap() = Some("inflight".into());
+    let _place = f.api.manual.occupy("inflight");
     let _routine = gb_base::files::FileLock::try_hold(
         &f.workspace()
             .join(".guildbotics/local/run/person-leases/bot.lock"),

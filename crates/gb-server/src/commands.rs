@@ -9,18 +9,20 @@
 //! identity and revision with this member's runtime target before starting.
 
 mod history;
+mod manual;
 mod results;
 pub(crate) use crate::i18n::say;
+pub(crate) use manual::Slot as ManualSlot;
 pub(crate) use results::Results;
 use std::path::{Path, PathBuf};
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use gb_config::commands::{CommandRoots, command_access};
 use gb_config::team::{Member, Team};
-use gb_environment::{Failure, Sentence};
+use gb_environment::{Failure, RunCancellation, Sentence};
 use gb_observability::{Diagnostics, Trace};
 use gb_wire::{CliAgentExecutionResult, CommandFailure};
 use serde_json::json;
@@ -30,6 +32,14 @@ use crate::dispatcher::DispatchFailure;
 use crate::i18n;
 
 pub(crate) use crate::command_protocol::{HISTORY_TIMEOUT, RunRequest};
+use manual::Place;
+
+#[cfg(test)]
+pub(crate) type ManualRunner = std::sync::Arc<
+    dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = String> + Send>>
+        + Send
+        + Sync,
+>;
 
 struct RunState<'a> {
     /// The owner's home and the root of the members' identities.
@@ -37,8 +47,10 @@ struct RunState<'a> {
     identity_root: PathBuf,
     keychain: std::sync::Arc<dyn gb_config::secrets::Keychain>,
     events: Option<std::sync::Arc<crate::events::EventBus>>,
-    /// The one manual run that writes, by its trace, while it runs.
-    manual: Option<std::sync::Arc<std::sync::Mutex<Option<String>>>>,
+    manual: &'a ManualSlot,
+    consent: Option<String>,
+    #[cfg(test)]
+    manual_runner: Option<ManualRunner>,
     service: &'a crate::service_runtime::Controller,
     member: Option<std::sync::Arc<crate::member::Backend>>,
     inputs: Option<&'a crate::input_files::InputFileStore>,
@@ -79,7 +91,11 @@ pub(crate) async fn run(
     headers: HeaderMap,
     Body(mut request): Body<RunRequest>,
 ) -> Response {
-    request.remote_copy = api.auth.is_consent(&headers);
+    let consent = api.auth.consent_id(&headers).map(str::to_owned);
+    if consent.is_none() && api.auth.authenticate(&Method::POST, &headers).is_err() {
+        return ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", &headers).into_response();
+    }
+    request.remote_copy = consent.is_some();
     if request.remote_copy
         && (request.cwd.is_some() || !request.input_ids.is_empty() || request.client_cwd.is_none())
     {
@@ -101,9 +117,9 @@ pub(crate) async fn run(
         .into_response();
     }
     if request.request_id.is_some() {
-        return results::submit(api, headers, request).await;
+        return results::submit(api, headers, request, consent).await;
     }
-    run_once(api, headers, request).await
+    run_once(api, headers, request, consent).await
 }
 
 pub(crate) async fn result(
@@ -114,7 +130,27 @@ pub(crate) async fn result(
     results::get(&api, &headers, &id)
 }
 
-async fn run_once(api: Shared, headers: HeaderMap, request: RunRequest) -> Response {
+pub(crate) async fn cancel(
+    State(api): State<Shared>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let consent = api.auth.consent_id(&headers);
+    if consent.is_none() && api.auth.authenticate(&Method::POST, &headers).is_err() {
+        return ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", &headers).into_response();
+    }
+    match api.manual.cancel(&id, consent).await {
+        Ok(receipt) => Json(json!({"request_id": receipt})).into_response(),
+        Err((status, code)) => ApiError::new(status, code, &headers).into_response(),
+    }
+}
+
+async fn run_once(
+    api: Shared,
+    headers: HeaderMap,
+    request: RunRequest,
+    consent: Option<String>,
+) -> Response {
     let Some(admitted) = api.admit() else {
         return ApiError::new(StatusCode::CONFLICT, "command_workspace_changing", &headers)
             .into_response();
@@ -122,7 +158,7 @@ async fn run_once(api: Shared, headers: HeaderMap, request: RunRequest) -> Respo
     let returned = gb_environment::worktree::transfer::Returned::default();
     let upload_result = returned.clone();
     let launch = Launch::manual(&request.command);
-    match served_returned(&api, &headers, request, launch, admitted, returned).await {
+    match served_returned(&api, &headers, request, launch, admitted, returned, consent).await {
         Ok(ran) => Json(json!({"trace_id": ran.trace_id, "output": ran.output, "worktree_changes": upload_result.0.lock().unwrap().as_ref().map(|b| String::from_utf8_lossy(b).to_string())})).into_response(),
         Err(refused) => refused,
     }
@@ -137,7 +173,16 @@ pub(crate) async fn served(
     launch: Launch,
     admitted: tokio::sync::OwnedRwLockReadGuard<()>,
 ) -> Result<Ran, Response> {
-    served_returned(api, headers, request, launch, admitted, Default::default()).await
+    served_returned(
+        api,
+        headers,
+        request,
+        launch,
+        admitted,
+        Default::default(),
+        None,
+    )
+    .await
 }
 async fn served_returned(
     api: &Shared,
@@ -146,6 +191,7 @@ async fn served_returned(
     mut launch: Launch,
     admitted: tokio::sync::OwnedRwLockReadGuard<()>,
     returned: gb_environment::worktree::transfer::Returned,
+    consent: Option<String>,
 ) -> Result<Ran, Response> {
     if api.branvil.get().is_some_and(|data| {
         if is_manual_ticket(&request) {
@@ -182,7 +228,10 @@ async fn served_returned(
         identity_root: api.identity_root.clone(),
         keychain: api.keychain.clone(),
         events: Some(api.events.clone()),
-        manual: Some(api.manual.clone()),
+        manual: &api.manual,
+        consent,
+        #[cfg(test)]
+        manual_runner: api.manual_runner.lock().unwrap().clone(),
         service: &selected.service,
         member: selected.member.clone(),
         inputs: Some(&api.inputs),
@@ -489,13 +538,21 @@ async fn start(
         return Err(error(StatusCode::SERVICE_UNAVAILABLE, "command_cancelled").into_response());
     }
     // One manual run that writes at a time; it holds its place until it ends.
-    let place = match (&api.manual, access.read_only) {
-        (Some(manual), false) => Some(Place::take(manual).map_err(|running| {
-            error(StatusCode::CONFLICT, "command_already_running")
-                .context(json!({ "trace_id": running }))
-                .into_response()
-        })?),
-        _ => None,
+    let place = if access.read_only {
+        None
+    } else {
+        Some(
+            api.manual
+                .take(request.request_id.clone(), api.consent.clone())
+                .map_err(|(trace, id)| {
+                    let mut busy = error(StatusCode::CONFLICT, "command_already_running")
+                        .context(json!({ "trace_id": trace }));
+                    if !id.is_empty() {
+                        busy = busy.key("command_already_running_with_id", vec![("id", id)]);
+                    }
+                    busy.into_response()
+                })?,
+        )
     };
     // The screens hear of the run's events, and its place names its trace.
     let announce = api.events.clone().map(|events| {
@@ -503,15 +560,12 @@ async fn start(
             events.announce(event);
         }) as gb_observability::Announce
     });
-    let opened = move |place: &Option<Place>, mut trace: Trace| {
+    let opened = move |mut trace: Trace| {
         for (key, value) in launch.attributes {
             trace = trace.attribute(&key, value);
         }
         if let Some(announce) = announce {
             trace = trace.announced(announce);
-        }
-        if let Some(place) = place {
-            place.hold(trace.id());
         }
         trace
     };
@@ -524,7 +578,7 @@ async fn start(
     let trace = launch.trace.unwrap_or_else(|| {
         Trace::open(&Diagnostics::open(workspace), "manual").person(&person.person_id)
     });
-    let trace = opened(&place, trace);
+    let trace = opened(trace);
     let trace_id = trace.id().to_owned();
     let run_id = if joined {
         uuid::Uuid::new_v4().simple().to_string()
@@ -593,6 +647,10 @@ async fn start(
     let member = api.member.clone();
     let member_runs = api.member_runs.clone();
     let keychain = api.keychain.clone();
+    let cancellation = place.as_ref().map(|place| place.cancellation.clone());
+    let worker_cancellation = cancellation.clone();
+    #[cfg(test)]
+    let manual_runner = api.manual_runner.clone();
     let mut admission = crate::execution::Admission {
         generation: None,
         command: name.clone(), workspace: workspace.clone(),
@@ -609,12 +667,19 @@ async fn start(
         .spawn(move |generation| async move {
             // The place is the run's, not the request's: the run outlives a
             // caller who goes away.
-            let _place = place;
             admission.generation = Some(generation.clone());
             let writes = admission.writes.clone();
             let execution =
                 crate::execution::Execution::enter(admission, generation.draining.clone()).await?;
+            if let Some(place) = &place {
+                place.hold(trace.id(), &command.run_id);
+            }
+            let control = worker_cancellation.as_deref();
             let execute = Box::pin(execute(&workspace, async {
+                #[cfg(test)]
+                if let Some(runner) = manual_runner {
+                    return Ok((runner(command.pipe.clone()).await, json!(null)));
+                }
                 let device = gb_environment::device::read(&host, &workspace).await;
                 if let Some(refusal) = device.refusal.clone() {
                     return Err(failed(Failure::Command(refusal), language));
@@ -675,6 +740,7 @@ async fn start(
                         tracing::warn!("{}", say(warning, language));
                     },
                     &services.session,
+                    control,
                 )
                 .await;
                 services.settle().await;
@@ -700,6 +766,21 @@ async fn start(
                     }
                 }
             }));
+            let execute = async {
+                RunCancellation::until_finished(control, execute)
+                    .await
+                    .unwrap_or_else(|| {
+                        Err(Ended {
+                            error_type: "CancelledError".into(),
+                            code: "cancelled",
+                            answer: Ok(i18n::t(
+                                language,
+                                "app_api.errors.command_cancelled_by_user",
+                                &[],
+                            )),
+                        })
+                    })
+            };
             let run = async {
                 if diagnostic_check {
                     run_diagnostic_check(&trace, execute).await
@@ -710,7 +791,7 @@ async fn start(
             // The run first: once started, it is recorded however it ends.
             let result = tokio::select! {
                 biased;
-                ran = run => Some(ran),
+                ran = run => (!control.is_some_and(RunCancellation::is_cancelled)).then_some(ran),
                 () = cancelled.cancelled() => None,
                 () = generation.cancelled.cancelled() => None,
             };
@@ -732,9 +813,11 @@ async fn start(
     let ran = match work.await {
         Ok(Ok(Ok(Some(ran)))) => ran,
         Ok(Ok(Ok(None))) => {
-            return Err(error(StatusCode::SERVICE_UNAVAILABLE, "command_cancelled")
-                .context(json!({"trace_id": trace_id}))
-                .into_response());
+            return Err(cancelled_response(
+                headers,
+                json!({"trace_id": trace_id}),
+                cancellation.as_deref(),
+            ));
         }
         Ok(Ok(Err(_))) => return Err(error(StatusCode::CONFLICT, "work_rejected").into_response()),
         Ok(Err(panicked)) | Err(panicked) => {
@@ -801,7 +884,7 @@ async fn manual_ticket(
     person: &str,
     config: std::sync::Arc<gb_environment::Configuration>,
     place: Option<Place>,
-    opened: impl FnOnce(&Option<Place>, Trace) -> Trace + Send + 'static,
+    opened: impl FnOnce(Trace) -> Trace + Send + 'static,
 ) -> Result<Ran, Response> {
     use crate::workflow_runtime::Refused;
     let error = |status, code| ApiError::new(status, code, headers);
@@ -810,6 +893,8 @@ async fn manual_ticket(
         .workflow(person, api.work.clone())
         .map_err(|e| internal(&e.to_string(), "RuntimeError"))?;
     runtime.config = Some(config);
+    let cancellation = place.as_ref().map(|place| place.cancellation.clone());
+    let worker_cancellation = cancellation.clone();
     let work = api
         .service
         .execution
@@ -820,10 +905,18 @@ async fn manual_ticket(
             // The place is the run's, as `start`'s is.
             let mut trace_id = None;
             let result = runtime
-                .manual_ticket(|trace| {
-                    trace_id = Some(trace.id().to_owned());
-                    opened(&place, trace)
-                })
+                .manual_ticket(
+                    worker_cancellation.as_deref(),
+                    |trace| {
+                        trace_id = Some(trace.id().to_owned());
+                        opened(trace)
+                    },
+                    |trace| {
+                        if let Some(place) = &place {
+                            place.hold(trace.id(), trace.id());
+                        }
+                    },
+                )
                 .await;
             drop(place);
             (trace_id, result)
@@ -854,9 +947,7 @@ async fn manual_ticket(
             return Err(error(StatusCode::CONFLICT, "work_rejected").into_response());
         }
         Err(Refused::Dispatch(DispatchFailure::Cancelled)) => {
-            return Err(error(StatusCode::SERVICE_UNAVAILABLE, "command_cancelled")
-                .context(traced)
-                .into_response());
+            return Err(cancelled_response(headers, traced, cancellation.as_deref()));
         }
         Err(Refused::Dispatch(
             failure @ (DispatchFailure::RunnersDisabled | DispatchFailure::Interrupted),
@@ -902,30 +993,20 @@ fn working_directory(cwd: &Path, home: &Path) -> Result<PathBuf, Option<String>>
     gb_base::host_path::normalize(&expanded).map_err(|problem| Some(problem.to_string()))
 }
 
-/// The place of the one manual run that writes, held until it is dropped.
-struct Place(std::sync::Arc<std::sync::Mutex<Option<String>>>);
-
-impl Place {
-    /// Takes the place, or says which run holds it.
-    fn take(slot: &std::sync::Arc<std::sync::Mutex<Option<String>>>) -> Result<Place, String> {
-        let mut held = slot.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(running) = held.as_ref() {
-            return Err(running.clone());
-        }
-        *held = Some(String::new());
-        Ok(Place(slot.clone()))
+fn cancelled_response(
+    headers: &HeaderMap,
+    context: serde_json::Value,
+    cancellation: Option<&RunCancellation>,
+) -> Response {
+    let mut response = ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "command_cancelled",
+        headers,
+    );
+    if cancellation.is_some_and(RunCancellation::is_cancelled) {
+        response = response.key("command_cancelled_by_user", vec![]);
     }
-
-    /// Says the place is held by the run of `trace`.
-    fn hold(&self, trace: &str) {
-        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = Some(trace.into());
-    }
-}
-
-impl Drop for Place {
-    fn drop(&mut self) {
-        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = None;
-    }
+    response.context(context).into_response()
 }
 
 /// The member a run executes as: the one named, or the team's default.
@@ -1089,6 +1170,7 @@ mod tests {
                         super::Launch::manual(command),
                         api.admit().unwrap(),
                         Default::default(),
+                        None,
                     )
                     .await;
 

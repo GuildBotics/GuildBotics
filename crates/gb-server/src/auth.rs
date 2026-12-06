@@ -246,15 +246,19 @@ impl ServerAuth {
     }
 
     pub(crate) fn is_consent(&self, headers: &HeaderMap) -> bool {
-        headers
-            .get(AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split_once(' '))
-            .is_some_and(|(scheme, token)| {
-                scheme.eq_ignore_ascii_case("bearer")
-                    && self.known_token(token, true)
-                    && !self.known_token(token, false)
-            })
+        self.consent_id(headers).is_some()
+    }
+
+    /// The public ID of the authenticated CLI authorization, if it is not the owner.
+    pub(crate) fn consent_id<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
+        let (scheme, token) = headers.get(AUTHORIZATION)?.to_str().ok()?.split_once(' ')?;
+        let (id, secret) = parse_token(token)?;
+        let state = self.state.lock().unwrap();
+        let record = state.records.tokens.get(id)?;
+        (scheme.eq_ignore_ascii_case("bearer")
+            && record.label.starts_with("app:")
+            && loopback_auth::digest_matches(secret, &record.digest))
+        .then_some(id)
     }
 
     fn known_token(&self, text: &str, allow_apps: bool) -> bool {
@@ -270,12 +274,17 @@ impl ServerAuth {
 
     #[cfg(test)]
     pub(crate) fn test_consent(&self) -> String {
+        self.test_consent_for("test-client")
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_consent_for(&self, client: &str) -> String {
         let verifier = "a".repeat(43);
         let redirect = "http://127.0.0.1:54321/callback";
         let url = self
             .authorize(Authorization {
                 runner: None,
-                client: "test-client".into(),
+                client: client.into(),
                 redirect_uri: redirect.into(),
                 state: "fixture".into(),
                 code_challenge: loopback_auth::b64(&loopback_auth::sha256(verifier.as_bytes())),

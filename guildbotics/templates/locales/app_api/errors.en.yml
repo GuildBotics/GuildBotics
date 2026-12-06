@@ -11,6 +11,7 @@ en:
   cli_agent_usage_failed: "Could not retrieve %{label} usage. The cause has not been identified. Check again or open the error details in the tool's settings."
   command_workspace_changing: "The server's workspace is being switched. Try again after it finishes."
   command_cancelled: "The run was cancelled because the service or the server stopped. Its record shows how far it got."
+  command_cancelled_by_user: "The run was cancelled on request. Its record shows how far it got."
   # One key per sentence. A code that answers several situations nests one
   # key per situation; the pair of this file and errors.ja.yml is what keeps
   # the two languages saying the same thing.
@@ -57,6 +58,10 @@ en:
   invalid_ticket_timeline_range: "Ticket timeline start must be before end."
   config_not_found: "GuildBotics configuration is not available. Run config init first."
   command_already_running: "Another command is already running."
+  command_already_running_with_id: "A command is already running (ID: %{id}). To cancel it, run guildbotics run --cancel %{id}."
+  command_run_not_active: "No active writable manual run matches that ID."
+  command_run_finishing: "The run is finishing and can no longer be cancelled."
+  command_run_cancel_forbidden: "Only the CLI authorization that started this run or the Hub owner can cancel it."
   command_file_not_found:
     unknown: "Unknown command file: '%{file_id}'."
     escapes: "Command path escapes the shared root: '%{relative}'."
