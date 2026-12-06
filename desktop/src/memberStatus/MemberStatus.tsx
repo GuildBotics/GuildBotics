@@ -1,7 +1,7 @@
 import { ActivityIndicator } from "../ui/ActivityIndicator";
 import { Card, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   getMemberStatus,
@@ -96,6 +96,8 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
               );
               const assigned = assignedTickets(inProgress, member.person_id);
               const [latest, ...other] = works;
+              const activeTicket =
+                latest && assigned.find((card) => workTargetsTicket(latest, card));
               const load =
                 schedulerRunning && !pullRequestError
                   ? pullRequests.data?.[member.person_id]
@@ -122,7 +124,7 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
                       key={work.id}
                       work={work}
                       cards={inProgress}
-                      assigned={assigned}
+                      assignedTicket={assigned.find((card) => workTargetsTicket(work, card))}
                       onlyRepo={onlyRepo}
                     />
                   ))}
@@ -132,7 +134,7 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
                       <ActiveWork
                         work={latest}
                         cards={inProgress}
-                        assigned={assigned}
+                        assignedTicket={activeTicket}
                         onlyRepo={onlyRepo}
                       />
                     ) : (
@@ -149,7 +151,7 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
                   </div>
                   <div role="cell">
                     <AssignedTickets
-                      cards={assigned}
+                      cards={assigned.filter((card) => card !== activeTicket)}
                       works={works}
                       workspace={workspace}
                       onlyRepo={onlyRepo}
@@ -196,9 +198,17 @@ function pullLabel(pull: PullSummary, repo: string | null) {
   return `${prefix}${pull.label} ${pull.title}`;
 }
 
-function OpenPull({ pulls, repo }: { pulls: PullSummary[]; repo: string | null }) {
+function OpenPull({
+  pulls,
+  repo,
+  except,
+}: {
+  pulls: PullSummary[];
+  repo: string | null;
+  except?: PullSummary;
+}) {
   const pull = pulls.find((candidate) => candidate.state === "open");
-  return pull ? <ItemLink url={pull.url} label={pullLabel(pull, repo)} /> : null;
+  return pull && pull !== except ? <ItemLink url={pull.url} label={pullLabel(pull, repo)} /> : null;
 }
 
 function RunningDot() {
@@ -211,7 +221,7 @@ function ticketLabel(card: TicketCard, onlyRepo?: string) {
   return `${ref} ${card.title}`;
 }
 
-function TicketItem({
+function TicketLine({
   card,
   running,
   onlyRepo,
@@ -228,20 +238,17 @@ function TicketItem({
       ? `#${ancestor.key}`
       : `${ancestor.repository}#${ancestor.key}`);
   return (
-    <>
-      <div className="list-line-group">
-        {running && <RunningDot />}
-        <ItemLink url={card.url} label={ticketLabel(card, onlyRepo)} />
-        {(card.interactive || ancestorLabel) && (
-          <StateBadge tone="info">
-            {ancestorLabel
-              ? t("board.interactiveInherited", { ticket: ancestorLabel })
-              : t("board.interactive")}
-          </StateBadge>
-        )}
-      </div>
-      <OpenPull pulls={card.pull_requests} repo={card.repository} />
-    </>
+    <div className="list-line-group">
+      {running && <RunningDot />}
+      <ItemLink url={card.url} label={ticketLabel(card, onlyRepo)} />
+      {(card.interactive || ancestorLabel) && (
+        <StateBadge tone="info">
+          {ancestorLabel
+            ? t("board.interactiveInherited", { ticket: ancestorLabel })
+            : t("board.interactive")}
+        </StateBadge>
+      )}
+    </div>
   );
 }
 
@@ -275,12 +282,14 @@ function AssignedTickets({
   return (
     <div className="member-status-lines">
       {shown.map((card) => (
-        <TicketItem
-          key={card.url}
-          card={card}
-          onlyRepo={onlyRepo}
-          running={works.some((work) => workTargetsTicket(work, card))}
-        />
+        <Fragment key={card.url}>
+          <TicketLine
+            card={card}
+            onlyRepo={onlyRepo}
+            running={works.some((work) => workTargetsTicket(work, card))}
+          />
+          <OpenPull pulls={card.pull_requests} repo={card.repository} />
+        </Fragment>
       ))}
       {hidden > 0 && workspace && (
         <Link className="list-line" to={`${href.workspace(workspace)}?${params}`}>
@@ -294,12 +303,12 @@ function AssignedTickets({
 function ActiveWork({
   work,
   cards,
-  assigned,
+  assignedTicket,
   onlyRepo,
 }: {
   work: RuntimeActiveWork;
   cards: TicketCard[];
-  assigned: TicketCard[];
+  assignedTicket?: TicketCard;
   onlyRepo?: string;
 }) {
   const { t } = useTranslation();
@@ -321,16 +330,16 @@ function ActiveWork({
   const route = target?.kind === "ticket" ? routeOfUrl(target.url) : null;
   const repo = route?.name === "ticket" ? route.repo : "";
   const key = route?.name === "ticket" ? route.key : "";
-  const parent = assigned.find((candidate) => authoredPullForTicket(work, candidate));
-  const authoredPull = parent && authoredPullForTicket(work, parent);
+  const authoredPull = assignedTicket && authoredPullForTicket(work, assignedTicket);
   const card =
-    target?.kind === "ticket"
+    assignedTicket ??
+    (target?.kind === "ticket"
       ? cards.find((candidate) => sameItem(candidate.url, target.url))
-      : undefined;
-  const label = parent
-    ? ticketLabel(parent, onlyRepo)
+      : undefined);
+  const label = assignedTicket
+    ? ticketLabel(assignedTicket, onlyRepo)
     : targetLabel(target, work.command, t, onlyRepo);
-  const url = parent?.url ?? (target && target.kind !== "chat" ? target.url : null);
+  const url = target && target.kind !== "chat" ? target.url : null;
   const step = [
     record?.command,
     record?.presentation && tracePresentationLabel(t, record.presentation),
@@ -346,21 +355,31 @@ function ActiveWork({
 
   return (
     <div className="member-status-lines">
-      <div className="list-line-group">
-        <RunningDot />
-        {url ? (
-          <ItemLink url={url} label={label} />
-        ) : (
-          <WorkspaceLink className="list-line" to={diagnostics}>
-            {label}
-          </WorkspaceLink>
-        )}
-      </div>
-      {target?.kind === "ticket" ? (
-        <OpenPull pulls={card?.pull_requests ?? linked.data?.items ?? []} repo={repo} />
-      ) : authoredPull && parent ? (
-        <ItemLink url={authoredPull.url} label={pullLabel(authoredPull, parent.repository)} />
-      ) : null}
+      {assignedTicket ? (
+        <TicketLine card={assignedTicket} running onlyRepo={onlyRepo} />
+      ) : (
+        <div className="list-line-group">
+          <RunningDot />
+          {url ? (
+            <ItemLink url={url} label={label} />
+          ) : (
+            <WorkspaceLink className="list-line" to={diagnostics}>
+              {label}
+            </WorkspaceLink>
+          )}
+        </div>
+      )}
+      {authoredPull && assignedTicket && (
+        <ItemLink
+          url={authoredPull.url}
+          label={pullLabel(authoredPull, assignedTicket.repository)}
+        />
+      )}
+      <OpenPull
+        pulls={card?.pull_requests ?? linked.data?.items ?? []}
+        repo={card?.repository ?? repo}
+        except={authoredPull}
+      />
       <WorkspaceLink
         className="list-line-group"
         to={diagnostics}

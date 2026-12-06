@@ -10,10 +10,12 @@ import {
   type RuntimeActiveWork,
   type TraceRecord,
 } from "../api/client";
+import { useMemberCliAgentUsage } from "../cliAgent";
 import { tickets, workspaces } from "../repository/api/endpoints";
 import { card } from "../repository/__tests__/fixtures";
 import { runtimeStatus, runtimeUnit } from "../test/factories";
 import { renderWithProviders } from "../test/render";
+import { MemberCell } from "./MemberCell";
 import { MemberStatusPage } from "./MemberStatus";
 import {
   assignedTickets,
@@ -35,7 +37,7 @@ vi.mock("../api/client", async (importOriginal) => ({
 vi.mock("../cliAgent", () => ({
   useMemberCliAgentLabel: () => "Codex",
   useMemberCliAgentLastTurn: () => ({ model: longModel, effort: "high" }),
-  useMemberCliAgentUsage: () => null,
+  useMemberCliAgentUsage: vi.fn(() => null),
 }));
 vi.mock("../repository/api/endpoints", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../repository/api/endpoints")>();
@@ -124,7 +126,6 @@ describe("member status", () => {
     const followup = card("43", "in_progress", {
       title: "Investigate usage",
       assignee: assignee("aiko"),
-      interactive_ancestor: active,
       pull_requests: [pull(7, "Working on usage"), pull(10, "Another open PR")],
     });
     const owned = card("44", "in_progress", {
@@ -199,11 +200,11 @@ describe("member status", () => {
     });
     vi.mocked(workspaces.cards).mockResolvedValue({
       items: [
-        active,
+        { ...active, interactive_ancestor: followup },
         followup,
         owned,
         reviewed,
-        ...["46", "47", "48"].map((key) =>
+        ...["46", "47", "48", "49"].map((key) =>
           card(key, "in_progress", { assignee: assignee("aiko") }),
         ),
       ],
@@ -218,17 +219,19 @@ describe("member status", () => {
       within(table)
         .getAllByRole("columnheader")
         .map((node) => node.textContent),
-    ).toEqual(["Member", "Running now", "In-progress tickets", "Open PRs"]);
+    ).toEqual(["Member", "Running now", "Other in-progress tickets", "Open PRs"]);
     await within(table).findByRole("rowheader", { name: "aiko" });
     const row = (name: string | RegExp) =>
       within(table).getByRole("rowheader", { name }).closest<HTMLElement>(".list-row")!;
     const columns = (name: string | RegExp) => within(row(name)).getAllByRole("cell");
     const [running, assigned] = columns(/^aiko/);
-    for (const cell of [running, assigned]) {
-      expect(within(cell).getByRole("link", { name: /#42 Add member status/ })).toBeVisible();
-      expect(within(cell).getByRole("link", { name: "!1 Show active work" })).toBeVisible();
-      expect(within(cell).queryByText("Closed change")).toBeNull();
-    }
+    expect(within(running).getByRole("link", { name: /#42 Add member status/ })).toBeVisible();
+    expect(within(running).getByRole("link", { name: "!1 Show active work" })).toBeVisible();
+    expect(within(running).getByText("Interactive via #43")).toBeVisible();
+    expect(within(assigned).queryByRole("link", { name: /#42 Add member status/ })).toBeNull();
+    expect(within(assigned).queryByRole("link", { name: "!1 Show active work" })).toBeNull();
+    expect(within(assigned).getByRole("link", { name: /#43 Investigate usage/ })).toBeVisible();
+    expect(within(row(/^aiko/)).queryByText("Closed change")).toBeNull();
     expect(within(running).getAllByRole("img", { name: "Running now" })).toHaveLength(1);
     const diagnostics = await within(running).findByRole("link", {
       name: "repository/pr_inspect 2 min",
@@ -242,15 +245,16 @@ describe("member status", () => {
       "data-truncate",
       "end",
     );
-    expect(within(row(/^aiko/)).getByText("Rate limited shortly")).toBeVisible();
+    expect(within(row(/^aiko/)).getByText("Rate limited shortly")).toHaveClass(
+      "mantine-Badge-label",
+    );
     const member = within(row(/^aiko/)).getByRole("button", { name: "aiko" });
     member.focus();
     await userEvent.keyboard("{Enter}");
     const details = document.getElementById(member.getAttribute("aria-controls")!)!;
     expect(within(details).getByText(longModel, { exact: false })).toBeVisible();
     expect(within(details).getByRole("link", { name: "!7 Working on usage" })).toBeVisible();
-    expect(within(assigned).getByText("Interactive via #42")).toHaveClass("mantine-Badge-label");
-    expect(within(assigned).getByRole("link", { name: "3 more tickets" })).toHaveAttribute(
+    expect(within(assigned).getByRole("link", { name: "2 more tickets" })).toHaveAttribute(
       "href",
       "/workspaces/acme/task-flow?assignee=aiko&lane=in_progress",
     );
@@ -268,6 +272,58 @@ describe("member status", () => {
     expect(within(table).queryByRole("rowheader", { name: /human|disabled/ })).toBeNull();
     expect(table).not.toHaveTextContent("Confirm layout");
     expect(workspaces.cards).toHaveBeenCalledWith("acme", "open", "in_progress");
+  });
+
+  it("shows the highest usage in the row and every period in member details", async () => {
+    const windows = [
+      ["short", "", 300, 20],
+      ["weekly", "", 10080, 70],
+      ["model", "Fable", 10080, 100],
+    ] as const;
+    vi.mocked(useMemberCliAgentUsage).mockReturnValue({
+      agent: "fixture",
+      check: null,
+      refreshing: false,
+      usage: {
+        agent: "fixture",
+        checked_at: old,
+        limit_reached: true,
+        windows: windows.map(([window, label, window_minutes, used_percent]) => ({
+          window,
+          label,
+          window_minutes,
+          used_percent,
+          resets_at: "2026-12-08T12:00:00Z",
+        })),
+      },
+    });
+    try {
+      renderWithProviders(
+        <MemberCell
+          member={{
+            person_id: "sample",
+            name: "Sample",
+            person_type: "agent",
+            roles: [],
+            is_active: true,
+          }}
+          otherWork={[]}
+        >
+          {null}
+        </MemberCell>,
+      );
+      const row = within(screen.getByRole("row"));
+      expect(row.getAllByRole("meter")).toHaveLength(1);
+      expect(row.getByRole("meter", { name: "1w Fable 100%" })).toHaveAttribute("tabindex", "0");
+      expect(row.getByText(/^Rate limited/)).toHaveClass("mantine-Badge-label");
+      await userEvent.click(row.getByRole("button", { name: "Sample" }));
+      const details = within(screen.getAllByRole("row")[1]);
+      expect(
+        details.getAllByRole("meter").map((meter) => meter.getAttribute("aria-label")),
+      ).toEqual(["5h 20%", "1w 70%", "1w Fable 100%"]);
+    } finally {
+      vi.mocked(useMemberCliAgentUsage).mockReturnValue(null);
+    }
   });
 
   it("reserves a line for overflow only when the tickets and open PRs exceed five lines", () => {
