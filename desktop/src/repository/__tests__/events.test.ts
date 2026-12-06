@@ -16,6 +16,23 @@ function stale(client: QueryClient, event: Parameters<typeof predicatesFor>[0]) 
 const k = (key: readonly unknown[]) => JSON.stringify(key);
 
 describe("change events", () => {
+  it("refreshes commit checks covered by verification in the same repository", () => {
+    const cache = new QueryClient();
+    const repo = "acme/demo";
+    const commits = keys.verificationCommits(repo);
+    const releases = keys.releases(repo);
+    const checks = keys.commitChecks(repo, "older");
+    for (const key of [commits, releases, checks, keys.commitChecks("acme/other", "older")]) {
+      cache.setQueryData(key, {});
+    }
+    expect(stale(cache, { kind: "verification", path: repo, id: "newer" })).toEqual(
+      [k(commits), k(releases), k(checks)].sort(),
+    );
+    expect(stale(cache, { kind: "release", path: repo, id: "" })).toEqual(
+      [k(commits), k(releases)].sort(),
+    );
+  });
+
   it.each(["pull", "check", "repo", "upstream"] as const)(
     "refreshes merged PR pages for a %s event in any listed repository",
     (kind) => {

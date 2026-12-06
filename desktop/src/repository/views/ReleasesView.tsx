@@ -24,7 +24,6 @@ import {
   Sha,
   StateBadge,
   Time,
-  type Tone,
 } from "../components/common";
 import { Header } from "../../ui/Header";
 import { InfoCallout } from "../../ui/formParts";
@@ -33,6 +32,7 @@ import { useSession, useWorkspaceRepos } from "../query/hooks";
 import { keys } from "../query/keys";
 import { Link } from "../router/Router";
 import { href } from "../router/routes";
+import { releaseTiming, VERIFICATION_SHA_LENGTH, verificationTone } from "./verification";
 
 /**
  * The releases of a workspace's repository, chosen at the top of the page
@@ -190,12 +190,6 @@ function ListMessage({ children }: { children: ReactNode }) {
   );
 }
 
-const verificationTone: Record<NonNullable<VerificationCommit["mark"]>, Tone> = {
-  verified: "neutral",
-  verifying: "warning",
-  failed: "danger",
-};
-
 function PointMark({ repo, point }: { repo: string; point: ReleasePoint }) {
   const t = useT();
   return (
@@ -352,6 +346,9 @@ function CandidatesCard({
             const point = points.get(commit.sha);
             const blocked = waiting && commit.sha !== oldestPoint;
             if (commit.sha === oldestPoint) waiting = false;
+            const covered = commit.covered_by;
+            const mark = covered?.mark ?? commit.mark;
+            const timing = newer && releaseTiming(t, commit);
             return (
               <ReleaseRow
                 key={commit.sha}
@@ -364,18 +361,20 @@ function CandidatesCard({
                 tags={names}
                 status={
                   <>
-                    {commit.mark && (
-                      <StateBadge tone={verificationTone[commit.mark]}>
-                        {t(`verification.${commit.mark}`)}
+                    {mark && (
+                      <StateBadge tone={verificationTone[mark]}>
+                        {covered
+                          ? t(`verification.covered.${covered.mark}`, {
+                              sha: covered.sha.slice(0, VERIFICATION_SHA_LENGTH),
+                            })
+                          : t(`verification.${mark}`)}
                       </StateBadge>
                     )}
                     {point && <PointMark repo={repo} point={point} />}
                   </>
                 }
                 action={
-                  owner &&
-                  newer &&
-                  commit.mark === "verified" && (
+                  owner && newer && commit.mark === "verified" ? (
                     <Button
                       size="xs"
                       variant="default"
@@ -385,7 +384,11 @@ function CandidatesCard({
                     >
                       {t("release.release")}
                     </Button>
-                  )
+                  ) : timing ? (
+                    <Text size="xs" c="dimmed" className="list-line">
+                      {timing}
+                    </Text>
+                  ) : null
                 }
               />
             );

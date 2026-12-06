@@ -67,6 +67,89 @@ const releaseButton = (title: string) => {
 };
 
 describe("releases page", () => {
+  it.each([
+    ["verifying", "確認中", "確認が通るとリリースできます"],
+    ["verified", "確認済み", null],
+    ["failed", "失敗", "確認が通るまでリリースできません"],
+  ] as const)(
+    "shows %s verification for the commits covered by it",
+    async (mark, label, timing) => {
+      fakeApi({
+        ...shell,
+        "GET /api/v1/repos/acme/demo/releases": json(200, releases({ points: [] })),
+        "GET /api/v1/repos/acme/demo/verification/commits": page([
+          { ...commit("f".repeat(40), "Waiting"), mark: "waiting" },
+          { ...commit(NEWEST, "Direct"), mark },
+          {
+            ...commit(POINT, "Covered"),
+            mark: null,
+            covered_by: { sha: NEWEST, mark },
+          },
+          commit(RELEASED, "Old"),
+          { ...commit("9".repeat(40), "Already included"), mark: "failed" },
+        ]),
+      });
+      renderApp("/workspaces/acme/repos/demo/releases", "ja");
+      const table = within(await screen.findByRole("table", { name: "確認済みのコミット" }));
+      const row = (title: string) =>
+        within(table.getByText(title).closest<HTMLElement>('[role="row"]')!);
+      await table.findByText("Covered");
+      const direct = row("Direct").getByText(label);
+      const included = row("Covered").getByText(`${NEWEST.slice(0, 8)} で${label}`);
+      expect(direct.closest(".mantine-Badge-root")).toHaveAttribute(
+        "style",
+        included.closest(".mantine-Badge-root")?.getAttribute("style"),
+      );
+      expect(
+        row("Covered").getByText(`${NEWEST.slice(0, 8)} 以降のリリースに含まれます`),
+      ).toHaveClass("list-line");
+      expect(releaseButton("Covered")).toBeNull();
+      expect(row("Waiting").getByText("確認待ち")).toBeVisible();
+      expect(row("Waiting").getByText("次の確認のあとのリリースに含まれます")).toBeVisible();
+      expect(releaseButton("Waiting")).toBeNull();
+      if (timing) {
+        expect(row("Direct").getByText(timing)).toBeVisible();
+        expect(releaseButton("Direct")).toBeNull();
+      } else {
+        expect(releaseButton("Direct")).toBeEnabled();
+      }
+      expect(row("Already included").getAllByRole("cell").at(-1)).toBeEmptyDOMElement();
+    },
+  );
+
+  it.each([
+    ["verifying", "確認中", "でまとめて確認します"],
+    ["verified", "確認済み", "でまとめて確認しました"],
+    ["failed", "失敗", "でまとめて確認しました"],
+  ] as const)(
+    "links to the %s verification from the commit's checks",
+    async (mark, label, suffix) => {
+      fakeApi({
+        ...shell,
+        [`GET /api/v1/repos/acme/demo/commits/${POINT}`]: json(200, {
+          ...commit(POINT, "Covered"),
+          message: "Covered",
+          parents: [],
+        }),
+        [`GET /api/v1/repos/acme/demo/commits/${POINT}/checks`]: json(200, {
+          sha: POINT,
+          checks: [],
+          checks_expected: true,
+          run_registered: false,
+          verification: { mark: null, covered_by: { sha: NEWEST, mark } },
+        }),
+      });
+      renderApp(`/workspaces/acme/repos/demo/commits/${POINT}`, "ja");
+      const checks = within(await screen.findByRole("region", { name: "チェック" }));
+      const link = await checks.findByRole("link", { name: NEWEST.slice(0, 8) });
+      expect(link).toHaveAttribute("href", `/workspaces/acme/repos/demo/commits/${NEWEST}`);
+      expect(link.closest("p")).toHaveTextContent(`このコミットは ${NEWEST.slice(0, 8)} ${suffix}`);
+      expect(checks.getByText(label).closest(".mantine-Badge-root")).toBeInTheDocument();
+      expect(checks.queryByText("未登録")).not.toBeInTheDocument();
+      expect(checks.getByText(`${NEWEST.slice(0, 8)} 以降のリリースに含まれます`)).toBeVisible();
+    },
+  );
+
   it("is reached from the sidebar and shows the chosen repository from the top", async () => {
     const user = userEvent.setup();
     fakeApi({

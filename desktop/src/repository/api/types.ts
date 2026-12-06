@@ -537,6 +537,7 @@ export interface Checks extends CheckSet {
 export interface CommitChecks extends CheckSet {
   sha: string;
   run_registered: boolean;
+  verification?: CommitVerification;
 }
 
 export interface Branch {
@@ -801,11 +802,17 @@ export interface Releases {
   points: ReleasePoint[];
   releases: Release[];
 }
-export interface VerificationCommit {
+export type VerificationMark = "verified" | "verifying" | "failed";
+
+export interface CommitVerification {
+  mark: VerificationMark | "waiting" | null;
+  covered_by?: { sha: string; mark: VerificationMark };
+}
+
+export interface VerificationCommit extends CommitVerification {
   sha: string;
   title: string;
   author: string;
   author_member?: string | null;
   authored_at: string;
-  mark: "verified" | "verifying" | "failed" | null;
 }

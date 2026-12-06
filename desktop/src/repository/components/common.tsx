@@ -151,24 +151,24 @@ export function Sha({
   url,
   value,
   full = false,
+  shortLength = 10,
   label,
 }: ({ repo: string; url?: never } | { repo?: never; url?: string | null }) & {
   value: string;
   full?: boolean;
+  shortLength?: number;
   label?: string;
 }) {
   if (!value) return <code>—</code>;
+  const short = value.slice(0, shortLength);
   const hash = (
     <code className="sha" title={value}>
-      {full ? value : value.slice(0, 10)}
+      {full ? value : short}
     </code>
   );
   if (repo !== undefined) {
     return (
-      <Link
-        to={href.commit(repo, value)}
-        aria-label={label ? `${value.slice(0, 10)} ${label}` : undefined}
-      >
+      <Link to={href.commit(repo, value)} aria-label={label ? `${short} ${label}` : undefined}>
         {hash}
       </Link>
     );
