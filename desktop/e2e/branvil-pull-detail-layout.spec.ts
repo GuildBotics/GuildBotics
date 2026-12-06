@@ -272,6 +272,14 @@ for (const colorScheme of ["light", "dark"] as const) {
         const [unmetRow, metRow] = [panel.getByRole("list").nth(0), panel.getByRole("list").nth(1)];
         await expect(unmetRow.getByRole("listitem")).toHaveCount(3);
         await expect(metRow.getByRole("listitem")).toHaveCount(2);
+        expect(
+          await conditions.evaluateAll((items) =>
+            items.every((item) => {
+              const style = getComputedStyle(item);
+              return style.backgroundColor === "rgba(0, 0, 0, 0)" && style.borderTopWidth === "0px";
+            }),
+          ),
+        ).toBe(true);
         await expect
           .poll(() =>
             conditions.evaluateAll(([first, second]) => {

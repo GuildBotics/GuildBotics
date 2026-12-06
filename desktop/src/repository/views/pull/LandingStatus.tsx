@@ -30,9 +30,9 @@ import type {
   Repository,
 } from "../../api/types";
 import { useT, type MessageKey } from "../../i18n";
-import { Sha, StateBadge } from "../../components/common";
+import { StateBadge } from "../../components/common";
 import { useChecks } from "../../query/hooks";
-import { Link } from "../../router/Router";
+import { baseFailureForPull, BaseFailureDetails } from "./Checks";
 
 export type CheckState =
   | "checking"
@@ -50,8 +50,9 @@ export function useRequiredChecks(
   pull: PullRequest,
   required: string[],
   load = true,
+  checksRepo = pull.repository,
 ): { name: string; state: CheckState }[] {
-  const query = useChecks(pull.repository, pull.number, load && required.length > 0);
+  const query = useChecks(checksRepo, pull.number, load && required.length > 0);
   const current = !query.isError && query.data?.head_sha === pull.head_sha ? query.data : undefined;
   return required.map((name) => {
     const c = current?.checks.find((check) => check.name === name);
@@ -117,14 +118,11 @@ const markColors = {
 };
 const blockerName = (code: string) => `landing.blocker.${code}` as MessageKey;
 
-function useBlockerDetails(
-  pull: PullRequest,
-  load = true,
-  blockers = pull.landing?.blockers ?? [],
-) {
+function useBlockerDetails(pull: PullRequest, load = true, checksRepo = pull.repository) {
   const t = useT();
+  const blockers = pull.landing?.blockers ?? [];
   const jobs = blockers.find((b) => b.code === "head_checks")?.jobs ?? [];
-  const checks = useRequiredChecks(pull, jobs, load);
+  const checks = useRequiredChecks(pull, jobs, load, checksRepo);
   return blockers.map((b) => {
     switch (b.code) {
       case "head_checks":
@@ -206,6 +204,7 @@ export function LandingJourney({
   pull,
   repo,
   readyAction,
+  checksRepo = pull.repository,
   reviewers,
   onOpenFiles,
   onOpenCheck,
@@ -213,6 +212,7 @@ export function LandingJourney({
   pull: PullRequest;
   repo: Repository;
   readyAction?: ReactNode;
+  checksRepo?: string;
   /** Shown in the approvals condition, where approvals are counted. */
   reviewers?: ReactNode;
   onOpenFiles?: (path: string | null) => void;
@@ -220,24 +220,19 @@ export function LandingJourney({
 }) {
   const t = useT();
   const l = pull.landing;
-  const checkQuery = useChecks(pull.repository, pull.number);
+  const checkQuery = useChecks(checksRepo, pull.number);
   const current =
     !checkQuery.isError && checkQuery.data?.head_sha === pull.head_sha
       ? checkQuery.data
       : undefined;
-  const baseFailure = current?.base_sha === pull.base_sha ? current?.base_failure : undefined;
-  const conflicts = current?.base_sha === pull.base_sha ? current?.conflicts : undefined;
-  const blockers = [...(l?.blockers ?? [])];
-  if (baseFailure && !blockers.some((b) => b.code === "base_checks_failed")) {
-    blockers.push({ code: "base_checks_failed", message: "", jobs: [], files: [] });
-  }
-  if (conflicts?.length && !blockers.some((b) => b.code === "conflict")) {
-    blockers.push({ code: "conflict", message: "", jobs: [], files: conflicts });
-  }
-  const details = useBlockerDetails(pull, true, blockers);
+  const { failure: baseFailure, matchesBlocker } = baseFailureForPull(pull, current);
+  const blockers = l?.blockers ?? [];
+  const details = useBlockerDetails(pull, true, checksRepo);
   const headChecks = useRequiredChecks(
     pull,
     blockers.find((b) => b.code === "head_checks")?.jobs ?? [],
+    true,
+    checksRepo,
   );
   const headChecksFailed = headChecks.some((c) => c.state === "check.failure");
   // However many checks are left, the condition counts them by state; the checks card lists them.
@@ -267,7 +262,7 @@ export function LandingJourney({
   const { stops, at, mark } = whereabouts(pull, repo, pull.unanswered.length > 0);
   const HeadingIcon = mark === "failed" ? X : stopIcons[at];
   const currentChecks = current?.checks ?? [];
-  const met = l?.met.filter((m) => !blockers.some((b) => b.code === m.code)) ?? [];
+  const met = l?.met ?? [];
   const reviewLink = (
     <Button component="a" href={`#${REVIEW_FORM_FRAGMENT}`} size="compact-xs" variant="default">
       {t("landing.writeReview")}
@@ -497,8 +492,9 @@ export function LandingJourney({
           {(blockers.length > 0 || showReviewersApart) && (
             <ul className="condition-row">
               {blockers.map((b, i) => {
-                const failure = b.code === "base_checks_failed" ? baseFailure : undefined;
-                const repair = failure?.repair ?? b.held;
+                const failure =
+                  b.code === "base_checks_failed" && matchesBlocker ? baseFailure : undefined;
+                const repair = b.held ?? failure?.repair;
                 const showRepair =
                   repair &&
                   (b.code !== "base_checks_failed" ||
@@ -513,8 +509,8 @@ export function LandingJourney({
                     title={
                       b.code === "approvals"
                         ? t("merge.approvals", { count: b.count!, required: b.required! })
-                        : failure
-                          ? t("pull.baseFailure", { base: failure.branch })
+                        : b.code === "base_checks_failed"
+                          ? t("pull.baseFailure", { base: pull.base })
                           : t(blockerName(b.code))
                     }
                     action={
@@ -536,27 +532,7 @@ export function LandingJourney({
                     }
                   >
                     {failure ? (
-                      <>
-                        <Text size="xs" c="dimmed">
-                          <Sha repo={pull.repository} value={failure.sha} />
-                        </Text>
-                        {failure.failed_jobs.map((job) => (
-                          <Text size="xs" key={job.name} style={{ overflowWrap: "anywhere" }}>
-                            {job.attempt_id ? (
-                              <Button
-                                component={Link}
-                                to={href.job(pull.repository, job.attempt_id)}
-                                size="compact-xs"
-                                variant="default"
-                              >
-                                {job.name}
-                              </Button>
-                            ) : (
-                              job.name
-                            )}
-                          </Text>
-                        ))}
-                      </>
+                      <BaseFailureDetails repo={pull.repository} failure={failure} />
                     ) : (
                       b.code !== "approvals" &&
                       (b.code === "head_checks" && headChecksSummary

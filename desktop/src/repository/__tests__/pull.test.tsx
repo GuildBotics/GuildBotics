@@ -128,11 +128,11 @@ it.each(["en", "ja"] as const)(
     expect(screen.getAllByText(conflict)).toHaveLength(1);
     expect(screen.getAllByText(title)).toHaveLength(1);
     const checks = within(screen.getByRole("region", { name: t("pull.checks") }));
-    expect(checks.getByRole("link", { name: t("landing.viewConditions") })).toHaveAttribute(
+    expect(await checks.findByRole("link", { name: t("landing.viewConditions") })).toHaveAttribute(
       "href",
       `#${conditions.id}`,
     );
-    expect(report.getByRole("link", { name: "rust" })).toHaveAttribute(
+    expect(await report.findByRole("link", { name: "rust" })).toHaveAttribute(
       "href",
       "/workspaces/acme/repos/demo/jobs/att_failed",
     );
@@ -143,6 +143,79 @@ it.each(["en", "ja"] as const)(
     ).toHaveAttribute("href", "/workspaces/acme/repos/demo/tickets/17");
   },
 );
+
+it.each([
+  { case: "landing does not block on the base", landingJobs: null, landingVisible: true },
+  { case: "landing reports a different failed job", landingJobs: ["lint"], landingVisible: true },
+  { case: "repository details are unavailable", landingJobs: ["rust"], landingVisible: false },
+])("keeps base failure details in Checks when $case", async ({ landingJobs, landingVisible }) => {
+  const base = "ticket/42";
+  const failedCommit = "c".repeat(40);
+  fakeApi(
+    pullRoutes({
+      ...(!landingVisible && {
+        "GET /api/v1/repos/acme/demo": apiError(404, "not_found", "Repository unavailable"),
+      }),
+      [`GET ${P}`]: json(
+        200,
+        pull({
+          base,
+          landing: landing({
+            next: landingJobs ? "conditions" : "owner_merge",
+            blockers: landingJobs
+              ? [{ code: "base_checks_failed", message: "", jobs: landingJobs, files: [] }]
+              : [],
+            met: [{ code: "conflict", message: "", jobs: [], files: [] }],
+          }),
+        }),
+      ),
+      [`GET ${P}/checks`]: json(200, {
+        ...CHECKS,
+        base_failure: {
+          branch: base,
+          sha: failedCommit,
+          failed_jobs: [{ name: "rust", attempt_id: "att_failed", details: null }],
+          repair: { number: 17, assignee: "agent", url: "/workspaces/acme/repos/demo/tickets/17" },
+        },
+      }),
+    }),
+  );
+  renderApp("/workspaces/acme/repos/demo/pulls/3");
+  const checks = within(await screen.findByRole("region", { name: "Checks" }));
+  const summary = await checks.findByText("Required checks failed on ticket/42");
+  await userEvent.setup().click(summary);
+  expect(summary.closest("details")).toHaveAttribute("open");
+  expect(checks.getByRole("link", { name: "rust" })).toHaveAttribute(
+    "href",
+    "/workspaces/acme/repos/demo/jobs/att_failed",
+  );
+  expect(checks.getByRole("link", { name: failedCommit.slice(0, 10) })).toBeInTheDocument();
+  expect(
+    checks.getByRole("link", {
+      name: i18n.getFixedT("en", "repository")("landing.repairLink", { number: 17 }),
+    }),
+  ).toBeInTheDocument();
+  if (landingVisible) {
+    const conditions = await screen.findByRole("group", { name: "Requirements" });
+    expect(within(conditions).getByText("No conflicts")).toBeInTheDocument();
+    if (landingJobs) {
+      expect(within(conditions).getByText("lint")).toBeInTheDocument();
+      expect(checks.getByRole("link", { name: "View landing conditions" })).toHaveAttribute(
+        "href",
+        `#${conditions.id}`,
+      );
+      expect(screen.getByText("1 of 2 met")).toBeInTheDocument();
+    } else {
+      expect(
+        checks.queryByRole("link", { name: "View landing conditions" }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByText("1 of 1 met")).toBeInTheDocument();
+    }
+  } else {
+    expect(screen.queryByRole("group", { name: "Requirements" })).not.toBeInTheDocument();
+    expect(checks.queryByRole("link", { name: "View landing conditions" })).not.toBeInTheDocument();
+  }
+});
 
 describe.each(["en", "ja"] as const)("merged check evidence (%s)", (language) => {
   const words = dictionaries[language];
@@ -2537,29 +2610,41 @@ describe("pull request review", () => {
 });
 
 describe.each(["en", "ja"] as const)("conflict guidance (%s)", (language) => {
-  it.each([null, [], ["a.py", "日本\n語.txt"]])(
-    "displays conflict paths for %j",
-    async (conflicts) => {
-      fakeApi(pullRoutes({ [`GET ${P}/checks`]: json(200, { ...CHECKS, conflicts }) }));
-      renderApp("/workspaces/acme/repos/demo/pulls/3", language);
-      const checks = within(
-        await screen.findByRole("region", { name: dictionaries[language]["pull.checks"] }),
-      );
-      await checks.findByText("test");
-      const t = i18n.getFixedT(language, "repository");
-      const conditions = within(screen.getByRole("group", { name: t("landing.stop.conditions") }));
-      const target = checks.queryByRole("link", { name: t("landing.viewConditions") });
-      if (conflicts?.length) {
-        expect(target).toBeInTheDocument();
-        expect(
-          conditions.getByText(
-            (_, node) =>
-              node?.textContent === t("landing.detail.conflict", { files: conflicts.join(", ") }),
-          ),
-        ).toBeInTheDocument();
-      } else {
-        expect(target).not.toBeInTheDocument();
-      }
-    },
-  );
+  it.each([false, true])("follows landing when Checks disagrees (blocked=%s)", async (blocked) => {
+    const files = ["a.py", "日本\n語.txt"];
+    const conflict = { code: "conflict", message: "", jobs: [], files };
+    fakeApi(
+      pullRoutes({
+        [`GET ${P}`]: json(
+          200,
+          pull({
+            landing: landing({
+              next: blocked ? "conditions" : "owner_merge",
+              blockers: blocked ? [conflict] : [],
+              met: blocked ? [] : [{ ...conflict, files: [] }],
+            }),
+          }),
+        ),
+        [`GET ${P}/checks`]: json(200, { ...CHECKS, conflicts: blocked ? [] : files }),
+      }),
+    );
+    renderApp("/workspaces/acme/repos/demo/pulls/3", language);
+    const t = i18n.getFixedT(language, "repository");
+    const checks = within(await screen.findByRole("region", { name: t("pull.checks") }));
+    await checks.findByText("test");
+    const conditions = within(screen.getByRole("group", { name: t("landing.stop.conditions") }));
+    const target = checks.queryByRole("link", { name: t("landing.viewConditions") });
+    if (blocked) {
+      expect(target).toBeInTheDocument();
+      expect(
+        conditions.getByText(
+          (_, node) =>
+            node?.textContent === t("landing.detail.conflict", { files: files.join(", ") }),
+        ),
+      ).toBeInTheDocument();
+    } else {
+      expect(target).not.toBeInTheDocument();
+      expect(conditions.getByText(t("landing.met.conflict"))).toBeInTheDocument();
+    }
+  });
 });

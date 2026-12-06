@@ -3818,9 +3818,6 @@ pre {
 
   .condition {
     align-items: flex-start;
-    background: var(--color-bg-base);
-    border: 1px solid var(--color-border);
-    border-radius: 6px;
     display: flex;
     gap: 6px;
     max-width: 100%;
@@ -3843,14 +3840,16 @@ pre {
     margin-top: 2px;
   }
 
-  /* A condition's buttons wrap their label within the tile. */
-  .condition .mantine-Button-root {
+  /* Keep check names and condition actions within their available width. */
+  .condition .mantine-Button-root,
+  .base-failure-job {
     block-size: auto;
     max-inline-size: 100%;
     padding-block: 2px;
   }
 
-  .condition .mantine-Button-label {
+  .condition .mantine-Button-label,
+  .base-failure-job .mantine-Button-label {
     white-space: normal;
   }
 

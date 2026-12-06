@@ -25,6 +25,7 @@ import * as api from "../../api/endpoints";
 import type {
   Check,
   CheckSet,
+  Checks,
   Job,
   PathSkip,
   PullRequest,
@@ -198,14 +199,68 @@ function RunnerRecoveryLink({ repo, recovery }: { repo: string; recovery: Runner
   );
 }
 
+export function baseFailureForPull(pull: PullRequest, checks: Checks | undefined) {
+  const blocker = pull.landing?.blockers.find((b) => b.code === "base_checks_failed");
+  const failure =
+    pull.state === "open" &&
+    checks?.head_sha === pull.head_sha &&
+    checks.base_sha === pull.base_sha &&
+    checks.base_failure?.branch === pull.base
+      ? checks.base_failure
+      : undefined;
+  // The two requests may reflect different verification attempts of the same base tip.
+  const matchesBlocker =
+    !!blocker &&
+    !!failure &&
+    failure.failed_jobs.length === blocker.jobs.length &&
+    failure.failed_jobs.every((job) => blocker.jobs.includes(job.name));
+  return { blocker, failure, matchesBlocker };
+}
+
+/** Evidence for the base check failure shown in either landing or Checks. */
+export function BaseFailureDetails({
+  repo,
+  failure,
+}: {
+  repo: string;
+  failure: NonNullable<Checks["base_failure"]>;
+}) {
+  return (
+    <>
+      <Text size="xs" c="dimmed">
+        <Sha repo={repo} value={failure.sha} />
+      </Text>
+      {failure.failed_jobs.map((job) => (
+        <Text size="xs" key={job.name} style={{ overflowWrap: "anywhere" }}>
+          {job.attempt_id ? (
+            <Button
+              className="base-failure-job"
+              component={Link}
+              to={href.job(repo, job.attempt_id)}
+              size="compact-xs"
+              variant="default"
+            >
+              {job.name}
+            </Button>
+          ) : (
+            job.name
+          )}
+        </Text>
+      ))}
+    </>
+  );
+}
+
 /** The checks of the pull request's head; a row opens its drawer. */
 export function ChecksCard({
   repo,
   pull,
+  landingVisible,
   onOpen,
 }: {
   repo: string;
   pull: PullRequest;
+  landingVisible: boolean;
   onOpen: (check: Check) => void;
 }) {
   const t = useT();
@@ -291,15 +346,13 @@ export function ChecksCard({
       </>
     );
   }
-  const current =
-    checks.data?.head_sha === pull.head_sha && checks.data?.base_sha === pull.base_sha
-      ? checks.data
-      : undefined;
+  const { blocker, failure, matchesBlocker } = baseFailureForPull(
+    pull,
+    checks.isError ? undefined : checks.data,
+  );
   const showConditions =
-    pull.state === "open" &&
-    (current?.base_failure ||
-      !!current?.conflicts?.length ||
-      pull.landing?.blockers.some((b) => b.code === "conflict" || b.code === "base_checks_failed"));
+    landingVisible && (blocker || pull.landing?.blockers.some((b) => b.code === "conflict"));
+  const baseFailure = landingVisible && matchesBlocker ? undefined : failure;
   return (
     <CheckList
       repo={repo}
@@ -321,6 +374,26 @@ export function ChecksCard({
         >
           {t("landing.viewConditions")}
         </Button>
+      )}
+      {baseFailure && (
+        <details>
+          <Text component="summary" size="sm">
+            {t("pull.baseFailure", { base: baseFailure.branch })}
+          </Text>
+          <Stack gap="xxs" align="flex-start" mt="xxs">
+            <BaseFailureDetails repo={repo} failure={baseFailure} />
+            {baseFailure.repair && (
+              <Button
+                component="a"
+                href={href.ticket(repo, String(baseFailure.repair.number))}
+                size="compact-xs"
+                variant="default"
+              >
+                {t("landing.repairLink", { number: baseFailure.repair.number })}
+              </Button>
+            )}
+          </Stack>
+        </details>
       )}
       {pull.state === "open" && !pull.merged && behind > 0 && (
         <Text size="sm" c="dimmed" mb="xs">

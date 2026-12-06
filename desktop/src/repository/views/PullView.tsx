@@ -249,6 +249,7 @@ export function PullView({
           <LandingJourney
             pull={pr}
             repo={repository.data}
+            checksRepo={repo}
             onOpenFiles={(focus) => setFilesOpen({ focus })}
             onOpenCheck={(c) => setCheck(drawerTarget(c))}
             reviewers={
@@ -327,7 +328,12 @@ export function PullView({
         <Tickets key={pr.url} pull={pr} />
       </Post>
 
-      <ChecksCard repo={repo} pull={pr} onOpen={(c) => setCheck(drawerTarget(c))} />
+      <ChecksCard
+        repo={repo}
+        pull={pr}
+        landingVisible={isOpen && !!repository.data}
+        onOpen={(c) => setCheck(drawerTarget(c))}
+      />
 
       {isOpen &&
         (repository.data?.upstream && pr.base === repository.data.default_branch ? (
