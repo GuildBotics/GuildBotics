@@ -2236,6 +2236,10 @@ mod tests {
                 "starts a run, no edited config snapshot",
             ),
             (
+                ("post", "/commands/runs/{id}/cancel"),
+                "cancels one manual run and settles its run record",
+            ),
+            (
                 ("post", "/commands/author"),
                 "runs the read-only authoring assistant; its changes are applied apart",
             ),
