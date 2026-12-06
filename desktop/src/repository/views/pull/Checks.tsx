@@ -19,7 +19,7 @@ import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/reac
 import { ChevronRight, ExternalLink } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Header, Heading } from "../../../ui/Header";
+import { Header } from "../../../ui/Header";
 import { formatBinarySize } from "../../../ui/binarySize";
 import * as api from "../../api/endpoints";
 import type {
@@ -33,15 +33,7 @@ import type {
   RunnerRecovery,
   RunnerSelection,
 } from "../../api/types";
-import {
-  ErrorMessage,
-  Loading,
-  Refusal,
-  Sha,
-  StateBadge,
-  Time,
-  type Tone,
-} from "../../components/common";
+import { ErrorMessage, Loading, Sha, StateBadge, Time, type Tone } from "../../components/common";
 import { useT } from "../../i18n";
 import { resourceShortfallText } from "../../i18n/resourceShortfall";
 import {
@@ -54,7 +46,12 @@ import {
 } from "../../query/hooks";
 import { keys } from "../../query/keys";
 import { Link, useFragmentTarget } from "../../router/Router";
-import { href, POST_MERGE_FRAGMENT, PULL_CHECKS_FRAGMENT } from "../../router/routes";
+import {
+  href,
+  LANDING_CONDITIONS_FRAGMENT,
+  POST_MERGE_FRAGMENT,
+  PULL_CHECKS_FRAGMENT,
+} from "../../router/routes";
 import { CI_TONE, rollup, type CiRollup } from "../board/ordering";
 import { releaseTiming, VERIFICATION_SHA_LENGTH, verificationTone } from "../verification";
 
@@ -294,8 +291,15 @@ export function ChecksCard({
       </>
     );
   }
-  const failure = checks.data?.base_failure;
-  const failureTitle = failure ? t("pull.baseFailure", { base: failure.branch }) : undefined;
+  const current =
+    checks.data?.head_sha === pull.head_sha && checks.data?.base_sha === pull.base_sha
+      ? checks.data
+      : undefined;
+  const showConditions =
+    pull.state === "open" &&
+    (current?.base_failure ||
+      !!current?.conflicts?.length ||
+      pull.landing?.blockers.some((b) => b.code === "conflict" || b.code === "base_checks_failed"));
   return (
     <CheckList
       repo={repo}
@@ -307,34 +311,16 @@ export function ChecksCard({
       requiredChecks={checks.data?.required_names}
       onOpen={onOpen}
     >
-      {failure && (
-        <Box role="status" aria-label={failureTitle}>
-          <Refusal>
-            <Heading order={5}>{failureTitle}</Heading>
-            <Sha repo={repo} value={failure.sha} />
-            <ul>
-              {failure.failed_jobs.map((job) => (
-                <li key={job.name}>
-                  {job.attempt_id ? (
-                    <Link to={href.job(repo, job.attempt_id)}>{job.name}</Link>
-                  ) : (
-                    job.name
-                  )}
-                </li>
-              ))}
-            </ul>
-            {failure.repair && (
-              <Link to={href.ticket(repo, String(failure.repair.number))}>
-                {t("landing.repairLink", { number: failure.repair.number })}
-              </Link>
-            )}
-          </Refusal>
-        </Box>
-      )}
-      {!!checks.data?.conflicts?.length && (
-        <Text size="sm" c="var(--color-danger-text)" mb="xs">
-          {t("pull.conflicts", { files: checks.data.conflicts.join(", ") })}
-        </Text>
+      {showConditions && (
+        <Button
+          component="a"
+          href={`#${LANDING_CONDITIONS_FRAGMENT}`}
+          size="compact-xs"
+          variant="default"
+          mb="xs"
+        >
+          {t("landing.viewConditions")}
+        </Button>
       )}
       {pull.state === "open" && !pull.merged && behind > 0 && (
         <Text size="sm" c="dimmed" mb="xs">
@@ -739,10 +725,12 @@ function RetryControls({
   job,
   onRetry,
   pending,
+  error,
 }: {
   job: Job;
   onRetry: (selection: RunnerSelection) => void;
   pending: boolean;
+  error: unknown;
 }) {
   const t = useT();
   const label = useRunnerLabel();
@@ -758,6 +746,7 @@ function RetryControls({
         <>
           <Select
             aria-label={t("ci.retryRunner")}
+            w={135}
             placeholder={t("ci.retryRunner")}
             data={choices.filter(({ value }) => !excluded.includes(value))}
             value={runner}
@@ -766,6 +755,7 @@ function RetryControls({
           />
           <MultiSelect
             aria-label={t("ci.excludeRunners")}
+            w={160}
             placeholder={t("ci.excludeRunners")}
             data={choices.filter(({ value }) => value !== runner)}
             value={excluded}
@@ -774,6 +764,7 @@ function RetryControls({
           />
         </>
       )}
+      {error != null && <ErrorMessage error={error} />}
       <Button
         size="xs"
         variant="default"
@@ -913,40 +904,71 @@ function JobResources({ job }: { job: Job }) {
   );
 }
 
-/** One attempt of a Branvil job: status, commit, times, reason, artifacts, retry/cancel, log. */
-function JobDetails({
+function JobActions({
   repo,
-  attemptId,
-  context,
+  job,
   onAttempt,
 }: {
   repo: string;
-  attemptId: string;
-  context?: PullCheckContext;
+  job: Job;
   onAttempt: (id: string) => void;
 }) {
   const t = useT();
-  const label = useRunnerLabel();
   const client = useQueryClient();
-  const job = useJob(repo, attemptId);
   const settle = () => {
-    void client.invalidateQueries({ queryKey: keys.job(repo, attemptId) });
+    void client.invalidateQueries({ queryKey: keys.job(repo, job.id) });
     void client.invalidateQueries({ queryKey: ["repo", repo, "pull"] });
-    if (job.data)
-      void client.invalidateQueries({ queryKey: keys.commitChecks(repo, job.data.sha) });
+    void client.invalidateQueries({ queryKey: keys.commitChecks(repo, job.sha) });
   };
   const retry = useMutation({
-    mutationFn: (selection: RunnerSelection) => api.jobs.retry(repo, attemptId, selection),
+    mutationFn: (selection: RunnerSelection) => api.jobs.retry(repo, job.id, selection),
     onSuccess: (j) => onAttempt(j.id),
     onSettled: settle,
   });
   const cancel = useMutation({
-    mutationFn: () => api.jobs.cancel(repo, attemptId),
+    mutationFn: () => api.jobs.cancel(repo, job.id),
     onSettled: settle,
   });
-  if (job.isPending) return <Loading />;
-  if (job.isError) return <ErrorMessage error={job.error} />;
-  const j = job.data;
+  return (
+    <Group gap="xs" justify="flex-end">
+      <RetryControls
+        job={job}
+        error={retry.error}
+        pending={retry.isPending || cancel.isPending}
+        onRetry={(selection) => {
+          cancel.reset();
+          retry.mutate(selection);
+        }}
+      />
+      {cancel.isError && <ErrorMessage error={cancel.error} />}
+      <Button
+        size="xs"
+        variant="default"
+        color="danger"
+        onClick={() => {
+          retry.reset();
+          cancel.mutate();
+        }}
+        disabled={cancel.isPending || retry.isPending || job.status === "completed"}
+      >
+        {t("ci.cancel")}
+      </Button>
+    </Group>
+  );
+}
+
+/** One attempt of a Branvil job: status, commit, times, reason, artifacts and log. */
+function JobDetails({
+  repo,
+  job: j,
+  context,
+}: {
+  repo: string;
+  job: Job;
+  context?: PullCheckContext;
+}) {
+  const t = useT();
+  const label = useRunnerLabel();
   return (
     <Stack gap="md">
       {j.path_skip && <PathSkipReason repo={repo} skip={j.path_skip} context={context} />}
@@ -1030,31 +1052,8 @@ function JobDetails({
           )}
         </dd>
       </dl>
-      {(retry.isError || cancel.isError) && <ErrorMessage error={retry.error ?? cancel.error} />}
       <Link to={href.testFailures(repo)}>{t("ci.testFailures")}</Link>
-      <LogViewer
-        repo={repo}
-        attemptId={attemptId}
-        action={
-          <>
-            <RetryControls
-              key={attemptId}
-              job={j}
-              onRetry={retry.mutate}
-              pending={retry.isPending}
-            />
-            <Button
-              size="xs"
-              variant="default"
-              color="danger"
-              onClick={() => cancel.mutate()}
-              disabled={cancel.isPending || j.status === "completed"}
-            >
-              {t("ci.cancel")}
-            </Button>
-          </>
-        }
-      />
+      <LogViewer repo={repo} attemptId={j.id} />
     </Stack>
   );
 }
@@ -1124,7 +1123,7 @@ export function CheckDrawer({
     onClose();
   };
   const title = summary ? (
-    <Group gap="xs">
+    <Group gap="xs" component="span">
       <Text span style={{ overflowWrap: "anywhere" }}>
         {summary.name}
       </Text>
@@ -1135,7 +1134,7 @@ export function CheckDrawer({
       />
     </Group>
   ) : job.data ? (
-    <Group gap="xs">
+    <Group gap="xs" component="span">
       {job.data.job}
       <Text span c="dimmed">
         #{job.data.attempt}
@@ -1150,44 +1149,55 @@ export function CheckDrawer({
     t("pull.checks")
   );
   return (
-    <Drawer
-      opened={check !== null}
-      onClose={close}
-      position="right"
-      size={780}
-      title={title}
-      closeButtonProps={{ "aria-label": t("common.close") }}
-    >
-      {check &&
-        (summary ? (
-          <Stack gap="md">
-            <CheckSummary repo={repo} check={summary} context={context} />
-            {isHosted(summary) && (
-              <LogViewer
-                repo={repo}
-                attemptId={attemptId}
-                action={
-                  summary.details_url && (
-                    <Anchor
-                      href={summary.details_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      size="sm"
-                    >
-                      <Group gap={4}>
-                        {t("ci.openOnHost")}
-                        <ExternalLink size={14} />
-                      </Group>
-                    </Anchor>
-                  )
-                }
-              />
-            )}
-          </Stack>
-        ) : (
-          <JobDetails repo={repo} attemptId={attemptId} context={context} onAttempt={setAttempt} />
-        ))}
-    </Drawer>
+    <Drawer.Root opened={check !== null} onClose={close} position="right" size={780}>
+      <Drawer.Overlay />
+      <Drawer.Content>
+        <Drawer.Header style={{ gap: "var(--mantine-spacing-xs)", flexWrap: "wrap" }}>
+          <Drawer.Title style={{ flex: 1, minWidth: "min(12rem, 100%)", overflowWrap: "anywhere" }}>
+            {title}
+          </Drawer.Title>
+          {!summary && job.data && (
+            <JobActions key={attemptId} repo={repo} job={job.data} onAttempt={setAttempt} />
+          )}
+          <Drawer.CloseButton aria-label={t("common.close")} />
+        </Drawer.Header>
+        <Drawer.Body>
+          {check &&
+            (summary ? (
+              <Stack gap="md">
+                <CheckSummary repo={repo} check={summary} context={context} />
+                {isHosted(summary) && (
+                  <LogViewer
+                    repo={repo}
+                    attemptId={attemptId}
+                    action={
+                      summary.details_url && (
+                        <Anchor
+                          href={summary.details_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          size="sm"
+                        >
+                          <Group gap={4}>
+                            {t("ci.openOnHost")}
+                            <ExternalLink size={14} />
+                          </Group>
+                        </Anchor>
+                      )
+                    }
+                  />
+                )}
+              </Stack>
+            ) : job.isPending ? (
+              <Loading />
+            ) : job.isError ? (
+              <ErrorMessage error={job.error} />
+            ) : (
+              <JobDetails repo={repo} job={job.data} context={context} />
+            ))}
+        </Drawer.Body>
+      </Drawer.Content>
+    </Drawer.Root>
   );
 }
 

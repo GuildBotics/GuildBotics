@@ -56,7 +56,6 @@ export const en = {
   "release.error.release_tag_exists": "A tag with this name exists. Choose another name.",
   "release.error.release_pipeline_invalid":
     "The default branch's .guildbotics-ci.toml is invalid, so the release rule is unknown.",
-  "pull.conflicts": "Conflicting files: {{files}}",
   "markdown.ticket": "Ticket",
   "markdown.pull": "Pull request",
   "common.loading": "Loading…",
@@ -200,7 +199,6 @@ export const en = {
   "pull.onRevision": "on",
   "pull.olderRevision": "an older revision",
   "pull.reviewingRevision": "Your review applies to head",
-  "pull.reviewSubmitted": "Review submitted.",
   "pull.headMoved":
     "The head moved after you loaded {{sha}}, so nothing was recorded. The pull request was reloaded; review the new head.",
   "pull.otherActions": "Pull request actions",
@@ -222,6 +220,7 @@ export const en = {
   "thread.resolve": "Resolve",
   "thread.unresolve": "Unresolve",
 
+  "landing.viewConditions": "View landing conditions",
   "landing.badge.publishing": "Sending to {{host}}",
   "landing.badge.owner_publish": "Publish to {{host}}",
   "landing.badge.host_checks": "{{host}} checks",
@@ -309,6 +308,7 @@ export const en = {
   "landing.statement.comment": "A comment by {{author}}",
   "landing.statement.review": "A review by {{author}}",
   "landing.statement.thread": "A thread comment by {{author}}",
+  "merge.revisions": "Merge revisions",
   "merge.title": "Merge",
   "merge.approvals": "Approvals: {{count}} / {{required}}",
   "merge.expected": "Merges exactly head / base:",
@@ -332,6 +332,8 @@ export const en = {
   "files.status.modified": "modified",
   "files.status.renamed": "renamed",
 
+  "ci.unavailable": "Unavailable",
+  "ci.notLoaded": "Not loaded",
   "ci.label": "CI",
   "ci.passing": "passing",
   "ci.failing": "failing",

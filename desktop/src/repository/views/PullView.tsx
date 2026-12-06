@@ -7,16 +7,7 @@ import { useState } from "react";
 import { isApiError } from "../../api/client";
 import * as api from "../api/endpoints";
 import { saveText, type TextSnapshot } from "../api/saveText";
-import {
-  ErrorMessage,
-  Loading,
-  MemberAvatar,
-  Post,
-  PostHead,
-  Refusal,
-  StateBadge,
-  usePersonLabel,
-} from "../components/common";
+import { ErrorMessage, Loading, Post, PostHead, Refusal, StateBadge } from "../components/common";
 import { BodyEditor, EditableTitle, EditPencil } from "../components/Editable";
 import { Markdown } from "../components/Markdown";
 import { Header } from "../../ui/Header";
@@ -67,7 +58,6 @@ export function PullView({
   const [check, setCheck] = useState<CheckTarget | null>(openJob ? { attemptId: openJob } : null);
   const refresh = () => void client.invalidateQueries({ queryKey: keys.pull(repo, number) });
   const people = usePeople();
-  const personLabel = usePersonLabel();
 
   const updateText = useMutation({
     mutationFn: ({
@@ -134,7 +124,6 @@ export function PullView({
     <Stack gap="lg">
       <Header
         back={<Link to={href.pulls(workspace)}>{t("nav.pulls")}</Link>}
-        lead={<MemberAvatar name={pr.author} kind={kindOf(pr.author)} size={36} decorative />}
         title={
           <EditableTitle
             prefix={pr.label}
@@ -152,12 +141,6 @@ export function PullView({
         }
         meta={
           <>
-            <Text span size="sm">
-              {personLabel(pr.author)}
-            </Text>
-            <Text span size="xs" c="dimmed">
-              ·
-            </Text>
             <PullStateBadge state={state} />
             {!isOpen && pr.review_states.length > 0 && <ReviewersCell pull={pr} />}
             {pr.draft && <StateBadge tone="warning">{t("pull.draft")}</StateBadge>}
@@ -269,21 +252,23 @@ export function PullView({
             onOpenFiles={(focus) => setFilesOpen({ focus })}
             onOpenCheck={(c) => setCheck(drawerTarget(c))}
             reviewers={
-              <ReviewersPicker
-                people={people}
-                states={pr.review_states}
-                author={pr.author}
-                disabled={reviewer.isPending}
-                onToggle={(name, request) => reviewer.mutate({ name, request })}
-              />
+              <>
+                <ReviewersPicker
+                  people={people}
+                  states={pr.review_states}
+                  author={pr.author}
+                  disabled={reviewer.isPending}
+                  onToggle={(name, request) => reviewer.mutate({ name, request })}
+                />
+                {reviewer.isError && <ErrorMessage error={reviewer.error} />}
+              </>
             }
-            reviewersError={reviewer.isError && <ErrorMessage error={reviewer.error} />}
             readyAction={
               pr.draft && (
                 <Stack gap={4} align="flex-start">
                   <Button
-                    variant="filled"
-                    size="xs"
+                    variant="default"
+                    size="compact-xs"
                     onClick={() => setDraft.mutate(false)}
                     loading={setDraft.isPending}
                   >

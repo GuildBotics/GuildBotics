@@ -27,7 +27,6 @@ import {
   ComposeForm,
   ErrorMessage,
   Loading,
-  Notice,
   PostHead,
   Reactions,
   Refusal,
@@ -85,7 +84,7 @@ function ReviewView({
   return (
     <article
       {...target}
-      className={`comment ${review.verdict}`}
+      className="comment"
       id={review.id}
       aria-label={t("review.by", { author: personLabel(review.author) })}
     >
@@ -274,7 +273,10 @@ export function Conversation({
     // `commit` is the head the user is looking at; the service refuses it if the head moved.
     mutationFn: ({ verdict, body }: { verdict: Verdict; body: string }) =>
       api.pulls.review(repo, number, verdict, body, pull.head_sha, pull.base_sha),
-    onMutate: () => setHeadMoved(null),
+    onMutate: () => {
+      comment.reset();
+      setHeadMoved(null);
+    },
     onError: (err) => {
       if (isApiError(err, "head_moved")) setHeadMoved(pull.head_sha);
     },
@@ -346,21 +348,27 @@ export function Conversation({
         )}
         {react.isError && <ErrorMessage error={react.error} />}
         <section id={REVIEW_FORM_FRAGMENT} tabIndex={-1} {...reviewTarget}>
-          {headMoved && (
-            <Refusal>
-              {beforeHead}
-              <Sha repo={repo} value={headMoved} />
-              {afterHead}
-            </Refusal>
-          )}
-          {review.isError && !headMoved && <ErrorMessage error={review.error} />}
-          {review.isSuccess && <Notice>{t("pull.reviewSubmitted")}</Notice>}
           <ComposeForm
             label={open ? t("pull.composeReview") : t("comment.new")}
             submitLabel={t("comment.submit")}
             pending={comment.isPending || review.isPending}
             error={comment.error}
-            onSubmit={(body) => comment.mutateAsync(body)}
+            feedback={
+              headMoved ? (
+                <Refusal>
+                  {beforeHead}
+                  <Sha repo={repo} value={headMoved} />
+                  {afterHead}
+                </Refusal>
+              ) : (
+                review.isError && <ErrorMessage error={review.error} />
+              )
+            }
+            onSubmit={(body) => {
+              review.reset();
+              setHeadMoved(null);
+              return comment.mutateAsync(body);
+            }}
             hint={
               open && (
                 <>

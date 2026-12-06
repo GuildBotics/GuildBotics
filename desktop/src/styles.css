@@ -2797,18 +2797,6 @@ pre {
     padding: var(--mantine-spacing-sm);
   }
 
-  .comment.notice {
-    border-style: dashed;
-  }
-
-  .comment.approve {
-    border-left: 4px solid var(--color-success);
-  }
-
-  .comment.request_changes {
-    border-left: 4px solid var(--color-danger);
-  }
-
   .timeline {
     display: flex;
     flex-direction: column;
@@ -2818,7 +2806,6 @@ pre {
   /* Indented, so a comment on a line of code stands apart from the conversation's comments. */
   .thread {
     border: 1px solid var(--color-border);
-    border-left: 3px solid var(--color-brand-border-subtle);
     border-radius: 6px;
     margin-left: 32px;
     overflow: hidden;
@@ -3597,10 +3584,6 @@ pre {
     outline-offset: -2px;
   }
 
-  .check-name {
-    align-self: start;
-  }
-
   .file {
     border: 1px solid var(--color-border);
     border-radius: 6px;
@@ -3845,13 +3828,6 @@ pre {
     padding: 6px 10px;
   }
 
-  .condition[data-state="met"] {
-    background: none;
-    border-color: transparent;
-    color: var(--color-text-subtle);
-    padding-inline: 4px;
-  }
-
   /* The body fills its condition so actions sit on one line across a row. */
   .condition-body {
     align-self: stretch;
@@ -3876,18 +3852,6 @@ pre {
 
   .condition .mantine-Button-label {
     white-space: normal;
-  }
-
-  .condition[data-state="met"] .condition-icon {
-    color: var(--color-success);
-  }
-
-  .condition[data-state="unmet"] .condition-icon {
-    color: var(--color-warning-text);
-  }
-
-  .condition[data-state="failed"] .condition-icon {
-    color: var(--color-danger-text);
   }
 
   .journey-stop:not(:last-child)::after {
