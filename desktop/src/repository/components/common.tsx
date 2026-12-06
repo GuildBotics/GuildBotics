@@ -50,12 +50,14 @@ export function ErrorMessage({
   error,
   optional,
   message,
+  title,
 }:
-  | { error: unknown; optional?: boolean; message?: never }
+  | { error: unknown; optional?: boolean; message?: never; title?: string }
   | {
       message: string;
       error?: never;
       optional?: never;
+      title?: string;
     }) {
   const t = useT();
   if (optional && (isApiError(error, undefined, 404) || isApiError(error, undefined, 501))) {
@@ -65,7 +67,7 @@ export function ErrorMessage({
       </Text>
     );
   }
-  return <Refusal>{message ?? errorText(error, t)}</Refusal>;
+  return <Refusal title={title}>{message ?? errorText(error, t)}</Refusal>;
 }
 
 /** Shared guidance, including the places that embed an error in a notice. */
@@ -100,9 +102,9 @@ export function errorText(error: unknown, t: Translate): string {
 }
 
 /** A refusal or failure the user should read: an alert in GuildBotics' danger tone. */
-export function Refusal({ children }: { children: ReactNode }) {
+export function Refusal({ children, title }: { children: ReactNode; title?: string }) {
   return (
-    <Alert color="danger" role="alert" p="xs">
+    <Alert color="danger" role="alert" p="xs" title={title}>
       <Text component="div" size="sm">
         {children}
       </Text>
@@ -227,18 +229,23 @@ export function ReferenceBadge({
   tone,
 }: {
   url: string;
-  icon: ReactNode;
+  icon?: ReactNode;
   reference: string;
-  state: string;
+  state?: string;
   tone?: Tone;
 }) {
-  const label = `${reference} ${state}`;
-  return (
+  const label = state ? `${reference} ${state}` : reference;
+  const badge = (
+    <StateBadge leftSection={icon} tone={tone} title={label}>
+      {label}
+    </StateBadge>
+  );
+  return url ? (
     <ServiceLink url={url} className="reference-badge">
-      <StateBadge leftSection={icon} tone={tone} title={label}>
-        {label}
-      </StateBadge>
+      {badge}
     </ServiceLink>
+  ) : (
+    badge
   );
 }
 

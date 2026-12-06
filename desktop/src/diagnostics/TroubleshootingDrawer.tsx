@@ -1,6 +1,7 @@
 import { Heading } from "../ui/Header";
+import { InfoCallout } from "../ui/formParts";
 import { useStored } from "../ui/storage";
-import { Alert, Button, Drawer, Group, Switch, Text } from "@mantine/core";
+import { Button, Drawer, Group, Switch, Text } from "@mantine/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -92,10 +93,11 @@ export function TroubleshootingDrawer({
     onSuccess: (response, request) => {
       conversation.appendAssistant(request.conversationId, request.targetKey, {
         content: response.message,
-        traceId: response.trace_id,
-        references: response.trace_ids.map((traceId): AssistantReference => ({
+        references: response.trace_ids.map((traceId, index): AssistantReference => ({
           traceId,
-          label: traceLabel(traceId),
+          label:
+            traceLabel(traceId) ||
+            t("diagnostics.troubleshooting.citedExecution", { number: index + 1 }),
           to: `/diagnostics?tab=executions&trace_id=${encodeURIComponent(traceId)}&assist=1`,
         })),
       });
@@ -125,15 +127,15 @@ export function TroubleshootingDrawer({
         <StateBadge>{activeLabel}</StateBadge>
       </Group>
       {effectivePerson ? null : (
-        <Alert color="warning">{t("diagnostics.troubleshooting.noMember")}</Alert>
+        <InfoCallout>{t("diagnostics.troubleshooting.noMember")}</InfoCallout>
       )}
       {privacyAcknowledged ? null : (
-        <Alert color="warning" title={t("diagnostics.troubleshooting.privacyTitle")}>
+        <InfoCallout title={t("diagnostics.troubleshooting.privacyTitle")}>
           <Text size="sm">{t("diagnostics.troubleshooting.privacyBody")}</Text>
           <Button mt="xs" size="compact-xs" variant="default" onClick={acknowledgePrivacy}>
             {t("diagnostics.troubleshooting.privacyDismiss")}
           </Button>
-        </Alert>
+        </InfoCallout>
       )}
     </>
   );

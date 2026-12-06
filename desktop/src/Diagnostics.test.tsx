@@ -26,6 +26,7 @@ import {
 } from "./api/client";
 import i18n from "./i18n";
 import { members } from "./repository/api/endpoints";
+import { fakeApi, json } from "./repository/test/fakeApi";
 import { makeTraceRecord } from "./test/factories";
 import { configStatus, projectConfig, runtimeStatus } from "./test/factories";
 import { renderWithProviders } from "./test/render";
@@ -235,11 +236,26 @@ describe("Diagnostics settings tab", () => {
     renderApp();
     await openTab(user, t("diagnostics.tabs.settings"));
 
-    await user.click(
-      await screen.findByRole("switch", { name: t("diagnostics.runtimeDebug.title") }),
-    );
-
+    const setting = await screen.findByRole("switch", {
+      name: t("diagnostics.runtimeDebug.title"),
+    });
+    await waitFor(() => expect(setting).toBeEnabled());
+    vi.mocked(getRuntimeDebug).mockResolvedValue({
+      enabled: true,
+      log_level: "DEBUG",
+      agno_debug: true,
+    });
+    await user.click(setting);
     await waitFor(() => expect(updateRuntimeDebug).toHaveBeenCalledWith({ enabled: true }));
+    await waitFor(() => expect(setting).toBeChecked());
+    expect(
+      await screen.findByText(
+        t("diagnostics.runtimeDebug.status", {
+          logLevel: t("diagnostics.logLevels.debug"),
+          agnoDebug: t("diagnostics.runtimeDebug.on"),
+        }),
+      ),
+    ).toBeVisible();
   });
 });
 
@@ -264,6 +280,17 @@ describe("Diagnostics memory tab", () => {
     expect(within(row).getByText("Record").closest(".mantine-Badge-root")).toHaveStyle(
       "--badge-color: neutral",
     );
+
+    const developer = screen.getByText(t("diagnostics.executions.developer.title"));
+    for (const id of ["doc-1", "trace-1", "run-1", "task-1"]) {
+      expect(screen.getByText(id, { exact: true })).not.toBeVisible();
+    }
+    await user.click(developer);
+    for (const id of ["doc-1", "trace-1", "run-1", "task-1"]) {
+      expect(screen.getByText(id, { exact: true })).toBeVisible();
+    }
+    await user.click(developer);
+    expect(screen.getByText("doc-1", { exact: true })).not.toBeVisible();
 
     const memoryToolbar = screen.getByRole("search", { name: t("diagnostics.memory.history") });
     await user.click(
@@ -408,9 +435,9 @@ describe("Diagnostics executions tab", () => {
     ] as const) {
       const card = await screen.findByRole("button", { name: new RegExp(`Task ${id}`) });
       if (label) {
-        expect(await within(card).findByText(label, { exact: true })).toBeVisible();
+        expect(await within(card.parentElement!).findByText(label, { exact: true })).toBeVisible();
       } else {
-        expect(within(card).queryByText(/^(Hub$|Runner )/)).not.toBeInTheDocument();
+        expect(within(card.parentElement!).queryByText(/^(Hub$|Runner )/)).not.toBeInTheDocument();
       }
       await user.click(card);
       await screen.findByRole("heading", { name: `Task ${id}` });
@@ -423,7 +450,10 @@ describe("Diagnostics executions tab", () => {
     }
   });
 
-  it("titles a trace by its work target and keeps the command as a subtitle", async () => {
+  it.each([
+    ["ticket", "#544", "https://github.com/o/r/issues/544"],
+    ["pull_request", "!44", "https://example.test/pulls/44"],
+  ])("shows a %s reference in the list and detail", async (kind, reference, url) => {
     const user = userEvent.setup();
     vi.mocked(getTraces).mockResolvedValue({
       traces: [
@@ -442,9 +472,9 @@ describe("Diagnostics executions tab", () => {
           error_count: 0,
           span_count: 0,
           attributes: {
-            "target.kind": "ticket",
-            "target.label": "#544",
-            "target.url": "https://github.com/o/r/issues/544",
+            "target.kind": kind,
+            "target.label": reference,
+            "target.url": url,
           },
         },
       ],
@@ -461,12 +491,18 @@ describe("Diagnostics executions tab", () => {
       await screen.findByText("診断ログの実行タイトルに作業対象を表示する"),
     ).toBeInTheDocument();
     expect(screen.getByText("workflows/ticket_driven_workflow")).toBeInTheDocument();
-    expect(screen.getByText("#544")).toBeInTheDocument();
+    expect(screen.getByText(reference)).toBeInTheDocument();
     const row = screen.getByRole("button", { name: /診断ログの実行タイトルに作業対象を表示する/ });
-    expect(within(row).getByRole("img", { name: "Alice (alice)" })).toBeVisible();
+    expect(within(row.parentElement!).getByRole("img", { name: "Alice (alice)" })).toBeVisible();
+    const listLink = screen.getByRole("link", { name: reference });
+    expect(listLink.closest("button")).toBeNull();
     await user.click(row);
-    const target = await screen.findByRole("link", { name: "#544" });
-    expect(target).toHaveAttribute("href", "https://github.com/o/r/issues/544");
+    const references = await screen.findAllByRole("link", { name: reference });
+    expect(references).toHaveLength(2);
+    for (const target of references) {
+      expect(target).toHaveAttribute("href", url);
+      expect(target).toHaveClass("reference-badge");
+    }
     expect(screen.getByLabelText(t("diagnostics.executions.search"))).toHaveValue("");
     expect(vi.mocked(getTraces).mock.calls.at(-1)?.[0]?.attrValue).toBeUndefined();
   });
@@ -540,8 +576,18 @@ describe("Diagnostics executions tab", () => {
     expect(await screen.findByText("working on it")).toBeInTheDocument();
     expect(vi.mocked(getTraceDetail)).toHaveBeenCalledWith("trace-1");
 
-    // The summary header shows the selected trace's id and computed duration.
-    expect(screen.getAllByText("trace-1").length).toBeGreaterThan(0);
+    const executions = within(
+      screen.getByRole("tabpanel", { name: t("diagnostics.tabs.executions") }),
+    );
+    const developer = executions.getByText(t("diagnostics.executions.developer.title"));
+    const traceId = executions.getByText("trace-1", { exact: true });
+    const copyLabel = t("diagnostics.executions.copy");
+    expect(traceId).not.toBeVisible();
+    expect(executions.getByLabelText(copyLabel)).not.toBeVisible();
+    await user.click(developer);
+    expect(traceId).toBeVisible();
+    await user.click(screen.getByRole("button", { name: copyLabel }));
+    expect(await navigator.clipboard.readText()).toBe("trace-1");
     expect(screen.getByText(/2\.0s/)).toBeInTheDocument();
 
     // The timeline is newest-first: the later log appears before the earlier
@@ -622,15 +668,11 @@ describe("Diagnostics executions tab", () => {
     await openTab(user, t("diagnostics.tabs.executions"));
     await user.click(await screen.findByText("workflows/demo"));
 
-    expect(
-      await screen.findByText(
-        t("diagnostics.executions.effort", {
-          level: t("diagnostics.executions.effortLevels.high"),
-        }),
-      ),
-    ).toBeInTheDocument();
-    // Effort is diagnostic detail, so a record without one shows no badge.
-    expect(screen.getAllByText(/effort/i).length).toBe(1);
+    const high = t("diagnostics.executions.effortLevels.high");
+    const request = await screen.findByRole("button", { name: new RegExp(`${high}.*prompt`) });
+    expect(within(request).getByText(high, { exact: true })).toBeVisible();
+    const event = screen.getByRole("button", { name: /command.started.*workflows\/demo/ });
+    expect(within(event).queryByText(high, { exact: true })).not.toBeInTheDocument();
   });
 
   it("keeps memory records visible when the transcript has expired", async () => {
@@ -801,7 +843,7 @@ describe("Diagnostics executions tab", () => {
 
     renderApp();
     const run = await screen.findByRole("button", { name: /Archived run/ });
-    expect(within(run).getByRole("img", { name: formerMember })).toBeVisible();
+    expect(within(run.parentElement!).getByRole("img", { name: formerMember })).toBeVisible();
     await user.click(run);
     expect(
       within(screen.getByRole("tabpanel", { name: t("diagnostics.tabs.executions") })).getAllByText(
@@ -903,7 +945,9 @@ describe("Diagnostics executions tab", () => {
     expect(screen.getAllByText(t("diagnostics.executions.sources.manual")).length).toBeGreaterThan(
       0,
     );
-    expect(screen.getByText(t("diagnostics.executions.developer.title"))).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("dialog")).getByText(t("diagnostics.executions.developer.title")),
+    ).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: t("diagnostics.executions.copyMessage") }));
     expect(writeText).toHaveBeenCalledWith(longMessage);
@@ -1203,7 +1247,7 @@ describe("Diagnostics executions tab", () => {
       expect(screen.queryByText(t("diagnostics.executions.global.title"))).not.toBeInTheDocument(),
     );
     expect(screen.queryByText(t("diagnostics.executions.selectHint"))).not.toBeInTheDocument();
-    expect(screen.getAllByText("trace-1").length).toBeGreaterThan(0);
+    expect(screen.getByRole("heading", { name: "workflows/demo" })).toBeVisible();
   });
 });
 
@@ -1331,8 +1375,11 @@ describe("Diagnostics troubleshooting assistant", () => {
     });
   });
 
-  async function openAssistant(user: ReturnType<typeof userEvent.setup>) {
-    renderApp("/diagnostics?tab=executions");
+  async function openAssistant(
+    user: ReturnType<typeof userEvent.setup>,
+    path = "/diagnostics?tab=executions",
+  ) {
+    renderApp(path);
     await user.click(
       await screen.findByRole("button", { name: t("diagnostics.troubleshooting.open") }),
     );
@@ -1341,7 +1388,7 @@ describe("Diagnostics troubleshooting assistant", () => {
 
   it("opens from the diagnostics header and answers a question", async () => {
     const user = userEvent.setup();
-    const panel = await openAssistant(user);
+    const panel = await openAssistant(user, "/diagnostics?tab=executions&trace_id=trace-1");
 
     await fill(
       user,
@@ -1357,13 +1404,58 @@ describe("Diagnostics troubleshooting assistant", () => {
         expect.objectContaining({
           message: "why did this fail?",
           person: "alice",
-          focus: expect.objectContaining({ view: "global" }),
+          focus: expect.objectContaining({ view: "global", trace_id: "" }),
         }),
       ),
     );
     expect(
       await within(panel).findByText("The GitHub token expired at 00:00:02."),
     ).toBeInTheDocument();
+    expect(within(panel).queryByText(/turn-1/)).not.toBeInTheDocument();
+  });
+
+  it("asks about a successful execution with the same visible action as the page header", async () => {
+    vi.mocked(getTraces).mockResolvedValue({
+      traces: [{ ...failedTrace, status: "success", error_count: 0 }],
+    });
+    const actual = await vi.importActual<typeof import("./api/client")>("./api/client");
+    vi.mocked(troubleshoot).mockImplementation(actual.troubleshoot);
+    const endpoint = "/-/guildbotics/api/diagnostics/troubleshoot";
+    const api = fakeApi({
+      [`POST ${endpoint}`]: json(200, {
+        trace_id: "turn-1",
+        message: "The execution succeeded.",
+        trace_ids: [],
+      }),
+    });
+    const user = userEvent.setup();
+    renderApp("/diagnostics?tab=executions&trace_id=trace-1");
+
+    const button = await screen.findByRole("button", {
+      name: t("diagnostics.troubleshooting.openForTrace"),
+    });
+    const pageButton = screen.getByRole("button", { name: t("diagnostics.troubleshooting.open") });
+    expect(button).toHaveTextContent(pageButton.textContent!);
+    expect(button).toHaveAttribute("data-variant", pageButton.getAttribute("data-variant"));
+    expect(button).toHaveAttribute("data-size", pageButton.getAttribute("data-size"));
+    await user.click(button);
+
+    const panel = await screen.findByRole("region", {
+      name: t("diagnostics.troubleshooting.title"),
+    });
+    await fill(
+      user,
+      within(panel).getByLabelText(t("diagnostics.troubleshooting.inputLabel")),
+      "What ran?",
+    );
+    await user.click(
+      within(panel).getByRole("button", { name: t("diagnostics.troubleshooting.send") }),
+    );
+
+    expect(await within(panel).findByText("The execution succeeded.")).toBeVisible();
+    expect(api.calls("POST", endpoint)).toMatchObject([
+      { body: { focus: { view: "trace", trace_id: "trace-1" } } },
+    ]);
   });
 
   it("links every cited trace back into the executions view", async () => {
@@ -1579,7 +1671,11 @@ describe("Diagnostics troubleshooting assistant", () => {
       within(panel).getByRole("button", { name: t("diagnostics.troubleshooting.send") }),
     );
 
-    expect(await within(panel).findByText("assistant is unavailable")).toBeInTheDocument();
+    const alert = await within(panel).findByRole("alert", {
+      name: t("diagnostics.troubleshooting.errorTitle"),
+    });
+    expect(alert).toHaveStyle("--alert-color: danger");
+    expect(within(alert).getByText("assistant is unavailable")).toBeVisible();
   });
 
   it("leaves a failure behind when the user moves to another execution", async () => {
@@ -1598,7 +1694,11 @@ describe("Diagnostics troubleshooting assistant", () => {
     await user.click(
       within(panel).getByRole("button", { name: t("diagnostics.troubleshooting.send") }),
     );
-    expect(await within(panel).findByText("assistant is unavailable")).toBeInTheDocument();
+    const alert = await within(panel).findByRole("alert", {
+      name: t("diagnostics.troubleshooting.errorTitle"),
+    });
+    expect(alert).toHaveStyle("--alert-color: danger");
+    expect(within(alert).getByText("assistant is unavailable")).toBeVisible();
 
     await user.click(await screen.findByRole("button", { name: /git\/push/ }));
 

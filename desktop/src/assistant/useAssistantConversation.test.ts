@@ -14,13 +14,12 @@ describe("useAssistantConversation", () => {
     act(() => {
       result.current.appendAssistant(conversationId, "person:file-1", {
         content: "the token expired",
-        traceId: "trace-1",
       });
     });
 
     expect(result.current.messages).toEqual([
       { role: "user", content: "why?" },
-      { role: "assistant", content: "the token expired", traceId: "trace-1" },
+      { role: "assistant", content: "the token expired" },
     ]);
   });
 
