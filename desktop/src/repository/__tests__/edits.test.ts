@@ -22,30 +22,21 @@ describe("relations edits", () => {
   const orphan = card("3", "ready");
   const child = card("4", "ready", { parent: ref(parent) });
 
-  it("makes the dragged card a child of the target, undone by taking it out again", () => {
+  it("makes the dragged card a child of the target", () => {
     expect(parentEdit(orphan, other)).toEqual({
       changes: [{ repo: "acme/demo", key: "3", patch: { parent: url("2") } }],
-      inverse: [{ repo: "acme/demo", key: "3", patch: { parent: null } }],
-      message: "relations.madeChild",
-      params: { child: "acme/demo#3", parent: "acme/demo#2" },
     });
   });
 
-  it("moves a child to another parent, undone by moving it back", () => {
+  it("moves a child to another parent", () => {
     expect(parentEdit(child, other)).toEqual({
       changes: [{ repo: "acme/demo", key: "4", patch: { parent: url("2") } }],
-      inverse: [{ repo: "acme/demo", key: "4", patch: { parent: url("1") } }],
-      message: "relations.madeChild",
-      params: { child: "acme/demo#4", parent: "acme/demo#2" },
     });
   });
 
   it("takes a child out of its parent when dropped on the background", () => {
     expect(parentEdit(child, null)).toEqual({
       changes: [{ repo: "acme/demo", key: "4", patch: { parent: null } }],
-      inverse: [{ repo: "acme/demo", key: "4", patch: { parent: url("1") } }],
-      message: "relations.unparented",
-      params: { child: "acme/demo#4", parent: "acme/demo#1" },
     });
   });
 
@@ -64,9 +55,6 @@ describe("relations edits", () => {
   it("makes the ticket a line is drawn to wait for the one it starts from", () => {
     expect(linkEdit(parent, other)).toEqual({
       changes: [{ repo: "acme/demo", key: "2", patch: { add_blocked_by: [url("1")] } }],
-      inverse: [{ repo: "acme/demo", key: "2", patch: { remove_blocked_by: [url("1")] } }],
-      message: "relations.linked",
-      params: { blocked: "acme/demo#2", blocker: "acme/demo#1" },
     });
   });
 
@@ -75,12 +63,9 @@ describe("relations edits", () => {
     expect(linkEdit(parent, card("2", "ready", { blocked_by: [ref(parent)] }))).toBeNull();
   });
 
-  it("removes a dependency, undone by adding it back", () => {
+  it("removes a dependency", () => {
     expect(unlinkEdit(parent, other)).toEqual({
       changes: [{ repo: "acme/demo", key: "2", patch: { remove_blocked_by: [url("1")] } }],
-      inverse: [{ repo: "acme/demo", key: "2", patch: { add_blocked_by: [url("1")] } }],
-      message: "relations.unlinked",
-      params: { blocked: "acme/demo#2", blocker: "acme/demo#1" },
     });
   });
 
@@ -89,34 +74,29 @@ describe("relations edits", () => {
     const another = card("6", "new");
     const closed = card("7", "new", { state: "closed" });
 
-    it("makes the new tickets a relation is made between ready after it, and new again when it is undone", () => {
+    it("makes the new tickets a relation is made between ready after it", () => {
       expect(parentEdit(fresh, another)).toMatchObject({
         changes: [
           { key: "5", patch: { parent: url("6") } },
           lane("5", "ready"),
           lane("6", "ready"),
         ],
-        inverse: [{ key: "5", patch: { parent: null } }, lane("5", "new"), lane("6", "new")],
       });
       expect(parentEdit(child, fresh)).toMatchObject({
         changes: [{ key: "4" }, lane("5", "ready")],
-        inverse: [{ key: "4" }, lane("5", "new")],
       });
       expect(linkEdit(fresh, other)).toMatchObject({
         changes: [{ key: "2" }, lane("5", "ready")],
-        inverse: [{ key: "2" }, lane("5", "new")],
       });
       expect(linkEdit(other, fresh)).toMatchObject({
         changes: [{ key: "5" }, lane("5", "ready")],
-        inverse: [{ key: "5" }, lane("5", "new")],
       });
     });
 
-    it("makes a new child taken out onto the background ready, and new again in its parent when it is undone", () => {
+    it("makes a new child taken out onto the background ready", () => {
       const inNew = card("8", "new", { parent: ref(parent) });
       expect(parentEdit(inNew, null)).toMatchObject({
         changes: [{ key: "8", patch: { parent: null } }, lane("8", "ready")],
-        inverse: [{ key: "8", patch: { parent: url("1") } }, lane("8", "new")],
       });
     });
 

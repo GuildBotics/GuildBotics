@@ -272,10 +272,13 @@ for (const width of [1440, 1024]) {
     await expect(pullLabel).toHaveCSS("text-decoration-line", "underline");
     await lane.click();
     await page.getByRole("menuitem", { name: "作業中" }).click();
-    const cardUndo = card.locator("..").getByRole("button", { name: "元に戻す" });
-    await expect(cardUndo).toBeInViewport();
+    // A move that is made shows in the figure alone: no notice by the card.
+    await expect(lane).toHaveText("作業中");
+    await expect(lane).toBeEnabled();
+    await expect(page.locator(".rel-feedback")).toHaveCount(0);
     await screenshot(page, "flow-card-move", width);
-    await cardUndo.click();
+    await lane.click();
+    await page.getByRole("menuitem", { name: "着手可" }).click();
     await expect(lane).toHaveText("着手可");
 
     await card.getByRole("button", { name: /着手の順を開く/ }).click();
@@ -295,8 +298,14 @@ for (const width of [1440, 1024]) {
     await page.keyboard.press("Space");
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("ArrowUp");
+    const written = page.waitForResponse((response) => response.url().endsWith("/tickets/3/board"));
     await page.keyboard.press("Space");
-    await expect(panel.getByRole("button", { name: "元に戻す" })).toBeInViewport();
+    await written;
+    // A reorder that is made shows in the rows alone: once settled, the panel says nothing of it.
+    await expect(rows.first()).toContainText("acme/demo#3");
+    await expect(rows.first()).toHaveAttribute("draggable", "true");
+    await expect(panel.getByRole("status")).toHaveCount(0);
+    await expect(panel.getByRole("alert")).toHaveCount(0);
     await fitsViewport();
     await screenshot(page, "flow-pickup-order", width);
 
@@ -305,7 +314,6 @@ for (const width of [1440, 1024]) {
     await expect(panel.locator(".pickup-detail")).toContainText("acme/demo#1 が閉じるまで");
     await page.emulateMedia({ colorScheme: "dark" });
     await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "dark");
-    await expect(panel.getByRole("button", { name: "元に戻す" })).toBeInViewport();
     await fitsViewport();
 
     await page.goto(flowPage);

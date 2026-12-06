@@ -220,7 +220,7 @@ describe("relations", () => {
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
-  it("makes a dropped card a child and the new tickets it relates ready, and undoes it", async () => {
+  it("makes a dropped card a child and the new tickets it relates ready", async () => {
     const fake = fakeApi(
       routes(undefined, {
         "PATCH /api/v1/repos/acme/demo/tickets/4": json(200, CARDS[1]),
@@ -234,24 +234,17 @@ describe("relations", () => {
     expect(anchor("1")).toHaveClass("drop-target");
     fireEvent.drop(article("1"));
 
-    expect(await screen.findByText("Made acme/demo#4 a child of acme/demo#1.")).toBeInTheDocument();
     const writes = () =>
       fake.requests
         .filter((r) => r.method !== "GET")
         .map((r) => [r.method, r.path.replace("/api/v1/repos/acme/demo/tickets/", ""), r.body]);
-    expect(writes()).toEqual([
-      ["PATCH", "4", { parent: url("1") }],
-      ["PUT", "4/board", { lane: "ready" }],
-      ["PUT", "1/board", { lane: "ready" }],
-    ]);
-    await userEvent.setup().click(screen.getByRole("button", { name: "Undo" }));
-    expect(await screen.findByText("Undone.")).toBeInTheDocument();
-    expect(writes().slice(3)).toEqual([
-      ["PATCH", "4", { parent: null }],
-      ["PUT", "4/board", { lane: "new" }],
-      ["PUT", "1/board", { lane: "new" }],
-    ]);
-    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(writes()).toEqual([
+        ["PATCH", "4", { parent: url("1") }],
+        ["PUT", "4/board", { lane: "ready" }],
+        ["PUT", "1/board", { lane: "ready" }],
+      ]),
+    );
   });
 
   it("offers no drop on the dragged card itself or its current parent", async () => {
@@ -277,13 +270,14 @@ describe("relations", () => {
     await shown();
     fireEvent.dragStart(draggable("4"), { dataTransfer: dataTransfer() });
     fireEvent.drop(document.querySelector(".relations-canvas") as HTMLElement);
-    expect(await screen.findByText("acme/demo#4 moved to Ready.")).toBeInTheDocument();
-    expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/4/board").map((r) => r.body)).toEqual(
-      [{ lane: "ready" }],
+    await waitFor(() =>
+      expect(
+        fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/4/board").map((r) => r.body),
+      ).toEqual([{ lane: "ready" }]),
     );
   });
 
-  it("puts lane feedback and Undo by the moved card", async () => {
+  it("shows a successful move in the figure alone, with no notice or Undo by the card", async () => {
     const open = [card("4", "ready"), card("5", "ready")];
     let moved = false;
     const fake = fakeApi(
@@ -307,40 +301,38 @@ describe("relations", () => {
     await screen.findByRole("article", { name: /^acme\/demo#4 / });
     await user.click(within(article("4")).getByRole("button", { name: /^Lane of/ }));
     await user.click(screen.getByRole("menuitem", { name: "In progress" }));
-    expect(await within(anchor("4")).findByText("acme/demo#4 moved to In progress.")).toBeVisible();
-    expect(within(anchor("5")).queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
-    await user.click(within(anchor("4")).getByRole("button", { name: "Undo" }));
-    expect(await within(anchor("4")).findByText("Undone.")).toBeVisible();
-    expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/4/board").map((r) => r.body)).toEqual(
-      [{ lane: "in_progress" }, { lane: "ready", before: "acme/demo#5" }],
+    // Settled: the figure shows the new lane, and its controls are usable again.
+    await waitFor(() =>
+      expect(
+        within(article("4")).getByRole("button", { name: /^Lane of acme\/demo#4: In progress/ }),
+      ).toBeEnabled(),
     );
+    expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/4/board").map((r) => r.body)).toEqual(
+      [{ lane: "in_progress" }],
+    );
+    expect(within(anchor("4")).queryByRole("status")).not.toBeInTheDocument();
+    expect(document.querySelector(".rel-feedback")).toBeNull();
+    expect(screen.queryByText(/moved to/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
   });
 
-  it("restores a reopened ticket's not-planned closure without trying to complete it", async () => {
+  it("moves a closed not-planned ticket out of Done with the board's write alone", async () => {
     const original = card("1", "done", {
       state: "closed",
       state_reason: "not_planned",
       children: [ref("2")],
     });
-    const next = card("3", "done", { state: "closed", state_reason: "completed" });
     const child = card("2", "ready", { parent: ref("1", "closed") });
-    const reopened = { ...original, lane: "ready", state: "open", state_reason: null } as const;
-    let current: Card = original;
     const fake = fakeApi(
       routes(
-        { open: [child] },
+        { open: [child], all: [original, child] },
         {
-          "GET /api/v1/workspaces/acme/board/cards": (request) =>
-            json(200, {
-              items: request.search.includes("state=all") ? [current, next, child] : [child],
-              next_cursor: null,
-            }),
-          "PUT /api/v1/repos/acme/demo/tickets/1/board": [
-            () => json(200, (current = reopened)),
-            () => json(200, current),
-          ],
-          "PATCH /api/v1/repos/acme/demo/tickets/1": () =>
-            json(200, { ticket: (current = original) }),
+          "PUT /api/v1/repos/acme/demo/tickets/1/board": json(200, {
+            ...original,
+            lane: "ready",
+            state: "open",
+            state_reason: null,
+          }),
         },
       ),
     );
@@ -348,20 +340,16 @@ describe("relations", () => {
     await shown();
     await user.click(within(article("1")).getByRole("button", { name: /^Lane of/ }));
     await user.click(screen.getByRole("menuitem", { name: "Ready" }));
-    await user.click(await within(anchor("1")).findByRole("button", { name: "Undo" }));
-    expect(await within(anchor("1")).findByText("Undone.")).toBeVisible();
-    expect(
-      fake.requests
-        .filter(({ method }) => method === "PUT" || method === "PATCH")
-        .map(({ method, body }) => [method, body]),
-    ).toEqual([
-      ["PUT", { lane: "ready" }],
-      ["PATCH", { state: "closed", state_reason: "not_planned" }],
-      ["PUT", { lane: "done", before: "acme/demo#3" }],
-    ]);
+    await waitFor(() =>
+      expect(
+        fake.requests
+          .filter(({ method }) => method === "PUT" || method === "PATCH")
+          .map(({ method, body }) => [method, body]),
+      ).toEqual([["PUT", { lane: "ready" }]]),
+    );
   });
 
-  it("makes a new child taken out of its parent onto the background ready, and undoes both", async () => {
+  it("makes a new child taken out of its parent onto the background ready", async () => {
     const user = userEvent.setup();
     const open = [
       card("1", "ready", { children: [ref("2")] }),
@@ -380,18 +368,16 @@ describe("relations", () => {
     await openParent(user);
     fireEvent.dragStart(draggable("2"), { dataTransfer: dataTransfer() });
     fireEvent.drop(document.querySelector(".relations-canvas") as HTMLElement);
-    expect(await screen.findByText("Took acme/demo#2 out of acme/demo#1.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Undo" }));
-    expect(await screen.findByText("Undone.")).toBeInTheDocument();
-    const writes = fake.requests
-      .filter((r) => r.method !== "GET")
-      .map((r) => [r.method, r.path.replace("/api/v1/repos/acme/demo/tickets/", ""), r.body]);
-    expect(writes).toEqual([
-      ["PATCH", "2", { parent: null }],
-      ["PUT", "2/board", { lane: "ready" }],
-      ["PATCH", "2", { parent: url("1") }],
-      ["PUT", "2/board", { lane: "new" }],
-    ]);
+    await waitFor(() =>
+      expect(
+        fake.requests
+          .filter((r) => r.method !== "GET")
+          .map((r) => [r.method, r.path.replace("/api/v1/repos/acme/demo/tickets/", ""), r.body]),
+      ).toEqual([
+        ["PATCH", "2", { parent: null }],
+        ["PUT", "2/board", { lane: "ready" }],
+      ]),
+    );
   });
 
   it("colours a parent as one while none of its children is shown, with nothing to open", async () => {
@@ -445,10 +431,11 @@ describe("relations", () => {
     fireEvent.dragOver(background);
     expect(background).toHaveClass("drop-target");
     fireEvent.drop(background);
-    expect(await screen.findByText("Took acme/demo#2 out of acme/demo#1.")).toBeInTheDocument();
-    expect(fake.calls("PATCH", "/api/v1/repos/acme/demo/tickets/2")[0]?.body).toEqual({
-      parent: null,
-    });
+    await waitFor(() =>
+      expect(fake.calls("PATCH", "/api/v1/repos/acme/demo/tickets/2")[0]?.body).toEqual({
+        parent: null,
+      }),
+    );
   });
 
   it("draws a dependency from a card's handle: the card it is dropped on waits for it, and the new ones are ready", async () => {
@@ -468,7 +455,10 @@ describe("relations", () => {
     expect(await screen.findByText("acme/demo#1 waits for acme/demo#4")).toBeInTheDocument();
     fireEvent.pointerUp(article("1"));
 
-    expect(await screen.findByText("acme/demo#1 now waits for acme/demo#4.")).toBeInTheDocument();
+    // The last write: the relation and the first ready move were sent before it.
+    await waitFor(() =>
+      expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/1/board")).toHaveLength(1),
+    );
     expect(fake.calls("PATCH", "/api/v1/repos/acme/demo/tickets/1")[0]?.body).toEqual({
       add_blocked_by: [url("4")],
     });
@@ -593,7 +583,7 @@ describe("relations", () => {
     await waitFor(() => expect(inFront("4", "2")).toHaveClass("front"));
   });
 
-  it("removes a dependency with the line's ×, and undoes it", async () => {
+  it("removes a dependency with the line's ×", async () => {
     const user = userEvent.setup();
     const fake = fakeApi(
       routes(undefined, { "PATCH /api/v1/repos/acme/demo/tickets/2": json(200, CARDS[2]) }),
@@ -605,17 +595,10 @@ describe("relations", () => {
         name: "Remove the dependency: acme/demo#2 waits for acme/demo#4",
       }),
     );
-    expect(
-      await screen.findByText("acme/demo#2 no longer waits for acme/demo#4."),
-    ).toBeInTheDocument();
-    expect(fake.calls("PATCH", "/api/v1/repos/acme/demo/tickets/2")[0]?.body).toEqual({
-      remove_blocked_by: [url("4")],
-    });
-    await user.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() =>
-      expect(fake.calls("PATCH", "/api/v1/repos/acme/demo/tickets/2")[1]?.body).toEqual({
-        add_blocked_by: [url("4")],
-      }),
+      expect(fake.calls("PATCH", "/api/v1/repos/acme/demo/tickets/2").map((r) => r.body)).toEqual([
+        { remove_blocked_by: [url("4")] },
+      ]),
     );
   });
 
@@ -637,7 +620,6 @@ describe("relations", () => {
     );
     expect(fake.calls("PATCH", "/api/v1/repos/acme/demo/tickets/1")).toHaveLength(1);
     expect(edge("4", "1")).toHaveClass("dashed");
-    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
   });
 
   it("changes a card's lane and assignee in place, with the board's refusal", async () => {
@@ -662,14 +644,24 @@ describe("relations", () => {
       "In progress",
       article("4"),
     );
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    // The refusal stands by the card that was not moved.
+    expect(await within(anchor("4")).findByRole("alert")).toHaveTextContent(
       "Could not move acme/demo#4; it is back where it was. It can be moved to In progress once every ticket it is blocked by is closed.",
     );
     await pickFromMenu(user, "Lane of acme/demo#4: New — click to change", "Ready", article("4"));
-    expect(await screen.findByText("acme/demo#4 moved to Ready.")).toBeInTheDocument();
-    expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/4/board").map((r) => r.body)).toEqual(
-      [{ lane: "in_progress" }, { lane: "ready" }],
+    await waitFor(() =>
+      expect(
+        fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/4/board").map((r) => r.body),
+      ).toEqual([{ lane: "in_progress" }, { lane: "ready" }]),
     );
+    // Once it is made, the refusal is gone and nothing takes its place.
+    await waitFor(() =>
+      expect(
+        within(article("4")).getByRole("button", { name: /^Lane of acme\/demo#4/ }),
+      ).toBeEnabled(),
+    );
+    expect(within(anchor("4")).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(anchor("4")).queryByRole("status")).not.toBeInTheDocument();
 
     // The lane it is in is no move.
     await pickFromMenu(user, "Lane of acme/demo#4: New — click to change", "New", article("4"));
@@ -1451,9 +1443,10 @@ describe("relations: order and new tickets", () => {
     fireEvent.dragOver(background);
     expect(background).toHaveClass("drop-target");
     fireEvent.drop(background);
-    expect(await screen.findByText("acme/demo#6 moved to Ready.")).toBeInTheDocument();
-    expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/6/board").map((r) => r.body)).toEqual(
-      [{ lane: "ready" }],
+    await waitFor(() =>
+      expect(
+        fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/6/board").map((r) => r.body),
+      ).toEqual([{ lane: "ready" }]),
     );
   });
 
@@ -1476,9 +1469,10 @@ describe("relations: order and new tickets", () => {
     fireEvent.dragOver(freshFrame());
     expect(freshFrame()).toHaveClass("drop-target");
     fireEvent.drop(freshFrame());
-    expect(await screen.findByText("acme/demo#7 moved to New.")).toBeInTheDocument();
-    expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/7/board").map((r) => r.body)).toEqual(
-      [{ lane: "new" }],
+    await waitFor(() =>
+      expect(
+        fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/7/board").map((r) => r.body),
+      ).toEqual([{ lane: "new" }]),
     );
   });
 
@@ -1497,11 +1491,12 @@ describe("relations: order and new tickets", () => {
     expect(anchor("6")).toHaveClass("insert-before");
     expect(anchor("6")).not.toHaveClass("refused");
     dragAt("drop", article("6"), 10);
-    expect(await screen.findByText("Changed the position of acme/demo#8.")).toBeInTheDocument();
-    expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/8/board")[0]?.body).toEqual({
-      lane: "new",
-      before: "acme/demo#6",
-    });
+    await waitFor(() =>
+      expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/8/board")[0]?.body).toEqual({
+        lane: "new",
+        before: "acme/demo#6",
+      }),
+    );
   });
 
   it("refuses a gap among another lane's tickets, says which lanes go there, and keeps saying it after the drag", async () => {
@@ -1690,23 +1685,27 @@ describe("relations: order and new tickets", () => {
   });
 
   it.each([false, true])(
-    "reveals a new child and its notice at its parent after the cards are read (retry: %s)",
+    "reveals a new child at its parent after the cards are read, with no notice (retry: %s)",
     async (retry) => {
       const user = userEvent.setup();
       const made = card("9", "ready");
       let stage: "before" | "created" | "related" = "before";
       let readingRelated = false;
       let failRead = retry;
-      const noticeHosts: (string | null)[] = [];
+      // Each ticket scrolled to, with the frame it stood in then.
+      const revealed: [string | null, string | null][] = [];
       vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
-        if (this.classList.contains("rel-feedback"))
-          noticeHosts.push(this.closest("[data-ticket]")?.getAttribute("data-ticket") ?? null);
+        const ticket = this.getAttribute("data-ticket");
+        if (ticket)
+          revealed.push([
+            ticket,
+            this.parentElement?.closest("[data-ticket]")?.getAttribute("data-ticket") ?? null,
+          ]);
       });
       let releaseRead!: () => void;
       const relatedRead = new Promise<void>((resolve) => {
         releaseRead = resolve;
       });
-      const message = "Created acme/demo#9 as a child of acme/demo#1.";
       const cardsNow = () =>
         stage === "before"
           ? OTHERS
@@ -1751,20 +1750,17 @@ describe("relations: order and new tickets", () => {
       await fill(user, within(dialog).getByRole("textbox", { name: "Title" }), "Related");
       await user.click(within(dialog).getByRole("button", { name: "Create ticket" }));
       await waitFor(() => expect(readingRelated).toBe(true));
-      expect(screen.queryByText(message)).not.toBeInTheDocument();
+      expect(revealed).toEqual([]);
       await act(async () => releaseRead());
       if (retry) {
         const retryButton = await screen.findByRole("button", { name: "Retry" });
-        expect(screen.queryByText(message)).not.toBeInTheDocument();
+        expect(revealed).toEqual([]);
         failRead = false;
         await user.click(retryButton);
       }
-      await waitFor(() => {
-        expect(anchor("9").parentElement?.closest("[data-ticket]")).toBe(anchor("1"));
-        expect(within(anchor("9")).getByText(message)).toBeVisible();
-        expect(noticeHosts.length).toBeGreaterThan(0);
-      });
-      expect([...new Set(noticeHosts)]).toEqual(["acme/demo#9"]);
+      await waitFor(() => expect(revealed).toEqual([["acme/demo#9", "acme/demo#1"]]));
+      expect(anchor("9").parentElement?.closest("[data-ticket]")).toBe(anchor("1"));
+      expect(document.querySelector(".rel-feedback")).toBeNull();
     },
   );
 
@@ -1803,7 +1799,6 @@ describe("relations: order and new tickets", () => {
       item: "Add parent ticket",
       on: "2",
       note: "Made as the parent of acme/demo#2, between it and its parent acme/demo#1.",
-      done: "Created acme/demo#9 as the parent of acme/demo#2.",
       writes: [
         ["PATCH", "9", { parent: url("1") }],
         ["PATCH", "2", { parent: url("9") }],
@@ -1813,26 +1808,23 @@ describe("relations: order and new tickets", () => {
       item: "Add parent ticket",
       on: "4",
       note: "Made as the parent of acme/demo#4.",
-      done: "Created acme/demo#9 as the parent of acme/demo#4.",
       writes: [["PATCH", "4", { parent: url("9") }], READY_4],
     },
     {
       item: "Add child ticket",
       on: "4",
       note: "Made as a child of acme/demo#4.",
-      done: "Created acme/demo#9 as a child of acme/demo#4.",
       writes: [["PATCH", "9", { parent: url("4") }], READY_4],
     },
     {
       item: "Add next ticket",
       on: "4",
       note: "Made as the next ticket after acme/demo#4: it waits for acme/demo#4.",
-      done: "Created acme/demo#9, which waits for acme/demo#4.",
       writes: [["PATCH", "9", { add_blocked_by: [url("4")] }], READY_4],
     },
   ])(
     "$item on #$on makes the new ticket ready and related to it, in order",
-    async ({ item, on, note, done, writes }) => {
+    async ({ item, on, note, writes }) => {
       const user = userEvent.setup();
       const fake = fakeApi(
         withRepo({
@@ -1850,14 +1842,14 @@ describe("relations: order and new tickets", () => {
       expect(dialog).toHaveTextContent(note);
       await fill(user, within(dialog).getByRole("textbox", { name: "Title" }), "Related");
       await user.click(within(dialog).getByRole("button", { name: "Create ticket" }));
-      expect(await screen.findByText(done)).toBeInTheDocument();
+      const sent = () =>
+        fake.requests
+          .filter((r) => r.method === "PATCH" || r.method === "PUT")
+          .map((r) => [r.method, r.path.replace("/api/v1/repos/acme/demo/tickets/", ""), r.body]);
+      await waitFor(() => expect(sent()).toEqual(writes));
       expect(fake.calls("POST", "/api/v1/repos/acme/demo/tickets")[0]?.body).toMatchObject({
         lane: "ready",
       });
-      const sent = fake.requests
-        .filter((r) => r.method === "PATCH" || r.method === "PUT")
-        .map((r) => [r.method, r.path.replace("/api/v1/repos/acme/demo/tickets/", ""), r.body]);
-      expect(sent).toEqual(writes);
     },
   );
 });

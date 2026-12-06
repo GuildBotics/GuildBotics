@@ -28,7 +28,7 @@ export interface PickupRow {
 }
 
 /** Where a ticket is put in its lane: just before or after another ticket. */
-export type Place = { before: string } | { after: string };
+type Place = { before: string } | { after: string };
 
 /** A ticket's direct open blockers, including those not loaded on the board. */
 const openBlockers = (card: Card) =>
@@ -181,29 +181,6 @@ export function placements(
       at: { after: i === 0 ? previous : (group[i - 1] as string) },
     })),
   };
-}
-
-/**
- * The board writes that put `moved` back where they stood in `lane` (the
- * Ready lane's tickets when they were moved), bottom up: each just before the
- * ticket that followed it, or the next after that one still in the lane
- * (`ready`, the open Ready tickets when it is undone), or last. A moved ticket
- * that followed is put back first, so it stands where it did when the one
- * above it is put before it. One that has left the lane since stays where it
- * is: putting it back would undo its start.
- */
-export function restoring(
-  lane: readonly string[],
-  moved: readonly string[],
-  ready: ReadonlySet<string>,
-): { ref: string; at?: Place }[] {
-  const back = moved
-    .filter((r) => ready.has(r))
-    .toSorted((a, b) => lane.indexOf(b) - lane.indexOf(a));
-  return back.map((ref) => {
-    const next = lane.slice(lane.indexOf(ref) + 1).find((r) => ready.has(r));
-    return next ? { ref, at: { before: next } } : { ref };
-  });
 }
 
 /**

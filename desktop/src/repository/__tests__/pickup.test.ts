@@ -6,7 +6,6 @@ import {
   pickupOrders,
   placements,
   reordered,
-  restoring,
   stepped,
   type PickupRow,
 } from "../views/relations/pickup";
@@ -245,24 +244,6 @@ describe("reordering the pickup order", () => {
     expect(placements(moved.order, moved.group, new Set(refs("A", "B", "C")))).toEqual({
       stale: "acme/demo#D",
     });
-  });
-
-  it("undoes bottom up: each just before what followed it, a moved one put back first, or the next still in the lane, or last", () => {
-    const lane = refs("X", "A", "B", "Y", "C", "Z");
-    // A and B followed each other: B goes back before Y, then A before B.
-    expect(restoring(lane, refs("A", "B"), new Set(lane))).toEqual([
-      { ref: "acme/demo#B", at: { before: "acme/demo#Y" } },
-      { ref: "acme/demo#A", at: { before: "acme/demo#B" } },
-    ]);
-    // Y left the lane: B goes before C. Z left too: C goes last.
-    expect(restoring(lane, refs("B", "C"), new Set(refs("X", "A", "B", "C")))).toEqual([
-      { ref: "acme/demo#C" },
-      { ref: "acme/demo#B", at: { before: "acme/demo#C" } },
-    ]);
-    // B was started meanwhile: it stays where it is, and A goes before Y.
-    expect(restoring(lane, refs("A", "B"), new Set(refs("X", "A", "Y", "C", "Z")))).toEqual([
-      { ref: "acme/demo#A", at: { before: "acme/demo#Y" } },
-    ]);
   });
 
   it("shows a drag before it is written: the agent's numbered tickets swap places among themselves", () => {
