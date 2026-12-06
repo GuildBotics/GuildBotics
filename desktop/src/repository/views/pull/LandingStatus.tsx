@@ -5,8 +5,8 @@ import {
   PULL_ACTIONS_FRAGMENT,
   PULL_CHECKS_FRAGMENT,
   REVIEW_FORM_FRAGMENT,
-  workspacePath,
 } from "../../router/routes";
+import { workspacePath } from "../../../api/client";
 import { Button, Card, Group, Stack, Text, VisuallyHidden } from "@mantine/core";
 import {
   Check,

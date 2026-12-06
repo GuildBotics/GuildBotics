@@ -1,3 +1,5 @@
+import { workspacePath } from "../../api/client";
+
 export type Route =
   | { name: "home" }
   | { name: "settings"; section: string | null; repo?: string }
@@ -66,8 +68,6 @@ export function parseRoute(pathname: string): Route {
       return { name: "not_found", pathname };
   }
 }
-
-export const workspacePath = (workspace: string) => `/workspaces/${encodeURIComponent(workspace)}`;
 
 export function repositoryPath(path: string): string {
   const [workspace, name] = path.split("/");

@@ -1,4 +1,4 @@
-import { href as repositoryHref, workspacePath, type Route } from "../repository/router/routes";
+import { href as repositoryHref, type Route } from "../repository/router/routes";
 import { useT } from "../repository/i18n";
 import {
   ErrorMessage,
@@ -151,6 +151,7 @@ import {
   SERVICE_KINDS,
   type ProjectServices,
   type ProviderOption,
+  workspacePath,
 } from "../api/client";
 import {
   cliAgentLabelFromConfig,

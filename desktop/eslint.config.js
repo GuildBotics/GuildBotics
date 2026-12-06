@@ -3,16 +3,66 @@ import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 import globals from "globals";
 import tseslint from "typescript-eslint";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const desktop = path.dirname(fileURLToPath(import.meta.url));
+const src = path.join(desktop, "src");
+// `src/ui/` holds the shared parts every screen builds on, so it may import only
+// itself, the API client and the test helpers -- never a screen's own code.
+const uiImports = [path.join(src, "ui"), path.join(src, "api"), path.join(src, "test")];
+
+// Judge an import by the file it resolves to, not by how its specifier is
+// spelled: `./../repository/x` and `../api/../repository/x` name the same file
+// as `../repository/x`, and `../AlertBand` stays in ui from a ui subdirectory.
+const uiLayer = {
+  rules: {
+    "lower-layers-only": {
+      meta: {
+        type: "problem",
+        messages: {
+          screenCode:
+            "src/ui/ is the shared layer: move what it needs into src/ui/ or src/api/, or pass it in from the screen.",
+        },
+      },
+      create(context) {
+        const check = (source) => {
+          // A backtick specifier without `${}` names a file as a quoted one does.
+          const specifier =
+            source?.type === "TemplateLiteral" && source.expressions.length === 0
+              ? source.quasis[0].value.cooked
+              : source?.value;
+          if (typeof specifier !== "string") return;
+          let target;
+          if (specifier.startsWith(".")) {
+            target = path.resolve(path.dirname(context.filename), specifier);
+          } else if (specifier.startsWith("/")) {
+            // Vite resolves a leading slash from the project root.
+            target = path.join(desktop, specifier);
+          } else {
+            return;
+          }
+          const within = (dir) => (target + path.sep).startsWith(dir + path.sep);
+          if (within(src) && !uiImports.some(within)) {
+            context.report({ node: source, messageId: "screenCode" });
+          }
+        };
+        return {
+          ImportDeclaration: (node) => check(node.source),
+          ExportNamedDeclaration: (node) => check(node.source),
+          ExportAllDeclaration: (node) => check(node.source),
+          ImportExpression: (node) => check(node.source),
+          // `typeof import("../x")`, as in `vi.mock` factories, depends on the file too.
+          TSImportType: (node) => check(node.source),
+        };
+      },
+    },
+  },
+};
 
 export default tseslint.config(
   {
-    ignores: [
-      "dist",
-      "node_modules",
-      "coverage",
-      "eslint.config.js",
-      "vite.config.ts",
-    ],
+    ignores: ["dist", "node_modules", "coverage", "eslint.config.js", "vite.config.ts"],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -70,6 +120,11 @@ export default tseslint.config(
         },
       ],
     },
+  },
+  {
+    files: ["src/ui/**/*.{ts,tsx}"],
+    plugins: { "ui-layer": uiLayer },
+    rules: { "ui-layer/lower-layers-only": "error" },
   },
   {
     // The Playwright E2E harness runs in Node (launcher script + specs that touch

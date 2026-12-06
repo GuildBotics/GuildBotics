@@ -4,6 +4,8 @@ import type { Page } from "../repository/api/types";
 // HttpOnly session cookie authenticates it; the session's CSRF value is kept
 // only in this module's memory (never in storage) and goes with every write.
 
+export const workspacePath = (workspace: string) => `/workspaces/${encodeURIComponent(workspace)}`;
+
 export function workspaceFromPath(path: string): string | undefined {
   const [, encoded] = /^\/workspaces\/([^/]+)/.exec(path) ?? [];
   if (!encoded) return undefined;
