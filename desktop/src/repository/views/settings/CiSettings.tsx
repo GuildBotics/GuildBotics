@@ -14,6 +14,7 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { FolderGit2 } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
+import { workspacePath } from "../../../api/client";
 import * as api from "../../api/endpoints";
 import type { CiLimits, CiRunner, CiSettings as Settings } from "../../api/types";
 import {
@@ -32,7 +33,7 @@ import { resourceShortfallText } from "../../i18n/resourceShortfall";
 import { useCiChange, useCiSettings, useMembers, useRunnerLabel } from "../../query/hooks";
 import { keys } from "../../query/keys";
 import { Link } from "../../router/Router";
-import { href, workspacePath } from "../../router/routes";
+import { href } from "../../router/routes";
 import { IMAGE_SECTION_ID } from "../../../setup/EnvironmentImages";
 import { Tokens } from "./MemberAccount";
 

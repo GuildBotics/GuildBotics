@@ -1,11 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { HubStatusBand, type HubStatus } from "./ui/HubStatus";
 import { TestMantineProvider } from "./test/TestMantineProvider";
 import i18n from "./i18n";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
-import { HubUpdateNotice, useHubStatus } from "./HubStatus";
+import { HubStatusBand, HubUpdateNotice, useHubStatus, type HubStatus } from "./HubStatus";
 import { request } from "./api/client";
 import { tickets } from "./repository/api/endpoints";
 import { MemoryRouter } from "react-router";

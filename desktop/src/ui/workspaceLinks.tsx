@@ -1,7 +1,6 @@
 import type { ComponentProps } from "react";
 import { Link, NavLink, useLocation } from "react-router";
-import { workspaceFromPath } from "../api/client";
-import { workspacePath } from "../repository/router/routes";
+import { workspaceFromPath, workspacePath } from "../api/client";
 
 type Props = Omit<ComponentProps<typeof Link>, "to"> & { to: string };
 

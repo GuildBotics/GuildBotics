@@ -4,6 +4,25 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
+// Component tests render under `src/test/TestMantineProvider`, which is the
+// one place that decides what Mantine does under test -- above all, that
+// transitions carry no timers. A test that reaches for Mantine's own
+// provider brings those timers back, and the suite then fails in whichever
+// file happens to be running when one of them fires.
+const testMantineProvider = {
+  name: "@mantine/core",
+  importNames: ["MantineProvider"],
+  message: "Render component tests under TestMantineProvider from src/test/TestMantineProvider.",
+};
+
+// `src/ui/` holds the shared parts every screen builds on, so it may import only
+// itself, the API client and the test helpers -- never a screen's own code.
+const uiLowerLayersOnly = {
+  regex: "^\\.\\./(?!(api|test)/)",
+  message:
+    "src/ui/ is the shared layer: move what it needs into src/ui/ or src/api/, or pass it in from the screen.",
+};
+
 export default tseslint.config(
   {
     ignores: [
@@ -49,25 +68,24 @@ export default tseslint.config(
     },
   },
   {
-    // Component tests render under `src/test/TestMantineProvider`, which is the
-    // one place that decides what Mantine does under test -- above all, that
-    // transitions carry no timers. A test that reaches for Mantine's own
-    // provider brings those timers back, and the suite then fails in whichever
-    // file happens to be running when one of them fires.
     files: ["src/**/*.test.tsx"],
+    rules: {
+      "no-restricted-imports": ["error", { paths: [testMantineProvider] }],
+    },
+  },
+  {
+    files: ["src/ui/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: [uiLowerLayersOnly] }],
+    },
+  },
+  {
+    // A later block replaces the rule's options, so ui tests restate both.
+    files: ["src/ui/**/*.test.tsx"],
     rules: {
       "no-restricted-imports": [
         "error",
-        {
-          paths: [
-            {
-              name: "@mantine/core",
-              importNames: ["MantineProvider"],
-              message:
-                "Render component tests under TestMantineProvider from src/test/TestMantineProvider.",
-            },
-          ],
-        },
+        { paths: [testMantineProvider], patterns: [uiLowerLayersOnly] },
       ],
     },
   },

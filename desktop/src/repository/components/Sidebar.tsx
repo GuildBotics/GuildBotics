@@ -13,7 +13,7 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { normalizeLanguage, setAppLanguage } from "../../i18n";
 import { useSidebarCompact } from "../../ui/AppShell";
-import type { HubStatus } from "../../ui/HubStatus";
+import type { HubStatus } from "../../HubStatus";
 import { useT } from "../i18n";
 import type { CurrentWorkspace } from "../workspace";
 import { NewWorkspaceModal } from "./NewWorkspace";

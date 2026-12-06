@@ -1,6 +1,5 @@
-import { useHubStatus, HubUpdateNotice } from "./HubStatus";
+import { useHubStatus, HubStatusBand, HubUpdateNotice } from "./HubStatus";
 import { RunFiles } from "./commands/RunFiles";
-import { HubStatusBand } from "./ui/HubStatus";
 import { usePageTitle } from "./usePageTitle";
 import {
   ErrorMessage,
@@ -131,13 +130,14 @@ import {
   type TroubleshootingFocus,
   type TraceSummary,
   type TranscriptSettingsStatus,
+  workspacePath,
 } from "./api/client";
 import { useServiceProviders } from "./setup/providers";
 import { RepositoryPage } from "./repository/App";
 import { RepositoryAlertBands } from "./repository/components/RepositoryAlertBands";
 import { AlertBand } from "./ui/AlertBand";
 import { WorkspaceSelect } from "./repository/components/Sidebar";
-import { href, parseRoute, workspacePath } from "./repository/router/routes";
+import { href, parseRoute } from "./repository/router/routes";
 import { useCurrentWorkspace } from "./repository/workspace";
 import { WorkspaceNavLink } from "./ui/workspaceLinks";
 import { ChangeStreamLost } from "./repository/query/events";
