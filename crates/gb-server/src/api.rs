@@ -1940,6 +1940,10 @@ mod tests {
             ),
             (("post", "/scheduler/stop"), "stops the service"),
             (
+                ("post", "/commands/runs/{id}/cancel"),
+                "ends existing work while the server drains",
+            ),
+            (
                 ("post", "/member/run"),
                 "interactive member operations, drained last",
             ),
@@ -2124,6 +2128,10 @@ mod tests {
         assert_eq!(
             refusals("/member/plan", "post").await,
             (StatusCode::UNPROCESSABLE_ENTITY, json!("validation_error"))
+        );
+        assert_eq!(
+            refusals("/commands/runs/{id}/cancel", "post").await,
+            (StatusCode::NOT_FOUND, json!("command_run_not_active"))
         );
     }
 
