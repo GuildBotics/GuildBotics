@@ -1,4 +1,4 @@
-import { Select, Stack } from "@mantine/core";
+import { Select, Stack, Text } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
@@ -12,10 +12,9 @@ import { useWorkspaceRepos } from "../../query/hooks";
 const REFUSALS = ["move_upstream_issue", "move_closing_pull", "move_repair", "conflict"] as const;
 
 /**
- * The repository a ticket is in, among those of its workspace (shown when it
- * has more than one). Choosing another moves the ticket there once the person
- * confirms what changes with it: its number and URL, and the labels the other
- * repository does not define.
+ * The repository a ticket is in. Choosing another repository of its workspace
+ * moves the ticket once the person confirms its new address and the removal
+ * of labels the destination does not define.
  */
 export function RepositoryField({
   ticket,
@@ -35,7 +34,13 @@ export function RepositoryField({
     onSettled: () => void client.invalidateQueries({ queryKey: ["board"] }),
   });
   // A ticket of an archived repository stays where it is.
-  if (choices.length < 2 || !choices.some((r) => r.path === ticket.repository)) return null;
+  if (choices.length < 2 || !choices.some((r) => r.path === ticket.repository)) {
+    return (
+      <Text span size="sm">
+        {ticket.repository}
+      </Text>
+    );
+  }
   const choose = (path: string | null) => {
     const to = choices.find((r) => r.path === path);
     if (!to || to.path === ticket.repository) return;
@@ -55,10 +60,11 @@ export function RepositoryField({
   };
   const refusal = REFUSALS.find((code) => isApiError(move.error, code));
   return (
-    <Stack gap={6}>
+    <Stack gap="xxs" miw={0} maw="100%">
       {dialog}
       <Select
-        label={t("ticket.repository")}
+        aria-label={t("ticket.repository")}
+        title={ticket.repository}
         value={ticket.repository}
         allowDeselect={false}
         disabled={move.isPending}

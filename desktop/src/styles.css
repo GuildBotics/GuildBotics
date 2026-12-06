@@ -2982,6 +2982,28 @@ pre {
     gap: 6px;
   }
 
+  .card-summary,
+  .card-labels {
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+
+  .card-summary {
+    min-height: 24px;
+  }
+
+  .card-summary > .card-who {
+    flex: none;
+  }
+
+  .card-problem {
+    min-width: 0;
+  }
+
+  .card-problem .reference-badge {
+    vertical-align: middle;
+  }
+
   /* The card's first row keeps clear of its menu in the top right corner. */
   .card-head {
     padding-right: 18px;
