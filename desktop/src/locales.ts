@@ -1827,7 +1827,8 @@ export const resources = {
         rateLimit: "レート制限中",
         resets: {
           title: "利用上限のリセット",
-          count: "利用上限のリセット {{count}} 本",
+          count_one: "利用上限のリセット {{count}} 本",
+          count_other: "利用上限のリセット {{count}} 本",
           more: "ほか {{count}} 件",
           expires: "有効期限 <date/>",
           noExpiry: "期限なし",

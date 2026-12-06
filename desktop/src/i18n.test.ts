@@ -106,6 +106,15 @@ describe("app language storage", () => {
 
 describe("i18n resources", () => {
   it.each([
+    [1, "1 usage limit reset", "利用上限のリセット 1 本"],
+    [3, "3 usage limit resets", "利用上限のリセット 3 本"],
+  ])("translates the available reset count %i in both languages", (count, en, ja) => {
+    const key = "memberStatus.resets.count";
+    expect(i18n.getFixedT("en")(key, { count })).toBe(en);
+    expect(i18n.getFixedT("ja")(key, { count })).toBe(ja);
+  });
+
+  it.each([
     ["attributeLabels.chatProvider", "Chat provider", "チャットの提供元"],
     ["attributeLabels.targetUrl", "Target URL", "対象の URL"],
     ["eventTypes.ticket_item", "Ticket", "チケット"],
