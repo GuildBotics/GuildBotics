@@ -2010,23 +2010,6 @@ pub(crate) mod tests {
         assert_eq!(Hub::open(file).unwrap().keep("new"), [slot]);
     }
 
-    pub(crate) async fn create_volumes(home: &Path, names: impl IntoIterator<Item = String>) {
-        use gb_vm::sdk::{LocalBackend, Volume, with_backend};
-        let backend = LocalBackend::builder().home(home).build().await.unwrap();
-        with_backend(backend, async {
-            for name in names {
-                // Disks like the ones member runs attach.
-                Volume::builder(name)
-                    .disk()
-                    .size(1024)
-                    .create()
-                    .await
-                    .unwrap();
-            }
-        })
-        .await;
-    }
-
     #[tokio::test]
     async fn collection_deletes_taken_over_clones_and_preserves_live_checkouts() {
         use crate::member::git::{remove_retired_runner_checkouts, runner_checkout_key};
@@ -2084,7 +2067,9 @@ pub(crate) mod tests {
         let own = volume_key(&local.join("clones/bot"));
         let unrelated = "4".repeat(64);
         let disks = [&slot, &own, &unrelated].map(|key| clone_volume(key));
-        create_volumes(&runtime, disks.clone()).await;
+        gb_environment::runtime::create_disks(&runtime, disks.clone(), 1024)
+            .await
+            .unwrap();
         let clones = || async {
             gb_environment::runtime::volume_keys(&runtime, CLONE_VOLUME_PREFIX)
                 .await
@@ -2126,7 +2111,9 @@ pub(crate) mod tests {
         assert!(ordinary_group.is_dir());
 
         // A checkout placed again at the slot keeps the disk.
-        create_volumes(&runtime, [clone_volume(&slot)]).await;
+        gb_environment::runtime::create_disks(&runtime, [clone_volume(&slot)], 1024)
+            .await
+            .unwrap();
         std::fs::create_dir(&retired).unwrap();
         write_record(&hub_group, &"1".repeat(64));
         remove().await;

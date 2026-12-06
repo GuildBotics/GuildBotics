@@ -1065,18 +1065,19 @@ mod tests {
             assert_eq!(report.preparation, Some(PreparationState::Ready));
             assert_eq!(report.snapshots, BTreeSet::from([snapshot.clone()]));
 
-            use crate::runner_member::hub::tests::create_volumes;
             use gb_environment::contract::{
                 CLONE_VOLUME_PREFIX, SCCACHE_VOLUME_PREFIX, clone_volume, sccache_volume,
             };
             let kept_key = "a".repeat(64);
             let removed_key = "b".repeat(64);
             assert!(!root.path().join("build-cache").exists());
-            create_volumes(
+            runtime::create_disks(
                 &home,
                 [sccache_volume(&kept_key), sccache_volume(&removed_key)],
+                1024,
             )
-            .await;
+            .await
+            .unwrap();
 
             check_again();
             let report = worker.inventory(&api);
@@ -1106,7 +1107,13 @@ mod tests {
             for key in [&kept_key, &removed_key] {
                 std::fs::create_dir_all(work.join(key).join("clones")).unwrap();
             }
-            create_volumes(&home, [clone_volume(&kept_key), clone_volume(&removed_key)]).await;
+            runtime::create_disks(
+                &home,
+                [clone_volume(&kept_key), clone_volume(&removed_key)],
+                1024,
+            )
+            .await
+            .unwrap();
             worker.retain(vec![kept_key.clone()]);
             while work.join(&removed_key).exists() {
                 tokio::time::sleep(Duration::from_millis(10)).await;

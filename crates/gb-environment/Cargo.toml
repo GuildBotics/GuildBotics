@@ -15,6 +15,8 @@ autotests = false
 default = ["host"]
 host = ["vm", "gb-vm/embed-runtime"]
 vm = ["gb-vm/host"]
+# Lets other crates' tests make the runtime state their code meets.
+test-support = ["vm"]
 [dependencies]
 iana-time-zone = "0.1.65"
 chrono-tz = { version = "0.10", default-features = false }

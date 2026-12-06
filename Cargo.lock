@@ -2206,7 +2206,6 @@ dependencies = [
  "gb-observability",
  "gb-runner",
  "gb-setup",
- "gb-vm",
  "gb-wire",
  "gb-workspace",
  "hyper",

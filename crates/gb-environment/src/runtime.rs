@@ -2236,6 +2236,27 @@ pub async fn volume_keys(
     .await?
 }
 
+/// Create named disks at `home` like the ones member commands attach.
+#[cfg(feature = "test-support")]
+pub async fn create_disks(
+    home: &Path,
+    names: impl IntoIterator<Item = String>,
+    capacity_mib: u32,
+) -> Result<(), String> {
+    in_runtime(home, async {
+        for name in names {
+            microsandbox::Volume::builder(name)
+                .disk()
+                .size(capacity_mib)
+                .create()
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+    .await?
+}
+
 /// Delete the named disk at `home`; one already gone counts as deleted. A
 /// disk a microVM still has attached stays, and the error says so. The name
 /// stays usable: a later command may attach a new disk of the same name.
