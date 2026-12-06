@@ -869,6 +869,7 @@ export type EnvironmentToolStatus = {
   label: string;
   config_reference: string;
   provisioned: boolean;
+  credentials?: "saved" | "missing" | "locked" | "unavailable" | "corrupt";
   credentials_saved: boolean;
   authentication_failed: boolean;
   login_command: string;

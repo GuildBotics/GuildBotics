@@ -4,7 +4,6 @@ import {
   Group,
   Modal,
   NumberInput,
-  Radio,
   SimpleGrid,
   Stack,
   Switch,
@@ -187,13 +186,12 @@ function Section({
 function RunnerList({ runner }: { runner: Settings["runner"] }) {
   const t = useT();
   const label = useRunnerLabel();
-  const [selected, setSelected] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState(false);
-  const active = runner.runners.find((row) => row.name === selected) ?? runner.runners[0];
-  // Keep the same editor open if another runner appears earlier in the polled list.
-  if (active && active.name !== selected) setSelected(active.name);
-
+  if (editing !== null && !runner.runners.some((row) => row.name === editing)) {
+    setEditing(null);
+  }
   const count = runner.runners.filter((row) => row.connection === "online").length;
   const description = {
     ready: t("ci.settings.connected", { count }),
@@ -242,42 +240,43 @@ function RunnerList({ runner }: { runner: Settings["runner"] }) {
         {runner.runners.length === 0 ? (
           <div className="empty-row">{t("ci.settings.noRunners")}</div>
         ) : (
-          <Radio.Group
-            aria-label={t("ci.settings.runners")}
-            value={active?.name ?? ""}
-            onChange={setSelected}
-          >
-            <Stack gap={6} role="list" aria-label={t("ci.settings.runners")}>
-              {runner.runners.map((row) => (
-                <div key={row.name} role="listitem">
-                  <div className="setting-row ci-runner-row">
-                    <Radio
-                      className="setting-row-name"
-                      value={row.name}
-                      label={label(row.name)}
-                      aria-label={label(row.name, true)}
-                      disabled={saving}
-                    />
-                    <Text size="xs" className="setting-row-summary" c="dimmed">
-                      {row.connection === "online" && row.max_jobs !== null
-                        ? t("ci.settings.capacity", {
-                            running: row.running_jobs,
-                            max: row.max_jobs,
-                          })
-                        : t("ci.settings.active", { running: row.running_jobs })}
-                    </Text>
-                    <Group gap={4} wrap="nowrap" className="ci-runner-row-state">
-                      <StateBadge tone={CONNECTION_TONE[row.connection]}>
-                        {t(`ci.settings.connection.${row.connection}`)}
-                      </StateBadge>
-                      <RunnerCiState runner={row} />
-                    </Group>
-                  </div>
-                  {active?.name === row.name && <RunnerEditor runner={row} onSaving={setSaving} />}
+          <Stack gap={6} role="list" aria-label={t("ci.settings.runners")}>
+            {runner.runners.map((row) => (
+              <div key={row.name} role="listitem">
+                <div className="setting-row ci-runner-row">
+                  <Text size="sm" truncate className="setting-row-name">
+                    {label(row.name)}
+                  </Text>
+                  <Text size="xs" className="setting-row-summary" c="dimmed">
+                    {row.connection === "online" && row.max_jobs !== null
+                      ? t("ci.settings.capacity", {
+                          running: row.running_jobs,
+                          max: row.max_jobs,
+                        })
+                      : t("ci.settings.active", { running: row.running_jobs })}
+                  </Text>
+                  <Group gap={4} wrap="nowrap" className="ci-runner-row-state">
+                    <StateBadge tone={CONNECTION_TONE[row.connection]}>
+                      {t(`ci.settings.connection.${row.connection}`)}
+                    </StateBadge>
+                    <RunnerCiState runner={row} />
+                  </Group>
+                  <Button
+                    className="ci-runner-row-edit"
+                    size="xs"
+                    variant="default"
+                    aria-label={t("ci.settings.editRunner", { name: label(row.name, true) })}
+                    aria-expanded={editing === row.name}
+                    disabled={saving}
+                    onClick={() => setEditing(editing === row.name ? null : row.name)}
+                  >
+                    {t("common.edit")}
+                  </Button>
                 </div>
-              ))}
-            </Stack>
-          </Radio.Group>
+                {editing === row.name && <RunnerEditor runner={row} onSaving={setSaving} />}
+              </div>
+            ))}
+          </Stack>
         )}
       </Stack>
       <Modal
@@ -506,7 +505,15 @@ function RunnerEditor({
   }
 
   return (
-    <Card p="md" withBorder component="section" aria-label={title} style={{ overflow: "visible" }}>
+    <Card
+      p="md"
+      mt="sm"
+      mb="sm"
+      withBorder
+      component="section"
+      aria-label={title}
+      style={{ overflow: "visible" }}
+    >
       {dialog}
       <div className="setting-editor-header">
         <Header
@@ -515,7 +522,7 @@ function RunnerEditor({
           action={
             <Button
               variant="filled"
-              size="sm"
+              size="xs"
               form={formId}
               type="submit"
               loading={save.isPending}

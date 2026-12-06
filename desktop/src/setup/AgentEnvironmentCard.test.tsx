@@ -231,7 +231,7 @@ describe("AgentEnvironmentCard", () => {
           tr("setup.intelligence.environment.toolCredentialsSaved", { machine: "studio" }),
         ),
       ).toBeVisible();
-      expect(row.getByText("Usage retrieval failed.")).toBeVisible();
+      expect(row.queryByText("Usage retrieval failed.")).not.toBeInTheDocument();
       expect(
         row.getByRole("link", { name: tr("setup.intelligence.environment.errorDetails") }),
       ).toHaveAttribute("href", "/diagnostics?tab=executions&trace_id=system%3Ausage-test");
@@ -318,7 +318,8 @@ describe("AgentEnvironmentCard", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       t("setup.intelligence.environment.recheckError"),
     );
-    expect(screen.getByText("Previous failure")).toBeVisible();
+    expect(screen.getByText(t("setup.intelligence.environment.usageFailed"))).toBeVisible();
+    expect(screen.queryByText("Previous failure")).not.toBeInTheDocument();
   });
 
   it("marks an authentication failure on an in-use tool as danger", async () => {
@@ -398,9 +399,9 @@ describe("AgentEnvironmentCard", () => {
       await screen.findByRole("button", {
         name: tr("setup.intelligence.environment.toolMembers", {
           members:
-            "Aiko (aiko), " +
+            "Aiko, " +
             tr("setup.intelligence.environment.toolMemberSlot", {
-              name: "Aiko (aiko)",
+              name: "Aiko",
               slot: "review",
             }),
         }),
@@ -621,9 +622,8 @@ describe("AgentEnvironmentCard", () => {
     expect(
       await screen.findByText(t("setup.intelligence.environment.snapshotStates.building")),
     ).toBeInTheDocument();
-    expect(
-      screen.getByLabelText(t("setup.intelligence.environment.buildOutput")),
-    ).toHaveTextContent("[home] [npm]");
+    await userEvent.click(screen.getByText(t("setup.intelligence.environment.buildOutput")));
+    expect(screen.getByText(/\[home\].*\[npm\]/)).toBeVisible();
     // While building there is nothing to press.
     expect(
       screen.queryByRole("button", { name: t("setup.intelligence.environment.build") }),
@@ -646,12 +646,15 @@ describe("AgentEnvironmentCard", () => {
     expect(
       await screen.findByText(t("setup.intelligence.environment.snapshotStates.failed")),
     ).toBeInTheDocument();
-    expect(screen.getByText("Build step 'apt' failed with exit code 100.")).toHaveStyle({
-      color: "var(--color-danger-text)",
-    });
     expect(
-      screen.getByLabelText(t("setup.intelligence.environment.buildOutput")),
-    ).toHaveTextContent("E: Unable to locate package nope");
+      screen.queryByText("Build step 'apt' failed with exit code 100."),
+    ).not.toBeInTheDocument();
+    const output = screen.getByText(/E: Unable to locate package nope/);
+    expect(output).not.toBeVisible();
+    await userEvent
+      .setup()
+      .click(screen.getByText(t("setup.intelligence.environment.buildOutput")));
+    expect(output).toBeVisible();
     expect(
       screen.getByRole("button", { name: t("setup.intelligence.environment.build") }),
     ).toBeEnabled();
@@ -674,10 +677,63 @@ describe("AgentEnvironmentCard", () => {
     expect(
       await screen.findByText(t("setup.intelligence.environment.runtimeUnavailable")),
     ).toBeInTheDocument();
-    expect(screen.getByText("The microsandbox runtime is not installed.")).toBeInTheDocument();
+    expect(screen.getByText(t("setup.intelligence.environment.runtimeHelp"))).toBeVisible();
+    expect(
+      screen.queryByText("The microsandbox runtime is not installed."),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: t("setup.intelligence.environment.build") }),
     ).not.toBeInTheDocument();
+  });
+
+  it.each(["en", "ja"])("opens internal values and localizes failures in %s", async (language) => {
+    await i18n.changeLanguage(language);
+    const tr = i18n.getFixedT(language);
+    const user = userEvent.setup();
+    const data = status();
+    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue({
+      ...data,
+      dns: { ...data.dns, problem: "Raw DNS issue" },
+      tools: [
+        {
+          ...data.tools[0],
+          credentials: "locked",
+          credentials_saved: false,
+          problem: "Raw login issue",
+        },
+      ],
+      snapshot: { ...data.snapshot, state: "missing" },
+    });
+    vi.mocked(buildAgentEnvironment).mockRejectedValueOnce(new Error("Raw build issue"));
+    renderCard();
+
+    for (const [label, value] of [
+      ["runtimeHome", data.runtime.home],
+      ["snapshotName", data.snapshot.name],
+    ]) {
+      const valueText = await screen.findByText(value);
+      expect(valueText).not.toBeVisible();
+      const disclosure = screen.getByText(tr(`setup.intelligence.environment.${label}`));
+      await user.click(disclosure);
+      expect(valueText).toBeVisible();
+      await user.click(disclosure);
+      expect(valueText).not.toBeVisible();
+    }
+    expect(screen.getByText(tr("setup.intelligence.environment.dnsError"))).toBeVisible();
+    expect(screen.queryByText("Raw DNS issue")).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        tr("setup.intelligence.environment.toolCredentialsLocked", { machine: "studio" }),
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("Raw login issue")).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: tr("setup.intelligence.environment.build") }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      tr("setup.intelligence.environment.buildError"),
+    );
+    expect(screen.queryByText("Raw build issue")).not.toBeInTheDocument();
   });
 
   it("brings the row an alert asked for into view once the status is loaded", async () => {

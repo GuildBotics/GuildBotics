@@ -3,7 +3,6 @@ import { useT } from "../repository/i18n";
 import {
   ErrorMessage,
   Loading,
-  Notice,
   Person,
   Refusal,
   StateBadge,
@@ -1453,7 +1452,7 @@ function AgentEnvironmentSection({
         local_grants: draft.local,
       });
     } catch {
-      // The mutation renders the backend error and keeps the draft in place.
+      // The mutation keeps the draft in place and reports the failed save.
     }
   };
 
@@ -1469,110 +1468,127 @@ function AgentEnvironmentSection({
   }, [focusElement, hasDraft]);
 
   const images = manageImages ? <EnvironmentImages workspace={workspace} manageImages /> : null;
+  const saveProblem = mutation.isError
+    ? isStaleConfigSave(mutation.error)
+      ? "setup.agentEnvironment.staleSave"
+      : isBusyConfigSave(mutation.error)
+        ? "setup.busySave.body"
+        : "setup.agentEnvironment.saveError"
+    : invalidSave && !declarationValid
+      ? "setup.agentEnvironment.invalidSave"
+      : null;
 
   return (
-    <Stack gap="lg" className="agent-environment-settings">
-      <div className="setting-editor-header">
-        <Header
-          order={3}
-          grow
-          title={t("setup.agentEnvironment.title")}
-          description={t("setup.agentEnvironment.subtitle", { machine })}
-          action={
-            draft && (
-              <Group gap="xs" align="center" justify="flex-end">
-                {mutation.isSuccess && <Notice>{t("setup.save.saved")}</Notice>}
-                <Button
-                  variant="filled"
-                  size="xs"
-                  loading={mutation.isPending}
-                  onClick={() => void save()}
-                >
-                  {t("setup.save.action")}
-                </Button>
-              </Group>
-            )
-          }
-        />
-        {(mutation.isError || (invalidSave && !declarationValid)) && (
-          <Box mt="xs">
-            <Refusal>
-              {mutation.error
-                ? `${t("setup.agentEnvironment.saveError")} · ${mutation.error.message}`
-                : t("setup.agentEnvironment.invalidSave")}
-            </Refusal>
-          </Box>
-        )}
-      </div>
-      <Card p="lg" component="section" aria-labelledby="agent-environment-workspace-scope">
-        <Stack gap="sm">
-          <Header
-            order={4}
-            grow
-            title={
-              <span id="agent-environment-workspace-scope">
-                {t("setup.agentEnvironment.workspace.title")}
-              </span>
+    <Card
+      p="lg"
+      radius="md"
+      withBorder
+      className="agent-environment-settings"
+      style={{ overflow: "visible" }}
+    >
+      <Stack gap="lg">
+        <div className="setting-editor-header">
+          <PanelHeader
+            title={t("setup.agentEnvironment.title")}
+            subtitle={t("setup.agentEnvironment.subtitle", { machine })}
+            save={
+              draft
+                ? {
+                    state: mutation.isSuccess ? "saved" : "idle",
+                    saving: mutation.isPending,
+                    onSave: () => void save(),
+                  }
+                : undefined
             }
-            description={t("setup.agentEnvironment.workspace.description")}
           />
-          {query.isLoading ? (
-            <Loading />
-          ) : query.error ? (
-            <ErrorMessage error={query.error} />
-          ) : draft ? (
-            <>
-              <AgentEnvironmentDeclarationCard
-                value={draft.declaration}
-                defaultImage={status?.image.default ?? ""}
-                onChange={(declaration) => updateDraft((current) => ({ ...current, declaration }))}
-                onValidityChange={setDeclarationValid}
-              >
-                {images}
-              </AgentEnvironmentDeclarationCard>
-              <DocumentsCard
-                documents={draft.shared.documents}
-                status={status?.access}
-                initialPath={focusElement === "grants-documents" ? focusGrant : undefined}
-                onChange={(documents) =>
-                  updateDraft((current) => ({
-                    ...current,
-                    shared: { ...current.shared, documents },
-                  }))
-                }
-              />
-            </>
-          ) : (
-            <Refusal>{t("setup.agentEnvironment.declarationMissing")}</Refusal>
+          {saveProblem && (
+            <Box mt="xs">
+              <Refusal>{t(saveProblem)}</Refusal>
+            </Box>
           )}
-          {!draft && images}
-        </Stack>
-      </Card>
-
-      <Card p="lg" component="section" aria-labelledby="agent-environment-device-scope">
-        <Stack gap="sm">
-          <Header
-            order={4}
-            grow
-            title={
-              <span id="agent-environment-device-scope">
-                {t("setup.agentEnvironment.scope.device")}
-              </span>
-            }
-            badge={<ServerMachineBadge />}
-          />
-          <AgentEnvironmentCard focusElement={focusElement} />
-          {draft && (
-            <DeviceAccessCard
-              local={draft.local}
-              status={status?.access}
-              initialPath={focusElement === "grants-device" ? focusGrant : undefined}
-              onChange={(local) => updateDraft((current) => ({ ...current, local }))}
+        </div>
+        <Card
+          p="md"
+          withBorder
+          component="section"
+          aria-labelledby="agent-environment-workspace-scope"
+        >
+          <Stack gap="sm">
+            <Header
+              order={4}
+              grow
+              title={
+                <span id="agent-environment-workspace-scope">
+                  {t("setup.agentEnvironment.workspace.title")}
+                </span>
+              }
+              description={t("setup.agentEnvironment.workspace.description")}
             />
-          )}
-        </Stack>
-      </Card>
-    </Stack>
+            {query.isLoading ? (
+              <Loading />
+            ) : query.error ? (
+              <ErrorMessage message={t("setup.agentEnvironment.declarationMissing")} />
+            ) : draft ? (
+              <>
+                <AgentEnvironmentDeclarationCard
+                  value={draft.declaration}
+                  defaultImage={status?.image.default ?? ""}
+                  onChange={(declaration) =>
+                    updateDraft((current) => ({ ...current, declaration }))
+                  }
+                  onValidityChange={setDeclarationValid}
+                >
+                  {images}
+                </AgentEnvironmentDeclarationCard>
+                <DocumentsCard
+                  documents={draft.shared.documents}
+                  status={status?.access}
+                  initialPath={focusElement === "grants-documents" ? focusGrant : undefined}
+                  onChange={(documents) =>
+                    updateDraft((current) => ({
+                      ...current,
+                      shared: { ...current.shared, documents },
+                    }))
+                  }
+                />
+              </>
+            ) : (
+              <Refusal>{t("setup.agentEnvironment.declarationMissing")}</Refusal>
+            )}
+            {!draft && images}
+          </Stack>
+        </Card>
+
+        <Card
+          p="md"
+          withBorder
+          component="section"
+          aria-labelledby="agent-environment-device-scope"
+        >
+          <Stack gap="sm">
+            <Header
+              order={4}
+              grow
+              title={
+                <span id="agent-environment-device-scope">
+                  {t("setup.agentEnvironment.scope.device")}
+                </span>
+              }
+              badge={<ServerMachineBadge />}
+            />
+            <AgentEnvironmentCard focusElement={focusElement} />
+            {draft && (
+              <DeviceAccessCard
+                local={draft.local}
+                status={status?.access}
+                initialPath={focusElement === "grants-device" ? focusGrant : undefined}
+                onChange={(local) => updateDraft((current) => ({ ...current, local }))}
+              />
+            )}
+          </Stack>
+        </Card>
+      </Stack>
+    </Card>
   );
 }
 

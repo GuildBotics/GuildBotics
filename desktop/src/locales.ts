@@ -803,10 +803,13 @@ export const resources = {
             runtime: "Runtime",
             runtimeAvailable: "Available ({{version}})",
             runtimeUnavailable: "Unavailable",
+            runtimeHelp: "Check the isolated runtime installation on this device.",
+            runtimeHome: "Runtime home",
             resources: "Resources",
             resourceValues: "{{memory}} MiB · {{cpus}} vCPU",
             resourcesUnavailable: "The declaration could not be read",
             snapshot: "Environment",
+            snapshotName: "Snapshot name",
             nextRetry: "Next automatic build: <timestamp/>",
             snapshotStates: {
               missing: "Not built",
@@ -833,6 +836,7 @@ export const resources = {
             networkUnrestricted: "Can connect directly to any Internet host",
             dns: "DNS resolvers",
             dnsHost: "This device's resolvers",
+            dnsError: "Check the DNS resolvers in the environment declaration.",
             toolNotProvisioned: "Not available in the environment yet",
             toolLoginTitle: "AI CLI tool login",
             toolSettings: "Select AI CLI tool",
@@ -854,6 +858,9 @@ export const resources = {
             recheckError:
               "Could not complete the check. The previous result is still shown. Try again.",
             toolCredentialsMissing: "No credentials saved on {{machine}}",
+            toolCredentialsLocked: "The credential store on {{machine}} is locked",
+            toolCredentialsUnavailable: "The credential store on {{machine}} is unavailable",
+            toolCredentialsCorrupt: "Credentials on {{machine}} could not be read. Log in again.",
             login: "Log in",
             browserLoginHint:
               "Open the URL shown below in your browser and follow the provider's instructions. If asked for a code, paste it below. Closing this dialog cancels login.",
@@ -985,6 +992,8 @@ export const resources = {
             description: "Additional and denied directory access stays on this device only.",
           },
           saveError: "Failed to save environment settings",
+          staleSave:
+            "The settings have changed since you opened this page. Reload to see the latest settings before trying again.",
           invalidSave: "Correct the highlighted environment settings, then save again.",
           declarationMissing: "The environment declaration is unavailable",
         },
@@ -2009,10 +2018,13 @@ export const resources = {
             runtime: "ランタイム",
             runtimeAvailable: "利用可（{{version}}）",
             runtimeUnavailable: "利用不可",
+            runtimeHelp: "この端末の隔離ランタイムのインストール状態を確認してください。",
+            runtimeHome: "ランタイムのホーム",
             resources: "リソース",
             resourceValues: "{{memory}} MiB・{{cpus}} vCPU",
             resourcesUnavailable: "宣言を読み取れません",
             snapshot: "環境",
+            snapshotName: "スナップショット名",
             nextRetry: "次の自動ビルド：<timestamp/>",
             snapshotStates: {
               missing: "未ビルド",
@@ -2039,6 +2051,7 @@ export const resources = {
             networkUnrestricted: "任意の Internet host へ直接通信可能",
             dns: "DNS リゾルバ",
             dnsHost: "この端末のリゾルバ",
+            dnsError: "環境の宣言にある DNS リゾルバの設定を確認してください。",
             toolNotProvisioned: "環境への導入は未対応",
             toolLoginTitle: "AI CLI ツールのログイン",
             toolSettings: "AI CLI ツールの選択",
@@ -2060,6 +2073,10 @@ export const resources = {
             recheckError:
               "確認を完了できませんでした。前回の結果を表示しています。もう一度お試しください。",
             toolCredentialsMissing: "{{machine}} に認証情報未保存",
+            toolCredentialsLocked: "{{machine}} の認証情報ストアがロックされています",
+            toolCredentialsUnavailable: "{{machine}} の認証情報ストアを利用できません",
+            toolCredentialsCorrupt:
+              "{{machine}} の認証情報を読み取れません。再ログインしてください。",
             login: "ログイン",
             browserLoginHint:
               "表示された URL をブラウザで開き、案内に従ってください。コードの入力を求められたら、下に貼り付けて送信してください。この画面を閉じるとログインを中止します。",
@@ -2192,6 +2209,8 @@ export const resources = {
             description: "追加・禁止ディレクトリアクセスはこの端末だけに保存されます。",
           },
           saveError: "実行環境の設定を保存できませんでした",
+          staleSave:
+            "この画面を開いた後に設定が変更されました。画面を読み直して現在の設定を確認してから、もう一度お試しください。",
           invalidSave: "エラーが表示された実行環境の設定を修正して、もう一度保存してください。",
           declarationMissing: "環境の宣言を取得できません",
         },

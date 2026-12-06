@@ -807,6 +807,7 @@ export const en = {
   "ci.settings.editNetworkFor": "CI settings for {{repo}}",
   "ci.settings.tokensHelp":
     "Manage this runner’s tokens. Removing the runner also revokes its tokens.",
+  "ci.settings.editRunner": "Edit {{name}}",
   "ci.settings.runnerConfiguration": "{{name}} settings",
   "ci.settings.ciSwitch": "CI",
   "ci.settings.ciSwitchHelp":

@@ -809,6 +809,7 @@ export const ja: Record<MessageKey, string> = {
   "ci.settings.editNetworkFor": "{{repo}} の CI 設定",
   "ci.settings.tokensHelp":
     "このランナーのトークンを管理します。ランナーを削除すると、トークンも失効します。",
+  "ci.settings.editRunner": "{{name}} を編集",
   "ci.settings.runnerConfiguration": "{{name}} の設定",
   "ci.settings.ciSwitch": "CI",
   "ci.settings.ciSwitchHelp": "OFF にすると、新しい試行を取らず、実行中の試行は完了まで続けます。",
