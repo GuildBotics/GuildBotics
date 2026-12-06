@@ -5,6 +5,7 @@ import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { PullRequest } from "../api/types";
 import { Header } from "../../ui/Header";
+import { ALL_REPOS, RepositorySelect } from "../components/RepositorySelect";
 import { ErrorMessage, Loading, Person, StateBadge, Time } from "../components/common";
 import { useT } from "../i18n";
 import { useChecks, useRepos, useWorkspaceRepos } from "../query/hooks";
@@ -17,7 +18,6 @@ import { PostMergeStatusBadge } from "./pull/PostMergeStatus";
 import { ReviewersCell } from "./pulls/ReviewersCell";
 
 type State = "open" | "closed" | "all";
-const ALL_REPOS = "*";
 
 /** The most rows whose checks are read (one request each), as the board limits them. */
 const CI_BUDGET = 30;
@@ -95,20 +95,13 @@ export function PullsView({ workspace, repo }: { workspace: string; repo: string
             onChange={(e) => setText(e.currentTarget.value)}
             style={{ flex: "1 1 260px", maxWidth: 380 }}
           />
-          <Select
-            aria-label={t("pulls.repository")}
-            w={220}
-            value={repo ?? ALL_REPOS}
-            allowDeselect={false}
-            onChange={(v) => v && navigate(v === ALL_REPOS ? href.pulls(workspace) : href.repo(v))}
-            data={[
-              { value: ALL_REPOS, label: `${t("pulls.repository")}: ${t("board.any")}` },
-              // An archived repository's own page still names it.
-              ...(repo && !paths.includes(repo) ? [repo, ...paths] : paths).map((p) => ({
-                value: p,
-                label: p,
-              })),
-            ]}
+          <RepositorySelect
+            selected={repo ?? ALL_REPOS}
+            paths={paths}
+            allowAll
+            onChange={(path) =>
+              navigate(path === ALL_REPOS ? href.pulls(workspace) : href.repo(path))
+            }
           />
           <Select
             aria-label={t("pulls.state")}

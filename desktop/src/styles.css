@@ -698,17 +698,45 @@ a.reference-badge:hover .mantine-Badge-label {
   max-width: 70%;
 }
 
-.release-list {
+.release-candidates {
   grid-template-columns: 104px minmax(170px, 1fr) 205px 188px 110px 146px 128px;
   overflow-x: auto;
 }
 
-.release-list > [role="row"] {
+.release-history {
+  grid-template-columns: 104px minmax(0, 1fr) minmax(0, 188px) max-content max-content;
+}
+
+.test-failure-list {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) max-content max-content;
+}
+
+:is(.release-list, .test-failure-list) > [role="row"] {
   grid-column: 1 / -1;
 }
 
-.release-cols {
+.release-cols,
+.test-failure-list > :is(.list-header, .list-row) {
   grid-template-columns: subgrid;
+}
+
+.test-failure-list > .list-row {
+  block-size: 3.375rem;
+  position: relative;
+}
+
+.test-failure-list > .list-row:has(a.test-failure-link):hover {
+  background: var(--color-bg-hover);
+}
+
+.test-failure-list a.test-failure-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.test-failure-list a.test-failure-link:focus-visible::after {
+  outline: 2px solid var(--color-brand);
+  outline-offset: -2px;
 }
 
 .list-row.release-cols {
@@ -725,19 +753,26 @@ a.reference-badge:hover .mantine-Badge-label {
   vertical-align: middle;
 }
 
-.release-sha a::after {
+.release-sha a::after,
+.test-failure-list a.test-failure-link::after {
   content: "";
   position: absolute;
   inset: 0;
 }
 
 .release-cols button,
-.release-cols .person-description {
+.release-cols .person-description,
+.release-tag-label {
   position: relative;
   z-index: 1;
 }
 
-.release-tags .mantine-Badge-root {
+.release-tag-label {
+  display: inline-flex;
+  max-inline-size: 100%;
+}
+
+:is(.release-tag-label, .release-tags) .mantine-Badge-root {
   min-width: 0;
 }
 

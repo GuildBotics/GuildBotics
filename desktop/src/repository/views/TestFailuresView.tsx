@@ -1,4 +1,4 @@
-import { Button, Card, Group, Stack, Table, Text, TextInput } from "@mantine/core";
+import { Button, Card, Group, Stack, Text, TextInput } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
@@ -28,7 +28,7 @@ export function TestFailuresView({ repo }: { repo: string }) {
     <Stack gap="lg">
       <Header title={t("ci.testFailures")} meta={<Link to={href.repo(repo)}>{repo}</Link>} />
       <Card p="lg">
-        <Stack gap="md">
+        <Stack gap="sm">
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -56,41 +56,50 @@ export function TestFailuresView({ repo }: { repo: string }) {
           </form>
           {name && history.isPending && <Loading />}
           {history.isError && <ErrorMessage error={history.error} />}
-          {history.data?.length === 0 && (
-            <Text size="xs" c="dimmed">
-              {t("ci.noTestFailures")}
-            </Text>
-          )}
-          {history.data && history.data.length > 0 && (
-            <Table.ScrollContainer minWidth={520}>
-              <Table>
-                <caption>{name}</caption>
-                <Table.Thead>
-                  <Table.Tr>
-                    <Table.Th>{t("ci.failedAttempt")}</Table.Th>
-                    <Table.Th>{t("ci.runner")}</Table.Th>
-                    <Table.Th>{t("ci.commit")}</Table.Th>
-                    <Table.Th>{t("ci.finished")}</Table.Th>
-                  </Table.Tr>
-                </Table.Thead>
-                <Table.Tbody>
-                  {history.data.map((attempt) => (
-                    <Table.Tr key={attempt.attempt_id}>
-                      <Table.Td>
-                        <ServiceLink url={attempt.url}>{attempt.job}</ServiceLink>
-                      </Table.Td>
-                      <Table.Td>{runnerLabel(attempt.runner, true)}</Table.Td>
-                      <Table.Td>
-                        <Sha repo={repo} value={attempt.sha} />
-                      </Table.Td>
-                      <Table.Td>
-                        <Time value={attempt.finished_at} />
-                      </Table.Td>
-                    </Table.Tr>
-                  ))}
-                </Table.Tbody>
-              </Table>
-            </Table.ScrollContainer>
+          {history.data && (
+            <div className="list test-failure-list" role="table" aria-label={name}>
+              <div className="list-header" role="row">
+                <span role="columnheader">{t("ci.failedAttempt")}</span>
+                <span role="columnheader">{t("ci.runner")}</span>
+                <span role="columnheader">{t("ci.commit")}</span>
+                <span role="columnheader">{t("ci.finished")}</span>
+              </div>
+              {history.data.length === 0 && (
+                <div role="row">
+                  <div className="empty-row" role="cell" aria-colspan={4}>
+                    {t("ci.noTestFailures")}
+                  </div>
+                </div>
+              )}
+              {history.data.map((attempt) => {
+                const runner = runnerLabel(attempt.runner, true);
+                return (
+                  <div key={attempt.attempt_id} className="list-row" role="row">
+                    <span className="list-line" role="cell" title={attempt.job}>
+                      <ServiceLink url={attempt.url} className="test-failure-link">
+                        {attempt.job}
+                      </ServiceLink>
+                    </span>
+                    <Text
+                      span
+                      size="sm"
+                      c="dimmed"
+                      className="list-line"
+                      role="cell"
+                      title={runner}
+                    >
+                      {runner}
+                    </Text>
+                    <span role="cell">
+                      <Sha value={attempt.sha} />
+                    </span>
+                    <Text span size="xs" c="dimmed" role="cell">
+                      <Time value={attempt.finished_at} />
+                    </Text>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </Stack>
       </Card>
