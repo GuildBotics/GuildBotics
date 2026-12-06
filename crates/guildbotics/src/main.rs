@@ -64,11 +64,14 @@ enum Command {
         #[arg(long)]
         cwd: Option<std::path::PathBuf>,
         /// Command name, optionally followed by @PERSON
-        #[arg(required_unless_present = "resume", conflicts_with = "resume")]
+        #[arg(required_unless_present_any = ["resume", "cancel"])]
         command: Option<String>,
         /// Retrieve a prior run by ID without executing it again
         #[arg(long, conflicts_with_all = ["command", "args", "person", "cwd"])]
         resume: Option<String>,
+        /// Cancel an active writable manual run by ID
+        #[arg(long, conflicts_with_all = ["command", "args", "person", "cwd", "resume"])]
+        cancel: Option<String>,
         /// Arguments for the command
         args: Vec<String>,
     },
@@ -327,10 +330,17 @@ fn main() -> ExitCode {
             cwd,
             command,
             resume,
+            cancel,
             args,
-        } => outcome(
-            run_command(command.as_deref(), resume.as_deref(), args, person, cwd).map(|()| 0),
-        ),
+        } => outcome(match cancel {
+            Some(id) => block(gb_server::client::cancel_command(&id)).map(|message| {
+                println!("{message}");
+                0
+            }),
+            None => {
+                run_command(command.as_deref(), resume.as_deref(), args, person, cwd).map(|()| 0)
+            }
+        }),
         #[cfg(feature = "hub")]
         Command::Diagnostics(command) => outcome(block(diagnostics_cli::run(command)).map(|()| 0)),
         Command::Version => {

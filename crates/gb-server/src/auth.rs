@@ -145,6 +145,10 @@ impl ServerAuth {
 
     /// Lets the owner through: a Bearer token, or the session cookie with that
     /// session's CSRF value on every write.
+    pub fn authenticate(&self, method: &Method, headers: &HeaderMap) -> Result<(), Denied> {
+        self.authenticate_for(method, headers, false)
+    }
+
     pub(crate) fn authenticate_for(
         &self,
         method: &Method,
@@ -242,15 +246,19 @@ impl ServerAuth {
     }
 
     pub(crate) fn is_consent(&self, headers: &HeaderMap) -> bool {
-        headers
-            .get(AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split_once(' '))
-            .is_some_and(|(scheme, token)| {
-                scheme.eq_ignore_ascii_case("bearer")
-                    && self.known_token(token, true)
-                    && !self.known_token(token, false)
-            })
+        self.consent_id(headers).is_some()
+    }
+
+    /// The public ID of the authenticated CLI authorization, if it is not the owner.
+    pub(crate) fn consent_id<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
+        let (scheme, token) = headers.get(AUTHORIZATION)?.to_str().ok()?.split_once(' ')?;
+        let (id, secret) = parse_token(token)?;
+        let state = self.state.lock().unwrap();
+        let record = state.records.tokens.get(id)?;
+        (scheme.eq_ignore_ascii_case("bearer")
+            && record.label.starts_with("app:")
+            && loopback_auth::digest_matches(secret, &record.digest))
+        .then_some(id)
     }
 
     fn known_token(&self, text: &str, allow_apps: bool) -> bool {
@@ -266,12 +274,17 @@ impl ServerAuth {
 
     #[cfg(test)]
     pub(crate) fn test_consent(&self) -> String {
+        self.test_consent_for("test-client")
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_consent_for(&self, client: &str) -> String {
         let verifier = "a".repeat(43);
         let redirect = "http://127.0.0.1:54321/callback";
         let url = self
             .authorize(Authorization {
                 runner: None,
-                client: "test-client".into(),
+                client: client.into(),
                 redirect_uri: redirect.into(),
                 state: "fixture".into(),
                 code_challenge: loopback_auth::b64(&loopback_auth::sha256(verifier.as_bytes())),
@@ -618,10 +631,7 @@ mod tests {
             (CSRF_HEADER, &csrf),
         ]);
         for _ in 0..3 {
-            assert_eq!(
-                auth.authenticate_for(&Method::POST, &session, false),
-                Ok(())
-            );
+            assert_eq!(auth.authenticate(&Method::POST, &session), Ok(()));
             assert_eq!(auth.session_csrf(&session), Some(csrf.clone()));
         }
         assert_eq!(
@@ -639,7 +649,7 @@ mod tests {
         assert!(auth.session_csrf(&session).is_none());
         for method in [Method::GET, Method::POST] {
             assert_eq!(
-                auth.authenticate_for(&method, &session, false),
+                auth.authenticate(&method, &session),
                 Err(Denied::Unauthorized)
             );
         }
@@ -775,16 +785,16 @@ mod tests {
         let auth = ServerAuth::open(data.path(), 8765).unwrap();
         let token = std::fs::read_to_string(auth.owner_token_path()).unwrap();
         let bearer = headers(&[("authorization", &format!("Bearer {}", token.trim()))]);
-        assert_eq!(auth.authenticate_for(&Method::POST, &bearer, false), Ok(()));
+        assert_eq!(auth.authenticate(&Method::POST, &bearer), Ok(()));
         let lower = headers(&[("authorization", &format!("bearer {}", token.trim()))]);
-        assert_eq!(auth.authenticate_for(&Method::GET, &lower, false), Ok(()));
+        assert_eq!(auth.authenticate(&Method::GET, &lower), Ok(()));
         let wrong = headers(&[("authorization", "Bearer gbt_0123456789abcdef_nope")]);
         assert_eq!(
-            auth.authenticate_for(&Method::GET, &wrong, false),
+            auth.authenticate(&Method::GET, &wrong),
             Err(Denied::Unauthorized)
         );
         assert_eq!(
-            auth.authenticate_for(&Method::GET, &HeaderMap::new(), false),
+            auth.authenticate(&Method::GET, &HeaderMap::new()),
             Err(Denied::Unauthorized)
         );
 
@@ -793,7 +803,7 @@ mod tests {
             std::fs::read_to_string(again.owner_token_path()).unwrap(),
             token
         );
-        assert_eq!(again.authenticate_for(&Method::GET, &bearer, false), Ok(()));
+        assert_eq!(again.authenticate(&Method::GET, &bearer), Ok(()));
     }
 
     #[test]
@@ -811,7 +821,7 @@ mod tests {
         assert_ne!(new, old);
         let bearer = headers(&[("authorization", &format!("Bearer {}", old.trim()))]);
         assert_eq!(
-            again.authenticate_for(&Method::GET, &bearer, false),
+            again.authenticate(&Method::GET, &bearer),
             Err(Denied::Unauthorized)
         );
         let session = headers(&[("cookie", &format!("{}={cookie}", again.cookie))]);
@@ -840,25 +850,24 @@ mod tests {
             Some(csrf.clone())
         );
         assert_eq!(
-            auth.authenticate_for(&Method::GET, &headers(&[("cookie", &session)]), false),
+            auth.authenticate(&Method::GET, &headers(&[("cookie", &session)])),
             Ok(())
         );
         assert_eq!(
-            auth.authenticate_for(&Method::POST, &headers(&[("cookie", &session)]), false),
+            auth.authenticate(&Method::POST, &headers(&[("cookie", &session)])),
             Err(Denied::CsrfMismatch)
         );
         assert_eq!(
-            auth.authenticate_for(
+            auth.authenticate(
                 &Method::POST,
-                &headers(&[("cookie", &session), (CSRF_HEADER, &csrf)]),
-                false
+                &headers(&[("cookie", &session), (CSRF_HEADER, &csrf)])
             ),
             Ok(())
         );
         // Another port's cookie is not this server's.
         let other = format!("guildbotics_session_8766={cookie}");
         assert_eq!(
-            auth.authenticate_for(&Method::GET, &headers(&[("cookie", &other)]), false),
+            auth.authenticate(&Method::GET, &headers(&[("cookie", &other)])),
             Err(Denied::Unauthorized)
         );
         assert_eq!(
@@ -946,7 +955,7 @@ mod tests {
             &format!("Bearer gbt_00112233445566ff_{secret}"),
         )]);
         assert_eq!(
-            auth.authenticate_for(&Method::GET, &app, false),
+            auth.authenticate(&Method::GET, &app),
             Err(Denied::Unauthorized)
         );
         assert_eq!(auth.authenticate_for(&Method::POST, &app, true), Ok(()));

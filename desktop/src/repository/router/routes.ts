@@ -74,6 +74,7 @@ export function repositoryPath(path: string): string {
   return `${workspacePath(workspace)}/repos/${encodeURIComponent(name)}`;
 }
 
+export const LANDING_CONDITIONS_FRAGMENT = "landing-conditions";
 export const PULL_CHECKS_FRAGMENT = "checks";
 export const REVIEW_FORM_FRAGMENT = "write-review";
 export const LANDING_ACTION_FRAGMENT = "merge-or-publish";

@@ -11,6 +11,7 @@ use branvil::agent::port::Task;
 use branvil::agent::{CodeAgent, TicketAgent};
 use chrono::Utc;
 use gb_base::shared_writes::SharedWrites;
+use gb_environment::RunCancellation;
 use gb_integrations::chat::ChatService;
 use gb_member::context::PublicMember;
 use gb_observability::{
@@ -55,6 +56,12 @@ pub struct Runtime {
 pub enum Refused {
     Admission(Rejected),
     Dispatch(DispatchFailure),
+}
+
+struct ManualTicket<'a> {
+    trace: Trace,
+    cancellation: Option<&'a RunCancellation>,
+    admitted: &'a (dyn Fn(&Trace) + Sync),
 }
 impl gb_observability::Failure for Refused {
     fn error_type(&self) -> String {
@@ -436,7 +443,9 @@ impl Runtime {
     /// `opened` takes the run's trace as it opens, once a ticket is chosen.
     pub async fn manual_ticket(
         &self,
+        cancellation: Option<&RunCancellation>,
         opened: impl FnOnce(Trace) -> Trace,
+        admitted: impl Fn(&Trace) + Sync,
     ) -> Result<(String, CommandReply), Refused> {
         let diagnostics = self.diagnostics();
         let selector =
@@ -472,7 +481,11 @@ impl Runtime {
                 ticket_selector::max_attempts(
                     &std::env::var("GUILDBOTICS_TICKET_MAX_ATTEMPTS").unwrap_or_default(),
                 ),
-                Some(trace),
+                Some(ManualTicket {
+                    trace,
+                    cancellation,
+                    admitted: &admitted,
+                }),
             )
             .await?;
         Ok((id, reply))
@@ -494,7 +507,7 @@ impl Runtime {
         invocation: WorkflowInvocation,
         mut slot: BTreeMap<String, String>,
         attempts: usize,
-        trace: Option<Trace>,
+        manual: Option<ManualTicket<'_>>,
     ) -> Result<CommandReply, Refused> {
         if invocation.person_id != self.person.person_id
             || invocation.command != ticket_selector::COMMAND
@@ -514,6 +527,14 @@ impl Runtime {
             .as_str()
             .unwrap()
             .to_owned();
+        let (trace, cancellation, admitted) = match manual {
+            Some(manual) => (
+                Some(manual.trace),
+                manual.cancellation,
+                Some(manual.admitted),
+            ),
+            None => (None, None, None),
+        };
         let trace = self.traced(
             trace.unwrap_or_else(|| {
                 Trace::open(&self.diagnostics(), &source).person(&self.person.person_id)
@@ -539,6 +560,9 @@ impl Runtime {
         )
         .await
         .map_err(Refused::Admission)?;
+        if let Some(admitted) = admitted {
+            admitted(&trace);
+        }
         let diagnostics = self.diagnostics();
         let selector =
             Selector {
@@ -554,11 +578,14 @@ impl Runtime {
                 quota: self.quota.as_deref(),
             };
         let result = trace
-            .run_command(
-                ticket_selector::COMMAND,
-                &self.person.person_id,
-                selector.run(task, invocation, &trace, attempts),
-            )
+            .run_command(ticket_selector::COMMAND, &self.person.person_id, async {
+                RunCancellation::until_finished(
+                    cancellation,
+                    selector.run(task, invocation, &trace, attempts),
+                )
+                .await
+                .unwrap_or(Err(DispatchFailure::Cancelled))
+            })
             .await;
         self.finish(execution, &result, &source).await?;
         result.map_err(Refused::Dispatch)

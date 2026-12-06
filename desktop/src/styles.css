@@ -2797,18 +2797,6 @@ pre {
     padding: var(--mantine-spacing-sm);
   }
 
-  .comment.notice {
-    border-style: dashed;
-  }
-
-  .comment.approve {
-    border-left: 4px solid var(--color-success);
-  }
-
-  .comment.request_changes {
-    border-left: 4px solid var(--color-danger);
-  }
-
   .timeline {
     display: flex;
     flex-direction: column;
@@ -2818,7 +2806,6 @@ pre {
   /* Indented, so a comment on a line of code stands apart from the conversation's comments. */
   .thread {
     border: 1px solid var(--color-border);
-    border-left: 3px solid var(--color-brand-border-subtle);
     border-radius: 6px;
     margin-left: 32px;
     overflow: hidden;
@@ -3597,10 +3584,6 @@ pre {
     outline-offset: -2px;
   }
 
-  .check-name {
-    align-self: start;
-  }
-
   .file {
     border: 1px solid var(--color-border);
     border-radius: 6px;
@@ -3835,21 +3818,11 @@ pre {
 
   .condition {
     align-items: flex-start;
-    background: var(--color-bg-base);
-    border: 1px solid var(--color-border);
-    border-radius: 6px;
     display: flex;
     gap: 6px;
     max-width: 100%;
     min-width: 0;
     padding: 6px 10px;
-  }
-
-  .condition[data-state="met"] {
-    background: none;
-    border-color: transparent;
-    color: var(--color-text-subtle);
-    padding-inline: 4px;
   }
 
   /* The body fills its condition so actions sit on one line across a row. */
@@ -3867,27 +3840,17 @@ pre {
     margin-top: 2px;
   }
 
-  /* A condition's buttons wrap their label within the tile. */
-  .condition .mantine-Button-root {
+  /* Keep check names and condition actions within their available width. */
+  .condition .mantine-Button-root,
+  .base-failure-job {
     block-size: auto;
     max-inline-size: 100%;
     padding-block: 2px;
   }
 
-  .condition .mantine-Button-label {
+  .condition .mantine-Button-label,
+  .base-failure-job .mantine-Button-label {
     white-space: normal;
-  }
-
-  .condition[data-state="met"] .condition-icon {
-    color: var(--color-success);
-  }
-
-  .condition[data-state="unmet"] .condition-icon {
-    color: var(--color-warning-text);
-  }
-
-  .condition[data-state="failed"] .condition-icon {
-    color: var(--color-danger-text);
   }
 
   .journey-stop:not(:last-child)::after {

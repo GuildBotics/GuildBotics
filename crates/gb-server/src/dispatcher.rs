@@ -401,6 +401,7 @@ impl Dispatcher {
             command,
             |warning| tracing::warn!("{}", crate::commands::say(warning, "en")),
             &services.session,
+            None,
         );
         let result = tokio::select! {
             biased;

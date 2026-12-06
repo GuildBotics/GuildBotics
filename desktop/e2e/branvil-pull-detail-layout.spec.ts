@@ -272,6 +272,14 @@ for (const colorScheme of ["light", "dark"] as const) {
         const [unmetRow, metRow] = [panel.getByRole("list").nth(0), panel.getByRole("list").nth(1)];
         await expect(unmetRow.getByRole("listitem")).toHaveCount(3);
         await expect(metRow.getByRole("listitem")).toHaveCount(2);
+        expect(
+          await conditions.evaluateAll((items) =>
+            items.every((item) => {
+              const style = getComputedStyle(item);
+              return style.backgroundColor === "rgba(0, 0, 0, 0)" && style.borderTopWidth === "0px";
+            }),
+          ),
+        ).toBe(true);
         await expect
           .poll(() =>
             conditions.evaluateAll(([first, second]) => {
@@ -340,6 +348,14 @@ for (const colorScheme of ["light", "dark"] as const) {
         const rows = checks.getByRole("button");
         await expect(rows).toHaveCount(3);
         expect(await rows.evaluateAll(aligned)).toBe(true);
+        const withoutMetadata = rows.filter({ hasText: /^format-with-a-name/ });
+        expect(
+          await withoutMetadata.evaluate((row) => {
+            const midpoint = ({ top, bottom }: DOMRect) => (top + bottom) / 2;
+            const name = row.querySelector(".check-name")!.getBoundingClientRect();
+            return Math.abs(midpoint(name) - midpoint(row.getBoundingClientRect()));
+          }),
+        ).toBeLessThan(1);
         // A row's chevron, with the row's gap and padding, fits without a horizontal scrollbar.
         expect(
           await checks.getByRole("list").evaluate((list) => list.scrollWidth <= list.clientWidth),
@@ -452,7 +468,10 @@ for (const colorScheme of ["light", "dark"] as const) {
         ).toBeInViewport();
         await expect(actions.getByRole("button", { name: /^レビュアー:/ })).toHaveCount(0);
         await expect(actions.getByRole("button", { name: "ドラフトに戻す" })).toBeInViewport();
-        await expect(page.locator(".page-lead")).toBeVisible();
+        await expect(
+          page.locator(".post > .post-head").getByText("dev", { exact: true }),
+        ).toBeVisible();
+        await expect(page.locator(".page-meta").getByText("dev", { exact: true })).toHaveCount(0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );

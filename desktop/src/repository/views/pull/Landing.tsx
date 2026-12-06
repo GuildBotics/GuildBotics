@@ -60,10 +60,15 @@ export function MergeCard({ pull, repo }: { pull: PullRequest; repo: Repository 
     >
       <Stack gap="sm">
         <Header order={4} grow title={t("merge.title")} />
-        <Text size="xs" c="dimmed">
-          {t("merge.expected")} <Sha repo={pull.repository} value={pull.head_sha} /> /{" "}
-          <Sha repo={pull.repository} value={pull.base_sha} />
-        </Text>
+        <details>
+          <Text component="summary" size="sm">
+            {t("merge.revisions")}
+          </Text>
+          <Text size="xs" c="dimmed" mt="xxs">
+            {t("merge.expected")} <Sha repo={pull.repository} value={pull.head_sha} /> /{" "}
+            <Sha repo={pull.repository} value={pull.base_sha} />
+          </Text>
+        </details>
         {merge.isError && <Refusal>{refusalOf(t, merge.error, "merge.notMergeable")}</Refusal>}
         {merge.isSuccess && <Notice>{t("merge.done")}</Notice>}
         {repo.auto_land && (

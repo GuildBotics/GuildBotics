@@ -25,7 +25,20 @@ const CI_BUDGET = 30;
 function CiCell({ pull, load }: { pull: PullRequest; load: boolean }) {
   const t = useT();
   const checks = useChecks(pull.repository, pull.number, load);
-  if (!checks.data) return null;
+  if (checks.isError)
+    return (
+      <Text size="xs" c="dimmed">
+        {t("ci.unavailable")}
+      </Text>
+    );
+  if (checks.data?.head_sha !== pull.head_sha) {
+    const label = checks.isFetching ? "common.loading" : "ci.notLoaded";
+    return (
+      <Text size="xs" c="dimmed">
+        {t(label)}
+      </Text>
+    );
+  }
   const status = rollup(checks.data);
   return <StateBadge tone={CI_TONE[status]}>{t(`ci.${status}`)}</StateBadge>;
 }

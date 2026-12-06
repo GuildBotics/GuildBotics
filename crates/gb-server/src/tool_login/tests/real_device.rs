@@ -271,7 +271,7 @@ impl Device {
         let log = CommandLog::default();
         let reply = tokio::time::timeout(
             Duration::from_secs(180),
-            gb_environment::run(&host, &workspace, command, |_| {}, &services.session),
+            gb_environment::run(&host, &workspace, command, |_| {}, &services.session, None),
         )
         .with_subscriber(log.clone())
         .await

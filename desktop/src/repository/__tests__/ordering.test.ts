@@ -51,6 +51,7 @@ describe("card helpers", () => {
     const base: Checks = {
       conflicts: [],
       head_sha: "",
+      base_sha: "",
       behind_by: 0,
       checks: [],
       checks_expected: true,

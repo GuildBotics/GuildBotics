@@ -1272,6 +1272,40 @@ async fn resume_only_reads_the_receipt_without_workspace_or_stdin() {
 }
 
 #[tokio::test]
+async fn cancel_posts_to_the_selected_run_and_discards_its_saved_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = CliPeer::bind(dir.path()).await;
+    let receipt = "fixture.100000.receipt";
+    let saved = dir
+        .path()
+        .join(format!("home/data/run/worktree-receipts/{receipt}.json"));
+    std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
+    std::fs::write(&saved, "{}").unwrap();
+    let mut cli = peer_cli(dir.path(), &["run", "--cancel", "trace-id"]);
+    cli.env("LANGUAGE", "en");
+    let output = tokio::spawn(async move { cli.output().await.unwrap() });
+    peer.prove().await;
+    let (socket, body) = peer
+        .authorized("POST", "commands/runs/trace-id/cancel")
+        .await;
+    assert!(body.is_null());
+    CliPeer::respond(
+        socket,
+        "200 OK",
+        &json!({"request_id": receipt}).to_string(),
+    )
+    .await;
+    let output = tokio::time::timeout(Duration::from_secs(5), output)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert!(!saved.exists());
+    peer.expect_no_retry().await;
+}
+
+#[tokio::test]
 async fn invalid_resume_id_has_a_localized_input_error() {
     for language in ["en", "ja"] {
         let dir = tempfile::tempdir().unwrap();

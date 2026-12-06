@@ -2,6 +2,7 @@ import { PullStateIcon } from "./PullStateBadge";
 import {
   href,
   LANDING_ACTION_FRAGMENT,
+  LANDING_CONDITIONS_FRAGMENT,
   PULL_ACTIONS_FRAGMENT,
   PULL_CHECKS_FRAGMENT,
   REVIEW_FORM_FRAGMENT,
@@ -22,10 +23,16 @@ import {
 } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { Header } from "../../../ui/Header";
-import type { Check as PullCheck, PullRequest, Repository } from "../../api/types";
+import type {
+  Check as PullCheck,
+  LandingCondition,
+  PullRequest,
+  Repository,
+} from "../../api/types";
 import { useT, type MessageKey } from "../../i18n";
 import { StateBadge } from "../../components/common";
 import { useChecks } from "../../query/hooks";
+import { baseFailureForPull, BaseFailureDetails } from "./Checks";
 
 export type CheckState =
   | "checking"
@@ -43,8 +50,9 @@ export function useRequiredChecks(
   pull: PullRequest,
   required: string[],
   load = true,
+  checksRepo = pull.repository,
 ): { name: string; state: CheckState }[] {
-  const query = useChecks(pull.repository, pull.number, load && required.length > 0);
+  const query = useChecks(checksRepo, pull.number, load && required.length > 0);
   const current = !query.isError && query.data?.head_sha === pull.head_sha ? query.data : undefined;
   return required.map((name) => {
     const c = current?.checks.find((check) => check.name === name);
@@ -105,11 +113,11 @@ const markColors = {
 };
 const blockerName = (code: string) => `landing.blocker.${code}` as MessageKey;
 
-function useBlockerDetails(pull: PullRequest, load = true) {
+function useBlockerDetails(pull: PullRequest, load = true, checksRepo = pull.repository) {
   const t = useT();
   const blockers = pull.landing?.blockers ?? [];
   const jobs = blockers.find((b) => b.code === "head_checks")?.jobs ?? [];
-  const checks = useRequiredChecks(pull, jobs, load);
+  const checks = useRequiredChecks(pull, jobs, load, checksRepo);
   return blockers.map((b) => {
     switch (b.code) {
       case "head_checks":
@@ -191,26 +199,35 @@ export function LandingJourney({
   pull,
   repo,
   readyAction,
+  checksRepo = pull.repository,
   reviewers,
-  reviewersError,
   onOpenFiles,
   onOpenCheck,
 }: {
   pull: PullRequest;
   repo: Repository;
   readyAction?: ReactNode;
+  checksRepo?: string;
   /** Shown in the approvals condition, where approvals are counted. */
   reviewers?: ReactNode;
-  reviewersError?: ReactNode;
   onOpenFiles?: (path: string | null) => void;
   onOpenCheck?: (check: PullCheck) => void;
 }) {
   const t = useT();
   const l = pull.landing;
-  const details = useBlockerDetails(pull);
+  const checkQuery = useChecks(checksRepo, pull.number);
+  const current =
+    !checkQuery.isError && checkQuery.data?.head_sha === pull.head_sha
+      ? checkQuery.data
+      : undefined;
+  const { failure: baseFailure, matchesBlocker } = baseFailureForPull(pull, current);
+  const blockers = l?.blockers ?? [];
+  const details = useBlockerDetails(pull, true, checksRepo);
   const headChecks = useRequiredChecks(
     pull,
-    l?.blockers.find((b) => b.code === "head_checks")?.jobs ?? [],
+    blockers.find((b) => b.code === "head_checks")?.jobs ?? [],
+    true,
+    checksRepo,
   );
   const headChecksFailed = headChecks.some((c) => c.state === "check.failure");
   // However many checks are left, the condition counts them by state; the checks card lists them.
@@ -235,15 +252,12 @@ export function LandingJourney({
     FAILED_CONDITIONS.has(code) || (code === "head_checks" && headChecksFailed);
   const showReviewersApart =
     !!reviewers &&
-    !l?.blockers.some((b) => b.code === "approvals") &&
+    !blockers.some((b) => b.code === "approvals") &&
     !l?.met.some((m) => m.code === "approvals");
   const { stops, at, mark } = whereabouts(pull, repo, pull.unanswered.length > 0);
   const HeadingIcon = mark === "failed" ? X : stopIcons[at];
-  const checkQuery = useChecks(pull.repository, pull.number, !!onOpenCheck);
-  const currentChecks =
-    !checkQuery.isError && checkQuery.data?.head_sha === pull.head_sha
-      ? checkQuery.data.checks
-      : [];
+  const currentChecks = current?.checks ?? [];
+  const met = l?.met ?? [];
   const reviewLink = (
     <Button component="a" href={`#${REVIEW_FORM_FRAGMENT}`} size="compact-xs" variant="default">
       {t("landing.writeReview")}
@@ -300,11 +314,7 @@ export function LandingJourney({
     </Button>
   );
 
-  const blockerAction = ({
-    code,
-    jobs,
-    files,
-  }: NonNullable<PullRequest["landing"]>["blockers"][number]) => {
+  const blockerAction = ({ code, jobs, files }: LandingCondition) => {
     switch (code) {
       case "draft":
         return readyAction;
@@ -339,8 +349,6 @@ export function LandingJourney({
           </>
         );
       }
-      case "base_checks_failed":
-        return checksLink;
       case "conflict":
         return (
           onOpenFiles && (
@@ -376,6 +384,10 @@ export function LandingJourney({
     }
   };
 
+  const showUnanswered = !blockers.some((b) => b.code === "unanswered") && unanswered.length > 0;
+  const showHost =
+    hostLink && l && ["owner_merge_host", "host_closed", "host_checks"].includes(l.next);
+  const showLanding = l && ["owner_publish", "owner_merge", "owner_fix_auto"].includes(l.next);
   return (
     <Card p="lg" component="section" aria-label={t("landing.journey", { base: pull.base })}>
       <Stack gap="sm">
@@ -394,6 +406,30 @@ export function LandingJourney({
             </span>
           }
         />
+        {l?.next_detail && (
+          <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+            {l.next_detail}
+          </Text>
+        )}
+        {!blockers.some((b) => b.code === "draft") && readyAction && (
+          <Stack gap="xxs" align="flex-start">
+            <Text size="sm">{t("landing.detail.draft")}</Text>
+            {readyAction}
+          </Stack>
+        )}
+        {(showUnanswered ||
+          showHost ||
+          l?.next === "host_closed" ||
+          l?.next === "owner_fix_following" ||
+          showLanding) && (
+          <Group gap="xs">
+            {showUnanswered && unanswered}
+            {showHost && hostLink}
+            {l?.next === "host_closed" && closeLink}
+            {l?.next === "owner_fix_following" && repoSettingsLink}
+            {showLanding && landingLink}
+          </Group>
+        )}
         <ol className="journey">
           {stops.map((stop, index) => {
             const state = index < stops.indexOf(at) ? "done" : stop === at ? mark : "todo";
@@ -424,12 +460,12 @@ export function LandingJourney({
                 {stop === "conditions" && l && (
                   <span className="journey-count">
                     <span aria-hidden="true">
-                      {l.met.length} / {l.met.length + l.blockers.length}
+                      {met.length} / {met.length + blockers.length}
                     </span>
                     <VisuallyHidden>
                       {t("landing.conditionsMet", {
-                        count: l.met.length,
-                        total: l.met.length + l.blockers.length,
+                        count: met.length,
+                        total: met.length + blockers.length,
                       })}
                     </VisuallyHidden>
                   </span>
@@ -439,67 +475,87 @@ export function LandingJourney({
           })}
         </ol>
         {/* The conditions hang from their stop, so they don't read as notes on the other stops. */}
-        <div
+        <section
           className="conditions"
+          id={LANDING_CONDITIONS_FRAGMENT}
+          tabIndex={-1}
           role="group"
           aria-label={t("landing.stop.conditions")}
           style={{ "--stop-center": `${50 / stops.length}%` } as CSSProperties}
         >
           {/* What is left reads on its own row, apart from what is done. */}
-          {(!!l?.blockers.length || showReviewersApart) && (
+          {(blockers.length > 0 || showReviewersApart) && (
             <ul className="condition-row">
-              {l?.blockers.map((b, i) => (
-                <Condition
-                  key={b.code}
-                  state={failed(b.code) ? "failed" : "unmet"}
-                  title={
-                    b.code === "approvals"
-                      ? t("merge.approvals", { count: b.count!, required: b.required! })
-                      : t(blockerName(b.code))
-                  }
-                  action={
-                    (blockerAction(b) || b.held) && (
-                      <>
-                        {blockerAction(b)}
-                        {b.held && (
-                          <Button
-                            component="a"
-                            href={href.ticket(pull.repository, String(b.held.number))}
-                            size="compact-xs"
-                            variant="default"
-                          >
-                            {t("landing.repairLink", { number: b.held.number })}
-                          </Button>
-                        )}
-                      </>
-                    )
-                  }
-                >
-                  {b.code !== "approvals" &&
-                    (b.code === "head_checks" && headChecksSummary
-                      ? [headChecksSummary]
-                      : details[i]
-                    )?.map((text, j) => (
-                      <Text key={j} size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
-                        {text}
+              {blockers.map((b, i) => {
+                const failure =
+                  b.code === "base_checks_failed" && matchesBlocker ? baseFailure : undefined;
+                const repair = b.held ?? failure?.repair;
+                const showRepair =
+                  repair &&
+                  (b.code !== "base_checks_failed" ||
+                    !blockers.some(
+                      (other) => other.code === "held" && other.held?.number === repair.number,
+                    ));
+                const action = blockerAction(b);
+                return (
+                  <Condition
+                    key={b.code}
+                    state={failed(b.code) ? "failed" : "unmet"}
+                    title={
+                      b.code === "approvals"
+                        ? t("merge.approvals", { count: b.count!, required: b.required! })
+                        : b.code === "base_checks_failed"
+                          ? t("pull.baseFailure", { base: pull.base })
+                          : t(blockerName(b.code))
+                    }
+                    action={
+                      (action || showRepair) && (
+                        <>
+                          {action}
+                          {showRepair && (
+                            <Button
+                              component="a"
+                              href={href.ticket(pull.repository, String(repair.number))}
+                              size="compact-xs"
+                              variant="default"
+                            >
+                              {t("landing.repairLink", { number: repair.number })}
+                            </Button>
+                          )}
+                        </>
+                      )
+                    }
+                  >
+                    {failure ? (
+                      <BaseFailureDetails repo={pull.repository} failure={failure} />
+                    ) : (
+                      b.code !== "approvals" &&
+                      (b.code === "head_checks" && headChecksSummary
+                        ? [headChecksSummary]
+                        : details[i]
+                      )?.map((text, j) => (
+                        <Text key={j} size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
+                          {text}
+                        </Text>
+                      ))
+                    )}
+                    {b.code === "approvals" && reviewers}
+                    {b.code === "held" && b.held && l?.host_url && (
+                      <Text size="xs">
+                        {t("landing.heldPublished", { host: repo.upstream?.host ?? "" })}
                       </Text>
-                    ))}
-                  {b.code === "approvals" && reviewers}
-                  {b.code === "held" && b.held && l.host_url && (
-                    <Text size="xs">
-                      {t("landing.heldPublished", { host: repo.upstream?.host ?? "" })}
-                    </Text>
-                  )}
-                </Condition>
-              ))}
+                    )}
+                  </Condition>
+                );
+              })}
               {showReviewersApart && (
                 <Condition title={t("landing.met.approvals")}>{reviewers}</Condition>
               )}
             </ul>
           )}
-          {!!l?.met.length && (
+          {met.length > 0 && (
             <ul className="condition-row">
-              {l?.met.map((m) => (
+              {met.map((m) => (
                 <Condition
                   key={m.code}
                   state="met"
@@ -514,24 +570,7 @@ export function LandingJourney({
               ))}
             </ul>
           )}
-        </div>
-        {reviewersError}
-        {!l?.blockers.some((b) => b.code === "draft") && readyAction && (
-          <Stack gap={4} align="flex-start">
-            <Text size="sm">{t("landing.detail.draft")}</Text>
-            {readyAction}
-          </Stack>
-        )}
-        {!l?.blockers.some((b) => b.code === "unanswered") && unanswered}
-        {l?.next_detail && (
-          <Text size="sm" style={{ overflowWrap: "anywhere" }}>
-            {l.next_detail}
-          </Text>
-        )}
-        {l && ["owner_merge_host", "host_closed", "host_checks"].includes(l.next) && hostLink}
-        {l?.next === "host_closed" && closeLink}
-        {l?.next === "owner_fix_following" && repoSettingsLink}
-        {l && ["owner_publish", "owner_merge", "owner_fix_auto"].includes(l.next) && landingLink}
+        </section>
       </Stack>
     </Card>
   );

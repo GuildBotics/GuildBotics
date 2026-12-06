@@ -102,7 +102,12 @@ impl Store {
     }
 }
 
-pub(super) async fn submit(api: Shared, headers: HeaderMap, mut request: RunRequest) -> Response {
+pub(super) async fn submit(
+    api: Shared,
+    headers: HeaderMap,
+    mut request: RunRequest,
+    consent: Option<String>,
+) -> Response {
     let id = request.request_id.clone().unwrap();
     // Missing prerequisites are refused before admitting the receipt or starting work.
     // A repeated accepted ID never imports or runs anything again.
@@ -154,6 +159,7 @@ pub(super) async fn submit(api: Shared, headers: HeaderMap, mut request: RunRequ
                 worker_api.clone(),
                 headers.clone(),
                 request,
+                consent,
             ));
             let response = task
                 .await

@@ -21,6 +21,7 @@
     "--before",
     "--blocked-by",
     "--branch",
+    "--cancel",
     "--channel",
     "--channel-id",
     "--channel-name",

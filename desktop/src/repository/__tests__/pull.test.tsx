@@ -14,6 +14,7 @@ const SUCCESS: Check = { name: "test", status: "completed", conclusion: "success
 const CHECKS: Checks = {
   conflicts: [],
   head_sha: HEAD,
+  base_sha: BASE,
   behind_by: 0,
   checks: [SUCCESS],
   checks_expected: true,
@@ -75,14 +76,33 @@ describe.each(["en", "ja"] as const)("base branch guidance (%s)", (language) => 
 });
 
 it.each(["en", "ja"] as const)(
-  "shows failed checks on the base and links its repair (%s)",
+  "shows base failure and conflicts once, in the landing conditions (%s)",
   async (language) => {
     const branch = "ticket/42";
     fakeApi(
       pullRoutes({
-        [`GET ${P}`]: json(200, pull({ base: branch })),
+        [`GET ${P}`]: json(
+          200,
+          pull({
+            base: branch,
+            landing: landing({
+              next: "conditions",
+              blockers: [
+                {
+                  code: "base_checks_failed",
+                  message: "",
+                  jobs: ["rust"],
+                  files: [],
+                  held: { number: 17, assignee: "agent" },
+                },
+                { code: "conflict", message: "", jobs: [], files: ["src/login.rs"] },
+              ],
+            }),
+          }),
+        ),
         [`GET ${P}/checks`]: json(200, {
           ...CHECKS,
+          conflicts: ["src/login.rs"],
           base_failure: {
             branch,
             sha: BASE,
@@ -99,19 +119,102 @@ it.each(["en", "ja"] as const)(
     renderApp("/workspaces/acme/repos/demo/pulls/3", language);
     const t = i18n.getFixedT(language, "repository");
     const title = t("pull.baseFailure", { base: branch });
-    const report = await screen.findByRole("status", { name: title });
-    expect(within(report).getByText(title)).toBeInTheDocument();
-    expect(within(report).getByRole("link", { name: "rust" })).toHaveAttribute(
+    const conditions = await screen.findByRole("group", { name: t("landing.stop.conditions") });
+    await within(conditions).findByText(title);
+    const report = within(conditions);
+    const conflict = t("landing.detail.conflict", { files: "src/login.rs" });
+    expect(report.getByText(conflict)).toBeInTheDocument();
+    expect(screen.getAllByText(conflict)).toHaveLength(1);
+    expect(screen.getAllByText(title)).toHaveLength(1);
+    const checks = within(screen.getByRole("region", { name: t("pull.checks") }));
+    expect(await checks.findByRole("link", { name: t("landing.viewConditions") })).toHaveAttribute(
+      "href",
+      `#${conditions.id}`,
+    );
+    expect(await report.findByRole("link", { name: "rust" })).toHaveAttribute(
       "href",
       "/workspaces/acme/repos/demo/jobs/att_failed",
     );
     expect(
-      within(report).getByRole("link", {
+      screen.getByRole("link", {
         name: t("landing.repairLink", { number: 17 }),
       }),
     ).toHaveAttribute("href", "/workspaces/acme/repos/demo/tickets/17");
   },
 );
+
+it.each([
+  { case: "landing does not block on the base", landingJobs: null, landingVisible: true },
+  { case: "landing reports a different failed job", landingJobs: ["lint"], landingVisible: true },
+  { case: "repository details are unavailable", landingJobs: ["rust"], landingVisible: false },
+])("keeps base failure details in Checks when $case", async ({ landingJobs, landingVisible }) => {
+  const base = "ticket/42";
+  const failedCommit = "c".repeat(40);
+  fakeApi(
+    pullRoutes({
+      ...(!landingVisible && {
+        "GET /api/v1/repos/acme/demo": apiError(404, "not_found", "Repository unavailable"),
+      }),
+      [`GET ${P}`]: json(
+        200,
+        pull({
+          base,
+          landing: landing({
+            next: landingJobs ? "conditions" : "owner_merge",
+            blockers: landingJobs
+              ? [{ code: "base_checks_failed", message: "", jobs: landingJobs, files: [] }]
+              : [],
+            met: [{ code: "conflict", message: "", jobs: [], files: [] }],
+          }),
+        }),
+      ),
+      [`GET ${P}/checks`]: json(200, {
+        ...CHECKS,
+        base_failure: {
+          branch: base,
+          sha: failedCommit,
+          failed_jobs: [{ name: "rust", attempt_id: "att_failed", details: null }],
+          repair: { number: 17, assignee: "agent", url: "/workspaces/acme/repos/demo/tickets/17" },
+        },
+      }),
+    }),
+  );
+  renderApp("/workspaces/acme/repos/demo/pulls/3");
+  const checks = within(await screen.findByRole("region", { name: "Checks" }));
+  const summary = await checks.findByText("Required checks failed on ticket/42");
+  await userEvent.setup().click(summary);
+  expect(summary.closest("details")).toHaveAttribute("open");
+  expect(checks.getByRole("link", { name: "rust" })).toHaveAttribute(
+    "href",
+    "/workspaces/acme/repos/demo/jobs/att_failed",
+  );
+  expect(checks.getByRole("link", { name: failedCommit.slice(0, 10) })).toBeInTheDocument();
+  expect(
+    checks.getByRole("link", {
+      name: i18n.getFixedT("en", "repository")("landing.repairLink", { number: 17 }),
+    }),
+  ).toBeInTheDocument();
+  if (landingVisible) {
+    const conditions = await screen.findByRole("group", { name: "Requirements" });
+    expect(within(conditions).getByText("No conflicts")).toBeInTheDocument();
+    if (landingJobs) {
+      expect(within(conditions).getByText("lint")).toBeInTheDocument();
+      expect(checks.getByRole("link", { name: "View landing conditions" })).toHaveAttribute(
+        "href",
+        `#${conditions.id}`,
+      );
+      expect(screen.getByText("1 of 2 met")).toBeInTheDocument();
+    } else {
+      expect(
+        checks.queryByRole("link", { name: "View landing conditions" }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByText("1 of 1 met")).toBeInTheDocument();
+    }
+  } else {
+    expect(screen.queryByRole("group", { name: "Requirements" })).not.toBeInTheDocument();
+    expect(checks.queryByRole("link", { name: "View landing conditions" })).not.toBeInTheDocument();
+  }
+});
 
 describe.each(["en", "ja"] as const)("merged check evidence (%s)", (language) => {
   const words = dictionaries[language];
@@ -1075,7 +1178,11 @@ describe("pull request review", () => {
   );
 
   it("shows the description (or 'Not provided'), the files in a drawer, checks with reason and a log in a drawer, and status notices", async () => {
-    const fake = fakeApi(pullRoutes());
+    const fake = fakeApi(
+      pullRoutes({
+        "POST /api/v1/repos/acme/demo/jobs/att_1/retry": apiError(409, "conflict", "Retry failed"),
+      }),
+    );
     const user = userEvent.setup();
     renderApp("/workspaces/acme/repos/demo/pulls/3");
 
@@ -1107,7 +1214,11 @@ describe("pull request review", () => {
     expect(fake.calls("GET", "/api/v1/repos/acme/demo/jobs/att_1/log")[0]?.search).toBe(
       "?tail_bytes=16384",
     );
-    expect(within(check).getByRole("button", { name: "Retry" })).toBeEnabled();
+    const header = check.querySelector<HTMLElement>(".mantine-Drawer-header")!;
+    expect(within(header).getByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(within(header).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await user.click(within(header).getByRole("button", { name: "Retry" }));
+    expect(await within(header).findByRole("alert")).toHaveTextContent("Retry failed");
   });
 
   it.each([
@@ -1409,6 +1520,9 @@ describe("pull request review", () => {
       });
       const refusal = await screen.findByRole("alert");
       expect(refusal).toHaveTextContent(message);
+      expect(refusal.parentElement).toContainElement(
+        screen.getByRole("button", { name: dictionaries[language]["verdict.approve"] }),
+      );
       expect(within(refusal).getByRole("link", { name: HEAD.slice(0, 10) })).toHaveAttribute(
         "href",
         `/workspaces/acme/repos/demo/commits/${HEAD}`,
@@ -1421,6 +1535,62 @@ describe("pull request review", () => {
       expect(await screen.findAllByTitle(NEW_HEAD)).not.toHaveLength(0);
     },
   );
+
+  it("keeps a failed comment by its submit button and shows a successful review in the conversation", async () => {
+    const user = userEvent.setup();
+    const submitted = {
+      id: "review_sent",
+      author: "reviewer",
+      commit: HEAD,
+      verdict: "approve",
+      body: "Works as expected",
+      submitted_at: "2026-10-14T10:03:00.000Z",
+      reactions: [],
+    };
+    let reviews: unknown[] = [];
+    fakeApi(
+      pullRoutes({
+        [`GET ${P}/activity`]: () => json(200, { comments: [], reviews }),
+        [`POST ${P}/comments`]: apiError(409, "conflict", "Comment failed"),
+        [`POST ${P}/reviews`]: () => {
+          reviews = [submitted];
+          return json(200, submitted);
+        },
+      }),
+    );
+    renderApp("/workspaces/acme/repos/demo/pulls/3");
+    const input = await screen.findByRole("textbox", {
+      name: "Write a comment or a review (Markdown)",
+    });
+    await user.type(input, submitted.body);
+    const comment = screen.getByRole("button", { name: "Comment" });
+    await user.click(comment);
+    const error = await screen.findByRole("alert");
+    expect(error).toHaveTextContent("Comment failed");
+    expect(error.parentElement).toContainElement(comment);
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    const review = await screen.findByRole("article", { name: /Review by reviewer/ });
+    expect(within(review).getByText(submitted.body)).toBeInTheDocument();
+    expect(within(review).getAllByText("Approve", { exact: true })).toHaveLength(1);
+    expect(review).toHaveClass("comment");
+    expect(review.classList).toHaveLength(1);
+    expect(input).toHaveValue("");
+    expect(screen.queryByText("Review submitted.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Comment failed")).not.toBeInTheDocument();
+  });
+
+  it("opens merge revisions on demand", async () => {
+    fakeApi(pullRoutes());
+    const user = userEvent.setup();
+    renderApp("/workspaces/acme/repos/demo/pulls/3");
+    const card = within(await screen.findByRole("region", { name: "Merge" }));
+    const summary = card.getByText("Merge revisions");
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+    await user.click(summary);
+    expect(summary.closest("details")).toHaveAttribute("open");
+    expect(card.getByRole("link", { name: HEAD.slice(0, 10) })).toBeVisible();
+    expect(card.getByRole("link", { name: BASE.slice(0, 10) })).toBeVisible();
+  });
 
   it("shows each reviewer's state from the server on their avatar, and requests and withdraws reviews from the menu", async () => {
     const fake = fakeApi(
@@ -1486,7 +1656,7 @@ describe("pull request review", () => {
     { state: "closed", merged: true },
     { state: "closed", merged: false },
   ] as const)(
-    "leads the header with the author and keeps reviewers by the review outcome (state=$state merged=$merged)",
+    "shows the author once and keeps reviewers by the review outcome (state=$state merged=$merged)",
     async ({ state, merged }) => {
       fakeApi(
         pullRoutes({
@@ -1512,8 +1682,11 @@ describe("pull request review", () => {
       renderApp("/workspaces/acme/repos/demo/pulls/3");
       await screen.findByText("Fix login");
       const meta = document.querySelector<HTMLElement>(".page-meta")!;
-      expect(await within(meta).findByText("Aiko")).toBeInTheDocument();
-      expect(document.querySelector(".page-lead .mantine-Avatar-root")).not.toBeNull();
+      const postHead = document.querySelector<HTMLElement>(".post > .post-head")!;
+      expect(await within(postHead).findByText("Aiko")).toBeInTheDocument();
+      expect(postHead.querySelector(".mantine-Avatar-root")).not.toBeNull();
+      expect(within(meta).queryByText("Aiko")).not.toBeInTheDocument();
+      expect(document.querySelector(".page-lead")).toBeNull();
       const actions = screen.queryByRole("region", { name: "Pull request actions" });
       if (actions)
         expect(within(actions).queryByRole("button", { name: /^Reviewers:/ })).toBeNull();
@@ -2427,27 +2600,41 @@ describe("pull request review", () => {
 });
 
 describe.each(["en", "ja"] as const)("conflict guidance (%s)", (language) => {
-  it.each([null, [], ["a.py", "日本\n語.txt"]])(
-    "displays conflict paths for %j",
-    async (conflicts) => {
-      fakeApi(pullRoutes({ [`GET ${P}/checks`]: json(200, { ...CHECKS, conflicts }) }));
-      renderApp("/workspaces/acme/repos/demo/pulls/3", language);
-      const checks = within(
-        await screen.findByRole("region", { name: dictionaries[language]["pull.checks"] }),
-      );
-      await checks.findByText("test");
-      const label = dictionaries[language]["pull.conflicts"].split("{{files}}")[0]!;
-      if (conflicts?.length)
-        expect(
-          checks.getByText(
-            (_, node) =>
-              node?.textContent ===
-              i18n.getFixedT(language, "repository")("pull.conflicts", {
-                files: conflicts.join(", "),
-              }),
-          ),
-        ).toBeInTheDocument();
-      else expect(checks.queryByText(new RegExp(label))).not.toBeInTheDocument();
-    },
-  );
+  it.each([false, true])("follows landing when Checks disagrees (blocked=%s)", async (blocked) => {
+    const files = ["a.py", "日本\n語.txt"];
+    const conflict = { code: "conflict", message: "", jobs: [], files };
+    fakeApi(
+      pullRoutes({
+        [`GET ${P}`]: json(
+          200,
+          pull({
+            landing: landing({
+              next: blocked ? "conditions" : "owner_merge",
+              blockers: blocked ? [conflict] : [],
+              met: blocked ? [] : [{ ...conflict, files: [] }],
+            }),
+          }),
+        ),
+        [`GET ${P}/checks`]: json(200, { ...CHECKS, conflicts: blocked ? [] : files }),
+      }),
+    );
+    renderApp("/workspaces/acme/repos/demo/pulls/3", language);
+    const t = i18n.getFixedT(language, "repository");
+    const checks = within(await screen.findByRole("region", { name: t("pull.checks") }));
+    await checks.findByText("test");
+    const conditions = within(screen.getByRole("group", { name: t("landing.stop.conditions") }));
+    const target = checks.queryByRole("link", { name: t("landing.viewConditions") });
+    if (blocked) {
+      expect(target).toBeInTheDocument();
+      expect(
+        conditions.getByText(
+          (_, node) =>
+            node?.textContent === t("landing.detail.conflict", { files: files.join(", ") }),
+        ),
+      ).toBeInTheDocument();
+    } else {
+      expect(target).not.toBeInTheDocument();
+      expect(conditions.getByText(t("landing.met.conflict"))).toBeInTheDocument();
+    }
+  });
 });
