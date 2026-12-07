@@ -2614,6 +2614,84 @@ pub(crate) mod tests {
             .unwrap()
     }
     #[tokio::test]
+    async fn patrol_and_scheduled_runs_stop_new_starts_when_two_tickets_are_in_progress() {
+        use crate::scheduler::Engine as _;
+
+        for source in ["routine", "scheduled"] {
+            let root = tempfile::tempdir().unwrap();
+            let native = fixture(root.path());
+            let cleanup = tokio_util::task::TaskTracker::new();
+            let (mut runtime, driver) = workflow_fixture(&native, root.path(), &cleanup, false);
+            runtime.quota = Some(Arc::new(
+                crate::ticket_selector::InProgressTicketQuota::new(2),
+            ));
+            let mut tickets = Vec::new();
+            for _ in 0..3 {
+                tickets.push(ready_ticket(&native, &runtime).await.view);
+            }
+
+            let engine = crate::native_scheduler::Engine::new(Arc::new(runtime), None);
+            let owner = &native.fixture.as_ref().unwrap().owner;
+            let command = crate::ticket_selector::COMMAND;
+            let start: chrono::NaiveDateTime = "2026-11-05T12:00:00".parse().unwrap();
+            for (minute, expected) in [
+                (0, ["in_progress", "ready", "ready"]),
+                (1, ["in_progress", "in_progress", "ready"]),
+                (2, ["in_progress", "in_progress", "ready"]),
+                (3, ["done", "in_progress", "in_progress"]),
+            ] {
+                if minute == 3 {
+                    owner
+                        .tickets_put_on_board(
+                            "acme/demo",
+                            &tickets[0].key,
+                            branvil::test_support::input(json!({"lane":"done"})),
+                        )
+                        .await
+                        .unwrap();
+                }
+                let slot = crate::scheduler::slot(
+                    source,
+                    "aiko",
+                    command,
+                    start + chrono::Duration::minutes(minute),
+                );
+                let outcome = if source == "scheduled" {
+                    engine.command(command, source, slot).await
+                } else {
+                    engine.patrol(slot).await.0
+                };
+                assert_eq!(
+                    outcome,
+                    crate::service::Outcome::Succeeded,
+                    "{source} {minute}"
+                );
+                for (ticket, lane) in tickets.iter().zip(expected) {
+                    let current = owner
+                        .tickets_get_ticket("acme/demo", &ticket.key)
+                        .await
+                        .unwrap();
+                    assert_eq!(
+                        current.lane, lane,
+                        "{source} {minute} ticket {}",
+                        ticket.key
+                    );
+                }
+            }
+            {
+                let calls = driver.calls.lock().unwrap();
+                assert_eq!(calls.len(), tickets.len());
+                for (call, ticket) in calls.iter().zip(tickets) {
+                    assert_eq!(call.payload["ticket_url"], ticket.url);
+                    assert_eq!(call.payload["trigger_reason"], "ready_lane");
+                }
+            }
+            cleanup.close();
+            cleanup.wait().await;
+        }
+    }
+
+    #[tokio::test]
     async fn a_manual_ticket_run_executes_the_workflow_of_the_configuration_it_read() {
         let root = tempfile::tempdir().unwrap();
         let native = fixture(root.path());

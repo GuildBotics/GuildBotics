@@ -3,8 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import {
   getMemberStatus,
-  getMemberPullRequests,
-  getSchedulerStatus,
   getTeam,
   getTraceDetail,
   type CliAgentUsageResponse,
@@ -14,7 +12,7 @@ import {
 import { useMemberCliAgentUsage } from "../cliAgent";
 import { tickets, workspaces } from "../repository/api/endpoints";
 import { card } from "../repository/__tests__/fixtures";
-import { runtimeStatus, runtimeUnit } from "../test/factories";
+import { runtimeStatus } from "../test/factories";
 import { renderWithProviders } from "../test/render";
 import { MemberCell } from "./MemberCell";
 import { MemberStatusPage } from "./MemberStatus";
@@ -30,7 +28,6 @@ import "../i18n";
 vi.mock("../api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/client")>()),
   getMemberStatus: vi.fn(),
-  getMemberPullRequests: vi.fn(),
   getSchedulerStatus: vi.fn(async () => runtimeStatus()),
   getTeam: vi.fn(),
   getTraceDetail: vi.fn(),
@@ -91,50 +88,6 @@ function renderMemberUsage(usage: CliAgentUsageResponse) {
 }
 
 describe("member status", () => {
-  it("shows the running service's PR quota and exposes a failed count in member details", async () => {
-    vi.mocked(getSchedulerStatus).mockResolvedValueOnce(
-      runtimeStatus({ scheduler: runtimeUnit({ state: "running", running: true }) }),
-    );
-    vi.mocked(getMemberPullRequests).mockResolvedValueOnce({
-      aiko: { count: 2, limit: 2, deferred: true },
-      yuki: { count: 1, limit: 2, deferred: false },
-      kenji: { error: "Code host unavailable" },
-    });
-    vi.mocked(getTeam).mockResolvedValueOnce({
-      project: { language_code: "en" },
-      members: ["aiko", "yuki", "kenji"].map((id) => ({
-        person_id: id,
-        name: id,
-        is_active: true,
-        roles: [],
-        person_type: "agent",
-      })),
-      default_person_id: "aiko",
-    });
-    vi.mocked(getMemberStatus).mockResolvedValueOnce({
-      active_works: [],
-      member_routines: [],
-      rate_limits: {},
-    });
-    const user = userEvent.setup();
-    renderWithProviders(<MemberStatusPage />);
-
-    for (const [name, count, state] of [
-      ["aiko", "2 / 2 open PRs", "New tickets paused"],
-      ["yuki", "1 / 2 open PRs", "New tickets allowed"],
-    ]) {
-      const header = await screen.findByRole("rowheader", { name });
-      const quota = within(header.closest('[role="row"]') as HTMLElement);
-      expect(await quota.findByText(count)).toBeInTheDocument();
-      expect(quota.getByText(state)).toBeInTheDocument();
-    }
-    const header = screen.getByRole("rowheader", { name: "kenji" });
-    const row = within(header.closest('[role="row"]') as HTMLElement);
-    expect(row.getByText("PR count unavailable")).toBeInTheDocument();
-    await user.click(row.getByRole("button", { name: "kenji" }));
-    expect(screen.getByText(/Code host unavailable/)).toBeInTheDocument();
-  });
-
   it("keeps active agents in bounded rows with accessible execution, member details and ticket overflow", async () => {
     const active = card("42", "in_progress", {
       title: "Add member status",
@@ -237,7 +190,7 @@ describe("member status", () => {
       within(table)
         .getAllByRole("columnheader")
         .map((node) => node.textContent),
-    ).toEqual(["Member", "Running now", "Other in-progress tickets", "Open PRs"]);
+    ).toEqual(["Member", "Running now", "Other in-progress tickets", "Ticket load"]);
     await within(table).findByRole("rowheader", { name: "aiko" });
     const row = (name: string | RegExp) =>
       within(table).getByRole("rowheader", { name }).closest<HTMLElement>(".list-row")!;

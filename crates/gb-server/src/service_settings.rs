@@ -34,7 +34,7 @@ pub struct Settings {
     pub event_queue: bool,
     pub routine_interval_minutes: u16,
     pub max_consecutive_errors: u8,
-    pub max_open_pull_requests: u8,
+    pub max_in_progress_tickets: u8,
 }
 
 impl Default for Settings {
@@ -47,7 +47,7 @@ impl Default for Settings {
             event_queue: true,
             routine_interval_minutes: 3,
             max_consecutive_errors: 3,
-            max_open_pull_requests: 2,
+            max_in_progress_tickets: 2,
         }
     }
 }
@@ -62,7 +62,7 @@ pub struct Change {
     pub event_queue: Option<bool>,
     pub routine_interval_minutes: Option<u16>,
     pub max_consecutive_errors: Option<u8>,
-    pub max_open_pull_requests: Option<u8>,
+    pub max_in_progress_tickets: Option<u8>,
 }
 
 impl Settings {
@@ -70,7 +70,7 @@ impl Settings {
         if !(self.scheduled || self.routine || self.event_queue)
             || !(1..=1440).contains(&self.routine_interval_minutes)
             || !(1..=20).contains(&self.max_consecutive_errors)
-            || !(1..=20).contains(&self.max_open_pull_requests)
+            || !(1..=20).contains(&self.max_in_progress_tickets)
         {
             return Err(InvalidValues.into());
         }
@@ -127,7 +127,7 @@ impl Settings {
             event_queue,
             routine_interval_minutes,
             max_consecutive_errors,
-            max_open_pull_requests
+            max_in_progress_tickets
         );
         settings.write(workspace)?;
         Ok(settings)
@@ -267,6 +267,30 @@ mod tests {
                 true,
                 StatusCode::UNPROCESSABLE_ENTITY,
             ),
+            (
+                "PATCH",
+                json!({"max_in_progress_tickets":1}),
+                true,
+                StatusCode::OK,
+            ),
+            (
+                "PATCH",
+                json!({"max_in_progress_tickets":20}),
+                true,
+                StatusCode::OK,
+            ),
+            (
+                "PATCH",
+                json!({"max_in_progress_tickets":0}),
+                true,
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (
+                "PATCH",
+                json!({"max_in_progress_tickets":21}),
+                true,
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
         ] {
             let mut request = Request::builder()
                 .method(method)
@@ -282,7 +306,13 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(response.status(), expected, "{method}: {body}");
-            if expected == StatusCode::UNPROCESSABLE_ENTITY {
+            if expected == StatusCode::OK {
+                let answer: serde_json::Value =
+                    serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap())
+                        .unwrap();
+                let limit = body["max_in_progress_tickets"].as_u64().unwrap_or(2);
+                assert_eq!(answer["max_in_progress_tickets"], limit);
+            } else if expected == StatusCode::UNPROCESSABLE_ENTITY {
                 // The stable shape of a refused request.
                 let answer: serde_json::Value =
                     serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap())
@@ -296,6 +326,7 @@ mod tests {
             }
         }
         let settings = Settings::read(&workspace).unwrap();
+        assert_eq!(settings.max_in_progress_tickets, 20);
         assert!(settings.keep_awake && settings.routine);
         assert!(!settings.scheduled && !settings.event_queue);
         std::fs::write(Settings::path(&workspace), "unknown: true\n").unwrap();
@@ -344,7 +375,7 @@ mod tests {
             serde_json::to_value(Settings::read(dir.path()).unwrap()).unwrap(),
             json!({
                 "start_with_server":false,"keep_awake":false,"scheduled":true,
-                "routine":true,"event_queue":true,"routine_interval_minutes":3,"max_consecutive_errors":3,"max_open_pull_requests":2
+                "routine":true,"event_queue":true,"routine_interval_minutes":3,"max_consecutive_errors":3,"max_in_progress_tickets":2
             })
         );
         assert!(!Settings::path(dir.path()).exists());
@@ -483,36 +514,5 @@ mod tests {
             .is_err()
         );
         assert_eq!(Settings::read(dir.path()).unwrap(), settings);
-    }
-}
-
-#[cfg(test)]
-mod pull_request_limit_tests {
-    use super::*;
-    #[test]
-    fn default_range_and_restart_snapshot() {
-        assert_eq!(Settings::default().max_open_pull_requests, 2);
-        let dir = tempfile::tempdir().unwrap();
-        for limit in [0, 1, 2, 20, 21] {
-            let settings = Settings {
-                max_open_pull_requests: limit,
-                ..Settings::default()
-            };
-            assert_eq!(settings.validate().is_ok(), (1..=20).contains(&limit));
-        }
-        let running = Settings::read(dir.path()).unwrap();
-        Settings::update(
-            dir.path(),
-            Change {
-                max_open_pull_requests: Some(4),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(running.max_open_pull_requests, 2);
-        assert_eq!(
-            Settings::read(dir.path()).unwrap().max_open_pull_requests,
-            4
-        );
     }
 }

@@ -25,7 +25,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 pub struct Runtime {
-    pub quota: Option<Arc<ticket_selector::PullRequestQuota>>,
+    pub quota: Option<Arc<ticket_selector::InProgressTicketQuota>>,
     pub generation: Option<Arc<crate::execution::Generation>>,
     pub service_run_id: Option<String>,
     pub dispatcher: Dispatcher,
