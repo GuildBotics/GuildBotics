@@ -2,9 +2,9 @@
 use crate::{
     service::{Outcome, Pending, Worker},
     service_settings::Settings,
-    ticket_selector::PullRequestQuota,
+    ticket_selector::InProgressTicketQuota,
 };
-use branvil::agent::CodeAgent;
+use branvil::agent::TicketAgent;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::OnceCell;
@@ -223,7 +223,7 @@ pub(crate) async fn status(
 ) -> axum::Json<serde_json::Value> {
     axum::Json(api.selected().service.view().await)
 }
-pub(crate) async fn member_pull_requests(
+pub(crate) async fn member_ticket_load(
     axum::extract::State(api): axum::extract::State<crate::api::Shared>,
     headers: axum::http::HeaderMap,
 ) -> impl axum::response::IntoResponse {
@@ -240,9 +240,9 @@ pub(crate) async fn member_pull_requests(
     };
     let mut rows = BTreeMap::<String, Value>::new();
     if let Some(worker) = worker {
-        for (person, code) in &worker.member_code {
-            let row = if let Some(code) = code {
-                match worker.quota.measure(code).await {
+        for (person, tickets) in &worker.member_tickets {
+            let row = if let Some(tickets) = tickets {
+                match worker.quota.measure(tickets).await {
                     Ok((count, deferred)) => {
                         json!({"count": count, "limit": worker.quota.limit, "deferred": deferred})
                     }
@@ -376,8 +376,8 @@ pub struct NativeWorker {
     service: std::sync::OnceLock<crate::service::Service>,
     service_instance_id: String,
     scheduler: crate::scheduler::Scheduler,
-    quota: Arc<PullRequestQuota>,
-    member_code: BTreeMap<String, Option<Arc<CodeAgent>>>,
+    quota: Arc<InProgressTicketQuota>,
+    member_tickets: BTreeMap<String, Option<Arc<TicketAgent>>>,
     groups: Vec<Arc<crate::chat_receiver::Group>>,
     branvil_events: std::sync::Mutex<Option<BranvilEvents>>,
     branvil: Option<branvil::api::DataApi>,
@@ -412,8 +412,8 @@ impl NativeWorker {
         let mut listeners = BTreeMap::<String, crate::chat_receiver::Connection>::new();
         let mut groups = BTreeMap::<String, Vec<Arc<crate::chat_receiver::Receiver>>>::new();
         let mut members = vec![];
-        let quota = Arc::new(PullRequestQuota::new(settings.max_open_pull_requests));
-        let mut member_code = BTreeMap::new();
+        let quota = Arc::new(InProgressTicketQuota::new(settings.max_in_progress_tickets));
+        let mut member_tickets = BTreeMap::new();
         let mut missing_credentials = vec![];
         let mut chat_provider = String::new();
         for member in team
@@ -431,7 +431,7 @@ impl NativeWorker {
                 settings.event_queue.then_some(&mut listeners),
             )?;
             runtime.quota = Some(quota.clone());
-            member_code.insert(member.person_id.clone(), runtime.code.clone());
+            member_tickets.insert(member.person_id.clone(), runtime.tickets.clone());
             runtime.generation = Some(generation.clone());
             runtime.service_run_id = Some(service_instance_id.clone());
             chat_provider.clone_from(&runtime.chat_provider);
@@ -514,7 +514,7 @@ impl NativeWorker {
                 scheduler,
                 branvil: native.branvil.clone(),
                 quota,
-                member_code,
+                member_tickets,
                 groups,
                 branvil_events: std::sync::Mutex::new(
                     native
@@ -731,24 +731,24 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn http_counts_current_scoped_pull_requests_with_the_running_workers_limit() {
+    async fn http_counts_current_scoped_tickets_with_the_running_workers_limit() {
         use axum::{
             body::Body,
             http::{Request, StatusCode},
         };
-        use branvil::agent::port::{CreatePullRequest, TicketLink};
         use branvil::test_support::input;
         use gb_base::service::ServiceError;
         use tower::ServiceExt as _;
 
-        const PATH: &str = "/service/member-pull-requests";
+        const PATH: &str = "/service/member-ticket-load";
         const REPO: &str = "acme/demo";
         const OUTSIDE: &str = "elsewhere/demo";
         let root = tempfile::tempdir().unwrap();
         let mut native = crate::member::native::tests::fixture(root.path());
         let branvil = branvil::test_support::Fixture::new("owner").await;
-        for (workspace, repo) in [("acme", REPO), ("elsewhere", OUTSIDE)] {
-            branvil.workspace(workspace).await;
+        branvil.workspace("acme").await;
+        branvil.workspace("elsewhere").await;
+        for repo in [REPO, "acme/other", OUTSIDE] {
             branvil.repository(repo).await;
         }
         branvil
@@ -815,66 +815,57 @@ mod tests {
         );
 
         let worker = api.selected().service.worker.read().await.clone().unwrap();
-        let code = worker.member_code["aiko"].as_ref().unwrap();
-        let outside_code = CodeAgent::new(
-            branvil.data(),
-            "elsewhere".into(),
-            "aiko".into(),
-            "Aiko".into(),
-        );
-        let interactive = branvil
-            .owner
+        let tickets = worker.member_tickets["aiko"].as_ref().unwrap();
+        let owner = &branvil.owner;
+        branvil.member("aiko").await;
+        branvil.member("another").await;
+        let interactive = owner
             .tickets_create_ticket(
                 REPO,
-                input(json!({"title":"Interactive", "interactive":true})),
+                input(json!({"title":"Interactive", "interactive":true, "assignee":"aiko", "lane":"in_progress"})),
             )
             .await
             .unwrap();
-        let base = branvil.commit(REPO, "main", None, "README.md", "base");
-        let outside_base = branvil.commit(OUTSIDE, "main", None, "README.md", "outside");
-        let open = |repo: &str, branch: &str, parent: &str, draft, tickets| {
-            branvil.commit(repo, branch, Some(parent), &format!("{branch}.txt"), branch);
-            CreatePullRequest {
-                public_text: None,
-                repository: repo.into(),
-                head: branch.into(),
-                base: "main".into(),
-                title: branch.into(),
-                body: String::new(),
-                draft,
-                tickets,
-            }
-        };
-        code.create_pull_request(open(REPO, "first", &base, false, vec![]))
-            .await
-            .unwrap();
-        outside_code
-            .create_pull_request(open(OUTSIDE, "outside", &outside_base, false, vec![]))
-            .await
-            .unwrap();
-        code.create_pull_request(open(
-            REPO,
-            "interactive",
-            &base,
-            false,
-            vec![TicketLink {
-                url: interactive.url,
-                closes: false,
-            }],
-        ))
-        .await
-        .unwrap();
-        assert!(!worker.quota.observe(code).await);
+        for (repo, title, assignee, lane, parent) in [
+            (
+                REPO,
+                "Interactive child",
+                "aiko",
+                "in_progress",
+                Some(interactive.url.as_str()),
+            ),
+            (REPO, "Ready", "aiko", "ready", None),
+            (REPO, "Other assignee", "another", "in_progress", None),
+            (OUTSIDE, "Other workspace", "aiko", "in_progress", None),
+        ] {
+            owner
+                .tickets_create_ticket(
+                    repo,
+                    input(json!({"title":title,"assignee":assignee,"lane":lane,"parent":parent})),
+                )
+                .await
+                .unwrap();
+        }
         assert_eq!(
             get(PATH, "en").await,
-            json!({"aiko":{"count":1,"limit":2,"deferred":false}})
+            json!({"aiko":{"count":0,"limit":2,"deferred":false}})
         );
-
-        code.create_pull_request(open(REPO, "second", &base, true, vec![]))
+        let working = owner
+            .tickets_create_ticket(
+                REPO,
+                input(json!({"title":"Working","assignee":"aiko","lane":"in_progress"})),
+            )
+            .await
+            .unwrap();
+        let second = owner
+            .tickets_create_ticket(
+                "acme/other",
+                input(json!({"title":"Second","assignee":"aiko","lane":"in_progress"})),
+            )
             .await
             .unwrap();
         Settings {
-            max_open_pull_requests: 4,
+            max_in_progress_tickets: 4,
             ..settings
         }
         .write(&native.workspace)
@@ -884,13 +875,31 @@ mod tests {
             json!({"aiko":{"count":2,"limit":2,"deferred":true}})
         );
 
-        let calls = code.faults.calls();
-        let status = get("/scheduler/status", "en").await;
-        assert!(status["scheduler"].get("member_pull_requests").is_none());
-        assert_eq!(code.faults.calls(), calls);
+        owner
+            .tickets_put_on_board(REPO, &working.key, input(json!({"lane":"done"})))
+            .await
+            .unwrap();
+        assert_eq!(
+            get(PATH, "en").await,
+            json!({"aiko":{"count":1,"limit":2,"deferred":false}})
+        );
+        owner
+            .tickets_set_assignee("acme/other", &second.key, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            get(PATH, "en").await,
+            json!({"aiko":{"count":0,"limit":2,"deferred":false}})
+        );
 
-        code.faults
-            .fail("authored_open_pull_requests", ServiceError::Unavailable);
+        let calls = tickets.faults.calls();
+        let status = get("/scheduler/status", "en").await;
+        assert!(status["scheduler"].get("member_ticket_load").is_none());
+        assert_eq!(tickets.faults.calls(), calls);
+
+        tickets
+            .faults
+            .fail("in_progress_ticket_count", ServiceError::Unavailable);
         assert_eq!(
             get(PATH, "en").await,
             json!({"aiko":{"error":"No connection was made to the service."}})
@@ -908,6 +917,24 @@ mod tests {
             StatusCode::OK
         );
         assert_eq!(get(PATH, "en").await, json!({}));
+        assert_eq!(
+            request("POST", "/scheduler/start", "en", true)
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            get(PATH, "en").await,
+            json!({"aiko":{"count":0,"limit":4,"deferred":false}})
+        );
+        assert_eq!(
+            request("POST", "/scheduler/stop", "en", true)
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
         branvil.stop().await;
     }
 
@@ -1340,10 +1367,10 @@ mod tests {
             service: Default::default(),
             service_instance_id: "instance".into(),
             scheduler: Default::default(),
-            quota: Arc::new(PullRequestQuota::new(
-                Settings::default().max_open_pull_requests,
+            quota: Arc::new(InProgressTicketQuota::new(
+                Settings::default().max_in_progress_tickets,
             )),
-            member_code: Default::default(),
+            member_tickets: Default::default(),
             groups: vec![],
             branvil_events: Default::default(),
             branvil: None,

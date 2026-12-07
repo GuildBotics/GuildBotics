@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import {
   getConfigStatus,
-  getMemberPullRequests,
+  getMemberTicketLoad,
   getSchedulerStatus,
   getServiceSettings,
   getTeam,
@@ -46,7 +46,7 @@ vi.mock("./api/client", async (importOriginal) => {
       rate_limits: {},
     })),
     getSchedulerStatus: vi.fn(),
-    getMemberPullRequests: vi.fn(),
+    getMemberTicketLoad: vi.fn(),
     getServiceSettings: vi.fn(),
     updateServiceSettings: vi.fn(),
     getCommandOptions: vi.fn(async () => ({ options: [] })),
@@ -59,7 +59,7 @@ vi.mock("./api/client", async (importOriginal) => {
 
 const getConfigStatusMock = vi.mocked(getConfigStatus);
 const getTeamMock = vi.mocked(getTeam);
-const getMemberPullRequestsMock = vi.mocked(getMemberPullRequests);
+const getMemberTicketLoadMock = vi.mocked(getMemberTicketLoad);
 const getSchedulerStatusMock = vi.mocked(getSchedulerStatus);
 const startSchedulerMock = vi.mocked(startScheduler);
 const stopSchedulerMock = vi.mocked(stopScheduler);
@@ -80,7 +80,7 @@ beforeEach(() => {
     event_queue: true,
     routine_interval_minutes: 10,
     max_consecutive_errors: 3,
-    max_open_pull_requests: 2,
+    max_in_progress_tickets: 2,
   };
   getConfigStatusMock.mockReset().mockResolvedValue(configStatus());
   getTeamMock.mockReset().mockResolvedValue({
@@ -92,7 +92,7 @@ beforeEach(() => {
     ],
     default_person_id: "alice",
   });
-  getMemberPullRequestsMock.mockReset().mockResolvedValue({});
+  getMemberTicketLoadMock.mockReset().mockResolvedValue({});
   getSchedulerStatusMock.mockReset().mockResolvedValue(runtimeStatus());
   startSchedulerMock.mockReset().mockResolvedValue(runtimeStatus());
   stopSchedulerMock.mockReset().mockResolvedValue(runtimeStatus());
@@ -163,7 +163,7 @@ describe("Service Runtime screen", () => {
     }
     expect(
       within(panelFor(t("overview.workerCard.title"))).getByRole("textbox", {
-        name: t("service.openPullRequestLimit"),
+        name: t("service.inProgressTicketLimit"),
       }),
     ).toBeInTheDocument();
     for (const title of settingTitles) {
@@ -1017,30 +1017,13 @@ function runtimeStatus(overrides: Partial<RuntimeStatus> = {}): RuntimeStatus {
   };
 }
 
-it("saves the shared PR limit without fetching member counts while running", async () => {
-  getSchedulerStatusMock.mockResolvedValue(
-    runtimeStatus({
-      scheduler: runtimeUnit({ state: "running", running: true }),
-    }),
-  );
-  const user = userEvent.setup();
+it("does not fetch ticket counts while the service is stopped", async () => {
   renderApp("/service");
-  await screen.findByRole("button", { name: t("overview.stop") });
-  const card = within(panelFor(t("overview.workerCard.title")));
-  const input = card.getByRole("textbox", { name: t("service.openPullRequestLimit") });
-  expect(input).toHaveAccessibleDescription(t("service.openPullRequestLimitDescription"));
-  await user.clear(input);
-  await user.type(input, "4");
-  await waitFor(() => expect(saved.max_open_pull_requests).toBe(4));
-  expect(getMemberPullRequestsMock).not.toHaveBeenCalled();
-});
-it("does not fetch PR counts while the service is stopped", async () => {
-  renderApp("/service");
-  await screen.findByRole("textbox", { name: t("service.openPullRequestLimit") });
-  expect(getMemberPullRequestsMock).not.toHaveBeenCalled();
+  await screen.findByRole("textbox", { name: t("service.inProgressTicketLimit") });
+  expect(getMemberTicketLoadMock).not.toHaveBeenCalled();
 });
 
-it("does not fetch PR counts on other pages while the service is running", async () => {
+it("does not fetch ticket counts on other pages while the service is running", async () => {
   getSchedulerStatusMock.mockResolvedValue(
     runtimeStatus({
       scheduler: runtimeUnit({ state: "running", running: true }),
@@ -1048,5 +1031,5 @@ it("does not fetch PR counts on other pages while the service is running", async
   );
   renderApp("/setup");
   await screen.findByRole("status", { name: t("app.navStatus.service.running") });
-  expect(getMemberPullRequestsMock).not.toHaveBeenCalled();
+  expect(getMemberTicketLoadMock).not.toHaveBeenCalled();
 });

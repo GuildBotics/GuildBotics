@@ -29,7 +29,7 @@ import {
   getAgentEnvironmentStatus,
   getMemoryEvents,
   getMemberConfig,
-  getMemberPullRequests,
+  getMemberTicketLoad,
   getProviders,
   importAvatarFromProvider,
   providerOperation,
@@ -429,7 +429,7 @@ describe("GET query parameter encoding", () => {
       event_queue: true,
       routine_interval_minutes: 3,
       max_consecutive_errors: 5,
-      max_open_pull_requests: 2,
+      max_in_progress_tickets: 2,
     };
     const { calls } = captureFetch(jsonResponse(settings));
     await getServiceSettings();
@@ -445,17 +445,17 @@ describe("GET query parameter encoding", () => {
     expect(calls[2].init.body).toBeUndefined();
   });
 
-  it("gets live PR counts for the service worker card", async () => {
+  it("gets live ticket counts for member status", async () => {
     const counts = { alice: { count: 2, limit: 2, deferred: true } };
     const { calls } = captureFetch(jsonResponse(counts));
 
-    expect(await getMemberPullRequests()).toEqual(counts);
-    expect(calls[0].url).toBe("/-/guildbotics/api/service/member-pull-requests");
+    expect(await getMemberTicketLoad()).toEqual(counts);
+    expect(calls[0].url).toBe("/-/guildbotics/api/service/member-ticket-load");
     expect(calls[0].init.method).toBe("GET");
     expect(calls[0].init.body).toBeUndefined();
   });
 
-  it("preserves a non-success response when getting live PR counts", async () => {
+  it("preserves a non-success response when getting live ticket counts", async () => {
     captureFetch(
       jsonResponse(
         { code: "forbidden", message: "Owner access required" },
@@ -463,7 +463,7 @@ describe("GET query parameter encoding", () => {
       ),
     );
 
-    await expect(getMemberPullRequests()).rejects.toMatchObject({
+    await expect(getMemberTicketLoad()).rejects.toMatchObject({
       status: 403,
       code: "forbidden",
       message: "Owner access required",

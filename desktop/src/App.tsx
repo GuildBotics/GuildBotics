@@ -1104,19 +1104,19 @@ function ServicePage() {
           />
           <ServiceSaveError error={saveErrors.get("max_consecutive_errors")} />
           <NumberInput
-            label={t("service.openPullRequestLimit")}
-            description={t("service.openPullRequestLimitDescription")}
+            label={t("service.inProgressTicketLimit")}
+            description={t("service.inProgressTicketLimitDescription")}
             min={1}
             max={20}
             allowDecimal={false}
             clampBehavior="strict"
             disabled={!settings}
-            value={settings?.max_open_pull_requests ?? ""}
+            value={settings?.max_in_progress_tickets ?? ""}
             onChange={(value) => {
-              if (typeof value === "number") save({ max_open_pull_requests: value });
+              if (typeof value === "number") save({ max_in_progress_tickets: value });
             }}
           />
-          <ServiceSaveError error={saveErrors.get("max_open_pull_requests")} />
+          <ServiceSaveError error={saveErrors.get("max_in_progress_tickets")} />
         </ServiceRuntimeSection>
       </SimpleGrid>
       <Stack gap="sm" px="lg">

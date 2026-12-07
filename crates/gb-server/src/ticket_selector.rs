@@ -93,24 +93,27 @@ pub trait Runner: Send + Sync {
     ) -> Pending<'a, ()>;
 }
 
-pub struct PullRequestQuota {
+pub struct InProgressTicketQuota {
     pub(crate) limit: u8,
 }
-impl PullRequestQuota {
+impl InProgressTicketQuota {
     pub fn new(limit: u8) -> Self {
         Self { limit }
     }
-    pub(crate) async fn measure(&self, code: &CodeAgent) -> Result<(usize, bool), ServiceError> {
-        let count = code.authored_open_pull_requests().await?.len();
+    pub(crate) async fn measure(
+        &self,
+        tickets: &TicketAgent,
+    ) -> Result<(usize, bool), ServiceError> {
+        let count = tickets.in_progress_ticket_count().await?;
         Ok((count, count >= usize::from(self.limit)))
     }
-    pub(crate) async fn observe(&self, code: &CodeAgent) -> bool {
-        match self.measure(code).await {
+    pub(crate) async fn observe(&self, tickets: &TicketAgent) -> bool {
+        match self.measure(tickets).await {
             Ok((_, deferred)) => deferred,
             Err(error) => {
                 tracing::warn!(
                     ?error,
-                    "Could not count authored open PRs; deferring new ready work"
+                    "Could not count in-progress tickets; deferring new ready work"
                 );
                 true
             }
@@ -126,7 +129,7 @@ pub struct Selector<'a> {
     pub ticket: &'a TicketAgent,
     pub code: Option<&'a CodeAgent>,
     pub runner: &'a dyn Runner,
-    pub quota: Option<&'a PullRequestQuota>,
+    pub quota: Option<&'a InProgressTicketQuota>,
 }
 
 impl Selector<'_> {
@@ -218,11 +221,11 @@ impl Selector<'_> {
 
     async fn defer_ready(&self, task: &Task) -> bool {
         if !task.repair
-            && self.source != "manual"
+            && matches!(self.source, "routine" | "scheduled")
             && task.trigger_reason.as_deref() == Some("ready_lane")
-            && let (Some(quota), Some(code)) = (self.quota, self.code)
+            && let Some(quota) = self.quota
         {
-            return quota.observe(code).await;
+            return quota.observe(self.ticket).await;
         }
         false
     }

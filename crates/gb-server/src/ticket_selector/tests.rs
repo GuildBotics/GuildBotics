@@ -1524,8 +1524,6 @@ async fn review_limit_conversion_elects_one_notice_in_its_own_trace_without_an_a
     assert_eq!(stored["draft"], true);
     assert_eq!(stored["comments"].as_array().unwrap().len(), 2);
     assert_eq!(stored["comments"][1]["meta"]["reason"], "review_limit");
-    let quota = PullRequestQuota::new(1);
-    assert!(quota.observe(&f.code).await);
     assert!(f.runner.calls.lock().unwrap().is_empty());
     let stops = f.runner.stops.lock().unwrap();
     assert_eq!(stops.len(), 1);
@@ -1871,104 +1869,95 @@ async fn unreadable_author_links_keep_pr_work_selectable() {
     }
 }
 
-#[tokio::test]
-async fn collecting_draft_leaves_room_to_start_ready_work_until_marked_ready() {
-    let f = Fixture::new().await;
-    let parent = f.task().await;
-    let parent_url = parent.url.as_ref().unwrap();
-    let key = parent_url.rsplit('/').next().unwrap();
-    f.ticket
-        .create_ticket(CreateTicket {
-            tracker: "acme/repo".into(),
-            title: "Child".into(),
-            body: String::new(),
-            labels: vec![],
-            interactive: false,
-            assignee: None,
-            lane: Some(CreateLane::Ready),
-            parent: Some(parent_url.clone()),
-            blocked_by: vec![],
-        })
-        .await
-        .unwrap();
-    let ready = f.task().await;
-    f.pull_branch("feature", false).await;
-    let branch = format!("ticket/{key}");
-    f.embedded.commit(
-        "acme/repo",
-        &branch,
-        Some(&f.base()),
-        "parent.txt",
-        "parent",
-    );
-    let collection = f
-        .code
-        .create_pull_request(CreatePullRequest {
-            public_text: None,
-            repository: "acme/repo".into(),
-            head: branch,
-            base: "main".into(),
-            title: "Collect children".into(),
-            body: String::new(),
-            draft: true,
-            tickets: vec![],
-        })
-        .await
-        .unwrap()
-        .written
-        .view;
-    let quota = PullRequestQuota::new(2);
-    let mut selector = f.selector("routine");
-    selector.quota = Some(&quota);
-    let invocation = selector.refresh(&ready).await.unwrap().unwrap();
-    selector
-        .run(&ready, invocation, &f.trace("routine"), 5)
-        .await
-        .unwrap();
-    assert_eq!(f.runner.calls.lock().unwrap().len(), 1);
+async_cases! { working_ticket_limit_cases, working_ticket_limit;
+    routine("routine");
+    scheduled("scheduled");
+}
 
-    f.embedded
-        .owner
-        .pulls_update(
-            "acme/repo",
-            collection.number,
-            branvil::test_support::input(json!({"draft":false})),
+async fn working_ticket_limit(source: &str) {
+    let f = Fixture::new().await;
+    let quota = InProgressTicketQuota::new(2);
+    let mut selector = f.selector(source);
+    selector.quota = Some(&quota);
+    for _ in 0..3 {
+        f.task().await;
+    }
+    let snapshot = selector.candidates().await.unwrap();
+    assert_eq!(snapshot.len(), 3);
+
+    for task in &snapshot[..2] {
+        let invocation = selector.refresh(task).await.unwrap().unwrap();
+        selector
+            .run(task, invocation, &f.trace(source), 5)
+            .await
+            .unwrap();
+    }
+    let third = &snapshot[2];
+    assert!(selector.refresh(third).await.unwrap().is_none());
+    // A task handed off before the count changed also stops at the run boundary.
+    selector
+        .run(
+            third,
+            selector.invocation(third).unwrap(),
+            &f.trace(source),
+            5,
         )
         .await
         .unwrap();
-    let next = f.task().await;
-    assert!(selector.refresh(&next).await.unwrap().is_none());
+    assert_eq!(f.runner.calls.lock().unwrap().len(), 2);
+    let detail = f
+        .ticket
+        .read(Resource::Tickets, third.url.as_deref().unwrap(), None, "")
+        .await
+        .unwrap();
+    assert_eq!(detail.items()[0]["lane"], "ready");
+
+    let first = snapshot[0].url.as_deref().unwrap();
+    f.embedded
+        .owner
+        .tickets_update_ticket(
+            "acme/repo",
+            item_key(first),
+            branvil::test_support::input(json!({"state":"closed"})),
+        )
+        .await
+        .unwrap();
+    let invocation = selector.refresh(third).await.unwrap().unwrap();
+    selector
+        .run(third, invocation, &f.trace(source), 5)
+        .await
+        .unwrap();
+    assert_eq!(f.runner.calls.lock().unwrap().len(), 3);
+    let detail = f
+        .ticket
+        .read(Resource::Tickets, third.url.as_deref().unwrap(), None, "")
+        .await
+        .unwrap();
+    assert_eq!(detail.items()[0]["lane"], "in_progress");
 }
 
 #[tokio::test]
-async fn open_pr_limit_is_rechecked_before_moving_ready_work_and_does_not_stop_other_work() {
+async fn reaching_the_ticket_limit_does_not_stop_other_work_or_manual_starts() {
     for source in ["routine", "scheduled", "manual"] {
         let f = Fixture::new().await;
-        let quota = PullRequestQuota::new(2);
+        let quota = InProgressTicketQuota::new(2);
         let mut selector = f.selector(source);
         selector.quota = Some(&quota);
         let first = f.task().await;
         let second = f.task().await;
         let third = f.task().await;
-        let candidates = selector.candidates().await.unwrap();
-        assert!(candidates.iter().any(|t| t.url == third.url));
-        f.pull_branch("one", false).await;
-        f.pull_branch("two", false).await;
+        for task in [&first, &second] {
+            f.ticket
+                .move_ticket(task, MoveLane::InProgress)
+                .await
+                .unwrap();
+        }
+        let pull = f.pull().await;
         assert_eq!(
             selector.refresh(&third).await.unwrap().is_none(),
             source != "manual"
         );
-        // PR feedback still wins selection while ready tickets are deferred.
-        assert!(
-            selector
-                .next()
-                .await
-                .unwrap()
-                .unwrap()
-                .0
-                .pull_request_url
-                .is_some()
-        );
+        assert_eq!(selector.next().await.unwrap().unwrap().0.url, pull.url);
         selector
             .run(
                 &third,
@@ -2018,23 +2007,30 @@ async fn open_pr_limit_is_rechecked_before_moving_ready_work_and_does_not_stop_o
                     .unwrap();
             }
             assert_eq!(f.runner.calls.lock().unwrap().len(), 6);
-            f.embedded
-                .owner
-                .pulls_set_open("acme/repo", 1, false)
-                .await
-                .unwrap();
-            selector
-                .run(
-                    &second,
-                    selector.invocation(&second).unwrap(),
-                    &f.trace(source),
-                    5,
-                )
-                .await
-                .unwrap();
-            assert_eq!(f.runner.calls.lock().unwrap().len(), 7);
         }
     }
+}
+
+#[tokio::test]
+async fn open_pull_requests_do_not_consume_ticket_capacity() {
+    let f = Fixture::new().await;
+    let ready = f.task().await;
+    f.pull_branch("one", false).await;
+    f.pull_branch("two", false).await;
+    let quota = InProgressTicketQuota::new(2);
+    let mut selector = f.selector("routine");
+    selector.quota = Some(&quota);
+    let invocation = selector.refresh(&ready).await.unwrap().unwrap();
+    selector
+        .run(&ready, invocation, &f.trace("routine"), 5)
+        .await
+        .unwrap();
+    let detail = f
+        .ticket
+        .read(Resource::Tickets, ready.url.as_deref().unwrap(), None, "")
+        .await
+        .unwrap();
+    assert_eq!(detail.items()[0]["lane"], "in_progress");
 }
 
 async_cases! { quota_read_errors_defer_only_new_ready_work_cases, quota_read_errors_defer_only_new_ready_work;
@@ -2052,11 +2048,11 @@ async fn quota_read_errors_defer_only_new_ready_work(source: &str) {
         let f = Fixture::new().await;
         let ready = f.task().await;
         let pull = f.pull().await;
-        let quota = PullRequestQuota::new(2);
+        let quota = InProgressTicketQuota::new(2);
         let mut selector = f.selector(source);
         selector.quota = Some(&quota);
         assert!(selector.refresh(&ready).await.unwrap().is_some());
-        f.code.faults.fail("authored_open_pull_requests", error);
+        f.ticket.faults.fail("in_progress_ticket_count", error);
         assert!(!selector.candidates().await.unwrap().is_empty());
         assert_eq!(selector.next().await.unwrap().unwrap().0.url, pull.url);
         assert_eq!(
@@ -2115,7 +2111,7 @@ async fn quota_read_errors_defer_only_new_ready_work(source: &str) {
         if source != "manual" {
             assert_eq!(selector.next().await.unwrap().unwrap().0.url, working.url);
         }
-        f.code.faults.clear();
+        f.ticket.faults.clear();
         let next_ready = f.task().await;
         assert!(selector.refresh(&next_ready).await.unwrap().is_some());
     }
@@ -2273,7 +2269,12 @@ async fn ready_repairs_bypass_the_quota_during_refresh_and_run() {
     let f = Fixture::new().await;
     let mut task = f.task().await;
     task.repair = true;
-    let quota = PullRequestQuota::new(0);
+    let work = f.task().await;
+    f.ticket
+        .move_ticket(&work, MoveLane::InProgress)
+        .await
+        .unwrap();
+    let quota = InProgressTicketQuota::new(1);
     let mut selector = f.selector("routine");
     selector.quota = Some(&quota);
     assert!(!selector.defer_ready(&task).await);

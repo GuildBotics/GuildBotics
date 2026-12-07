@@ -147,7 +147,7 @@ export type RuntimeUnitStatus = {
   events_missing_credential_persons: string[];
 };
 
-export type MemberPullRequests = Record<
+export type MemberTicketLoads = Record<
   string,
   { count: number; limit: number; deferred: boolean } | { error: string }
 >;
@@ -203,7 +203,7 @@ export type ServiceSettings = {
   event_queue: boolean;
   routine_interval_minutes: number;
   max_consecutive_errors: number;
-  max_open_pull_requests: number;
+  max_in_progress_tickets: number;
 };
 
 export type SchedulerStopRequest = {
@@ -1023,8 +1023,8 @@ export async function getSchedulerStatus(): Promise<RuntimeStatus> {
   return request("/scheduler/status");
 }
 
-export async function getMemberPullRequests(): Promise<MemberPullRequests> {
-  return request("/service/member-pull-requests");
+export async function getMemberTicketLoad(): Promise<MemberTicketLoads> {
+  return request("/service/member-ticket-load");
 }
 
 export async function getRoleOptions(language: "en" | "ja"): Promise<RoleOptionsResponse> {
