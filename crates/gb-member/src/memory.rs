@@ -252,26 +252,11 @@ impl<'a> Memory<'a> {
         &self,
         writer: &mut Writer<'_>,
         mut doc: Document,
-        mut edit: Edit,
+        edit: Edit,
         approved: bool,
     ) -> Result<(Document, Vec<String>)> {
         let before = doc.meta.clone();
         let body_changed = edit.body.is_some();
-        if let Some(kind) = &edit.kind {
-            let kind = if kind.is_empty() {
-                doc.meta["kind"].as_str().unwrap_or("note")
-            } else {
-                kind
-            };
-            edit.kind = Some(
-                if kind.trim().is_empty() {
-                    "note"
-                } else {
-                    kind.trim()
-                }
-                .into(),
-            );
-        }
         let kind = edit
             .kind
             .as_deref()
