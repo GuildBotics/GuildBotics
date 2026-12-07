@@ -109,6 +109,22 @@ async fn documents_are_masked_found_ordered_by_use_promoted_and_archived() {
             ok(&memory(&native, "recall", &args, "").await)["results"].clone()
         }
     };
+    // Without a query every document is a hit, with no snippet, up to the limit.
+    let all = recall(&[]).await;
+    assert_eq!(all.as_array().unwrap().len(), 2);
+    assert!(
+        all.as_array()
+            .unwrap()
+            .iter()
+            .all(|hit| hit.get("snippet").is_none())
+    );
+    assert_eq!(
+        ok(&memory(&native, "recall", &["--limit", "1"], "").await)["results"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     assert_eq!(recall(&[" ", "ALPHA"]).await[0]["doc_id"], first.as_str());
     assert_eq!(recall(&["ALPHA", "--meta-only"]).await, json!([]));
     assert_eq!(recall(&["ΒΉΤΑ"]).await[0]["doc_id"], second.as_str());
@@ -196,6 +212,12 @@ async fn invalid_ids_oversized_updates_and_note_parameters_leave_documents_uncha
         .await,
     );
     assert_eq!(files(&documents(&native)).len(), before);
+    // A body that is not UTF-8 is not shown as text, and stays as it was.
+    let body = documents(&native).join(format!("team/{id}/body.md"));
+    std::fs::write(&body, b"\xff\xfe").unwrap();
+    failed(&memory(&native, "get", &["--id", &id], "").await);
+    assert_eq!(std::fs::read(&body).unwrap(), b"\xff\xfe");
+    assert_eq!(files(&documents(&native)).len(), before);
 }
 
 #[tokio::test]
@@ -237,6 +259,18 @@ async fn team_documents_keep_their_creator_and_name_the_last_updater() {
     std::fs::write(&path, meta.to_string()).unwrap();
     update("third").await;
     assert!(get(&native, &id).await["meta"].get("created_by").is_none());
+    // A pinned document stands in the context until it is unpinned.
+    let rule = record(&native, &["--title", "Rule", "--pin"], "standing rule").await;
+    let pinned = |context: Value| {
+        context["pinned"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["doc_id"] == rule.as_str() && p["body"] == "standing rule")
+    };
+    assert!(pinned(context(&native).await));
+    ok(&memory(&native, "update", &["--id", &rule, "--unpin"], "").await);
+    assert!(!pinned(context(&native).await));
 }
 
 #[tokio::test]
@@ -379,6 +413,44 @@ async fn the_digest_merges_every_device_recency_and_follows_use_after_a_clock_ro
     .await);
     assert_ne!(device(&other), device(&native));
     assert_eq!(digest(&context(&native).await)[0], first);
+    // Only JSON files in the recency directory are device records.
+    std::fs::write(recency.join("notes.txt"), "not a record").unwrap();
+    assert_eq!(digest(&context(&native).await)[0], first);
+    // This device's record stays within its bound: the oldest uses go first.
+    let mut uses: Value = serde_json::from_slice(&std::fs::read(&own).unwrap()).unwrap();
+    uses["members"]["aiko"]["oldest"] = json!("2000-01-01T00:00:00.000000Z");
+    let size = |uses: &Value| gb_base::files::dump_shared_json(uses).len();
+    let empty = size(&uses);
+    let filler = |uses: &mut Value, index: usize| {
+        uses["members"]["aiko"][format!("filler-{index:06}")] =
+            json!("2001-01-01T00:00:00.000000Z");
+    };
+    filler(&mut uses, 0);
+    let each = size(&uses) - empty;
+    for index in 1..=(gb_member::memory::MAX_MEMORY_FILE_BYTES - empty) / each {
+        filler(&mut uses, index);
+    }
+    assert!(size(&uses) > gb_member::memory::MAX_MEMORY_FILE_BYTES);
+    std::fs::write(&own, uses.to_string()).unwrap();
+    ok(&memory(&native, "touch", &["--id", &second], "").await);
+    let bounded = std::fs::read(&own).unwrap();
+    assert!(bounded.len() <= gb_member::memory::MAX_MEMORY_FILE_BYTES);
+    let bounded: Value = serde_json::from_slice(&bounded).unwrap();
+    let kept = bounded["members"]["aiko"].as_object().unwrap();
+    assert!(!kept.contains_key("oldest"));
+    assert!(kept.contains_key("filler-000001") && kept.contains_key(&first));
+    assert_eq!(digest(&context(&native).await)[0], second);
+    // Content other than uses that alone exceeds the bound costs the uses.
+    std::fs::write(
+        &own,
+        json!({"members":{"aiko":{&first:"2001-01-01T00:00:00.000000Z"}},
+            "padding":"x".repeat(gb_member::memory::MAX_MEMORY_FILE_BYTES)})
+        .to_string(),
+    )
+    .unwrap();
+    ok(&memory(&native, "touch", &["--id", &second], "").await);
+    let padded: Value = serde_json::from_slice(&std::fs::read(&own).unwrap()).unwrap();
+    assert_eq!(padded["members"]["aiko"], json!({}));
 }
 
 #[tokio::test]

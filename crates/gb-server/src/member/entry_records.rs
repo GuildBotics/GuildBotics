@@ -263,6 +263,48 @@ async fn the_memory_audit_journal_of_a_device_stays_bounded_without_touching_ano
         std::fs::read_to_string(&other).unwrap(),
         "{\"message\":\"keep\"}\n"
     );
+    // A row too large for the journal keeps only what names the action.
+    // Each shared text is cut short, so only a long list of sources makes a
+    // row this large; the document is placed by hand, as a recorded one
+    // cannot be.
+    let huge = native
+        .workspace
+        .join(".guildbotics/state/documents/team/huge");
+    std::fs::create_dir_all(&huge).unwrap();
+    let url = "x".repeat(gb_observability::redaction::MAX_SHARED_TEXT_CHARS);
+    let sources = limit / url.len() + 1;
+    std::fs::write(
+        huge.join("meta.yml"),
+        json!({"title":"Huge","kind":"note",
+            "source":vec![json!({"type":"ticket","url":url}); sources]})
+        .to_string(),
+    )
+    .unwrap();
+    // A bound run's reply has no transport size limit.
+    let run = Run::new(&native, invocation("huge", "command", "command-identity"));
+    let got = run
+        .ok(
+            &[
+                "memory", "get", "--person", "aiko", "--id", "huge", "--team",
+            ],
+            "",
+        )
+        .await;
+    assert_eq!(got["meta"]["source"].as_array().unwrap().len(), sources);
+    let journal = std::fs::read_to_string(&own).unwrap();
+    assert!(journal.len() <= limit, "{}", journal.len());
+    let last: Value = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
+    assert_eq!(last["type"], "memory.get");
+    assert_eq!(
+        last["message"],
+        "memory audit payload omitted because it exceeded the file limit"
+    );
+    assert_eq!(
+        last["attributes"],
+        json!({"memory.action":"get","memory.doc_id":"huge","memory.scope":"team","memory.kind":"note"})
+    );
+    assert_eq!(last["payload"]["truncated"], true);
+    assert!(last["payload"]["original_size_bytes"].as_u64().unwrap() > limit as u64);
 }
 
 #[tokio::test]
@@ -289,6 +331,19 @@ async fn the_context_roster_names_every_member_with_only_the_accounts_it_has() {
         json!({"name":"Hana","person_type":"human"}),
         json!({"is_active":false}),
     );
+    // A member whose type is missing or misspelled has no code host name.
+    member(
+        &native,
+        "mio",
+        json!({"name":"Mio"}),
+        json!({"is_active":true}),
+    );
+    member(
+        &native,
+        "rin",
+        json!({"name":"Rin","person_type":"Agent"}),
+        json!({"is_active":true}),
+    );
     let owner = native.branvil.as_ref().unwrap().owner_name().unwrap();
     let project = native
         .workspace
@@ -311,18 +366,23 @@ async fn the_context_roster_names_every_member_with_only_the_accounts_it_has() {
                 .contains("Boundaries")
         );
         let roster = context["roster"].as_array().unwrap();
-        assert_eq!(roster.len(), 3, "{chat}");
+        assert_eq!(roster.len(), 5, "{chat}");
         let entry = |id: &str| roster.iter().find(|m| m["person_id"] == id).unwrap();
         for (id, kind, account, slack) in [
-            ("aiko", "agent", "aiko", Some("U-AIKO")),
-            ("yuki", "agent", "yuki", Some("U-YUKI")),
-            ("hana", "human", owner.as_str(), None),
+            ("aiko", "agent", Some("aiko"), Some("U-AIKO")),
+            ("yuki", "agent", Some("yuki"), Some("U-YUKI")),
+            ("hana", "human", Some(owner.as_str()), None),
+            ("mio", "", None, None),
+            ("rin", "Agent", None, None),
         ] {
             let services = &entry(id)["services"];
             assert_eq!(entry(id)["person_type"], kind);
             assert_eq!(
-                services["branvil"],
-                json!({"names":[account],"mention":format!("@{account}")})
+                services.get("branvil"),
+                account
+                    .map(|account| json!({"names":[account],"mention":format!("@{account}")}))
+                    .as_ref(),
+                "{id}"
             );
             let expected = match (chat, slack) {
                 ("local", _) => {
@@ -336,7 +396,7 @@ async fn the_context_roster_names_every_member_with_only_the_accounts_it_has() {
             assert_eq!(services.get(chat), expected.as_ref(), "{chat}/{id}");
             assert_eq!(
                 services.as_object().unwrap().len(),
-                1 + usize::from(expected.is_some())
+                usize::from(account.is_some()) + usize::from(expected.is_some())
             );
         }
     }

@@ -1194,6 +1194,27 @@ async fn checks_retry_returns_the_new_job_and_records_only_a_retry_that_happened
         native.branvil.as_ref().unwrap().base_url()
     );
     let job = format!("{jobs}{}", checks[0].attempt_id.as_deref().unwrap());
+    // The failed job uploaded no artifact: the code host names what is missing.
+    let reply = run(
+        &native,
+        &[
+            "pr", "artifact", "download", "--person", "aiko", "--url", &pr, "--name", "report",
+        ],
+        "",
+    )
+    .await;
+    let head = code.pull_view(&pr).await.unwrap().head_sha;
+    assert_eq!(reply["exit_code"], 1, "{reply}");
+    assert_eq!(reply["stdout"], "");
+    let missing = format!("No artifact report of {head} in acme/demo.");
+    assert_eq!(
+        reply["stderr"],
+        message(
+            "en",
+            "integrations.branvil.api.not_found",
+            &[("message", missing.as_str())]
+        )
+    );
     let session = bound(&native, "retry-run", "ticket", &work, false);
     let retry =
         |url: &str| ["checks", "retry", "--person", "aiko", "--job-url", url].map(str::to_owned);

@@ -543,34 +543,31 @@ mod tests {
                     path: " ".into(),
                     ..base.clone()
                 },
-                "review_path",
+                "cli.member.review_path",
             ),
             (
                 ReviewComment {
                     start_line: Some(2),
                     ..base
                 },
-                "review_range",
+                "cli.member.review_range",
             ),
             (
                 ReviewComment {
                     start_side: Some("LEFT".into()),
                     ..ranged.clone()
                 },
-                "review_range_side",
+                "cli.member.review_range_side",
             ),
             (
                 ReviewComment {
                     start_line: Some(5),
                     ..ranged
                 },
-                "review_range_order",
+                "cli.member.review_range_order",
             ),
         ] {
-            assert_eq!(
-                validate_location(&request).unwrap_err().to_string(),
-                format!("cli.member.{key}")
-            );
+            assert_eq!(validate_location(&request).unwrap_err().to_string(), key);
         }
     }
     #[test]

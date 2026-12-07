@@ -87,6 +87,14 @@ enum Fault {
     RmStatus,
     /// `rm` removes the clone's `.git` and then the VM fails.
     PartialRm,
+    /// The next `times` processes with an argument containing `word` exit
+    /// with `code` and print `stdout` without running.
+    Exit {
+        word: &'static str,
+        code: i32,
+        stdout: &'static [u8],
+        times: usize,
+    },
 }
 /// A process the host asked of the VM: its cwd, argv and environment.
 type Launch = (PathBuf, Vec<String>, Vec<(String, String)>);
@@ -135,6 +143,24 @@ impl Vm {
             }
             Some(Fault::Fail(word)) if process.argv.iter().any(|v| v == word) => {
                 return Err(Failure::Runtime(Sentence::Text("injected failure".into())));
+            }
+            Some(Fault::Exit {
+                word,
+                code,
+                stdout,
+                times,
+            }) if process.argv.iter().any(|v| v.contains(word)) => {
+                self.fail((times > 1).then_some(Fault::Exit {
+                    word,
+                    code,
+                    stdout,
+                    times: times - 1,
+                }));
+                return Ok(Output {
+                    code,
+                    stdout: stdout.to_vec(),
+                    stderr: vec![],
+                });
             }
             _ => {}
         }
@@ -421,12 +447,22 @@ impl Entry {
         data: &Value,
         incoming: Option<&[u8]>,
     ) -> (crate::member::Result, Option<Vec<u8>>) {
+        self.exchange_for("push", phase, data, incoming).await
+    }
+    /// One phase of the interactive client's `git <command> --workspace-mode current`.
+    async fn exchange_for(
+        &self,
+        command: &str,
+        phase: Phase,
+        data: &Value,
+        incoming: Option<&[u8]>,
+    ) -> (crate::member::Result, Option<Vec<u8>>) {
         let request = MemberRequest {
             version: "fixture".into(),
             workspace_id: "workspace".into(),
             arguments: [
                 "git",
-                "push",
+                command,
                 "--person",
                 "aiko",
                 "--repo-path",
@@ -799,6 +835,38 @@ async fn published_and_tag_history_remains_reusable_after_remote_deletion() {
     assert_eq!(git(&first, &["rev-parse", "public"]), tag);
 }
 
+#[tokio::test]
+async fn prepare_retries_an_unbundle_missing_prerequisites_once_with_the_whole_history() {
+    let invalid = "capabilities.member_git.invalid_bundle";
+    // The guest's unbundle script exits 3 when the bundle's prerequisites are missing.
+    let script = "git bundle unbundle";
+    for (code, times, unbundles) in [(1, 1, 1), (3, 2, 2), (3, 1, 2)] {
+        // A failed clone is a reuse candidate later, so each case starts afresh.
+        let e = Entry::new().await;
+        e.vm.fail(Some(Fault::Exit {
+            word: script,
+            code,
+            stdout: b"",
+            times,
+        }));
+        let reply = e.prepare_for(manual("one"), REPO, "ticket/1").await;
+        let launches = e.vm.launches();
+        let scripts = launches
+            .iter()
+            .filter(|(_, argv, _)| argv.iter().any(|v| v.contains(script)));
+        assert_eq!(scripts.count(), unbundles, "{code} x{times}");
+        if times == 2 || code != 3 {
+            refused(&reply, invalid, &[]);
+        } else {
+            let path = repo_path(&succeeded(reply));
+            assert_eq!(
+                git(&path, &["rev-parse", "HEAD"]),
+                git(&e.bare, &["rev-parse", "main"])
+            );
+        }
+    }
+}
+
 /// The idle clone `first` of work `one` that preparing `two` again discards.
 async fn discarded_idle_clone(e: &Entry) -> (PathBuf, PathBuf) {
     let first = e.prepare("one", "ticket/1").await;
@@ -923,7 +991,7 @@ async fn unregistered_commit_worktree_push_and_scope_boundaries() {
 }
 
 #[tokio::test]
-async fn detached_and_unprepared_pushes_have_actionable_diagnostics() {
+async fn unverifiable_unborn_detached_and_unprepared_pushes_have_actionable_diagnostics() {
     let e = Entry::new().await;
     refused(
         &e.push("one", &e.seed).await,
@@ -931,12 +999,33 @@ async fn detached_and_unprepared_pushes_have_actionable_diagnostics() {
         &[],
     );
     let path = e.prepare("one", "ticket/1").await;
-    git(&path, &["checkout", "--detach"]);
+    stage(&path, "local\n");
+    succeeded(e.commit("one", &path, "local").await);
+    // The guest answers with a bundle the host cannot verify.
+    e.vm.fail(Some(Fault::Exit {
+        word: "bundle",
+        code: 0,
+        stdout: b"not a bundle",
+        times: 1,
+    }));
     refused(
         &e.push("one", &path).await,
-        "capabilities.member_git.detached",
+        "capabilities.member_git.invalid_bundle",
         &[],
     );
+    let pushed = ["rev-parse", "-q", "--verify", "refs/heads/ticket/1"];
+    assert!(!run_git(&e.bare, &pushed, b"").status.success());
+    git(&path, &["checkout", "-q", "--orphan", "unborn"]);
+    refused(
+        &e.push("one", &path).await,
+        "capabilities.member_git.branch_empty",
+        &[("branch", "unborn")],
+    );
+    git(&path, &["checkout", "-q", "--detach", "ticket/1"]);
+    let detached = "capabilities.member_git.detached";
+    refused(&e.push("one", &path).await, detached, &[]);
+    stage(&path, "detached\n");
+    refused(&e.commit("one", &path, "detached").await, detached, &[]);
 }
 
 #[tokio::test]
@@ -992,9 +1081,37 @@ async fn interactive_exchange_retries_history_and_returns_only_missing_tracking(
         assert_eq!(reply.exit_code, 0, "{}", reply.stderr);
         (serde_json::from_str::<Value>(&reply.stdout).unwrap(), bytes)
     };
+    let fails = |(reply, _): (crate::member::Result, Option<Vec<u8>>), key: &str| {
+        assert_ne!(reply.exit_code, 0);
+        assert_eq!(
+            reply.stderr,
+            format!("Error: {}\n", crate::i18n::t("en", key, &[]))
+        );
+    };
+    // `git commit` records the receipt its client made in the current checkout.
+    let receipt = json!({"repo_path":"/never-open-on-host","branch":"feature",
+        "commit_sha":null,"has_changes":false,"status":"nothing_staged"});
+    let (recorded, _) = succeeds(
+        e.exchange_for("commit", Phase::Record, &receipt, None)
+            .await,
+    );
+    assert_eq!(recorded, receipt);
+    let mut unknown = receipt.clone();
+    unknown["extra"] = true.into();
+    let invalid = "capabilities.member_git.invalid_bundle";
+    fails(
+        e.exchange_for("commit", Phase::Record, &unknown, None)
+            .await,
+        invalid,
+    );
     let (known, bytes) = succeeds(e.exchange(Phase::Known, &metadata, None).await);
     assert!(bytes.is_none());
     assert!(!known["known"].as_array().unwrap().is_empty());
+    let two = json!({"remotes":[remote, remote]});
+    fails(
+        e.exchange(Phase::Known, &two, None).await,
+        "capabilities.member_git.invalid_path",
+    );
     git(&e.seed, &["checkout", "-qb", "feature"]);
     stage(&e.seed, "current\n");
     git(&e.seed, &["commit", "-qm", "current"]);
@@ -1023,9 +1140,19 @@ async fn interactive_exchange_retries_history_and_returns_only_missing_tracking(
     assert_eq!(git(&e.bare, &["rev-parse", "feature"]), head);
     // Only the requested branch leaves the bundle.
     assert_eq!(git(&e.bare, &["tag", "--list"]), "");
-    let mut known = vec![head];
-    known.extend((0..999).map(|n| format!("{n:040x}")));
-    for count in [1, 1000] {
+    // A bundle whose branch is not the declared head is refused.
+    let main = git(&e.bare, &["rev-parse", "main"]);
+    let mut other = metadata.clone();
+    other["head"] = main.clone().into();
+    fails(
+        e.exchange(Phase::Push, &other, Some(&bundle)).await,
+        invalid,
+    );
+    assert_eq!(git(&e.bare, &["rev-parse", "feature"]), head);
+    // The client already holds a commit of every tracking ref from the second.
+    let mut known = vec![head, main];
+    known.extend((0..998).map(|n| format!("{n:040x}")));
+    for count in [1, 2, 1000] {
         metadata["known"] = json!(known[..count]);
         let (_, bytes) = succeeds(e.exchange(Phase::Tracking, &metadata, None).await);
         assert!(bytes.is_none());
@@ -1796,6 +1923,8 @@ async fn resumed_work_keeps_identity_but_records_the_canonical_target_kind() {
         ));
     let record: Value = serde_json::from_slice(&std::fs::read(&record_path).unwrap()).unwrap();
     assert_eq!(record["target"], json!(["pull_request", pr]));
+    // A file an interrupted write left beside the records is not a checkout.
+    std::fs::write(record_path.with_file_name("interrupted.tmp"), "partial").unwrap();
     let mut old = record.clone();
     old["target"] = json!(["ticket", pr]);
     std::fs::write(&record_path, serde_json::to_vec(&old).unwrap()).unwrap();

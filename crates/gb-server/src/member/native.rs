@@ -5392,7 +5392,7 @@ pub(crate) mod tests {
             json!([{"type":"ticket","url":"ticket-url"},{"type":"thread","url":"thread-url"}])
         );
         let result = http(
-            native,
+            native.clone(),
             request(
                 &[
                     "ticket",
@@ -5411,6 +5411,120 @@ pub(crate) mod tests {
         .await;
         assert_eq!(result["plan"]["content_file"], "caller.md");
         assert_eq!(result["plan"]["arguments"][6], "--content-stdin");
+        // The person given by name, inline or after other options, is the
+        // member's ID for the command, never an option value spelled like it.
+        for arguments in [
+            &[
+                "memory",
+                "recall",
+                "--meta-only",
+                "--limit",
+                "5",
+                "--person",
+                "Aiko",
+                "--query",
+                "updated",
+            ][..],
+            &["memory", "recall", "--query", "--person", "--person=Aiko"],
+        ] {
+            let found = command(&native, arguments, "").await["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["doc_id"].clone())
+                .collect::<Vec<_>>();
+            let expected = if arguments.contains(&"updated") {
+                vec![json!(id)]
+            } else {
+                vec![]
+            };
+            assert_eq!(found, expected, "{arguments:?}");
+        }
+        // Help is rendered from the grammar alike for the plan and the run.
+        for (arguments, lines) in [
+            (&["help"][..], &[][..]),
+            (
+                &["--help"],
+                &[
+                    "Usage: guildbotics member [OPTIONS]",
+                    "  memory  Record, recall, and maintain member memory documents.",
+                    "  --workspace <PATH>  Require the server to have this workspace selected",
+                ][..],
+            ),
+            (
+                &["pr", "--help"],
+                &[
+                    "Usage: guildbotics member pr [OPTIONS]",
+                    "  artifact  CI artifact operations.",
+                ],
+            ),
+            (
+                &["memory", "recall", "--help"],
+                &["  --limit <VALUE> [default: 20; 1<=x<=200]  Maximum number of hits."],
+            ),
+            (
+                &["pr", "review-comment", "--help"],
+                &[
+                    "  --start-line <VALUE> [x>=1]  Start line for a multi-line comment. [x\\>=1]",
+                    "  --side <LEFT|RIGHT> [default: RIGHT]  Diff side of the line.",
+                ],
+            ),
+            (
+                &["ticket", "create", "--help"],
+                &[
+                    "  --person <VALUE>  Person ID or name of the member. [required]",
+                    "  --blocked-by <VALUE>  Blocking ticket URL. Repeat for several blockers. (repeatable)",
+                ],
+            ),
+        ] {
+            let run = http(
+                native.clone(),
+                request(arguments, ""),
+                "/-/guildbotics/api/member/run",
+            )
+            .await;
+            assert_eq!(run["exit_code"], 0, "{run}");
+            let stdout = run["stdout"].as_str().unwrap();
+            if arguments == ["help"] {
+                assert_eq!(stdout, gb_member::context::help());
+            } else {
+                for line in lines {
+                    assert!(stdout.lines().any(|l| l == *line), "{line}\n{stdout}");
+                }
+                assert!(stdout.ends_with("  --help  Print help\n"), "{stdout}");
+                let plan = http(
+                    native.clone(),
+                    request(arguments, ""),
+                    "/-/guildbotics/api/member/plan",
+                )
+                .await;
+                assert_eq!(plan["plan"]["result"]["stdout"], stdout);
+            }
+        }
+        // Current-workspace Git is planned for the client with its options.
+        let plan = http(
+            native,
+            request(
+                &[
+                    "git",
+                    "push",
+                    "--person",
+                    "aiko",
+                    "--repo-path",
+                    "/caller/repo",
+                    "--workspace-mode",
+                    "current",
+                ],
+                "",
+            ),
+            "/-/guildbotics/api/member/plan",
+        )
+        .await;
+        assert_eq!(
+            plan["plan"]["git"],
+            json!({"operation":"push","person":"aiko","repo_path":"/caller/repo",
+                "workspace_mode":"current","output_format":"json"})
+        );
     }
     #[tokio::test]
     async fn waiting_recipients_need_patrol_and_fall_back_from_code_to_tickets() {
@@ -6244,6 +6358,226 @@ pub(crate) mod tests {
                 .await;
             assert_eq!(reply.exit_code, 2);
         }
+        // Each refusal names its own reason.
+        let pr_create = [
+            "pr",
+            "create",
+            "--person",
+            "aiko",
+            "--repo",
+            "acme/demo",
+            "--head",
+            "feature",
+            "--title",
+            "title",
+        ];
+        let with = |base: &[&'static str], extra: &[&'static str]| [base, extra].concat();
+        for (args, stdin, key, params) in [
+            (
+                with(&pr_create, &["--content-json", "--content-stdin"]),
+                "not json",
+                "cli.member.public_content_json",
+                &[][..],
+            ),
+            (
+                with(&pr_create, &["--content-json", "--content-stdin"]),
+                r#"{"public_body":"Public"}"#,
+                "cli.member.public_content_pair",
+                &[],
+            ),
+            (
+                with(&pr_create, &["--issue-url", " ", "--content-stdin"]),
+                "body",
+                "cli.member.ticket_links_invalid",
+                &[],
+            ),
+            (
+                vec![
+                    "pr",
+                    "update",
+                    "--person",
+                    "aiko",
+                    "--url",
+                    "url",
+                    "--drop-issue-links",
+                    "--issue-url",
+                    "url",
+                ],
+                "",
+                "cli.member.ticket_links_exclusive",
+                &[],
+            ),
+            (
+                vec![
+                    "git", "prepare", "--person", "aiko", "--branch", "topic", "--pr-url", "url",
+                ],
+                "",
+                "cli.member.prepare_branch_anchor",
+                &[],
+            ),
+            (
+                vec![
+                    "ticket",
+                    "read",
+                    "--person",
+                    "aiko",
+                    "--resource",
+                    "tickets",
+                    "--subject",
+                    "url",
+                    "--params",
+                    "{",
+                ],
+                "",
+                "cli.member.params_invalid",
+                &[],
+            ),
+            (
+                vec![
+                    "pr", "artifact", "download", "--person", "aiko", "--url", "url", "--name", " ",
+                ],
+                "",
+                "cli.member.artifact_name_required",
+                &[],
+            ),
+            (
+                vec![
+                    "ticket",
+                    "create",
+                    "--person",
+                    "aiko",
+                    "--tracker",
+                    "acme/demo",
+                    "--title",
+                    "title",
+                    "--human-approved=yes",
+                ],
+                "",
+                "cli.member.option_flag",
+                &[("option", "--human-approved")],
+            ),
+            (
+                vec!["memory", "recall", "--person", "aiko", "--limit", "0"],
+                "",
+                "cli.member.option_integer",
+                &[("option", "--limit")],
+            ),
+            (
+                vec!["nothing"],
+                "",
+                "cli.member.unknown_command",
+                &[("option", "nothing")],
+            ),
+            // The last person given is the one checked against the member.
+            (
+                vec!["context", "--person", "aiko", "--person", "Aiko"],
+                "",
+                "cli.member.person_mismatch",
+                &[],
+            ),
+            // Completion acts on the run that invoked it; a Hub request has none.
+            (
+                vec![
+                    "task",
+                    "complete",
+                    "--person",
+                    "aiko",
+                    "--status",
+                    "done",
+                    "--content-stdin",
+                ],
+                "summary",
+                "cli.member.run.required_any",
+                &[],
+            ),
+        ] {
+            let result = native
+                .execute(request(&args, stdin), false, None, &out)
+                .await;
+            assert_ne!(result.exit_code, 0, "{args:?}");
+            assert_eq!(result.stdout, "", "{args:?}");
+            assert_eq!(
+                result.stderr,
+                format!("Error: {}\n", crate::i18n::t("en", key, params)),
+                "{args:?}"
+            );
+        }
+        // Only current-workspace Git exchanges phases with the client.
+        let mut phased = request(
+            &[
+                "ticket",
+                "read",
+                "--person",
+                "aiko",
+                "--resource",
+                "tickets",
+                "--subject",
+                "url",
+            ],
+            "",
+        );
+        phased.phase = Some(Phase::Known);
+        let result = native.execute(phased, false, None, &out).await;
+        assert_ne!(result.exit_code, 0);
+        assert_eq!(
+            result.stderr,
+            format!(
+                "Error: {}\n",
+                crate::i18n::t("en", "cli.member.current_requires_exchange", &[])
+            )
+        );
+        // A page larger than a member may read is refused, not cut.
+        let tickets = TicketAgent::new(
+            native.branvil.clone().unwrap(),
+            "acme".into(),
+            "aiko".into(),
+            "Aiko".into(),
+        );
+        let ticket = tickets
+            .create_ticket(branvil::test_support::ticket_request("acme/demo", "Long"))
+            .await
+            .unwrap()
+            .target
+            .url;
+        let long = "x".repeat(250 << 10);
+        for _ in 0..3 {
+            tickets.comment(&ticket, &long, None).await.unwrap();
+        }
+        let result = native
+            .execute(
+                request(
+                    &[
+                        "ticket",
+                        "read",
+                        "--person",
+                        "aiko",
+                        "--resource",
+                        "ticket_comments",
+                        "--subject",
+                        &ticket,
+                    ],
+                    "",
+                ),
+                false,
+                None,
+                &out,
+            )
+            .await;
+        let error = ServiceError::ResponseTooLarge;
+        let params = error.translation_args();
+        let params = params
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(result.exit_code, 1);
+        assert_eq!(result.stdout, "");
+        assert_eq!(
+            result.stderr,
+            format!(
+                "Error: {}\n",
+                crate::i18n::t("en", error.translation_key(), &params)
+            )
+        );
         assert!(
             RunStore::open(&native.workspace)
                 .records()
@@ -6587,7 +6921,11 @@ pub(crate) mod tests {
             "--format",
             "markdown",
         ];
-        let call = handler(args.map(str::to_owned).into(), String::new(), invocation);
+        let call = handler(
+            args.map(str::to_owned).into(),
+            String::new(),
+            invocation.clone(),
+        );
         let relay = async {
             let job = jobs.recv().await.unwrap();
             let mut expected = gb_environment::ENTRY[..3].to_vec();
@@ -6625,6 +6963,109 @@ pub(crate) mod tests {
             owner.attachments_get("acme/demo", id).await.unwrap(),
             ("image/gif".to_owned(), image.to_vec())
         );
+        // The guest helper exits 2 for a file over the limit; any other
+        // failure leaves the file unread.
+        for (code, key) in [
+            (2, "cli.member.attachment_upload_size"),
+            (1, "cli.member.attachment_upload_read"),
+        ] {
+            let call = handler(
+                args.map(str::to_owned).into(),
+                String::new(),
+                invocation.clone(),
+            );
+            let relay = async {
+                let job = jobs.recv().await.unwrap();
+                job.reply
+                    .send(Ok(Output {
+                        code,
+                        stdout: vec![],
+                        stderr: vec![],
+                    }))
+                    .ok()
+                    .unwrap();
+            };
+            let (reply, ()) = tokio::join!(call, relay);
+            assert_ne!(reply.exit_code, 0, "{key}");
+            assert_eq!(reply.stdout, "");
+            assert_eq!(
+                reply.stderr,
+                format!("Error: {}\n", crate::i18n::t("en", key, &[]))
+            );
+        }
+        // A download reaches the guest's destination through the guest's
+        // own extraction, with the attachment's name; its result is the reply.
+        let ticket = owner
+            .tickets_create_ticket(
+                "acme/demo",
+                branvil::test_support::input(
+                    json!({"title":"Attachment", "body":reply.stdout.trim()}),
+                ),
+            )
+            .await
+            .unwrap()
+            .url;
+        let download = [
+            "ticket",
+            "attachment",
+            "download",
+            "--person",
+            "aiko",
+            "--url",
+            ticket.as_str(),
+            "--id",
+            id,
+            "--dest",
+            "screens",
+        ];
+        let failure = || {
+            gb_environment::Failure::Command(gb_environment::Sentence::Key(
+                "capabilities.member_git.guest_start_failed",
+                vec![("reason", "fixture launch failure".into())],
+            ))
+        };
+        for extracted in [true, false] {
+            let call = handler(
+                download.map(str::to_owned).into(),
+                String::new(),
+                invocation.clone(),
+            );
+            let relay = async {
+                let job = jobs.recv().await.unwrap();
+                let mut expected = gb_environment::ENTRY[..3].to_vec();
+                expected.extend([
+                    "guildbotics.guest.artifact_archive",
+                    "screens",
+                    "画面.gif",
+                    id,
+                ]);
+                assert_eq!(job.process.argv, expected);
+                assert_eq!(
+                    job.process.cwd,
+                    gb_environment::guest_path(&native.workspace).unwrap()
+                );
+                assert_eq!(job.process.stdin, image);
+                let output = if extracted {
+                    Ok(Output {
+                        code: 0,
+                        stdout: "screens/画面.gif\n".into(),
+                        stderr: vec![],
+                    })
+                } else {
+                    Err(failure())
+                };
+                job.reply.send(output).ok().unwrap();
+            };
+            let (reply, ()) = tokio::join!(call, relay);
+            if extracted {
+                assert_eq!(reply.exit_code, 0, "{}", reply.stderr);
+                assert_eq!(reply.stdout, "screens/画面.gif\n");
+            } else {
+                assert_eq!(reply.exit_code, 1);
+                assert_eq!(reply.stdout, "");
+                assert_eq!(reply.stderr, crate::i18n::say(failure().sentence(), "en"));
+            }
+        }
     }
 
     #[tokio::test]

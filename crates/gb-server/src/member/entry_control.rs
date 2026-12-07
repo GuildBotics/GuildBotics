@@ -291,6 +291,13 @@ async fn waiting_names_only_members_a_commented_target_reaches() {
         json!({"name":"Hana","person_type":"human"}),
         json!({"is_active":false}),
     );
+    // An active agent that patrols no tickets receives no waiting work.
+    member(
+        &native,
+        "mio",
+        json!({"name":"Mio","person_type":"agent"}),
+        json!({"is_active":true,"routine_commands":[]}),
+    );
     // Each teammate patrols the ready ticket assigned to it.
     let yukis = ticket(&native, "For yuki", Some("yuki")).await;
     let kenjis = ticket(&native, "For kenji", Some("kenji")).await;
@@ -299,6 +306,7 @@ async fn waiting_names_only_members_a_commented_target_reaches() {
         (vec!["yuki", "yuki"], true, None),
         (vec!["yuki", "kenji"], true, None),
         (vec!["ren"], true, Some(("waiting_item", "ren"))),
+        (vec!["mio"], true, Some(("waiting_item", "mio"))),
         (vec!["missing"], true, Some(("waiting_member", "missing"))),
         (vec!["aiko"], true, Some(("waiting_member", "aiko"))),
         (vec!["yuki"], false, Some(("waiting_item", "yuki"))),
@@ -356,6 +364,32 @@ async fn waiting_names_only_members_a_commented_target_reaches() {
             );
         }
     }
+    // Only a run that waits names whom it waits for.
+    let run = Run::new(&native, invocation("wait-done", "command", "source-ticket"));
+    run.ok(&comment(&yukis), "answer").await;
+    refused(
+        &run.complete("task complete", "done", &["--waiting-for", "yuki"], "done")
+            .await,
+        "capabilities.task_runs.waiting_status",
+        &[],
+    );
+    assert!(result(&native, &run).is_none());
+    // Without a code host, the commented ticket alone decides who receives it.
+    let project = native
+        .workspace
+        .join(".guildbotics/config/team/project.yml");
+    let mut config: Value = serde_json::from_slice(&std::fs::read(&project).unwrap()).unwrap();
+    config["services"]["code_hosting_service"]["name"] = "github".into();
+    std::fs::write(&project, config.to_string()).unwrap();
+    let run = Run::new(
+        &native,
+        invocation("wait-tickets", "command", "source-ticket"),
+    );
+    run.ok(&comment(&yukis), "question").await;
+    let answer = ok(&run
+        .complete("task complete", "asking", &["--waiting-for", "yuki"], "q")
+        .await);
+    assert_eq!(answer["waiting_for"], json!(["yuki"]));
 }
 
 #[tokio::test]
@@ -382,6 +416,23 @@ async fn a_recipient_lookup_failure_fails_the_completion_without_recording_it() 
         &[],
     );
     assert!(result(&native, &run).is_none());
+    // A run whose own journal is malformed cannot report its status.
+    std::fs::write(
+        native
+            .workspace
+            .join(".guildbotics/state/task-runs/run/result.json"),
+        "not json",
+    )
+    .unwrap();
+    let mut reader = invocation("run", "command", "source-ticket");
+    reader.access.read_only = true;
+    refused(
+        &Run::new(&native, reader)
+            .call(&["task", "status", "--person", "aiko"], "")
+            .await,
+        "capabilities.task_runs.store_failed",
+        &[],
+    );
 }
 
 #[tokio::test]
@@ -602,6 +653,15 @@ async fn awaiting_checks_records_each_running_pull_request_and_keeps_the_chat_ga
     assert_eq!(evidence(&run.record(&native).unwrap()), ["chat_batch"]);
 
     let main = main_branch(&native, true);
+    let await_checks = ["checks", "await", "--person", "aiko", "--content-stdin"];
+    // With no pull request of its own there is nothing to wait for.
+    let idle = Run::new(&native, invocation("idle", "command", "command-identity"));
+    refused(
+        &idle.call(&await_checks, "summary").await,
+        "cli.member.checks_none",
+        &[],
+    );
+    assert!(self::result(&native, &idle).is_none());
     let run = Run::new(&native, invocation("run", "command", "command-identity"));
     let mut pulls = vec![];
     for branch in ["pending", "ready"] {
@@ -685,6 +745,91 @@ async fn awaiting_checks_records_each_running_pull_request_and_keeps_the_chat_ga
         record.result.as_ref().unwrap().status,
         Completion::AwaitingChecks
     );
+
+    // A ticket run waits for the pull request its push reported, and its
+    // outcome is the ticket work's record.
+    let work = ticket(&native, "Awaited work", None).await;
+    journal(
+        &native,
+        "ticket-wait",
+        "ticket",
+        &[(
+            "git_push",
+            json!({"branch":"pending","pushed":true,"pull_requests":[{"url":pending}]}),
+        )],
+    );
+    let ticket_run = Run::new(&native, invocation("ticket-wait", "ticket", &work));
+    let waited = ticket_run.ok(&await_checks, "summary").await;
+    assert_eq!(waited["status"], "awaiting_checks");
+    assert_eq!(waited["pr_readiness"][0]["url"], pending.as_str());
+    let record = ticket_run.record(&native).unwrap();
+    let work_status = |record: &gb_observability::runs::RunRecord| {
+        record
+            .provider_evidence
+            .iter()
+            .find(|e| e["type"] == "ticket_work")
+            .unwrap()["payload"]["status"]["reason"]
+            .clone()
+    };
+    assert_eq!(work_status(&record), "awaiting_checks");
+    assert_eq!(
+        evidence(&record),
+        ["git_push", "checks_awaited", "ticket_work"]
+    );
+    for status in ["asking", "blocked"] {
+        let run = Run::new(
+            &native,
+            invocation(&format!("ticket-{status}"), "ticket", &work),
+        );
+        run.ok(&comment(&work), "question").await;
+        assert_eq!(
+            ok(&run.complete("task complete", status, DONE, "reason").await)["status"],
+            status
+        );
+        assert_eq!(work_status(&run.record(&native).unwrap()), status);
+    }
+
+    // A failed required check is not awaited: the run must act on it.
+    commit(&native, "failing", Some(&main), "readme", "failing");
+    let failing_run = Run::new(
+        &native,
+        invocation("failing", "command", "command-identity"),
+    );
+    let failing = failing_run
+        .ok(
+            &[
+                "pr",
+                "create",
+                "--person",
+                "aiko",
+                "--repo",
+                "acme/demo",
+                "--head",
+                "failing",
+                "--base",
+                "main",
+                "--title",
+                "failing",
+                "--content-stdin",
+            ],
+            "body",
+        )
+        .await["url"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let head = code(&native, "aiko")
+        .pull_view(&failing)
+        .await
+        .unwrap()
+        .head_sha;
+    check(&native, "failing", &head, Some("failure")).await;
+    refused(
+        &failing_run.call(&await_checks, "summary").await,
+        "cli.member.checks_not_awaitable",
+        &[("blockers", &format!("{failing}: failed"))],
+    );
+    assert!(self::result(&native, &failing_run).is_none());
 }
 
 fn repair(
@@ -1040,5 +1185,163 @@ async fn remaining_work_needs_ticket_work_that_is_done_and_reads_every_linked_pa
             .complete("task complete", "done", &["--work-remains"], "summary")
             .await)["status"],
         "done"
+    );
+}
+
+/// The chat receiver's heartbeat for `C1`, `age` seconds old.
+fn heartbeat(native: &Native, state: &str, age: f64) {
+    let subject = chat_subject();
+    crate::member::chat_updates::Heartbeat::new(&native.workspace)
+        .save(
+            &crate::member::chat_updates::Subject {
+                service: subject.service,
+                channel_id: subject.channel_id,
+                thread_id: subject.thread_id,
+                event_id: subject.event_id,
+                self_user_id: subject.self_user_id,
+            },
+            "aiko",
+            state,
+            chrono::Utc::now().timestamp_millis() as f64 / 1000.0 - age,
+            0.0,
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn chat_updates_deliver_the_threads_queued_input_and_writes_wait_until_it_is_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let native = fixture(temp.path());
+    let updates = ["chat", "updates", "--person", "aiko"];
+    // A Hub request is no chat event's run.
+    refused(
+        &hub(&native, &updates, "").await,
+        "cli.member.chat_updates.invalid_run",
+        &[],
+    );
+    journal(
+        &native,
+        "chat",
+        "chat",
+        &[("chat_batch", json!({"event_ids":["C1:M1"]}))],
+    );
+    let run = chat_run(&native, "chat");
+    let write = comment("https://hub.test/tickets/1");
+    let gated = |reason: &str| {
+        (
+            "cli.member.chat_updates.required",
+            crate::i18n::t("en", &format!("cli.member.chat_updates.{reason}"), &[]),
+        )
+    };
+    // While reception is not ready, updates say why and writes wait.
+    for (state, age, status) in [
+        (None, 0.0, "unavailable"),
+        (Some("catching_up"), 0.0, "catching_up"),
+        (Some("ready"), 60.0, "unavailable"),
+    ] {
+        if let Some(state) = state {
+            heartbeat(&native, state, age);
+        }
+        let answer = run.ok(&updates, "").await;
+        assert_eq!(
+            answer,
+            json!({"run_id":"chat","service":"local","channel_id":"C1","thread_id":"M1",
+                "status":status,"messages":[],
+                "reason":crate::i18n::t("en", &format!("cli.member.chat_updates.{status}"), &[])}),
+            "{state:?}"
+        );
+        let (key, reason) = gated(status);
+        refused(
+            &run.call(&write, "reply").await,
+            key,
+            &[("person", "aiko"), ("reason", &reason)],
+        );
+    }
+    assert_eq!(evidence(&run.record(&native).unwrap()), ["chat_batch"]);
+    // Ready but not yet read: a noop needs no check, a write does.
+    heartbeat(&native, "ready", 0.0);
+    assert_eq!(
+        run.ok(
+            &["chat", "noop", "--person", "aiko", "--content-stdin"],
+            "nothing new"
+        )
+        .await,
+        json!({"service":"local","channel_id":"C1","thread_id":"M1","event_id":"C1:M1",
+            "reason":"nothing new","noop":true})
+    );
+    let (key, reason) = gated("not_checked");
+    refused(
+        &run.call(&write, "reply").await,
+        key,
+        &[("person", "aiko"), ("reason", &reason)],
+    );
+    // Only others' unprocessed, status-free input of the source thread is
+    // delivered, in order; the queue and the cursor are left as they were.
+    let state = native
+        .workspace
+        .join(".guildbotics/state/chat_state/local/aiko");
+    let event = |id: &str, thread: &str, author: &str, second: u32| {
+        json!({"event_id":id,"channel_id":"C1","thread_id":thread,"message_id":id,
+            "occurred_at":format!("2026-11-05T00:00:{second:02}Z"),"author_id":author,"text":id})
+    };
+    let mut early = event("E-early", "M1", "owner", 3);
+    early.as_object_mut().unwrap().remove("channel_id");
+    early["text"] = Value::Null;
+    let mut status = event("E-status", "M1", "owner", 4);
+    status["status"] =
+        json!({"reason":"failed","person_id":"yuki","run_id":"other","subject":"C1:M1"});
+    let queue = state.join("pending_events/C1.json");
+    let mut events = vec![
+        event("E-late", "M1", "owner", 5),
+        early,
+        event("C1:M1", "M1", "owner", 1),
+        event("E-own", "M1", "local-aiko", 2),
+        event("E-other", "M9", "owner", 2),
+        status,
+        event("E-done", "M1", "owner", 2),
+    ];
+    std::fs::create_dir_all(queue.parent().unwrap()).unwrap();
+    std::fs::write(&queue, json!({"events":events}).to_string()).unwrap();
+    std::fs::create_dir_all(state.join("channels")).unwrap();
+    std::fs::write(
+        state.join("channels/C1.json"),
+        json!({"processed_event_ids":["E-done"]}).to_string(),
+    )
+    .unwrap();
+    heartbeat(&native, "ready", 0.0);
+    let answer = run.ok(&updates, "").await;
+    assert_eq!(answer["status"], "new_messages");
+    let messages = answer["messages"].as_array().unwrap();
+    assert_eq!(
+        messages.iter().map(|m| &m["event_id"]).collect::<Vec<_>>(),
+        ["E-early", "E-late"]
+    );
+    assert_eq!(messages[0]["channel_id"], "C1");
+    assert_eq!(messages[0]["text"], "");
+    assert_eq!(run.ok(&updates, "").await["status"], "up_to_date");
+    assert_eq!(
+        std::fs::read_to_string(&queue).unwrap(),
+        json!({"events":events}).to_string()
+    );
+    // Input queued after the last check holds writes back again.
+    events.push(event("E-new", "M1", "owner", 6));
+    std::fs::write(&queue, json!({"events":events}).to_string()).unwrap();
+    heartbeat(&native, "ready", 0.0);
+    let (key, reason) = gated("new_messages");
+    refused(
+        &run.call(&write, "reply").await,
+        key,
+        &[("person", "aiko"), ("reason", &reason)],
+    );
+    // A queue that cannot be read is no proof of no new input.
+    std::fs::write(
+        &queue,
+        json!({"events":[{"event_id":"malformed"}]}).to_string(),
+    )
+    .unwrap();
+    refused(
+        &run.call(&updates, "").await,
+        "cli.member.chat_updates.invalid_queue",
+        &[],
     );
 }
