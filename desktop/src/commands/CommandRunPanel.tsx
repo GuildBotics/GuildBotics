@@ -176,16 +176,12 @@ export function CommandRunPanel(props: CommandRunPanelProps) {
             </Group>
             {props.saveFeedback ??
               (props.runError ? (
-                <Refusal>
-                  <div>{t("commands.runFailed")}</div>
-                  <div>{props.runError}</div>
-                </Refusal>
+                <ErrorMessage message={props.runError} title={t("commands.runFailed")} />
               ) : props.executionStatusError ? (
                 <ErrorMessage error={props.executionStatusError} />
               ) : blockingReason ? (
-                <Refusal>
+                <Refusal title={t("commands.runBlockedTitle")}>
                   <Stack gap="sm">
-                    <Text size="sm">{t("commands.runBlockedTitle")}</Text>
                     <Text size="sm">{blockingReason}</Text>
                     {blockingCode && unsatisfied.length > 0 ? (
                       <UnmetRequirements requirements={unsatisfied} size="sm" />

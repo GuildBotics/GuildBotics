@@ -15,7 +15,7 @@ export function RequiredLabel({ text }: { text: string }) {
   );
 }
 
-export function InfoCallout({ title, children }: { title: string; children: ReactNode }) {
+export function InfoCallout({ title, children }: { title?: string; children: ReactNode }) {
   return (
     <Alert color="warning" icon={<CircleAlert size={18} />} title={title}>
       {children}

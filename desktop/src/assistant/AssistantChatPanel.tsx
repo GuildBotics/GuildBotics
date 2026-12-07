@@ -1,6 +1,6 @@
-import { Refusal } from "../repository/components/common";
 import { Heading } from "../ui/Header";
 import { WorkspaceLink } from "../ui/workspaceLinks";
+import { ErrorMessage } from "../repository/components/common";
 import { Button, Group, ScrollArea, Stack, Text, Textarea } from "@mantine/core";
 import { Send, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -18,7 +18,6 @@ export type AssistantReference = {
 export type AssistantMessage = {
   role: "user" | "assistant";
   content: string;
-  traceId?: string;
   references?: AssistantReference[];
 };
 
@@ -111,18 +110,12 @@ export function AssistantChatPanel({
                       <WorkspaceLink
                         className="assistant-chat-reference"
                         key={reference.traceId}
-                        title={reference.traceId}
                         to={reference.to}
                       >
                         {reference.label}
                       </WorkspaceLink>
                     ))}
                   </Group>
-                ) : null}
-                {message.traceId ? (
-                  <Text c="dimmed" size="xs" title={message.traceId}>
-                    {t(`${namespace}.trace`, { traceId: message.traceId })}
-                  </Text>
                 ) : null}
               </div>
             ))
@@ -143,12 +136,7 @@ export function AssistantChatPanel({
         </Stack>
       </ScrollArea>
 
-      {error ? (
-        <Refusal>
-          <div>{t(`${namespace}.errorTitle`)}</div>
-          {error}
-        </Refusal>
-      ) : null}
+      {error ? <ErrorMessage message={error} title={t(`${namespace}.errorTitle`)} /> : null}
 
       <form onSubmit={submit} className="assistant-chat-form">
         <Textarea

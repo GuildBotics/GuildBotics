@@ -13,13 +13,11 @@ import {
   parseTraceSearch,
   parseTicketQuery,
   recordAttributeRows,
-  ticketChipInfo,
   traceSubtitle,
   traceTitle,
   isTerminalTraceStatus,
   traceStatusColor,
   traceDuration,
-  shortTraceId,
   systemAlertCopy,
   systemAlertSetupTarget,
 } from "./App";
@@ -854,50 +852,6 @@ describe("parseTraceSearch", () => {
   });
 });
 
-describe("ticketChipInfo", () => {
-  it("prefers the url for filtering and labels tickets/PRs", () => {
-    expect(
-      ticketChipInfo({
-        "target.label": "#42",
-        "target.url": "https://github.com/o/r/issues/42",
-        "target.kind": "ticket",
-      }),
-    ).toEqual({
-      label: "#42",
-      key: "target.url",
-      value: "https://github.com/o/r/issues/42",
-      url: "https://github.com/o/r/issues/42",
-    });
-    expect(ticketChipInfo({ "target.label": "#7", "target.kind": "pull_request" })).toEqual({
-      label: "PR #7",
-      key: "target.label",
-      value: "#7",
-      url: "",
-    });
-  });
-
-  it("shows the label the service gives the item", () => {
-    expect(
-      ticketChipInfo({
-        "target.label": "T-1",
-        "target.url": "local://tickets/acme/team/demo/T-1",
-        "target.kind": "ticket",
-      }),
-    ).toMatchObject({ label: "T-1", key: "target.url" });
-    expect(ticketChipInfo({ "target.label": "!3", "target.kind": "pull_request" })).toEqual({
-      label: "PR !3",
-      key: "target.label",
-      value: "!3",
-      url: "",
-    });
-  });
-
-  it("returns null when there is no github attribute", () => {
-    expect(ticketChipInfo({})).toBeNull();
-    expect(ticketChipInfo({ service_run_id: "x" })).toBeNull();
-  });
-});
-
 describe("traceStatusColor", () => {
   it("maps statuses to colors", () => {
     expect(traceStatusColor("success")).toBe("success");
@@ -924,16 +878,6 @@ describe("isTerminalTraceStatus", () => {
     expect(isTerminalTraceStatus("awaiting_checks")).toBe(true);
     expect(isTerminalTraceStatus("running")).toBe(false);
     expect(isTerminalTraceStatus("info")).toBe(false);
-  });
-});
-
-describe("shortTraceId", () => {
-  it("keeps short ids unchanged", () => {
-    expect(shortTraceId("trace-1")).toBe("trace-1");
-  });
-
-  it("abbreviates long ids keeping the head and tail", () => {
-    expect(shortTraceId("9926d6da8a844dd8a39a2fc686ba9d36")).toBe("9926d6da…ba9d36");
   });
 });
 
@@ -1042,10 +986,10 @@ describe("traceTitle / traceSubtitle", () => {
     expect(traceSubtitle(trace)).toBe("workflows/demo");
   });
 
-  it("falls back to the command, then the trace id, without a subtitle", () => {
+  it("falls back to the command without a subtitle", () => {
     expect(traceTitle({ ...base, title: "", command: "workflows/demo" })).toBe("workflows/demo");
     expect(traceSubtitle({ ...base, title: "", command: "workflows/demo" })).toBe("");
-    expect(traceTitle({ ...base, title: "", command: "" })).toBe("trace-1");
+    expect(traceTitle({ ...base, title: "", command: "" })).toBe("");
     expect(traceSubtitle({ ...base, title: "workflows/demo", command: "workflows/demo" })).toBe("");
   });
 });

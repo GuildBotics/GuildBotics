@@ -412,7 +412,6 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
           response,
           t("commands.authoringProposal.ready", { count: response.changes.length }),
         ),
-        traceId: response.trace_id,
       });
     },
   });
@@ -450,7 +449,6 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
                     count: proposal.response.changes.length,
                   }),
                 ),
-                traceId: proposal.response.trace_id,
               },
             ],
             [authoringPerson ?? "", primary.id].join(":"),
@@ -669,12 +667,7 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
     if (saveFailure?.source !== source || !detail || !dirty) return null;
     const { error } = saveFailure;
     if (!(error instanceof ApiRequestError && error.code === "command_file_changed")) {
-      return (
-        <Refusal>
-          <div>{t("commands.saveErrorTitle")}</div>
-          <div>{error.message}</div>
-        </Refusal>
-      );
+      return <ErrorMessage error={error} title={t("commands.saveErrorTitle")} />;
     }
     return (
       <InfoCallout title={t("commands.conflictTitle")}>
@@ -1028,8 +1021,7 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
             {t("commands.deleteConfirmBody", { command: detail?.command ?? "" })}
           </Text>
           {deleteMutation.error ? (
-            <Refusal>
-              <div>{t("commands.deleteErrorTitle")}</div>
+            <Refusal title={t("commands.deleteErrorTitle")}>
               {deleteMutation.error instanceof ApiRequestError &&
               deleteMutation.error.code === "command_file_changed"
                 ? t("commands.deleteConflictBody")
@@ -1239,10 +1231,7 @@ function CreateCommandDialog({
         )}
         {method === "ai" && !aiAvailable ? <Refusal>{t("commands.noMembersBody")}</Refusal> : null}
         {errorMessage && !(method === "ai" && aiResponse?.action === "propose_changes") ? (
-          <Refusal>
-            <div>{t("commands.createErrorTitle")}</div>
-            {errorMessage}
-          </Refusal>
+          <ErrorMessage message={errorMessage} title={t("commands.createErrorTitle")} />
         ) : null}
         <Group justify="flex-end">
           <Button variant="default" disabled={pending} onClick={onClose}>

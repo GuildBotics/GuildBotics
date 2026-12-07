@@ -8,6 +8,7 @@ import {
   Person,
   Notice,
   Refusal,
+  ReferenceBadge,
   shownName,
   StateBadge,
   Time,
@@ -17,12 +18,10 @@ import { InfoCallout } from "./ui/formParts";
 import { AppShell, useSidebarCompact } from "./ui/AppShell";
 import {
   ActionIcon,
-  Anchor,
   Box,
   Button,
   Card,
   CopyButton,
-  Divider,
   Drawer,
   Group,
   Modal,
@@ -135,7 +134,7 @@ import { RepositoryPage } from "./repository/App";
 import { RepositoryAlertBands } from "./repository/components/RepositoryAlertBands";
 import { AlertBand } from "./ui/AlertBand";
 import { WorkspaceSelect } from "./repository/components/Sidebar";
-import { href, parseRoute } from "./repository/router/routes";
+import { href, parseRoute, routeOfUrl } from "./repository/router/routes";
 import { useCurrentWorkspace } from "./repository/workspace";
 import { WorkspaceNavLink } from "./ui/workspaceLinks";
 import { ChangeStreamLost } from "./repository/query/events";
@@ -1160,6 +1159,7 @@ function DiagnosticsPage() {
       next.delete("tab");
     } else {
       next.set("tab", tab);
+      next.delete("assist");
     }
     setSearchParams(next);
   };
@@ -1168,18 +1168,14 @@ function DiagnosticsPage() {
       <Header
         title={t("diagnostics.title")}
         action={
-          <Button
-            leftSection={<Sparkles size={15} />}
-            variant="default"
+          <AskAssistantButton
             onClick={() => {
               const next = new URLSearchParams(searchParams);
               next.set("tab", "executions");
-              next.set("assist", "1");
+              next.set("assist", "global");
               setSearchParams(next);
             }}
-          >
-            {t("diagnostics.troubleshooting.open")}
-          </Button>
+          />
         }
       />
       <Tabs className="diagnostics-tabs" value={activeTab} onChange={changeDiagnosticsTab}>
@@ -1215,6 +1211,31 @@ function diagnosticsTabFromSearch(value: string | null): DiagnosticsTab {
   return value && DIAGNOSTICS_TABS.has(value as DiagnosticsTab)
     ? (value as DiagnosticsTab)
     : "executions";
+}
+
+function AskAssistantButton({ onClick, label }: { onClick: () => void; label?: string }) {
+  const { t } = useTranslation();
+  return (
+    <Button
+      size="compact-xs"
+      variant="default"
+      leftSection={<Sparkles size={14} aria-hidden />}
+      aria-label={label}
+      onClick={onClick}
+    >
+      {t("diagnostics.troubleshooting.open")}
+    </Button>
+  );
+}
+
+function DeveloperDetails({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
+  return (
+    <details className="exec-record-disclosure">
+      <summary>{t("diagnostics.executions.developer.title")}</summary>
+      {children}
+    </details>
+  );
 }
 
 function memoryFocusFromSearch(searchParams: URLSearchParams): MemoryEventFocus {
@@ -1571,7 +1592,9 @@ function MemoryEventsPanel({
           )}
         </div>
         <div className="diagnostics-detail">
-          {selectedEvent ? <MemoryEventDetail event={selectedEvent} members={members} /> : null}
+          {selectedEvent ? (
+            <MemoryEventDetail key={selectedKey} event={selectedEvent} members={members} />
+          ) : null}
         </div>
       </div>
     </Card>
@@ -1586,19 +1609,13 @@ function MemoryEventDetail({
   members: DiagnosticsMember[];
 }) {
   const { t } = useTranslation();
-  const sourceText = memorySourceSummary(event.source);
   const rows = (
     [
-      [t("diagnostics.memory.fields.docId"), event.doc_id],
       [t("diagnostics.memory.fields.scope"), memoryScopeLabel(t, event.scope)],
       [
         t("diagnostics.memory.fields.kind"),
         event.kind && t(`diagnostics.memory.kinds.${event.kind}`, { defaultValue: event.kind }),
       ],
-      [t("diagnostics.memory.fields.path"), event.path],
-      [t("diagnostics.memory.fields.trace"), event.trace_id ?? ""],
-      [t("diagnostics.memory.fields.run"), event.run_id],
-      [t("diagnostics.memory.fields.taskRun"), event.task_run_id],
       [t("diagnostics.memory.fields.changed"), event.changed_fields.join(", ")],
       [t("diagnostics.memory.fields.queryKeywords"), event.query_keywords.join(", ")],
       [
@@ -1609,9 +1626,15 @@ function MemoryEventDetail({
         t("diagnostics.memory.fields.duration"),
         event.duration_ms === null ? "" : formatDuration(t, event.duration_ms),
       ],
-      [t("diagnostics.memory.fields.source"), sourceText],
     ] as [string, string][]
   ).filter(([, value]) => value);
+  const developerRows = [
+    [t("diagnostics.memory.fields.docId"), event.doc_id],
+    [t("diagnostics.memory.fields.path"), event.path],
+    [t("diagnostics.memory.fields.trace"), event.trace_id ?? ""],
+    [t("diagnostics.memory.fields.run"), event.run_id],
+    [t("diagnostics.memory.fields.taskRun"), event.task_run_id],
+  ].filter(([, value]) => value);
   return (
     <Stack gap="sm">
       <Header
@@ -1621,13 +1644,15 @@ function MemoryEventDetail({
         badge={<StateBadge>{memoryActionLabel(t, event.action)}</StateBadge>}
         description={event.summary}
         meta={
-          <Group gap="sm">
-            <DiagnosticsPerson id={event.person_id} members={members} />
-            <Time value={event.timestamp} />
-          </Group>
+          <Stack gap="xs">
+            <Group gap="sm">
+              <DiagnosticsPerson id={event.person_id} members={members} />
+              <Time value={event.timestamp} />
+            </Group>
+            <MemorySourceReferences source={event.source} />
+          </Stack>
         }
       />
-      <Divider />
       {event.body_preview ? (
         <div className="memory-preview">
           <Heading order={5}>{t("diagnostics.memory.bodyPreview")}</Heading>
@@ -1635,20 +1660,84 @@ function MemoryEventDetail({
         </div>
       ) : null}
       {rows.length > 0 ? (
-        <dl className="exec-record-meta memory-meta">
+        <dl className="exec-record-meta">
           {rows.map(([label, value]) => (
             <FragmentRow key={label} label={label} value={value} />
           ))}
         </dl>
       ) : null}
-      {event.source.length > 0 ? (
-        <details className="exec-record-raw">
-          <summary>{t("diagnostics.memory.rawSource")}</summary>
-          <pre className="command-output">{JSON.stringify(event.source, null, 2)}</pre>
-        </details>
+      {developerRows.length > 0 || event.source.length > 0 ? (
+        <DeveloperDetails>
+          <dl className="exec-record-meta">
+            {developerRows.map(([label, value]) => (
+              <FragmentRow key={label} label={label} value={value} />
+            ))}
+          </dl>
+          {event.source.length > 0 ? (
+            <details className="exec-record-disclosure">
+              <summary>{t("diagnostics.memory.rawSource")}</summary>
+              <pre className="command-output">{JSON.stringify(event.source, null, 2)}</pre>
+            </details>
+          ) : null}
+        </DeveloperDetails>
       ) : null}
     </Stack>
   );
+}
+
+function MemorySourceReferences({ source }: { source: unknown }) {
+  const { t } = useTranslation();
+  if (!Array.isArray(source)) return null;
+  const references = new Map<string, string>();
+  const uses = new Map<string, number>();
+  for (const entry of source) {
+    if (!entry || typeof entry !== "object") continue;
+    const { url, type } = entry as Record<string, unknown>;
+    if (typeof url !== "string" || !url.trim() || references.has(url)) continue;
+    const reference = memorySourceLabel(t, url, type);
+    const number = (uses.get(reference) ?? 0) + 1;
+    uses.set(reference, number);
+    references.set(
+      url,
+      number > 1 ? t("diagnostics.memory.repeatedSource", { reference, number }) : reference,
+    );
+  }
+  if (references.size === 0) return null;
+
+  const label = t("diagnostics.memory.fields.source");
+  return (
+    <Group gap="xxs" role="group" aria-label={label}>
+      <Text span c="dimmed" size="xs">
+        {label}
+      </Text>
+      {Array.from(references, ([url, reference]) => (
+        <ReferenceBadge key={url} url={url} reference={reference} />
+      ))}
+    </Group>
+  );
+}
+
+function memorySourceLabel(t: TFunction, url: string, type: unknown): string {
+  const route = routeOfUrl(url);
+  if (route?.name === "ticket") return `${route.repo} #${route.key}`;
+  if (route?.name === "pull") return `${route.repo} !${route.number}`;
+  if (type === "channel") return t("diagnostics.memory.sourceChannel");
+  if (type === "thread") return t("diagnostics.memory.sourceThread");
+
+  const pull = type === "pr" || type === "pull_request";
+  if (!pull && type !== "ticket" && type !== "issue") {
+    return t("diagnostics.memory.fields.source");
+  }
+
+  const kind = t(pull ? "diagnostics.executions.pullRequest" : "diagnostics.executions.ticket");
+  // URLs may include comment fragments or query parameters. Keep the full
+  // destination in the link and show only the repository and item path.
+  try {
+    const target = new URL(url);
+    return target.host ? `${kind} ${target.host}${target.pathname}` : kind;
+  } catch {
+    return kind;
+  }
 }
 
 /** The single right-edge panel of the executions view. */
@@ -1701,7 +1790,10 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
   // fighting over the same strip.
   const [rightPanel, setRightPanel] = useState<RightPanel>(null);
   const drawerRecord = rightPanel?.kind === "record" ? rightPanel.record : null;
-  const assistantOpen = searchParams.get("assist") === "1";
+  const assistantScope = searchParams.get("assist");
+  const assistantOpen =
+    (assistantScope === "1" || assistantScope === "global" || assistantScope === "record") &&
+    diagnosticsTabFromSearch(searchParams.get("tab")) === "executions";
   const isGlobal = !isComposite && selectedTraceId === GLOBAL_TRACE_ID;
 
   // A record handed to the assistant outlives the drawer it came from, so the
@@ -1710,7 +1802,7 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
   const setAssistantOpen = (open: boolean, record: TraceRecord | null = null) => {
     const next = new URLSearchParams(searchParams);
     if (open) {
-      next.set("assist", "1");
+      next.set("assist", record ? "record" : "1");
       setAssistantRecord(record);
       setRightPanel(null);
     } else {
@@ -1754,13 +1846,6 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
     refetchInterval: isComposite ? 5000 : false,
   });
   const traceItems = useMemo(() => traces.data?.traces ?? [], [traces.data]);
-  const traceLabel = useCallback(
-    (traceId: string) => {
-      const trace = traceItems.find((item) => item.trace_id === traceId);
-      return trace ? traceTitle(trace) : shortTraceId(traceId);
-    },
-    [traceItems],
-  );
   const compositeSummary = useMemo(
     () => compositeTraceSummary(compositeDetail.data ?? [], compositeTraceIds, t),
     [compositeDetail.data, compositeTraceIds, t],
@@ -1773,6 +1858,16 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
       traceItems.find((trace) => trace.trace_id === selectedTraceId) ?? detail.data?.summary ?? null
     );
   }, [isComposite, compositeSummary, traceItems, selectedTraceId, detail.data]);
+  const traceLabel = useCallback(
+    (traceId: string) => {
+      const trace =
+        selectedSummary?.trace_id === traceId
+          ? selectedSummary
+          : traceItems.find((item) => item.trace_id === traceId);
+      return trace ? traceTitle(trace) : "";
+    },
+    [selectedSummary, traceItems],
+  );
   const selectedRunner = (detail.data?.summary ?? selectedSummary)?.runner;
   const selectedRunners = isComposite
     ? [
@@ -1786,26 +1881,28 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
       ? [selectedRunner]
       : [];
 
-  const troubleshootingFocus = useMemo<TroubleshootingFocus>(
-    () => ({
-      view: isGlobal ? "global" : "trace",
-      trace_id: isGlobal ? "" : (selectedTraceId ?? ""),
-      source: source === "all" ? "" : source,
-      person_id: personId === "all" ? "" : personId,
-      query: query.trim(),
-      ...recordFocus(assistantRecord),
-    }),
-    [isGlobal, selectedTraceId, source, personId, query, assistantRecord],
-  );
-  const troubleshootingFocusLabel = assistantRecord
+  const focusedRecord = assistantScope === "record" ? assistantRecord : null;
+  const assistantTraceId =
+    assistantScope === "global"
+      ? ""
+      : (focusedRecord?.trace_id ?? (isGlobal ? "" : (selectedTraceId ?? "")));
+  const troubleshootingFocus: TroubleshootingFocus = {
+    view: assistantTraceId ? "trace" : "global",
+    trace_id: assistantTraceId,
+    source: source === "all" ? "" : source,
+    person_id: personId === "all" ? "" : personId,
+    query: query.trim(),
+    ...recordFocus(focusedRecord),
+  };
+  const troubleshootingFocusLabel = focusedRecord
     ? t("diagnostics.troubleshooting.focusRecord", {
-        record: diagnosticsRecordLabel(t, assistantRecord),
+        record: diagnosticsRecordLabel(t, focusedRecord),
       })
-    : isGlobal
-      ? t("diagnostics.troubleshooting.focusGlobal")
-      : t("diagnostics.troubleshooting.focusTrace", {
-          command: selectedSummary?.command || traceLabel(selectedTraceId ?? ""),
-        });
+    : assistantTraceId
+      ? t("diagnostics.troubleshooting.focusTrace", {
+          command: traceLabel(assistantTraceId) || t("diagnostics.executions.untitled"),
+        })
+      : t("diagnostics.troubleshooting.focusGlobal");
 
   // The API returns records oldest-first; show them newest-first so a live
   // (polling) trace surfaces new records at the top without scrolling, matching
@@ -1815,7 +1912,6 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
     : (detail.data?.records ?? []);
   const hasMemoryRecords =
     !isComposite && timelineRecords.some((record) => record.kind === "memory");
-  const selectedTarget = selectedSummary ? ticketChipInfo(selectedSummary.attributes) : null;
   const detailQuery = isComposite ? compositeDetail : detail;
 
   // Selecting a different execution resets its per-trace UI state (record
@@ -1824,6 +1920,7 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
     const next = new URLSearchParams(searchParams);
     next.set("tab", "executions");
     next.delete("trace_ids");
+    if (assistantOpen) next.set("assist", "1");
     if (traceId === GLOBAL_TRACE_ID) {
       next.delete("trace_id");
     } else {
@@ -1992,19 +2089,12 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
             <div className="empty-row">{t("diagnostics.executions.empty")}</div>
           ) : (
             traceItems.map((trace) => {
-              const target = ticketChipInfo(trace.attributes);
-              const title =
-                traceTitle(trace) === trace.trace_id
-                  ? t("diagnostics.executions.untitled")
-                  : traceTitle(trace);
+              const title = traceTitle(trace) || t("diagnostics.executions.untitled");
               const subtitle = traceSubtitle(trace);
               return (
-                <button
-                  type="button"
+                <div
                   key={trace.trace_id}
-                  className="list-row diagnostics-item"
-                  aria-pressed={trace.trace_id === selectedTraceId}
-                  onClick={() => selectTrace(trace.trace_id)}
+                  className="list-row diagnostics-item diagnostics-execution-row"
                 >
                   <span className="diagnostics-execution-badges">
                     <span>
@@ -2014,15 +2104,21 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
                       <StateBadge>{traceSourceLabel(t, trace.source || "unknown")}</StateBadge>
                     </span>
                     <span>
-                      {target && <StateBadge title={target.label}>{target.label}</StateBadge>}
+                      <TraceTargetReference attributes={trace.attributes} />
                     </span>
                     <Text span className="list-line" c="dimmed" size="xs">
                       <Time value={trace.updated_at} timeOnly />
                     </Text>
                   </span>
-                  <span className="list-line" title={title}>
+                  <button
+                    type="button"
+                    className="list-line diagnostics-execution-select"
+                    title={title}
+                    aria-pressed={trace.trace_id === selectedTraceId}
+                    onClick={() => selectTrace(trace.trace_id)}
+                  >
                     {title}
-                  </span>
+                  </button>
                   <Text span className="list-line" c="dimmed" size="xs" title={subtitle}>
                     {subtitle}
                   </Text>
@@ -2032,7 +2128,7 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
                       {trace.runner ? executionPlace(trace.runner) : null}
                     </Text>
                   </span>
-                </button>
+                </div>
               );
             })
           )}
@@ -2072,21 +2168,15 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
                 <Header
                   order={4}
                   grow
-                  title={
-                    traceTitle(selectedSummary) === selectedSummary.trace_id
-                      ? t("diagnostics.executions.untitled")
-                      : traceTitle(selectedSummary)
-                  }
+                  title={traceTitle(selectedSummary) || t("diagnostics.executions.untitled")}
                   description={traceSubtitle(selectedSummary)}
                   action={
-                    <Button
-                      size="compact-xs"
-                      variant="default"
-                      leftSection={<Sparkles size={13} />}
-                      onClick={() => setAssistantOpen(true)}
-                    >
-                      {t("diagnostics.troubleshooting.openForTrace")}
-                    </Button>
+                    isComposite ? null : (
+                      <AskAssistantButton
+                        label={t("diagnostics.troubleshooting.openForTrace")}
+                        onClick={() => setAssistantOpen(true)}
+                      />
+                    )
                   }
                 />
                 <Group gap="xs">
@@ -2096,57 +2186,19 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
                       ? t("diagnostics.executions.compositeBadge")
                       : traceSourceLabel(t, selectedSummary.source || "unknown")}
                   </StateBadge>
-                  {selectedTarget?.url ? (
-                    <Anchor href={selectedTarget.url} size="sm">
-                      {selectedTarget.label}
-                    </Anchor>
-                  ) : selectedTarget ? (
-                    <Text size="sm">{selectedTarget.label}</Text>
-                  ) : null}
+                  <TraceTargetReference attributes={selectedSummary.attributes} />
                   {hasMemoryRecords ? (
-                    <Anchor
+                    <Button
                       component={WorkspaceNavLink}
-                      size="sm"
+                      size="compact-xs"
+                      variant="default"
                       to={traceMemoryUrl(searchParams, selectedSummary.trace_id)}
                     >
                       {t("diagnostics.tabs.memory")}
-                    </Anchor>
+                    </Button>
                   ) : null}
                 </Group>
                 <Group className="exec-summary-meta" gap="xs">
-                  <span className="exec-summary-id">
-                    {t("diagnostics.executions.meta.trace")}
-                    {isComposite ? (
-                      <span>{compositeTraceIds.length}</span>
-                    ) : (
-                      <>
-                        <code title={selectedSummary.trace_id}>
-                          {shortTraceId(selectedSummary.trace_id)}
-                        </code>
-                        <CopyButton value={selectedSummary.trace_id} timeout={1500}>
-                          {({ copied, copy }) => {
-                            const label = t(
-                              copied
-                                ? "diagnostics.executions.copied"
-                                : "diagnostics.executions.copy",
-                            );
-                            return (
-                              <Tooltip label={label} withArrow>
-                                <ActionIcon
-                                  aria-label={label}
-                                  size="sm"
-                                  color={copied ? "success" : "neutral"}
-                                  onClick={copy}
-                                >
-                                  {copied ? <CheckCircle2 size={14} /> : <Copy size={14} />}
-                                </ActionIcon>
-                              </Tooltip>
-                            );
-                          }}
-                        </CopyButton>
-                      </>
-                    )}
-                  </span>
                   <DiagnosticsPerson id={selectedSummary.person_id} members={members} />
                   <span>
                     {t("diagnostics.executions.meta.started")}{" "}
@@ -2174,6 +2226,41 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
                     </Text>
                   ) : null}
                 </Group>
+                {!isComposite ? (
+                  <DeveloperDetails key={selectedSummary.trace_id}>
+                    <dl className="exec-record-meta">
+                      <FragmentRow
+                        label={t("diagnostics.executions.developer.traceId")}
+                        value={
+                          <span className="exec-summary-id">
+                            <code>{selectedSummary.trace_id}</code>
+                            <CopyButton value={selectedSummary.trace_id} timeout={1500}>
+                              {({ copied, copy }) => {
+                                const label = t(
+                                  copied
+                                    ? "diagnostics.executions.copied"
+                                    : "diagnostics.executions.copy",
+                                );
+                                return (
+                                  <Tooltip label={label} withArrow>
+                                    <ActionIcon
+                                      aria-label={label}
+                                      size="sm"
+                                      color={copied ? "success" : "neutral"}
+                                      onClick={copy}
+                                    >
+                                      {copied ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                                    </ActionIcon>
+                                  </Tooltip>
+                                );
+                              }}
+                            </CopyButton>
+                          </span>
+                        }
+                      />
+                    </dl>
+                  </DeveloperDetails>
+                ) : null}
               </div>
               <RunFiles
                 traceId={selectedSummary.trace_id}
@@ -2293,7 +2380,7 @@ function ExecTimeline({
               w={{ base: "100%", xs: 330 }}
               maw="100%"
               data={Array.from(scopes, ([value, { scope, record }]) => {
-                const message = tracePresentationMessage(t, record.presentation).trimStart();
+                const message = diagnosticsRecordMessage(t, record).trimStart();
                 const preview = message.match(/^.{1,96}/u)?.[0].trimEnd();
                 const kind = t(`diagnostics.executions.recordScope.${scope.kind}`);
                 return {
@@ -2361,18 +2448,13 @@ function ExecTimeline({
               <span>
                 {record.presentation.effort ? (
                   <StateBadge>
-                    {t("diagnostics.executions.effort", {
-                      level: t(
-                        `diagnostics.executions.effortLevels.${record.presentation.effort}`,
-                        {
-                          defaultValue: record.presentation.effort,
-                        },
-                      ),
+                    {t(`diagnostics.executions.effortLevels.${record.presentation.effort}`, {
+                      defaultValue: record.presentation.effort,
                     })}
                   </StateBadge>
                 ) : null}
               </span>
-              <span className="list-line">{tracePresentationMessage(t, record.presentation)}</span>
+              <span className="list-line">{diagnosticsRecordMessage(t, record)}</span>
               <span aria-hidden>›</span>
             </button>
           ))
@@ -2390,6 +2472,12 @@ function diagnosticsRecordLabel(t: TFunction, record: TraceRecord) {
     return t("diagnostics.tabs.memory");
   }
   return tracePresentationLabel(t, record.presentation);
+}
+
+function diagnosticsRecordMessage(t: TFunction, record: TraceRecord) {
+  // The lifecycle label describes the event; its session ID or path is raw metadata.
+  if (["system.started", "system.finished", "session.pointer"].includes(record.type)) return "";
+  return tracePresentationMessage(t, record.presentation);
 }
 
 function RecordBadge({ record }: { record: TraceRecord }) {
@@ -2438,8 +2526,9 @@ function TraceRecordDetail({
   onAskAssistant?: () => void;
 }) {
   const { t } = useTranslation();
-  const message = tracePresentationMessage(t, record.presentation);
+  const message = diagnosticsRecordMessage(t, record);
   const payload = record.payload ?? {};
+  const attributes = record.attributes ?? {};
   const metaEntries = (
     [
       [t("diagnostics.executions.developer.traceId"), record.trace_id ?? ""],
@@ -2461,10 +2550,10 @@ function TraceRecordDetail({
       ],
       [t("diagnostics.executions.developer.command"), record.command],
       [t("diagnostics.executions.developer.workflow"), record.workflow],
+      ...recordAttributeRows(t, attributes),
     ] as [string, ReactNode][]
   ).filter(([, value]) => value);
-  const hasAttributes = Object.keys(record.attributes ?? {}).length > 0;
-  const attributeRows = recordAttributeRows(t, record.attributes ?? {});
+  const hasAttributes = Object.keys(attributes).length > 0;
   const hasPayload = Object.keys(payload).length > 0;
   return (
     <Stack gap="sm">
@@ -2473,73 +2562,65 @@ function TraceRecordDetail({
           <Group gap="xs">
             <RecordBadge record={record} />
             {record.source ? <StateBadge>{traceSourceLabel(t, record.source)}</StateBadge> : null}
+            <TraceTargetReference attributes={attributes} />
             <Text span c="dimmed" size="xs">
               <Time value={record.timestamp} />
             </Text>
           </Group>
-          <CopyButton value={message} timeout={1500}>
-            {({ copied, copy }) => (
-              <Button
-                size="xs"
-                variant="default"
-                leftSection={copied ? <CheckCircle2 size={14} /> : <Copy size={14} />}
-                onClick={copy}
-              >
-                {copied
-                  ? t("diagnostics.executions.messageCopied")
-                  : t("diagnostics.executions.copyMessage")}
-              </Button>
-            )}
-          </CopyButton>
+          {message ? (
+            <CopyButton value={message} timeout={1500}>
+              {({ copied, copy }) => (
+                <Button
+                  size="xs"
+                  variant="default"
+                  leftSection={copied ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                  onClick={copy}
+                >
+                  {copied
+                    ? t("diagnostics.executions.messageCopied")
+                    : t("diagnostics.executions.copyMessage")}
+                </Button>
+              )}
+            </CopyButton>
+          ) : null}
         </div>
-        <Text className="exec-record-message" size="sm">
-          {message || "—"}
-        </Text>
-      </div>
-      <Group gap="xs">
-        {onAskAssistant ? (
-          <Button
-            radius="xl"
-            size="xs"
-            variant="default"
-            leftSection={<Sparkles size={14} />}
-            onClick={onAskAssistant}
-          >
-            {t("diagnostics.troubleshooting.openForRecord")}
-          </Button>
+        {message ? (
+          <Text className="exec-record-message" size="sm">
+            {message}
+          </Text>
         ) : null}
-      </Group>
-      {hasAttributes ? (
-        <div className="exec-record-section">
-          <Heading order={5}>{t("diagnostics.executions.attributes")}</Heading>
-          {attributeRows.length > 0 ? (
-            <dl className="exec-record-meta exec-record-attribute-list">
-              {attributeRows.map(([label, value]) => (
+      </div>
+      {record.kind === "memory" ? <MemorySourceReferences source={payload.source} /> : null}
+      {onAskAssistant ? (
+        <Group>
+          <AskAssistantButton
+            label={t("diagnostics.troubleshooting.openForRecord")}
+            onClick={onAskAssistant}
+          />
+        </Group>
+      ) : null}
+      {metaEntries.length > 0 || hasAttributes || hasPayload ? (
+        <DeveloperDetails>
+          <Stack gap="sm">
+            <dl className="exec-record-meta">
+              {metaEntries.map(([label, value]) => (
                 <FragmentRow key={label} label={label} value={value} />
               ))}
             </dl>
-          ) : null}
-          <details className="exec-record-raw">
-            <summary>{t("diagnostics.executions.rawAttributes")}</summary>
-            <pre className="command-output">{JSON.stringify(record.attributes, null, 2)}</pre>
-          </details>
-        </div>
-      ) : null}
-      {hasPayload ? (
-        <div className="exec-record-section">
-          <Heading order={5}>{t("diagnostics.executions.payload")}</Heading>
-          <pre className="command-output">{JSON.stringify(payload, null, 2)}</pre>
-        </div>
-      ) : null}
-      {metaEntries.length > 0 ? (
-        <details className="exec-record-developer">
-          <summary>{t("diagnostics.executions.developer.title")}</summary>
-          <dl className="exec-record-meta">
-            {metaEntries.map(([label, value]) => (
-              <FragmentRow key={label} label={label} value={value} />
-            ))}
-          </dl>
-        </details>
+            {hasAttributes ? (
+              <details className="exec-record-disclosure">
+                <summary>{t("diagnostics.executions.rawAttributes")}</summary>
+                <pre className="command-output">{JSON.stringify(attributes, null, 2)}</pre>
+              </details>
+            ) : null}
+            {hasPayload ? (
+              <details className="exec-record-disclosure">
+                <summary>{t("diagnostics.executions.payload")}</summary>
+                <pre className="command-output">{JSON.stringify(payload, null, 2)}</pre>
+              </details>
+            ) : null}
+          </Stack>
+        </DeveloperDetails>
       ) : null}
     </Stack>
   );
@@ -2641,6 +2722,7 @@ function traceMemoryUrl(searchParams: URLSearchParams, traceId: string): string 
   const next = new URLSearchParams(searchParams);
   clearMemoryFocusSearchParams(next);
   next.set("tab", "memory");
+  next.delete("assist");
   next.set("memory_trace_id", traceId);
   return `/diagnostics?${next.toString()}`;
 }
@@ -2682,17 +2764,6 @@ function memoryEventTimestampValue(event: MemoryEvent): number {
   return Number.isNaN(value) ? Number.NEGATIVE_INFINITY : value;
 }
 
-function memorySourceSummary(source: Array<Record<string, unknown>>): string {
-  return source
-    .map((entry) =>
-      [entry.type, entry.url, entry.channel_id, entry.thread_ts]
-        .filter((value): value is string => typeof value === "string" && Boolean(value))
-        .join(": "),
-    )
-    .filter(Boolean)
-    .join(" / ");
-}
-
 export type AttrFilter = { key: string; value: string; label: string };
 
 type TraceSearch = { query: string; attrFilter: AttrFilter | null };
@@ -2700,30 +2771,26 @@ type TraceSearch = { query: string; attrFilter: AttrFilter | null };
 // The backend resolves one title per trace (its work target first); the
 // command it ran drops to a subtitle when the title says something else.
 export function traceTitle(trace: TraceSummary): string {
-  return trace.title || trace.command || trace.trace_id;
+  return trace.title || trace.command;
 }
 
 export function traceSubtitle(trace: TraceSummary): string {
   return trace.title && trace.command && trace.command !== trace.title ? trace.command : "";
 }
 
-// Derive the ticket/PR chip from a trace's attributes: the label its service
-// shows it by. Prefers the URL (globally unique) for exact filtering; falls
-// back to the label.
-export function ticketChipInfo(
-  attributes: Record<string, unknown>,
-): { label: string; key: string; value: string; url: string } | null {
+function TraceTargetReference({ attributes }: { attributes: Record<string, unknown> }) {
+  const { t } = useTranslation();
   const reference =
     typeof attributes["target.label"] === "string" ? attributes["target.label"] : "";
   const url = typeof attributes["target.url"] === "string" ? attributes["target.url"] : "";
-  if (!reference && !url) {
-    return null;
-  }
-  const prefix = attributes["target.kind"] === "pull_request" ? "PR" : "";
-  const label = [prefix, reference].filter(Boolean).join(" ");
-  return url
-    ? { label, key: "target.url", value: url, url }
-    : { label, key: "target.label", value: reference, url: "" };
+  if (!reference && !url) return null;
+  const pull = attributes["target.kind"] === "pull_request";
+  const label = reference
+    ? pull && !reference.startsWith("!")
+      ? `PR ${reference}`
+      : reference
+    : t(pull ? "diagnostics.executions.pullRequest" : "diagnostics.executions.ticket");
+  return <ReferenceBadge url={url} reference={label} />;
 }
 
 // Turn a target URL or short reference into an exact structured filter.
@@ -2784,10 +2851,6 @@ function isTicketSearchToken(token: string, singleToken: boolean): boolean {
     /^!\d+$/.test(token) ||
     (singleToken && /^\d+$/.test(token))
   );
-}
-
-export function shortTraceId(id: string): string {
-  return id.length > 16 ? `${id.slice(0, 8)}…${id.slice(-6)}` : id;
 }
 
 export function traceDuration(
@@ -3077,7 +3140,6 @@ function RuntimeDebugSettings() {
             checked={enabled}
             disabled={runtimeDebugMutation.isPending || !runtimeDebug.data}
             aria-label={t("diagnostics.runtimeDebug.title")}
-            label={t(enabled ? "diagnostics.runtimeDebug.on" : "diagnostics.runtimeDebug.off")}
             onChange={(event) => runtimeDebugMutation.mutate(event.currentTarget.checked)}
           />
         }
