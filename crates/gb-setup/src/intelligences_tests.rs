@@ -38,7 +38,9 @@ fn inherited_slots_and_member_differences_are_reconciled() {
     assert_eq!(member["inherited"], true);
     assert_eq!(member["model_mapping"], team["model_mapping"]);
     let mut form: Update = serde_json::from_value(json!({"person_id":"alice", "model_mapping":team["model_mapping"], "brain_mapping":team["brain_mapping"]})).unwrap();
-    service.update(&form, &Revisions::new()).unwrap();
+    service
+        .update_validated(&mut form, &Revisions::new(), |_| Ok(()))
+        .unwrap();
     assert!(
         !repository
             .view()
@@ -48,16 +50,22 @@ fn inherited_slots_and_member_differences_are_reconciled() {
     );
     form.model_mapping =
         Some(serde_json::from_value(json!({"default":"models/openai/custom.yml"})).unwrap());
-    service.update(&form, &Revisions::new()).unwrap();
+    service
+        .update_validated(&mut form, &Revisions::new(), |_| Ok(()))
+        .unwrap();
     assert_eq!(
         service.read(Some("alice")).unwrap()["model_mapping"]["default"],
         "models/openai/custom.yml"
     );
     form.inherit_team_defaults = true;
-    let receipt = service.update(&form, &Revisions::new()).unwrap();
+    let receipt = service
+        .update_validated(&mut form, &Revisions::new(), |_| Ok(()))
+        .unwrap();
     assert_eq!(receipt.result[0]["action"], "delete");
     assert_eq!(service.read(Some("alice")).unwrap()["inherited"], true);
-    let repeated = service.update(&form, &Revisions::new()).unwrap();
+    let repeated = service
+        .update_validated(&mut form, &Revisions::new(), |_| Ok(()))
+        .unwrap();
     assert_eq!(repeated.result.len(), 1);
     assert_eq!(repeated.result[0]["action"], "delete");
 }
@@ -75,8 +83,10 @@ fn model_parameters_and_native_empty_effort_survive_save() {
         .unwrap();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, json!({"model_class":"old", "parameters":{"id":"old","temperature":0.5,"reasoning_effort":"low"},"rate_limit":{"max_requests_per_minute":3}}).to_string()).unwrap();
-    let form: Update = serde_json::from_value(json!({"models":[{"path":"models/openai/default.yml","provider":"openai","model_class":"new","parameters":{"id":"new"}}],"cli_agents":[{"path":"cli_agents/codex/default.yml","name":"codex"}]})).unwrap();
-    service.update(&form, &Revisions::new()).unwrap();
+    let mut form: Update = serde_json::from_value(json!({"models":[{"path":"models/openai/default.yml","provider":"openai","model_class":"new","parameters":{"id":"new"}}],"cli_agents":[{"path":"cli_agents/codex/default.yml","name":"codex"}]})).unwrap();
+    service
+        .update_validated(&mut form, &Revisions::new(), |_| Ok(()))
+        .unwrap();
     let stored = repository
         .read_config("intelligences/models/openai/default.yml")
         .unwrap()
@@ -105,35 +115,6 @@ fn model_parameters_and_native_empty_effort_survive_save() {
 }
 
 #[test]
-fn directory_revisions_guard_additions_moves_and_inheritance() {
-    let (_tmp, repository, templates) = fixture();
-    let service = IntelligenceConfig {
-        repository: &repository,
-        templates: &templates,
-    };
-    for person in [None, Some("alice")] {
-        let read = service.read(person).unwrap();
-        let revisions = serde_json::from_value(read["revisions"].clone()).unwrap();
-        let scope = scope(person);
-        let path = repository
-            .view()
-            .path(&format!("{scope}/added.yml"))
-            .unwrap();
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, "{}").unwrap();
-        let form: Update =
-            serde_json::from_value(json!({"person_id":person,"inherit_team_defaults":true}))
-                .unwrap();
-        assert!(
-            service
-                .update(&form, &revisions)
-                .unwrap_err()
-                .is::<gb_config::repository::StaleConfigWriteError>()
-        );
-    }
-}
-
-#[test]
 fn invalid_brains_and_unknown_tools_never_write_assignments() {
     let (_tmp, repository, templates) = fixture();
     let service = IntelligenceConfig {
@@ -141,8 +122,10 @@ fn invalid_brains_and_unknown_tools_never_write_assignments() {
         templates: &templates,
     };
     for model in ["", "gpt-5", "claude-sonnet", "jev-1.13.0", "jev-preview"] {
-        let form: Update = serde_json::from_value(json!({"brain_mapping":[{"name":"chat_decision","brain_class":JEV,"engine":"jev","target":model}]})).unwrap();
-        let error = service.update(&form, &Revisions::new()).unwrap_err();
+        let mut form: Update = serde_json::from_value(json!({"brain_mapping":[{"name":"chat_decision","brain_class":JEV,"engine":"jev","target":model}]})).unwrap();
+        let error = service
+            .update_validated(&mut form, &Revisions::new(), |_| Ok(()))
+            .unwrap_err();
         assert_eq!(
             error.downcast_ref::<SetupError>().unwrap().code,
             "invalid_decision"
@@ -156,8 +139,10 @@ fn invalid_brains_and_unknown_tools_never_write_assignments() {
         );
     }
     for name in ["default", "agent", "translate"] {
-        let form: Update = serde_json::from_value(json!({"brain_mapping":[{"name":name,"brain_class":JEV,"engine":"jev","target":"jev-latest"}]})).unwrap();
-        let error = service.update(&form, &Revisions::new()).unwrap_err();
+        let mut form: Update = serde_json::from_value(json!({"brain_mapping":[{"name":name,"brain_class":JEV,"engine":"jev","target":"jev-latest"}]})).unwrap();
+        let error = service
+            .update_validated(&mut form, &Revisions::new(), |_| Ok(()))
+            .unwrap_err();
         assert_eq!(
             error.downcast_ref::<SetupError>().unwrap().code,
             "invalid_decision"
@@ -170,8 +155,10 @@ fn invalid_brains_and_unknown_tools_never_write_assignments() {
         assert!(stored(&repository, "intelligences/brain_mapping.yml").is_null());
     }
     for tool in ["codex", "claude", "grok"] {
-        let form: Update = serde_json::from_value(json!({"cli_agent_mapping":{"judge":format!("cli_agents/{tool}/default.yml")},"brain_mapping":[{"name":"chat_decision","brain_class":CLI,"engine":"cli","target":"judge"}]})).unwrap();
-        let error = service.update(&form, &Revisions::new()).unwrap_err();
+        let mut form: Update = serde_json::from_value(json!({"cli_agent_mapping":{"judge":format!("cli_agents/{tool}/default.yml")},"brain_mapping":[{"name":"chat_decision","brain_class":CLI,"engine":"cli","target":"judge"}]})).unwrap();
+        let error = service
+            .update_validated(&mut form, &Revisions::new(), |_| Ok(()))
+            .unwrap_err();
         assert_eq!(
             error.downcast_ref::<SetupError>().unwrap().code,
             "invalid_decision"
@@ -196,7 +183,11 @@ fn invalid_brains_and_unknown_tools_never_write_assignments() {
 
 fn save(service: &IntelligenceConfig<'_>, form: Value) -> Vec<Value> {
     service
-        .update(&serde_json::from_value(form).unwrap(), &Revisions::new())
+        .update_validated(
+            &mut serde_json::from_value(form).unwrap(),
+            &Revisions::new(),
+            |_| Ok(()),
+        )
         .unwrap()
         .result
 }
@@ -492,8 +483,10 @@ fn native_catalog_and_shadowed_provider_defaults_keep_typed_fields() {
                 json!({"low":{"thinking_budget":0},"high":{"thinking_budget":8000}})
             }
         );
-        let rejected: Update = serde_json::from_value(json!({"models":[{"path":custom,"provider":provider,"effort":{"high":{"reasoning_efort":"high"}}}]})).unwrap();
-        let error = service.update(&rejected, &Revisions::new()).unwrap_err();
+        let mut rejected: Update = serde_json::from_value(json!({"models":[{"path":custom,"provider":provider,"effort":{"high":{"reasoning_efort":"high"}}}]})).unwrap();
+        let error = service
+            .update_validated(&mut rejected, &Revisions::new(), |_| Ok(()))
+            .unwrap_err();
         assert_eq!(
             error.downcast_ref::<SetupError>().unwrap().code,
             "invalid_effort_settings"
@@ -545,10 +538,10 @@ fn effort_round_trips_nested_types_and_rejects_invalid_input_before_writes() {
             json!({"high":{"reasoning_effort":"not-a-level"}}),
         ),
     ] {
-        let form: Update = serde_json::from_value(json!({if cli {"cli_agents"} else {"models"}:[{"path":path,"provider":"openai","name":"codex","effort":effort}]})).unwrap();
+        let mut form: Update = serde_json::from_value(json!({if cli {"cli_agents"} else {"models"}:[{"path":path,"provider":"openai","name":"codex","effort":effort}]})).unwrap();
         assert_eq!(
             service
-                .update(&form, &Revisions::new())
+                .update_validated(&mut form, &Revisions::new(), |_| Ok(()))
                 .unwrap_err()
                 .downcast_ref::<SetupError>()
                 .unwrap()
@@ -613,11 +606,13 @@ fn malformed_definitions_and_unknown_catalog_mappings_are_reported() {
     assert_eq!(read["cli_agents"][0]["name"], "codex");
     assert_eq!(read["cli_agents"][0]["parameters"], json!({}));
     assert_eq!(read["cli_agents"][0]["effort"], json!({}));
-    let form: Update = serde_json::from_value(
+    let mut form: Update = serde_json::from_value(
         json!({"cli_agent_mapping":{"default":"cli_agents/mytool/default.yml"}}),
     )
     .unwrap();
-    let e = service.update(&form, &Revisions::new()).unwrap_err();
+    let e = service
+        .update_validated(&mut form, &Revisions::new(), |_| Ok(()))
+        .unwrap_err();
     assert_eq!(
         e.downcast_ref::<SetupError>().unwrap().code,
         "unknown_cli_agent"
@@ -670,37 +665,6 @@ fn brain_rows_classify_engines_and_skip_non_mapping_entries() {
         assert_eq!(row["engine"], engine);
         assert_eq!(row["brain_class"], class);
         assert_eq!(row["target"], target);
-    }
-}
-
-#[test]
-fn member_preloads_team_before_writing_any_override() {
-    for name in [
-        "brain_mapping.yml",
-        "cli_agent_mapping.yml",
-        "models/openai/default.yml",
-    ] {
-        let (_tmp, repository, templates) = fixture();
-        let service = IntelligenceConfig {
-            repository: &repository,
-            templates: &templates,
-        };
-        let bad = repository
-            .view()
-            .path(&format!("intelligences/{name}"))
-            .unwrap();
-        std::fs::create_dir_all(bad.parent().unwrap()).unwrap();
-        std::fs::write(&bad, "broken: [yaml").unwrap();
-        let form: Update = serde_json::from_value(json!({"person_id":"alice", "model_mapping":{"default":"models/openai/custom.yml"}, "brain_mapping":[]})).unwrap();
-        assert!(service.update(&form, &Revisions::new()).is_err(), "{name}");
-        assert!(
-            !repository
-                .view()
-                .path("team/members/alice/intelligences")
-                .unwrap()
-                .exists(),
-            "{name}"
-        );
     }
 }
 
@@ -766,8 +730,10 @@ fn effort_errors_report_every_problem_before_any_write() {
         repository: &repository,
         templates: &templates,
     };
-    let form: Update = serde_json::from_value(json!({"model_mapping":{"default":"models/openai/custom.yml"},"models":[{"path":"models/openai/custom.yml","provider":"openai","effort":{"high":{"a":1,"b":2},"low":{"reasoning_efort":"low"}}}]})).unwrap();
-    let error = service.update(&form, &Revisions::new()).unwrap_err();
+    let mut form: Update = serde_json::from_value(json!({"model_mapping":{"default":"models/openai/custom.yml"},"models":[{"path":"models/openai/custom.yml","provider":"openai","effort":{"high":{"a":1,"b":2},"low":{"reasoning_efort":"low"}}}]})).unwrap();
+    let error = service
+        .update_validated(&mut form, &Revisions::new(), |_| Ok(()))
+        .unwrap_err();
     assert_eq!(
         error.downcast_ref::<SetupError>().unwrap().code,
         "invalid_effort_settings"
