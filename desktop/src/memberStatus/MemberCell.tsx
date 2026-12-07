@@ -29,13 +29,13 @@ type Member = TeamSummary["members"][number];
 export function MemberCell({
   member,
   observedLimit,
-  pullRequestError,
+  ticketLoadError,
   otherWork,
   children,
 }: {
   member: Member;
   observedLimit?: MemberRateLimit;
-  pullRequestError?: string;
+  ticketLoadError?: string;
   otherWork: ReactNode[];
   children: ReactNode;
 }) {
@@ -135,7 +135,7 @@ export function MemberCell({
                   {agent}
                 </Text>
               )}
-              {pullRequestError && <ErrorMessage message={pullRequestError} />}
+              {ticketLoadError && <ErrorMessage message={ticketLoadError} />}
               {limit && (
                 <div>
                   <StateBadge tone="warning">{status}</StateBadge>

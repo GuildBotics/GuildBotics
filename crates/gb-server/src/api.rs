@@ -451,8 +451,8 @@ routes!(
     (
         OwnerSession,
         get,
-        "/service/member-pull-requests",
-        crate::service_runtime::member_pull_requests
+        "/service/member-ticket-load",
+        crate::service_runtime::member_ticket_load
     ),
     (
         OwnerSession,

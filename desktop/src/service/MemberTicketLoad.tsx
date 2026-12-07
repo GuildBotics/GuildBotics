@@ -1,29 +1,25 @@
 import { Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import {
-  getMemberPullRequests,
-  type MemberPullRequests,
-  type RuntimeUnitStatus,
-} from "../api/client";
+import { getMemberTicketLoad, type MemberTicketLoads, type RuntimeUnitStatus } from "../api/client";
 import { Loading, StateBadge } from "../repository/components/common";
 
-export function useMemberPullRequestLoad(scheduler: RuntimeUnitStatus | undefined) {
+export function useMemberTicketLoad(scheduler: RuntimeUnitStatus | undefined) {
   const { i18n } = useTranslation();
   return useQuery({
-    queryKey: ["memberPullRequests", scheduler?.started_at, i18n.language],
-    queryFn: getMemberPullRequests,
+    queryKey: ["memberTicketLoad", scheduler?.started_at, i18n.language],
+    queryFn: getMemberTicketLoad,
     enabled: scheduler?.state === "running",
     refetchInterval: 5000,
   });
 }
 
-export function MemberPullRequestLoad({
+export function MemberTicketLoad({
   load,
   loading,
   placeholder,
 }: {
-  load?: MemberPullRequests[string];
+  load?: MemberTicketLoads[string];
   loading?: boolean;
   placeholder?: string;
 }) {
@@ -32,16 +28,16 @@ export function MemberPullRequestLoad({
   if (!load || "error" in load) {
     return (
       <Text size="xs" c="dimmed">
-        {placeholder ?? t("service.pullRequestUnavailable")}
+        {placeholder ?? t("service.ticketCountUnavailable")}
       </Text>
     );
   }
 
   return (
     <Stack gap={4} align="flex-start">
-      <Text size="sm">{t("service.pullRequestLoad", load)}</Text>
+      <Text size="sm">{t("service.ticketLoad", load)}</Text>
       <StateBadge tone={load.deferred ? "warning" : "neutral"}>
-        {t(load.deferred ? "service.pullRequestDeferred" : "service.pullRequestAvailable")}
+        {t(load.deferred ? "service.ticketStartDeferred" : "service.ticketStartAvailable")}
       </StateBadge>
     </Stack>
   );

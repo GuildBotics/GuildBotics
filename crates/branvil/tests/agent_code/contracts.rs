@@ -50,13 +50,6 @@ pub async fn code_contract(service: &CodeAgent, repository: &str, head_branch: &
         .await
         .unwrap();
     assert!(pr.created);
-    assert!(
-        service
-            .authored_open_pull_requests()
-            .await
-            .unwrap()
-            .contains(&pr.written.target.url)
-    );
     let again = service
         .create_pull_request(request(head_branch))
         .await
@@ -346,15 +339,6 @@ pub async fn code_contract(service: &CodeAgent, repository: &str, head_branch: &
     converted.sort();
     assert_eq!(converted, [false, true]);
     assert!(!service.convert_pull_request_to_draft(url).await.unwrap());
-    let counted = service.authored_open_pull_requests().await.unwrap();
-    let detail = service
-        .read(Resource::PullRequests, url, None, "")
-        .await
-        .unwrap();
-    assert_eq!(
-        counted.contains(&url.to_owned()),
-        detail.items()[0]["state"] == "open"
-    );
     assert_eq!(
         service
             .read(Resource::PullRequests, url, None, "")
@@ -476,15 +460,6 @@ pub async fn code_closed_contract(service: &CodeAgent, url: &str) {
         .unwrap();
     assert_eq!(p.items()[0]["state"], "closed");
     assert!(!service.convert_pull_request_to_draft(url).await.unwrap());
-    let counted = service.authored_open_pull_requests().await.unwrap();
-    let detail = service
-        .read(Resource::PullRequests, url, None, "")
-        .await
-        .unwrap();
-    assert_eq!(
-        counted.contains(&url.to_owned()),
-        detail.items()[0]["state"] == "open"
-    );
 }
 /// Run as a different member from the PR author. Both restored providers support these verdicts.
 /// `author` opened the PR at `url`; `service` acts as another actor on it.
@@ -493,13 +468,6 @@ pub async fn code_other_actor_contract(author: &CodeAgent, service: &CodeAgent, 
         .read(Resource::PullRequests, url, None, "")
         .await
         .unwrap();
-    assert!(
-        !service
-            .authored_open_pull_requests()
-            .await
-            .unwrap()
-            .contains(&url.to_owned())
-    );
     let head = p.items()[0]["head_sha"].as_str().unwrap();
     let feedback = || async {
         let read = author
@@ -817,69 +785,6 @@ pub async fn code_link_population(
             code.linked_tickets(&pr.written.target.url).await.unwrap(),
             initial
         );
-        assert!(
-            code.authored_open_pull_requests()
-                .await
-                .unwrap()
-                .contains(&pr.written.target.url)
-        );
-        for ancestor in [false, true] {
-            tickets
-                .update_ticket(
-                    &second,
-                    UpdateTicket {
-                        interactive: Some(true),
-                        ..Default::default()
-                    },
-                )
-                .await
-                .unwrap();
-            tickets
-                .update_ticket(
-                    &first,
-                    UpdateTicket {
-                        interactive: Some(!ancestor),
-                        parent: ancestor.then(|| second.clone()),
-                        ..Default::default()
-                    },
-                )
-                .await
-                .unwrap();
-            assert!(
-                !code
-                    .authored_open_pull_requests()
-                    .await
-                    .unwrap()
-                    .contains(&pr.written.target.url)
-            );
-            tickets
-                .update_ticket(
-                    &first,
-                    UpdateTicket {
-                        interactive: Some(false),
-                        parent: Some(String::new()),
-                        ..Default::default()
-                    },
-                )
-                .await
-                .unwrap();
-            tickets
-                .update_ticket(
-                    &second,
-                    UpdateTicket {
-                        interactive: Some(false),
-                        ..Default::default()
-                    },
-                )
-                .await
-                .unwrap();
-            assert!(
-                code.authored_open_pull_requests()
-                    .await
-                    .unwrap()
-                    .contains(&pr.written.target.url)
-            );
-        }
         let mut first_state = "closed";
         let mut second_state = if i == 0 { "closed" } else { "open" };
         match i {
@@ -1149,9 +1054,6 @@ pub async fn code_open_order_contract(
         "fixture must cross Branvil's page boundary"
     );
     let expected = created.into_iter().rev().collect::<Vec<_>>();
-    let mut authored = expected.clone();
-    authored.sort();
-    assert_eq!(code.authored_open_pull_requests().await.unwrap(), authored);
     assert_eq!(
         code.open_pull_requests(repository, head).await.unwrap(),
         expected

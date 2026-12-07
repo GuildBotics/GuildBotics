@@ -24,7 +24,7 @@ import { useWorkspaceRepos } from "../repository/query/hooks";
 import { keys } from "../repository/query/keys";
 import { Link, ServiceLink } from "../repository/router/Router";
 import { href, routeOfUrl } from "../repository/router/routes";
-import { MemberPullRequestLoad, useMemberPullRequestLoad } from "../service/MemberPullRequestLoad";
+import { MemberTicketLoad, useMemberTicketLoad } from "../service/MemberTicketLoad";
 import { tracePresentationLabel } from "../tracePresentation";
 import { Header } from "../ui/Header";
 import { WorkspaceLink } from "../ui/workspaceLinks";
@@ -52,8 +52,8 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
   });
   const scheduler = useQuery({ queryKey: ["scheduler"], queryFn: getSchedulerStatus });
   const schedulerRunning = scheduler.data?.scheduler.state === "running";
-  const pullRequests = useMemberPullRequestLoad(scheduler.data?.scheduler);
-  const pullRequestError = scheduler.error ?? (schedulerRunning ? pullRequests.error : null);
+  const ticketLoads = useMemberTicketLoad(scheduler.data?.scheduler);
+  const ticketLoadError = scheduler.error ?? (schedulerRunning ? ticketLoads.error : null);
   const cards = useQuery({
     queryKey: [...keys.cards(workspace ?? "", "open"), "in_progress"],
     queryFn: () => workspaces.cards(workspace ?? "", "open", "in_progress"),
@@ -76,7 +76,7 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
             <span role="columnheader">{t("memberStatus.member")}</span>
             <span role="columnheader">{t("memberStatus.running")}</span>
             <span role="columnheader">{t("memberStatus.tickets")}</span>
-            <span role="columnheader">{t("memberStatus.pullRequests")}</span>
+            <span role="columnheader">{t("memberStatus.ticketLoad")}</span>
           </div>
           {error ? (
             <ListMessage>
@@ -99,25 +99,25 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
               const activeTicket =
                 latest && assigned.find((card) => workTargetsTicket(latest, card));
               const load =
-                schedulerRunning && !pullRequestError
-                  ? pullRequests.data?.[member.person_id]
+                schedulerRunning && !ticketLoadError
+                  ? ticketLoads.data?.[member.person_id]
                   : undefined;
-              const loadError = pullRequestError
-                ? t("service.pullRequestsLoadError") + " " + errorText(pullRequestError, t)
+              const loadError = ticketLoadError
+                ? t("service.ticketLoadsError") + " " + errorText(ticketLoadError, t)
                 : load && "error" in load
-                  ? t("service.pullRequestCountError") + " " + load.error
+                  ? t("service.ticketCountError") + " " + load.error
                   : undefined;
               const loadingLoad =
-                scheduler.isPending || (schedulerRunning && pullRequests.isPending);
+                scheduler.isPending || (schedulerRunning && ticketLoads.isPending);
               const placeholder =
-                !schedulerRunning && !pullRequestError
-                  ? t("service.pullRequestWhileRunning")
+                !schedulerRunning && !ticketLoadError
+                  ? t("service.ticketLoadWhileRunning")
                   : undefined;
               return (
                 <MemberCell
                   key={member.person_id}
                   member={member}
-                  pullRequestError={loadError}
+                  ticketLoadError={loadError}
                   observedLimit={status.data?.rate_limits[member.person_id]}
                   otherWork={other.map((work) => (
                     <ActiveWork
@@ -158,11 +158,7 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
                     />
                   </div>
                   <div role="cell">
-                    <MemberPullRequestLoad
-                      load={load}
-                      loading={loadingLoad}
-                      placeholder={placeholder}
-                    />
+                    <MemberTicketLoad load={load} loading={loadingLoad} placeholder={placeholder} />
                   </div>
                 </MemberCell>
               );

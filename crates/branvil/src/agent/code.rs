@@ -612,56 +612,6 @@ impl CodeAgent {
     pub fn repository_from_remote(&self, url: &str) -> Option<String> {
         Self::repository_for_remote(self.data(), url)
     }
-    pub fn authored_open_pull_requests(&self) -> ServiceFuture<'_, Vec<String>> {
-        Box::pin(async {
-            self.fault("authored_open_pull_requests", "").await?;
-            let _open = self.data().guard().map_err(|e| error(e, "authored_open"))?;
-            let me = fold(self.person_id());
-            self.member().await?;
-            let base = self.data().base_url().to_owned();
-            let scope = self.write_scope().clone();
-            self.data()
-                .app
-                .store
-                .read(move |rd| {
-                    use crate::{
-                        model::Pull,
-                        store::{self, Rd},
-                    };
-                    let mut out = Vec::new();
-                    for (key, n) in rd.prefix_raw(store::IX_OPEN_PULLS, &[], None, usize::MAX)? {
-                        let parts = store::decode_key(&key, "sss")
-                            .ok_or_else(|| crate::api::AppError::internal("bad open pull index"))?;
-                        let repo = crate::domain::repo_by_id(rd, parts[0].s())?;
-                        if scope.authorize(&repo.path).is_err() {
-                            continue;
-                        }
-                        let number = String::from_utf8_lossy(&n)
-                            .parse()
-                            .map_err(crate::api::AppError::internal)?;
-                        if let Some(pull) =
-                            rd.get::<Pull>(store::PULLS, &Pull::key(&repo.id, number))?
-                            && pull.state == "open"
-                            && fold(&pull.author) == me
-                            && !crate::domain::pulls::interactive(rd, &pull)?
-                            && !crate::domain::pulls::collects_child_tickets(rd, &repo, &pull)?
-                        {
-                            out.push(crate::util::item_url(
-                                &base,
-                                &repo.path,
-                                "pulls",
-                                pull.number,
-                            ));
-                        }
-                    }
-                    out.sort();
-                    out.dedup();
-                    Ok(out)
-                })
-                .await
-                .map_err(|e| error(e, "authored_open"))
-        })
-    }
     /// Revokes the token lent for this run's git transfers. A token this
     /// cannot revoke is revoked when the server next starts, so the run's
     /// outcome stands.

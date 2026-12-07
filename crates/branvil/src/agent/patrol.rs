@@ -7,7 +7,11 @@ pub(super) fn fold(v: &str) -> String {
     v.case_fold().collect()
 }
 impl TicketAgent {
-    async fn board_cards(&self, mentioned: bool) -> Result<Vec<tickets::CardView>, ServiceError> {
+    async fn board_cards(
+        &self,
+        assigned_lane: Option<&str>,
+        comments: &str,
+    ) -> Result<Vec<tickets::CardView>, ServiceError> {
         let _open = self.api.guard().map_err(|e| error(e, "cards"))?;
         let caller = self
             .member()
@@ -17,7 +21,22 @@ impl TicketAgent {
             .map_err(|e| error(e, "caller"))?;
         let app = &self.api.app;
         let page = crate::domain::PageReq::all();
-        let result = if mentioned {
+        let result = if let Some(lane) = assigned_lane {
+            tickets::cards(
+                app,
+                &caller,
+                &self.workspace,
+                tickets::CardQuery {
+                    lane: Some(lane.into()),
+                    assignee: Some("me".into()),
+                    state: Some("open".into()),
+                    comments: Some(comments.into()),
+                    ..Default::default()
+                },
+                page,
+            )
+            .await
+        } else {
             tickets::mentioned(
                 app,
                 &caller,
@@ -25,22 +44,7 @@ impl TicketAgent {
                 tickets::MentionQuery {
                     mentions: Some("me".into()),
                     state: Some("open".into()),
-                    comments: Some("all".into()),
-                },
-                page,
-            )
-            .await
-        } else {
-            tickets::cards(
-                app,
-                &caller,
-                &self.workspace,
-                tickets::CardQuery {
-                    lane: Some("ready,in_progress".into()),
-                    assignee: Some("me".into()),
-                    state: Some("open".into()),
-                    comments: Some("all".into()),
-                    ..Default::default()
+                    comments: Some(comments.into()),
                 },
                 page,
             )
@@ -48,6 +52,24 @@ impl TicketAgent {
         };
         result.map(|p| p.items).map_err(|e| error(e, "cards"))
     }
+    fn available_for_patrol(&self, ticket: &tickets::TicketView) -> bool {
+        ticket.state == "open"
+            && !ticket.interactive
+            && ticket.interactive_ancestor.is_none()
+            && self.scope.authorize(&ticket.repository).is_ok()
+    }
+
+    /// Count the member's outstanding work independently of run or PR status.
+    pub async fn in_progress_ticket_count(&self) -> Result<usize, ServiceError> {
+        self.fault("in_progress_ticket_count", "").await?;
+        Ok(self
+            .board_cards(Some("in_progress"), "none")
+            .await?
+            .into_iter()
+            .filter(|card| self.available_for_patrol(&card.ticket))
+            .count())
+    }
+
     async fn ticket_card(&self, url: &str) -> Result<tickets::CardView, ServiceError> {
         let (r, k) = self.item(url, "tickets")?;
         let _open = self.api.guard().map_err(|e| error(e, "card"))?;
@@ -82,10 +104,7 @@ impl TicketAgent {
         let assigned = fold(t.assignee.as_ref().map_or("", |a| a.name.as_str())) == me;
         let lane = t.lane.as_str();
         if me.is_empty()
-            || t.state.as_str() != "open"
-            || t.interactive
-            || t.interactive_ancestor.is_some()
-            || self.scope.authorize(&t.repository).is_err()
+            || !self.available_for_patrol(t)
             || assigned
                 && (!["ready", "in_progress"].contains(&lane)
                     || lane == "ready" && t.blocked_by.iter().any(|b| b.state == "open"))
@@ -234,10 +253,10 @@ impl TicketAgent {
         self.fault("candidates", "").await?;
         let mut unique = BTreeMap::new();
         for card in self
-            .board_cards(false)
+            .board_cards(Some("ready,in_progress"), "all")
             .await?
             .into_iter()
-            .chain(self.board_cards(true).await?)
+            .chain(self.board_cards(None, "all").await?)
         {
             unique.insert(card.ticket.url.clone(), card);
         }
