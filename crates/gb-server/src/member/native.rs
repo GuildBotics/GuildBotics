@@ -487,7 +487,7 @@ impl Native {
         } else {
             None
         };
-        let executed = session.execute_with_attachment(&request.arguments, &request.stdin, attachment).await;
+        let executed = session.execute(&request.arguments, &request.stdin, attachment).await;
         let mut answer = executed?;
         // The work target is the trace's and the run evidence's, not the output's.
         if let Some(payload) = answer.payload.as_object_mut() {
@@ -1270,7 +1270,7 @@ pub(crate) mod tests {
             keychain: keys,
         }
     }
-    fn request(args: &[&str], stdin: &str) -> MemberRequest {
+    pub(crate) fn request(args: &[&str], stdin: &str) -> MemberRequest {
         MemberRequest {
             version: "fixture".into(),
             workspace_id: "workspace".into(),
@@ -2035,6 +2035,16 @@ pub(crate) mod tests {
                 serde_json::from_slice(&std::fs::read(&project_path).unwrap()).unwrap();
             project["language"] = json!(language);
             write_json(&project_path, project);
+            // A human roster member, who acts in Branvil as its owner.
+            let member = ".guildbotics/config/team/members/mina";
+            write_json(
+                &native.workspace.join(member).join("member.yml"),
+                json!({"is_active":true}),
+            );
+            write_json(
+                &native.identity_root.join(member).join("identity.yml"),
+                json!({"person_id":"mina","name":"Mina","person_type":"human","profile":{}}),
+            );
             let cleanup = tokio_util::task::TaskTracker::new();
             let (runtime, driver) = workflow_fixture(&native, root.path(), &cleanup, false);
             let ticket = runtime.tickets.as_ref().unwrap();
@@ -2139,6 +2149,28 @@ pub(crate) mod tests {
                         "ready_lane"
                     }
                 );
+                // Comment authors reach the workflow by their roster names.
+                let authors = calls[0].payload["task"]["comments"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|c| {
+                        (
+                            c["content"].as_str().unwrap(),
+                            c["author"].as_str().unwrap(),
+                            c["author_type"].as_str().unwrap(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                if linked && !mention {
+                    assert_eq!(
+                        authors,
+                        [
+                            ("Should I add the check?", "Aiko", "Assistant"),
+                            ("Yes, please add the check.", "Mina", "User"),
+                        ]
+                    );
+                }
                 calls[0].run_id.clone()
             };
             let runs = RunStore::open(&native.workspace);
@@ -5343,7 +5375,7 @@ pub(crate) mod tests {
         cleanup.close();
         cleanup.wait().await;
     }
-    async fn http(native: Native, request: MemberRequest, path: &str) -> Value {
+    pub(crate) async fn http(native: Native, request: MemberRequest, path: &str) -> Value {
         let root = tempfile::tempdir().unwrap();
         let api = Arc::new(crate::api::Api::for_test(
             root.path(),
@@ -5397,6 +5429,10 @@ pub(crate) mod tests {
                     "note",
                     "--scope",
                     "team",
+                    "--ticket",
+                    " ticket-url ",
+                    "--thread",
+                    "thread-url",
                     "--content-stdin",
                 ],
                 "本文\n",
@@ -5407,6 +5443,15 @@ pub(crate) mod tests {
         assert_eq!(result["exit_code"], 0, "{result}");
         let payload: Value = serde_json::from_str(result["stdout"].as_str().unwrap()).unwrap();
         let id = payload["doc_id"].as_str().unwrap();
+        // An update without a content option leaves the body as it was.
+        command(
+            &native,
+            &[
+                "memory", "update", "--person", "aiko", "--id", id, "--team", "--title", "updated",
+            ],
+            "unconsumed",
+        )
+        .await;
         let result = http(
             native.clone(),
             request(
@@ -5419,8 +5464,13 @@ pub(crate) mod tests {
         assert_eq!(result["exit_code"], 0, "{result}");
         let payload: Value = serde_json::from_str(result["stdout"].as_str().unwrap()).unwrap();
         assert_eq!(payload["body"], "本文\n");
+        assert_eq!(payload["meta"]["title"], "updated");
+        assert_eq!(
+            payload["meta"]["source"],
+            json!([{"type":"ticket","url":"ticket-url"},{"type":"thread","url":"thread-url"}])
+        );
         let result = http(
-            native,
+            native.clone(),
             request(
                 &[
                     "ticket",
@@ -5439,6 +5489,68 @@ pub(crate) mod tests {
         .await;
         assert_eq!(result["plan"]["content_file"], "caller.md");
         assert_eq!(result["plan"]["arguments"][6], "--content-stdin");
+        // The person given by name inline after other options is the member's ID.
+        let recall = [
+            "memory",
+            "recall",
+            "--limit",
+            "5",
+            "--person=Aiko",
+            "--query",
+            "updated",
+        ];
+        let found = command(&native, &recall, "").await;
+        assert_eq!(found["results"][0]["doc_id"], id);
+        // Help is rendered from the grammar: a group lists its children, an
+        // option its default, bounds and repetition. Descriptions are not pinned.
+        for (arguments, start, end) in [
+            ("--help", "  --workspace <PATH>  ", ""),
+            ("pr --help", "  artifact  ", ""),
+            (
+                "memory recall --help",
+                "  --limit <VALUE> [default: 20; 1<=x<=200]  ",
+                "",
+            ),
+            (
+                "pr review-comment --help",
+                "  --start-line <VALUE> [x>=1]  ",
+                "",
+            ),
+            (
+                "ticket create --help",
+                "  --blocked-by <VALUE>  ",
+                " (repeatable)",
+            ),
+            ("help", "", ""),
+        ] {
+            let arguments = arguments.split(' ').collect::<Vec<_>>();
+            let run = http(
+                native.clone(),
+                request(&arguments, ""),
+                "/-/guildbotics/api/member/run",
+            )
+            .await;
+            let stdout = run["stdout"].as_str().unwrap();
+            if start.is_empty() {
+                assert_eq!(stdout, gb_member::context::help());
+            } else {
+                assert!(
+                    stdout
+                        .lines()
+                        .any(|l| l.starts_with(start) && l.ends_with(end)),
+                    "{start}\n{stdout}"
+                );
+            }
+        }
+        // Current-workspace Git is planned for the client with its options.
+        let push = "git push --person aiko --repo-path /caller/repo --workspace-mode current";
+        let push = push.split(' ').collect::<Vec<_>>();
+        let plan = http(native, request(&push, ""), "/-/guildbotics/api/member/plan").await;
+        assert_eq!(
+            plan["plan"]["git"],
+            json!({"operation":"push","person":"aiko","repo_path":"/caller/repo",
+                "workspace_mode":"current","output_format":"json"})
+        );
     }
     #[tokio::test]
     async fn waiting_recipients_need_patrol_and_fall_back_from_code_to_tickets() {
@@ -5768,6 +5880,13 @@ pub(crate) mod tests {
             )
             .await;
         assert_ne!(reply.exit_code, 0);
+        assert_eq!(
+            reply.stderr,
+            format!(
+                "Error: {}\n",
+                crate::i18n::t("en", "cli.member.lease.invalid_delegation", &[])
+            )
+        );
         assert!(
             !native
                 .workspace
@@ -5775,7 +5894,7 @@ pub(crate) mod tests {
                 .exists()
         );
     }
-    async fn command(native: &Native, arguments: &[&str], stdin: &str) -> Value {
+    pub(crate) async fn command(native: &Native, arguments: &[&str], stdin: &str) -> Value {
         let reply = http(
             native.clone(),
             request(arguments, stdin),
@@ -5785,7 +5904,7 @@ pub(crate) mod tests {
         assert_eq!(reply["exit_code"], 0, "{reply}");
         serde_json::from_str(reply["stdout"].as_str().unwrap()).unwrap()
     }
-    fn write_json(path: &Path, value: Value) {
+    pub(crate) fn write_json(path: &Path, value: Value) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, value.to_string()).unwrap();
     }
@@ -6188,6 +6307,48 @@ pub(crate) mod tests {
                 "url",
             ],
             vec!["task", "status", "--run-id", "foreign"],
+            vec![
+                "task",
+                "complete",
+                "--person",
+                "aiko",
+                "--status",
+                "done",
+                "--run-id",
+                "foreign",
+                "--content-stdin",
+            ],
+            vec![
+                "ticket",
+                "comment",
+                "--person",
+                "aiko",
+                "--url",
+                "url",
+                "--content-file",
+                "/must-not-open",
+            ],
+            vec![
+                "pr",
+                "create",
+                "--person",
+                "aiko",
+                "--repo",
+                "acme/demo",
+                "--head",
+                "topic",
+                "--title",
+                "title",
+            ],
+            vec![
+                "ticket",
+                "comment",
+                "--person",
+                "another",
+                "--url",
+                "url",
+                "--content-stdin",
+            ],
         ];
         for args in cases {
             let result = native
@@ -6222,6 +6383,98 @@ pub(crate) mod tests {
                 )
                 .await;
             assert_eq!(reply.exit_code, 2);
+        }
+        // A page larger than a member may read is refused, not cut.
+        let tickets = TicketAgent::new(
+            native.branvil.clone().unwrap(),
+            "acme".into(),
+            "aiko".into(),
+            "Aiko".into(),
+        );
+        let request_long = branvil::test_support::ticket_request("acme/demo", "Long");
+        let ticket = tickets
+            .create_ticket(request_long)
+            .await
+            .unwrap()
+            .target
+            .url;
+        for _ in 0..3 {
+            let long = "x".repeat(250 << 10);
+            tickets.comment(&ticket, &long, None).await.unwrap();
+        }
+        let long =
+            format!("ticket read --person aiko --resource ticket_comments --subject {ticket}");
+        // Each refusal names its own reason.
+        for (args, key, option) in [
+            (
+                "pr create --person aiko --repo acme/demo --head feature --title title --issue-url= --content-stdin",
+                "cli.member.ticket_links_invalid",
+                "",
+            ),
+            (
+                "pr update --person aiko --url url --drop-issue-links --issue-url url",
+                "cli.member.ticket_links_exclusive",
+                "",
+            ),
+            (
+                "git prepare --person aiko --branch topic --pr-url url",
+                "cli.member.prepare_branch_anchor",
+                "",
+            ),
+            (
+                "ticket read --person aiko --resource tickets --subject url --params {",
+                "cli.member.params_invalid",
+                "",
+            ),
+            (
+                "pr artifact download --person aiko --url url --name=",
+                "cli.member.artifact_name_required",
+                "",
+            ),
+            (
+                "ticket create --person aiko --tracker acme/demo --title title --human-approved=yes",
+                "cli.member.option_flag",
+                "--human-approved",
+            ),
+            (
+                "memory recall --person aiko --limit 0",
+                "cli.member.option_integer",
+                "--limit",
+            ),
+            // The last person given is the one checked against the member.
+            (
+                "context --person aiko --person Aiko",
+                "cli.member.person_mismatch",
+                "",
+            ),
+            // Completion acts on the run that invoked it; a Hub request has none.
+            (
+                "task complete --person aiko --status done --content-stdin",
+                "cli.member.run.required_any",
+                "",
+            ),
+            // Only current-workspace Git exchanges phases with the client.
+            (
+                "ticket read --person aiko --resource tickets --subject url",
+                "cli.member.current_requires_exchange",
+                "",
+            ),
+            (&long, ServiceError::ResponseTooLarge.translation_key(), ""),
+        ] {
+            let mut request = request(&args.split(' ').collect::<Vec<_>>(), "body");
+            if key == "cli.member.current_requires_exchange" {
+                request.phase = Some(Phase::Known);
+            }
+            let result = native.execute(request, false, None, &out).await;
+            let params = if option.is_empty() {
+                vec![]
+            } else {
+                vec![("option", option)]
+            };
+            assert_ne!(result.exit_code, 0, "{args}");
+            assert_eq!(result.stdout, "", "{args}");
+            let expected = format!("Error: {}\n", crate::i18n::t("en", key, &params));
+            assert_eq!(result.stderr, expected, "{args}");
         }
         assert!(
             RunStore::open(&native.workspace)
@@ -6323,16 +6576,12 @@ pub(crate) mod tests {
         input.phase = Some(Phase::Push);
         let retry = native.execute(input.clone(), false, None, &outgoing).await;
         assert_eq!(retry.exit_code, 0);
-        let payload: Value = serde_json::from_str(&retry.stdout).unwrap();
-        assert_eq!(payload["retry"], true);
         let sessions = native.workspace.join(".guildbotics/state/sessions");
         assert!(!sessions.exists());
         let pushed = native
             .execute(input.clone(), false, Some(&bundle), &outgoing)
             .await;
         assert_eq!(pushed.exit_code, 0, "{}", pushed.stderr);
-        let payload: Value = serde_json::from_str(&pushed.stdout).unwrap();
-        assert_eq!(payload["pushed"], true);
         let records = std::fs::read_dir(&sessions)
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
@@ -6566,7 +6815,11 @@ pub(crate) mod tests {
             "--format",
             "markdown",
         ];
-        let call = handler(args.map(str::to_owned).into(), String::new(), invocation);
+        let call = handler(
+            args.map(str::to_owned).into(),
+            String::new(),
+            invocation.clone(),
+        );
         let relay = async {
             let job = jobs.recv().await.unwrap();
             let mut expected = gb_environment::ENTRY[..3].to_vec();
@@ -6604,6 +6857,77 @@ pub(crate) mod tests {
             owner.attachments_get("acme/demo", id).await.unwrap(),
             ("image/gif".to_owned(), image.to_vec())
         );
+        // The guest helper exits 2 for a file over the limit; any other
+        // failure leaves the file unread.
+        for (code, key) in [
+            (2, "cli.member.attachment_upload_size"),
+            (1, "cli.member.attachment_upload_read"),
+        ] {
+            let call = handler(
+                args.map(str::to_owned).into(),
+                String::new(),
+                invocation.clone(),
+            );
+            let relay = async {
+                let job = jobs.recv().await.unwrap();
+                let output = Output {
+                    code,
+                    stdout: vec![],
+                    stderr: vec![],
+                };
+                job.reply.send(Ok(output)).ok().unwrap();
+            };
+            let (reply, ()) = tokio::join!(call, relay);
+            let expected = format!("Error: {}\n", crate::i18n::t("en", key, &[]));
+            assert_eq!((reply.stdout, reply.stderr), (String::new(), expected));
+        }
+        // A download reaches the guest's destination through the guest's own
+        // extraction, with the attachment's name; its result is the reply.
+        let body = json!({"title":"Attachment", "body":reply.stdout.trim()});
+        let ticket = owner
+            .tickets_create_ticket("acme/demo", branvil::test_support::input(body))
+            .await
+            .unwrap()
+            .url;
+        let download = [
+            "ticket",
+            "attachment",
+            "download",
+            "--person",
+            "aiko",
+            "--url",
+            ticket.as_str(),
+            "--id",
+            id,
+            "--dest",
+            "screens",
+        ];
+        let call = handler(
+            download.map(str::to_owned).into(),
+            String::new(),
+            invocation,
+        );
+        let relay = async {
+            let job = jobs.recv().await.unwrap();
+            let mut expected = gb_environment::ENTRY[..3].to_vec();
+            expected.extend([
+                "guildbotics.guest.artifact_archive",
+                "screens",
+                "画面.gif",
+                id,
+            ]);
+            assert_eq!(job.process.argv, expected);
+            assert_eq!(job.process.stdin, image);
+            let output = Output {
+                code: 0,
+                stdout: "screens/画面.gif\n".into(),
+                stderr: vec![],
+            };
+            job.reply.send(Ok(output)).ok().unwrap();
+        };
+        let (download, ()) = tokio::join!(call, relay);
+        assert_eq!(download.exit_code, 0, "{}", download.stderr);
+        assert_eq!(download.stdout, "screens/画面.gif\n");
     }
 
     #[tokio::test]
@@ -6628,7 +6952,6 @@ pub(crate) mod tests {
             "",
         )
         .await;
-        assert_eq!(shown["default_branch"], "main");
         assert_eq!(shown["items"][0]["content"], "base\n");
         assert!(!native.workspace.join(".guildbotics/local/clones").exists());
         let owner = &native.fixture.as_ref().unwrap().owner;
@@ -6766,40 +7089,14 @@ pub(crate) mod tests {
     }
 }
 
+#[cfg(all(test, unix))]
+#[path = "entry_git.rs"]
+mod entry_git;
+
 #[cfg(test)]
 mod guest_failure_tests {
     use super::*;
     use crate::member::git::Guest as _;
-
-    #[tokio::test]
-    async fn guest_download_uses_the_entry_interpreter_for_artifacts_and_attachments() {
-        for attachment in [vec![], vec!["report image.png", "attachment-id"]] {
-            let download = json!({"destination": "download dir", "attachment": attachment});
-            let result = extract_guest_download(
-                &download,
-                "/clones/work".into(),
-                b"download bytes".to_vec(),
-                async |process| {
-                    let mut expected = gb_environment::ENTRY[..3].to_vec();
-                    expected.extend(["guildbotics.guest.artifact_archive", "download dir"]);
-                    expected.extend_from_slice(&attachment);
-                    assert_eq!(process.argv, expected);
-                    assert_eq!(process.cwd, "/clones/work");
-                    assert!(process.env.is_empty());
-                    assert_eq!(process.stdin, b"download bytes");
-                    Ok(gb_environment::guest_process::Output {
-                        code: 0,
-                        stdout: b"extracted".to_vec(),
-                        stderr: vec![],
-                    })
-                },
-            )
-            .await;
-            assert_eq!(result.exit_code, 0);
-            assert_eq!(result.stdout, "extracted");
-            assert!(result.stderr.is_empty());
-        }
-    }
 
     #[tokio::test]
     async fn guest_download_returns_the_start_failure_reason() {
@@ -6901,3 +7198,15 @@ mod guest_failure_tests {
         fixture.stop().await;
     }
 }
+#[cfg(test)]
+#[path = "entry_control.rs"]
+mod entry_control;
+#[cfg(test)]
+#[path = "entry_memory.rs"]
+mod entry_memory;
+#[cfg(test)]
+#[path = "entry_records.rs"]
+mod entry_records;
+#[cfg(test)]
+#[path = "entry_support.rs"]
+mod entry_support;

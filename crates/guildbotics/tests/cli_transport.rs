@@ -101,12 +101,14 @@ impl CliPeer {
         Self::respond(socket, "200 OK", &json!({"proof": proof}).to_string()).await;
     }
 
-    async fn respond(mut socket: tokio::net::TcpStream, status: &str, body: &str) {
+    async fn respond(mut socket: tokio::net::TcpStream, status: &str, body: impl AsRef<[u8]>) {
         use tokio::io::AsyncWriteExt;
+        let body = body.as_ref();
         socket.write_all(format!(
-            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
             body.len()
         ).as_bytes()).await.unwrap();
+        socket.write_all(body).await.unwrap();
     }
 
     async fn authorized(&self, method: &str, path: &str) -> (tokio::net::TcpStream, Value) {
@@ -476,46 +478,82 @@ async fn member_cli_renders_backend_plan_results_without_executing() {
 }
 
 #[tokio::test]
-async fn member_attachment_resolves_a_relative_parent_on_the_caller() {
+async fn member_downloads_write_attachments_and_artifact_files_relative_to_the_caller() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let workspace = peer_workspace(&root);
     let sub = root.join("sub");
     std::fs::create_dir(&sub).unwrap();
     let peer = CliPeer::bind(&root).await;
-    let args = [
-        "member",
-        "ticket",
-        "attachment",
-        "download",
-        "--dest",
-        "../images",
-    ];
-    let mut cli = peer_cli(&root, &args);
-    cli.current_dir(sub)
-        .env("GUILDBOTICS_WORKSPACE_ROOT", workspace);
-    let child = tokio::spawn(async move { cli.output().await.unwrap() });
-    peer.prove().await;
-    let (socket, _) = peer.authorized("GET", "member/redaction-keys").await;
-    CliPeer::respond(socket, "200 OK", r#"["DATABASE_URL"]"#).await;
-    let (socket, request) = peer.authorized("POST", "member/plan").await;
-    assert_eq!(request["arguments"], json!(&args[1..]));
-    let plan = member_plan(json!({"download":true,"arguments":&args[1..],"output_format":"json"}));
-    CliPeer::respond(socket, "200 OK", &plan).await;
-    let (socket, _) = peer.authorized("POST", "member/run").await;
-    assert!(!root.join("images").exists());
-    let reply = json!({"exit_code":0,"stdout":"{}","stderr":"","size":3,
-        "download":{"destination":"../images","attachment":["fixture.png","id"]}});
-    CliPeer::respond(socket, "200 OK", &format!("{reply}\npng")).await;
-    let output = tokio::time::timeout(Duration::from_secs(10), child)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let expected = root.join("images/fixture.png");
-    let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(receipt["files"], json!([expected]));
-    assert_eq!(std::fs::read(expected).unwrap(), b"png");
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for name in ["report.md", "nested/log.txt"] {
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(name, options).unwrap();
+        std::io::Write::write_all(&mut zip, b"details").unwrap();
+    }
+    let report = zip.finish().unwrap().into_inner();
+    // An attachment keeps its name; an artifact is extracted.
+    for (command, destination, attachment, bytes, files, content) in [
+        (
+            ["ticket", "attachment"],
+            "images",
+            json!(["fixture.png", "id"]),
+            b"png".to_vec(),
+            &["fixture.png"][..],
+            "png",
+        ),
+        (
+            ["pr", "artifact"],
+            "reports",
+            json!([]),
+            report,
+            &["report.md", "nested/log.txt"],
+            "details",
+        ),
+    ] {
+        let parent = format!("../{destination}");
+        let args = [
+            "member",
+            command[0],
+            command[1],
+            "download",
+            "--dest",
+            parent.as_str(),
+        ];
+        let mut cli = peer_cli(&root, &args);
+        cli.current_dir(&sub)
+            .env("GUILDBOTICS_WORKSPACE_ROOT", &workspace);
+        let child = tokio::spawn(async move { cli.output().await.unwrap() });
+        peer.prove().await;
+        let (socket, _) = peer.authorized("GET", "member/redaction-keys").await;
+        CliPeer::respond(socket, "200 OK", r#"["DATABASE_URL"]"#).await;
+        let (socket, request) = peer.authorized("POST", "member/plan").await;
+        assert_eq!(request["arguments"], json!(&args[1..]));
+        let plan =
+            member_plan(json!({"download":true,"arguments":&args[1..],"output_format":"json"}));
+        CliPeer::respond(socket, "200 OK", &plan).await;
+        let (socket, _) = peer.authorized("POST", "member/run").await;
+        assert!(!root.join(destination).exists());
+        let reply = json!({"exit_code":0,"stdout":"{}","stderr":"","size":bytes.len(),
+            "download":{"destination":parent,"attachment":attachment}});
+        let mut body = format!("{reply}\n").into_bytes();
+        body.extend(&bytes);
+        CliPeer::respond(socket, "200 OK", body).await;
+        let output = tokio::time::timeout(Duration::from_secs(10), child)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let expected = files
+            .iter()
+            .map(|file| root.join(destination).join(file))
+            .collect::<Vec<_>>();
+        let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(receipt["files"], json!(expected));
+        for file in expected {
+            assert_eq!(std::fs::read_to_string(file).unwrap(), content);
+        }
+    }
 }
 
 fn member_plan(plan: Value) -> String {

@@ -68,39 +68,6 @@ pub fn rate_limited(
     json!({"type":"workflow.rate_limited","attributes":{"error.category":"rate_limited","rate_limit.retry_after_at":retry_after_at,"rate_limit.retry_after_text":retry_after_text},
         "payload":{"category":"rate_limited","retry_after_at":retry_after_at,"retry_after_text":retry_after_text,"run_id":run_id,"subject_id":subject_id,"source_event_id":source_event_id}})
 }
-pub fn review_limit(
-    event_type: &str,
-    task: &branvil::agent::port::Task,
-    run_id: &str,
-    comment_url: &str,
-    error_type: &str,
-    comment_error_type: &str,
-) -> Value {
-    json!({"type":event_type,"attributes":{"target.kind":if task.pull_request_url.is_some(){"pull_request"}else{"ticket"},"target.provider":task.provider,"target.label":task.label,"target.title":task.title,"target.url":task.pull_request_url.as_ref().or(task.url.as_ref())},"payload":{"run_id":run_id,"reason":"review_limit","action":if event_type=="pull_request.review_limit"{"draft"}else{""},"count":task.review_rounds,
-        "pull_request":{"url":task.pull_request_url,"label":task.label,"title":task.title},"comment_url":comment_url,"error":error_type,"comment_error":comment_error_type}})
-}
-pub fn dispatch(
-    event_id: &str,
-    run_id: &str,
-    attempt: u64,
-    max_attempts: u64,
-    next_attempt_at: Option<&str>,
-    error: &str,
-    category: &str,
-) -> Value {
-    let state = if next_attempt_at.is_some() {
-        "retry_scheduled"
-    } else {
-        "abandoned"
-    };
-    let mut payload = json!({"event_id":event_id,"run_id":run_id,"attempt_count":if next_attempt_at.is_some(){attempt}else{attempt.min(max_attempts)},"max_attempts":max_attempts,"error_category":category});
-    if let Some(next) = next_attempt_at {
-        payload["next_attempt_at"] = next.into();
-    } else {
-        payload["error"] = error.into();
-    }
-    json!({"type":format!("chat_dispatch.{state}"),"attributes":{"chat_dispatch.state":state},"payload":payload})
-}
 /// Correlation is explicit and cannot be exchanged by concurrent invocations.
 pub fn record(
     workspace: &Path,
@@ -132,15 +99,6 @@ pub fn record(
     if let Some(event) = event.as_object() {
         result.extend(event.clone());
     }
-    if result.get("source").is_none_or(|v| v == "") {
-        result.insert(
-            "source".into(),
-            attributes
-                .get("target.provider")
-                .cloned()
-                .unwrap_or("".into()),
-        );
-    }
     result.insert("attributes".into(), attributes.into());
     result.insert("kind".into(), "event".into());
     result
@@ -160,36 +118,4 @@ pub fn record(
     let local = redactor.local(result.into());
     gb_observability::Diagnostics::open(workspace).record(local.as_object().unwrap().clone());
     Ok(shared)
-}
-
-/// Fetch outside the shared-write span; deduplication and recording happen
-/// together so simultaneous refreshes cannot import an activity twice.
-pub async fn refresh(
-    workspace: &Path,
-    writes: &gb_base::shared_writes::SharedWrites,
-    service: Option<&branvil::agent::TicketAgent>,
-    provider: &str,
-    start: chrono::DateTime<chrono::Utc>,
-    end: chrono::DateTime<chrono::Utc>,
-    redactor: &Redactor,
-) -> anyhow::Result<usize> {
-    let Some(service) = service else {
-        return Ok(0);
-    };
-    let closed = service.closed_since(start, end).await?;
-    writes.transaction(|writer| {
-        let store=ActivityEvents::open(workspace);
-        let mut existing:std::collections::BTreeSet<_>=store.list_between(start,end)?.iter()
-            .filter_map(|v|v["attributes"]["target.activity_id"].as_str().map(str::to_owned)).collect();
-        let mut count=0;
-        for item in closed {
-            let kind=serde_json::to_value(item.kind)?.as_str().unwrap().to_owned();
-            let id=format!("{kind}:{}:{}",item.url,if item.merged {"merged"}else{"closed"});
-            if !existing.insert(id.clone()) {continue;}
-            let mut event=target(&json!({"kind":kind,"url":item.url,"title":item.title,"label":item.label,"provider":provider}),"closed",Some(item.merged));
-            event["attributes"]["target.activity_id"]=id.into();event["timestamp"]=item.closed_at.into();
-            record(workspace,writer,event,&json!({}),redactor)?;count+=1;
-        }
-        Ok(count)
-    })
 }

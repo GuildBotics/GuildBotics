@@ -24,7 +24,6 @@ pub struct Memory<'a> {
     pub device_id: String,
     pub autonomous: bool,
     pub correlation: Value,
-    pub audit_sink: Option<&'a (dyn Fn(Value) -> Result<()> + Sync)>,
     /// Construct with `Redactor::with_min_length(values, 4)` for the memory boundary.
     pub redactor: &'a Redactor,
 }
@@ -73,7 +72,6 @@ impl<'a> Memory<'a> {
             autonomous,
             redactor,
             correlation,
-            audit_sink: None,
         };
         memory.check_ids()?;
         Ok(memory)
@@ -254,26 +252,11 @@ impl<'a> Memory<'a> {
         &self,
         writer: &mut Writer<'_>,
         mut doc: Document,
-        mut edit: Edit,
+        edit: Edit,
         approved: bool,
     ) -> Result<(Document, Vec<String>)> {
         let before = doc.meta.clone();
         let body_changed = edit.body.is_some();
-        if let Some(kind) = &edit.kind {
-            let kind = if kind.is_empty() {
-                doc.meta["kind"].as_str().unwrap_or("note")
-            } else {
-                kind
-            };
-            edit.kind = Some(
-                if kind.trim().is_empty() {
-                    "note"
-                } else {
-                    kind.trim()
-                }
-                .into(),
-            );
-        }
         let kind = edit
             .kind
             .as_deref()
@@ -566,10 +549,6 @@ impl<'a> Memory<'a> {
         let row = self.redactor.redact(row.into());
         gb_observability::Diagnostics::open(self.workspace)
             .record(row.as_object().unwrap().clone());
-        if let Some(sink) = self.audit_sink {
-            let _ = sink(row);
-            return;
-        }
         let _ = crate::audit::Audit {
             writes: self.writes,
             directory: &self.root().join("memory_events"),

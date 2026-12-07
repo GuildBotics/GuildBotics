@@ -7,7 +7,6 @@ en:
   git_failed: "The Git operation failed."
   invalid_branch: "The Git branch name '%{branch}' is invalid."
   invalid_bundle: "The Git bundle or object name is invalid or exceeds its limit."
-  empty_message: "Commit message must not be empty."
   guest_closed: "The command environment has closed."
   git_failed_reason: "Git operation failed: %{reason}"
   invalid_repository: "Invalid repository: %{repository}."

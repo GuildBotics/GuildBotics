@@ -3197,7 +3197,7 @@ async fn the_former_exchange_directory_has_no_special_case() {
     );
 }
 
-mod providers;
+pub(crate) mod providers;
 
 mod slack_review;
 

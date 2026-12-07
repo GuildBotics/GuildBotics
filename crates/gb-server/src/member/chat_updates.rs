@@ -148,11 +148,6 @@ impl Heartbeat {
         wall: f64,
         monotonic: f64,
     ) -> Result<()> {
-        if !matches!(state, "ready" | "catching_up" | "unavailable") {
-            return Err(MemberError::Capability(
-                "cli.member.chat_updates.unavailable",
-            ));
-        }
         let path = self.path(&subject.service, person, &subject.channel_id);
         let mut saved = self
             .saved

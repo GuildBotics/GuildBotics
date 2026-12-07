@@ -60,12 +60,7 @@ impl Audit<'_> {
             line = serde_json::to_string(&compact)?;
         }
         if line.len() + 1 > self.max_bytes {
-            line = serde_json::to_string(
-                &json!({"truncated":true,"original_size_bytes":original_size}),
-            )?;
-        }
-        if line.len() + 1 > self.max_bytes {
-            return Ok(());
+            line = json!({"truncated":true,"original_size_bytes":original_size}).to_string();
         }
         let path = self.path()?;
         self.writes.transaction(|writer| {
@@ -90,5 +85,40 @@ impl Audit<'_> {
             retained.reverse();
             writer.write_text(&path, &(retained.join("\n") + "\n"))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_oversized_row_keeps_only_its_identifying_attributes() {
+        let d = tempfile::tempdir().unwrap();
+        let writes = SharedWrites::new(d.path().into(), None);
+        let directory = d.path().join(".guildbotics/state/documents/memory_events");
+        let audit = Audit {
+            writes: &writes,
+            directory: &directory,
+            device_id: "one",
+            max_bytes: 800,
+        };
+        audit
+            .record(json!({"payload":{"large":"x".repeat(1000)},
+                "attributes":{"memory.action":"get","memory.path":"documents/team/x"}}))
+            .unwrap();
+        let journal = fs::read_to_string(audit.path().unwrap()).unwrap();
+        let last: Value = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
+        assert!(last["message"].as_str().unwrap().contains("omitted"));
+        assert_eq!(last["attributes"], json!({"memory.action":"get"}));
+        assert_eq!(last["payload"]["truncated"], true);
+        assert!(
+            Audit {
+                device_id: "../bad",
+                ..audit
+            }
+            .record(json!({}))
+            .is_err()
+        );
     }
 }

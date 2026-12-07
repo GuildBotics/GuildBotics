@@ -1775,10 +1775,25 @@ async fn author_feedback_uses_the_only_open_owned_ticket_and_preserves_resumes()
         })
         .await
         .unwrap();
-    for count in 0..=2 {
+    // The last case links both tickets after the second one was closed.
+    for count in 0..=3 {
         let pull = f.pull_branch(&format!("case-{count}"), false).await;
         let url = pull.url.as_deref().unwrap();
         let urls = [task.url.as_deref().unwrap(), second.target.url.as_str()];
+        if count == 3 {
+            f.ticket
+                .update_ticket(
+                    urls[1],
+                    UpdateTicket {
+                        state: Some("closed".into()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        let owned = count % 2 == 1;
+        let count = count.min(2);
         f.code
             .update_pull_request(
                 url,
@@ -1800,12 +1815,9 @@ async fn author_feedback_uses_the_only_open_owned_ticket_and_preserves_resumes()
         let selector = f.selector("routine");
         let selected = selector.refresh(&pull).await.unwrap().unwrap();
         let work = selected.work.unwrap();
-        assert_eq!(
-            work.kind,
-            if count == 1 { "ticket" } else { "pull_request" }
-        );
-        assert_eq!(work.identity, if count == 1 { urls[0] } else { url });
-        if count == 1 {
+        assert_eq!(work.kind, if owned { "ticket" } else { "pull_request" });
+        assert_eq!(work.identity, if owned { urls[0] } else { url });
+        if owned {
             assert_eq!(Some(work), selector.invocation(&task).unwrap().work);
         }
         f.close_pull(&pull).await;

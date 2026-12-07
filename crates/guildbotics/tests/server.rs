@@ -109,7 +109,12 @@ impl Server {
             if line == format!("GUILDBOTICS_APP_API_PORT={port}") {
                 break;
             }
-            assert_eq!(line, "", "nothing but the notice on stdout");
+            if !line.is_empty() {
+                // Not yet a `Server`, so nothing else ends it.
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("nothing but the notice on stdout: {line:?}");
+            }
         }
         Server {
             child,
@@ -205,18 +210,43 @@ impl Server {
 
     /// Stops the server as a Ctrl-C does: a stop asked for is a successful
     /// one, and stdout carried nothing after the notice.
-    fn stop(self) {
+    fn stop(mut self) {
         let stopped = Command::new("kill")
             .args(["-INT", &self.child.id().to_string()])
             .output()
             .unwrap();
         assert!(stopped.status.success());
-        let output = self.child.wait_with_output().unwrap();
-        assert!(output.status.success(), "{:?}", output.status);
+        let status = self.child.wait().unwrap();
+        assert!(status.success(), "{status:?}");
         assert_eq!(
             self.stdout.try_iter().collect::<Vec<_>>(),
             Vec::<String>::new()
         );
+    }
+}
+
+/// A test that fails before it stops its server still ends the server, so
+/// no Hub outlives the test with the locks and descriptors it inherited.
+/// It is asked to stop as a service manager does, cancelling the work it
+/// runs and ending what it started, and is killed only when it does not end
+/// in time.
+impl Drop for Server {
+    fn drop(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(None)) {
+            return;
+        }
+        let _ = Command::new("kill")
+            .args(["-TERM", &self.child.id().to_string()])
+            .output();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while matches!(self.child.try_wait(), Ok(None)) {
+            if std::time::Instant::now() >= deadline {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 
@@ -959,6 +989,7 @@ fn failed_bind_releases_the_server_lock_for_the_next_start() {
     drop(reserved);
     let server = Server::spawn(server_command(root.path(), port), root.path(), port);
     assert!(server.owner_token().starts_with("gbt_"));
+    server.stop();
 }
 
 #[test]
@@ -1631,7 +1662,7 @@ async fn a_read_only_command_runs_in_a_microvm_of_its_own() {
     let port = free_port();
     let mut command = server_command(dir.path(), port);
     command.env("GUILDBOTICS_WORKSPACE_ROOT", &workspace);
-    let server = Server::spawn(command, dir.path(), port);
+    let mut server = Server::spawn(command, dir.path(), port);
 
     let (status, ran) = server
         .run(
@@ -1687,21 +1718,41 @@ async fn a_read_only_command_runs_in_a_microvm_of_its_own() {
     );
     assert_eq!(types, ["command.started", "command.failed"]);
     assert_eq!(last["payload"]["code"], "cancelled");
-    let output = server.child.wait_with_output().unwrap();
-    assert!(output.status.success(), "{:?}", output.status);
+    let status = server.child.wait().unwrap();
+    assert!(status.success(), "{status:?}");
+}
+
+/// A test that panics before it stops its server leaves no server behind.
+#[test]
+fn a_test_failing_before_it_stops_its_server_still_ends_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid = std::cell::Cell::new(0);
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let server = Server::start(dir.path());
+        pid.set(server.child.id());
+        panic!("a regression the test caught");
+    }));
+    assert!(failed.is_err());
+    assert_ne!(pid.get(), 0, "the server did not start");
+    // The process is reaped, so no process answers to its id any more.
+    let alive = Command::new("kill")
+        .args(["-0", &pid.get().to_string()])
+        .output()
+        .unwrap();
+    assert!(!alive.status.success(), "the server outlived the test");
 }
 
 #[test]
 fn sigterm_with_nothing_running_ends_the_server_as_asked() {
     let dir = tempfile::tempdir().unwrap();
-    let server = Server::start(dir.path());
+    let mut server = Server::start(dir.path());
     let terminated = Command::new("kill")
         .args(["-TERM", &server.child.id().to_string()])
         .output()
         .unwrap();
     assert!(terminated.status.success());
-    let output = server.child.wait_with_output().unwrap();
-    assert!(output.status.success(), "{:?}", output.status);
+    let status = server.child.wait().unwrap();
+    assert!(status.success(), "{status:?}");
 }
 
 fn service_command(dir: &Path, args: &[&str]) -> Output {
@@ -1829,7 +1880,7 @@ fn server_stop_uses_the_running_port_and_waits_for_both_servers() {
         command.output().unwrap()
     };
     for force in [false, true] {
-        let server = Server::start(dir.path());
+        let mut server = Server::start(dir.path());
         let branvil = server.branvil_url();
         let output = stop(force);
         assert_ok(&output);
@@ -1838,7 +1889,7 @@ fn server_stop_uses_the_running_port_and_waits_for_both_servers() {
         } else {
             "The server stopped."
         }));
-        assert!(server.child.wait_with_output().unwrap().status.success());
+        assert!(server.child.wait().unwrap().success());
         let address = branvil.strip_prefix("http://").unwrap();
         assert!(std::net::TcpStream::connect(address).is_err());
     }
@@ -2501,4 +2552,141 @@ async fn server_starts_services_from_settings_or_flag_and_serves_after_a_startup
         assert_eq!(server.health().await["workspace"], json!(workspace));
         server.stop();
     }
+}
+
+/// `server hub-data`: a backup of the running Hub restores into a new
+/// directory whose records the other operations take as `--data-dir`.
+#[tokio::test]
+async fn hub_data_backs_up_the_running_hub_and_maintains_the_restored_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path());
+    code_host(&server, "/workspaces", json!({"name": "acme"})).await;
+    code_host(&server, "/repos", json!({"path": "acme/demo"})).await;
+    let port = server.port.to_string();
+    let hub_data = |args: &[&str]| {
+        Command::new(BIN)
+            .args(["server", "hub-data"])
+            .args(args)
+            .env("GUILDBOTICS_HOME", dir.path().join("home"))
+            .env("GUILDBOTICS_SERVER_PORT", &port)
+            .env("GUILDBOTICS_CODE_HOST_DATA_DIR", dir.path().join("branvil"))
+            .env("LANGUAGE", "en")
+            .env_remove("GUILDBOTICS_WORKSPACE_ROOT")
+            .env_remove("GUILDBOTICS_CONFIG_DIR")
+            .output()
+            .unwrap()
+    };
+    let backup = dir.path().join("backup");
+    let to = backup.to_str().unwrap();
+    assert_ok(&hub_data(&["backup", "--to", to]));
+    // A destination that is not empty keeps what it holds.
+    let refused = hub_data(&["backup", "--to", to]);
+    assert_eq!(refused.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        error.contains("backup destination must be empty"),
+        "{error}"
+    );
+    server.stop();
+
+    let restored = dir.path().join("restored");
+    let data_dir = restored.to_str().unwrap();
+    assert_ok(&hub_data(&[
+        "restore",
+        "--from",
+        to,
+        "--data-dir",
+        data_dir,
+    ]));
+    let repository = restored.join("code-host/repos/acme/demo.git");
+    assert!(repository.is_dir(), "{}", repository.display());
+    for operation in ["check", "upgrade", "reindex"] {
+        assert_ok(&hub_data(&[operation, "--data-dir", data_dir]));
+    }
+    let refused = hub_data(&["restore", "--from", to, "--data-dir", data_dir]);
+    assert_eq!(refused.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        error.contains("restore destination must be empty"),
+        "{error}"
+    );
+}
+
+/// The Hub script's commands that read only this executable: the manual
+/// update it embeds and the time a forced stop is given.
+#[test]
+fn hub_migration_prints_the_embedded_manual_update_and_probe_its_stop_timeout() {
+    let migration = Command::new(BIN)
+        .args(["server", "hub-migration"])
+        .output()
+        .unwrap();
+    assert_ok(&migration);
+    let declared: Value = serde_json::from_str(
+        &std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../hub-update.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let printed: Value = serde_json::from_slice(&migration.stdout).unwrap();
+    assert_eq!(printed, declared);
+    let timeout = Command::new(BIN)
+        .args(["server", "hub-probe", "--exit-timeout"])
+        .output()
+        .unwrap();
+    assert_ok(&timeout);
+    let seconds: u64 = String::from_utf8(timeout.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(seconds > 0);
+}
+
+/// `server hub-phase` announces an update to the running server's status and
+/// clears it; the status refuses an announcement without its commit.
+#[tokio::test]
+async fn hub_phase_announces_and_clears_an_update_on_the_running_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let phase = |port: &str, args: &[&str]| {
+        Command::new(BIN)
+            .args(["server", "hub-phase"])
+            .args(args)
+            .env("GUILDBOTICS_HOME", dir.path().join("home"))
+            .env("GUILDBOTICS_SERVER_PORT", port)
+            .env("LANGUAGE", "en")
+            .output()
+            .unwrap()
+    };
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let announce = [
+        "--phase",
+        "preparing",
+        "--commit",
+        commit,
+        "--subject",
+        "Next",
+    ];
+    let stopped = phase(&free_port().to_string(), &announce);
+    assert_eq!(stopped.status.code(), Some(1));
+    let mut server = Server::start(dir.path());
+    let port = server.port.to_string();
+    assert!(hub_status(&mut server).await["target"].is_null());
+    assert_ok(&phase(&port, &announce));
+    let target = &hub_status(&mut server).await["target"];
+    assert_eq!(target["sha"], commit);
+    assert_eq!(target["subject"], "Next");
+    let invalid = phase(&port, &["--phase", "preparing", "--subject", "Next"]);
+    assert_eq!(invalid.status.code(), Some(1));
+    assert_eq!(hub_status(&mut server).await["target"]["sha"], commit);
+    assert_ok(&phase(&port, &["--clear"]));
+    assert!(hub_status(&mut server).await["target"].is_null());
+    server.stop();
+}
+
+async fn hub_status(server: &mut Server) -> Value {
+    body(server.screen("/-/guildbotics/api/hub-status", true).await)
+        .await
+        .2
 }

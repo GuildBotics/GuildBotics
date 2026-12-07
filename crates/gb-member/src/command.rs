@@ -117,7 +117,6 @@ pub fn usage(command: &str) -> String {
             let bounds = match (option.min, option.max) {
                 (Some(min), Some(max)) => format!("{min}<=x<={max}"),
                 (Some(min), None) => format!("x>={min}"),
-                (None, Some(max)) => format!("x<={max}"),
                 _ => String::new(),
             };
             write!(usage, "  {}{argument}", option.spelling).unwrap();
