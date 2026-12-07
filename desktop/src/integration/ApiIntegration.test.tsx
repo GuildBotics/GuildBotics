@@ -576,7 +576,9 @@ describe("Commands integration (real client + mock server)", () => {
       expect(server.requestsFor("GET", "/commands/files/greet-id").length).toBeGreaterThan(0),
     );
 
-    await user.click(await screen.findByRole("button", { name: t("commands.saveAndRun") }));
+    const run = await screen.findByRole("button", { name: t("commands.saveAndRun") });
+    await waitFor(() => expect(run).toBeEnabled());
+    await user.click(run);
 
     await waitFor(() => expect(server.requestsFor("POST", "/commands/run")).toHaveLength(1));
     const runCall = server.requestsFor("POST", "/commands/run")[0];
@@ -589,11 +591,11 @@ describe("Commands integration (real client + mock server)", () => {
     // resolves the team default.
     expect(runCall.body).not.toHaveProperty("person");
 
-    // The latest command run is asked for by the trace attribute only command
-    // runs carry.
+    // The filter selects manual runs of this command, excluding assistants.
     const latest = server.requestsFor("GET", "/diagnostics/traces")[0];
     expect(Object.fromEntries(latest.query)).toEqual({
       source: "manual",
+      command: "greet",
       attr_key: "run.entry",
       attr_value: "command",
       limit: "1",

@@ -8,6 +8,7 @@ export function MemberMenu({
   className,
   disabled,
   title,
+  named = false,
   position,
   closeOnItemClick = true,
 }: Pick<MenuProps, "position" | "closeOnItemClick"> & {
@@ -17,16 +18,16 @@ export function MemberMenu({
   className?: string;
   disabled?: boolean;
   title?: string;
+  named?: boolean;
 }) {
   return (
     <Menu position={position} closeOnItemClick={closeOnItemClick} withinPortal>
       <Menu.Target>
-        {/* The avatar shows what the control is, so it has no border, like an icon-only action. */}
         <Button
-          variant="subtle"
-          size="compact-xs"
-          h="auto"
-          py={2}
+          variant={named ? "default" : "subtle"}
+          size={named ? "sm" : "compact-xs"}
+          h={named ? undefined : "auto"}
+          py={named ? undefined : 2}
           className={className}
           aria-label={label}
           title={title}

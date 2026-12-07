@@ -37,10 +37,9 @@ beforeEach(() => {
 
 describe("deriveSaveStatus", () => {
   it("prefers saving and conflict over dirty", () => {
-    expect(deriveSaveStatus("a", "b", true, false)).toBe("saving");
-    expect(deriveSaveStatus("a", "b", false, true)).toBe("conflict");
-    expect(deriveSaveStatus("a", "b", false, false)).toBe("dirty");
-    expect(deriveSaveStatus("a", "a", false, false)).toBe("clean");
+    expect(deriveSaveStatus("a", "b", true)).toBe("saving");
+    expect(deriveSaveStatus("a", "b", false)).toBe("dirty");
+    expect(deriveSaveStatus("a", "a", false)).toBe("clean");
   });
 });
 

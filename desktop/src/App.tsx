@@ -17,7 +17,6 @@ import { InfoCallout } from "./ui/formParts";
 import { AppShell, useSidebarCompact } from "./ui/AppShell";
 import {
   ActionIcon,
-  Alert,
   Anchor,
   Box,
   Button,
@@ -26,7 +25,6 @@ import {
   Divider,
   Drawer,
   Group,
-  Loader,
   Modal,
   NumberInput,
   SegmentedControl,
@@ -3322,23 +3320,17 @@ function eventSourceState(
   return sourceState(worker, worker?.event_queue_source_enabled);
 }
 
-// What a command run printed, and how it failed, read from its trace: every
-// screen sees the same run, also after it ended while no screen was open.
-export function commandOutputText(summary: TraceSummary, records: TraceRecord[]): string {
-  const output = records
+// What the command printed, separate from the failure recorded by its trace.
+export function commandOutputText(records: TraceRecord[]): string {
+  return records
     .filter((item) => item.kind === "io" && item.type === "command.output")
     .map((item) => String(item.payload.output ?? ""))
     .join("");
-  if (summary.status !== "failed") {
-    return output;
-  }
-  const failed = records.find((item) => item.type === "command.failed");
-  const detail = commandFailureDetail(failed ?? { trace_id: summary.trace_id });
-  return output.trim() ? `${detail}\n---\n${output}` : detail;
 }
 
 export function CommandRunDetails({
   summary,
+  member,
   records,
   loading,
   transcriptAvailable,
@@ -3346,6 +3338,7 @@ export function CommandRunDetails({
   onTabChange,
 }: {
   summary: TraceSummary;
+  member: ServiceMemberDetails | undefined;
   records: TraceRecord[];
   loading: boolean;
   transcriptAvailable?: boolean;
@@ -3357,13 +3350,21 @@ export function CommandRunDetails({
   // that the diagnostics timeline needs is redundant here.
   const [recordScopeFilter, setRecordScopeFilter] = useState<RecordScopeFilter | null>(null);
   const [drawerRecord, setDrawerRecord] = useState<TraceRecord | null>(null);
+  const failed = summary.status === "failed";
+  const failure = failed ? records.find((item) => item.type === "command.failed") : undefined;
+  const failureMessage = failure ? tracePresentationMessage(t, failure.presentation) : "";
+  const output = commandOutputText(records);
   return (
     <>
-      <Stack className="command-run-details">
+      <Stack className="command-run-details" gap="sm">
         <div className="command-run-meta">
           <TraceStatusIndicator status={summary.status} />
-          <span>{summary.command}</span>
-          <span>{summary.person_id || t("commands.defaultPerson")}</span>
+          <Person
+            name={summary.person_id || t("commands.defaultPerson")}
+            displayName={member?.name}
+            kind={member?.person_type === "agent" ? "agent" : undefined}
+            avatarUrl={summary.person_id ? memberAvatarUrl(summary.person_id) : null}
+          />
         </div>
         <RunFiles traceId={summary.trace_id} finished={isTerminalTraceStatus(summary.status)} />
         <Tabs className="command-run-tabs" value={activeTab} onChange={onTabChange}>
@@ -3371,18 +3372,14 @@ export function CommandRunDetails({
             <Tabs.Tab value="events">{t("commands.events")}</Tabs.Tab>
             <Tabs.Tab value="output">{t("commands.output")}</Tabs.Tab>
           </Tabs.List>
-          <Tabs.Panel value="events" pt="md">
+          <Tabs.Panel value="events" pt="sm">
             {transcriptAvailable === false ? (
-              <Alert
-                color="neutral"
-                mb="sm"
-                title={t("diagnostics.executions.transcriptDeleted")}
-              />
+              <Text size="sm" c="dimmed">
+                {t("diagnostics.executions.transcriptDeleted")}
+              </Text>
             ) : null}
             {loading ? (
-              <div className="empty-row">
-                <Loader size="sm" />
-              </div>
+              <Loading />
             ) : (
               <ExecTimeline
                 records={records}
@@ -3392,10 +3389,25 @@ export function CommandRunDetails({
               />
             )}
           </Tabs.Panel>
-          <Tabs.Panel value="output" pt="md">
-            <pre className="command-output">
-              {commandOutputText(summary, records) || t("commands.noOutput")}
-            </pre>
+          <Tabs.Panel value="output" pt="sm">
+            <Stack gap="sm">
+              {failed ? <Refusal>{failureMessage || t("commands.runFailed")}</Refusal> : null}
+              {output ? (
+                <pre className="command-output">{output}</pre>
+              ) : (
+                <Text size="sm" c="dimmed">
+                  {t("commands.noOutput")}
+                </Text>
+              )}
+              {failed ? (
+                <details className="exec-record-raw">
+                  <summary>{t("commands.runFailureDetails")}</summary>
+                  <pre className="command-output">
+                    {commandFailureDetail(failure ?? { trace_id: summary.trace_id })}
+                  </pre>
+                </details>
+              ) : null}
+            </Stack>
           </Tabs.Panel>
         </Tabs>
       </Stack>

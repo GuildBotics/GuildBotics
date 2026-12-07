@@ -1003,6 +1003,23 @@ async fn command_run_list_prefers_a_running_command_before_applying_the_limit() 
     assert_eq!(preferred["traces"][2]["status"], "interrupted");
 }
 #[tokio::test]
+async fn command_run_list_filters_the_exact_command_before_applying_the_limit() {
+    let f = fixture();
+    let store = gb_observability::Diagnostics::open(&f.workspace());
+    for (id, stamp, command, entry) in [
+        ("match", "01", "report", "command"),
+        ("different", "02", "reports", "command"),
+        ("assistant", "03", "report", "assistant"),
+    ] {
+        store.record(json!({"kind":"event","type":"command.started","trace_id":id,"timestamp":format!("2026-11-01T12:00:{stamp}Z"),"source":"manual","command":command,"attributes":{"run.entry":entry,"server.instance_id":f.api.instance_id},"payload":{}}).as_object().unwrap().clone());
+    }
+    let path = "/diagnostics/traces?source=manual&attr_key=run.entry&attr_value=command&limit=1&prefer_running=true";
+    let selected = f.get(&format!("{path}&command=report")).await;
+    assert_eq!(selected["traces"][0]["trace_id"], "match");
+    let missing = f.get(&format!("{path}&command=rep")).await;
+    assert_eq!(missing["traces"], json!([]));
+}
+#[tokio::test]
 async fn trace_reads_filter_order_collapse_streams_and_keep_review_limits_informational() {
     let f = fixture();
     let store = gb_observability::Diagnostics::open(&f.workspace());

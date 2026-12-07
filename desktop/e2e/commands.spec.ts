@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 import { ownerApi, readStackContext, test } from "./stack-context";
 
@@ -45,7 +45,7 @@ test("creates, edits and saves a shared command, and says why it cannot run here
   await expect(page.getByRole("region", { name: "AI assistant" })).toBeHidden();
 
   // Create a new Markdown command through the dialog.
-  await page.getByRole("button", { name: "New command" }).first().click();
+  await page.getByRole("button", { name: "New command" }).click();
   await expect(page.getByRole("textbox", { name: "What should this command do?" })).toBeVisible();
   await page.getByText("Create myself", { exact: true }).click();
   await page.getByRole("textbox", { name: "Command name" }).fill("e2e-note");
@@ -111,10 +111,34 @@ test("creates, edits and saves a shared command, and says why it cannot run here
     body: JSON.stringify({ command: "e2e-note" }),
   });
   expect(requested.status).toBe(400);
-  expect((await requested.json()).context.trace_id).toBeTruthy();
+  const selectedTrace = (await requested.json()).context.trace_id;
+  expect(selectedTrace).toBeTruthy();
   await expect(
     page.locator(".command-run-meta").getByText("Failed", { exact: true }),
   ).toBeVisible();
+
+  // A newer run for a different command cannot replace this result.
+  writeFileSync(join(ctx.configDir, "commands", "e2e-note-other.md"), SOURCE);
+  const other = await ownerApi(ctx, "/commands/run", {
+    method: "POST",
+    headers: { "X-GuildBotics-Workspace": "acme" },
+    body: JSON.stringify({ command: "e2e-note-other" }),
+  });
+  expect(other.status).toBe(400);
+  const otherTrace = (await other.json()).context.trace_id;
+  expect(otherTrace).toBeTruthy();
+  expect(otherTrace).not.toBe(selectedTrace);
+  await page.reload();
+  await expect(
+    page.locator(".command-run-meta").getByText("Failed", { exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".command-run-meta")).toContainText("Local Agent");
+  await page.getByRole("tab", { name: "Output" }).click();
+  const raw = page.getByText("Developer details", { exact: true }).locator("..");
+  await expect(raw.locator("pre")).toBeHidden();
+  await raw.locator("summary").click();
+  await expect(raw.locator("pre")).toContainText(selectedTrace);
+  unlinkSync(join(ctx.configDir, "commands", "e2e-note-other.md"));
 
   // Deleting through the confirm dialog removes the real file from the
   // workspace, not just the entry in the list.
@@ -123,3 +147,179 @@ test("creates, edits and saves a shared command, and says why it cannot run here
   await expect(page.getByRole("dialog")).toBeHidden({ timeout: 30_000 });
   await expect.poll(() => existsSync(commandFile), { timeout: 30_000 }).toBe(false);
 });
+
+const phase = process.env.GUILDBOTICS_SCREENSHOT_PHASE;
+const screenshotDir = process.env.GUILDBOTICS_SCREENSHOT_DIR;
+
+async function prepareReviewPage(page: Page, width: number, scheme: "light" | "dark") {
+  await page.setViewportSize({ width, height: 1000 });
+  await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+  await page.route("**/-/guildbotics/api/health", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), machine_name: "Example device" },
+    });
+  });
+}
+
+for (const width of [1440, 1024]) {
+  for (const scheme of ["light", "dark"] as const) {
+    test(`capture command editor at ${width}px in ${scheme}`, async ({ page }) => {
+      test.skip(!phase || !screenshotDir, "Set the screenshot phase and output directory");
+      const dir = join(screenshotDir!, phase!);
+      mkdirSync(dir, { recursive: true });
+      const openScreen = async (path: string) => {
+        await page.goto(`/workspaces/acme/${path}`);
+        await page.addStyleTag({
+          content:
+            '[aria-label="System health alerts"], [aria-label="Warnings"] { display: none !important; }',
+        });
+      };
+      const capture = (screen: string) =>
+        page.screenshot({
+          path: join(dir, `${screen}-${width}-${scheme}.png`),
+          animations: "disabled",
+          caret: "hide",
+          maskColor: "#808080",
+          mask: [
+            page.locator(".secret, .mantine-PasswordInput-input, input[value^='/']"),
+            page.getByLabel(/Private key|秘密鍵/),
+            page.getByText(/\/(?:tmp|home|Users|Volumes|private|root)\//),
+            page.getByText(/GuildBotics server is running on/i),
+          ],
+        });
+
+      await prepareReviewPage(page, width, scheme);
+      const ctx = readStackContext("configured");
+      const command = "review-example";
+      mkdirSync(join(ctx.configDir, "commands"), { recursive: true });
+      writeFileSync(join(ctx.configDir, "commands", `${command}.md`), SOURCE);
+      await page.route("**/execution-status?*", async (route) => {
+        const response = await route.fetch();
+        const status = await response.json();
+        const requirements = status.requirements.map(
+          (requirement: { kind: string; message: string }) =>
+            requirement.kind === "environment"
+              ? { ...requirement, message: "The isolated environment is not ready on this device." }
+              : requirement,
+        );
+        await route.fulfill({ response, json: { ...status, requirements } });
+      });
+      await openScreen(`commands?command=${command}`);
+      await expect(page.locator(".cm-content")).toContainText("E2E marker body");
+      const blocked = page.getByText(/^Isolated environment: .+/);
+      await expect(blocked).toBeVisible();
+      if (phase === "after") {
+        const run = page.getByRole("button", { name: "Save and run" });
+        await expect(run).toBeInViewport();
+        await expect(page.getByText("Detailed settings", { exact: true })).toBeInViewport();
+        await expect(blocked).toBeInViewport();
+        const session = await page.context().newCDPSession(page);
+        for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
+          await session.send("Emulation.setEmulatedVisionDeficiency", { type });
+          await expect(blocked).toBeVisible();
+        }
+        await session.send("Emulation.setEmulatedVisionDeficiency", { type: "none" });
+        await session.detach();
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await capture("commands");
+
+      await page.route("**/commands/author", async (route) => {
+        const request = route.request().postDataJSON();
+        await route.fulfill({
+          json: {
+            trace_id: "example-trace",
+            action: "propose_changes",
+            message: "The revised command prints a clearer message.",
+            changes: [
+              {
+                operation: "update",
+                command,
+                format: "markdown",
+                relative_path: `${command}.md`,
+                content: SOURCE.replace("E2E marker body", "Write a brief status update."),
+                file_id: request.file_id,
+                expected_revision: request.revision,
+              },
+            ],
+          },
+        });
+      });
+      await page.getByRole("button", { name: "Ask AI" }).click();
+      await page
+        .getByRole("textbox", { name: "Message to AI assistant" })
+        .fill("Make the output clearer");
+      await page.getByRole("button", { name: "Send" }).click();
+      const proposal = page.getByRole("region", { name: "Proposed command changes" });
+      await expect(proposal.getByRole("button", { name: "Apply changes" })).toBeVisible();
+      if (phase === "after") {
+        await expect(
+          page.getByRole("dialog").getByRole("region", {
+            name: "Proposed command changes",
+          }),
+        ).toBeVisible();
+      }
+      await capture("proposal");
+      if (phase === "after") {
+        await proposal.getByRole("button", { name: "Discard" }).click();
+        await expect(proposal).toBeHidden();
+        await expect(page.locator(".cm-content")).toContainText("E2E marker body");
+      }
+
+      await openScreen("diagnostics?tab=executions");
+      await expect(page.getByRole("heading", { name: "Diagnostics", exact: true })).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      await capture("diagnostics");
+
+      if (phase !== "after" || width !== 1024 || scheme !== "light") return;
+
+      await page.route("**/commands/files", (route) => route.fulfill({ json: { files: [] } }));
+      await openScreen("commands");
+      await expect(page.getByText("No commands yet")).toBeVisible();
+      await expect(page.getByRole("button", { name: "New command" })).toHaveCount(1);
+      await capture("empty");
+      await page.unroute("**/commands/files");
+
+      const longCommand = "review-example-with-a-long-name-for-a-detailed-workspace-report";
+      for (let index = 1; index <= 12; index++) {
+        writeFileSync(join(ctx.configDir, "commands", `review-${index}.md`), SOURCE);
+      }
+      writeFileSync(
+        join(ctx.configDir, "commands", `${longCommand}.md`),
+        SOURCE.replace(
+          "E2E note",
+          "Weekly summary with the full workspace build and verification history",
+        ),
+      );
+      await openScreen(`commands?command=${longCommand}`);
+      const selection = page.getByRole("combobox", { name: "Command to edit" });
+      await expect(selection).toHaveValue(new RegExp(longCommand));
+      await selection.fill("");
+      await expect(page.getByRole("option").nth(13)).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await capture("many-commands");
+      await page.keyboard.press("Escape");
+
+      await page.route(/\/commands\/files\/[^/]+$/, (route) => {
+        if (route.request().method() !== "PUT") return route.continue();
+        return route.fulfill({
+          status: 409,
+          json: {
+            code: "command_file_changed",
+            message: "The file was changed by another editor.",
+          },
+        });
+      });
+      const editor = page.locator(".cm-content");
+      await editor.press("End");
+      await page.keyboard.type(" edited");
+      const run = page.getByRole("button", { name: "Save and run" });
+      await run.click();
+      await expect(page.getByText("File changed elsewhere")).toHaveCount(1);
+      await expect(page.getByText("File changed elsewhere")).toBeInViewport();
+      await capture("save-conflict");
+    });
+  }
+}

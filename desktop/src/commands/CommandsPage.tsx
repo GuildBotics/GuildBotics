@@ -1,11 +1,12 @@
 import { Heading, Header } from "../ui/Header";
+import { InfoCallout } from "../ui/formParts";
+import { ErrorMessage, Loading, Refusal } from "../repository/components/common";
 import { WorkspaceNavLink } from "../ui/workspaceLinks";
 import {
-  Alert,
   Button,
+  Card,
   Drawer,
   Group,
-  Loader,
   Modal,
   SegmentedControl,
   Select,
@@ -43,6 +44,7 @@ import {
   listCommandFiles,
   runCommand,
   updateCommandFile,
+  type CommandFileDetail,
   type CommandFileFormat,
   type CommandFilesResponse,
   type CommandFileSummary,
@@ -76,6 +78,8 @@ type AuthoringTurnRequest = CommandAuthoringRequest & {
   /** Conversation target at submit time, so late replies can be discarded. */
   targetKey: string;
 };
+
+type SaveSource = "editor" | "run" | "guard";
 
 type PendingAuthoringProposal = {
   response: CommandAuthoringResponse;
@@ -111,9 +115,8 @@ function authoringResponseMessage(response: CommandAuthoringResponse, proposalRe
 
 export function CommandsPage() {
   const config = useQuery({ queryKey: ["config"], queryFn: getConfigStatus });
-  if (config.isLoading) {
-    return null;
-  }
+  if (config.isLoading) return <Loading />;
+  if (config.error) return <ErrorMessage error={config.error} />;
   // The editor's UI state is the workspace's: each workspace's editor starts
   // from what was saved for that workspace.
   const storageDir = config.data?.storage_dir ?? undefined;
@@ -141,14 +144,14 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
   const [runError, setRunError] = useState<{
     message: string;
     traceId: string | null;
+    fileId: string;
   } | null>(null);
   const [activeTab, setActiveTab] = useState<string | null>(initial.activeTab ?? "events");
 
   const [draftContent, setDraftContent] = useState("");
   const [savedContent, setSavedContent] = useState("");
   const [revision, setRevision] = useState("");
-  const [conflict, setConflict] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveFailure, setSaveFailure] = useState<{ error: Error; source: SaveSource } | null>(null);
   const loadedKeyRef = useRef<string>("");
   const [pendingProposal, setPendingProposal] = useState<PendingAuthoringProposal | null>(null);
 
@@ -255,8 +258,7 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
     setSavedContent(detail.content);
     setDraftContent(detail.content);
     setRevision(detail.revision);
-    setConflict(false);
-    setSaveError(null);
+    setSaveFailure(null);
   }, [detail]);
 
   const dirty = draftContent !== savedContent;
@@ -307,16 +309,13 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
   const authoringTargetKey = [authoringPerson ?? "", selectedFileId ?? ""].join(":");
   const authoring = useAssistantConversation(authoringTargetKey);
 
-  const saveMutation = useMutation({
+  const saveMutation = useMutation<CommandFileDetail, Error, SaveSource>({
     mutationFn: () =>
       updateCommandFile(selectedFileId as string, {
         content: draftContent,
         expected_revision: revision,
       }),
-    onMutate: () => {
-      setSaveError(null);
-      setConflict(false);
-    },
+    onMutate: () => setSaveFailure(null),
     onSuccess: (updated) => {
       loadedKeyRef.current = `${updated.id}:${updated.revision}`;
       setSavedContent(updated.content);
@@ -326,13 +325,7 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
       void queryClient.invalidateQueries({ queryKey: ["command-options"] });
       void queryClient.invalidateQueries({ queryKey: ["routine-command-options"] });
     },
-    onError: (error) => {
-      if (error instanceof ApiRequestError && error.code === "command_file_changed") {
-        setConflict(true);
-      } else {
-        setSaveError(error instanceof Error ? error.message : String(error));
-      }
-    },
+    onError: (error, source) => setSaveFailure({ error, source }),
   });
 
   const createMutation = useMutation({
@@ -443,8 +436,7 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
         setSavedContent(primary.content);
         setDraftContent(primary.content);
         setRevision(primary.revision);
-        setConflict(false);
-        setSaveError(null);
+        setSaveFailure(null);
         if (proposal.source === "create") {
           authoring.adopt(
             proposal.conversationId,
@@ -477,23 +469,24 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
         person: runPerson ?? undefined,
         expected_revision: revision,
       }),
-    enabled: Boolean(selectedFileId && runPerson && revision) && !dirty,
+    enabled: Boolean(detail && runPerson && revision === detail.revision) && !dirty,
     retry: false,
   });
 
   const commandRuns = useQuery({
-    queryKey: [...COMMAND_RUNS_QUERY_KEY, storageDir],
+    queryKey: [...COMMAND_RUNS_QUERY_KEY, storageDir, detail?.command],
     queryFn: () =>
       getTraces({
         source: "manual",
+        command: detail?.command,
         attrKey: COMMAND_RUN_ATTRIBUTE,
         attrValue: COMMAND_RUN,
         limit: 1,
         preferRunning: true,
       }),
-    enabled: hasProjectConfig,
+    enabled: Boolean(detail),
   });
-  const visibleRun = commandRuns.data?.traces[0];
+  const visibleRun = commandRuns.data?.traces.find((run) => run.command === detail?.command);
   const visibleTraceId = visibleRun?.trace_id ?? null;
   const traceDetail = useQuery({
     queryKey: ["command-run-detail", storageDir, visibleTraceId],
@@ -514,11 +507,13 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
       return;
     }
     setRunBusy(true);
+    setRunError(null);
+    setSaveFailure(null);
     try {
       // Build the run payload from the just-saved file so edited frontmatter
-      // (args / inputs / command) is honored, not the pre-save definition.
-      const runFile = dirty ? await saveMutation.mutateAsync() : detail;
-      setRunError(null);
+      // (args / inputs / command) is honored.
+      const runFile = dirty ? await saveMutation.mutateAsync("run").catch(() => null) : detail;
+      if (!runFile) return;
       setActiveTab("events");
       const args = buildFileRunArgs(runFile, argValues, extraArgs);
       await runCommand({
@@ -548,6 +543,7 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
         setRunError({
           message: error instanceof Error ? error.message : String(error),
           traceId: visibleTraceId,
+          fileId: detail.id,
         });
       }
     } finally {
@@ -664,165 +660,159 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
     pendingProposal?.source === "editor" && pendingProposal.targetKey === authoringTargetKey
       ? pendingProposal
       : null;
-  const saveStatus = deriveSaveStatus(draftContent, savedContent, saveMutation.isPending, conflict);
+  const saveStatus = deriveSaveStatus(draftContent, savedContent, saveMutation.isPending);
+  const changePending =
+    saveMutation.isPending || authoringMutation.isPending || applyAuthoringMutation.isPending;
+  const editorLocked = changePending || Boolean(editorProposal);
+
+  const saveFeedback = (source: SaveSource) => {
+    if (saveFailure?.source !== source || !detail || !dirty) return null;
+    const { error } = saveFailure;
+    if (!(error instanceof ApiRequestError && error.code === "command_file_changed")) {
+      return (
+        <Refusal>
+          <div>{t("commands.saveErrorTitle")}</div>
+          <div>{error.message}</div>
+        </Refusal>
+      );
+    }
+    return (
+      <InfoCallout title={t("commands.conflictTitle")}>
+        <Stack gap="sm">
+          <Text size="sm">{t("commands.conflictBody")}</Text>
+          <Group gap="sm">
+            <Button
+              size="xs"
+              variant="default"
+              onClick={() => {
+                loadedKeyRef.current = "";
+                setSaveFailure(null);
+                setPendingAction(null);
+                void detailQuery.refetch();
+              }}
+            >
+              {t("commands.conflictReload")}
+            </Button>
+            <Button size="xs" variant="default" onClick={() => setSaveFailure(null)}>
+              {t("commands.conflictKeep")}
+            </Button>
+          </Group>
+        </Stack>
+      </InfoCallout>
+    );
+  };
 
   if (!hasProjectConfig) {
     return (
       <Stack gap="lg">
         <Header title={t("commands.title")} />
-        <Alert color="warning" title={t("overview.setupRequiredTitle")}>
+        <InfoCallout title={t("overview.setupRequiredTitle")}>
           <Group justify="space-between" align="center">
             <Text size="sm">{t("overview.setupRequiredBody")}</Text>
             <Button component={WorkspaceNavLink} to="/setup" variant="default">
               {t("overview.openSetup")}
             </Button>
           </Group>
-        </Alert>
+        </InfoCallout>
       </Stack>
     );
   }
 
-  const isEmpty = !filesQuery.isLoading && files.length === 0;
-
   return (
     <Stack gap="lg" className="command-editor-page workspace-fill">
-      <Group justify="space-between" wrap="wrap">
-        <Header title={t("commands.title")} />
-        <Group gap="sm">
-          <Button
-            variant="default"
-            leftSection={<Sparkles size={15} />}
-            onClick={() => setAssistantOpen(true)}
-          >
-            {t("commands.authoring.open")}
-          </Button>
-          <Button
-            variant="default"
-            leftSection={<FilePlus size={16} />}
-            disabled={authoringMutation.isPending || applyAuthoringMutation.isPending}
-            onClick={openCreate}
-          >
-            {t("commands.newFile")}
-          </Button>
-          <Button
-            variant="default"
-            color="danger"
-            leftSection={<Trash2 size={16} />}
-            disabled={
-              !selectedFileId || authoringMutation.isPending || applyAuthoringMutation.isPending
-            }
-            onClick={() => {
-              deleteMutation.reset();
-              setDeleteOpen(true);
-            }}
-          >
-            {t("commands.deleteFile")}
-          </Button>
-          <Button
-            variant="filled"
-            leftSection={<Save size={16} />}
-            loading={saveMutation.isPending}
-            disabled={
-              !detail || !dirty || authoringMutation.isPending || applyAuthoringMutation.isPending
-            }
-            onClick={() => saveMutation.mutate()}
-          >
-            {t("commands.save")}
-          </Button>
-        </Group>
-      </Group>
-
-      {isEmpty ? (
-        <Alert color="neutral" title={t("commands.emptyTitle")}>
-          <Group justify="space-between" align="center">
-            <Text size="sm">{t("commands.emptyBody")}</Text>
-            <Button leftSection={<FilePlus size={16} />} onClick={openCreate}>
+      <Header
+        title={t("commands.title")}
+        action={
+          <Group gap="sm" justify="flex-end">
+            <Button
+              variant="default"
+              leftSection={<FilePlus size={16} />}
+              disabled={changePending}
+              onClick={openCreate}
+            >
               {t("commands.newFile")}
             </Button>
+            <Button
+              variant="default"
+              leftSection={<Sparkles size={15} />}
+              onClick={() => setAssistantOpen(true)}
+            >
+              {t(
+                editorProposal && !assistantOpen
+                  ? "commands.authoringProposal.reviewRegion"
+                  : "commands.authoring.open",
+              )}
+            </Button>
           </Group>
-        </Alert>
-      ) : (
-        <>
-          {saveError ? (
-            <Alert color="warning" title={t("commands.saveErrorTitle")}>
-              {saveError}
-            </Alert>
-          ) : null}
+        }
+      />
 
-          {conflict ? (
-            <Alert color="warning" title={t("commands.conflictTitle")}>
-              <Stack gap="xs">
-                <Text size="sm">{t("commands.conflictBody")}</Text>
-                <Group gap="xs">
-                  <Button
-                    size="xs"
-                    variant="default"
-                    onClick={() => {
-                      loadedKeyRef.current = "";
-                      setConflict(false);
-                      void detailQuery.refetch();
-                    }}
-                  >
-                    {t("commands.conflictReload")}
-                  </Button>
-                  <Button size="xs" variant="default" onClick={() => setConflict(false)}>
-                    {t("commands.conflictKeep")}
-                  </Button>
-                </Group>
-              </Stack>
-            </Alert>
-          ) : null}
-
+      <Card p="lg" className="command-editor-card">
+        {filesQuery.isPending ? (
+          <Loading />
+        ) : filesQuery.error ? (
+          <ErrorMessage error={filesQuery.error} />
+        ) : !files.length ? (
+          <Text size="sm" c="dimmed">
+            {t("commands.emptyTitle")}
+          </Text>
+        ) : (
           <div className="command-split" ref={splitRef}>
             <div className="command-split-editor" style={{ flexGrow: editorRatio }}>
-              <CommandBar
-                files={files}
-                selectedFileId={selectedFileId}
-                onSelectFile={selectFile}
-                saveStatus={saveStatus}
-                path={displayPath}
-                pathLabel={detail ? `commands/${detail.relative_path}` : ""}
-                disabled={authoringMutation.isPending || applyAuthoringMutation.isPending}
-              />
-              {detail ? (
-                editorProposal ? (
-                  <CommandAuthoringWorkspace
-                    changes={editorProposal.response.changes}
-                    commandsRoot={commandsRoot}
-                    current={{
-                      relativePath: detail.relative_path,
-                      path: displayPath,
-                      content: editorProposal.baseContent ?? draftContent,
-                    }}
-                    pending={applyAuthoringMutation.isPending}
-                    error={
-                      applyAuthoringMutation.variables?.source === "editor"
-                        ? applyAuthoringMutation.error
-                        : null
-                    }
-                    onApply={() => applyAuthoringMutation.mutate(editorProposal)}
-                    onDiscard={() => {
-                      applyAuthoringMutation.reset();
-                      setPendingProposal(null);
-                    }}
-                  />
-                ) : (
-                  <CommandEditor
-                    value={draftContent}
-                    format={detail.format}
-                    disabled={authoringMutation.isPending || applyAuthoringMutation.isPending}
-                    onChange={setDraftContent}
-                    onSave={() => {
-                      if (dirty && !authoringMutation.isPending) {
-                        saveMutation.mutate();
-                      }
-                    }}
-                  />
-                )
+              <Stack gap="sm">
+                <CommandBar
+                  files={files}
+                  selectedFileId={selectedFileId}
+                  onSelectFile={selectFile}
+                  path={displayPath}
+                  pathLabel={detail ? `commands/${detail.relative_path}` : ""}
+                  disabled={changePending}
+                />
+                {detail ? (
+                  <Group justify="space-between" gap="sm">
+                    <Group gap="xxs">
+                      <Button
+                        leftSection={<Save size={16} />}
+                        loading={saveMutation.isPending && saveMutation.variables === "editor"}
+                        disabled={!dirty || editorLocked}
+                        onClick={() => saveMutation.mutate("editor")}
+                      >
+                        {t("commands.save")}
+                      </Button>
+                      <Text size="xs" c="dimmed" role="status">
+                        {t(`commands.saveState.${saveStatus}`)}
+                      </Text>
+                    </Group>
+                    <Button
+                      variant="default"
+                      color="danger"
+                      leftSection={<Trash2 size={16} />}
+                      disabled={editorLocked}
+                      onClick={() => {
+                        deleteMutation.reset();
+                        setDeleteOpen(true);
+                      }}
+                    >
+                      {t("commands.deleteFile")}
+                    </Button>
+                  </Group>
+                ) : null}
+                {saveFeedback("editor")}
+              </Stack>
+              {detailQuery.error ? (
+                <ErrorMessage error={detailQuery.error} />
+              ) : detail ? (
+                <CommandEditor
+                  value={draftContent}
+                  format={detail.format}
+                  disabled={editorLocked}
+                  onChange={setDraftContent}
+                  onSave={() => {
+                    if (dirty && !editorLocked) saveMutation.mutate("editor");
+                  }}
+                />
               ) : (
-                <div className="empty-row">
-                  <Loader size="sm" />
-                </div>
+                <Loading />
               )}
             </div>
 
@@ -867,13 +857,27 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
                     showAdvanced={showAdvanced}
                     onToggleAdvanced={setShowAdvanced}
                     executionStatus={dirty ? null : (executionStatusQuery.data ?? null)}
-                    runBusy={runBusy || authoringMutation.isPending}
+                    executionStatusError={dirty ? null : executionStatusQuery.error}
+                    checkingStatus={!dirty && executionStatusQuery.isFetching}
+                    runBusy={runBusy}
+                    locked={editorLocked}
+                    saveFeedback={saveFeedback("run")}
                     onSaveAndRun={() => void saveAndRun()}
                     runTraceId={visibleTraceId}
                     runSummary={runSummary ?? null}
-                    runError={runError?.traceId === visibleTraceId ? runError.message : null}
+                    runError={
+                      runError?.fileId === detail.id && runError.traceId === visibleTraceId
+                        ? runError.message
+                        : null
+                    }
+                    traceError={traceDetail.error ?? commandRuns.error}
+                    displayMember={team.data?.members.find(
+                      (member) => member.person_id === runSummary?.person_id,
+                    )}
                     traceRecords={traceRecords}
-                    traceLoading={traceDetail.isFetching && !traceDetail.data}
+                    traceLoading={
+                      commandRuns.isPending || (traceDetail.isFetching && !traceDetail.data)
+                    }
                     transcriptAvailable={traceDetail.data?.transcript_available}
                     activeTab={activeTab}
                     onTabChange={setActiveTab}
@@ -882,8 +886,8 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
               </>
             ) : null}
           </div>
-        </>
-      )}
+        )}
+      </Card>
 
       <Drawer
         className="assistant-chat-drawer"
@@ -895,6 +899,7 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
           <Group gap="xs" wrap="nowrap">
             <MemberSelector
               ariaLabel={t("commands.authoring.runner", { member: authoringMember?.name ?? "" })}
+              showName
               member={authoringMember}
               members={activeMembers}
               onChange={(personId) => {
@@ -906,8 +911,7 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
             <Heading order={5}>{t("commands.authoring.title")}</Heading>
           </Group>
         }
-        // Non-modal: the editor behind the drawer stays editable so the source
-        // can be read and changed while the conversation continues.
+        // Keep the command source available beside the conversation.
         withOverlay={false}
         lockScroll={false}
         closeOnClickOutside={false}
@@ -918,7 +922,7 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
           key={authoring.conversationId}
           messages={authoring.messages}
           pending={authoringMutation.isPending}
-          disabled={!authoringPerson || !detail || Boolean(pendingProposal)}
+          disabled={!authoringPerson || !detail || changePending || Boolean(pendingProposal)}
           autoScrollOnAssistantResponse
           // A failure belongs to the command that produced it: switching
           // commands must not carry it into the next conversation.
@@ -945,6 +949,28 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
             });
           }}
         />
+        {editorProposal && detail ? (
+          <CommandAuthoringWorkspace
+            changes={editorProposal.response.changes}
+            commandsRoot={commandsRoot}
+            current={{
+              relativePath: detail.relative_path,
+              path: displayPath,
+              content: editorProposal.baseContent ?? draftContent,
+            }}
+            pending={applyAuthoringMutation.isPending}
+            error={
+              applyAuthoringMutation.variables?.source === "editor"
+                ? applyAuthoringMutation.error
+                : null
+            }
+            onApply={() => applyAuthoringMutation.mutate(editorProposal)}
+            onDiscard={() => {
+              applyAuthoringMutation.reset();
+              setPendingProposal(null);
+            }}
+          />
+        ) : null}
       </Drawer>
 
       <CreateCommandDialog
@@ -1002,12 +1028,13 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
             {t("commands.deleteConfirmBody", { command: detail?.command ?? "" })}
           </Text>
           {deleteMutation.error ? (
-            <Alert color="danger" title={t("commands.deleteErrorTitle")}>
+            <Refusal>
+              <div>{t("commands.deleteErrorTitle")}</div>
               {deleteMutation.error instanceof ApiRequestError &&
               deleteMutation.error.code === "command_file_changed"
                 ? t("commands.deleteConflictBody")
                 : deleteMutation.error.message}
-            </Alert>
+            </Refusal>
           ) : null}
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setDeleteOpen(false)}>
@@ -1027,19 +1054,33 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
 
       <Modal
         opened={pendingAction != null}
-        onClose={() => setPendingAction(null)}
+        onClose={() => {
+          if (saveMutation.isPending) return;
+          setSaveFailure((failure) => (failure?.source === "guard" ? null : failure));
+          setPendingAction(null);
+        }}
         title={t("commands.unsavedTitle")}
       >
         <Stack>
           <Text size="sm">{t("commands.unsavedBody")}</Text>
+          {saveFeedback("guard")}
           <Group justify="flex-end">
-            <Button variant="default" onClick={() => setPendingAction(null)}>
+            <Button
+              variant="default"
+              disabled={saveMutation.isPending}
+              onClick={() => {
+                setSaveFailure((failure) => (failure?.source === "guard" ? null : failure));
+                setPendingAction(null);
+              }}
+            >
               {t("commands.unsavedCancel")}
             </Button>
             <Button
               variant="default"
               color="danger"
+              disabled={saveMutation.isPending}
               onClick={() => {
+                setSaveFailure(null);
                 setDraftContent(savedContent);
                 const action = pendingAction;
                 setPendingAction(null);
@@ -1050,11 +1091,12 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
             </Button>
             <Button
               variant="filled"
+              loading={saveMutation.isPending}
               onClick={async () => {
                 const action = pendingAction;
-                setPendingAction(null);
                 try {
-                  await saveMutation.mutateAsync();
+                  await saveMutation.mutateAsync("guard");
+                  setPendingAction(null);
                   action?.();
                 } catch {
                   // Save failed (conflict/validation): keep the buffer, stay put.
@@ -1195,13 +1237,12 @@ function CreateCommandDialog({
             />
           </>
         )}
-        {method === "ai" && !aiAvailable ? (
-          <Alert color="warning">{t("commands.noMembersBody")}</Alert>
-        ) : null}
+        {method === "ai" && !aiAvailable ? <Refusal>{t("commands.noMembersBody")}</Refusal> : null}
         {errorMessage && !(method === "ai" && aiResponse?.action === "propose_changes") ? (
-          <Alert color="warning" title={t("commands.createErrorTitle")}>
+          <Refusal>
+            <div>{t("commands.createErrorTitle")}</div>
             {errorMessage}
-          </Alert>
+          </Refusal>
         ) : null}
         <Group justify="flex-end">
           <Button variant="default" disabled={pending} onClick={onClose}>

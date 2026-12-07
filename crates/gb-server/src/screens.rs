@@ -198,6 +198,7 @@ pub(crate) async fn file(
 pub(crate) struct Filters {
     source: Option<String>,
     person_id: Option<String>,
+    command: Option<String>,
     q: Option<String>,
     attr_key: Option<String>,
     attr_value: Option<String>,
@@ -233,6 +234,7 @@ pub(crate) async fn traces(
                 gb_observability::TraceSearch {
                     source: filters.source.as_deref(),
                     person: filters.person_id.as_deref(),
+                    command: filters.command.as_deref(),
                     query: filters.q.as_deref(),
                     attr_key: filters.attr_key.as_deref(),
                     attr_value: filters.attr_value.as_deref(),
