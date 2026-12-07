@@ -85,6 +85,13 @@ enum Fault {
     Fail(&'static str),
     /// `rm` removes the clone's `.git` and then the VM fails.
     PartialRm,
+    /// The next `times` processes with an argument containing `word` exit
+    /// with `code` without running.
+    Exit {
+        word: &'static str,
+        code: i32,
+        times: usize,
+    },
 }
 /// The line an entry prints when a write is outside the configured scope.
 fn out_of_scope() -> String {
@@ -130,6 +137,20 @@ impl Vm {
             }
             Some(Fault::Fail(word)) if process.argv.iter().any(|v| v == word) => {
                 return Err(Failure::Runtime(Sentence::Text("injected failure".into())));
+            }
+            Some(Fault::Exit { word, code, times })
+                if process.argv.iter().any(|v| v.contains(word)) =>
+            {
+                self.fail((times > 1).then_some(Fault::Exit {
+                    word,
+                    code,
+                    times: times - 1,
+                }));
+                return Ok(Output {
+                    code,
+                    stdout: vec![],
+                    stderr: vec![],
+                });
             }
             _ => {}
         }
@@ -430,6 +451,36 @@ async fn git_launches_for_prepare_reuse_and_push_do_not_scale_with_refs() {
         measured.push([fresh, reuse, push]);
     }
     assert_eq!(measured[0], measured[1], "fresh prepare, reuse, push");
+}
+
+#[tokio::test]
+async fn prepare_retries_an_unbundle_missing_prerequisites_once_with_the_whole_history() {
+    // The guest's unbundle script exits 3 when the bundle's prerequisites
+    // are missing; any other failure is not retried.
+    let script = "git bundle unbundle";
+    for (code, unbundles) in [(3, 2), (1, 1)] {
+        let e = Entry::new().await;
+        e.vm.fail(Some(Fault::Exit {
+            word: script,
+            code,
+            times: 1,
+        }));
+        let reply = e.prepare_for(manual("one"), REPO, "ticket/1").await;
+        let launches = e.vm.launches();
+        let scripts = launches
+            .iter()
+            .filter(|(_, argv, _)| argv.iter().any(|v| v.contains(script)));
+        assert_eq!(scripts.count(), unbundles, "exit {code}");
+        if code == 3 {
+            let path = repo_path(&ok(&reply));
+            assert_eq!(
+                git(&path, &["rev-parse", "HEAD"]),
+                git(&e.bare, &["rev-parse", "main"])
+            );
+        } else {
+            refused(&reply, "capabilities.member_git.invalid_bundle", &[]);
+        }
+    }
 }
 
 #[tokio::test]
