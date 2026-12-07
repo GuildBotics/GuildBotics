@@ -2301,12 +2301,14 @@ pre {
     border-block-start: 1px solid var(--color-border-subtle);
   }
 
-  .list-row.diagnostics-item:hover,
+  .list-row.diagnostics-item:where(button):hover,
+  .list-row.diagnostics-execution-row:has(.diagnostics-execution-select:hover),
   .list-row.exec-timeline-cols:hover {
     background-color: var(--color-bg-hover);
   }
 
-  .list-row.diagnostics-item[aria-pressed="true"] {
+  .list-row.diagnostics-item[aria-pressed="true"],
+  .list-row.diagnostics-execution-row:has(.diagnostics-execution-select[aria-pressed="true"]) {
     background-color: var(--color-brand-bg-subtle);
   }
 
@@ -2314,6 +2316,37 @@ pre {
     block-size: 6.25rem;
     gap: 1px;
     grid-template-rows: 20px 20px 18px 22px;
+  }
+
+  .diagnostics-execution-row {
+    isolation: isolate;
+    position: relative;
+  }
+
+  .diagnostics-execution-select {
+    background: transparent;
+    border: 0;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    padding: 0;
+    text-align: start;
+  }
+
+  .diagnostics-execution-select::before {
+    content: "";
+    inset: 0;
+    position: absolute;
+  }
+
+  .diagnostics-execution-select:focus-visible::before {
+    outline: 2px solid var(--color-brand);
+    outline-offset: -2px;
+  }
+
+  .diagnostics-execution-badges a.reference-badge {
+    position: relative;
+    z-index: 1;
   }
 
   .diagnostics-execution-badges,
@@ -2364,7 +2397,7 @@ pre {
   .exec-summary-id {
     align-items: center;
     display: inline-flex;
-    gap: 4px;
+    gap: var(--mantine-spacing-xxs);
   }
 
   .exec-timeline {
@@ -2393,10 +2426,8 @@ pre {
   }
 
   .exec-record-head {
-    border-bottom: 1px solid var(--color-border);
     display: grid;
-    gap: 10px;
-    padding-bottom: 12px;
+    gap: var(--mantine-spacing-sm);
   }
 
   .exec-record-head-top {
@@ -2407,38 +2438,11 @@ pre {
   }
 
   .exec-record-message {
-    background: var(--color-bg-panel-subtle);
-    border: 1px solid var(--color-border);
-    border-radius: 6px;
-    color: var(--color-text-main);
-    font-size: var(--mantine-font-size-sm);
-    line-height: 1.6;
     overflow-wrap: anywhere;
-    padding: 12px 14px;
     white-space: pre-wrap;
   }
 
-  .exec-record-section {
-    display: grid;
-    gap: 6px;
-  }
-
-  .exec-record-attribute-list {
-    margin-top: 0;
-  }
-
-  .exec-record-raw summary {
-    color: var(--color-text-subtle);
-    cursor: pointer;
-    font-size: var(--mantine-font-size-xs);
-  }
-
-  .exec-record-developer {
-    border-top: 1px solid var(--color-border);
-    padding-top: 10px;
-  }
-
-  .exec-record-developer summary {
+  .exec-record-disclosure > summary {
     color: var(--color-text-subtle);
     cursor: pointer;
     font-size: var(--mantine-font-size-xs);
@@ -2645,9 +2649,6 @@ pre {
   }
 
   .memory-preview pre {
-    background: var(--color-bg-panel-subtle);
-    border: 1px solid var(--color-border);
-    border-radius: 6px;
     color: var(--color-text-main);
     font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
     font-size: var(--mantine-font-size-xs);
@@ -2655,12 +2656,7 @@ pre {
     margin: 0;
     max-height: 260px;
     overflow: auto;
-    padding: 10px 12px;
     white-space: pre-wrap;
-  }
-
-  .memory-meta {
-    margin-top: 0;
   }
 
   .status {

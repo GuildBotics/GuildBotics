@@ -419,7 +419,6 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
           response,
           t("commands.authoringProposal.ready", { count: response.changes.length }),
         ),
-        traceId: response.trace_id,
       });
     },
   });
@@ -458,7 +457,6 @@ function CommandsWorkspace({ storageDir }: { storageDir: string | undefined }) {
                     count: proposal.response.changes.length,
                   }),
                 ),
-                traceId: proposal.response.trace_id,
               },
             ],
             [authoringPerson ?? "", primary.id].join(":"),

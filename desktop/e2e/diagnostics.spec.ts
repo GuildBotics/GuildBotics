@@ -1,9 +1,40 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import { readStackContext, test } from "./stack-context";
+
+const screenshotDirectory = process.env.GUILDBOTICS_SCREENSHOT_DIR;
+const widths = [1440, 1024] as const;
+
+async function captureDiagnostics(page: Page, screen: string) {
+  if (!screenshotDirectory) return;
+  mkdirSync(screenshotDirectory, { recursive: true });
+  const viewport = page.viewportSize();
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 1000 });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await page.screenshot({
+        path: join(screenshotDirectory, `diagnostics-${screen}-${width}-${colorScheme}.png`),
+        animations: "disabled",
+        caret: "hide",
+        style:
+          '[aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
+        mask: [
+          page.locator(".secret, .mantine-PasswordInput-input"),
+          page.getByLabel("Private key (PEM)", { exact: true }),
+          page.getByText(/\/(?:tmp|home|Users|Volumes|private|root)\//),
+        ],
+      });
+    }
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  if (viewport) await page.setViewportSize(viewport);
+}
 
 test("shows usage checks from the real backend without probing missing credentials", async ({
   page,
@@ -117,25 +148,11 @@ test("sends a troubleshooting question through the real backend and reports the 
   const ctx = readStackContext("diagnostics");
 
   await page.goto("/diagnostics?tab=executions");
-  const directory = process.env.GUILDBOTICS_SCREENSHOT_DIR;
-  const capture = async (name: string, width: number) => {
-    if (!directory) return;
-    mkdirSync(directory, { recursive: true });
-    await page.setViewportSize({ width, height: 900 });
-    await page.screenshot({
-      path: join(directory, `${name}-${width}.png`),
-      animations: "disabled",
-      caret: "hide",
-      style:
-        '[aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
-      mask: [
-        page.locator(".secret, .mantine-PasswordInput-input"),
-        page.getByLabel("Private key (PEM)", { exact: true }),
-      ],
-    });
-  };
   await expect(page.getByText("Global / system", { exact: true }).first()).toBeVisible();
-  for (const width of [1440, 1024]) await capture("shell-reference-diagnostics", width);
+  const started = page.getByRole("button", { name: /System started/ });
+  await expect(started).toBeVisible();
+  await expect(started).not.toHaveAccessibleName(/\b[a-f0-9]{32}\b/);
+  await captureDiagnostics(page, "global");
   await page.getByRole("button", { name: "Ask AI" }).click();
 
   const panel = page.getByRole("region", { name: "Troubleshooting AI" });
@@ -155,7 +172,7 @@ test("sends a troubleshooting question through the real backend and reports the 
     ),
   );
   expect(followBeforeScope).toBe(true);
-  for (const width of [1440, 1024]) await capture("shell-troubleshooting", width);
+  await captureDiagnostics(page, "assistant");
 
   const request = page.waitForResponse(
     (response) =>
@@ -176,8 +193,9 @@ test("sends a troubleshooting question through the real backend and reports the 
   expect(response.status()).toBe(502);
   const body = await response.json();
   expect(body.code).toBe("troubleshooting_failed");
-  await expect(panel.getByText("The troubleshooting AI could not answer")).toBeVisible();
-  await expect(panel.getByText(body.message)).toBeVisible();
+  const alert = panel.getByRole("alert", { name: "The troubleshooting AI could not answer" });
+  await expect(alert.getByText(body.message)).toBeVisible();
+  await captureDiagnostics(page, "assistant-failure");
 
   // The turn never reached a process: no AI CLI tool runs on the host, and the
   // environment gate closed before one could start inside the microVM. The
@@ -211,6 +229,19 @@ test("keeps executions and their records readable at both widths", async ({ page
       attributes: { runner: "hub-runner" },
     }),
   );
+  const memorySources = [
+    { type: "ticket", url: "/workspaces/acme/repos/demo/tickets/42", label: "acme/demo #42" },
+    { type: "pr", url: "/workspaces/acme/repos/demo/pulls/7", label: "acme/demo !7" },
+    { type: "thread", url: "https://chat.example.test/archives/C123/p123", label: "Chat thread" },
+  ];
+  const source = memorySources.map(({ type, url }) => ({ type, url }));
+  const expectSources = async (container: Locator) => {
+    for (const { url, label } of memorySources) {
+      const link = container.getByRole("link", { name: label, exact: true });
+      await expect(link).toBeVisible();
+      await expect(link).toHaveAttribute("href", url);
+    }
+  };
   const longMessage =
     "Compare the recorded command output with the previous execution before retrying the operation.";
   const trace = {
@@ -224,7 +255,11 @@ test("keeps executions and their records readable at both widths", async ({ page
     kind: "event",
     type: "command.started",
     timestamp: startedAt,
-    attributes: { "target.label": "#42" },
+    attributes: {
+      "target.kind": "ticket",
+      "target.label": "#42",
+      "target.url": "https://example.test/issues/42",
+    },
     payload: {},
   };
   const request = {
@@ -238,47 +273,52 @@ test("keeps executions and their records readable at both widths", async ({ page
     attributes: {},
     payload: { effort: { resolved: "high" } },
   };
+  const memory = {
+    ...trace,
+    kind: "memory",
+    type: "memory.record",
+    message: "memory record: Deployment note",
+    timestamp: new Date(Date.parse(startedAt) + 2000).toISOString(),
+    attributes: { "memory.action": "record", "memory.doc_id": "test-note" },
+    payload: { title: "Deployment note", source },
+  };
   appendFileSync(join(diagnosticsDir, "diagnostics.jsonl"), JSON.stringify(started) + "\n");
   const sessions = join(diagnosticsDir, "sessions");
   mkdirSync(sessions, { recursive: true });
   writeFileSync(
     join(sessions, `${traceId}.jsonl`),
-    [started, request].map((record) => JSON.stringify(record)).join("\n") + "\n",
+    [started, request, memory].map((record) => JSON.stringify(record)).join("\n") + "\n",
   );
 
   await page.goto("/diagnostics?tab=executions");
-  const card = page.locator(".diagnostics-list").getByRole("button", { name: new RegExp(command) });
+  const selectExecution = page.getByRole("button", { name: "Ticket #42", exact: true });
+  const card = page.locator(".diagnostics-list .diagnostics-item").filter({ has: selectExecution });
   await expect(card.getByText("Hub", { exact: true })).toBeInViewport();
   await expect(card.getByRole("img", { name: "Local Agent (local-agent)" })).toBeVisible();
   const detail = page.waitForResponse((response) =>
     response.url().endsWith(`/diagnostics/traces/${traceId}`),
   );
-  await card.click();
+  await selectExecution.click();
   expect((await detail).ok()).toBe(true);
   const summary = page.locator(".exec-summary");
   await expect(summary.getByText("Hub", { exact: true })).toBeInViewport();
   await expect(summary.getByText("Local Agent", { exact: true })).toBeVisible();
 
   const timeline = page.locator(".exec-timeline");
-  const effort = timeline.getByRole("button", { name: /Effort High/ });
-  await expect(effort.getByText(longMessage)).toBeVisible();
-  const directory = process.env.GUILDBOTICS_SCREENSHOT_DIR;
-  const capture = async (screen: string, width: number) => {
-    if (!directory) return;
-    mkdirSync(directory, { recursive: true });
-    await page.screenshot({
-      path: join(directory, `diagnostics-${screen}-${width}.png`),
-      animations: "disabled",
-      caret: "hide",
-      style:
-        '[aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
-      mask: [
-        page.locator(".secret, .mantine-PasswordInput-input"),
-        page.getByLabel("Private key (PEM)", { exact: true }),
-      ],
-    });
-  };
-  for (const width of [1440, 1024]) {
+  const effort = timeline.getByRole("button", { name: new RegExp(longMessage) });
+  await expect(effort.getByText("High", { exact: true })).toBeVisible();
+  const target = page.getByRole("link", { name: "#42", exact: true });
+  await expect(target).toHaveCount(2);
+  await expect(target.first()).toHaveAttribute("href", "https://example.test/issues/42");
+  await target.first().click({ trial: true });
+  const developer = summary.getByText("Developer details", { exact: true });
+  const traceCode = summary.getByText(traceId, { exact: true });
+  await expect(traceCode).toBeHidden();
+  await developer.click();
+  await expect(traceCode).toBeVisible();
+  await developer.click();
+
+  for (const width of widths) {
     await page.setViewportSize({ width, height: 900 });
     const listBounds = (await card.boundingBox())!;
     const detailBounds = (await summary.boundingBox())!;
@@ -299,71 +339,80 @@ test("keeps executions and their records readable at both widths", async ({ page
         };
       }),
     );
-    expect(rows).toHaveLength(2);
-    expect(rows[0]).toEqual(rows[1]);
+    expect(rows).toHaveLength(3);
+    expect(rows).toEqual([rows[0], rows[0], rows[0]]);
     expect(rows[0].width).toBeGreaterThan(190);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    await capture("executions", width);
   }
-  if (directory) {
-    await page.emulateMedia({ colorScheme: "dark" });
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "dark");
-    await capture("executions-dark", 1024);
-    await page.emulateMedia({ colorScheme: "light" });
-  }
+  await captureDiagnostics(page, "executions");
   const scope = page.getByRole("combobox", { name: "Filter by step or call" });
   await scope.fill("Compare the recorded");
   const reportCall = page.getByRole("option", {
     name: /^Call · LLM request · Compare the recorded/,
   });
   await expect(reportCall).toBeVisible();
-  await capture("scope-options", 1024);
   await reportCall.click();
   await expect(timeline.getByRole("button")).toHaveCount(1);
   await expect(effort).toBeVisible();
   await page.getByRole("button", { name: "Clear detail filter" }).click();
-  await expect(timeline.getByRole("button")).toHaveCount(2);
+  await expect(timeline.getByRole("button")).toHaveCount(3);
   await effort.press("Enter");
   await expect(page.getByRole("dialog").getByText(longMessage)).toBeVisible();
 
-  if (directory) {
-    const documents = join(ctx.workspaceDir, ".guildbotics", "state", "documents");
-    const audits = join(documents, "memory_events");
-    mkdirSync(audits, { recursive: true });
-    writeFileSync(
-      join(audits, "layout.jsonl"),
-      ["record", "touch"]
-        .map((action, index) =>
-          JSON.stringify({
-            kind: "memory",
-            type: `memory.${action}`,
-            timestamp: new Date(Date.parse(startedAt) - 1000 * index).toISOString(),
-            person_id: ctx.memberId,
-            attributes: {
-              "memory.action": action,
-              "memory.doc_id": "test-note",
-              "memory.scope": "team",
-            },
-            payload: {
-              title: "Check the deployment report",
-              summary: "Compare the report with the verified build.",
-            },
-          }),
-        )
-        .join("\n") + "\n",
-    );
-    await page.goto("/diagnostics?tab=memory");
-    await expect(page.getByRole("heading", { name: "Check the deployment report" })).toBeVisible();
-    for (const width of [1440, 1024]) {
-      await page.setViewportSize({ width, height: 900 });
-      await capture("memory", width);
-    }
+  await captureDiagnostics(page, "record");
+
+  await page.keyboard.press("Escape");
+  await timeline.getByRole("button", { name: /Deployment note/ }).click();
+  await expectSources(page.getByRole("dialog"));
+  await page.mouse.move(0, 0);
+  await captureDiagnostics(page, "memory-record");
+  await page.keyboard.press("Escape");
+
+  const documents = join(ctx.workspaceDir, ".guildbotics", "state", "documents");
+  const audits = join(documents, "memory_events");
+  mkdirSync(audits, { recursive: true });
+  writeFileSync(
+    join(audits, "layout.jsonl"),
+    Array.from({ length: 18 }, (_, index) => (index % 2 === 0 ? "record" : "touch"))
+      .map((action, index) =>
+        JSON.stringify({
+          kind: "memory",
+          type: `memory.${action}`,
+          timestamp: new Date(Date.parse(startedAt) - 1000 * index).toISOString(),
+          person_id: ctx.memberId,
+          attributes: {
+            "memory.action": action,
+            "memory.doc_id": "test-note",
+            "memory.scope": "team",
+          },
+          payload: {
+            title:
+              index === 0
+                ? "Check the deployment report"
+                : `Deployment review ${index}: compare the previous report with the verified build`,
+            summary: "Compare the report with the verified build.",
+            source: index === 0 ? source : [],
+          },
+        }),
+      )
+      .join("\n") + "\n",
+  );
+  await page.goto("/diagnostics?tab=memory");
+  await expect(page.getByRole("heading", { name: "Check the deployment report" })).toBeVisible();
+  const sources = page.getByRole("group", { name: "Source", exact: true });
+  await expectSources(sources);
+  await expect(page.getByText("Raw source", { exact: true })).toBeHidden();
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 1000 });
+    await sources.getByRole("link", { name: "acme/demo #42", exact: true }).click({ trial: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await page.mouse.move(0, 0);
+  await captureDiagnostics(page, "memory");
+  if (screenshotDirectory) {
     await page.getByRole("tab", { name: "Settings" }).click();
     await expect(page.getByRole("combobox", { name: "Detail", exact: true })).toBeVisible();
-    for (const width of [1440, 1024]) {
-      await page.setViewportSize({ width, height: 900 });
-      await capture("settings", width);
-    }
+    await captureDiagnostics(page, "settings");
     const retention = page.getByRole("textbox", { name: "Retention days" });
     await retention.fill((await retention.inputValue()) === "14" ? "15" : "14");
     const save = page.getByRole("button", { name: "Save transcript settings" });
@@ -377,7 +426,6 @@ test("keeps executions and their records readable at both widths", async ({ page
           colorScheme,
         );
         await expect(save).toBeInViewport();
-        await capture(`settings-edit-${colorScheme}`, width);
       }
     }
   }

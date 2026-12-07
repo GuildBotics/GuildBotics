@@ -110,7 +110,6 @@ describe("AssistantChatPanel", () => {
         {
           role: "assistant",
           content: "The token expired.",
-          traceId: "turn-1",
           references: [
             { traceId: "abc123", label: "git/push", to: "/diagnostics?trace_id=abc123" },
           ],
@@ -120,7 +119,7 @@ describe("AssistantChatPanel", () => {
 
     const link = screen.getByRole("link", { name: "git/push" });
     expect(link).toHaveAttribute("href", "/diagnostics?trace_id=abc123");
-    expect(link).toHaveAttribute("title", "abc123");
+    expect(link).not.toHaveAttribute("title");
   });
 
   it("shows live progress supplied by the caller while pending", () => {
