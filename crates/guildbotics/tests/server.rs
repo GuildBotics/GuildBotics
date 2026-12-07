@@ -109,7 +109,12 @@ impl Server {
             if line == format!("GUILDBOTICS_APP_API_PORT={port}") {
                 break;
             }
-            assert_eq!(line, "", "nothing but the notice on stdout");
+            if !line.is_empty() {
+                // Not yet a `Server`, so nothing else ends it.
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("nothing but the notice on stdout: {line:?}");
+            }
         }
         Server {
             child,
@@ -205,18 +210,43 @@ impl Server {
 
     /// Stops the server as a Ctrl-C does: a stop asked for is a successful
     /// one, and stdout carried nothing after the notice.
-    fn stop(self) {
+    fn stop(mut self) {
         let stopped = Command::new("kill")
             .args(["-INT", &self.child.id().to_string()])
             .output()
             .unwrap();
         assert!(stopped.status.success());
-        let output = self.child.wait_with_output().unwrap();
-        assert!(output.status.success(), "{:?}", output.status);
+        let status = self.child.wait().unwrap();
+        assert!(status.success(), "{status:?}");
         assert_eq!(
             self.stdout.try_iter().collect::<Vec<_>>(),
             Vec::<String>::new()
         );
+    }
+}
+
+/// A test that fails before it stops its server still ends the server, so
+/// no Hub outlives the test with the locks and descriptors it inherited.
+/// It is asked to stop as a service manager does, cancelling the work it
+/// runs and ending what it started, and is killed only when it does not end
+/// in time.
+impl Drop for Server {
+    fn drop(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(None)) {
+            return;
+        }
+        let _ = Command::new("kill")
+            .args(["-TERM", &self.child.id().to_string()])
+            .output();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while matches!(self.child.try_wait(), Ok(None)) {
+            if std::time::Instant::now() >= deadline {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 
@@ -1632,7 +1662,7 @@ async fn a_read_only_command_runs_in_a_microvm_of_its_own() {
     let port = free_port();
     let mut command = server_command(dir.path(), port);
     command.env("GUILDBOTICS_WORKSPACE_ROOT", &workspace);
-    let server = Server::spawn(command, dir.path(), port);
+    let mut server = Server::spawn(command, dir.path(), port);
 
     let (status, ran) = server
         .run(
@@ -1688,21 +1718,41 @@ async fn a_read_only_command_runs_in_a_microvm_of_its_own() {
     );
     assert_eq!(types, ["command.started", "command.failed"]);
     assert_eq!(last["payload"]["code"], "cancelled");
-    let output = server.child.wait_with_output().unwrap();
-    assert!(output.status.success(), "{:?}", output.status);
+    let status = server.child.wait().unwrap();
+    assert!(status.success(), "{status:?}");
+}
+
+/// A test that panics before it stops its server leaves no server behind.
+#[test]
+fn a_test_failing_before_it_stops_its_server_still_ends_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid = std::cell::Cell::new(0);
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let server = Server::start(dir.path());
+        pid.set(server.child.id());
+        panic!("a regression the test caught");
+    }));
+    assert!(failed.is_err());
+    assert_ne!(pid.get(), 0, "the server did not start");
+    // The process is reaped, so no process answers to its id any more.
+    let alive = Command::new("kill")
+        .args(["-0", &pid.get().to_string()])
+        .output()
+        .unwrap();
+    assert!(!alive.status.success(), "the server outlived the test");
 }
 
 #[test]
 fn sigterm_with_nothing_running_ends_the_server_as_asked() {
     let dir = tempfile::tempdir().unwrap();
-    let server = Server::start(dir.path());
+    let mut server = Server::start(dir.path());
     let terminated = Command::new("kill")
         .args(["-TERM", &server.child.id().to_string()])
         .output()
         .unwrap();
     assert!(terminated.status.success());
-    let output = server.child.wait_with_output().unwrap();
-    assert!(output.status.success(), "{:?}", output.status);
+    let status = server.child.wait().unwrap();
+    assert!(status.success(), "{status:?}");
 }
 
 fn service_command(dir: &Path, args: &[&str]) -> Output {
@@ -1830,7 +1880,7 @@ fn server_stop_uses_the_running_port_and_waits_for_both_servers() {
         command.output().unwrap()
     };
     for force in [false, true] {
-        let server = Server::start(dir.path());
+        let mut server = Server::start(dir.path());
         let branvil = server.branvil_url();
         let output = stop(force);
         assert_ok(&output);
@@ -1839,7 +1889,7 @@ fn server_stop_uses_the_running_port_and_waits_for_both_servers() {
         } else {
             "The server stopped."
         }));
-        assert!(server.child.wait_with_output().unwrap().status.success());
+        assert!(server.child.wait().unwrap().success());
         let address = branvil.strip_prefix("http://").unwrap();
         assert!(std::net::TcpStream::connect(address).is_err());
     }
