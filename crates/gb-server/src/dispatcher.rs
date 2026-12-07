@@ -175,9 +175,23 @@ pub trait Driver: Send + Sync {
         command: Command,
         cancelled: &'a CancellationToken,
     ) -> crate::service::Pending<'a, Result<CommandReply, DispatchFailure>>;
+    /// Why this machine cannot run members now; autonomous work waits for it.
+    fn refusal<'a>(&'a self, _: &'a Dispatcher) -> crate::service::Pending<'a, Option<Sentence>> {
+        Box::pin(async { None })
+    }
 }
 pub struct MicroVm;
 impl Driver for MicroVm {
+    fn refusal<'a>(
+        &'a self,
+        dispatcher: &'a Dispatcher,
+    ) -> crate::service::Pending<'a, Option<Sentence>> {
+        Box::pin(async {
+            gb_environment::device::read(&dispatcher.host, &dispatcher.workspace)
+                .await
+                .refusal
+        })
+    }
     fn execute<'a>(
         &'a self,
         dispatcher: &'a Dispatcher,
@@ -217,11 +231,6 @@ impl Dispatcher {
         let invalid = |problem: CommandProblem| {
             DispatchFailure::InvalidCommand(config.spoken(&problem.to_string()))
         };
-        if trace_id.is_empty() {
-            return Err(DispatchFailure::InvalidCommand(format!(
-                "trace_id: {trace_id:?}"
-            )));
-        }
         // The line's arguments stay out of the reason, which the diagnostics keep.
         let mut words = shlex::split(line).unwrap_or_default().into_iter();
         let name = words.next().ok_or_else(|| {
@@ -1141,12 +1150,6 @@ mod tests {
                     .is_err()
             );
         }
-        assert!(
-            dispatcher
-                .prepare("functions/work", invocation, "")
-                .await
-                .is_err()
-        );
         let chat:WorkflowInvocation=serde_json::from_value(json!({"command":"functions/work","person_id":"aiko","source":"event_queue","trigger_type":"chat",
             "work":{"kind":"chat","identity":"local:C1:T1","chat":{"service":"local","channel_id":"C1","thread_id":"T1","event_id":"E1","self_user_id":"local-aiko"}}})).unwrap();
         let command = dispatcher

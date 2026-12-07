@@ -361,71 +361,6 @@ mod tests {
         }
         fn failed(&self, _: u8, _: u8, _: &str) {}
     }
-    #[tokio::test]
-    async fn branvil_subscription_advances_patrol_and_stops_on_shutdown() {
-        use branvil::events::{Change, MemberKind, Notice};
-        let engine = Fake::new();
-        let mut scheduler = Scheduler::default();
-        scheduler.add(
-            "aiko".into(),
-            engine.clone(),
-            vec![],
-            vec![crate::ticket_selector::COMMAND.into()],
-        );
-        let settings = Settings {
-            event_queue: false,
-            ..Default::default()
-        };
-        scheduler.tick("aiko", &settings, at(0)).await;
-        let mut expected = 1;
-        for kind in [
-            "ticket",
-            "pull",
-            "repo",
-            "check",
-            "verification",
-            "upstream",
-        ] {
-            for actor in [Some(MemberKind::Agent), Some(MemberKind::Owner), None] {
-                let notices = futures_util::stream::iter([Notice::Change(Change {
-                    kind,
-                    path: "org/repo".into(),
-                    id: "1".into(),
-                    actor,
-                })]);
-                crate::service_runtime::listen_branvil(
-                    notices,
-                    scheduler.wakes.clone(),
-                    Default::default(),
-                )
-                .await;
-                scheduler.tick("aiko", &settings, at(0)).await;
-                expected += usize::from(actor != Some(MemberKind::Agent));
-                assert_eq!(
-                    engine.calls.lock().unwrap().len(),
-                    expected,
-                    "{kind} {actor:?}"
-                );
-            }
-        }
-        crate::service_runtime::listen_branvil(
-            futures_util::stream::iter([Notice::Reset]),
-            scheduler.wakes.clone(),
-            Default::default(),
-        )
-        .await;
-        scheduler.tick("aiko", &settings, at(0)).await;
-        assert_eq!(engine.calls.lock().unwrap().len(), expected + 1);
-        let stop = tokio_util::sync::CancellationToken::new();
-        stop.cancel();
-        crate::service_runtime::listen_branvil(
-            futures_util::stream::pending(),
-            scheduler.wakes.clone(),
-            stop,
-        )
-        .await;
-        assert!(!scheduler.wakes.take("aiko"));
-    }
 
     #[tokio::test]
     async fn wake_coalesces_and_preserves_periodic_fallback_and_source_switch() {
@@ -536,7 +471,7 @@ mod tests {
                 generation: Some(coordinator.generation()), command: "work".into(), workspace: root.path().into(),
                 writes: Arc::new(gb_base::shared_writes::SharedWrites::new(root.path().into(), None)),
                 record: serde_json::from_value(serde_json::json!({"run_id":format!("wake-{i}"),"work_kind":"manual","member_id":"aiko","device_id":"device","execution_mode":"user_initiated","source":"manual","started_at":"2026-11-05T00:00:00Z"})).unwrap(),
-                redactor: Default::default(), exclusive: false, record_start: true, cleanup: cleanup.clone(),
+                redactor: Default::default(), exclusive: false, cleanup: cleanup.clone(),
             };
             let run = crate::execution::Execution::enter(
                 admission,

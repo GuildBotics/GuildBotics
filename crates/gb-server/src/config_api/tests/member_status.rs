@@ -57,7 +57,6 @@ async fn member_status_reads_active_targets_and_current_rate_limits() {
             })).unwrap(),
             redactor: redactor.clone(),
             exclusive: true,
-            record_start: true,
             cleanup: cleanup.clone(),
         }, CancellationToken::new())
     };

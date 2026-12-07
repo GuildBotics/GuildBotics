@@ -1,0 +1,477 @@
+//! Entry contracts of the execution runtime. A test starts the service through
+//! the HTTP API, puts work in the embedded Branvil or the local chat, lets a
+//! member turn answer in place of the AI CLI, and reads what the entries show:
+//! HTTP answers, run records, Branvil and the chat files.
+use crate::member::{
+    Executor as _,
+    native::{Native, tests::fixture},
+};
+use axum::http::StatusCode;
+use gb_observability::runs::{RunState, RunStore};
+use serde_json::{Value, json};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tower::ServiceExt as _;
+
+/// What the AI CLI does in a run: the member commands it runs, with their input.
+type Steps = Box<dyn Fn(&gb_environment::Command) -> Vec<(Vec<String>, String)> + Send + Sync>;
+
+/// Stands in for the microVM and the AI CLI in it: each run runs the member
+/// commands its steps give, through the member window, and then ends.
+struct Turn {
+    native: Native,
+    steps: Steps,
+    /// Why the machine cannot run members now, while it cannot.
+    refusal: Mutex<Option<String>>,
+    /// Each run's command, member and run id.
+    ran: Mutex<Vec<(String, String, String)>>,
+}
+impl crate::dispatcher::Driver for Turn {
+    fn refusal<'a>(
+        &'a self,
+        _: &'a crate::dispatcher::Dispatcher,
+    ) -> crate::service::Pending<'a, Option<gb_environment::Sentence>> {
+        let refusal = self.refusal.lock().unwrap().clone();
+        Box::pin(async move { refusal.map(gb_environment::Sentence::Text) })
+    }
+    fn execute<'a>(
+        &'a self,
+        _: &'a crate::dispatcher::Dispatcher,
+        command: gb_environment::Command,
+        _: &'a tokio_util::sync::CancellationToken,
+    ) -> crate::service::Pending<
+        'a,
+        Result<gb_wire::CommandReply, crate::dispatcher::DispatchFailure>,
+    > {
+        Box::pin(async move {
+            let mut native = self.native.clone();
+            let bound = crate::host_window::broker_invocation(&command);
+            native.chat_subject = bound.chat_subject.as_ref().map(|subject| {
+                serde_json::from_value(serde_json::to_value(subject).unwrap()).unwrap()
+            });
+            native.invocation = Some(bound);
+            let output = native.workspace.join("turn-output");
+            for (args, stdin) in (self.steps)(&command) {
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                let answer = native
+                    .execute(
+                        crate::member::native::tests::request(&args, &stdin),
+                        false,
+                        None,
+                        &output,
+                    )
+                    .await;
+                assert_eq!(answer.exit_code, 0, "{args:?}: {}", answer.stderr);
+            }
+            self.ran
+                .lock()
+                .unwrap()
+                .push((command.name, command.person_id, command.run_id));
+            Ok(gb_wire::CommandReply::default())
+        })
+    }
+}
+
+/// The member commands of a run, as the member CLI takes them.
+fn steps(list: &[(&[&str], &str)]) -> Vec<(Vec<String>, String)> {
+    list.iter()
+        .map(|(args, stdin)| {
+            (
+                args.iter().map(|a| (*a).to_owned()).collect(),
+                (*stdin).to_owned(),
+            )
+        })
+        .collect()
+}
+
+struct Entry {
+    _root: tempfile::TempDir,
+    api: Arc<crate::api::Api>,
+    native: Native,
+    turn: Arc<Turn>,
+    app: axum::Router,
+    token: String,
+}
+impl Entry {
+    fn new(
+        settings: crate::service_settings::Settings,
+        steps: impl Fn(&gb_environment::Command) -> Vec<(Vec<String>, String)> + Send + Sync + 'static,
+    ) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let native = fixture(root.path());
+        let turn = Arc::new(Turn {
+            native: native.clone(),
+            steps: Box::new(steps),
+            refusal: Default::default(),
+            ran: Default::default(),
+        });
+        *native.fixture.as_ref().unwrap().driver.lock().unwrap() = Some(turn.clone());
+        settings.write(&native.workspace).unwrap();
+        let host = Arc::new(gb_environment::Host {
+            data: native.data.clone(),
+            home: root.path().join("home"),
+            package: native.package.clone(),
+            identity_root: native.identity_root.clone(),
+        });
+        let api = Arc::new(crate::api::Api::for_test_with(
+            root.path(),
+            crate::api::Selected {
+                workspace: Some(native.workspace.clone()),
+                service: crate::service_runtime::Controller::new(native.clone(), host),
+                ..Default::default()
+            },
+            &native.data,
+            8765,
+            "fixture",
+        ));
+        let token = std::fs::read_to_string(api.auth.owner_token_path())
+            .unwrap()
+            .trim()
+            .to_owned();
+        Self {
+            app: crate::api::router(api.clone()),
+            api,
+            _root: root,
+            native,
+            turn,
+            token,
+        }
+    }
+    async fn call(&self, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(format!("/-/guildbotics/api{path}"))
+            .header("host", "127.0.0.1:8765")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {}", self.token))
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap();
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+    /// The scheduler and chat reception events the event stream carries.
+    fn events(&self) -> Vec<Value> {
+        self.api
+            .events
+            .snapshot()
+            .into_iter()
+            .filter(|e| {
+                let kind = e["type"].as_str().unwrap_or("");
+                kind.starts_with("scheduler.") || kind.starts_with("events.")
+            })
+            .collect()
+    }
+    fn workspace(&self) -> &Path {
+        &self.native.workspace
+    }
+    fn branvil(&self) -> &branvil::test_support::Background {
+        self.native.fixture.as_ref().unwrap()
+    }
+}
+
+/// Waits for a condition the runtime makes true on its own schedule.
+async fn until(mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the runtime reached the expected state");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_started_service_patrols_a_ready_ticket_and_records_its_run() {
+    let entry = Entry::new(
+        crate::service_settings::Settings {
+            scheduled: false,
+            event_queue: false,
+            ..Default::default()
+        },
+        ticket_turn,
+    );
+    let ticket = ready_ticket(&entry, "Fix login").await;
+    let (status, started) = entry.call("POST", "/scheduler/start", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    until(|| !entry.turn.ran.lock().unwrap().is_empty()).await;
+    let (name, person, run_id) = entry.turn.ran.lock().unwrap()[0].clone();
+    assert_eq!(name, "workflows/ticket_driven_workflow");
+    assert_eq!(person, "aiko");
+    until(|| {
+        RunStore::open(entry.workspace())
+            .read(&run_id)
+            .unwrap()
+            .is_some_and(|record| record.status != RunState::Running)
+    })
+    .await;
+    let record = RunStore::open(entry.workspace())
+        .read(&run_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.source, "routine");
+    assert_eq!(record.member_id, "aiko");
+    assert_eq!(record.work_identity.unwrap()["ticket_url"], ticket.as_str());
+    let (status, stopped) = entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(stopped["scheduler"]["running"], false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mention_in_a_subscribed_channel_gets_the_members_reply_in_its_thread() {
+    let entry = Entry::new(
+        crate::service_settings::Settings {
+            scheduled: false,
+            routine: false,
+            ..Default::default()
+        },
+        |command| {
+            let subject = &command.invocation.as_ref().unwrap().payload["subject"];
+            let (channel, thread) = (
+                subject["channel_id"].as_str().unwrap().to_owned(),
+                subject["thread_id"].as_str().unwrap().to_owned(),
+            );
+            steps(&[
+                (&["chat", "updates", "--person", "aiko"], ""),
+                (
+                    &[
+                        "chat",
+                        "reply",
+                        "--person",
+                        "aiko",
+                        "--channel-id",
+                        &channel,
+                        "--thread-id",
+                        &thread,
+                        "--content-stdin",
+                    ],
+                    "On it.",
+                ),
+                (&["chat", "updates", "--person", "aiko"], ""),
+                (
+                    &[
+                        "chat",
+                        "complete",
+                        "--person",
+                        "aiko",
+                        "--status",
+                        "done",
+                        "--content-stdin",
+                    ],
+                    "Replied.",
+                ),
+            ])
+        },
+    );
+    std::fs::write(
+        entry
+            .workspace()
+            .join(".guildbotics/config/team/members/aiko/member.yml"),
+        json!({"is_active":true,"message_channels":[{"name":"general","chat":{"channel_id":"C1"}}]})
+            .to_string(),
+    )
+    .unwrap();
+    let (status, started) = entry.call("POST", "/scheduler/start", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let channel = entry
+        .workspace()
+        .join(".guildbotics/local/services/chat/C1.jsonl");
+    std::fs::create_dir_all(channel.parent().unwrap()).unwrap();
+    let asked = json!({"message_id":"M1","thread_id":"M1","author":"owner","text":"@local-aiko can you look?","occurred_at":chrono::Utc::now().to_rfc3339()});
+    std::fs::write(&channel, format!("{asked}\n")).unwrap();
+    until(|| !entry.turn.ran.lock().unwrap().is_empty()).await;
+    let lines: Vec<Value> = std::fs::read_to_string(&channel)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let reply = lines
+        .iter()
+        .find(|line| line["text"] == "On it.")
+        .expect("the member replied");
+    assert_eq!(reply["thread_id"], "M1");
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
+}
+
+/// The member turn of a ticket run: comment on the ticket and finish.
+fn ticket_turn(command: &gb_environment::Command) -> Vec<(Vec<String>, String)> {
+    let url = command.invocation.as_ref().unwrap().payload["task"]["url"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    steps(&[
+        (
+            &[
+                "ticket",
+                "comment",
+                "--person",
+                "aiko",
+                "--url",
+                &url,
+                "--content-stdin",
+            ],
+            "Fixed.",
+        ),
+        (
+            &[
+                "task",
+                "complete",
+                "--person",
+                "aiko",
+                "--status",
+                "done",
+                "--content-stdin",
+            ],
+            "Done.",
+        ),
+    ])
+}
+
+async fn ready_ticket(entry: &Entry, title: &str) -> String {
+    entry
+        .branvil()
+        .owner
+        .tickets_create_ticket(
+            "acme/demo",
+            branvil::test_support::input(json!({"title":title,"assignee":"aiko","lane":"ready"})),
+        )
+        .await
+        .unwrap()
+        .url
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_owner_change_wakes_the_patrol_before_its_interval_but_the_members_own_writes_do_not() {
+    let entry = Entry::new(
+        crate::service_settings::Settings {
+            scheduled: false,
+            event_queue: false,
+            routine_interval_minutes: 60,
+            ..Default::default()
+        },
+        ticket_turn,
+    );
+    ready_ticket(&entry, "First").await;
+    entry.call("POST", "/scheduler/start", json!({})).await;
+    until(|| entry.turn.ran.lock().unwrap().len() == 1).await;
+    // The member's comment and completion are its own writes: no second patrol.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(entry.turn.ran.lock().unwrap().len(), 1);
+    ready_ticket(&entry, "Second").await;
+    until(|| entry.turn.ran.lock().unwrap().len() == 2).await;
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_file_that_cannot_be_read_fails_the_start_with_its_path() {
+    let entry = Entry::new(Default::default(), ticket_turn);
+    let member = entry
+        .workspace()
+        .join(".guildbotics/config/team/members/aiko/member.yml");
+    std::fs::write(&member, "routine_commands: [unclosed").unwrap();
+    let (status, answer) = entry.call("POST", "/scheduler/start", json!({})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["code"], "member_config_invalid");
+    assert_eq!(answer["context"]["path"], member.to_str().unwrap());
+    let (_, view) = entry.call("GET", "/scheduler/status", Value::Null).await;
+    assert_eq!(view["scheduler"]["state"], "failed");
+    assert_eq!(view["scheduler"]["running"], false);
+    let events = entry.events();
+    assert_eq!(
+        events
+            .iter()
+            .map(|e| e["type"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["scheduler.starting", "scheduler.failed"]
+    );
+    let failed = &events[0]["attributes"]["service_run_id"];
+    assert_eq!(&events[1]["attributes"]["service_run_id"], failed);
+    // The failed start released the service: a fixed file starts a new run.
+    std::fs::write(&member, r#"{"is_active":true}"#).unwrap();
+    let (status, view) = entry.call("POST", "/scheduler/start", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["scheduler"]["running"], true);
+    assert_ne!(&entry.events()[2]["attributes"]["service_run_id"], failed);
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
+}
+
+#[tokio::test]
+async fn a_start_without_a_workspace_fails_with_config_not_found() {
+    let root = tempfile::tempdir().unwrap();
+    let api = Arc::new(crate::api::Api::for_test(root.path(), Default::default()));
+    let token = std::fs::read_to_string(api.auth.owner_token_path()).unwrap();
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/-/guildbotics/api/scheduler/start")
+        .header("host", "127.0.0.1:8765")
+        .header("authorization", format!("Bearer {}", token.trim()))
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let response = crate::api::router(api.clone())
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 16)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap()["code"],
+        "config_not_found"
+    );
+    let kinds: Vec<_> = api
+        .events
+        .snapshot()
+        .into_iter()
+        .map(|e| e["type"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(kinds, ["scheduler.starting", "scheduler.failed"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unavailable_environment_defers_the_patrol_without_failing_until_it_returns() {
+    let entry = Entry::new(
+        crate::service_settings::Settings {
+            scheduled: false,
+            event_queue: false,
+            max_consecutive_errors: 1,
+            ..Default::default()
+        },
+        ticket_turn,
+    );
+    *entry.turn.refusal.lock().unwrap() = Some("The microVM runtime is not installed.".into());
+    ready_ticket(&entry, "Waiting").await;
+    entry.call("POST", "/scheduler/start", json!({})).await;
+    let cycles = || async {
+        entry.call("GET", "/scheduler/status", Value::Null).await.1["scheduler"].clone()
+    };
+    while cycles().await["cycle_count"].as_u64().unwrap() < 2 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let deferred = cycles().await;
+    assert_eq!(deferred["cycle_failure_count"], 0);
+    assert_eq!(deferred["running"], true);
+    assert!(entry.turn.ran.lock().unwrap().is_empty());
+    *entry.turn.refusal.lock().unwrap() = None;
+    until(|| entry.turn.ran.lock().unwrap().len() == 1).await;
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
+}

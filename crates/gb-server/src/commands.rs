@@ -659,7 +659,7 @@ async fn start(
             "device_id":gb_workspace::identity::ensure_device_identity(api.data).map_err(|e|internal(&e.to_string(),"RuntimeError"))?.device_id,
             "source":"manual","started_at":chrono::Utc::now().to_rfc3339()})).expect("manual record fields"),
         redactor: crate::host_window::command_redactor(&host, &workspace, &*api.keychain).map_err(|e|internal(&e,"RuntimeError"))?,
-        exclusive: !command.access.read_only, record_start: true, cleanup: api.work.clone(),
+        exclusive: !command.access.read_only, cleanup: api.work.clone(),
     };
     let work = api
         .service

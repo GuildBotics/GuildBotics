@@ -33,9 +33,7 @@ impl Engine {
             Ok(_) | Err(Refused::Admission(crate::execution::Rejected::Duplicate)) => {
                 Outcome::Succeeded
             }
-            Err(Refused::Admission(
-                crate::execution::Rejected::Store | crate::execution::Rejected::InvalidIdentity,
-            )) => Outcome::Failed,
+            Err(Refused::Admission(crate::execution::Rejected::Store)) => Outcome::Failed,
             Err(Refused::Admission(_)) => Outcome::Deferred,
             Err(Refused::Dispatch(crate::dispatcher::DispatchFailure::Cancelled)) => {
                 Outcome::Deferred
@@ -140,13 +138,12 @@ impl crate::scheduler::Engine for Engine {
             if self.runtime.draining.is_cancelled() {
                 return false;
             }
-            let refusal = gb_environment::device::read(
-                &self.runtime.dispatcher.host,
-                &self.runtime.dispatcher.workspace,
-            )
-            .await
-            .refusal
-            .map(|s| crate::commands::say(s, &self.runtime.language));
+            let dispatcher = &self.runtime.dispatcher;
+            let refusal = dispatcher
+                .driver
+                .refusal(dispatcher)
+                .await
+                .map(|s| crate::commands::say(s, &self.runtime.language));
             self.environment_ready(refusal)
         })
     }

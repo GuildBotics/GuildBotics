@@ -187,7 +187,7 @@ impl Native {
             &project,
             &public_person,
         );
-        let factory = ServiceIntegrationFactory::new(config.clone(), &secrets, Arc::new(|_| {}))?;
+        let factory = ServiceIntegrationFactory::new(config.clone(), &secrets)?;
         let workspace_name =
             crate::workspace::execution_name(self.branvil.as_ref(), &self.workspace)?;
         let services = Services {
@@ -1187,6 +1187,8 @@ pub(crate) mod tests {
     pub(crate) struct Support {
         embedded: branvil::test_support::Background,
         keys: Arc<Keys>,
+        /// The member turn every runtime assembled from this fixture runs.
+        pub(crate) driver: Mutex<Option<Arc<dyn crate::dispatcher::Driver>>>,
     }
     impl std::ops::Deref for Support {
         type Target = branvil::test_support::Background;
@@ -1210,6 +1212,7 @@ pub(crate) mod tests {
                         "test_branvil::hook",
                     ),
                     keys: Arc::new(Keys::default()),
+                    driver: Mutex::new(None),
                 });
                 live.insert(root.into(), Arc::downgrade(&support));
                 support
@@ -5262,6 +5265,7 @@ pub(crate) mod tests {
             store.clone(),
         )
         .await
+        .map(Arc::new)
         .unwrap();
         receiver
             .backfill(&receiver.channels.lock().await[0], chrono::Utc::now())
@@ -5337,7 +5341,7 @@ pub(crate) mod tests {
         stop.cancel();
         receiver.run(stop).await.unwrap();
         assert!(!listener.connected());
-        let primary = Arc::new(receiver);
+        let primary = receiver;
         let second = Arc::new(
             Receiver::new(
                 "yuki".into(),

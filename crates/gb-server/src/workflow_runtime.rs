@@ -168,11 +168,7 @@ impl Runtime {
             &project,
             &person,
         );
-        let factory = gb_integrations::ServiceIntegrationFactory::new(
-            config.clone(),
-            &secrets,
-            Arc::new(|_| {}),
-        )?;
+        let factory = gb_integrations::ServiceIntegrationFactory::new(config.clone(), &secrets)?;
         let workspace_name =
             crate::workspace::execution_name(native.branvil.as_ref(), &native.workspace)?;
         let agents = crate::member::Agents::new(
@@ -210,12 +206,9 @@ impl Runtime {
                     &project,
                     member,
                 );
-                if let Ok(service) = gb_integrations::ServiceIntegrationFactory::new(
-                    other,
-                    &secrets,
-                    Arc::new(|_| {}),
-                )
-                .and_then(|factory| factory.create_chat_service())
+                if let Ok(service) =
+                    gb_integrations::ServiceIntegrationFactory::new(other, &secrets)
+                        .and_then(|factory| factory.create_chat_service())
                 {
                     identity_services.push((
                         member.person_id.clone(),
@@ -258,9 +251,16 @@ impl Runtime {
         let device_id = gb_workspace::identity::ensure_device_identity(&native.data)?.device_id;
         let mut broker = native.clone();
         broker.runtime_work = Some(cleanup.clone());
+        let driver: Arc<dyn crate::dispatcher::Driver> = Arc::new(crate::dispatcher::MicroVm);
+        #[cfg(test)]
+        let driver = native
+            .fixture
+            .as_ref()
+            .and_then(|support| support.driver.lock().unwrap().clone())
+            .unwrap_or(driver);
         let dispatcher = Dispatcher {
             keychain: native.keychain.clone(),
-            driver: Arc::new(crate::dispatcher::MicroVm),
+            driver,
             host,
             workspace: native.workspace.clone(),
             member: Some(broker.backend()?),
@@ -390,7 +390,6 @@ impl Runtime {
                 record,
                 redactor: self.redactor.clone(),
                 exclusive: command.as_ref().map_or(true, |c| !c.access.read_only),
-                record_start: true,
                 cleanup: self.cleanup.clone(),
             },
             self.draining.clone(),
@@ -553,7 +552,6 @@ impl Runtime {
                 record,
                 redactor: self.redactor.clone(),
                 exclusive: true,
-                record_start: true,
                 cleanup: self.cleanup.clone(),
             },
             self.draining.clone(),
@@ -878,7 +876,6 @@ impl crate::chat_dispatch::Runner for Runtime {
                     record: record.clone(),
                     redactor: self.redactor.clone(),
                     exclusive: true,
-                    record_start: true,
                     cleanup: self.cleanup.clone(),
                 },
                 self.draining.clone(),

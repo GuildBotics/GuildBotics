@@ -47,7 +47,6 @@ fn service(http: Arc<MockHttp>) -> SlackChatService {
         "synthetic-app".into(),
         BASE_URL.into(),
         http,
-        Arc::new(|_| {}),
     )
 }
 fn status() -> WorkflowStatus {
@@ -206,13 +205,7 @@ async fn credentials_checked_independently_without_values() {
         assert_eq!(calls[0].1, "synthetic-bot");
         assert_eq!(calls[1].1, "synthetic-app");
     }
-    let empty = SlackChatService::new(
-        "".into(),
-        "".into(),
-        BASE_URL.into(),
-        http,
-        Arc::new(|_| {}),
-    );
+    let empty = SlackChatService::new("".into(), "".into(), BASE_URL.into(), http);
     assert!(
         empty
             .check_credentials()
@@ -390,7 +383,6 @@ async fn socket_ack_reconnect_queue_and_stop() {
         Arc::new(move || {
             count.fetch_add(1, Ordering::SeqCst);
         }),
-        Arc::new(|_| {}),
     );
     listener.start().await.unwrap();
     listener.start().await.unwrap();
@@ -433,7 +425,6 @@ async fn permanent_socket_auth_never_retries_or_restarts() {
         http.clone(),
         Arc::new(MockSockets::default()),
         Arc::new(|| {}),
-        Arc::new(|_| {}),
     );
     listener.start().await.unwrap();
     until(|| listener.auth_failed()).await;
@@ -457,7 +448,6 @@ async fn stop_cancels_blocked_connection() {
         Arc::new(BlockedHttp),
         Arc::new(MockSockets::default()),
         Arc::new(|| {}),
-        Arc::new(|_| {}),
     );
     listener.start().await.unwrap();
     tokio::task::yield_now().await;
@@ -518,7 +508,6 @@ async fn socket_open_timeout_retries_and_stop_cancels_backoff() {
         http.clone(),
         Arc::new(MockSockets::default()),
         Arc::new(|| {}),
-        Arc::new(|_| {}),
     );
     listener.start().await.unwrap();
     tokio::task::yield_now().await;
@@ -536,82 +525,6 @@ async fn socket_open_timeout_retries_and_stop_cancels_backoff() {
     listener.stop().await.unwrap();
     tokio::time::advance(Duration::from_secs(20)).await;
     assert_eq!(http.0.load(Ordering::SeqCst), 2);
-}
-#[tokio::test]
-async fn credential_failure_observation_records_bot_checks_only() {
-    let observations = Arc::new(Mutex::new(Vec::new()));
-    let saved = observations.clone();
-    let http = MockHttp::with(vec![
-        json!({"ok":false,"error":"invalid_auth","token":"synthetic-bot"}),
-        json!({"ok":false,"error":"invalid_auth"}),
-        json!({"ok":false,"error":"not_authed"}),
-    ]);
-    let chat = SlackChatService::new(
-        "synthetic-bot".into(),
-        "synthetic-app".into(),
-        BASE_URL.into(),
-        http,
-        Arc::new(move |event| saved.lock().unwrap().push(event)),
-    );
-    assert_eq!(chat.get_bot_identity().await, Err(ServiceError::Failed));
-    assert!(
-        chat.check_credentials()
-            .await
-            .unwrap()
-            .iter()
-            .all(|c| c.status == CredentialStatus::Failed)
-    );
-    assert_eq!(
-        *observations.lock().unwrap(),
-        vec![
-            IntegrationEvent::CredentialFailed {
-                provider: "slack",
-                code: "invalid_auth"
-            },
-            IntegrationEvent::CredentialFailed {
-                provider: "slack",
-                code: "invalid_auth"
-            }
-        ]
-    );
-}
-#[tokio::test]
-async fn listener_observes_connection_and_stopped_counters() {
-    let observations = Arc::new(Mutex::new(Vec::new()));
-    let saved = observations.clone();
-    let acks = Arc::new(Mutex::new(Vec::new()));
-    let sockets = Arc::new(MockSockets::default());
-    sockets.queue.lock().unwrap().push_back(MockSocket {
-        frames: vec![Some(envelope("one", "1.0"))].into(),
-        acks: acks.clone(),
-        closed: Arc::new(AtomicUsize::new(0)),
-        fail_acks: false,
-    });
-    let listener = SlackListener::with_socket(
-        "synthetic".into(),
-        BASE_URL.into(),
-        MockHttp::with(vec![json!({"ok":true,"url":"wss://synthetic"})]),
-        sockets,
-        Arc::new(|| {}),
-        Arc::new(move |event| saved.lock().unwrap().push(event)),
-    );
-    listener.start().await.unwrap();
-    until(|| !acks.lock().unwrap().is_empty()).await;
-    listener.stop().await.unwrap();
-    assert_eq!(
-        *observations.lock().unwrap(),
-        vec![
-            IntegrationEvent::ReceiveConnected { provider: "slack" },
-            IntegrationEvent::ReceiveDisconnected { provider: "slack" },
-            IntegrationEvent::ReceiveStopped {
-                provider: "slack",
-                connect_attempts: 1,
-                reconnects: 0,
-                received_events: 1,
-                acks_sent: 1
-            }
-        ]
-    );
 }
 #[test]
 fn credential_diagnostic_keys_exist_in_both_locales() {
@@ -731,7 +644,6 @@ async fn missing_bot_credential_names_the_member_key_without_preventing_checks()
         "".into(),
         BASE_URL.into(),
         MockHttp::with(vec![]),
-        Arc::new(|_| {}),
     )
     .with_token_name("ALICE_SLACK_BOT_TOKEN".into());
     assert_eq!(
@@ -791,33 +703,18 @@ async fn ack_failures_do_not_drop_queued_messages_or_stop_receiving() {
         closed: Arc::new(AtomicUsize::new(0)),
         fail_acks: true,
     });
-    let observations = Arc::new(Mutex::new(Vec::new()));
-    let saved = observations.clone();
     let listener = SlackListener::with_socket(
         "synthetic".into(),
         BASE_URL.into(),
         MockHttp::with(vec![json!({"ok":true,"url":"wss://synthetic"})]),
         sockets,
         Arc::new(|| {}),
-        Arc::new(move |event| saved.lock().unwrap().push(event)),
     );
     listener.start().await.unwrap();
     until(|| acks.lock().unwrap().len() == 2).await;
     assert!(listener.connected());
     listener.stop().await.unwrap();
     assert_eq!(listener.drain_events().len(), 2);
-    assert!(
-        observations
-            .lock()
-            .unwrap()
-            .contains(&IntegrationEvent::ReceiveStopped {
-                provider: "slack",
-                connect_attempts: 1,
-                reconnects: 0,
-                received_events: 2,
-                acks_sent: 0
-            })
-    );
 }
 #[tokio::test]
 async fn envelopes_without_a_conversation_are_acked_and_never_queued() {
@@ -836,7 +733,6 @@ async fn envelopes_without_a_conversation_are_acked_and_never_queued() {
         MockHttp::with(vec![json!({"ok":true,"url":"wss://synthetic"})]),
         sockets,
         Arc::new(|| {}),
-        Arc::new(|_| {}),
     );
     listener.start().await.unwrap();
     until(|| acks.lock().unwrap().len() == 5).await;
@@ -899,15 +795,7 @@ async fn websocket_keepalive_detects_blackhole_and_reconnects() {
         json!({"ok":true,"url":url}),
         json!({"ok":true,"url":url}),
     ]);
-    let observations = Arc::new(Mutex::new(Vec::new()));
-    let seen = observations.clone();
-    let listener = SlackListener::new(
-        "synthetic".into(),
-        BASE_URL.into(),
-        http,
-        Arc::new(|| {}),
-        Arc::new(move |event| seen.lock().unwrap().push(event)),
-    );
+    let listener = SlackListener::new("synthetic".into(), BASE_URL.into(), http, Arc::new(|| {}));
     async fn settle() {
         for _ in 0..200 {
             tokio::task::yield_now().await;
@@ -943,29 +831,17 @@ async fn websocket_keepalive_detects_blackhole_and_reconnects() {
     assert!(pings.load(Ordering::SeqCst) >= 3);
     listener.stop().await.unwrap();
     assert!(!listener.connected());
-    assert!(observations.lock().unwrap().iter().any(|event| matches!(
-        event,
-        IntegrationEvent::ReceiveStopped {
-            connect_attempts: 2,
-            received_events: 1,
-            acks_sent: 1,
-            ..
-        }
-    )));
     server_task.abort();
 }
 
 #[tokio::test]
 async fn credential_diagnostics_retain_safe_codes_and_member() {
     for code in ["ratelimited", "team_access_not_granted", "invalid_auth"] {
-        let observations = Arc::new(Mutex::new(Vec::new()));
-        let seen = observations.clone();
         let chat = SlackChatService::new(
             "synthetic-bot".into(),
             "".into(),
             BASE_URL.into(),
             MockHttp::with(vec![json!({"ok":false,"error":code})]),
-            Arc::new(move |event| seen.lock().unwrap().push(event)),
         )
         .with_member("yuki".into())
         .with_token_name("YUKI_SLACK_BOT_TOKEN".into());
@@ -973,13 +849,11 @@ async fn credential_diagnostics_retain_safe_codes_and_member() {
         assert_eq!(checks[0].error_args["code"], code);
         if code == "invalid_auth" {
             assert_eq!(checks[0].error_args["member"], "yuki");
-            assert_eq!(observations.lock().unwrap().len(), 1);
         } else {
             assert_eq!(
                 checks[0].error,
                 "integrations.slack.chat_service.api_failed"
             );
-            assert!(observations.lock().unwrap().is_empty());
         }
     }
     let chat = service(MockHttp::with(vec![
@@ -1004,7 +878,7 @@ impl SlackTransport for UnauthorizedHttp {
     }
 }
 #[tokio::test(start_paused = true)]
-async fn socket_http_unauthorized_retries_but_body_auth_names_member() {
+async fn socket_http_unauthorized_retries_but_body_auth_stops_receiving() {
     let http = Arc::new(UnauthorizedHttp(AtomicUsize::new(0)));
     let listener = SlackListener::with_socket(
         "synthetic".into(),
@@ -1012,7 +886,6 @@ async fn socket_http_unauthorized_retries_but_body_auth_names_member() {
         http.clone(),
         Arc::new(MockSockets::default()),
         Arc::new(|| {}),
-        Arc::new(|_| {}),
     );
     listener.start().await.unwrap();
     tokio::task::yield_now().await;
@@ -1025,30 +898,16 @@ async fn socket_http_unauthorized_retries_but_body_auth_names_member() {
     tokio::task::yield_now().await;
     assert_eq!(http.0.load(Ordering::SeqCst), 2);
     listener.stop().await.unwrap();
-    let observations = Arc::new(Mutex::new(Vec::new()));
-    let seen = observations.clone();
     let listener = SlackListener::with_socket(
         "synthetic".into(),
         BASE_URL.into(),
         MockHttp::with(vec![json!({"ok":false,"error":"invalid_auth"})]),
         Arc::new(MockSockets::default()),
         Arc::new(|| {}),
-        Arc::new(move |event| seen.lock().unwrap().push(event)),
-    )
-    .with_member("yuki".into());
+    );
     listener.start().await.unwrap();
     tokio::task::yield_now().await;
     assert!(listener.auth_failed());
-    assert!(
-        observations
-            .lock()
-            .unwrap()
-            .contains(&IntegrationEvent::ReceiveAuthFailed {
-                provider: "slack",
-                code: "invalid_auth",
-                member: "yuki".into(),
-            })
-    );
     listener.stop().await.unwrap();
 }
 
@@ -1068,7 +927,6 @@ async fn stop_cancels_pending_pong_without_waiting_for_deadline() {
         MockHttp::with(vec![json!({"ok":true,"url":"wss://synthetic"})]),
         sockets,
         Arc::new(|| {}),
-        Arc::new(|_| {}),
     );
     listener.start().await.unwrap();
     tokio::task::yield_now().await;
@@ -1112,7 +970,6 @@ async fn socket_task_panic_is_visible_as_termination() {
         MockHttp::with(vec![json!({"ok":true,"url":"wss://synthetic"})]),
         Arc::new(MockSockets::default()),
         Arc::new(|| {}),
-        Arc::new(|_| {}),
     );
     assert!(!listener.terminated());
     listener.start().await.unwrap();

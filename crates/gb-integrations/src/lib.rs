@@ -4,6 +4,4 @@
 extern crate self as gb_integrations;
 pub mod chat;
 pub mod factory;
-pub use factory::{
-    IntegrationConfig, IntegrationEvent, IntegrationObserver, ServiceIntegrationFactory,
-};
+pub use factory::{IntegrationConfig, ServiceIntegrationFactory};
