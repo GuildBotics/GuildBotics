@@ -26,6 +26,7 @@ import {
 } from "../../components/common";
 import { useConfirmation } from "../../components/Confirmation";
 import { Header, Heading } from "../../../ui/Header";
+import { InfoCallout } from "../../../ui/formParts";
 import { PeopleToggle } from "../../components/PeoplePicker";
 import { useT } from "../../i18n";
 import { useMemberTokens, usePeople } from "../../query/hooks";
@@ -362,29 +363,6 @@ export function Tokens({ name }: { name: string }) {
   return (
     <Stack gap="md">
       {dialog}
-      {issued && (
-        <Card
-          p="sm"
-          role="alert"
-          style={{
-            borderColor: "var(--color-warning-border)",
-            background: "var(--color-warning-bg)",
-          }}
-        >
-          <Stack gap="xs">
-            <Text size="sm" c="var(--color-warning-text)">
-              {t("token.showOnce")}
-            </Text>
-            <Group gap="xs" wrap="nowrap">
-              <code className="secret">{issued.token}</code>
-              <CopyButton value={issued.token} />
-              <Button size="compact-sm" variant="default" ml="auto" onClick={() => setIssued(null)}>
-                {t("token.done")}
-              </Button>
-            </Group>
-          </Stack>
-        </Card>
-      )}
       {tokens.isPending ? (
         <Loading />
       ) : tokens.isError ? (
@@ -424,6 +402,7 @@ export function Tokens({ name }: { name: string }) {
           ))}
         </Stack>
       )}
+      {revoke.isError && <ErrorMessage error={revoke.error} />}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -442,7 +421,20 @@ export function Tokens({ name }: { name: string }) {
           </Button>
         </Group>
       </form>
-      {(issue.isError || revoke.isError) && <ErrorMessage error={issue.error ?? revoke.error} />}
+      {issue.isError && <ErrorMessage error={issue.error} />}
+      {issued && (
+        <div role="status">
+          <InfoCallout title={t("token.showOnce")}>
+            <Group gap="xs">
+              <code className="secret">{issued.token}</code>
+              <CopyButton value={issued.token} />
+              <Button size="compact-xs" variant="default" ml="auto" onClick={() => setIssued(null)}>
+                {t("token.done")}
+              </Button>
+            </Group>
+          </InfoCallout>
+        </div>
+      )}
     </Stack>
   );
 }

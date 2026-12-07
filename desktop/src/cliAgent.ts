@@ -129,6 +129,9 @@ export function useMemberCliAgentUsage(
 /** Display the device's core facts without claiming credentials are valid. */
 export function cliToolStatusKey(tool: EnvironmentToolStatus): string {
   if (!tool.provisioned) return "toolNotProvisioned";
+  if (tool.credentials === "locked") return "toolCredentialsLocked";
+  if (tool.credentials === "unavailable") return "toolCredentialsUnavailable";
+  if (tool.credentials === "corrupt") return "toolCredentialsCorrupt";
   if (!tool.credentials_saved) return "toolCredentialsMissing";
   return tool.authentication_failed ? "toolAuthenticationFailed" : "toolCredentialsSaved";
 }
@@ -138,6 +141,9 @@ export function cliToolStatusTone(tool: EnvironmentToolStatus): Tone {
   const colors: Record<string, Tone> = {
     toolNotProvisioned: "neutral",
     toolCredentialsMissing: "warning",
+    toolCredentialsLocked: "warning",
+    toolCredentialsUnavailable: "danger",
+    toolCredentialsCorrupt: "danger",
     toolAuthenticationFailed: "danger",
     toolCredentialsSaved: "neutral",
   };

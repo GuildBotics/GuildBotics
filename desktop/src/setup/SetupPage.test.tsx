@@ -437,10 +437,20 @@ describe("SetupPage", () => {
     expect(await link("Claude Code")).toBeVisible();
   });
 
-  it("shows a failed save beside the save button and retains the draft", async () => {
+  it.each([
+    [new Error("Raw write error"), "setup.agentEnvironment.saveError"],
+    [
+      new ApiRequestError({
+        code: "config_changed",
+        message: "Raw revision conflict",
+        context: {},
+      }),
+      "setup.agentEnvironment.staleSave",
+    ],
+  ])("shows the localized save failure near Save and retains the draft", async (error, message) => {
     const user = userEvent.setup();
     vi.mocked(getIntelligenceConfig).mockResolvedValue(teamIntelligenceConfig());
-    vi.mocked(updateIntelligenceConfig).mockRejectedValueOnce(new Error("Revision conflict"));
+    vi.mocked(updateIntelligenceConfig).mockRejectedValueOnce(error);
     renderSetupPage("/setup?section=environment");
 
     const memory = await screen.findByRole("textbox", {
@@ -451,7 +461,8 @@ describe("SetupPage", () => {
     const save = screen.getByRole("button", { name: t("setup.save.action") });
     await user.click(save);
     const header = within(save.closest(".setting-editor-header") as HTMLElement);
-    expect(await header.findByRole("alert")).toHaveTextContent("Revision conflict");
+    expect(await header.findByRole("alert")).toHaveTextContent(t(message));
+    expect(header.queryByText(error.message)).not.toBeInTheDocument();
     expect(memory).toHaveValue("8192");
   });
 

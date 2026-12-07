@@ -181,10 +181,11 @@ describe("CI settings", () => {
     });
     renderApp("/settings/repositories/ci");
     const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: `Edit ${HUB_RUNNER.name}` }));
     expect(
       await screen.findByText("8 logical CPUs, 16384 MiB memory, 1024 MiB available"),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole("radio", { name: REMOTE_RUNNER.name }));
+    await user.click(screen.getByRole("button", { name: `Edit ${REMOTE_RUNNER.name}` }));
     expect(screen.getByText("Machine capacity is unknown")).toBeInTheDocument();
     const queue = screen.getByRole("region", { name: "CI jobs waiting for capacity" });
     expect(within(queue).getByRole("link", { name: "acme/demo · rust-test" })).toHaveAttribute(
@@ -259,6 +260,10 @@ describe("CI settings", () => {
     const runner = await screen.findByRole("region", { name: "Runner" });
     expect(within(runner).getByText("Ready")).toBeInTheDocument();
     expect(within(runner).getByText("Connected runners: 1")).toBeInTheDocument();
+    expect(
+      within(runner).queryByRole("region", { name: "hub-runner settings" }),
+    ).not.toBeInTheDocument();
+    await userEvent.setup().click(within(runner).getByRole("button", { name: "Edit hub-runner" }));
     const configuration = within(runner).getByRole("region", { name: "hub-runner settings" });
     expect(within(configuration).getByRole("switch", { name: "CI" })).toBeChecked();
     expect(
@@ -581,8 +586,9 @@ describe("CI settings", () => {
     const user = userEvent.setup();
     renderApp("/settings/repositories/ci");
     const list = await screen.findByRole("list", { name: "Runners" });
+    await user.click(within(list).getByRole("button", { name: `Edit ${HUB_RUNNER.name}` }));
     expect(screen.getByRole("switch", { name: "Member runs" })).toBeChecked();
-    await user.click(within(list).getByRole("radio", { name: REMOTE_RUNNER.name }));
+    await user.click(within(list).getByRole("button", { name: `Edit ${REMOTE_RUNNER.name}` }));
     const toggle = screen.getByRole("switch", { name: "Member runs" });
     expect(toggle).not.toBeChecked();
     await user.click(toggle);
@@ -620,6 +626,7 @@ describe("CI settings", () => {
     });
     const user = userEvent.setup();
     renderApp("/settings/repositories/ci");
+    await user.click(await screen.findByRole("button", { name: "Edit Studio (hub-runner)" }));
     const name = await screen.findByRole("textbox", { name: "Display name" });
     await user.clear(name);
     await user.type(name, "Build Studio");
@@ -709,16 +716,19 @@ describe("CI settings", () => {
       });
       const user = userEvent.setup();
       renderApp("/settings/repositories/ci", language);
+      const editRunner =
+        language === "ja" ? (name: string) => `${name} を編集` : (name: string) => `Edit ${name}`;
+      await user.click(await screen.findByRole("button", { name: editRunner(REMOTE_RUNNER.name) }));
       expect(await screen.findByText((value) => value.startsWith(preparing))).toHaveAttribute(
         "role",
         "status",
       );
-      await user.click(screen.getByRole("radio", { name: "failed-runner" }));
+      await user.click(screen.getByRole("button", { name: editRunner("failed-runner") }));
       expect(screen.getByText(failed)).toHaveAttribute("role", "status");
       expect(screen.queryByText((value) => value.startsWith(preparing))).not.toBeInTheDocument();
-      await user.click(screen.getByRole("radio", { name: "mismatched-runner" }));
+      await user.click(screen.getByRole("button", { name: editRunner("mismatched-runner") }));
       expect(screen.getByText(mismatch)).toHaveAttribute("role", "status");
-      await user.click(screen.getByRole("radio", { name: "undeclared-runner" }));
+      await user.click(screen.getByRole("button", { name: editRunner("undeclared-runner") }));
       expect(screen.getByText(architecture)).toHaveAttribute("role", "status");
     },
   );
@@ -746,6 +756,9 @@ describe("CI settings", () => {
       }),
     });
     renderApp("/settings/repositories/ci");
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: `Edit ${HUB_RUNNER.name}` }));
     await screen.findByRole("switch", { name: "Member runs" });
     expect(screen.queryByText(/snapshot|retry automatically/i)).not.toBeInTheDocument();
   });
@@ -769,8 +782,9 @@ describe("CI settings", () => {
     const list = await screen.findByRole("list", { name: "Runners" });
     const panel = (name: string) =>
       within(screen.getByRole("region", { name: `${name} settings` }));
+    await user.click(within(list).getByRole("button", { name: `Edit ${HUB_RUNNER.name}` }));
     expect(panel(HUB_RUNNER.name).getByRole("switch", { name: "CI" })).toBeChecked();
-    await user.click(within(list).getByRole("radio", { name: remote.name }));
+    await user.click(within(list).getByRole("button", { name: `Edit ${remote.name}` }));
     const toggle = panel(remote.name).getByRole("switch", { name: "CI" });
     expect(toggle).toBeChecked();
     await user.click(toggle);
@@ -856,11 +870,20 @@ describe("CI settings", () => {
     const user = userEvent.setup();
     renderApp("/settings/repositories/ci");
     const list = await screen.findByRole("list", { name: "Runners" });
-    expect(await within(list).findByRole("radio", { name: "Mac mini (hub-runner)" })).toBeChecked();
+    const edit = await within(list).findByRole("button", { name: "Edit Mac mini (hub-runner)" });
+    expect(edit).toHaveAttribute("aria-expanded", "false");
     expect(
-      within(list).getByRole("radio", { name: "Gaming PC (desktop-runner)" }),
+      screen.queryByRole("region", { name: "Mac mini (hub-runner) settings" }),
+    ).not.toBeInTheDocument();
+    await user.click(edit);
+    expect(edit).toHaveAttribute("aria-expanded", "true");
+    expect(edit.closest("[role=listitem]")).toContainElement(
+      screen.getByRole("region", { name: "Mac mini (hub-runner) settings" }),
+    );
+    expect(
+      within(list).getByRole("button", { name: "Edit Gaming PC (desktop-runner)" }),
     ).toBeInTheDocument();
-    expect(within(list).getByRole("radio", { name: "new-runner" })).toBeInTheDocument();
+    expect(within(list).getByRole("button", { name: "Edit new-runner" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "CI jobs waiting for capacity" })).toHaveTextContent(
       "Mac mini has a vCPU shortfall of 2",
     );
@@ -882,20 +905,25 @@ describe("CI settings", () => {
     expect(fake.calls("PATCH", `/api/v1/members/${HUB_RUNNER.name}`)[0]?.body).toEqual({
       display_name: "Studio",
     });
-    expect(await within(list).findByRole("radio", { name: "Studio (hub-runner)" })).toBeChecked();
+    expect(
+      await within(list).findByRole("button", { name: "Edit Studio (hub-runner)" }),
+    ).toHaveAttribute("aria-expanded", "true");
     expect(within(naming).getByRole("textbox", { name: "Display name" })).toHaveValue("Studio");
 
     // The selected runner's tokens are here too, and follow the selection.
     const tokens = screen.getByRole("region", { name: "Tokens" });
     expect(await within(tokens).findByText("runner-join")).toBeInTheDocument();
-    await user.click(within(list).getByRole("radio", { name: "Gaming PC (desktop-runner)" }));
+    await user.click(within(list).getByRole("button", { name: "Edit Gaming PC (desktop-runner)" }));
     // The selected runner's panels are replaced together.
     const replaced = screen.getByRole("region", { name: "Tokens" });
     expect(await within(replaced).findByText("No tokens.")).toBeInTheDocument();
     expect(within(replaced).queryByText("runner-join")).not.toBeInTheDocument();
+    expect(edit).toHaveAttribute("aria-expanded", "false");
+    await user.click(within(list).getByRole("button", { name: "Edit Gaming PC (desktop-runner)" }));
+    expect(replaced).not.toBeInTheDocument();
   });
 
-  it("keeps the runner first shown selected when another joins at the top of the polled list", async () => {
+  it("keeps the open runner editor and token result when another joins at the top of the polled list", async () => {
     // Without a runner reporting, the page polls the settings every 3 seconds.
     const waiting = { ...CI.runner, state: "no_runner", detail: "No runner." };
     const before = { ...CI, runner: { ...waiting, runners: [REMOTE_RUNNER] } };
@@ -915,19 +943,28 @@ describe("CI settings", () => {
     });
     const user = userEvent.setup();
     renderApp("/settings/repositories/ci");
+    const edit = await screen.findByRole("button", { name: `Edit ${REMOTE_RUNNER.name}` });
+    await user.click(edit);
     const section = await screen.findByRole("region", { name: "Tokens" });
     const editor = screen.getByRole("region", { name: `${REMOTE_RUNNER.name} settings` });
     expect(editor).toContainElement(section);
     await user.type(within(section).getByRole("textbox", { name: "Label" }), "spare");
-    await user.click(within(section).getByRole("button", { name: "Issue token" }));
-    expect(await within(section).findByText("fixture-token-value")).toBeInTheDocument();
+    const issue = within(section).getByRole("button", { name: "Issue token" });
+    await user.click(issue);
+    const issued = await within(section).findByText("fixture-token-value");
+    expect(issue.closest("form")?.nextElementSibling).toContainElement(issued);
 
     const list = screen.getByRole("list", { name: "Runners" });
     await waitFor(
-      () => expect(within(list).getByRole("radio", { name: HUB_RUNNER.name })).toBeInTheDocument(),
+      () =>
+        expect(
+          within(list).getByRole("button", { name: `Edit ${HUB_RUNNER.name}` }),
+        ).toBeInTheDocument(),
       { timeout: 10_000 },
     );
-    expect(within(list).getByRole("radio", { name: REMOTE_RUNNER.name })).toBeChecked();
+    expect(
+      within(list).getByRole("button", { name: `Edit ${REMOTE_RUNNER.name}` }),
+    ).toHaveAttribute("aria-expanded", "true");
     expect(editor).toContainElement(section);
     expect(within(section).getByText("fixture-token-value")).toBeInTheDocument();
     expect(within(editor).getByRole("textbox", { name: "Display name" })).toHaveValue(
@@ -960,16 +997,17 @@ describe("CI settings", () => {
       within(
         within(list)
           .getAllByRole("listitem")
-          .find((item) => within(item).queryByRole("radio", { name }))!,
+          .find((item) => within(item).queryByRole("button", { name: `Edit ${name}` }))!,
       );
     const tone = (label: HTMLElement) =>
       label.closest<HTMLElement>(".mantine-Badge-root")?.style.getPropertyValue("--badge-bg");
+    await user.click(within(list).getByRole("button", { name: `Edit ${HUB_RUNNER.name}` }));
     for (const label of ["Connected", "microsandbox · Ready", "Hub version (hub-build)"]) {
       expect(tone(row(HUB_RUNNER.name).getByText(label))).toBe("var(--color-bg-hover)");
     }
     expect(row(HUB_RUNNER.name).getByText("1 / 1 running attempts")).toBeInTheDocument();
     for (const offline of [REMOTE_RUNNER, offlineMatch]) {
-      await user.click(within(list).getByRole("radio", { name: offline.name }));
+      await user.click(within(list).getByRole("button", { name: `Edit ${offline.name}` }));
       expect(tone(row(offline.name).getByText("Contact lost"))).toContain("warning");
       expect(tone(row(offline.name).getByText("microsandbox · Ready"))).toBe(
         "var(--color-bg-hover)",
@@ -986,7 +1024,7 @@ describe("CI settings", () => {
     const limits = () => screen.getByRole("region", { name: "Job resources" });
     expect(within(limits()).getByRole("textbox", { name: "CPUs" })).toHaveValue("4");
     expect(screen.getByText("Hub defaults")).toBeInTheDocument();
-    await user.click(within(list).getByRole("radio", { name: "desktop-runner" }));
+    await user.click(within(list).getByRole("button", { name: "Edit desktop-runner" }));
     expect(
       within(list).getByText("Version differs from the Hub (older-build)"),
     ).toBeInTheDocument();
@@ -1016,7 +1054,7 @@ describe("CI settings", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
     expect(fake.calls("PUT", path)[0]?.body).toEqual(saved.limits);
-    await user.click(within(list).getByRole("radio", { name: "new-runner" }));
+    await user.click(within(list).getByRole("button", { name: "Edit new-runner" }));
     expect(within(limits()).getByRole("textbox", { name: "CPUs" })).toHaveValue("4");
   });
 
@@ -1055,14 +1093,14 @@ describe("CI settings", () => {
     renderApp("/settings/repositories/ci");
     const list = await screen.findByRole("list", { name: "Runners" });
     const remove = async (name: string) => {
-      await user.click(within(list).getByRole("radio", { name }));
+      await user.click(within(list).getByRole("button", { name: `Edit ${name}` }));
       await user.click(within(list).getByRole("button", { name: `Delete runner ${name}` }));
       return within(await screen.findByRole("dialog", { name: "Delete" }));
     };
     return { user, fake, list, path, remove };
   }
 
-  it("deletes a stopped runner only after confirming and selects the next runner", async () => {
+  it("deletes a stopped runner only after confirming and leaves the other editors closed", async () => {
     const { user, fake, list, path, remove } = await runnerDeletionFixture();
     const name = "Gaming PC (desktop-runner)";
     const dialog = await remove(name);
@@ -1072,18 +1110,16 @@ describe("CI settings", () => {
     await user.click(dialog.getByRole("button", { name: "Cancel" }));
     expect(fake.calls("DELETE", path("desktop-runner"))).toHaveLength(0);
 
-    const second = await remove(name);
+    await user.click(within(list).getByRole("button", { name: `Delete runner ${name}` }));
+    const second = within(await screen.findByRole("dialog", { name: "Delete" }));
     await user.click(second.getByRole("button", { name: "Delete" }));
     await waitFor(() =>
       expect(
-        within(list).queryByRole("radio", { name: "Gaming PC (desktop-runner)" }),
+        within(list).queryByRole("button", { name: "Edit Gaming PC (desktop-runner)" }),
       ).not.toBeInTheDocument(),
     );
     expect(fake.calls("DELETE", path("desktop-runner"))).toHaveLength(1);
-    for (const panel of ["Display name", "Tokens", "hub-runner settings"]) {
-      expect(screen.getAllByRole("region", { name: panel })).toHaveLength(1);
-    }
-    expect(screen.getByRole("textbox", { name: "Display name" })).toHaveValue("hub-runner");
+    expect(screen.queryByRole("textbox", { name: "Display name" })).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -1101,7 +1137,7 @@ describe("CI settings", () => {
     const dialog = await remove(name);
     await user.click(dialog.getByRole("button", { name: "Delete" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
-    expect(within(list).getAllByRole("radio")).toHaveLength(3);
+    expect(within(list).getAllByRole("button", { name: /^Edit / })).toHaveLength(3);
   });
 
   it("follows a runner switched on until it reports", async () => {

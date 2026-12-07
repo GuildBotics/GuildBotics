@@ -20,13 +20,26 @@ async function capture(page: Page, kind: string) {
     await page.setViewportSize({ width, height: 1000 });
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+      const workspace = page.locator(".workspace");
+      await workspace.evaluate((node) => node.scrollTo(0, 0));
+      if (process.env.GUILDBOTICS_SCREENSHOT_PHASE === "after") {
+        await expect
+          .poll(() => workspace.evaluate((node) => node.scrollWidth - node.clientWidth))
+          .toBe(0);
+      }
       await page.screenshot({
         path: resolve(destination, `${kind}-${width}-${scheme}.png`),
         fullPage: true,
         animations: "disabled",
-        mask: [page.locator(".secret, .mantine-PasswordInput-input")],
+        maskColor: "#666",
+        mask: [
+          page.locator(".secret, .mantine-PasswordInput-input, input[value^='/']"),
+          page.getByLabel(/Private key/),
+          page.getByText(/\/(?:tmp|home|Users|Volumes|private|root)\//).filter({ visible: true }),
+        ],
         style:
-          ".shell { height: auto; overflow: visible; } .workspace { overflow: visible; } [aria-label='System health alerts'] { display: none; }",
+          ".shell { height: auto; overflow: visible; } .workspace { overflow: visible; } [aria-label='Warnings'], [aria-label='System health alerts'] { display: none; }",
       });
     }
   }
@@ -36,54 +49,31 @@ test("saves runner settings together and opens the repository CI editor from Net
   page,
 }) => {
   await page.goto("/settings/repositories/ci");
-  await addRunner(page, "studio-runner", "Studio");
+  await addRunner(page, "studio-settings-runner", "Studio");
   await page.reload();
-  const editor = page.getByRole("region", { name: "Studio (studio-runner) settings" });
-  const studio = page.getByRole("radio", { name: "Studio (studio-runner)", exact: true });
-  await studio.check();
-  await expect(editor.getByRole("textbox", { name: "Display name" })).toHaveValue("Studio");
-  if (process.env.GUILDBOTICS_SCREENSHOT_DIR) {
-    const ciUrl = "**/api/v1/admin/ci";
-    await page.route(ciUrl, async (route) => {
-      const response = await route.fetch();
-      const settings = await response.json();
-      await route.fulfill({
-        response,
-        json: {
-          ...settings,
-          runner: {
-            ...settings.runner,
-            state: "ready",
-            detail: "",
-            runners: settings.runner.runners.map((runner: { name: string }) =>
-              runner.name === "studio-runner"
-                ? {
-                    ...runner,
-                    connection: "online",
-                    executor: "microsandbox",
-                    executor_state: "ready",
-                    last_seen_at: "2026-11-26T12:00:00Z",
-                    version: "example-build",
-                    version_matches: true,
-                  }
-                : runner,
-            ),
-          },
-        },
-      });
-    });
-    await page.reload();
-    await studio.check();
-    await expect(editor.getByText("Hub version (example-build)")).toBeVisible();
-    await capture(page, "after");
-    await page.unroute(ciUrl);
-  }
-
-  await addRunner(page, "workshop-runner", "Workshop");
-  await page.reload();
-  await page.getByRole("radio", { name: "Workshop (workshop-runner)", exact: true }).check();
+  const editor = page.getByRole("region", { name: "Studio (studio-settings-runner) settings" });
+  const studio = page.getByRole("button", {
+    name: "Edit Studio (studio-settings-runner)",
+    exact: true,
+  });
   await expect(editor).toHaveCount(0);
-  await studio.check();
+  await studio.click();
+  await expect(studio).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    page
+      .getByRole("listitem")
+      .filter({ has: studio })
+      .getByRole("region", { name: "Studio (studio-settings-runner) settings" }),
+  ).toBeVisible();
+  await expect(editor.getByRole("textbox", { name: "Display name" })).toHaveValue("Studio");
+
+  await addRunner(page, "workshop-settings-runner", "Workshop");
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Edit Workshop (workshop-settings-runner)", exact: true })
+    .click();
+  await expect(editor).toHaveCount(0);
+  await studio.click();
   await expect(editor).toBeVisible();
 
   await page.getByRole("button", { name: "Add runner" }).click();
@@ -108,8 +98,10 @@ test("saves runner settings together and opens the repository CI editor from Net
   await save.click();
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
   await page.reload();
-  await page.getByRole("radio", { name: "Studio CI (studio-runner)", exact: true }).check();
-  const saved = page.getByRole("region", { name: "Studio CI (studio-runner) settings" });
+  await page
+    .getByRole("button", { name: "Edit Studio CI (studio-settings-runner)", exact: true })
+    .click();
+  const saved = page.getByRole("region", { name: "Studio CI (studio-settings-runner) settings" });
   await expect(saved.getByRole("textbox", { name: "Display name" })).toHaveValue("Studio CI");
   await expect(saved.getByRole("switch", { name: "CI", exact: true })).toBeChecked({
     checked: !wasEnabled,
@@ -118,5 +110,100 @@ test("saves runner settings together and opens the repository CI editor from Net
 
   await page.getByRole("link", { name: "CI settings for acme/demo" }).click();
   await expect(page.getByRole("tab", { name: "CI", exact: true, selected: true })).toBeVisible();
-  await capture(page, "reference");
+});
+
+test("captures the settings comparison", async ({ page }) => {
+  const phase = process.env.GUILDBOTICS_SCREENSHOT_PHASE;
+  test.skip(!process.env.GUILDBOTICS_SCREENSHOT_DIR || !phase, "Comparison capture only");
+
+  await page.route("**/-/guildbotics/api/health", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), machine_name: "Test Hub" },
+    });
+  });
+  await page.goto("/settings/repositories/ci");
+  const runnerName = "studio-runner";
+  await addRunner(page, runnerName, "Studio");
+  await addRunner(page, "workshop-runner", "Workshop");
+  await addRunner(
+    page,
+    "offline-runner",
+    "Offline runner with a long display name for build and verification jobs",
+  );
+  await page.route("**/api/v1/admin/ci", async (route) => {
+    const response = await route.fetch();
+    const settings = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...settings,
+        executor: { ...settings.executor, problem: null },
+        runner: {
+          ...settings.runner,
+          state: "ready",
+          runners: settings.runner.runners
+            .filter(({ name }: { name: string }) =>
+              [runnerName, "workshop-runner", "offline-runner"].includes(name),
+            )
+            .map((runner: { name: string }) =>
+              runner.name === runnerName
+                ? {
+                    ...runner,
+                    connection: "online",
+                    executor: "microsandbox",
+                    executor_state: "ready",
+                    last_seen_at: "2026-11-26T12:00:00Z",
+                    version: "example-build",
+                    version_matches: true,
+                  }
+                : runner,
+            ),
+        },
+      },
+    });
+  });
+  await page.route(`**/api/v1/members/${runnerName}/tokens`, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fulfill({
+      status: 201,
+      json: {
+        id: "test",
+        label: "",
+        token: "synthetic-example",
+        created_at: "2026-11-26T12:00:00Z",
+      },
+    });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Edit Studio (studio-runner)", exact: true }).click();
+  await expect(page.getByText("Hub version (example-build)")).toBeVisible();
+  await page.getByRole("button", { name: "Issue token" }).click();
+  await expect(page.locator(".secret")).toBeVisible();
+  await capture(page, `ci-${phase}`);
+
+  await page.route("**/-/guildbotics/api/intelligences/agent-environment", async (route) => {
+    const response = await route.fetch();
+    const status = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...status,
+        runtime: { ...status.runtime, home: "/tmp/example-runtime" },
+        snapshot: { ...status.snapshot, name: "example-snapshot" },
+        dns: { ...status.dns, problem: "The test DNS declaration could not be read." },
+      },
+    });
+  });
+  await page.goto("/workspaces/acme/setup?section=environment");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+  await expect(page.getByRole("rowheader", { name: "Base image" })).toBeVisible();
+  await capture(page, `environment-${phase}`);
+
+  if (phase === "after") {
+    await page.goto("/workspaces/acme/repos/demo/settings");
+    await expect(page.getByRole("tab", { name: "CI", exact: true, selected: true })).toBeVisible();
+    await capture(page, "repositories-reference");
+  }
 });

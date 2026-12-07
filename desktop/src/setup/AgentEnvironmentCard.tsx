@@ -96,12 +96,19 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
   }, [focused, loaded, focusElement]);
 
   const data = status.data;
+  const snapshot = data?.snapshot;
+  const failureDetail = snapshot?.state === "failed" ? snapshot.detail : "";
+  const buildOutput =
+    snapshot && (snapshot.state === "building" || snapshot.state === "failed")
+      ? snapshot.output
+      : [];
+  const buildDiagnostics = failureDetail ? [failureDetail, ...buildOutput] : buildOutput;
   const narrow = { whiteSpace: "nowrap" as const, width: 1, verticalAlign: "top" as const };
   return (
     <>
       <Stack gap="sm" id={AGENT_ENVIRONMENT_CARD_ID} data-testid="agent-environment">
         <Header
-          order={4}
+          order={5}
           grow
           title={t("setup.agentEnvironment.currentDevice.title")}
           description={t("setup.agentEnvironment.currentDevice.description")}
@@ -129,7 +136,7 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                   {t("setup.intelligence.environment.runtime")}
                 </Table.Th>
                 <Table.Td>
-                  <Group gap="xs">
+                  <Stack gap="xs" align="flex-start">
                     {data.runtime.available ? (
                       <StateBadge>
                         {t("setup.intelligence.environment.runtimeAvailable", {
@@ -141,15 +148,16 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                         <StateBadge tone="danger">
                           {t("setup.intelligence.environment.runtimeUnavailable")}
                         </StateBadge>
-                        <Text size="sm">{data.runtime.reason}</Text>
+                        <Text size="sm">{t("setup.intelligence.environment.runtimeHelp")}</Text>
                       </>
                     )}
-                    {data.runtime.home ? (
-                      <Text size="xs" c="dimmed" ff="monospace">
-                        {data.runtime.home}
+                    {data.runtime.home && (
+                      <Text component="details" size="xs" c="dimmed">
+                        <summary>{t("setup.intelligence.environment.runtimeHome")}</summary>
+                        <Code>{data.runtime.home}</Code>
                       </Text>
-                    ) : null}
-                  </Group>
+                    )}
+                  </Stack>
                 </Table.Td>
               </Table.Tr>
               <Table.Tr
@@ -184,11 +192,6 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                           )}
                         </StateBadge>
                       )}
-                      {data.snapshot.name ? (
-                        <Text size="xs" c="dimmed" ff="monospace">
-                          {data.snapshot.name}
-                        </Text>
-                      ) : null}
                       {data.runtime.available &&
                       !data.image.problem &&
                       BUILDABLE.includes(data.snapshot.state) ? (
@@ -203,16 +206,6 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                         </Button>
                       ) : null}
                     </Group>
-                    {data.snapshot.detail ? (
-                      <Text
-                        size="sm"
-                        c={
-                          data.snapshot.state === "failed" ? "var(--color-danger-text)" : undefined
-                        }
-                      >
-                        {data.snapshot.detail}
-                      </Text>
-                    ) : null}
                     {data.snapshot.next_retry_at != null ? (
                       <Text size="sm">
                         <Trans
@@ -225,23 +218,29 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                         />
                       </Text>
                     ) : null}
-                    {build.isError ? (
-                      <ErrorMessage
-                        message={
-                          build.error instanceof Error
-                            ? build.error.message
-                            : t("setup.intelligence.environment.buildError")
-                        }
-                      />
-                    ) : null}
-                    {data.snapshot.output.length > 0 &&
-                    ["building", "failed"].includes(data.snapshot.state) ? (
-                      <ScrollArea.Autosize mah={160} type="auto">
-                        <Code block aria-label={t("setup.intelligence.environment.buildOutput")}>
-                          {data.snapshot.output.join("\n")}
-                        </Code>
-                      </ScrollArea.Autosize>
-                    ) : null}
+                    {build.isError && (
+                      <ErrorMessage message={t("setup.intelligence.environment.buildError")} />
+                    )}
+                    {data.snapshot.name && (
+                      <Text component="details" size="xs" c="dimmed">
+                        <summary>{t("setup.intelligence.environment.snapshotName")}</summary>
+                        <Code>{data.snapshot.name}</Code>
+                      </Text>
+                    )}
+                    {buildDiagnostics.length > 0 && (
+                      <Text key={data.snapshot.state} component="details" size="xs" c="dimmed">
+                        <summary>
+                          {t(
+                            failureDetail
+                              ? "setup.intelligence.environment.buildFailureDetails"
+                              : "setup.intelligence.environment.buildOutput",
+                          )}
+                        </summary>
+                        <ScrollArea.Autosize mah={160} type="auto">
+                          <Code block>{buildDiagnostics.join("\n")}</Code>
+                        </ScrollArea.Autosize>
+                      </Text>
+                    )}
                   </Stack>
                 </Table.Td>
               </Table.Tr>
@@ -307,7 +306,7 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                   </Text>
                   {data.dns.problem ? (
                     <Text size="sm" c="var(--color-danger-text)">
-                      {data.dns.problem}
+                      {t("setup.intelligence.environment.dnsError")}
                     </Text>
                   ) : null}
                 </Table.Td>
@@ -318,7 +317,7 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
       </Stack>
       {data && (
         <Stack gap="sm">
-          <Header order={4} grow title={t("setup.intelligence.environment.toolLoginTitle")} />
+          <Header order={5} grow title={t("setup.intelligence.environment.toolLoginTitle")} />
           {data.tools.length === 0 ? (
             <div className="empty-row">{t("setup.intelligence.environment.noTools")}</div>
           ) : (
@@ -329,7 +328,6 @@ export function AgentEnvironmentCard({ focusElement }: { focusElement?: string }
                   key={tool.name}
                   id={agentToolLoginId(tool.name)}
                   data-focused={focusElement === agentToolLoginId(tool.name) || undefined}
-                  data-warning={(tool.members.length > 0 && Boolean(tool.problem)) || undefined}
                 >
                   <Group align="start" justify="space-between" gap="xs">
                     <Text size="sm">{tool.label}</Text>
@@ -367,10 +365,9 @@ function ToolMembers({ members }: { members: EnvironmentToolStatus["members"] })
   }
   const names = members.map((member) => {
     const name = member.name ? shownName(member.name) : member.person_id;
-    const identity = name === member.person_id ? name : `${name} (${member.person_id})`;
     return member.slot === "default"
-      ? identity
-      : t("setup.intelligence.environment.toolMemberSlot", { name: identity, slot: member.slot });
+      ? name
+      : t("setup.intelligence.environment.toolMemberSlot", { name, slot: member.slot });
   });
   const label = t("setup.intelligence.environment.toolMembers", { members: names.join(", ") });
 
@@ -433,6 +430,7 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
       : check?.status === "succeeded"
         ? "usageSucceeded"
         : null;
+  const credentialKey = cliToolStatusKey(tool);
   const browserLogin = ["codex", "claude", "grok"].includes(tool.name);
   const tone =
     tool.members.length === 0
@@ -441,18 +439,14 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
         ? "warning"
         : tool.authentication_failed || check?.status === "failed"
           ? "danger"
-          : resultKey
-            ? tool.problem
-              ? "warning"
-              : "neutral"
-            : cliToolStatusTone(tool);
+          : cliToolStatusTone(tool);
 
   return (
     <Stack gap="xs">
       <Group gap="xs">
         <StateBadge tone={tone}>
           {t(
-            `setup.intelligence.environment.${recheck.isPending ? "usageChecking" : (resultKey ?? cliToolStatusKey(tool))}`,
+            `setup.intelligence.environment.${recheck.isPending ? "usageChecking" : (resultKey ?? credentialKey)}`,
             { machine },
           )}
         </StateBadge>
@@ -468,12 +462,11 @@ function ToolLogin({ tool }: { tool: EnvironmentToolStatus }) {
       {resultKey && (
         <Text size="xs" c="dimmed">
           {t(
-            `setup.intelligence.environment.${tool.credentials_saved ? "toolCredentialsSaved" : "toolCredentialsMissing"}`,
+            `setup.intelligence.environment.${tool.credentials_saved ? "toolCredentialsSaved" : credentialKey}`,
             { machine },
           )}
         </Text>
       )}
-      {tool.problem && <Text size="sm">{tool.problem}</Text>}
       {!browserLogin && (
         <>
           <Text size="xs" c="dimmed">

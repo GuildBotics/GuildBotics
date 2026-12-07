@@ -310,28 +310,27 @@ body {
   min-width: 0;
 }
 
-.ci-runner-row .mantine-Radio-label,
 .setting-row-summary {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.ci-runner-row .mantine-Radio-body,
-.ci-runner-row .mantine-Radio-labelWrapper {
-  min-width: 0;
-}
-
 .ci-runner-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  row-gap: 4px;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  row-gap: var(--mantine-spacing-xxs);
   min-height: 48px;
 }
 
 .ci-runner-row-state {
-  grid-column: 1 / -1;
-  padding-inline-start: 24px;
+  grid-column: 1 / 3;
+  grid-row: 2;
+}
+
+.ci-runner-row-edit {
+  grid-column: 3;
+  grid-row: 1 / 3;
 }
 
 .setting-editor-header {
@@ -369,10 +368,6 @@ body {
 .environment-tool-row {
   display: grid;
   gap: var(--mantine-spacing-xs);
-}
-
-.environment-tool-row[data-warning] {
-  background: var(--color-warning-bg);
 }
 
 .environment-grant-row {
