@@ -52,6 +52,7 @@ interface Props {
   lanes: Lane[];
   people: Person[];
   loadChecks: Set<string>;
+  filterLabel: string;
   /** The ticket whose lane is being changed. */
   moving: string | null;
   /** Whether relations may be changed (false while the tickets shown are incomplete or a change is being written). */
@@ -89,6 +90,7 @@ export function Figure({
   lanes,
   people,
   loadChecks,
+  filterLabel,
   moving,
   editable,
   onToggle,
@@ -425,6 +427,7 @@ export function Figure({
       lanes={lanes}
       people={people}
       loadChecks={loadChecks}
+      filterLabel={filterLabel}
       open={isOpen}
       dim={graph.faint.has(ticketRef(card))}
       tag={tags?.get(ticketRef(card))}

@@ -157,7 +157,7 @@ describe("relations", () => {
     expect(toggle).toHaveTextContent(/^▶$/);
     // First in the card, before the key. A parent does not count its children on the card.
     expect(toggle.parentElement?.firstElementChild).toBe(toggle);
-    expect(toggle.nextElementSibling).toHaveTextContent("acme/demo#1");
+    expect(toggle.nextElementSibling).toHaveTextContent(/^demo#1$/);
     expect(within(article("1")).queryByText(/Children/)).not.toBeInTheDocument();
     // A parent has the colour of its header; a ticket without children does not.
     expect(article("1")).toHaveClass("parent");

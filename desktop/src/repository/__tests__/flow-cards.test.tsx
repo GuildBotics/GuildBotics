@@ -155,30 +155,35 @@ describe("task flow cards", () => {
       }),
     );
     const { client } = renderApp("/workspaces/acme/task-flow");
-    expect(await screen.findByRole("link", { name: /!3 Fix CI: failing/ })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: /!3 Open.*CI: failing/ })).toHaveAttribute(
       "href",
       "/workspaces/acme/repos/demo/pulls/3",
     );
     merged = true;
     act(() => applyChange({ kind: "pull", path: "acme/demo", id: "3" }, client));
-    expect(await screen.findByLabelText("Merged: 1")).toBeInTheDocument();
-    const issue = () => screen.queryByRole("link", { name: /!3 Fix/ });
-    await waitFor(() => expect(issue()).not.toBeInTheDocument());
+    expect(await screen.findByRole("link", { name: "!3 Merged" })).toHaveAttribute(
+      "href",
+      "/workspaces/acme/repos/demo/pulls/3",
+    );
+    expect(screen.queryByRole("button", { name: /All .* PRs/ })).not.toBeInTheDocument();
     const checkChanged = () =>
       act(() => applyChange({ kind: "check", path: "acme/demo", id: "merge-commit" }, client));
     status = "failing";
     checkChanged();
     expect(
-      await screen.findByRole("link", { name: /!3 Fix Post-merge verification: failing/ }),
+      await screen.findByRole("link", { name: /!3 Merged.*Post-merge verification: failing/ }),
     ).toHaveAttribute("href", "/workspaces/acme/repos/demo/pulls/3#post-merge-checks");
     status = "passing";
     checkChanged();
-    await waitFor(() => expect(issue()).not.toBeInTheDocument());
+    expect(await screen.findByRole("link", { name: "!3 Merged" })).toHaveAttribute(
+      "href",
+      "/workspaces/acme/repos/demo/pulls/3",
+    );
   });
 
-  it("counts linked pull requests and bounds named problems and labels", async () => {
-    const pull = (number: number, state: "open" | "closed", merged = false) => ({
-      url: `${window.location.origin}/workspaces/acme/repos/demo/pulls/${number}`,
+  it("shows one PR link and opens all linked PRs on the card", async () => {
+    const pull = (number: number, state: "open" | "closed", merged = false, repo = "demo") => ({
+      url: `${window.location.origin}/workspaces/acme/repos/${repo}/pulls/${number}`,
       label: `!${number}`,
       title: `Change ${number}`,
       state,
@@ -192,12 +197,12 @@ describe("task flow cards", () => {
             card("1", "ready", {
               labels: ["bug", "docs", "interface"],
               pull_requests: [
-                pull(3, "open"),
-                pull(4, "open"),
                 pull(5, "closed", true),
-                pull(6, "closed"),
+                pull(4, "open"),
+                pull(6, "closed", false, "web"),
               ],
             }),
+            card("2", "ready"),
           ],
           next_cursor: null,
         }),
@@ -207,16 +212,51 @@ describe("task flow cards", () => {
     );
     renderApp("/workspaces/acme/task-flow");
     const summary = within(await screen.findByRole("group", { name: "Pull requests" }));
-    for (const count of ["Open: 2", "Merged: 1", "Closed: 1"]) {
-      expect(summary.getByLabelText(count)).toBeInTheDocument();
-    }
-    expect(await summary.findByRole("link", { name: /Change 3 CI: failing/ })).toBeInTheDocument();
-    expect(await summary.findByText("Other PRs needing attention: 1")).toBeInTheDocument();
+    expect(await summary.findByRole("link", { name: /!4 Open.*CI: failing/ })).toHaveAttribute(
+      "href",
+      "/workspaces/acme/repos/demo/pulls/4",
+    );
     expect(summary.getAllByRole("link")).toHaveLength(1);
-    const labels = within(screen.getByRole("group", { name: "Labels" }));
-    expect(labels.getByText("bug")).toBeInTheDocument();
-    expect(labels.getByText("Other labels: 2")).toBeInTheDocument();
-    expect(labels.queryByText("docs")).not.toBeInTheDocument();
+    const trigger = summary.getByRole("button", { name: "All 3 PRs" });
+    await userEvent.click(trigger);
+    const list = within(await screen.findByRole("dialog", { name: "All 3 PRs" }));
+    expect(list.getAllByRole("link")).toHaveLength(3);
+    expect(list.getByRole("link", { name: "!5 Merged" })).toHaveAttribute(
+      "href",
+      "/workspaces/acme/repos/demo/pulls/5",
+    );
+    expect(list.getByRole("link", { name: "!4 Open · CI: failing" })).toHaveAttribute(
+      "href",
+      "/workspaces/acme/repos/demo/pulls/4",
+    );
+    expect(list.getByRole("link", { name: "!6 Closed · acme/web" })).toHaveAttribute(
+      "href",
+      "/workspaces/acme/repos/web/pulls/6",
+    );
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(trigger).toHaveFocus();
+    const empty = within(screen.getByRole("article", { name: "acme/demo#2 Title of 2" }));
+    expect(empty.queryByRole("group", { name: "Pull requests" })).not.toBeInTheDocument();
+  });
+
+  it("shows the ticket's label names and moves the matching label first", async () => {
+    fakeApi(
+      flowRoutes({
+        "GET /api/v1/repos": json(200, { items: [repo("acme/demo", ["bug", "docs"])] }),
+        "GET /api/v1/workspaces/acme/board/cards": json(200, {
+          items: [card("1", "ready", { labels: ["bug", "docs"] })],
+          next_cursor: null,
+        }),
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp("/workspaces/acme/task-flow");
+    const labels = within(await screen.findByRole("group", { name: "Labels" }));
+    const order = () => labels.getAllByText(/^(bug|docs)$/).map((item) => item.textContent);
+    expect(order()).toEqual(["bug", "docs"]);
+    await choose(user, "Label", "docs");
+    expect(order()).toEqual(["docs", "bug"]);
   });
 
   it("renders cards from every page with their lane and PR checks", async () => {
@@ -227,8 +267,11 @@ describe("task flow cards", () => {
     expect(
       await screen.findByRole("article", { name: "acme/demo#3 Title of 3" }),
     ).toHaveTextContent("In progress");
-    expect(screen.getByRole("article", { name: "acme/demo#1 Title of 1" })).toHaveTextContent(
-      "Ready",
+    const firstCard = screen.getByRole("article", { name: "acme/demo#1 Title of 1" });
+    expect(firstCard).toHaveTextContent("Ready");
+    expect(within(firstCard).getByRole("link", { name: "demo#1" })).toHaveAttribute(
+      "href",
+      "/workspaces/acme/repos/demo/tickets/1",
     );
     expect(await screen.findByText(/CI: failing/)).toBeInTheDocument();
     const [first, second] = fake.calls("GET", "/api/v1/workspaces/acme/board/cards");

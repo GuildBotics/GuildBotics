@@ -44,6 +44,7 @@ export const RelationCard = memo(function RelationCard({
   lanes,
   people,
   loadChecks,
+  filterLabel,
   open,
   dim,
   busy,
@@ -60,6 +61,7 @@ export const RelationCard = memo(function RelationCard({
   lanes: Lane[];
   people: Person[];
   loadChecks: Set<string>;
+  filterLabel: string;
   /** Whether its children are shown; undefined for a card without children in the figure. */
   open: boolean | undefined;
   /** Shown as context during filtering. */
@@ -84,6 +86,7 @@ export const RelationCard = memo(function RelationCard({
       card={card}
       people={people}
       loadChecks={loadChecks}
+      filterLabel={filterLabel}
       busy={busy}
       // A parent has the colour of the header it becomes once opened, also while none of its children is shown.
       className={[
