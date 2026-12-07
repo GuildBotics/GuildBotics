@@ -138,7 +138,9 @@ async def serve(
     try:
         return await run(request, facts, client)
     except asyncio.CancelledError:
-        # Only the host's request cancels the command.
+        # A command's own cancellation (of a task it awaits) is no request.
+        if not interruption.requested():
+            raise
         task.uncancel()
         logging.getLogger("guildbotics").info(
             "The command was interrupted for the server to stop."

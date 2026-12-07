@@ -4,6 +4,7 @@ the command ended, the way the host rebuilds a failure."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import signal
@@ -12,6 +13,7 @@ import sys
 
 import pytest
 
+from guildbotics.guest import interruption
 from guildbotics.intelligences.agent_runtime.wire import (
     CommandAccess,
     CommandReply,
@@ -309,3 +311,27 @@ def test_the_host_interrupts_the_entry_with_sigterm(guest):
     assert reply.failure.type == "InterruptedForStop"
     assert reply.failure.command is False
     assert "INFO The command was interrupted for the server to stop." in stderr
+
+
+@pytest.mark.asyncio
+async def test_a_command_cancelling_its_own_task_is_not_an_interruption(
+    guest, monkeypatch
+):
+    """Only the host's SIGTERM is an interruption the work's next run takes
+    over: a cancellation the command's own code lets through is not one."""
+    monkeypatch.setattr(interruption, "_requested", False)
+    guest.command(
+        "probe",
+        "import asyncio\n"
+        "async def main():\n"
+        "    child = asyncio.create_task(asyncio.Event().wait())\n"
+        "    await asyncio.sleep(0)\n"
+        "    child.cancel()\n"
+        "    await child\n",
+    )
+    handler = signal.getsignal(signal.SIGTERM)
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await guest.run("probe", serve=True)
+    finally:
+        signal.signal(signal.SIGTERM, handler)

@@ -156,5 +156,7 @@ class CommandRunner:
         return outcome.result if outcome else None
 
     def _current_spec(self) -> CommandSpec:
-        # A command invokes another while it runs: it is on the stack.
-        return self._registry[self._call_stack[-1]]
+        # A command's own task may invoke one after the command returned.
+        if self._call_stack:
+            return self._registry[self._call_stack[-1]]
+        return self._main_spec

@@ -45,7 +45,10 @@ class ShellScriptCommand(CommandBase):
                 temp_file_name = tmp_file.name
             executable_path = Path(temp_file_name)
 
-        assert executable_path is not None
+        if executable_path is None:
+            raise CommandError(
+                f"Shell command '{self.spec.name}' is missing a script or executable path."
+            )
 
         try:
             args = (

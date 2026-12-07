@@ -73,6 +73,9 @@ class MarkdownCommand(CommandBase):
             config["body"] = str(prompt)
             return config
 
-        assert self.spec.path is not None
+        if self.spec.path is None:
+            raise CommandError(
+                f"Markdown command '{self.spec.name}' is missing a path or {self.inline_key}."
+            )
         config = load_markdown_with_frontmatter(self.spec.path)
         return config

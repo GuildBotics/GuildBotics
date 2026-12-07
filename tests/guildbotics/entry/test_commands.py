@@ -4,6 +4,7 @@ and input, and what reaches the member's brains."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import builtins
 import json
@@ -536,6 +537,8 @@ _ARGS = "---\nbrain: none\nargs:\n{}\n---\nHello ${{who}}\n"
         ("m", ".md", "---\nargs: [who]\n---\nHello\n", [], "must be a mapping"),
         ("y", ".yml", "commands:\n  - params: [1]\n    print: x\n", [], "mapping"),
         ("y", ".yml", "commands:\n  - args: [1]\n", [], "'path', 'name' or 'script'"),
+        ("y", ".yml", "commands:\n  - prompt:\n", [], "missing a path or prompt"),
+        ("y", ".yml", "commands:\n  - script:\n", [], "missing a script"),
         (
             "p",
             ".py",
@@ -688,3 +691,77 @@ async def test_a_response_class_that_does_not_exist_fails_the_command(
 
     assert reply.failure is not None
     assert response_class.rsplit(".", 1)[0] in reply.failure.message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        # The member is one person, whichever copy of it a command holds.
+        ("def main(context):\n    return len({context.person, context.person})\n", 1),
+        (
+            "def main(context):\n    return str(context.person)\n",
+            "Person(person_id=aiko, name=Aiko)",
+        ),
+        (
+            "from guildbotics.intelligences.functions import to_text\n"
+            "def main():\n    return to_text(' text ')\n",
+            "text",
+        ),
+    ],
+)
+async def test_a_python_command_uses_what_the_context_gives_it(guest, source, expected):
+    guest.command("probe", source)
+
+    reply = await guest.run("probe")
+
+    assert reply.failure is None
+    assert reply.result == expected
+
+
+@pytest.mark.asyncio
+async def test_a_subcommand_a_commands_own_task_invokes_after_it_returned_runs(
+    guest,
+):
+    marker = guest.workspace / "notified"
+    guest.command(
+        "notify",
+        f"from pathlib import Path\ndef main():\n    Path({str(marker)!r}).touch()\n",
+    )
+    guest.command(
+        "fire",
+        "import asyncio\n"
+        "TASKS = []\n"
+        "def main(context):\n"
+        "    TASKS.append(asyncio.ensure_future(context.invoke('notify')))\n"
+        "    return 'fired'\n",
+    )
+
+    reply = await guest.run("fire")
+    for _ in range(100):
+        if marker.exists():
+            break
+        await asyncio.sleep(0.01)
+
+    assert reply.result == "fired"
+    assert marker.exists()
+
+
+@pytest.mark.asyncio
+async def test_talk_as_without_a_place_or_history_leaves_them_out(guest, gateway):
+    gateway.answers = [
+        json.dumps({"content": "hi", "author": "aiko", "author_type": "AI"})
+    ]
+    guest.command(
+        "greet",
+        "from guildbotics.intelligences.functions import talk_as\n"
+        "async def main(context):\n"
+        "    return await talk_as(context, 'Say hi.', '', [])\n",
+    )
+
+    reply = await guest.run("greet")
+
+    assert reply.result == "hi"
+    (request,) = gateway.requests
+    assert "Say hi." in request.prompt()
+    assert "[]" not in request.prompt()
