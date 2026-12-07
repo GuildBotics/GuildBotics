@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import { readStackContext, test } from "./stack-context";
 
@@ -229,6 +229,19 @@ test("keeps executions and their records readable at both widths", async ({ page
       attributes: { runner: "hub-runner" },
     }),
   );
+  const memorySources = [
+    { type: "ticket", url: "/workspaces/acme/repos/demo/tickets/42", label: "acme/demo #42" },
+    { type: "pr", url: "/workspaces/acme/repos/demo/pulls/7", label: "acme/demo !7" },
+    { type: "thread", url: "https://chat.example.test/archives/C123/p123", label: "Chat thread" },
+  ];
+  const source = memorySources.map(({ type, url }) => ({ type, url }));
+  const expectSources = async (container: Locator) => {
+    for (const { url, label } of memorySources) {
+      const link = container.getByRole("link", { name: label, exact: true });
+      await expect(link).toBeVisible();
+      await expect(link).toHaveAttribute("href", url);
+    }
+  };
   const longMessage =
     "Compare the recorded command output with the previous execution before retrying the operation.";
   const trace = {
@@ -260,12 +273,21 @@ test("keeps executions and their records readable at both widths", async ({ page
     attributes: {},
     payload: { effort: { resolved: "high" } },
   };
+  const memory = {
+    ...trace,
+    kind: "memory",
+    type: "memory.record",
+    message: "memory record: Deployment note",
+    timestamp: new Date(Date.parse(startedAt) + 2000).toISOString(),
+    attributes: { "memory.action": "record", "memory.doc_id": "test-note" },
+    payload: { title: "Deployment note", source },
+  };
   appendFileSync(join(diagnosticsDir, "diagnostics.jsonl"), JSON.stringify(started) + "\n");
   const sessions = join(diagnosticsDir, "sessions");
   mkdirSync(sessions, { recursive: true });
   writeFileSync(
     join(sessions, `${traceId}.jsonl`),
-    [started, request].map((record) => JSON.stringify(record)).join("\n") + "\n",
+    [started, request, memory].map((record) => JSON.stringify(record)).join("\n") + "\n",
   );
 
   await page.goto("/diagnostics?tab=executions");
@@ -317,8 +339,8 @@ test("keeps executions and their records readable at both widths", async ({ page
         };
       }),
     );
-    expect(rows).toHaveLength(2);
-    expect(rows[0]).toEqual(rows[1]);
+    expect(rows).toHaveLength(3);
+    expect(rows).toEqual([rows[0], rows[0], rows[0]]);
     expect(rows[0].width).toBeGreaterThan(190);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }
@@ -333,44 +355,61 @@ test("keeps executions and their records readable at both widths", async ({ page
   await expect(timeline.getByRole("button")).toHaveCount(1);
   await expect(effort).toBeVisible();
   await page.getByRole("button", { name: "Clear detail filter" }).click();
-  await expect(timeline.getByRole("button")).toHaveCount(2);
+  await expect(timeline.getByRole("button")).toHaveCount(3);
   await effort.press("Enter");
   await expect(page.getByRole("dialog").getByText(longMessage)).toBeVisible();
 
   await captureDiagnostics(page, "record");
 
+  await page.keyboard.press("Escape");
+  await timeline.getByRole("button", { name: /Deployment note/ }).click();
+  await expectSources(page.getByRole("dialog"));
+  await page.mouse.move(0, 0);
+  await captureDiagnostics(page, "memory-record");
+  await page.keyboard.press("Escape");
+
+  const documents = join(ctx.workspaceDir, ".guildbotics", "state", "documents");
+  const audits = join(documents, "memory_events");
+  mkdirSync(audits, { recursive: true });
+  writeFileSync(
+    join(audits, "layout.jsonl"),
+    Array.from({ length: 18 }, (_, index) => (index % 2 === 0 ? "record" : "touch"))
+      .map((action, index) =>
+        JSON.stringify({
+          kind: "memory",
+          type: `memory.${action}`,
+          timestamp: new Date(Date.parse(startedAt) - 1000 * index).toISOString(),
+          person_id: ctx.memberId,
+          attributes: {
+            "memory.action": action,
+            "memory.doc_id": "test-note",
+            "memory.scope": "team",
+          },
+          payload: {
+            title:
+              index === 0
+                ? "Check the deployment report"
+                : `Deployment review ${index}: compare the previous report with the verified build`,
+            summary: "Compare the report with the verified build.",
+            source: index === 0 ? source : [],
+          },
+        }),
+      )
+      .join("\n") + "\n",
+  );
+  await page.goto("/diagnostics?tab=memory");
+  await expect(page.getByRole("heading", { name: "Check the deployment report" })).toBeVisible();
+  const sources = page.getByRole("group", { name: "Source", exact: true });
+  await expectSources(sources);
+  await expect(page.getByText("Raw source", { exact: true })).toBeHidden();
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 1000 });
+    await sources.getByRole("link", { name: "acme/demo #42", exact: true }).click({ trial: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await page.mouse.move(0, 0);
+  await captureDiagnostics(page, "memory");
   if (screenshotDirectory) {
-    const documents = join(ctx.workspaceDir, ".guildbotics", "state", "documents");
-    const audits = join(documents, "memory_events");
-    mkdirSync(audits, { recursive: true });
-    writeFileSync(
-      join(audits, "layout.jsonl"),
-      Array.from({ length: 18 }, (_, index) => (index % 2 === 0 ? "record" : "touch"))
-        .map((action, index) =>
-          JSON.stringify({
-            kind: "memory",
-            type: `memory.${action}`,
-            timestamp: new Date(Date.parse(startedAt) - 1000 * index).toISOString(),
-            person_id: ctx.memberId,
-            attributes: {
-              "memory.action": action,
-              "memory.doc_id": "test-note",
-              "memory.scope": "team",
-            },
-            payload: {
-              title:
-                index === 0
-                  ? "Check the deployment report"
-                  : `Deployment review ${index}: compare the previous report with the verified build`,
-              summary: "Compare the report with the verified build.",
-            },
-          }),
-        )
-        .join("\n") + "\n",
-    );
-    await page.goto("/diagnostics?tab=memory");
-    await expect(page.getByRole("heading", { name: "Check the deployment report" })).toBeVisible();
-    await captureDiagnostics(page, "memory");
     await page.getByRole("tab", { name: "Settings" }).click();
     await expect(page.getByRole("combobox", { name: "Detail", exact: true })).toBeVisible();
     await captureDiagnostics(page, "settings");

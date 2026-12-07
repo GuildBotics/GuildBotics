@@ -605,6 +605,9 @@ export const resources = {
           empty: "No memory events recorded yet.",
           bodyPreview: "Current body preview",
           rawSource: "Raw source",
+          sourceChannel: "Chat channel",
+          sourceThread: "Chat thread",
+          repeatedSource: "{{reference}} ({{number}})",
           scopes: { personal: "Personal", team: "Team", memory: "Memory" },
           kinds: { note: "Note", policy: "Policy" },
           actions: {
@@ -2740,6 +2743,9 @@ export const resources = {
           empty: "メモリ操作はまだ記録されていません。",
           bodyPreview: "現在の本文のプレビュー",
           rawSource: "元データ",
+          sourceChannel: "チャットチャンネル",
+          sourceThread: "チャットスレッド",
+          repeatedSource: "{{reference}}（{{number}}）",
           scopes: { personal: "個人", team: "チーム", memory: "メモリ" },
           kinds: { note: "ノート", policy: "方針" },
           actions: {

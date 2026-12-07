@@ -136,7 +136,7 @@ import { RepositoryPage } from "./repository/App";
 import { RepositoryAlertBands } from "./repository/components/RepositoryAlertBands";
 import { AlertBand } from "./ui/AlertBand";
 import { WorkspaceSelect } from "./repository/components/Sidebar";
-import { href, parseRoute } from "./repository/router/routes";
+import { href, parseRoute, routeOfUrl } from "./repository/router/routes";
 import { useCurrentWorkspace } from "./repository/workspace";
 import { WorkspaceNavLink } from "./ui/workspaceLinks";
 import { ChangeStreamLost } from "./repository/query/events";
@@ -1646,10 +1646,13 @@ function MemoryEventDetail({
         badge={<StateBadge>{memoryActionLabel(t, event.action)}</StateBadge>}
         description={event.summary}
         meta={
-          <Group gap="sm">
-            <DiagnosticsPerson id={event.person_id} members={members} />
-            <Time value={event.timestamp} />
-          </Group>
+          <Stack gap="xs">
+            <Group gap="sm">
+              <DiagnosticsPerson id={event.person_id} members={members} />
+              <Time value={event.timestamp} />
+            </Group>
+            <MemorySourceReferences source={event.source} />
+          </Stack>
         }
       />
       {event.body_preview ? (
@@ -1682,6 +1685,61 @@ function MemoryEventDetail({
       ) : null}
     </Stack>
   );
+}
+
+function MemorySourceReferences({ source }: { source: unknown }) {
+  const { t } = useTranslation();
+  if (!Array.isArray(source)) return null;
+  const references = new Map<string, string>();
+  const uses = new Map<string, number>();
+  for (const entry of source) {
+    if (!entry || typeof entry !== "object") continue;
+    const { url, type } = entry as Record<string, unknown>;
+    if (typeof url !== "string" || !url.trim() || references.has(url)) continue;
+    const reference = memorySourceLabel(t, url, type);
+    const number = (uses.get(reference) ?? 0) + 1;
+    uses.set(reference, number);
+    references.set(
+      url,
+      number > 1 ? t("diagnostics.memory.repeatedSource", { reference, number }) : reference,
+    );
+  }
+  if (references.size === 0) return null;
+
+  const label = t("diagnostics.memory.fields.source");
+  return (
+    <Group gap="xxs" role="group" aria-label={label}>
+      <Text span c="dimmed" size="xs">
+        {label}
+      </Text>
+      {Array.from(references, ([url, reference]) => (
+        <ReferenceBadge key={url} url={url} reference={reference} />
+      ))}
+    </Group>
+  );
+}
+
+function memorySourceLabel(t: TFunction, url: string, type: unknown): string {
+  const route = routeOfUrl(url);
+  if (route?.name === "ticket") return `${route.repo} #${route.key}`;
+  if (route?.name === "pull") return `${route.repo} !${route.number}`;
+  if (type === "channel") return t("diagnostics.memory.sourceChannel");
+  if (type === "thread") return t("diagnostics.memory.sourceThread");
+
+  const pull = type === "pr" || type === "pull_request";
+  if (!pull && type !== "ticket" && type !== "issue") {
+    return t("diagnostics.memory.fields.source");
+  }
+
+  const kind = t(pull ? "diagnostics.executions.pullRequest" : "diagnostics.executions.ticket");
+  // URLs may include comment fragments or query parameters. Keep the full
+  // destination in the link and show only the repository and item path.
+  try {
+    const target = new URL(url);
+    return target.host ? `${kind} ${target.host}${target.pathname}` : kind;
+  } catch {
+    return kind;
+  }
 }
 
 /** The single right-edge panel of the executions view. */
@@ -2534,6 +2592,7 @@ function TraceRecordDetail({
           </Text>
         ) : null}
       </div>
+      {record.kind === "memory" ? <MemorySourceReferences source={payload.source} /> : null}
       {onAskAssistant ? (
         <Group>
           <AskAssistantButton

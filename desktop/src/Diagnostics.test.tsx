@@ -260,6 +260,84 @@ describe("Diagnostics settings tab", () => {
 });
 
 describe("Diagnostics memory tab", () => {
+  it.each(["memory", "executions"] as const)(
+    "links memory sources in %s while keeping raw chat coordinates in developer details",
+    async (tab) => {
+      const ticket = "/workspaces/acme/repos/demo/tickets/42";
+      const pull = "https://example.test/acme/demo/pull/7#review";
+      const thread = "https://chat.example.test/archives/C123/p123";
+      const anotherThread = "https://chat.example.test/archives/C234/p234";
+      const source = [
+        { type: "ticket", url: ticket },
+        { type: "pr", url: pull },
+        { type: "thread", url: thread, channel_id: "C123" },
+        { type: "thread", url: anotherThread, channel_id: "C234" },
+        { type: "thread", channel_id: "C456", thread_ts: "123.456" },
+        { type: "ticket", url: ticket },
+      ];
+      const actual = await vi.importActual<typeof import("./api/client")>("./api/client");
+      vi.mocked(getMemoryEvents).mockImplementation(actual.getMemoryEvents);
+      vi.mocked(getTraceDetail).mockImplementation(actual.getTraceDetail);
+      fakeApi({
+        "GET /-/guildbotics/api/diagnostics/memory-events": json(200, {
+          events: [memoryEvent({ title: "Deployment note", source })],
+        }),
+        "GET /-/guildbotics/api/diagnostics/traces/trace-1": json(200, {
+          summary: executionSummary("trace-1"),
+          records: [
+            makeTraceRecord({
+              kind: "memory",
+              type: "memory.record",
+              message: "Recorded deployment note",
+              payload: { source },
+            }),
+          ],
+        }),
+      });
+      const user = userEvent.setup();
+      renderApp(`/diagnostics?tab=${tab}&trace_id=trace-1`);
+      if (tab === "executions") {
+        await user.click(await screen.findByRole("button", { name: /Recorded deployment note/ }));
+      }
+      const detail =
+        tab === "executions"
+          ? within(await screen.findByRole("dialog"))
+          : within(await screen.findByRole("tabpanel", { name: t("diagnostics.tabs.memory") }));
+
+      const sources = await detail.findByRole("group", {
+        name: t("diagnostics.memory.fields.source"),
+      });
+      const anchors = within(sources).getAllByRole("link");
+      expect(anchors.map((link) => link.getAttribute("href"))).toEqual([
+        ticket,
+        pull,
+        thread,
+        anotherThread,
+      ]);
+      for (const link of anchors) {
+        expect(link).toBeVisible();
+        expect(link).toHaveClass("reference-badge");
+      }
+      expect(anchors.map((link) => link.textContent)).toEqual([
+        "acme/demo #42",
+        "Pull request example.test/acme/demo/pull/7",
+        "Chat thread",
+        "Chat thread (2)",
+      ]);
+
+      const rawSource = detail.getByText(/"channel_id": "C456"/);
+      expect(rawSource).not.toBeVisible();
+      await user.click(detail.getByText(t("diagnostics.executions.developer.title")));
+      expect(rawSource).not.toBeVisible();
+      await user.click(
+        detail.getByText(
+          t(tab === "memory" ? "diagnostics.memory.rawSource" : "diagnostics.executions.payload"),
+        ),
+      );
+      expect(rawSource).toBeVisible();
+    },
+  );
+
   it("lists memory events and applies visible filters", async () => {
     const user = userEvent.setup();
     renderApp();
