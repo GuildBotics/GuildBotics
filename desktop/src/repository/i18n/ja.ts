@@ -603,6 +603,7 @@ export const ja: Record<MessageKey, string> = {
   "relations.closeChildren": "子チケットを閉じる",
   "relations.lane": "{{key}} のレーン: {{lane}} — クリックで変更",
   "relations.linkHandle": "別のカードへドラッグ: そのチケットが {{key}} を待つ",
+  "relations.outsideFilter": "絞り込み対象外",
   "relations.lanesOnly": "ここには{{lanes}}のカードしか置けません",
   "relations.or": "か",
   "relations.addParent": "親チケットを追加",

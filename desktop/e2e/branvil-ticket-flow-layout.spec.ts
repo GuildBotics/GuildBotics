@@ -10,7 +10,10 @@ const at = "2026-11-06T09:00:00Z";
 const workspace = { name: "acme", lanes: ["new", "ready", "in_progress", "done"] };
 const pageOf = (items: unknown[]) => ({ items, next_cursor: null });
 
-async function fixture(page: Page, withFilters = false, dense = false) {
+async function fixture(
+  page: Page,
+  { withFilters = false, dense = false, withContext = false } = {},
+) {
   const origin = new URL(page.url()).origin;
   const ticket = {
     url: origin + repoPage + "/tickets/1",
@@ -75,18 +78,35 @@ async function fixture(page: Page, withFilters = false, dense = false) {
       }))
     : [];
   if (dense) relations[0].title = "検索欄を作る";
+  const closed = {
+    ...ticket,
+    key: "4",
+    url: origin + repoPage + "/tickets/4",
+    title: "検索できる項目を整理する",
+    state: "closed",
+    lane: "done",
+    blocks: [ticket],
+    pull_requests: [],
+  };
+  const second = {
+    ...ticket,
+    key: "2",
+    rank: "0|b",
+    url: origin + repoPage + "/tickets/2",
+    title: "該当する項目がないときに案内を表示する",
+    labels: [],
+    blocked_by: withContext ? [] : [ticket],
+    blocks: withContext ? [ticket] : [],
+    pull_requests: [],
+  };
   const ready = [
-    { ...ticket, labels, pull_requests: linkedPulls },
     {
       ...ticket,
-      key: "2",
-      rank: "0|b",
-      url: origin + repoPage + "/tickets/2",
-      title: "該当する項目がないときに案内を表示する",
-      labels: [],
-      blocked_by: [ticket],
-      pull_requests: [],
+      labels,
+      blocked_by: withContext ? [closed, second] : [],
+      pull_requests: linkedPulls,
     },
+    second,
     {
       ...ticket,
       key: "3",
@@ -175,7 +195,9 @@ async function fixture(page: Page, withFilters = false, dense = false) {
     if (path === "/events") {
       await route.fulfill({ contentType: "text/event-stream", body: ": fixture\n\n" });
     } else if (path.endsWith("/board/cards")) {
-      await route.fulfill({ json: pageOf(cards) });
+      const showClosed =
+        withContext && new URL(route.request().url()).searchParams.get("state") === "all";
+      await route.fulfill({ json: pageOf(showClosed ? [...cards, closed] : cards) });
     } else if (path.endsWith("/tickets/1/board")) {
       const { lane } = route.request().postDataJSON();
       const moved = { ...ready[0], lane };
@@ -225,11 +247,78 @@ async function screenshot(page: Page, name: string, width: number) {
 }
 
 for (const width of [1440, 1024]) {
+  test(`distinguishes task-flow context at ${width}px`, async ({ page }) => {
+    const before = process.env.GUILDBOTICS_SCREENSHOT_PHASE === "before";
+    await page.setViewportSize({ width, height: 1100 });
+    await fixture(page, { withContext: true });
+    await page.goto(flowPage);
+    const card = (key: number) =>
+      page.getByRole("article", { name: new RegExp(`^acme/demo#${key} `) });
+    const selection = (key: number) =>
+      page.locator(".rel-card[aria-current=true]").filter({ has: card(key) });
+    const closed = card(4);
+    await card(1).click({ position: { x: 6, y: 30 } });
+    await expect(closed.getByText("クローズ", { exact: true })).toBeVisible();
+    await expect(selection(1)).toBeVisible();
+    await page.mouse.move(0, 0);
+    await screenshot(page, "flow-selected", width);
+
+    if (!before) {
+      await expect(card(1)).toHaveCSS("opacity", "1");
+      await expect(card(2)).toHaveCSS("opacity", "1");
+      await expect(closed).toHaveCSS("opacity", "0.7");
+    }
+    await closed.click({ position: { x: 6, y: 30 } });
+    await expect(selection(4)).toBeVisible();
+    if (!before) {
+      await expect(closed).toHaveCSS("opacity", "0.7");
+      await expect(selection(4)).toHaveCSS("opacity", "1");
+      await expect(selection(4)).not.toHaveCSS("box-shadow", "none");
+    }
+    await page.mouse.move(0, 0);
+    await screenshot(page, "flow-selected-closed", width);
+
+    await page.keyboard.press("Escape");
+    const filter = page.getByRole("textbox", { name: "テキスト" });
+    await filter.fill("検索結果の件数");
+    await expect(card(2)).toBeVisible();
+    await expect(closed).toBeVisible();
+    await expect(card(3)).toHaveCount(0);
+    await screenshot(page, "flow-context", width);
+    if (before) return;
+
+    await expect(card(1)).toHaveCSS("opacity", "1");
+    for (const context of [card(2), closed]) {
+      await expect(context).toHaveCSS("opacity", "0.7");
+      await expect(context).toHaveCSS("outline-style", "none");
+      await expect(context.getByText("絞り込み対象外", { exact: true })).toBeVisible();
+    }
+    await expect(
+      page.locator(".rel-lines g[data-from='acme/demo#4'][data-to='acme/demo#1']"),
+    ).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    if (width === 1024 && process.env.GUILDBOTICS_SCREENSHOT_DIR) {
+      const cdp = await page.context().newCDPSession(page);
+      for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
+        await cdp.send("Emulation.setEmulatedVisionDeficiency", { type });
+        await screenshot(page, `flow-context-${type}`, width);
+      }
+      await cdp.detach();
+    }
+
+    await filter.fill("一致しない検索");
+    await expect(page.getByRole("article")).toHaveCount(0);
+    await filter.clear();
+    await page.getByRole("checkbox", { name: "クローズしたチケットも表示" }).check();
+    await expect(closed).toHaveCSS("opacity", "0.7");
+    await expect(closed.getByText("絞り込み対象外")).toHaveCount(0);
+  });
+
   test(`identifies selected assignees and filters by ticket mode at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 1100 });
-    await fixture(page, true);
+    await fixture(page, { withFilters: true });
     await page.goto(flowPage + "?assignee=demo-agent&assignee=sample-agent");
     const toolbar = page.getByRole("search");
     const ordinary = page.getByRole("article", { name: /^acme\/demo#1 / });
@@ -277,7 +366,7 @@ for (const width of [1440, 1024]) {
 
   test(`bounds ticket relations, pull requests and card labels at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1100 });
-    await fixture(page, false, true);
+    await fixture(page, { dense: true });
     const capturingBefore = process.env.GUILDBOTICS_SCREENSHOT_PHASE === "before";
     await page.goto(repoPage + "/tickets/1");
     const pulls = page.getByRole("region", { name: "プルリクエスト" });

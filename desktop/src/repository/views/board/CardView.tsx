@@ -352,7 +352,7 @@ export function ChildrenToggle({ open, onToggle }: { open: boolean; onToggle: ()
 /**
  * One card: its key, state, title, labels, pull requests, and its assignee,
  * pressed to change. `lead` comes before the key (the toggle of a parent's
- * children), `lane` follows it, and `children` are laid over the card (its
+ * children), `lane` follows it, `status` adds a badge, and `children` are laid over the card (its
  * menu).
  */
 export function CardView({
@@ -363,6 +363,7 @@ export function CardView({
   className,
   lane,
   lead,
+  status,
   children,
 }: {
   card: Card;
@@ -373,6 +374,7 @@ export function CardView({
   className?: string;
   lane?: ReactNode;
   lead?: ReactNode;
+  status?: ReactNode;
   children?: ReactNode;
 }) {
   const t = useT();
@@ -435,6 +437,7 @@ export function CardView({
         {lane}
         {card.repair && <StateBadge tone="warning">{t("ticket.repair")}</StateBadge>}
         {card.state === "closed" && <StateBadge>{t("ticket.closed")}</StateBadge>}
+        {status}
         {card.state === "open" && card.blocked_by.some((b) => b.state === "open") && (
           <StateBadge tone="warning">{t("board.blocked")}</StateBadge>
         )}
