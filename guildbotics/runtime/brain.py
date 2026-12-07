@@ -88,4 +88,4 @@ class Brain(ABC):
 
     @abstractmethod
     async def run(self, message: str, **kwargs):
-        pass
+        """Answer ``message``."""

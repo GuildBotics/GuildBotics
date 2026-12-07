@@ -1,7 +1,6 @@
 """A context built solely from the host's resolved, non-secret command file."""
 
 from logging import Logger
-from pathlib import Path
 
 from guildbotics.entities.team import Person, Project, Team
 from guildbotics.intelligences.agent_runtime.wire import ResolvedGuest
@@ -39,7 +38,7 @@ class ResolvedBrainFactory(BrainFactory):
             path = self.data.commands.get(name)
             if path is None:
                 raise ValueError(f"Command '{name}' was not resolved by the host.")
-            config = command_config(person_id, str(Path(path)), language_code)
+            config = command_config(path)
         resolver = ClassResolver(config.get("schema", ""), class_resolver)
         response = config.get("response_class")
         response_class = resolver.get_model_class(response) if response else None

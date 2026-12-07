@@ -7,8 +7,6 @@ from dataclasses import asdict
 from logging import Logger
 from typing import Any
 
-import httpx
-
 from guildbotics.intelligences.decisions.models import (
     DecisionConfig,
     Evaluation,
@@ -33,7 +31,7 @@ async def evaluate(
     person_id: str,
     logger: Logger,
     brain_factory: BrainFactory,
-    on_resolved: Callable[[dict[str, Any]], None] | None = None,
+    on_resolved: Callable[[dict[str, Any]], None],
 ) -> Evaluation:
     """One invocation; any execution or answer failure delegates to the agent."""
     raw: Any = None
@@ -49,12 +47,11 @@ async def evaluate(
         )
         result.configuration = brain.configuration
         result.model = str(result.configuration.get("model", ""))
-        if on_resolved is not None:
-            try:
-                on_resolved(result.configuration)
-            except Exception:
-                result.error = "recording_failed"
-                return result
+        try:
+            on_resolved(result.configuration)
+        except Exception:
+            result.error = "recording_failed"
+            return result
         request = {
             "state": state,
             "questions": {
@@ -86,15 +83,13 @@ async def evaluate(
 
 
 def error_code(exc: Exception) -> str:
+    """Why the evaluation failed, from what its brain raised: a provider's
+    refusal arrives as an ``InferenceFailure`` with the status it answered,
+    the evaluation's time running out as a ``TimeoutError``, and an answer
+    out of its questions as a ``ValueError``, ``KeyError`` or ``TypeError``."""
     if getattr(exc, "status_code", None) in {401, 403}:
         return "authentication_error"
-    if isinstance(exc, httpx.HTTPStatusError):
-        return (
-            "authentication_error"
-            if exc.response.status_code in {401, 403}
-            else "connection_error"
-        )
-    if isinstance(exc, (httpx.RequestError, TimeoutError)):
+    if isinstance(exc, TimeoutError):
         return "connection_error"
     return (
         "invalid_response"

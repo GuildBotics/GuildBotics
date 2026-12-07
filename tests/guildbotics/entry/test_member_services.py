@@ -14,7 +14,6 @@ from typing import Any
 
 import pytest
 
-import guildbotics.templates.commands.workflows.chat_conversation_workflow as workflow
 from guildbotics.intelligences.decisions.chat_policy import QUESTIONS
 from guildbotics.runtime.member_invocation import ChatSubject, Work
 from guildbotics.runtime.workflow_invocation import ChatTurn, WorkflowInvocation
@@ -348,10 +347,6 @@ def judging(guest, host, tmp_path: Path, jev: dict[str, Any], answers) -> Path:
     guest.inference_urls["jev"] = jev["url"]
     guest.inference_keys["jev"] = "jev-key"
     guest.ai_cli("agent", "codex", effort={"high": {"effort": "high"}})
-    guest.command(
-        "workflows/chat_conversation_workflow",
-        Path(workflow.__file__).read_text(encoding="utf-8"),
-    )
     guest.command(
         "functions/handle_chat_event",
         "---\nbrain: agent\n---\nAnswer the thread.\n",

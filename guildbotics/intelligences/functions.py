@@ -31,14 +31,11 @@ def to_text[TBaseModel: BaseModel](
         return {k: v for k, v in data.items() if v not in ["", [], None]}
 
     # Normalize to list and track if original was single
-    if isinstance(obj, (BaseModel, dict, list)):
-        single = not isinstance(obj, list)
-        items = [obj] if single else obj  # type: ignore[list-item]
-        cleaned = [_clean(item) for item in items]  # type: ignore[arg-type]
-        to_dump = cleaned[0] if single else cleaned
-        return yaml.dump(to_dump, default_flow_style=False, allow_unicode=True).strip()
-    # Fallback for other types
-    return str(obj).strip()
+    single = not isinstance(obj, list)
+    items = [obj] if single else obj  # type: ignore[list-item]
+    cleaned = [_clean(item) for item in items]  # type: ignore[arg-type]
+    to_dump = cleaned[0] if single else cleaned
+    return yaml.dump(to_dump, default_flow_style=False, allow_unicode=True).strip()
 
 
 def messages_to_json(messages: list[Message]) -> str:
@@ -155,11 +152,11 @@ async def talk_as(
     Returns:
         str: The generated response text.
     """
-    session_state = {"topic": topic}
-    if context_location:
-        session_state["context_location"] = context_location
-    if conversation_history:
-        session_state["conversation_history"] = messages_to_json(conversation_history)
+    session_state = {
+        "topic": topic,
+        "context_location": context_location,
+        "conversation_history": messages_to_json(conversation_history),
+    }
 
     reply: MessageResponse = await get_content(
         context,

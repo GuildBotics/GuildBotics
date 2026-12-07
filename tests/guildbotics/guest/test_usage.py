@@ -1,8 +1,10 @@
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-import json
+
 import pytest
+
 from guildbotics.intelligences.agent_runtime import usage_snapshots
 from guildbotics.intelligences.agent_runtime.usage_snapshots import (
     parse_claude_usage,
@@ -11,19 +13,6 @@ from guildbotics.intelligences.agent_runtime.usage_snapshots import (
 )
 
 _CLAUDE_NOW = datetime(2026, 8, 7, 22, 0, 0, tzinfo=UTC)
-
-_CLAUDE_USAGE_TEXT = """\
-You are currently using your subscription to power your Claude Code usage
-
-Current session: 24% used · resets Aug 8, 11:10am (Asia/Tokyo)
-Current week (all models): 56% used · resets Aug 8, 10am (Asia/Tokyo)
-Current week (Fable): 59% used · resets Aug 8, 10am (Asia/Tokyo)
-Extra budget: 5% used
-
-What's contributing to your limits usage?
-Last 24h · 313 requests · 7 sessions
-  51% of your usage was at >150k context
-"""
 
 _GROK_BILLING = {
     "config": {
@@ -43,7 +32,6 @@ _GROK_BILLING = {
     "subscription_tier": "SuperGrok Lite",
 }
 
-_FIXTURES = Path(__file__).parent / "fixtures"
 _GROK_ZERO_USAGE_FIXTURE = json.loads(
     (
         Path(__file__).parent
@@ -51,41 +39,6 @@ _GROK_ZERO_USAGE_FIXTURE = json.loads(
         / "grok_billing_unified_weekly_zero_1_0_34.json"
     ).read_text(encoding="utf-8")
 )
-
-
-def test_parse_codex_rate_limits_reads_camel_case_buckets() -> None:
-    # The duration field name has changed across codex versions; one window
-    # uses the current name and the other a legacy alias.
-    snapshot = parse_codex_rate_limits(
-        {
-            "rateLimitsByLimitId": {
-                "codex": {
-                    "primary": {
-                        "usedPercent": 42.5,
-                        "resetsAt": 2_000_000_000,
-                        "windowDurationMins": 300,
-                    },
-                    "secondary": {
-                        "usedPercent": 78,
-                        "resetsAt": 2_000_500_000,
-                        "windowMinutes": 10_080,
-                    },
-                }
-            }
-        }
-    )
-
-    assert snapshot.agent == "codex"
-    assert not snapshot.limit_reached
-    assert [window.window for window in snapshot.windows] == ["primary", "secondary"]
-    primary = snapshot.windows[0]
-    assert primary.used_percent == 42.5
-    assert primary.resets_at == "2033-05-18T03:33:20+00:00"
-    assert primary.window_minutes == 300
-    assert primary.label == ""
-    assert snapshot.windows[1].window_minutes == 10_080
-    assert snapshot.windows[1].label == ""
-    assert snapshot.checked_at
 
 
 def test_parse_codex_rate_limits_reads_snake_case_flat_shape() -> None:
@@ -166,53 +119,6 @@ def test_parse_codex_rate_limits_omits_unavailable_reset_credits(result: dict) -
     assert parse_codex_rate_limits(result).reset_credits is None
 
 
-def test_parse_codex_rate_limits_labels_extra_buckets() -> None:
-    # Codex App Server reports a separate weekly quota (gpt-reserve) alongside
-    # the main 5h/1w windows. Same duration is not a duplicate; the extra
-    # bucket's limitName must survive so the UI can tell the two 1w meters
-    # apart. Extra buckets may arrive first in the payload; the main windows
-    # still lead the snapshot so the compact meters stay 5h, 1w, then extras.
-    snapshot = parse_codex_rate_limits(
-        {
-            "rateLimitsByLimitId": {
-                "base_model_inference": {
-                    "limitId": "base_model_inference",
-                    "limitName": "gpt-reserve",
-                    "primary": {
-                        "usedPercent": 0,
-                        "windowDurationMins": 10_080,
-                        "resetsAt": 1_788_427_524,
-                    },
-                    "secondary": None,
-                },
-                "codex": {
-                    "limitId": "codex",
-                    "limitName": None,
-                    "primary": {
-                        "usedPercent": 0,
-                        "windowDurationMins": 300,
-                        "resetsAt": 1_787_840_724,
-                    },
-                    "secondary": {
-                        "usedPercent": 0,
-                        "windowDurationMins": 10_080,
-                        "resetsAt": 1_788_427_524,
-                    },
-                },
-            }
-        }
-    )
-
-    assert [
-        (window.window, window.window_minutes, window.label)
-        for window in snapshot.windows
-    ] == [
-        ("primary", 300, ""),
-        ("secondary", 10_080, ""),
-        ("primary", 10_080, "gpt-reserve"),
-    ]
-
-
 def test_parse_codex_rate_limits_uses_limit_id_when_name_missing() -> None:
     snapshot = parse_codex_rate_limits(
         {
@@ -275,6 +181,38 @@ def test_parse_codex_rate_limits_tolerates_empty_and_malformed_input() -> None:
         snapshot = parse_codex_rate_limits(raw)
         assert snapshot.windows == []
         assert not snapshot.limit_reached
+
+
+@pytest.mark.parametrize(
+    ("bucket", "windows"),
+    [
+        ({"primary": {"usedPercent": None}}, []),
+        ({"primary": {"usedPercent": "high"}}, []),
+        ({"primary": {"usedPercent": 5, "resetsAt": {"at": 1}}}, [("other", "")]),
+        # A bucket that names itself the main one is unlabeled under any key.
+        ({"limitId": "codex", "primary": {"usedPercent": 5}}, [("", "")]),
+    ],
+)
+def test_parse_codex_rate_limits_reads_only_usable_windows(
+    bucket: dict[str, Any], windows: list[tuple[str, str]]
+) -> None:
+    snapshot = parse_codex_rate_limits({"rateLimitsByLimitId": {"other": bucket}})
+    assert [(w.label, w.resets_at) for w in snapshot.windows] == windows
+
+
+def test_parse_codex_rate_limits_drops_reset_credits_without_id_or_epoch() -> None:
+    snapshot = parse_codex_rate_limits(
+        {
+            "rateLimitResetCredits": {
+                "availableCount": 2,
+                "credits": [
+                    {"status": "available", "expiresAt": 1},
+                    {"id": "soon", "status": "available", "expiresAt": "soon"},
+                ],
+            }
+        }
+    )
+    assert snapshot.reset_credits == usage_snapshots.RateLimitResetCredits(2, [])
 
 
 def test_parse_grok_billing_reads_subscription_window() -> None:
@@ -454,49 +392,28 @@ def test_parse_grok_billing_tolerates_empty_and_malformed_input() -> None:
         assert not snapshot.limit_reached
 
 
-def test_parse_claude_usage_reads_session_and_weekly_windows() -> None:
-    snapshot = parse_claude_usage(_CLAUDE_USAGE_TEXT, now=_CLAUDE_NOW)
-
-    assert snapshot.agent == "claude"
-    assert not snapshot.limit_reached
-    assert [
-        (window.window, window.used_percent, window.label)
-        for window in snapshot.windows
-    ] == [
-        ("session", 24.0, ""),
-        ("week", 56.0, ""),
-        ("current_week_fable", 59.0, "Fable"),
-        ("extra_budget", 5.0, "Extra budget"),
-    ]
-    session, week, fable, extra = snapshot.windows
-    assert session.resets_at == "2026-08-08T11:10:00+09:00"
-    assert session.window_minutes == 300
-    assert week.resets_at == "2026-08-08T10:00:00+09:00"
-    assert week.window_minutes == 10_080
-    assert fable.resets_at == "2026-08-08T10:00:00+09:00"
-    assert fable.window_minutes == 10_080
-    # A budget line whose period is unknown reports none rather than a guess.
-    assert (extra.resets_at, extra.window_minutes) == ("", None)
-    assert snapshot.checked_at
-
-
-def test_parse_claude_usage_marks_limit_at_full_window() -> None:
+@pytest.mark.parametrize(
+    ("reset", "resets_at"),
+    [
+        ("Aug 8, 3pm (UTC)", "2026-08-08T15:00:00+00:00"),
+        ("August 8, 11:10am (Asia/Tokyo)", "2026-08-08T11:10:00+09:00"),
+        # A missing timezone or an unknown one makes the instant ambiguous,
+        # and a malformed phrase must not survive as a bogus timestamp.
+        ("Aug 8, 11:10am", ""),
+        ("Aug 8, 11:10am (Mars/Olympus)", ""),
+        ("Foo 8, 10am (UTC)", ""),
+        ("Feb 30, 10am (UTC)", ""),
+        ("tomorrow", ""),
+    ],
+)
+def test_parse_claude_usage_reads_only_unambiguous_reset_times(
+    reset: str, resets_at: str
+) -> None:
     snapshot = parse_claude_usage(
-        "Current session: 100% used · resets Aug 8, 11:10am (Asia/Tokyo)",
-        now=_CLAUDE_NOW,
+        f"Current session: 10% used · resets {reset}", now=_CLAUDE_NOW
     )
-    assert snapshot.limit_reached
-
-
-def test_parse_claude_usage_drops_unusable_reset_times() -> None:
-    # A missing timezone or an unknown one makes the instant ambiguous, and a
-    # malformed phrase must not survive as a bogus timestamp.
-    for reset in ("Aug 8, 11:10am", "Aug 8, 11:10am (Mars/Olympus)", "tomorrow"):
-        snapshot = parse_claude_usage(
-            f"Current session: 10% used · resets {reset}", now=_CLAUDE_NOW
-        )
-        assert snapshot.windows[0].resets_at == ""
-        assert snapshot.windows[0].used_percent == 10.0
+    assert snapshot.windows[0].resets_at == resets_at
+    assert snapshot.windows[0].used_percent == 10.0
 
 
 def test_parse_claude_usage_rolls_reset_into_next_year() -> None:

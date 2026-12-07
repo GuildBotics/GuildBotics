@@ -442,9 +442,7 @@ class CliAgentBrain(Brain):
 
     def _resolve_provider_effort(self, kwargs: dict[str, Any]) -> EffortDecision:
         """Resolve the effort level and translate it into provider settings."""
-        resolved = resolve_effort(
-            kwargs.get("session_state"), self.effort, logger=self.logger
-        )
+        resolved = resolve_effort(kwargs.get("session_state"), self.effort)
         overlay = effort_settings(
             self.executable_info.effort, resolved, logger=self.logger
         )

@@ -74,18 +74,17 @@ class GuestInference:
             params["base_url"] = url
         model = load_class(config.model_class)(**params)
         failures: list[Exception] = []
-        invoke = getattr(model, "ainvoke", None)
-        if callable(invoke):
+        invoke = model.ainvoke
 
-            async def tracked_invoke(*args: Any, **kwargs: Any):
-                failures.clear()
-                try:
-                    return await invoke(*args, **kwargs)
-                except Exception as error:
-                    failures.append(error)
-                    raise
+        async def tracked_invoke(*args: Any, **kwargs: Any):
+            failures.clear()
+            try:
+                return await invoke(*args, **kwargs)
+            except Exception as error:
+                failures.append(error)
+                raise
 
-            model.ainvoke = tracked_invoke
+        model.ainvoke = tracked_invoke
         await self.client.acall("acquire_inference", model_name=config.name)
         agent = Agent(
             name=call.brain,
@@ -181,10 +180,9 @@ class GuestInference:
             raise failure from exc
 
     async def jev(self, call: JevCall) -> dict[str, Any]:
-        url = self.data.inference_urls.get("jev")
-        key = self.data.inference_keys.get("jev")
-        if not url or not key:
-            raise ValueError("The resolved Jev gateway is missing.")
+        # The host lends a Jev gateway with every resolved Jev slot.
+        url = self.data.inference_urls["jev"]
+        key = self.data.inference_keys["jev"]
         await self.client.record(
             [
                 IoEntry(

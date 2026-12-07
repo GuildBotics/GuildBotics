@@ -108,8 +108,6 @@ def receive_tree(
                     file.write(base64.b64decode(content, validate=True))
             case {"blob": {"oid": str(oid)}}:
                 named.setdefault(oid, []).append(target)
-            case _:
-                raise WorktreeCopyError("Invalid received worktree file")
         received.append((item, target))
     _write_blobs(gitdir, named)
     for item, target in received:
@@ -208,8 +206,6 @@ def _write_blobs(gitdir: Path, named: dict[str, list[Path]]) -> None:
             assert batch.stdout is not None
             for oid, targets in named.items():
                 _copy_blob(batch.stdout, oid, targets)
-    if batch.returncode != 0:
-        raise WorktreeCopyError("Received history lacks a worktree blob")
 
 
 def _copy_blob(out: IO[bytes], oid: str, targets: list[Path]) -> None:

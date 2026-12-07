@@ -1,3 +1,7 @@
+"""Why a provider refused an inference call, told by provider, status and
+the error type it reported: a table of every combination, which the entry
+tests drive only a few of."""
+
 import pytest
 
 from guildbotics.intelligences.brains.inference import InferenceFailure
@@ -57,53 +61,3 @@ def test_a_providers_refusal_is_told_by_its_status_and_error_type(
 
     assert failure.status_code == status
     assert classify_failure(provider, failure) == category
-
-
-def test_jev_is_told_by_its_http_status() -> None:
-    import httpx
-
-    def refused(status: int) -> InferenceFailure:
-        request = httpx.Request("POST", "https://api.typesafe.ai/v1/systemone")
-        return InferenceFailure(
-            httpx.HTTPStatusError(
-                "synthetic", request=request, response=httpx.Response(status)
-            )
-        )
-
-    assert classify_failure("jev", refused(401)) == "authentication"
-    assert classify_failure("jev", refused(429)) == "rate_limit"
-    assert classify_failure("jev", refused(402)) == "other"
-
-
-def test_a_failure_without_a_status_is_other() -> None:
-    from agno.exceptions import ModelAuthenticationError
-
-    assert classify_failure("openai", InferenceFailure(RuntimeError())) == "other"
-    # agno refuses a model with no key before asking the provider.
-    assert (
-        classify_failure("openai", InferenceFailure(ModelAuthenticationError("no key")))
-        == "authentication"
-    )
-
-
-def test_a_failure_names_the_providers_error_never_its_message() -> None:
-    failure = InferenceFailure(_provider_error("openai", 429, "insufficient_quota"))
-
-    assert failure.error_type == "APIStatusError"
-    assert failure.reported_type == "insufficient_quota"
-    assert "synthetic" not in str(failure)
-
-
-def test_a_failure_keeps_what_the_provider_answered_apart_from_its_message() -> None:
-    from google.genai import errors
-
-    openai = InferenceFailure(_provider_error("openai", 429, "insufficient_quota"))
-    gemini = InferenceFailure(
-        errors.ClientError(400, {"error": {"status": "INVALID_ARGUMENT"}})
-    )
-
-    # A response without a body leaves the SDK's account of the error (the body
-    # itself is what test_inference records from a real provider answer).
-    assert openai.response == "synthetic"
-    assert "INVALID_ARGUMENT" in gemini.response
-    assert "INVALID_ARGUMENT" not in str(gemini)

@@ -115,12 +115,6 @@ class AgentExecutionContext:
     #: it asks for act on; only the host, which settles it, has it.
     work: Work | None = None
 
-    def __post_init__(self) -> None:
-        if self.person_id != self.conversation_key.person_id:
-            raise ValueError("Execution and conversation person_id must match.")
-        if not self.run_id.strip():
-            raise ValueError("run_id must not be empty.")
-
 
 @dataclass(slots=True)
 class ConversationRecord:

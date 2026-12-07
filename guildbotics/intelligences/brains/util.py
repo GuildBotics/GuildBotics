@@ -27,13 +27,10 @@ def to_plain_text(
 
 
 def to_response_class(
-    raw_output: str | type[BaseModel], response_class: type[BaseModel]
+    raw_output: str, response_class: type[BaseModel]
 ) -> BaseModel | str:
     """Convert raw output to a response class."""
-    if isinstance(raw_output, response_class):
-        return raw_output
-
-    json_str = get_json_str(str(raw_output))
+    json_str = get_json_str(raw_output)
     try:
         return response_class.model_validate_json(json_str)
     except Exception:
