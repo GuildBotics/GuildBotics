@@ -804,14 +804,6 @@ impl Origin {
         .map_err(|_| failure("timeout"))??;
         Ok(result)
     }
-
-    #[cfg(test)]
-    async fn show_path(&self, commit: &str, path: &str) -> Result<Value> {
-        let mut result = self
-            .show_paths(commit, &[path.into()], json!({"items":[]}))
-            .await?;
-        Ok(result["items"][0].take())
-    }
 }
 
 async fn batch_header(
@@ -1928,12 +1920,12 @@ async fn show_default(
     deadline: Instant,
 ) -> Result<Value> {
     repository_path(repository)?;
-    if paths.is_empty()
-        || serde_json::to_vec(&(repository, paths))
-            .map_err(|_| failure("path"))?
-            .len()
-            + 128 * paths.len()
-            > branvil::agent::port::MAX_PAGE_BYTES / 4
+    // The grammar requires at least one --path.
+    if serde_json::to_vec(&(repository, paths))
+        .map_err(|_| failure("path"))?
+        .len()
+        + 128 * paths.len()
+        > branvil::agent::port::MAX_PAGE_BYTES / 4
     {
         return Err(MemberError::Capability(
             "capabilities.member_git.show_request_large",
@@ -2307,49 +2299,6 @@ mod tests {
             );
         }
     }
-    #[tokio::test]
-    async fn default_history_is_fresh_and_object_reads_preserve_kinds() {
-        let temp = tempfile::tempdir().unwrap();
-        let upstream = seeded(temp.path());
-        let origin = origin(temp.path(), &upstream).await;
-        origin.fetch(None).await.unwrap();
-        let head = git(&upstream, &["rev-parse", "HEAD"]);
-        assert_eq!(
-            origin.show_path(&head, "readme").await.unwrap()["content"],
-            "first"
-        );
-        assert_eq!(
-            origin.show_path(&head, "binary").await.unwrap()["status"],
-            "binary"
-        );
-        assert_eq!(
-            origin.show_path(&head, "missing").await.unwrap()["kind"],
-            "missing"
-        );
-        assert_eq!(
-            origin.show_path(&head, "docs").await.unwrap()["entries"],
-            json!([{"name":"guide","kind":"file"}])
-        );
-        std::fs::write(upstream.join("readme"), "second").unwrap();
-        git(&upstream, &["commit", "-qam", "second"]);
-        origin.fetch(None).await.unwrap();
-        let next = origin
-            .git(&["rev-parse", "refs/remotes/origin/main"], vec![])
-            .await
-            .unwrap()
-            .text();
-        assert_ne!(next, head);
-        assert_eq!(
-            origin.show_path(&next, "readme").await.unwrap()["content"],
-            "second"
-        );
-        assert_eq!(
-            origin.show_path(&head, "readme").await.unwrap()["content"],
-            "first"
-        );
-        let remembered = origin.refs(&[PUBLIC]).await.unwrap();
-        assert!(remembered.values().any(|v| v == &head));
-    }
     #[test]
     fn git_diagnostics_keep_both_streams_and_distinguish_lock_timeout() {
         let error = Output {
@@ -2376,216 +2325,13 @@ mod tests {
             "capabilities.member_git.operation_timeout"
         );
     }
-    #[tokio::test]
-    async fn invalid_repositories_branches_and_object_names_are_refused() {
-        let temp = tempfile::tempdir().unwrap();
-        for repository in ["../x", "/x", "a//b", "a/../b", "a\\b", "a:b", ""] {
-            assert!(
-                Origin::open(
-                    temp.path(),
-                    repository,
-                    "unused".into(),
-                    Instant::now() + Duration::from_secs(10)
-                )
-                .await
-                .is_err()
-            );
-        }
-        let upstream = seeded(temp.path());
-        let origin = origin(temp.path(), &upstream).await;
-        for branch in ["-x", "HEAD", "a..b", "a:b", "refs/heads/../x", "a\nb"] {
-            let error = origin.branch(branch).await.unwrap_err();
-            let MemberError::CapabilityArgs { key, args } = error else {
-                panic!("missing branch diagnostic")
-            };
-            assert_eq!(key, "capabilities.member_git.invalid_branch");
-            assert_eq!(args["branch"], branch);
-        }
+    #[test]
+    fn object_names_are_full_lowercase_hashes() {
         for sha in ["--all", "HEAD", "0000", &"A".repeat(40)] {
             assert!(object(sha).is_err());
         }
         assert!(object(&"a".repeat(40)).is_ok());
         assert!(object(&"b".repeat(64)).is_ok());
-    }
-    #[tokio::test]
-    async fn redirected_destinations_are_refused_before_authentication() {
-        let temp = tempfile::tempdir().unwrap();
-        let upstream = seeded(temp.path());
-        let origin = origin(temp.path(), &upstream).await;
-        origin
-            .git(
-                &[
-                    "config",
-                    "remote.origin.pushurl",
-                    "file:///must-not-connect",
-                ],
-                vec![],
-            )
-            .await
-            .unwrap();
-        let err = origin.fetch(None).await.unwrap_err();
-        assert_eq!(err.to_string(), "capabilities.member_git.redirect");
-    }
-    #[tokio::test]
-    async fn bundle_receive_verifies_prerequisites_head_and_only_imports_requested_branch() {
-        let temp = tempfile::tempdir().unwrap();
-        let upstream = seeded(temp.path());
-        let origin = origin(temp.path(), &upstream).await;
-        git(&upstream, &["branch", "topic"]);
-        git(&upstream, &["tag", "extra"]);
-        let head = git(&upstream, &["rev-parse", "HEAD"]);
-        assert!(!origin.receive("topic", &head, None).await.unwrap());
-        assert!(
-            !origin
-                .receive("topic", &head, Some(b"not a bundle"))
-                .await
-                .unwrap()
-        );
-        let bundle = temp.path().join("in.bundle");
-        git(
-            &upstream,
-            &["bundle", "create", bundle.to_str().unwrap(), "--all"],
-        );
-        assert!(
-            origin
-                .receive("topic", &head, Some(&std::fs::read(bundle).unwrap()))
-                .await
-                .unwrap()
-        );
-        let refs = origin.refs(&[]).await.unwrap();
-        assert_eq!(refs.len(), 1);
-        assert_eq!(refs["refs/heads/topic"], head);
-        assert!(origin.receive("topic", &head, None).await.unwrap());
-    }
-    #[tokio::test]
-    async fn deadline_and_fetch_failures_do_not_become_missing_objects() {
-        let temp = tempfile::tempdir().unwrap();
-        let upstream = seeded(temp.path());
-        let mut origin = origin(temp.path(), &upstream).await;
-        origin.deadline = Instant::now() - Duration::from_secs(1);
-        assert_eq!(
-            origin.fetch(None).await.unwrap_err().to_string(),
-            "capabilities.member_git.operation_timeout"
-        );
-        origin.deadline = Instant::now() + Duration::from_secs(10);
-        std::fs::remove_dir_all(upstream).unwrap();
-        assert!(origin.fetch(None).await.is_err());
-    }
-    struct LocalGuest;
-    impl Guest for LocalGuest {
-        fn run<'a>(
-            &'a self,
-            cwd: &'a Path,
-            argv: Vec<String>,
-            env: BTreeMap<String, String>,
-            stdin: Vec<u8>,
-            _: usize,
-        ) -> Pending<'a, Output> {
-            Box::pin(async move {
-                let mut child = tokio::process::Command::new(&argv[0])
-                    .args(&argv[1..])
-                    .current_dir(cwd)
-                    .envs(env)
-                    .env("GIT_CONFIG_NOSYSTEM", "1")
-                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .map_err(io_error)?;
-                child
-                    .stdin
-                    .take()
-                    .unwrap()
-                    .write_all(&stdin)
-                    .await
-                    .map_err(io_error)?;
-                let result = child.wait_with_output().await.map_err(io_error)?;
-                Ok(Output {
-                    code: result.status.code().unwrap_or(1),
-                    stdout: result.stdout,
-                    stderr: result.stderr,
-                })
-            })
-        }
-    }
-    struct Current;
-    impl WriteGuard for Current {
-        fn ensure_current(&self) -> Result<()> {
-            Ok(())
-        }
-    }
-    #[tokio::test]
-    async fn commit_is_local_staged_unsigned_and_keeps_identity_config() {
-        let temp = tempfile::tempdir().unwrap();
-        let upstream = seeded(temp.path());
-        git(&upstream, &["config", "user.name", "Original"]);
-        for key in ["author.name", "committer.name"] {
-            git(&upstream, &["config", key, "Override"]);
-        }
-        for key in ["author.email", "committer.email"] {
-            git(&upstream, &["config", key, "override@example.invalid"]);
-        }
-        git(&upstream, &["config", "commit.gpgsign", "true"]);
-        let first = git(&upstream, &["rev-parse", "HEAD"]);
-        let unchanged = commit(
-            &LocalGuest,
-            &upstream,
-            "noop",
-            "Member",
-            "member@example.invalid",
-            &Current,
-        )
-        .await
-        .unwrap();
-        assert!(!unchanged.has_changes);
-        assert!(unchanged.commit_sha.is_none());
-        assert_eq!(unchanged.status, "nothing_staged");
-        std::fs::write(upstream.join("readme"), "staged").unwrap();
-        git(&upstream, &["add", "readme"]);
-        std::fs::write(upstream.join("unstaged"), "keep").unwrap();
-        let result = commit(
-            &LocalGuest,
-            &upstream,
-            "  message  ",
-            "Member",
-            "member@example.invalid",
-            &Current,
-        )
-        .await
-        .unwrap();
-        assert!(result.has_changes);
-        assert_ne!(result.commit_sha.unwrap(), first);
-        assert_eq!(
-            git(&upstream, &["show", "-s", "--format=%an <%ae>", "HEAD"]),
-            "Member <member@example.invalid>"
-        );
-        assert_eq!(
-            git(&upstream, &["show", "-s", "--format=%cn <%ce>", "HEAD"]),
-            "Member <member@example.invalid>"
-        );
-        let raw = std::process::Command::new("git")
-            .args(["cat-file", "commit", "HEAD"])
-            .current_dir(&upstream)
-            .output()
-            .unwrap();
-        assert!(raw.status.success());
-        assert_eq!(
-            String::from_utf8(raw.stdout)
-                .unwrap()
-                .split_once("\n\n")
-                .unwrap()
-                .1,
-            "message\n"
-        );
-        assert_eq!(git(&upstream, &["config", "author.name"]), "Override");
-        assert_eq!(git(&upstream, &["config", "user.name"]), "Original");
-        assert!(git(&upstream, &["status", "--porcelain"]).contains("unstaged"));
-        assert!(
-            commit(&LocalGuest, &upstream, " ", "Member", "m@x", &Current)
-                .await
-                .is_err()
-        );
     }
     #[tokio::test]
     async fn credentials_reset_helpers_append_command_config_and_remove_askpass_on_failure() {

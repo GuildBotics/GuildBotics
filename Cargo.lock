@@ -2128,7 +2128,6 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "tempfile",
- "tokio",
  "unicode-casefold",
  "uuid",
  "zip",

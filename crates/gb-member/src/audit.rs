@@ -92,3 +92,60 @@ impl Audit<'_> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_journal_keeps_its_newest_whole_rows_within_its_bound_and_compacts_an_oversized_row() {
+        let d = tempfile::tempdir().unwrap();
+        let writes = SharedWrites::new(d.path().into(), None);
+        let directory = d.path().join(".guildbotics/state/documents/memory_events");
+        let audit = Audit {
+            writes: &writes,
+            directory: &directory,
+            device_id: "one",
+            max_bytes: 800,
+        };
+        assert!(!audit.path().unwrap().exists());
+        for i in 0..20 {
+            audit
+                .record(json!({"kind":"memory","person_id":"aiko","payload":{"index":i}}))
+                .unwrap();
+        }
+        let journal = fs::read_to_string(audit.path().unwrap()).unwrap();
+        assert!(journal.len() <= 800);
+        let indexes = journal
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap()["payload"]["index"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(indexes.last().unwrap(), 19);
+        assert!(indexes.len() < 20);
+        // A row over the bound keeps only its identifying attributes.
+        audit
+            .record(json!({"payload":{"large":"x".repeat(1000)},
+                "attributes":{"memory.action":"get","memory.path":"documents/team/x"}}))
+            .unwrap();
+        let journal = fs::read_to_string(audit.path().unwrap()).unwrap();
+        let last: Value = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
+        assert!(last["message"].as_str().unwrap().contains("omitted"));
+        assert_eq!(last["attributes"], json!({"memory.action":"get"}));
+        assert_eq!(last["payload"]["truncated"], true);
+        // A row that cannot fit at all leaves the journal as it was.
+        let tiny = Audit {
+            max_bytes: 10,
+            ..audit
+        };
+        tiny.record(json!({"message":"x".repeat(100)})).unwrap();
+        assert_eq!(fs::read_to_string(audit.path().unwrap()).unwrap(), journal);
+        assert!(
+            Audit {
+                device_id: "../bad",
+                ..audit
+            }
+            .record(json!({}))
+            .is_err()
+        );
+    }
+}

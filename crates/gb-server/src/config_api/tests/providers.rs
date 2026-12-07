@@ -146,10 +146,10 @@ async fn the_code_host_shows_a_members_name_and_picture_as_they_are_saved() {
     running.stop().await.unwrap();
 }
 type Calls = Arc<Mutex<Vec<(String, String, BTreeMap<String, String>)>>>;
-pub(super) struct SlackDouble {
-    pub(super) base: String,
-    pub(super) calls: Calls,
-    pub(super) mode: Arc<Mutex<String>>,
+pub(crate) struct SlackDouble {
+    pub(crate) base: String,
+    pub(crate) calls: Calls,
+    pub(crate) mode: Arc<Mutex<String>>,
     task: tokio::task::JoinHandle<()>,
 }
 impl Drop for SlackDouble {
@@ -157,7 +157,7 @@ impl Drop for SlackDouble {
         self.task.abort();
     }
 }
-async fn slack() -> SlackDouble {
+pub(crate) async fn slack() -> SlackDouble {
     use axum::{
         Router,
         extract::{Form, Path as P, State as S},

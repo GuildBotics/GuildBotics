@@ -39,24 +39,13 @@ pub fn require_human(
         Err(MemberError::Approval { action, args })
     }
 }
+/// The grammar already bounds the line numbers and sides; the rest is the
+/// range the two options describe together.
 pub fn validate_location(request: &ReviewComment) -> Result<()> {
-    let valid_side = |side: &str| matches!(side, "LEFT" | "RIGHT");
     let error = if request.path.trim().is_empty() {
         Some("cli.member.review_path")
-    } else if request.line < 1 {
-        Some("cli.member.review_line")
-    } else if !valid_side(&request.side) {
-        Some("cli.member.review_side")
-    } else if request
-        .start_side
-        .as_deref()
-        .is_some_and(|s| !valid_side(s))
-    {
-        Some("cli.member.review_start_side")
     } else if request.start_line.is_some() != request.start_side.is_some() {
         Some("cli.member.review_range")
-    } else if request.start_line.is_some_and(|n| n < 1) {
-        Some("cli.member.review_start_line")
     } else if request
         .start_side
         .as_deref()
@@ -325,21 +314,12 @@ fn push_url(urls: &mut Vec<String>, value: &Value) {
 }
 /// Only the ticket's links authorize waiting for a future PR transition.
 pub async fn has_open_linked_pull(code: &CodeAgent, ticket: &str) -> Result<bool> {
-    has_open_linked_pull_with_page_size(code, ticket, None).await
-}
-
-#[doc(hidden)]
-pub async fn has_open_linked_pull_with_page_size(
-    code: &CodeAgent,
-    ticket: &str,
-    page_size: Option<usize>,
-) -> Result<bool> {
-    Ok(!open_linked_pulls(code, ticket, page_size).await?.is_empty())
+    Ok(!open_linked_pulls(code, ticket).await?.is_empty())
 }
 
 /// Require closing links only on this member's open PRs linked to the ticket.
 pub(super) async fn require_closing_links(code: &CodeAgent, ticket: &str) -> Result<()> {
-    for link in open_linked_pulls(code, ticket, None).await? {
+    for link in open_linked_pulls(code, ticket).await? {
         if link["closes"] == true {
             continue;
         }
@@ -354,22 +334,12 @@ pub(super) async fn require_closing_links(code: &CodeAgent, ticket: &str) -> Res
     Ok(())
 }
 
-async fn open_linked_pulls(
-    code: &CodeAgent,
-    ticket: &str,
-    page_size: Option<usize>,
-) -> Result<Vec<Value>> {
-    let parameters = page_size.map(|size| serde_json::json!({"page_size":size}));
+async fn open_linked_pulls(code: &CodeAgent, ticket: &str) -> Result<Vec<Value>> {
     let mut continuation = String::new();
     let mut open = Vec::new();
     loop {
         let page = code
-            .read(
-                Resource::TicketPullRequests,
-                ticket,
-                parameters.as_ref(),
-                &continuation,
-            )
+            .read(Resource::TicketPullRequests, ticket, None, &continuation)
             .await?;
         open.extend(
             page.items()
@@ -543,4 +513,140 @@ pub async fn author_ticket(
     } else {
         None
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn every_reachable_inline_coordinate_branch_keeps_its_diagnosis() {
+        let base = ReviewComment {
+            body: "body".into(),
+            head: "head".into(),
+            path: "file".into(),
+            line: 4,
+            side: "RIGHT".into(),
+            start_line: None,
+            start_side: None,
+        };
+        assert!(validate_location(&base).is_ok());
+        let ranged = ReviewComment {
+            start_line: Some(2),
+            start_side: Some("RIGHT".into()),
+            ..base.clone()
+        };
+        assert!(validate_location(&ranged).is_ok());
+        for (request, key) in [
+            (
+                ReviewComment {
+                    path: " ".into(),
+                    ..base.clone()
+                },
+                "review_path",
+            ),
+            (
+                ReviewComment {
+                    start_line: Some(2),
+                    ..base
+                },
+                "review_range",
+            ),
+            (
+                ReviewComment {
+                    start_side: Some("LEFT".into()),
+                    ..ranged.clone()
+                },
+                "review_range_side",
+            ),
+            (
+                ReviewComment {
+                    start_line: Some(5),
+                    ..ranged
+                },
+                "review_range_order",
+            ),
+        ] {
+            assert_eq!(
+                validate_location(&request).unwrap_err().to_string(),
+                format!("cli.member.{key}")
+            );
+        }
+    }
+    #[test]
+    fn evidence_names_written_pushed_and_resumed_pull_requests_once() {
+        assert_eq!(
+            evidence_urls(&[
+                json!({"payload":{"target":{"kind":"pull_request","url":"one"}}}),
+                json!({"payload":{"pull_requests":[{"url":"two"},{"url":"one"},{"url":""}]}}),
+                json!({"payload":{"target":{"kind":"ticket","url":"ticket"}}})
+            ]),
+            vec!["one", "two"]
+        );
+    }
+    fn readiness(url: &str, state: &str) -> (Value, Readiness) {
+        let readiness = Readiness {
+            target: WorkTarget {
+                kind: WorkKind::PullRequest,
+                url: url.into(),
+                title: "T".into(),
+                label: "!1".into(),
+                closed: false,
+            },
+            report: branvil::api::pulls::ChecksView {
+                head_sha: "head".into(),
+                base_sha: String::new(),
+                behind_by: None,
+                conflicts: None,
+                checks: vec![],
+                required_checks: serde_json::from_value(json!(state)).unwrap(),
+                required_names: vec![],
+                checks_expected: false,
+                base_checks: 0,
+                merge_checks: None,
+                post_merge_checks: None,
+                base_failure: None,
+            },
+            feedback: Feedback::default(),
+            failed_logs: None,
+        };
+        (json!({}), readiness)
+    }
+    fn blockers(error: MemberError) -> String {
+        match error {
+            MemberError::CapabilityArgs { args, .. } => args["blockers"].clone(),
+            other => panic!("{other}"),
+        }
+    }
+    #[test]
+    fn only_required_checks_gate_completion_and_waiting_and_blockers_name_them() {
+        assert!(ensure_ready(&[]).is_ok());
+        assert_eq!(
+            ensure_awaitable(&[]).unwrap_err().to_string(),
+            "cli.member.checks_none"
+        );
+        for state in ["passed", "running", "failed"] {
+            let results = [readiness("url", state)];
+            assert_eq!(ensure_ready(&results).is_ok(), state == "passed");
+            assert_eq!(ensure_awaitable(&results).is_ok(), state == "running");
+        }
+        let ready = readiness("ready", "passed");
+        for state in ["failed", "running"] {
+            let blocked = readiness("url", state);
+            for results in [
+                [ready.clone(), blocked.clone()],
+                [blocked.clone(), ready.clone()],
+            ] {
+                assert_eq!(
+                    blockers(ensure_ready(&results).unwrap_err()),
+                    format!("url: {state}")
+                );
+            }
+        }
+        let mixed = [readiness("one", "running"), readiness("two", "failed")];
+        assert_eq!(
+            blockers(ensure_awaitable(&mixed).unwrap_err()),
+            "one: running; two: failed"
+        );
+    }
 }

@@ -3,6 +3,8 @@
 pub mod chat;
 pub mod chat_updates;
 pub mod control;
+#[cfg(test)]
+mod entry_commands;
 pub mod events;
 pub mod git;
 mod identity;

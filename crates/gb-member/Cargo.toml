@@ -8,9 +8,6 @@ license = "MIT"
 repository = "https://github.com/GuildBotics/GuildBotics"
 publish = false
 
-# The integration tests are modules of tests/main.rs.
-autotests = false
-
 [dependencies]
 gb-base = { path = "../gb-base" }
 gb-workspace = { path = "../gb-workspace" }
@@ -26,8 +23,3 @@ zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt"] }
-
-[[test]]
-name = "main"
-path = "tests/main.rs"

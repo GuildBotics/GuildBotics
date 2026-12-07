@@ -1270,7 +1270,7 @@ pub(crate) mod tests {
             keychain: keys,
         }
     }
-    fn request(args: &[&str], stdin: &str) -> MemberRequest {
+    pub(crate) fn request(args: &[&str], stdin: &str) -> MemberRequest {
         MemberRequest {
             version: "fixture".into(),
             workspace_id: "workspace".into(),
@@ -2035,6 +2035,16 @@ pub(crate) mod tests {
                 serde_json::from_slice(&std::fs::read(&project_path).unwrap()).unwrap();
             project["language"] = json!(language);
             write_json(&project_path, project);
+            // A human roster member, who acts in Branvil as its owner.
+            let member = ".guildbotics/config/team/members/mina";
+            write_json(
+                &native.workspace.join(member).join("member.yml"),
+                json!({"is_active":true}),
+            );
+            write_json(
+                &native.identity_root.join(member).join("identity.yml"),
+                json!({"person_id":"mina","name":"Mina","person_type":"human","profile":{}}),
+            );
             let cleanup = tokio_util::task::TaskTracker::new();
             let (runtime, driver) = workflow_fixture(&native, root.path(), &cleanup, false);
             let ticket = runtime.tickets.as_ref().unwrap();
@@ -2139,6 +2149,28 @@ pub(crate) mod tests {
                         "ready_lane"
                     }
                 );
+                // Comment authors reach the workflow by their roster names.
+                let authors = calls[0].payload["task"]["comments"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|c| {
+                        (
+                            c["content"].as_str().unwrap(),
+                            c["author"].as_str().unwrap(),
+                            c["author_type"].as_str().unwrap(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                if linked && !mention {
+                    assert_eq!(
+                        authors,
+                        [
+                            ("Should I add the check?", "Aiko", "Assistant"),
+                            ("Yes, please add the check.", "Mina", "User"),
+                        ]
+                    );
+                }
                 calls[0].run_id.clone()
             };
             let runs = RunStore::open(&native.workspace);
@@ -5265,7 +5297,7 @@ pub(crate) mod tests {
         cleanup.close();
         cleanup.wait().await;
     }
-    async fn http(native: Native, request: MemberRequest, path: &str) -> Value {
+    pub(crate) async fn http(native: Native, request: MemberRequest, path: &str) -> Value {
         let root = tempfile::tempdir().unwrap();
         let api = Arc::new(crate::api::Api::for_test(
             root.path(),
@@ -5319,6 +5351,10 @@ pub(crate) mod tests {
                     "note",
                     "--scope",
                     "team",
+                    "--ticket",
+                    " ticket-url ",
+                    "--thread",
+                    "thread-url",
                     "--content-stdin",
                 ],
                 "本文\n",
@@ -5329,6 +5365,15 @@ pub(crate) mod tests {
         assert_eq!(result["exit_code"], 0, "{result}");
         let payload: Value = serde_json::from_str(result["stdout"].as_str().unwrap()).unwrap();
         let id = payload["doc_id"].as_str().unwrap();
+        // An update without a content option leaves the body as it was.
+        command(
+            &native,
+            &[
+                "memory", "update", "--person", "aiko", "--id", id, "--team", "--title", "updated",
+            ],
+            "unconsumed",
+        )
+        .await;
         let result = http(
             native.clone(),
             request(
@@ -5341,6 +5386,11 @@ pub(crate) mod tests {
         assert_eq!(result["exit_code"], 0, "{result}");
         let payload: Value = serde_json::from_str(result["stdout"].as_str().unwrap()).unwrap();
         assert_eq!(payload["body"], "本文\n");
+        assert_eq!(payload["meta"]["title"], "updated");
+        assert_eq!(
+            payload["meta"]["source"],
+            json!([{"type":"ticket","url":"ticket-url"},{"type":"thread","url":"thread-url"}])
+        );
         let result = http(
             native,
             request(
@@ -5690,6 +5740,13 @@ pub(crate) mod tests {
             )
             .await;
         assert_ne!(reply.exit_code, 0);
+        assert_eq!(
+            reply.stderr,
+            format!(
+                "Error: {}\n",
+                crate::i18n::t("en", "cli.member.lease.invalid_delegation", &[])
+            )
+        );
         assert!(
             !native
                 .workspace
@@ -5697,7 +5754,7 @@ pub(crate) mod tests {
                 .exists()
         );
     }
-    async fn command(native: &Native, arguments: &[&str], stdin: &str) -> Value {
+    pub(crate) async fn command(native: &Native, arguments: &[&str], stdin: &str) -> Value {
         let reply = http(
             native.clone(),
             request(arguments, stdin),
@@ -5707,7 +5764,7 @@ pub(crate) mod tests {
         assert_eq!(reply["exit_code"], 0, "{reply}");
         serde_json::from_str(reply["stdout"].as_str().unwrap()).unwrap()
     }
-    fn write_json(path: &Path, value: Value) {
+    pub(crate) fn write_json(path: &Path, value: Value) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, value.to_string()).unwrap();
     }
@@ -6110,6 +6167,48 @@ pub(crate) mod tests {
                 "url",
             ],
             vec!["task", "status", "--run-id", "foreign"],
+            vec![
+                "task",
+                "complete",
+                "--person",
+                "aiko",
+                "--status",
+                "done",
+                "--run-id",
+                "foreign",
+                "--content-stdin",
+            ],
+            vec![
+                "ticket",
+                "comment",
+                "--person",
+                "aiko",
+                "--url",
+                "url",
+                "--content-file",
+                "/must-not-open",
+            ],
+            vec![
+                "pr",
+                "create",
+                "--person",
+                "aiko",
+                "--repo",
+                "acme/demo",
+                "--head",
+                "topic",
+                "--title",
+                "title",
+            ],
+            vec![
+                "ticket",
+                "comment",
+                "--person",
+                "another",
+                "--url",
+                "url",
+                "--content-stdin",
+            ],
         ];
         for args in cases {
             let result = native
@@ -6546,12 +6645,26 @@ pub(crate) mod tests {
                 "acme/demo",
                 "--path",
                 "file.txt",
+                "--path",
+                ".",
+                "--path",
+                "does-not-exist.fixture",
             ],
             "",
         )
         .await;
         assert_eq!(shown["default_branch"], "main");
         assert_eq!(shown["items"][0]["content"], "base\n");
+        assert_eq!(shown["items"][1]["kind"], "directory");
+        assert!(
+            shown["items"][1]["entries"]
+                .as_array()
+                .is_some_and(|v| !v.is_empty())
+        );
+        assert_eq!(
+            shown["items"][2],
+            json!({"path":"does-not-exist.fixture","kind":"missing"})
+        );
         assert!(!native.workspace.join(".guildbotics/local/clones").exists());
         let owner = &native.fixture.as_ref().unwrap().owner;
         let attachment = owner
@@ -6688,6 +6801,10 @@ pub(crate) mod tests {
     }
 }
 
+#[cfg(all(test, unix))]
+#[path = "entry_git.rs"]
+mod entry_git;
+
 #[cfg(test)]
 mod guest_failure_tests {
     use super::*;
@@ -6823,3 +6940,15 @@ mod guest_failure_tests {
         fixture.stop().await;
     }
 }
+#[cfg(test)]
+#[path = "entry_control.rs"]
+mod entry_control;
+#[cfg(test)]
+#[path = "entry_memory.rs"]
+mod entry_memory;
+#[cfg(test)]
+#[path = "entry_records.rs"]
+mod entry_records;
+#[cfg(test)]
+#[path = "entry_support.rs"]
+mod entry_support;

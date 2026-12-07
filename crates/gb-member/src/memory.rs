@@ -24,7 +24,6 @@ pub struct Memory<'a> {
     pub device_id: String,
     pub autonomous: bool,
     pub correlation: Value,
-    pub audit_sink: Option<&'a (dyn Fn(Value) -> Result<()> + Sync)>,
     /// Construct with `Redactor::with_min_length(values, 4)` for the memory boundary.
     pub redactor: &'a Redactor,
 }
@@ -73,7 +72,6 @@ impl<'a> Memory<'a> {
             autonomous,
             redactor,
             correlation,
-            audit_sink: None,
         };
         memory.check_ids()?;
         Ok(memory)
@@ -566,10 +564,6 @@ impl<'a> Memory<'a> {
         let row = self.redactor.redact(row.into());
         gb_observability::Diagnostics::open(self.workspace)
             .record(row.as_object().unwrap().clone());
-        if let Some(sink) = self.audit_sink {
-            let _ = sink(row);
-            return;
-        }
         let _ = crate::audit::Audit {
             writes: self.writes,
             directory: &self.root().join("memory_events"),
