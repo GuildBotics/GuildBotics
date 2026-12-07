@@ -92,18 +92,19 @@ async fn completion_requires_its_own_evidence_counts_a_retried_reaction_once_and
 }
 
 #[tokio::test]
-async fn blocked_needs_a_comment_and_another_member_cannot_complete_the_run() {
+async fn asking_and_blocked_need_a_comment_and_another_member_cannot_complete_the_run() {
     let temp = tempfile::tempdir().unwrap();
     let native = fixture(temp.path());
     teammate(&native, "yuki");
     let ticket = ticket(&native, "Question", None).await;
     let run = Run::new(&native, invocation("run", "command", "command-identity"));
-    refused(
-        &run.complete("task complete", "blocked", DONE, "reason")
-            .await,
-        "capabilities.task_runs.comment_required",
-        &[("run_id", "run"), ("status", "blocked")],
-    );
+    for status in ["asking", "blocked"] {
+        refused(
+            &run.complete("task complete", status, DONE, "reason").await,
+            "capabilities.task_runs.comment_required",
+            &[("run_id", "run"), ("status", status)],
+        );
+    }
     run.ok(&comment(&ticket), "question").await;
     let mut foreign = invocation("run", "command", "command-identity");
     foreign.person_id = "yuki".into();
@@ -262,15 +263,35 @@ async fn waiting_names_only_members_a_commented_target_reaches() {
         .complete("task complete", "asking", &waiting, "question")
         .await);
     assert_eq!(answer["waiting_for"], json!(["yuki", "hana"]));
-    // Without a recipient, the owner is notified.
+    // Without a recipient, the owner is notified; only a run that waits
+    // names whom it waits for.
     let run = Run::new(&native, invocation("owner", "command", "source-ticket"));
     run.ok(&comment(&yukis), "question").await;
+    refused(
+        &run.complete("task complete", "done", &["--waiting-for", "yuki"], "done")
+            .await,
+        "capabilities.task_runs.waiting_status",
+        &[],
+    );
     assert_eq!(
         ok(&run
             .complete("task complete", "asking", DONE, "question")
             .await)["notification"],
         crate::i18n::t("en", "capabilities.task_runs.owner_notified", &[])
     );
+    // Without a code host, the commented ticket alone decides who receives it.
+    let project = native
+        .workspace
+        .join(".guildbotics/config/team/project.yml");
+    let mut config: Value = serde_json::from_slice(&std::fs::read(&project).unwrap()).unwrap();
+    config["services"]["code_hosting_service"]["name"] = "github".into();
+    std::fs::write(&project, config.to_string()).unwrap();
+    let run = Run::new(&native, invocation("tickets", "command", "source-ticket"));
+    run.ok(&comment(&yukis), "question").await;
+    let answer = run
+        .complete("task complete", "asking", &["--waiting-for", "yuki"], "q")
+        .await;
+    assert_eq!(ok(&answer)["waiting_for"], json!(["yuki"]));
 }
 
 #[tokio::test]
@@ -297,6 +318,17 @@ async fn a_recipient_lookup_failure_fails_the_completion_without_recording_it() 
         &[],
     );
     assert!(result(&native, &run).is_none());
+    // A run whose own journal is malformed cannot report its status.
+    let own = native
+        .workspace
+        .join(".guildbotics/state/task-runs/run/result.json");
+    std::fs::write(own, "not json").unwrap();
+    let mut reader = invocation("run", "command", "source-ticket");
+    reader.access.read_only = true;
+    let status = Run::new(&native, reader)
+        .call(&["task", "status", "--person", "aiko"], "")
+        .await;
+    refused(&status, "capabilities.task_runs.store_failed", &[]);
 }
 
 #[tokio::test]
@@ -477,6 +509,19 @@ async fn awaiting_checks_records_each_running_pull_request_and_keeps_the_chat_ga
             "person_id":"aiko","run_id":"run","subject":"command-identity","head":pending_head,
             "work_kind":"command","work_identity":"command-identity"})
     );
+    // A ticket run waits for the pull request its push reported, and its
+    // outcome is the ticket work's record.
+    let work = ticket(&native, "Awaited work", None).await;
+    let push = json!({"branch":"pending","pushed":true,"pull_requests":[{"url":pending}]});
+    journal(&native, "ticket-wait", "ticket", &[("git_push", push)]);
+    let ticket_run = Run::new(&native, invocation("ticket-wait", "ticket", &work));
+    let await_checks = ["checks", "await", "--person", "aiko", "--content-stdin"];
+    assert_eq!(
+        ticket_run.ok(&await_checks, "summary").await["status"],
+        "awaiting_checks"
+    );
+    let record = ticket_run.record(&native).unwrap();
+    assert_eq!(ticket_work(&record)["reason"], "awaiting_checks");
 }
 
 fn repair(

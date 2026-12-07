@@ -519,7 +519,12 @@ mod tests {
     fn body() -> Value {
         json!({"version":"build-1","workspace_id":"workspace","arguments":["help"]})
     }
-    async fn request(api: Shared, path: &str, bytes: Vec<u8>, authorized: bool) -> Response {
+    async fn request(
+        api: Shared,
+        path: &str,
+        bytes: impl Into<Body>,
+        authorized: bool,
+    ) -> Response {
         let mut builder = axum::http::Request::builder()
             .method("POST")
             .uri(path)
@@ -530,7 +535,7 @@ mod tests {
             builder = builder.header("authorization", format!("Bearer {}", token.trim()));
         }
         crate::api::router(api)
-            .oneshot(builder.body(Body::from(bytes)).unwrap())
+            .oneshot(builder.body(bytes.into()).unwrap())
             .await
             .unwrap()
     }
@@ -617,6 +622,16 @@ mod tests {
                 json!(["--workspace", "/caller"]),
                 StatusCode::UNPROCESSABLE_ENTITY,
             ),
+            (
+                "arguments",
+                json!(vec!["help"; 129]),
+                StatusCode::PAYLOAD_TOO_LARGE,
+            ),
+            (
+                "arguments",
+                json!(["help\0"]),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
         ] {
             let mut input = body();
             input[key] = value;
@@ -643,26 +658,33 @@ mod tests {
             ("/-/guildbotics/api/member/plan", true),
             ("/-/guildbotics/api/member/run", false),
         ] {
-            let mut input = body();
-            input["arguments"] = json!([
-                "ticket",
-                "comment",
-                "--title",
-                "--workspace",
-                "--content-stdin"
-            ]);
-            input["stdin"] = "日本語の本文\n".into();
-            let response =
-                request(api.clone(), path, serde_json::to_vec(&input).unwrap(), true).await;
-            assert_eq!(response.status(), StatusCode::OK);
-            let metadata: Value = serde_json::from_slice(&bytes(response).await).unwrap();
-            let payload: Value =
-                serde_json::from_str(metadata["stdout"].as_str().unwrap()).unwrap();
-            assert_eq!(payload["stdin"], input["stdin"]);
-            assert_eq!(payload["arguments"], input["arguments"]);
-            assert_eq!(payload["describe"], describe);
+            // A root `--person` takes its value, so a person spelled like the
+            // root workspace option is not taken for one.
+            for arguments in [
+                json!([
+                    "ticket",
+                    "comment",
+                    "--title",
+                    "--workspace",
+                    "--content-stdin"
+                ]),
+                json!(["--person", "--workspace", "context"]),
+            ] {
+                let mut input = body();
+                input["arguments"] = arguments;
+                input["stdin"] = "日本語の本文\n".into();
+                let response =
+                    request(api.clone(), path, serde_json::to_vec(&input).unwrap(), true).await;
+                assert_eq!(response.status(), StatusCode::OK);
+                let metadata: Value = serde_json::from_slice(&bytes(response).await).unwrap();
+                let payload: Value =
+                    serde_json::from_str(metadata["stdout"].as_str().unwrap()).unwrap();
+                assert_eq!(payload["stdin"], input["stdin"]);
+                assert_eq!(payload["arguments"], input["arguments"]);
+                assert_eq!(payload["describe"], describe);
+            }
         }
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
     }
     #[tokio::test]
     async fn exchange_returns_metadata_line_then_the_exact_raw_bundle() {
@@ -786,6 +808,18 @@ mod tests {
                     .is_client_error()
             );
         }
+        // A bundle over its bound is refused before it is stored. The zeroed
+        // chunk is never touched, so it costs no resident memory.
+        let mut metadata = body();
+        metadata["phase"] = "tracking".into();
+        let mut line = serde_json::to_vec(&metadata).unwrap();
+        line.push(b'\n');
+        let chunks = [line, vec![0; MAX_BUNDLE + 1]].map(Ok::<_, std::io::Error>);
+        let wire = Body::from_stream(futures_util::stream::iter(chunks));
+        let response = request(api, "/-/guildbotics/api/member/git", wire, true).await;
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let payload: Value = serde_json::from_slice(&bytes(response).await).unwrap();
+        assert_eq!(payload["code"], "member_request_too_large");
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
     #[tokio::test]

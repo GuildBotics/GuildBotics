@@ -380,18 +380,24 @@ impl Entry {
     async fn show(&self, paths: &[&str]) -> Reply {
         self.show_of(REPO, paths).await
     }
-    /// One phase of the interactive client's `git push --workspace-mode current`,
-    /// as a Hub request, with the bundle it sends and the one it receives.
+    /// One phase of the interactive client's `git push --workspace-mode current`
+    /// (`git commit` for its record phase), as a Hub request, with the bundle
+    /// it sends and the one it receives.
     async fn exchange(
         &self,
         phase: Phase,
         data: &Value,
         incoming: Option<&[u8]>,
     ) -> (crate::member::Result, Option<Vec<u8>>) {
+        let command = if matches!(phase, Phase::Record) {
+            "commit"
+        } else {
+            "push"
+        };
         let mut request = request(
             &[
                 "git",
-                "push",
+                command,
                 "--person",
                 "aiko",
                 "--repo-path",
@@ -826,7 +832,7 @@ async fn unregistered_commit_worktree_push_and_scope_boundaries() {
 }
 
 #[tokio::test]
-async fn detached_and_unprepared_pushes_have_actionable_diagnostics() {
+async fn unverifiable_unborn_detached_and_unprepared_pushes_have_actionable_diagnostics() {
     let e = Entry::new().await;
     refused(
         &e.push("one", &e.seed).await,
@@ -834,12 +840,24 @@ async fn detached_and_unprepared_pushes_have_actionable_diagnostics() {
         &[],
     );
     let path = e.prepare("one", "ticket/1").await;
-    git(&path, &["checkout", "--detach"]);
-    refused(
-        &e.push("one", &path).await,
-        "capabilities.member_git.detached",
-        &[],
-    );
+    stage(&path, "local\n");
+    ok(&e.commit("one", &path, "local").await);
+    // The guest answers with a bundle the host cannot verify.
+    e.vm.fail(Some(Fault::Exit {
+        word: "bundle",
+        code: 0,
+        times: 1,
+    }));
+    let invalid = "capabilities.member_git.invalid_bundle";
+    refused(&e.push("one", &path).await, invalid, &[]);
+    git(&path, &["checkout", "-q", "--orphan", "unborn"]);
+    let empty = "capabilities.member_git.branch_empty";
+    refused(&e.push("one", &path).await, empty, &[("branch", "unborn")]);
+    git(&path, &["checkout", "-q", "--detach", "ticket/1"]);
+    let detached = "capabilities.member_git.detached";
+    refused(&e.push("one", &path).await, detached, &[]);
+    stage(&path, "detached\n");
+    refused(&e.commit("one", &path, "detached").await, detached, &[]);
 }
 
 #[tokio::test]
@@ -886,9 +904,29 @@ async fn interactive_exchange_retries_history_and_returns_only_missing_tracking(
         assert_eq!(reply.exit_code, 0, "{}", reply.stderr);
         (serde_json::from_str::<Value>(&reply.stdout).unwrap(), bytes)
     };
+    let fails = |(reply, _): (crate::member::Result, Option<Vec<u8>>), key: &str| {
+        let answer = gb_environment::broker::Result {
+            exit_code: reply.exit_code,
+            stdout: reply.stdout,
+            stderr: reply.stderr,
+        };
+        refused(&answer, key, &[]);
+    };
+    // `git commit` records the receipt its client made in the current checkout.
+    let receipt = json!({"repo_path":"/never-open-on-host","branch":"feature",
+        "commit_sha":null,"has_changes":false,"status":"nothing_staged"});
+    let (recorded, _) = succeeds(e.exchange(Phase::Record, &receipt, None).await);
+    assert_eq!(recorded, receipt);
+    let mut unknown = receipt.clone();
+    unknown["extra"] = true.into();
+    let invalid = "capabilities.member_git.invalid_bundle";
+    fails(e.exchange(Phase::Record, &unknown, None).await, invalid);
     let (known, bytes) = succeeds(e.exchange(Phase::Known, &metadata, None).await);
     assert!(bytes.is_none());
     assert!(!known["known"].as_array().unwrap().is_empty());
+    let invalid_path = "capabilities.member_git.invalid_path";
+    let two = json!({"remotes":[remote, remote]});
+    fails(e.exchange(Phase::Known, &two, None).await, invalid_path);
     git(&e.seed, &["checkout", "-qb", "feature"]);
     stage(&e.seed, "current\n");
     git(&e.seed, &["commit", "-qm", "current"]);
@@ -925,12 +963,24 @@ async fn interactive_exchange_retries_history_and_returns_only_missing_tracking(
     let (receipt, _) = succeeds(e.exchange(Phase::Push, &again, None).await);
     assert_eq!(receipt["pushed"], true);
     assert_eq!(git(&e.bare, &["rev-parse", "feature-again"]), head);
-    // The client's known objects include ones the service never had.
-    let mut known = vec![head];
-    known.extend((0..999).map(|n| format!("{n:040x}")));
-    metadata["known"] = json!(known);
-    let (_, bytes) = succeeds(e.exchange(Phase::Tracking, &metadata, None).await);
-    assert!(bytes.is_none());
+    // A bundle whose branch is not the declared head is refused.
+    let main = git(&e.bare, &["rev-parse", "main"]);
+    let mut other = metadata.clone();
+    other["head"] = main.clone().into();
+    fails(
+        e.exchange(Phase::Push, &other, Some(&bundle)).await,
+        invalid,
+    );
+    assert_eq!(git(&e.bare, &["rev-parse", "feature"]), head);
+    // The client already holds a commit of every tracking ref from the
+    // second, and its known objects include ones the service never had.
+    let mut known = vec![head, main];
+    known.extend((0..998).map(|n| format!("{n:040x}")));
+    for count in [1, 1000] {
+        metadata["known"] = json!(known[..count]);
+        let (_, bytes) = succeeds(e.exchange(Phase::Tracking, &metadata, None).await);
+        assert!(bytes.is_none());
+    }
     metadata["known"] = json!([]);
     let (tracking, bytes) = succeeds(e.exchange(Phase::Tracking, &metadata, None).await);
     assert!(!bytes.unwrap().is_empty());
@@ -939,14 +989,7 @@ async fn interactive_exchange_retries_history_and_returns_only_missing_tracking(
     let (fork, _) = e.exchange(Phase::Push, &metadata, None).await;
     assert_eq!(fork.stderr, out_of_scope());
     metadata["remotes"] = json!(["https://outside.invalid/repo"]);
-    let (outside, _) = e.exchange(Phase::Push, &metadata, None).await;
-    assert_eq!(
-        outside.stderr,
-        format!(
-            "Error: {}\n",
-            crate::i18n::t("en", "capabilities.member_git.invalid_path", &[])
-        )
-    );
+    fails(e.exchange(Phase::Push, &metadata, None).await, invalid_path);
 }
 
 #[tokio::test]
@@ -1550,6 +1593,8 @@ async fn resumed_work_keeps_identity_but_records_the_canonical_target_kind() {
         ));
     let record: Value = serde_json::from_slice(&std::fs::read(&record_path).unwrap()).unwrap();
     assert_eq!(record["target"], json!(["pull_request", pr]));
+    // A file an interrupted write left beside the records is not a checkout.
+    std::fs::write(record_path.with_file_name("interrupted.tmp"), "partial").unwrap();
     let mut old = record.clone();
     old["target"] = json!(["ticket", pr]);
     std::fs::write(&record_path, serde_json::to_vec(&old).unwrap()).unwrap();

@@ -652,6 +652,9 @@ async fn an_unconfigured_code_host_keeps_its_category_and_only_work_with_pull_re
         "done",
         "--content-stdin",
     ];
+    let reply = "pr reply --person aiko --url url --reply-target-id id --content-stdin";
+    let reply = reply.split(' ').collect::<Vec<_>>();
+    refused(&native, &reply, "body", &unsupported).await;
     let other = bound(&native, "other-run", "command", "work", false);
     command(&other, &comment, "answered").await;
     let done = command(&other, &complete, "finished").await;
@@ -763,6 +766,22 @@ async fn checks_retry_returns_the_new_job_and_records_only_a_retry_that_happened
         native.branvil.as_ref().unwrap().base_url()
     );
     let job = format!("{jobs}{}", checks[0].attempt_id.as_deref().unwrap());
+    // The failed job uploaded no artifact: the code host names what is missing.
+    let download = [
+        "pr",
+        "artifact",
+        "download",
+        "--person",
+        "aiko",
+        "--url",
+        pr.as_str(),
+        "--name",
+        "report",
+    ];
+    let missing = format!("No artifact report of {} in acme/demo.", heads[0]);
+    let not_found = [("message", missing.as_str())];
+    let expected = message("en", "integrations.branvil.api.not_found", &not_found);
+    refused(&native, &download, "", &expected).await;
     let session = bound(&native, "retry-run", "ticket", &work, false);
     let retry =
         |url: &str| ["checks", "retry", "--person", "aiko", "--job-url", url].map(str::to_owned);

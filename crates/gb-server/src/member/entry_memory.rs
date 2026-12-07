@@ -99,6 +99,11 @@ async fn documents_are_masked_found_promoted_and_archived() {
         let native = native.clone();
         async move { ok(&memory(&native, "recall", args, "").await)["results"].clone() }
     };
+    // Without a query every document is a hit, with no snippet, up to the limit.
+    let all = recall(&[]).await;
+    assert_eq!(all.as_array().unwrap().len(), 2);
+    assert!(all[0].get("snippet").is_none() && all[1].get("snippet").is_none());
+    assert_eq!(recall(&["--limit", "1"]).await.as_array().unwrap().len(), 1);
     let hits = recall(&["--query", " ", "--query", "ALPHA"]).await;
     assert_eq!(hits.as_array().unwrap().len(), 1);
     assert_eq!(hits[0]["doc_id"], first.as_str());
@@ -233,6 +238,18 @@ async fn team_documents_keep_their_creator_and_name_the_last_updater() {
     std::fs::write(&path, meta.to_string()).unwrap();
     update("third").await;
     assert!(get(&native, &id).await["meta"].get("created_by").is_none());
+    // A pinned document stands in the context until it is unpinned.
+    let rule = record(&native, &["--title", "Rule", "--pin"], "standing rule").await;
+    let pinned = |context: Value| {
+        context["pinned"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["doc_id"] == rule.as_str())
+    };
+    assert!(pinned(context(&native).await));
+    ok(&memory(&native, "update", &["--id", &rule, "--unpin"], "").await);
+    assert!(!pinned(context(&native).await));
 }
 
 #[tokio::test]
@@ -375,6 +392,24 @@ async fn the_digest_merges_every_device_recency_and_follows_use_after_a_clock_ro
     .await);
     assert_ne!(device(&other), device(&native));
     assert_eq!(digest(&context(&native).await)[0], first);
+    // Only JSON files in the recency directory are device records.
+    std::fs::write(recency.join("notes.txt"), "not a record").unwrap();
+    assert_eq!(digest(&context(&native).await)[0], first);
+    // This device's record stays within its bound: the oldest use goes
+    // first, and other content alone over the bound costs every use.
+    let max = gb_member::memory::MAX_MEMORY_FILE_BYTES;
+    let mut uses: Value = serde_json::from_slice(&std::fs::read(&own).unwrap()).unwrap();
+    uses["members"]["aiko"]["oldest"] = json!("2000-01-01T00:00:00.000000Z");
+    uses["padding"] = "".into();
+    let size = gb_base::files::dump_shared_json(&uses).len();
+    for (padding, kept) in [(max - size + 1, 2), (max, 0)] {
+        uses["padding"] = "x".repeat(padding).into();
+        std::fs::write(&own, uses.to_string()).unwrap();
+        ok(&memory(&native, "touch", &["--id", &second], "").await);
+        let bounded: Value = serde_json::from_slice(&std::fs::read(&own).unwrap()).unwrap();
+        let ids = bounded["members"]["aiko"].as_object().unwrap();
+        assert!(!ids.contains_key("oldest") && ids.len() == kept, "{ids:?}");
+    }
 }
 
 #[tokio::test]
