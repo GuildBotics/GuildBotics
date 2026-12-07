@@ -683,6 +683,8 @@ describe("relations", () => {
     expect(screen.getAllByRole("article")).toEqual([article("4"), article("1"), article("2")]);
     expect(article("4")).not.toHaveClass("dim");
     expect(article("2")).toHaveClass("dim");
+    expect(within(article("2")).getByText("Outside filter")).toBeVisible();
+    expect(within(article("4")).queryByText("Outside filter")).not.toBeInTheDocument();
     expect(edge("4", "2")).not.toBeNull();
     const input = screen.getByRole("textbox", { name: "Text" });
     await user.type(input, " absent");
@@ -1045,6 +1047,9 @@ describe("relations: the selected ticket", () => {
         exact: true,
       }),
     ).toBeInTheDocument();
+    expect(article("9")).toHaveClass("dim");
+    expect(article("8")).not.toHaveClass("dim");
+    expect(article("5")).not.toHaveClass("dim");
     expect(allReads(fake).length).toBeGreaterThan(0);
     expect(edge("9", "8")).not.toBeNull();
     expect(screen.queryByRole("article", { name: /^acme\/demo#4 / })).not.toBeInTheDocument();

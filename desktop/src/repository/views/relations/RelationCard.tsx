@@ -3,6 +3,7 @@ import { ArrowRight, CornerDownRight, CornerLeftUp, Ellipsis, Hourglass } from "
 import { memo, type PointerEvent } from "react";
 import { ticketRef, type Card, type Lane } from "../../api/types";
 import type { Person } from "../../components/PeoplePicker";
+import { StateBadge } from "../../components/common";
 import { useT } from "../../i18n";
 import {
   CardView,
@@ -85,9 +86,14 @@ export const RelationCard = memo(function RelationCard({
       loadChecks={loadChecks}
       busy={busy}
       // A parent has the colour of the header it becomes once opened, also while none of its children is shown.
-      className={[card.children.length > 0 && "parent", dim && "dim", highlighted && "highlighted"]
+      className={[
+        card.children.length > 0 && "parent",
+        (dim || card.state === "closed") && "dim",
+        highlighted && "highlighted",
+      ]
         .filter(Boolean)
         .join(" ")}
+      status={dim && <StateBadge>{t("relations.outsideFilter")}</StateBadge>}
       lane={
         tag ? (
           // The lane and its number read as one: the number is the card's place among that lane's tickets.

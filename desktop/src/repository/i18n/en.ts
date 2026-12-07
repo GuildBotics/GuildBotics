@@ -601,6 +601,7 @@ export const en = {
   "relations.closeChildren": "Close child tickets",
   "relations.lane": "Lane of {{key}}: {{lane}} — click to change",
   "relations.linkHandle": "Drag to another card: it waits for {{key}}",
+  "relations.outsideFilter": "Outside filter",
   "relations.lanesOnly": "Only {{lanes}} tickets can go here",
   "relations.or": " or ",
   "relations.addParent": "Add parent ticket",
