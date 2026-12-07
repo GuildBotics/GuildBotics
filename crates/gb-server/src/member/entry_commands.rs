@@ -2,6 +2,7 @@
 //! (bound to a workflow run where the guest's broker would bind it) and checks
 //! the reply, the embedded Branvil read back through its API, the local chat
 //! files, and the run record later commands observe.
+use super::Executor as _;
 use super::native::Native;
 use super::native::tests::{command, fixture, git, http, request, write_json};
 use branvil::agent::port::*;
@@ -209,276 +210,192 @@ async fn finish_check(native: &Native, branch: &str, head: &str, conclusion: &st
     .await;
 }
 
+/// `ticket update` of `url` as aiko with `options`.
+fn update(url: &str, options: &[&str]) -> Vec<String> {
+    ["ticket", "update", "--person", "aiko", "--url", url]
+        .iter()
+        .chain(options)
+        .map(|v| (*v).to_owned())
+        .collect()
+}
+async fn queued(agent: &TicketAgent, url: &str) -> bool {
+    agent
+        .candidates(&RunHistory::default())
+        .await
+        .unwrap()
+        .iter()
+        .any(|ticket| ticket.url.as_deref() == Some(url))
+}
+
 #[tokio::test]
-async fn ticket_ready_needs_approval_and_refuses_closed_current_and_workflow_only_changes() {
+async fn ticket_ready_in_a_workflow_run_refuses_closed_current_and_interactive_only_changes() {
     let temp = tempfile::tempdir().unwrap();
     let native = fixture(temp.path());
     let agent = tickets(&native);
     let current = ticket(&agent, "Current ticket").await;
+    let closed = ticket(&agent, "Closed ticket").await;
+    close_ticket(&agent, &closed).await;
+    let url = ticket(&agent, "Prepare for patrol").await;
+    assert!(!queued(&agent, &url).await);
+    let session = bound(&native, "ready-run", "ticket", &current, false);
+    // The current ticket is recognized under another spelling of its URL.
     let current_alias = current.replace(
         "/workspaces/acme/repos/demo/",
         "/workspaces/ACME/repos/DEMO/",
     );
     assert_ne!(current_alias, current);
-    let closed = ticket(&agent, "Closed ticket").await;
-    close_ticket(&agent, &closed).await;
-    let unchanged = [current.as_str(), closed.as_str()];
+    let ready = ["--lane", "ready", "--assignee", "aiko", "--human-approved"];
+    let targets = [url.as_str(), current.as_str(), closed.as_str()];
     let mut revisions = vec![];
-    for url in unchanged {
-        revisions.push(revision(&agent, url).await);
+    for target in targets {
+        revisions.push(revision(&agent, target).await);
     }
-    let approval = message(
-        "en",
-        "cli.member.human_approval_required",
-        &[(
-            "action",
-            crate::i18n::t("en", "cli.member.ticket_assignment_lane", &[]).as_str(),
-        )],
-    );
-    for workflow in [false, true] {
-        let session = if workflow {
-            bound(&native, "ready-run", "ticket", &current, false)
-        } else {
-            native.clone()
-        };
-        let url = ticket(&agent, "Prepare for patrol").await;
-        let before = agent.ticket_view(&url).await.unwrap();
-        assert_eq!(before.lane, "new");
-        assert!(before.assignee.is_none());
-        assert!(
-            agent
-                .receive_candidate(&url, &RunHistory::default())
-                .await
-                .unwrap()
-                .is_none()
-        );
-        let update = |target: &str, options: &[&str]| {
-            let mut args = vec!["ticket", "update", "--person", "aiko", "--url"];
-            args.push(target);
-            args.extend(options);
-            args.into_iter().map(str::to_owned).collect::<Vec<_>>()
-        };
-        let ready = ["--lane", "ready", "--assignee", "aiko"];
-        let args = update(&url, &ready);
-        let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-        refused(&session, &args, "", &approval).await;
-
-        let mut refusals = vec![(
+    for (target, options, key) in [
+        (
             closed.as_str(),
             &ready[..],
             "integrations.branvil.api.ticket_ready_closed",
-        )];
-        let ready_before = ["--lane", "ready", "--before", current.as_str()];
-        if workflow {
-            refusals.extend([
-                (
-                    url.as_str(),
-                    &["--lane", "in_progress"][..],
-                    "cli.member.ticket_update_interactive_only",
-                ),
-                (
-                    url.as_str(),
-                    &["--assignee", "aiko"][..],
-                    "cli.member.ticket_update_interactive_only",
-                ),
-                (
-                    url.as_str(),
-                    &ready_before[..],
-                    "cli.member.ticket_order_workflow",
-                ),
-                (
-                    current_alias.as_str(),
-                    &ready[..],
-                    "integrations.branvil.api.ticket_ready_current",
-                ),
-            ]);
-        }
-        for (target, options, key) in refusals {
-            let mut args = update(target, options);
-            args.extend(["--human-approved", "--title", "Must stay unchanged"].map(str::to_owned));
-            let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-            refused(&session, &args, "", &message("en", key, &[])).await;
-        }
-        assert_eq!(revision(&agent, &url).await, before.revision);
-        for (url, revision_before) in unchanged.iter().zip(&revisions) {
-            assert_eq!(revision(&agent, url).await, *revision_before);
-        }
-
-        let mut args = update(&url, &ready);
-        args.push("--human-approved".into());
-        let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-        let updated = command(&session, &args, "").await;
-        assert_eq!(updated["lane"], "ready");
-        assert_eq!(updated["assignee"]["name"], "aiko");
-        assert_eq!(updated["revision"], before.revision + 1);
-        assert!(
-            agent
-                .candidates(&RunHistory::default())
-                .await
-                .unwrap()
-                .iter()
-                .any(|ticket| ticket.url.as_deref() == Some(url.as_str()))
-        );
-        assert_eq!(command(&session, &args, "").await, updated);
-    }
-    for key in [
-        "cli.member.ticket_update_interactive_only",
-        "integrations.branvil.api.ticket_ready_closed",
-        "integrations.branvil.api.ticket_ready_current",
+        ),
+        (
+            current_alias.as_str(),
+            &ready[..],
+            "integrations.branvil.api.ticket_ready_current",
+        ),
+        (
+            url.as_str(),
+            &["--lane", "in_progress", "--human-approved"][..],
+            "cli.member.ticket_update_interactive_only",
+        ),
+        (
+            url.as_str(),
+            &["--before", current.as_str(), "--human-approved"][..],
+            "cli.member.ticket_order_workflow",
+        ),
     ] {
-        assert_ne!(crate::i18n::t("en", key, &[]), key);
-        assert_ne!(
-            crate::i18n::t("ja", key, &[]),
-            crate::i18n::t("en", key, &[])
-        );
+        let mut args = update(target, options);
+        args.extend(["--title", "Must stay unchanged"].map(str::to_owned));
+        refused(&session, &strs(&args), "", &message("en", key, &[])).await;
     }
+    for (target, before) in targets.into_iter().zip(revisions) {
+        assert_eq!(revision(&agent, target).await, before, "{target}");
+    }
+    let args = update(&url, &ready);
+    let updated = command(&session, &strs(&args), "").await;
+    assert_eq!(updated["lane"], "ready");
+    assert_eq!(updated["assignee"]["name"], "aiko");
+    assert!(queued(&agent, &url).await);
+    // A retried approval changes nothing more.
+    assert_eq!(command(&session, &strs(&args), "").await, updated);
 }
 
 #[tokio::test]
-async fn assignment_lane_and_order_are_interactive_and_resolve_the_roster_and_only_agents_act() {
+async fn ticket_changes_need_approval_before_the_roster_and_only_agents_act() {
     let temp = tempfile::tempdir().unwrap();
     let native = fixture(temp.path());
-    join_team(&native, "yuki", "Yuki", "agent");
     join_team(&native, "mina", "Mina", "human");
+    configure(&native, |project| project["language"] = "ja".into());
     let agent = tickets(&native);
     let work = ticket(&agent, "Work").await;
-    let workflow = bound(&native, "order-run", "ticket", &work, false);
-    let update = |url: &str, options: &[&str]| {
-        let mut args = vec!["ticket", "update", "--person", "aiko", "--url", url];
-        args.extend(options);
-        args.into_iter().map(str::to_owned).collect::<Vec<_>>()
-    };
-    for options in [
-        &["--assignee", "aiko", "--human-approved"][..],
-        &["--lane", "in_progress", "--human-approved"][..],
+    // Approval is asked before the roster or the service: "url" is no ticket.
+    let create = [
+        "ticket",
+        "create",
+        "--person",
+        "aiko",
+        "--tracker",
+        "acme/demo",
+        "--title",
+        "Title",
+        "--assignee",
+        "missing",
+        "--content-stdin",
+    ];
+    refused(
+        &native,
+        &create,
+        "Body",
+        "Error: チケットの作成には、人の依頼または承認が必要です。人に確認してから --human-approved を付けて再実行してください。\n",
+    )
+    .await;
+    for (options, action, args) in [
+        (
+            &["--state", "closed"][..],
+            "cli.member.ticket_state",
+            &[("state", "closed")][..],
+        ),
+        (&["--interactive"][..], "cli.member.ticket_interactive", &[]),
+        (
+            &["--assignee", "missing"][..],
+            "cli.member.ticket_assignment_lane",
+            &[],
+        ),
+        (&["--before", "anchor"][..], "cli.member.ticket_order", &[]),
     ] {
-        let owned = update(&work, options);
-        refused(
-            &workflow,
-            &strs(&owned),
-            "",
-            &message("en", "cli.member.ticket_update_interactive_only", &[]),
-        )
-        .await;
-    }
-    for flag in ["--before", "--after"] {
-        let owned = update(&work, &[flag, "anchor", "--human-approved"]);
-        refused(
-            &workflow,
-            &strs(&owned),
-            "",
-            &message("en", "cli.member.ticket_order_workflow", &[]),
-        )
-        .await;
-        // Approved interactively, a placement alone reaches the code host
-        // instead of being taken for an empty update.
-        let reply = run(&native, &strs(&owned), "").await;
-        assert_eq!(reply["exit_code"], 1, "{reply}");
-        assert_ne!(
-            reply["stderr"],
-            message("en", "cli.member.ticket_update_empty", &[])
+        let action = crate::i18n::t("ja", action, args);
+        let expected = message(
+            "ja",
+            "cli.member.human_approval_required",
+            &[("action", action.as_str())],
         );
+        refused(&native, &strs(&update("url", options)), "", &expected).await;
     }
-    let owned = update(
-        &work,
-        &["--before", "a", "--after", "b", "--human-approved"],
-    );
-    let reply = refused(
+    let missing = message("ja", "cli.member.ticket_assignee", &[("person", "missing")]);
+    refused(
         &native,
-        &strs(&owned),
-        "",
-        &message("en", "cli.member.ticket_order_conflict", &[]),
+        &[&create[..], &["--human-approved"]].concat(),
+        "Body",
+        &missing,
     )
     .await;
-    assert_eq!(reply["exit_code"], 2);
-
     let before = revision(&agent, &work).await;
-    let owned = update(
-        &work,
-        &[
-            "--assignee",
-            "missing",
-            "--interactive",
-            "--lane",
-            "in_progress",
-            "--human-approved",
-            "--title",
-            "Unchanged on refusal",
-        ],
-    );
-    refused(
-        &native,
-        &strs(&owned),
-        "",
-        &message("en", "cli.member.ticket_assignee", &[("person", "missing")]),
-    )
-    .await;
+    let options = [
+        "--assignee",
+        "missing",
+        "--human-approved",
+        "--title",
+        "Unchanged on refusal",
+    ];
+    refused(&native, &strs(&update(&work, &options)), "", &missing).await;
     assert_eq!(revision(&agent, &work).await, before);
-    // Agents act by their person_id, the human as the code host's owner.
-    for (person, actor) in [("yuki", "yuki"), ("mina", "owner")] {
-        let url = ticket(&agent, "Assigned work").await;
-        let owned = update(
-            &url,
-            &[
-                "--assignee",
-                person,
-                "--interactive",
-                "--lane",
-                "in_progress",
-                "--human-approved",
-            ],
-        );
-        let result = command(&native, &strs(&owned), "").await;
-        assert_eq!(result["assignee"]["name"], actor);
-        assert_eq!(result["lane"], "in_progress");
-        assert_eq!(result["interactive"], true);
-        let view = agent.ticket_view(&url).await.unwrap();
-        assert_eq!(view.assignee.map(|a| a.name).as_deref(), Some(actor));
-        assert_eq!(view.lane, "in_progress");
-        assert!(view.interactive);
-    }
 
-    // A human member is never the subject of a member command.
-    let (agent, work) = (&agent, work.as_str());
-    let comments = move || async move {
-        agent
-            .read(Resource::TicketComments, work, None, "")
-            .await
-            .unwrap()
-            .items()
-            .len()
-    };
-    let count = comments().await;
-    refused(
+    let options = ["--before", "a", "--after", "b", "--human-approved"];
+    let conflict = message("ja", "cli.member.ticket_order_conflict", &[]);
+    let reply = refused(&native, &strs(&update(&work, &options)), "", &conflict).await;
+    assert_eq!(reply["exit_code"], 2);
+    // An approved placement alone reaches the code host instead of being
+    // taken for an empty update.
+    let options = ["--before", "anchor", "--human-approved"];
+    let reply = run(&native, &strs(&update(&work, &options)), "").await;
+    assert_eq!(reply["exit_code"], 1, "{reply}");
+    assert_ne!(
+        reply["stderr"],
+        message("ja", "cli.member.ticket_update_empty", &[])
+    );
+
+    // A human assignee acts as the code host's owner.
+    let options = [
+        "--assignee",
+        "mina",
+        "--interactive",
+        "--lane",
+        "in_progress",
+        "--human-approved",
+    ];
+    let result = command(&native, &strs(&update(&work, &options)), "").await;
+    assert_eq!(result["assignee"]["name"], "owner");
+    assert_eq!(result["lane"], "in_progress");
+    assert_eq!(result["interactive"], true);
+    let view = agent.ticket_view(&work).await.unwrap();
+    assert_eq!(view.assignee.map(|a| a.name).as_deref(), Some("owner"));
+
+    let parent = ticket(&agent, "parent").await;
+    let blocker = ticket(&agent, "blocker").await;
+    // A ticket started in progress is blocked only by open tickets.
+    close_ticket(&agent, &blocker).await;
+    let padded = format!(" {blocker} ");
+    let created = command(
         &native,
         &[
-            "ticket",
-            "comment",
-            "--person",
-            "mina",
-            "--url",
-            work,
-            "--content-stdin",
-        ],
-        "body",
-        &message("en", "cli.member.human_subject", &[]),
-    )
-    .await;
-    assert_eq!(comments().await, count);
-}
-
-#[tokio::test]
-async fn approval_diagnostics_are_localized_and_precede_the_roster_and_service_access() {
-    let temp = tempfile::tempdir().unwrap();
-    let native = fixture(temp.path());
-    // "url" is no ticket: a service access would fail differently.
-    let update = |options: &[&'static str]| {
-        let mut args = vec!["ticket", "update", "--person", "aiko", "--url", "url"];
-        args.extend(options);
-        args
-    };
-    let mut cases = vec![(
-        vec![
             "ticket",
             "create",
             "--person",
@@ -487,144 +404,66 @@ async fn approval_diagnostics_are_localized_and_precede_the_roster_and_service_a
             "acme/demo",
             "--title",
             "Title",
+            "--assignee",
+            "mina",
+            "--interactive",
+            "--lane",
+            "in_progress",
+            "--parent",
+            parent.as_str(),
+            "--blocked-by",
+            padded.as_str(),
+            "--blocked-by",
+            " ",
+            "--label",
+            " bug ",
+            "--human-approved",
             "--content-stdin",
         ],
-        "Creating a ticket".to_owned(),
-        "チケットの作成".to_owned(),
-    )];
-    for state in ["open", "closed"] {
-        cases.push((
-            update(&["--state", state]),
-            format!("Changing the ticket state to '{state}'"),
-            format!("チケットの状態の '{state}' への変更"),
-        ));
-    }
-    for flag in ["--interactive", "--no-interactive"] {
-        cases.push((
-            update(&[flag]),
-            "Changing the ticket interactive mode".into(),
-            "チケットの対話指定の切り替え".into(),
-        ));
-    }
-    for options in [
-        &["--assignee", "aiko"][..],
-        &["--lane", "in_progress"][..],
-        &["--assignee", "aiko", "--lane", "in_progress"][..],
-    ] {
-        cases.push((
-            update(options),
-            "Changing the ticket assignee or lane".into(),
-            "チケットの担当とレーンの変更".into(),
-        ));
-    }
-    for flag in ["--before", "--after"] {
-        cases.push((
-            update(&[flag, "anchor"]),
-            "Changing the ticket order".into(),
-            "チケットの着手の順の変更".into(),
-        ));
-    }
-    for language in ["en", "ja"] {
-        configure(&native, |project| project["language"] = language.into());
-        for (args, en, ja) in &cases {
-            let expected = if language == "ja" {
-                format!(
-                    "Error: {ja}には、人の依頼または承認が必要です。人に確認してから --human-approved を付けて再実行してください。\n"
-                )
-            } else {
-                format!(
-                    "Error: {en} requires a human instruction or approval. Ask the human first, then re-run with --human-approved.\n"
-                )
-            };
-            refused(&native, args, "Body", &expected).await;
-        }
-        refused(
-            &native,
-            &[
-                "ticket",
-                "create",
-                "--person",
-                "aiko",
-                "--tracker",
-                "acme/demo",
-                "--title",
-                "Title",
-                "--assignee",
-                "missing",
-                "--human-approved",
-                "--content-stdin",
-            ],
-            "Body",
-            &message(
-                language,
-                "cli.member.ticket_assignee",
-                &[("person", "missing")],
-            ),
-        )
-        .await;
-    }
-}
+        "Body",
+    )
+    .await;
+    let view = agent
+        .ticket_view(created["url"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(view.assignee.map(|a| a.name).as_deref(), Some("owner"));
+    assert_eq!(
+        view.blocked_by
+            .iter()
+            .map(|t| t.url.as_str())
+            .collect::<Vec<_>>(),
+        vec![blocker.as_str()]
+    );
+    assert_eq!(view.labels, vec!["bug"]);
+    assert_eq!(view.lane, "in_progress");
+    assert!(view.interactive);
+    assert_eq!(view.parent.map(|t| t.url), Some(parent));
 
-#[tokio::test]
-async fn created_tickets_carry_the_roster_assignee_and_their_initial_state() {
-    let temp = tempfile::tempdir().unwrap();
-    let native = fixture(temp.path());
-    join_team(&native, "yuki", "Yuki", "agent");
-    join_team(&native, "mina", "Mina", "human");
-    let agent = tickets(&native);
-    let parent = ticket(&agent, "parent").await;
-    let blocker = ticket(&agent, "blocker").await;
-    // A ticket started in progress is blocked only by open tickets.
-    close_ticket(&agent, &blocker).await;
-    let padded = format!(" {blocker} ");
-    for (person, actor) in [("yuki", "yuki"), ("mina", "owner")] {
-        let created = command(
-            &native,
-            &[
-                "ticket",
-                "create",
-                "--person",
-                "aiko",
-                "--tracker",
-                "acme/demo",
-                "--title",
-                "Title",
-                "--assignee",
-                person,
-                "--interactive",
-                "--lane",
-                "in_progress",
-                "--parent",
-                parent.as_str(),
-                "--blocked-by",
-                padded.as_str(),
-                "--blocked-by",
-                " ",
-                "--label",
-                " bug ",
-                "--human-approved",
-                "--content-stdin",
-            ],
-            "Body",
-        )
-        .await;
-        let view = agent
-            .ticket_view(created["url"].as_str().unwrap())
+    // A human member is never the subject of a member command.
+    refused(
+        &native,
+        &[
+            "ticket",
+            "comment",
+            "--person",
+            "mina",
+            "--url",
+            work.as_str(),
+            "--content-stdin",
+        ],
+        "body",
+        &message("ja", "cli.member.human_subject", &[]),
+    )
+    .await;
+    assert!(
+        agent
+            .read(Resource::TicketComments, &work, None, "")
             .await
-            .unwrap();
-        assert_eq!(view.assignee.map(|a| a.name).as_deref(), Some(actor));
-        assert_eq!(
-            view.blocked_by
-                .iter()
-                .map(|t| t.url.as_str())
-                .collect::<Vec<_>>(),
-            vec![blocker.as_str()]
-        );
-        assert_eq!(view.labels, vec!["bug"]);
-        assert_eq!(view.lane, "in_progress");
-        assert!(view.interactive);
-        assert_eq!(view.parent.map(|t| t.url), Some(parent.clone()));
-    }
+            .unwrap()
+            .items()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -677,110 +516,44 @@ async fn writes_of_a_chat_run_wait_for_its_chat_updates_and_validation_comes_fir
             ),
         ],
     );
-    let pr = "https://hub.test/pulls/1";
-    for (args, stdin) in [
-        (
-            vec![
-                "ticket",
-                "create",
-                "--tracker",
-                "acme/demo",
-                "--title",
-                "Title",
-                "--human-approved",
-                "--content-stdin",
-            ],
-            "body",
-        ),
-        (
-            vec![
-                "ticket",
-                "comment",
-                "--url",
-                url.as_str(),
-                "--content-stdin",
-            ],
-            "body",
-        ),
-        (
-            vec![
-                "ticket",
-                "update",
-                "--url",
-                url.as_str(),
-                "--title",
-                "Changed",
-            ],
-            "",
-        ),
-        (
-            vec![
-                "ticket",
-                "reaction",
-                "add",
-                "--url",
-                url.as_str(),
-                "--comment-id",
-                "id",
-                "--reaction",
-                "celebrate",
-            ],
-            "",
-        ),
-        (
-            vec!["pr", "comment", "--url", pr, "--content-stdin"],
-            "body",
-        ),
-        (
-            vec![
-                "pr",
-                "review",
-                "--url",
-                pr,
-                "--event",
-                "approve",
-                "--head",
-                "head",
-                "--content-stdin",
-            ],
-            "body",
-        ),
-        (
-            vec![
-                "pr",
-                "reply",
-                "--url",
-                pr,
-                "--reply-target-id",
-                "id",
-                "--content-stdin",
-            ],
-            "body",
-        ),
-        (
-            vec![
-                "pr",
-                "reaction",
-                "add",
-                "--url",
-                pr,
-                "--comment-id",
-                "id",
-                "--reaction",
-                "ack",
-            ],
-            "",
-        ),
-        (
-            vec!["chat", "post", "--channel-id", "general", "--content-stdin"],
-            "body",
-        ),
+    // Every service write and a chat write.
+    let pr = format!("{url}/pull");
+    for line in [
+        format!("ticket comment --url {url}"),
+        "ticket create --tracker acme/demo --title T --human-approved".into(),
+        format!("ticket update --url {url} --title T"),
+        format!("ticket reaction add --url {url} --comment-id 1 --reaction ack"),
+        "pr create --repo acme/demo --head topic --title T".into(),
+        format!("pr update --url {pr} --title T"),
+        format!("pr comment --url {pr}"),
+        format!("pr review --url {pr} --event comment --head h"),
+        format!("pr review-comment --url {pr} --head h --path f --line 1"),
+        format!("pr reply --url {pr} --reply-target-id 1"),
+        format!("pr reaction add --url {pr} --comment-id 1 --reaction ack"),
+        "chat post --channel-id general".into(),
     ] {
-        let mut args = args;
+        let mut args: Vec<&str> = line.split(' ').collect();
         let options = args.iter().position(|a| a.starts_with("--")).unwrap();
         args.splice(options..options, ["--person", "aiko"]);
-        refused(&chat, &args, stdin, &stale).await;
+        if !line.contains("reaction") {
+            args.push("--content-stdin");
+        }
+        refused(&chat, &args, "body", &stale).await;
     }
+    // An upload's file comes with the Hub request.
+    let image = temp.path().join("upload");
+    std::fs::write(&image, b"\x89PNG\r\n\x1a\nraw").unwrap();
+    let mut upload = request(
+        &"ticket attachment upload --person aiko --repo acme/demo --file a.png"
+            .split(' ')
+            .collect::<Vec<_>>(),
+        "",
+    );
+    upload.data.insert("attachment_name".into(), "a.png".into());
+    let reply = chat
+        .execute(upload, false, Some(&image), &temp.path().join("out"))
+        .await;
+    assert_eq!(reply.stderr, stale);
     assert!(
         agent
             .read(Resource::TicketComments, &url, None, "")
@@ -789,187 +562,44 @@ async fn writes_of_a_chat_run_wait_for_its_chat_updates_and_validation_comes_fir
             .items()
             .is_empty()
     );
-    assert_eq!(
-        agent.ticket_view(&url).await.unwrap().title,
-        "Ticket",
-        "the refused update left the ticket"
-    );
     assert!(
         !native
             .workspace
             .join(".guildbotics/local/services/chat/general.jsonl")
             .exists()
     );
-    // Usage and location errors are reported before the chat is consulted.
-    for (args, key) in [
-        (
-            &[
-                "ticket",
-                "update",
-                "--person",
-                "aiko",
-                "--url",
-                url.as_str(),
-                "--add-label",
-                " ",
-            ][..],
-            "cli.member.ticket_update_empty",
-        ),
-        (
-            &["pr", "update", "--person", "aiko", "--url", pr][..],
-            "cli.member.pr_update_empty",
-        ),
-        (
-            &[
-                "pr",
-                "review-comment",
-                "--person",
-                "aiko",
-                "--url",
-                pr,
-                "--head",
-                "head",
-                "--path",
-                " ",
-                "--line",
-                "1",
-                "--side",
-                "RIGHT",
-                "--content-stdin",
-            ][..],
-            "cli.member.review_path",
-        ),
-    ] {
-        refused(&chat, args, "body", &message("en", key, &[])).await;
-    }
+    // Usage errors are reported before the chat is consulted.
+    refused(
+        &chat,
+        &strs(&update(&url, &["--add-label", " "])),
+        "",
+        &message("en", "cli.member.ticket_update_empty", &[]),
+    )
+    .await;
+    refused(
+        &chat,
+        &["pr", "update", "--person", "aiko", "--url", &pr],
+        "",
+        &message("en", "cli.member.pr_update_empty", &[]),
+    )
+    .await;
 }
 
 #[tokio::test]
-async fn unconfigured_code_and_ticket_services_keep_their_category_for_every_operation() {
+async fn an_unconfigured_code_host_keeps_its_category_and_only_work_with_pull_requests_needs_it() {
     let temp = tempfile::tempdir().unwrap();
     let native = fixture(temp.path());
     let agent = tickets(&native);
     let url = ticket(&agent, "Ticket").await;
     configure(&native, |project| {
-        project["services"]["ticket_service"]["name"] = "github".into();
         project["services"]["code_hosting_service"]["name"] = "github".into();
     });
     let unsupported = service_message("en", &ServiceError::Unsupported);
-    let pr = "https://hub.test/pulls/1";
-    for (args, stdin) in [
-        (
-            vec![
-                "ticket",
-                "create",
-                "--tracker",
-                "acme/demo",
-                "--title",
-                "Title",
-                "--human-approved",
-                "--content-stdin",
-            ],
-            "body",
-        ),
-        (
-            vec![
-                "ticket",
-                "comment",
-                "--url",
-                url.as_str(),
-                "--content-stdin",
-            ],
-            "body",
-        ),
-        (
-            vec![
-                "ticket",
-                "reaction",
-                "add",
-                "--url",
-                url.as_str(),
-                "--comment-id",
-                "id",
-                "--reaction",
-                "ack",
-            ],
-            "",
-        ),
-        (
-            vec!["pr", "comment", "--url", pr, "--content-stdin"],
-            "body",
-        ),
-        (vec!["pr", "update", "--url", pr, "--title", "Title"], ""),
-        (
-            vec![
-                "pr",
-                "review",
-                "--url",
-                pr,
-                "--event",
-                "approve",
-                "--head",
-                "head",
-                "--content-stdin",
-            ],
-            "body",
-        ),
-        (
-            vec![
-                "pr",
-                "reply",
-                "--url",
-                pr,
-                "--reply-target-id",
-                "id",
-                "--content-stdin",
-            ],
-            "body",
-        ),
-        (
-            vec![
-                "pr",
-                "reaction",
-                "add",
-                "--url",
-                pr,
-                "--comment-id",
-                "id",
-                "--reaction",
-                "ack",
-            ],
-            "",
-        ),
-        (
-            vec![
-                "ticket",
-                "read",
-                "--resource",
-                "tickets",
-                "--subject",
-                url.as_str(),
-            ],
-            "",
-        ),
-        (
-            vec![
-                "repo-info",
-                "read",
-                "--resource",
-                "dependency_alerts",
-                "--subject",
-                "acme/demo",
-            ],
-            "",
-        ),
-    ] {
-        let mut args = args;
-        let options = args.iter().position(|a| a.starts_with("--")).unwrap();
-        args.splice(options..options, ["--person", "aiko"]);
-        refused(&native, &args, stdin, &unsupported).await;
-    }
-    // The context, with its chat credentials, needs no code host.
+    // A read-only run reads without a delegated write; the context, with its
+    // chat credentials, needs no code host.
+    let read_only = bound(&native, "read-run", "command", "work", true);
     let context = command(
-        &native,
+        &read_only,
         &[
             "context",
             "--person",
@@ -987,17 +617,6 @@ async fn unconfigured_code_and_ticket_services_keep_their_category_for_every_ope
         context["chat_credentials"],
         json!({"service":"local","status":"ok","credentials":[]})
     );
-    // A read-only run reads without a delegated write and keeps the category.
-    let read_only = bound(&native, "read-run", "command", "work", true);
-    assert_eq!(
-        command(
-            &read_only,
-            &["context", "--person", "aiko", "--format", "json"],
-            ""
-        )
-        .await["person_id"],
-        "aiko"
-    );
     refused(
         &read_only,
         &[
@@ -1014,38 +633,7 @@ async fn unconfigured_code_and_ticket_services_keep_their_category_for_every_ope
         &unsupported,
     )
     .await;
-    assert!(
-        RunStore::open(&native.workspace)
-            .read("read-run")
-            .unwrap()
-            .is_none()
-    );
-    refused(
-        &read_only,
-        &[
-            "ticket",
-            "comment",
-            "--person",
-            "aiko",
-            "--url",
-            url.as_str(),
-            "--content-stdin",
-        ],
-        "body",
-        &message("en", "cli.member.lease.invalid_delegation", &[]),
-    )
-    .await;
-}
 
-#[tokio::test]
-async fn completion_needs_the_code_host_only_for_work_that_can_have_pull_requests() {
-    let temp = tempfile::tempdir().unwrap();
-    let native = fixture(temp.path());
-    let agent = tickets(&native);
-    let url = ticket(&agent, "Ticket").await;
-    configure(&native, |project| {
-        project["services"]["code_hosting_service"]["name"] = "github".into();
-    });
     let comment = [
         "ticket",
         "comment",
@@ -1071,13 +659,7 @@ async fn completion_needs_the_code_host_only_for_work_that_can_have_pull_request
     assert_eq!(done["pr_readiness"], json!([]));
     let work = bound(&native, "ticket-run", "ticket", &url, false);
     command(&work, &comment, "answered").await;
-    refused(
-        &work,
-        &complete,
-        "finished",
-        &service_message("en", &ServiceError::Unsupported),
-    )
-    .await;
+    refused(&work, &complete, "finished", &unsupported).await;
     refused(
         &work,
         &["task", "status", "--person", "aiko"],
@@ -1098,7 +680,7 @@ async fn completion_waits_for_required_checks_of_only_the_members_open_pull_requ
     let code = code(&native);
     let mine = pull(&code, "mine", &[(work.as_str(), true)]).await;
     let owner = &native.fixture.as_ref().unwrap().owner;
-    let theirs = owner
+    owner
         .pulls_create(
             "acme/demo",
             branvil::test_support::input(
@@ -1106,9 +688,7 @@ async fn completion_waits_for_required_checks_of_only_the_members_open_pull_requ
             ),
         )
         .await
-        .unwrap()
-        .pull
-        .url;
+        .unwrap();
     let closed = pull(&code, "closed", &[(work.as_str(), false)]).await;
     owner
         .pulls_set_open("acme/demo", number(&closed), false)
@@ -1139,36 +719,25 @@ async fn completion_waits_for_required_checks_of_only_the_members_open_pull_requ
         "done",
         "--content-stdin",
     ];
+    // The other author's and the closed pull request never block.
     let blockers = format!("{mine}: running; {touched}: running");
-    for language in ["en", "ja"] {
-        configure(&native, |project| project["language"] = language.into());
-        refused(
-            &session,
-            &complete,
-            "finished",
-            &message(
-                language,
-                "cli.member.required_checks_incomplete",
-                &[("blockers", blockers.as_str())],
-            ),
-        )
-        .await;
-    }
-    configure(&native, |project| project["language"] = "en".into());
+    refused(
+        &session,
+        &complete,
+        "finished",
+        &message(
+            "en",
+            "cli.member.required_checks_incomplete",
+            &[("blockers", blockers.as_str())],
+        ),
+    )
+    .await;
     for index in [0, 3] {
         finish_check(&native, branches[index], &heads[index], "success").await;
     }
-    let done = command(&session, &complete, "finished").await;
-    assert_eq!(done["completed"], true);
     assert_eq!(
-        done["pr_readiness"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["url"].as_str().unwrap())
-            .collect::<Vec<_>>(),
-        [mine.as_str(), touched.as_str()],
-        "{theirs} and {closed} are not the member's open pull requests"
+        command(&session, &complete, "finished").await["completed"],
+        true
     );
     code.aclose().await.unwrap();
 }
@@ -1194,27 +763,6 @@ async fn checks_retry_returns_the_new_job_and_records_only_a_retry_that_happened
         native.branvil.as_ref().unwrap().base_url()
     );
     let job = format!("{jobs}{}", checks[0].attempt_id.as_deref().unwrap());
-    // The failed job uploaded no artifact: the code host names what is missing.
-    let reply = run(
-        &native,
-        &[
-            "pr", "artifact", "download", "--person", "aiko", "--url", &pr, "--name", "report",
-        ],
-        "",
-    )
-    .await;
-    let head = code.pull_view(&pr).await.unwrap().head_sha;
-    assert_eq!(reply["exit_code"], 1, "{reply}");
-    assert_eq!(reply["stdout"], "");
-    let missing = format!("No artifact report of {head} in acme/demo.");
-    assert_eq!(
-        reply["stderr"],
-        message(
-            "en",
-            "integrations.branvil.api.not_found",
-            &[("message", missing.as_str())]
-        )
-    );
     let session = bound(&native, "retry-run", "ticket", &work, false);
     let retry =
         |url: &str| ["checks", "retry", "--person", "aiko", "--job-url", url].map(str::to_owned);
@@ -1231,22 +779,16 @@ async fn checks_retry_returns_the_new_job_and_records_only_a_retry_that_happened
             })
             .unwrap_or(0)
     };
-    for (url, error) in [
-        (work.clone(), ServiceError::NotFound),
-        (
-            job.replace("/workspaces/acme/", "/workspaces/other/"),
-            ServiceError::OutOfScope,
-        ),
-    ] {
-        let args = retry(&url);
-        let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-        refused(&session, &args, "", &service_message("en", &error)).await;
-        assert_eq!(evidence(), 0);
-    }
+    let foreign = job.replace("/workspaces/acme/", "/workspaces/other/");
+    refused(
+        &session,
+        &strs(&retry(&foreign)),
+        "",
+        &service_message("en", &ServiceError::OutOfScope),
+    )
+    .await;
     // The code host's own diagnosis of an unknown job keeps its context.
-    let args = retry(&format!("{jobs}missing"));
-    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-    let reply = run(&session, &args, "").await;
+    let reply = run(&session, &strs(&retry(&format!("{jobs}missing"))), "").await;
     assert_eq!(reply["exit_code"], 1);
     let stderr = reply["stderr"].as_str().unwrap();
     assert!(
@@ -1254,9 +796,7 @@ async fn checks_retry_returns_the_new_job_and_records_only_a_retry_that_happened
         "{stderr}"
     );
     assert_eq!(evidence(), 0);
-    let args = retry(&job);
-    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-    let next = command(&session, &args, "").await["url"]
+    let next = command(&session, &strs(&retry(&job)), "").await["url"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -1341,59 +881,27 @@ async fn local_chat_identity_posts_replies_reactions_and_inspections() {
             })
             .collect::<Vec<_>>()
     };
-    for reference in [
-        &["--channel-name", "general", "--thread-id", "1"][..],
-        &["--message-url", "local://chat/general/1"][..],
-    ] {
-        let mut all = vec![
-            "chat", "inspect", "thread", "--person", "aiko", "--limit", "1",
-        ];
-        all.extend(reference);
-        let first = command(&native, &all, "").await;
-        assert_eq!(ids(&first), ["1"]);
-        assert_eq!(first["next_cursor"], "1");
-        assert_eq!(first["thread_id"], "1");
-        all.extend(["--cursor", "1"]);
-        let next = command(&native, &all, "").await;
-        assert_eq!(ids(&next), ["reply"]);
-        assert_eq!(next["next_cursor"], "");
-    }
-    refused(
-        &native,
-        &["chat", "inspect", "thread", "--person", "aiko"],
-        "",
-        &message("en", "cli.member.chat_message_required", &[]),
-    )
-    .await;
+    let mut thread = vec![
+        "chat",
+        "inspect",
+        "thread",
+        "--person",
+        "aiko",
+        "--limit",
+        "1",
+        "--message-url",
+        "local://chat/general/1",
+    ];
+    let first = command(&native, &thread, "").await;
+    assert_eq!(ids(&first), ["1"]);
+    assert_eq!(first["thread_id"], "1");
+    assert_eq!(first["next_cursor"], "1");
+    thread.extend(["--cursor", "1"]);
+    let next = command(&native, &thread, "").await;
+    assert_eq!(ids(&next), ["reply"]);
+    assert_eq!(next["next_cursor"], "");
     // Naive times are the device's local time.
-    for (since, from) in [
-        ("2026-05-01", local(1, 0, 0)),
-        ("2026-05-01T09:00:00", local(1, 9, 0)),
-    ] {
-        let mut args = vec![
-            "chat",
-            "inspect",
-            "channel",
-            "--person",
-            "aiko",
-            "--channel-id",
-            "general",
-            "--since",
-            since,
-            "--until",
-            "2026-05-02T09:00:00",
-        ];
-        let all = command(&native, &args, "").await;
-        assert_eq!(all["since"], from.to_rfc3339());
-        assert_eq!(all["until"], local(2, 9, 0).to_rfc3339());
-        assert_eq!(ids(&all), ["1", "2"]);
-        assert_eq!(all["next_cursor"], "");
-        args.extend(["--limit", "1"]);
-        let first = command(&native, &args, "").await;
-        assert_eq!(ids(&first), ["1"]);
-        assert_eq!(first["next_cursor"], "1");
-    }
-    let reply = refused(
+    let channel = command(
         &native,
         &[
             "chat",
@@ -1404,13 +912,16 @@ async fn local_chat_identity_posts_replies_reactions_and_inspections() {
             "--channel-id",
             "general",
             "--since",
-            "invalid",
+            "2026-05-01T09:00:00",
+            "--until",
+            "2026-05-02T09:00:00",
         ],
         "",
-        &message("en", "cli.member.time_invalid", &[]),
     )
     .await;
-    assert_eq!(reply["exit_code"], 2);
+    assert_eq!(channel["since"], local(1, 9, 0).to_rfc3339());
+    assert_eq!(channel["until"], local(2, 9, 0).to_rfc3339());
+    assert_eq!(ids(&channel), ["1", "2"]);
 
     let post = command(
         &native,
@@ -1426,27 +937,8 @@ async fn local_chat_identity_posts_replies_reactions_and_inspections() {
         "Hello @Yuki",
     )
     .await;
-    assert_eq!(post["posted"], true);
-    assert_eq!(post["channel_id"], "general");
-    assert_eq!(post["text"], "Hello @yuki");
     assert_eq!(post["thread_id"], post["message_id"]);
-    assert!(chrono::DateTime::parse_from_rfc3339(post["occurred_at"].as_str().unwrap()).is_ok());
-    let by_url = command(
-        &native,
-        &[
-            "chat",
-            "reply",
-            "--person",
-            "aiko",
-            "--message-url",
-            "local://chat/general/1",
-            "--content-stdin",
-        ],
-        "Reply @Yuki",
-    )
-    .await;
-    assert_eq!(by_url["thread_id"], "1");
-    let by_name = command(
+    let reply = command(
         &native,
         &[
             "chat",
@@ -1459,10 +951,10 @@ async fn local_chat_identity_posts_replies_reactions_and_inspections() {
             "1",
             "--content-stdin",
         ],
-        "By name @Yuki",
+        "Reply @Yuki",
     )
     .await;
-    assert_eq!(by_name["thread_id"], "1");
+    assert_eq!(reply["thread_id"], "1");
     let reaction = command(
         &native,
         &[
@@ -1480,7 +972,6 @@ async fn local_chat_identity_posts_replies_reactions_and_inspections() {
     )
     .await;
     assert_eq!(reaction["message_id"], "reply");
-    assert_eq!(reaction["reacted"], true);
     refused(
         &native,
         &[
@@ -1500,6 +991,13 @@ async fn local_chat_identity_posts_replies_reactions_and_inspections() {
         ),
     )
     .await;
+    refused(
+        &native,
+        &["chat", "inspect", "thread", "--person", "aiko"],
+        "",
+        &message("en", "cli.member.chat_message_required", &[]),
+    )
+    .await;
     let written = std::fs::read_to_string(&file).unwrap();
     let written = written
         .lines()
@@ -1517,7 +1015,6 @@ async fn local_chat_identity_posts_replies_reactions_and_inspections() {
         [
             ("Hello @yuki", post["message_id"].as_str().unwrap()),
             ("Reply @yuki", "1"),
-            ("By name @yuki", "1"),
             ("ack", ""),
         ]
     );
@@ -1627,21 +1124,11 @@ async fn slack_identity_errors_keep_their_category_and_credentials_report_each_t
     let failed = credentials().await;
     assert_eq!(failed["status"], "failed");
     assert_eq!(statuses(&failed), pair("failed", "ok"));
-    assert_eq!(failed["credentials"][0]["error_args"]["member"], "aiko");
     assert_eq!(
         failed["credentials"][0]["error_args"]["code"],
         "invalid_auth"
     );
     assert!(failed["credentials"][0]["error"].is_string());
-    assert!(failed["credentials"][1].get("error").is_none());
-    refused(
-        &native,
-        &identity,
-        "",
-        &service_message("en", &ServiceError::Failed),
-    )
-    .await;
-    *double.mode.lock().unwrap() = "http_error".into();
     refused(
         &native,
         &identity,

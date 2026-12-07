@@ -101,14 +101,12 @@ impl CliPeer {
         Self::respond(socket, "200 OK", &json!({"proof": proof}).to_string()).await;
     }
 
-    async fn respond(mut socket: tokio::net::TcpStream, status: &str, body: impl AsRef<[u8]>) {
+    async fn respond(mut socket: tokio::net::TcpStream, status: &str, body: &str) {
         use tokio::io::AsyncWriteExt;
-        let body = body.as_ref();
         socket.write_all(format!(
-            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
         ).as_bytes()).await.unwrap();
-        socket.write_all(body).await.unwrap();
     }
 
     async fn authorized(&self, method: &str, path: &str) -> (tokio::net::TcpStream, Value) {
@@ -494,8 +492,8 @@ async fn member_attachment_resolves_a_relative_parent_on_the_caller() {
         "../images",
     ];
     let mut cli = peer_cli(&root, &args);
-    cli.current_dir(&sub)
-        .env("GUILDBOTICS_WORKSPACE_ROOT", &workspace);
+    cli.current_dir(sub)
+        .env("GUILDBOTICS_WORKSPACE_ROOT", workspace);
     let child = tokio::spawn(async move { cli.output().await.unwrap() });
     peer.prove().await;
     let (socket, _) = peer.authorized("GET", "member/redaction-keys").await;
@@ -517,269 +515,7 @@ async fn member_attachment_resolves_a_relative_parent_on_the_caller() {
     let expected = root.join("images/fixture.png");
     let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(receipt["files"], json!([expected]));
-    assert_eq!(std::fs::read(&expected).unwrap(), b"png");
-    // A second download never replaces the file; an unsafe name falls back to the id.
-    let images = root.join("images");
-    for (name, id, written) in [
-        ("fixture.png", "id", None),
-        ("../fixture.png", "fixture-id", Some("fixture-id")),
-    ] {
-        let attachment = json!({"destination":"../images","attachment":[name, id]});
-        let output = member_download(&peer, &sub, &workspace, &args, attachment, b"new").await;
-        match written {
-            Some(file) => {
-                assert!(output.status.success(), "{output:?}");
-                assert_eq!(std::fs::read(images.join(file)).unwrap(), b"new");
-            }
-            None => {
-                let path = expected.display().to_string();
-                let message = t("cli.member.attachment_exists", &[("path", &path)]);
-                refused(&output, &message);
-            }
-        }
-    }
-    assert_eq!(std::fs::read(&expected).unwrap(), b"png");
-    assert!(!root.join("fixture.png").exists());
-}
-
-fn t(key: &str, args: &[(&str, &str)]) -> String {
-    gb_server::i18n::t("en", key, args)
-}
-
-/// The CLI failed with only `message` and wrote nothing to stdout.
-fn refused(output: &std::process::Output, message: &str) {
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert!(output.stdout.is_empty());
-    assert_eq!(
-        String::from_utf8_lossy(&output.stderr),
-        format!("Error: {message}\n")
-    );
-}
-
-/// `guildbotics member <arguments>` run in `cwd`, where the peer plans a
-/// download and replies with `bytes` and its `download` metadata.
-async fn member_download(
-    peer: &CliPeer,
-    cwd: &Path,
-    workspace: &Path,
-    arguments: &[&str],
-    download: Value,
-    bytes: &[u8],
-) -> std::process::Output {
-    let mut cli = peer_cli(workspace.parent().unwrap(), arguments);
-    cli.current_dir(cwd)
-        .env("LANGUAGE", "en")
-        .env("GUILDBOTICS_WORKSPACE_ROOT", workspace);
-    let child = tokio::spawn(async move { cli.output().await.unwrap() });
-    peer.prove().await;
-    let (socket, _) = peer.authorized("GET", "member/redaction-keys").await;
-    CliPeer::respond(socket, "200 OK", r#"["DATABASE_URL"]"#).await;
-    let (socket, _) = peer.authorized("POST", "member/plan").await;
-    let plan =
-        member_plan(json!({"download":true,"arguments":&arguments[1..],"output_format":"json"}));
-    CliPeer::respond(socket, "200 OK", &plan).await;
-    let (socket, request) = peer.authorized("POST", "member/run").await;
-    let forwarded = [&arguments[1..], &["--format", "json"]].concat();
-    assert_eq!(request["arguments"], json!(forwarded));
-    let reply =
-        json!({"exit_code":0,"stdout":"{}","stderr":"","size":bytes.len(),"download":download});
-    let mut body = format!("{reply}\n").into_bytes();
-    body.extend_from_slice(bytes);
-    CliPeer::respond(socket, "200 OK", body).await;
-    tokio::time::timeout(Duration::from_secs(10), child)
-        .await
-        .unwrap()
-        .unwrap()
-}
-
-/// A ZIP archive of files with `details` and directories (names ending in `/`).
-fn archive(names: &[&str]) -> Vec<u8> {
-    use std::io::Write as _;
-    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let options = zip::write::SimpleFileOptions::default();
-    for name in names {
-        if let Some(directory) = name.strip_suffix('/') {
-            zip.add_directory(directory, options).unwrap();
-        } else {
-            zip.start_file(*name, options).unwrap();
-            zip.write_all(b"details").unwrap();
-        }
-    }
-    zip.finish().unwrap().into_inner()
-}
-
-/// Every path under `root` except the CLI's own home.
-fn tree(root: &Path) -> std::collections::BTreeSet<PathBuf> {
-    let mut found = std::collections::BTreeSet::new();
-    let mut pending = vec![root.to_path_buf()];
-    while let Some(directory) = pending.pop() {
-        for entry in std::fs::read_dir(directory).unwrap() {
-            let path = entry.unwrap().path();
-            if path == root.join("home") {
-                continue;
-            }
-            if path.is_dir() && !path.is_symlink() {
-                pending.push(path.clone());
-            }
-            found.insert(path);
-        }
-    }
-    found
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn member_artifact_download_writes_only_inside_the_destination_and_refuses_unsafe_archives() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
-    let workspace = peer_workspace(&root);
-    let peer = CliPeer::bind(&root).await;
-    let download = async |destination: &str, bytes: &[u8]| {
-        let arguments = [
-            "member",
-            "pr",
-            "artifact",
-            "download",
-            "--url",
-            "https://code.invalid/acme/demo/pull/1",
-            "--name",
-            "report",
-            "--dest",
-            destination,
-        ];
-        let metadata = json!({"destination":destination,"attachment":[]});
-        member_download(&peer, &root, &workspace, &arguments, metadata, bytes).await
-    };
-    let out = root.join("out");
-    let outside = root.join("outside");
-    std::fs::create_dir_all(out.join("real")).unwrap();
-    std::fs::create_dir(&outside).unwrap();
-    // A link already in the destination may lead elsewhere inside it.
-    std::os::unix::fs::symlink(out.join("real"), out.join("inner")).unwrap();
-    let names = [
-        "report.md",
-        "nested/log.txt",
-        "empty/",
-        "inner/file",
-        "logs/12:00:00.txt",
-    ];
-    let output = download("out", &archive(&names)).await;
-    assert!(output.status.success(), "{output:?}");
-    let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(receipt["destination"], json!(out));
-    let files = names
-        .iter()
-        .filter(|name| !name.ends_with('/'))
-        .map(|name| out.join(name))
-        .collect::<Vec<_>>();
-    assert_eq!(receipt["files"], json!(files));
-    for file in files.iter().chain([&out.join("real/file")]) {
-        assert_eq!(std::fs::read(file).unwrap(), b"details");
-    }
-    assert!(out.join("empty").is_dir());
-
-    let path = |name: &str| t("cli.member.artifact_path", &[("path", name)]);
-    let absolute = root.join("absolute");
-    let absolute = absolute.to_str().unwrap();
-    let mut symlink = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    symlink
-        .add_symlink(
-            "link",
-            "../escape",
-            zip::write::SimpleFileOptions::default(),
-        )
-        .unwrap();
-    let symlink = symlink.finish().unwrap().into_inner();
-    // The declared expanded size is checked before anything is written.
-    let mut large = archive(&["report"]);
-    let header = large.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
-    let limit = 100 * 1024 * 1024;
-    large[header + 24..header + 28].copy_from_slice(&(limit + 1u32).to_le_bytes());
-    // The ZIP library's index keeps one of two equal names; the headers keep both.
-    let mut duplicate = archive(&["one", "two"]);
-    for i in 0..duplicate.len() - 2 {
-        if &duplicate[i..i + 3] == b"two" {
-            duplicate[i..i + 3].copy_from_slice(b"one");
-        }
-    }
-    let mut corrupt = archive(&["file"]);
-    let data = zip::ZipArchive::new(std::io::Cursor::new(&corrupt))
-        .unwrap()
-        .by_index(0)
-        .unwrap()
-        .data_start()
-        .unwrap();
-    corrupt[data as usize] ^= 0xff;
-    let fresh = root.join("fresh");
-    let inner = root.join("fresh/./a").display().to_string();
-    let existing = out.join("report.md").display().to_string();
-    let invalid = t("cli.member.artifact_invalid", &[]);
-    std::fs::create_dir(root.join("linked")).unwrap();
-    std::os::unix::fs::symlink(&outside, root.join("linked/link")).unwrap();
-    for (destination, bytes, message) in [
-        ("fresh", archive(&["../escape"]), path("../escape")),
-        ("fresh", archive(&[absolute]), path(absolute)),
-        (
-            "fresh",
-            archive(&["a/../../escape"]),
-            path("a/../../escape"),
-        ),
-        (
-            "fresh",
-            archive(&["a\\..\\..\\escape"]),
-            path("a\\..\\..\\escape"),
-        ),
-        ("fresh", archive(&["."]), path(".")),
-        ("fresh", archive(&["a\0b"]), path("a\0b")),
-        ("linked", archive(&["link/file"]), path("link/file")),
-        (
-            "fresh",
-            symlink,
-            t("cli.member.artifact_symlink", &[("path", "link")]),
-        ),
-        (
-            "fresh",
-            large,
-            t(
-                "cli.member.artifact_too_large",
-                &[
-                    ("size", &(limit + 1).to_string()),
-                    ("limit", &limit.to_string()),
-                ],
-            ),
-        ),
-        (
-            "fresh",
-            duplicate,
-            t("cli.member.artifact_duplicate", &[("path", "one")]),
-        ),
-        (
-            "fresh",
-            archive(&["a", "./a"]),
-            t("cli.member.artifact_duplicate", &[("path", &inner)]),
-        ),
-        (
-            "out",
-            archive(&names),
-            t("cli.member.artifact_exists", &[("path", &existing)]),
-        ),
-        ("fresh", b"not a zip".to_vec(), invalid.clone()),
-        // Corrupt data is found while reading it.
-        ("fresh", corrupt, invalid.clone()),
-    ] {
-        let before = tree(&root);
-        let output = download(destination, &bytes).await;
-        refused(&output, &message);
-        let mut after = tree(&root);
-        // The archive is checked before the destination is created, except
-        // that corrupt data is only found while reading it.
-        if after.remove(&fresh) {
-            assert_eq!(std::fs::read_dir(&fresh).unwrap().count(), 0, "{message}");
-            std::fs::remove_dir(&fresh).unwrap();
-        }
-        assert_eq!(after, before, "{message}");
-    }
-    assert_eq!(std::fs::read(out.join("report.md")).unwrap(), b"details");
+    assert_eq!(std::fs::read(expected).unwrap(), b"png");
 }
 
 fn member_plan(plan: Value) -> String {

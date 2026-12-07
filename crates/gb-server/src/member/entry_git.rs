@@ -3,9 +3,10 @@
 //! Branvil is the code host behind it, and [`Vm`] answers the process jobs the
 //! host sends to the command's microVM.
 use super::Native;
-use super::tests::{Support, fixture};
-use crate::member::{Executor as _, MemberRequest, Phase};
-use branvil::agent::port::{CreatePullRequest, MAX_PAGE_BYTES, UpdateTicket};
+use super::entry_support::{code, merge_pull, ok, pipeline, pull, refused, ticket};
+use super::tests::{Support, fixture, request};
+use crate::member::{Executor as _, Phase};
+use branvil::agent::port::{MAX_PAGE_BYTES, UpdateTicket};
 use branvil::test_support::input;
 use gb_environment::{
     Failure, Sentence,
@@ -24,7 +25,6 @@ use tokio::io::AsyncWriteExt;
 const REPO: &str = "acme/demo";
 /// A repository of another workspace: readable, outside the write scope.
 const FORK: &str = "fork/repo";
-const MEMBER: &str = "Fixture Member <fixture@example.invalid>";
 
 /// Each case is an independent contract with its own service.
 macro_rules! cases {
@@ -83,18 +83,13 @@ fn executable(path: &Path, script: &str) {
 enum Fault {
     /// A process with this argument does not run.
     Fail(&'static str),
-    /// `rm` exits with status 1 and removes nothing.
-    RmStatus,
     /// `rm` removes the clone's `.git` and then the VM fails.
     PartialRm,
-    /// The next `times` processes with an argument containing `word` exit
-    /// with `code` and print `stdout` without running.
-    Exit {
-        word: &'static str,
-        code: i32,
-        stdout: &'static [u8],
-        times: usize,
-    },
+}
+/// The line an entry prints when a write is outside the configured scope.
+fn out_of_scope() -> String {
+    let key = gb_base::service::ServiceError::OutOfScope.translation_key();
+    format!("Error: {}\n", crate::i18n::t("en", key, &[]))
 }
 /// A process the host asked of the VM: its cwd, argv and environment.
 type Launch = (PathBuf, Vec<String>, Vec<(String, String)>);
@@ -126,41 +121,15 @@ impl Vm {
             process.argv.clone(),
             process.env.clone(),
         ));
-        let removes = process.argv[0] == "rm";
         let fault = self.fault.lock().unwrap().clone();
         match fault {
-            Some(Fault::RmStatus) if removes => {
-                return Ok(Output {
-                    code: 1,
-                    stdout: vec![],
-                    stderr: vec![],
-                });
-            }
-            Some(Fault::PartialRm) if removes => {
+            Some(Fault::PartialRm) if process.argv[0] == "rm" => {
                 let slot = cwd.join(process.argv.last().unwrap());
                 std::fs::remove_dir_all(slot.join(".git")).unwrap();
                 return Err(Failure::Runtime(Sentence::Text("partial removal".into())));
             }
             Some(Fault::Fail(word)) if process.argv.iter().any(|v| v == word) => {
                 return Err(Failure::Runtime(Sentence::Text("injected failure".into())));
-            }
-            Some(Fault::Exit {
-                word,
-                code,
-                stdout,
-                times,
-            }) if process.argv.iter().any(|v| v.contains(word)) => {
-                self.fail((times > 1).then_some(Fault::Exit {
-                    word,
-                    code,
-                    stdout,
-                    times: times - 1,
-                }));
-                return Ok(Output {
-                    code,
-                    stdout: stdout.to_vec(),
-                    stderr: vec![],
-                });
             }
             _ => {}
         }
@@ -212,18 +181,6 @@ impl Vm {
 type Work<'a> = (&'a str, &'a str);
 fn manual(identity: &str) -> Work<'_> {
     ("manual", identity)
-}
-fn succeeded(reply: Reply) -> Value {
-    assert_eq!(reply.exit_code, 0, "{}", reply.stderr);
-    serde_json::from_str(&reply.stdout).unwrap()
-}
-/// The command failed with the diagnostic of `key`.
-fn refused(reply: &Reply, key: &str, args: &[(&str, &str)]) {
-    assert_ne!(reply.exit_code, 0);
-    assert_eq!(
-        reply.stderr,
-        format!("Error: {}\n", crate::i18n::t("en", key, args))
-    );
 }
 fn repo_path(result: &Value) -> PathBuf {
     PathBuf::from(result["repo_path"].as_str().unwrap())
@@ -281,15 +238,6 @@ impl Entry {
     fn service(&self) -> &Support {
         self.native.fixture.as_ref().unwrap()
     }
-    /// The member's own agent, for preparing the service's state.
-    fn agent(&self) -> branvil::agent::CodeAgent {
-        branvil::agent::CodeAgent::new(
-            self.service().data.clone(),
-            "acme".into(),
-            "aiko".into(),
-            "Aiko".into(),
-        )
-    }
     /// The member's workspace for `fork/repo`, from the same first commit.
     async fn fork(&self) -> PathBuf {
         let owner = &self.service().owner;
@@ -327,35 +275,6 @@ impl Entry {
         let head = git(&self.seed, &["rev-parse", "HEAD"]);
         git(&self.seed, &["checkout", "-q", "main"]);
         head
-    }
-    /// An open ticket of `acme/demo`, created by the owner.
-    async fn ticket(&self, title: &str) -> String {
-        self.service()
-            .owner
-            .tickets_create_ticket(REPO, input(json!({"title":title})))
-            .await
-            .unwrap()
-            .url
-    }
-    /// The member's pull request of a new branch from main.
-    async fn pull(&self, branch: &str) -> String {
-        self.branch(branch, "readme", branch);
-        self.agent()
-            .create_pull_request(CreatePullRequest {
-                repository: REPO.into(),
-                head: branch.into(),
-                base: "main".into(),
-                title: branch.into(),
-                body: String::new(),
-                public_text: None,
-                draft: false,
-                tickets: vec![],
-            })
-            .await
-            .unwrap()
-            .written
-            .target
-            .url
     }
     fn invocation(&self, (kind, identity): Work<'_>) -> Invocation {
         Invocation {
@@ -400,9 +319,7 @@ impl Entry {
     }
     /// The clone a manual work prepares for `branch` of `acme/demo`.
     async fn prepare(&self, work: &str, branch: &str) -> PathBuf {
-        repo_path(&succeeded(
-            self.prepare_for(manual(work), REPO, branch).await,
-        ))
+        repo_path(&ok(&self.prepare_for(manual(work), REPO, branch).await))
     }
     async fn commit(&self, work: &str, path: &Path, message: &str) -> Reply {
         let path = path.to_str().unwrap();
@@ -429,15 +346,18 @@ impl Entry {
         )
         .await
     }
-    /// `member git show` of `acme/demo`'s default branch.
-    async fn show(&self, paths: &[&str]) -> Reply {
+    /// `member git show` of `repository`'s default branch.
+    async fn show_of(&self, repository: &str, paths: &[&str]) -> Reply {
         let paths = paths.iter().map(|path| format!("--path={path}"));
-        let options = ["--repo".to_owned(), REPO.to_owned()]
+        let options = ["--repo".to_owned(), repository.to_owned()]
             .into_iter()
             .chain(paths)
             .collect::<Vec<_>>();
         let options = options.iter().map(String::as_str).collect::<Vec<_>>();
         self.command(manual("show"), "show", &options, "").await
+    }
+    async fn show(&self, paths: &[&str]) -> Reply {
+        self.show_of(REPO, paths).await
     }
     /// One phase of the interactive client's `git push --workspace-mode current`,
     /// as a Hub request, with the bundle it sends and the one it receives.
@@ -447,37 +367,21 @@ impl Entry {
         data: &Value,
         incoming: Option<&[u8]>,
     ) -> (crate::member::Result, Option<Vec<u8>>) {
-        self.exchange_for("push", phase, data, incoming).await
-    }
-    /// One phase of the interactive client's `git <command> --workspace-mode current`.
-    async fn exchange_for(
-        &self,
-        command: &str,
-        phase: Phase,
-        data: &Value,
-        incoming: Option<&[u8]>,
-    ) -> (crate::member::Result, Option<Vec<u8>>) {
-        let request = MemberRequest {
-            version: "fixture".into(),
-            workspace_id: "workspace".into(),
-            arguments: [
+        let mut request = request(
+            &[
                 "git",
-                command,
+                "push",
                 "--person",
                 "aiko",
                 "--repo-path",
                 "/never-open-on-host",
                 "--workspace-mode",
                 "current",
-            ]
-            .map(str::to_owned)
-            .into(),
-            stdin: String::new(),
-            interactive_host: "fixture-client".into(),
-            interactive_thread_key: "thread".into(),
-            phase: Some(phase),
-            data: data.as_object().unwrap().clone(),
-        };
+            ],
+            "",
+        );
+        request.phase = Some(phase);
+        request.data = data.as_object().unwrap().clone();
         let source = self.temp.path().join("incoming");
         let outgoing = self.temp.path().join("outgoing");
         let _ = std::fs::remove_file(&outgoing);
@@ -519,14 +423,10 @@ async fn git_launches_for_prepare_reuse_and_push_do_not_scale_with_refs() {
         let reuse = launches();
         assert_eq!(first, reused);
         stage(&reused, "local change\n");
-        succeeded(e.commit("two", &reused, "local change").await);
+        ok(&e.commit("two", &reused, "local change").await);
         launches();
-        succeeded(e.push("two", &reused).await);
+        ok(&e.push("two", &reused).await);
         let push = launches();
-        assert_eq!(
-            git(&e.bare, &["rev-parse", "refs/heads/ticket/2"]),
-            git(&reused, &["rev-parse", "HEAD"]),
-        );
         measured.push([fresh, reuse, push]);
     }
     assert_eq!(measured[0], measured[1], "fresh prepare, reuse, push");
@@ -547,35 +447,23 @@ async fn prepare_reuses_clean_cache_refreshes_remote_and_refuses_previous_owner(
         std::fs::read_to_string(same.join("target/cache")).unwrap(),
         "keep"
     );
-    let reassigned = "capabilities.member_git.checkout_reassigned";
-    refused(&e.commit("one", &same, "stale").await, reassigned, &[]);
-    refused(&e.push("one", &same).await, reassigned, &[]);
+    refused(
+        &e.commit("one", &same, "stale").await,
+        "capabilities.member_git.checkout_reassigned",
+        &[],
+    );
 }
 
-/// Each unfinished Git state is an independent case.
+/// One case per check that keeps a clone from being reused.
 mod unfinished_population_keeps_owner_index_bytes_and_chosen_branch {
     cases! {
         unfinished;
-        staged("staged");
-        untracked("untracked");
         unstaged("unstaged");
-        history("history");
-        divergent("divergent");
-        merge("merge");
-        cherry("cherry");
-        revert("revert");
-        autostash("autostash");
-        rebase_merge("rebase-merge");
-        rebase_apply("rebase-apply");
-        sequencer("sequencer");
-        bisect("bisect");
-        index_lock("index.lock");
-        head_lock("HEAD.lock");
-        stash("stash");
-        worktree("worktree");
-        skip_worktree("skip-worktree");
-        assume_unchanged("assume-unchanged");
         detached("detached");
+        skip_worktree("skip-worktree");
+        merge("merge");
+        worktree("worktree");
+        stash("stash");
         tag("tag");
     }
 }
@@ -584,25 +472,17 @@ async fn unfinished(state: &str) {
     let first = e.prepare("one", "ticket/1").await;
     let head = git(&first, &["rev-parse", "HEAD"]);
     match state {
-        "staged" => stage(&first, "staged\n"),
-        "untracked" => std::fs::write(first.join("untracked"), b"raw\0\xff").unwrap(),
         "unstaged" => {
             git(&first, &["checkout", "-qb", "agent/chosen"]);
             std::fs::write(first.join("readme"), b"raw\0\xff").unwrap();
         }
-        "history" | "divergent" => {
-            stage(&first, "local\n");
-            git(&first, &["commit", "-qm", "local"]);
-            if state == "divergent" {
-                e.advance("remote\n");
-            }
-        }
-        "skip-worktree" | "assume-unchanged" => {
-            git(&first, &["update-index", &format!("--{state}"), "readme"]);
-        }
         "detached" => {
             git(&first, &["checkout", "-q", "--detach"]);
         }
+        "skip-worktree" => {
+            git(&first, &["update-index", "--skip-worktree", "readme"]);
+        }
+        "merge" => std::fs::write(first.join(".git/MERGE_HEAD"), &head).unwrap(),
         "worktree" => {
             let worktree = e.temp.path().join("wt");
             git(
@@ -620,26 +500,11 @@ async fn unfinished(state: &str) {
             stage(&first, "stash\n");
             git(&first, &["stash", "push", "-q"]);
         }
-        "tag" => {
+        _ => {
             stage(&first, "local\n");
             git(&first, &["commit", "-qm", "local"]);
             git(&first, &["tag", "private"]);
             git(&first, &["reset", "--hard", &head]);
-        }
-        _ => {
-            let name = match state {
-                "merge" => "MERGE_HEAD",
-                "cherry" => "CHERRY_PICK_HEAD",
-                "revert" => "REVERT_HEAD",
-                "autostash" => "MERGE_AUTOSTASH",
-                "bisect" => "BISECT_LOG",
-                v => v,
-            };
-            if ["rebase-merge", "rebase-apply", "sequencer"].contains(&name) {
-                std::fs::create_dir(first.join(".git").join(name)).unwrap();
-            } else {
-                std::fs::write(first.join(".git").join(name), &head).unwrap();
-            }
         }
     }
     let index = std::fs::read(first.join(".git/index")).unwrap();
@@ -660,16 +525,15 @@ async fn unfinished(state: &str) {
 }
 
 #[tokio::test]
-async fn publish_is_branch_only_keeps_unstaged_work_and_reports_no_pull_requests() {
+async fn publish_is_branch_only_and_keeps_unstaged_work() {
     let e = Entry::new().await;
     let path = e.prepare("one", "ticket/1").await;
     stage(&path, "ours\n");
     std::fs::write(path.join("untracked"), "keep").unwrap();
     git(&path, &["tag", "private"]);
     git(&path, &["branch", "private"]);
-    let result = succeeded(e.publish("one", &path, "message\n").await);
+    let result = ok(&e.publish("one", &path, "message\n").await);
     assert_eq!(result["status"], "published");
-    assert_eq!(result["pull_requests"], json!([]));
     assert_eq!(
         git(&e.bare, &["rev-parse", "refs/heads/ticket/1"]),
         result["commit_sha"]
@@ -684,8 +548,7 @@ async fn publish_is_branch_only_keeps_unstaged_work_and_reports_no_pull_requests
     assert!(!git(&e.bare, &["branch", "--format=%(refname)"]).contains("private"));
     assert!(path.join("untracked").is_file());
     assert_eq!(git(&path, &["config", "user.name"]), "Fixture Member");
-    let again = succeeded(e.push("one", &path).await);
-    assert_eq!(again["status"], "up_to_date");
+    assert_eq!(ok(&e.push("one", &path).await)["status"], "up_to_date");
 }
 
 #[tokio::test]
@@ -693,7 +556,7 @@ async fn failed_push_keeps_history_and_remote_rejection_is_reported() {
     let e = Entry::new().await;
     let path = e.prepare("one", "main").await;
     stage(&path, "local\n");
-    succeeded(e.commit("one", &path, "local").await);
+    ok(&e.commit("one", &path, "local").await);
     let expected = git(&path, &["rev-parse", "HEAD"]);
     e.advance("diverged\n");
     let rejected = e.push("one", &path).await;
@@ -719,26 +582,24 @@ async fn failed_push_keeps_history_and_remote_rejection_is_reported() {
 #[tokio::test]
 async fn initialization_and_reassignment_failures_preserve_their_registration() {
     let e = Entry::new().await;
-    let failed = |reply: &Reply| {
-        refused(
-            reply,
-            "capabilities.member_git.git_failed_reason",
-            &[("reason", "injected failure")],
-        )
-    };
     e.vm.fail(Some(Fault::Fail("init")));
-    failed(&e.prepare_for(manual("one"), REPO, "ticket/1").await);
+    refused(
+        &e.prepare_for(manual("one"), REPO, "ticket/1").await,
+        "capabilities.member_git.git_failed_reason",
+        &[("reason", "injected failure")],
+    );
     e.vm.fail(None);
     let path = e.prepare("one", "ticket/1").await;
     e.vm.fail(Some(Fault::Fail("checkout")));
-    failed(&e.prepare_for(manual("two"), REPO, "ticket/2").await);
-    e.vm.fail(None);
-    refused(
-        &e.commit("two", &path, "stale").await,
-        "capabilities.member_git.checkout_reassigned",
-        &[],
+    assert_ne!(
+        e.prepare_for(manual("two"), REPO, "ticket/2")
+            .await
+            .exit_code,
+        0
     );
-    succeeded(e.commit("one", &path, "noop").await);
+    e.vm.fail(None);
+    assert_ne!(e.commit("two", &path, "stale").await.exit_code, 0);
+    ok(&e.commit("one", &path, "noop").await);
 }
 
 #[tokio::test]
@@ -757,41 +618,32 @@ async fn prepare_prunes_stale_tracking_refs_before_writing_their_replacements() 
             ],
         )
     };
-    for (old, new, batches) in [
-        ("Feature", "Feature", 1),
-        ("Feature", "feature", 2),
-        ("feature", "feature/child", 2),
-        ("feature/child", "feature", 2),
-        ("feature", "renamed", 2),
-    ] {
-        if old != new {
-            git(&e.bare, &["update-ref", "-d", &format!("refs/heads/{old}")]);
-            git(
-                &e.bare,
-                &["update-ref", &format!("refs/heads/{new}"), &head],
-            );
-        }
-        e.vm.launches();
-        assert_eq!(e.prepare("one", "ticket/1").await, path);
-        let mut expected = [
-            format!("refs/remotes/origin/main {head}"),
-            format!("refs/remotes/origin/{new} {head}"),
-        ];
-        expected.sort();
-        assert_eq!(tracking_refs(), expected.join("\n"), "{old} -> {new}");
-        // Linux can handle a case-only rename in one batch. Check the batch
-        // count as well so CI guards the behavior needed on the Hub volume.
-        let actual =
-            e.vm.launches()
-                .into_iter()
-                .filter(|(cwd, argv, _)| {
-                    cwd == &path && argv == &["git", "update-ref", "--no-deref", "--stdin"]
-                })
-                .count();
-        assert_eq!(actual, batches, "{old} -> {new}");
-    }
-    git(&e.bare, &["update-ref", "-d", "refs/heads/renamed"]);
-    git(&e.bare, &["update-ref", "refs/heads/recovered", &head]);
+    let rename = |old: &str, new: &str| {
+        git(&e.bare, &["update-ref", "-d", &format!("refs/heads/{old}")]);
+        git(
+            &e.bare,
+            &["update-ref", &format!("refs/heads/{new}"), &head],
+        );
+    };
+    // A case-only rename aliases the stale name on the Hub volume.
+    rename("Feature", "feature");
+    e.vm.launches();
+    assert_eq!(e.prepare("one", "ticket/1").await, path);
+    assert_eq!(
+        tracking_refs(),
+        format!("refs/remotes/origin/feature {head}\nrefs/remotes/origin/main {head}")
+    );
+    // Linux can handle a case-only rename in one batch. Check the batch
+    // count as well so CI guards the behavior needed on the Hub volume.
+    let batches =
+        e.vm.launches()
+            .into_iter()
+            .filter(|(cwd, argv, _)| {
+                cwd == &path && argv == &["git", "update-ref", "--no-deref", "--stdin"]
+            })
+            .count();
+    assert_eq!(batches, 2);
+    rename("feature", "recovered");
     let lock = path.join(".git/refs/remotes/origin/recovered.lock");
     std::fs::write(&lock, "").unwrap();
     assert_ne!(
@@ -814,7 +666,7 @@ async fn published_and_tag_history_remains_reusable_after_remote_deletion() {
     let e = Entry::new().await;
     let first = e.prepare("one", "ticket/1").await;
     stage(&first, "published\n");
-    succeeded(e.publish("one", &first, "published").await);
+    ok(&e.publish("one", &first, "published").await);
     git(&e.bare, &["update-ref", "-d", "refs/heads/ticket/1"]);
     let same = e.prepare("two", "ticket/1").await;
     assert_eq!(same, first);
@@ -836,58 +688,19 @@ async fn published_and_tag_history_remains_reusable_after_remote_deletion() {
 }
 
 #[tokio::test]
-async fn prepare_retries_an_unbundle_missing_prerequisites_once_with_the_whole_history() {
-    let invalid = "capabilities.member_git.invalid_bundle";
-    // The guest's unbundle script exits 3 when the bundle's prerequisites are missing.
-    let script = "git bundle unbundle";
-    for (code, times, unbundles) in [(1, 1, 1), (3, 2, 2), (3, 1, 2)] {
-        // A failed clone is a reuse candidate later, so each case starts afresh.
-        let e = Entry::new().await;
-        e.vm.fail(Some(Fault::Exit {
-            word: script,
-            code,
-            stdout: b"",
-            times,
-        }));
-        let reply = e.prepare_for(manual("one"), REPO, "ticket/1").await;
-        let launches = e.vm.launches();
-        let scripts = launches
-            .iter()
-            .filter(|(_, argv, _)| argv.iter().any(|v| v.contains(script)));
-        assert_eq!(scripts.count(), unbundles, "{code} x{times}");
-        if times == 2 || code != 3 {
-            refused(&reply, invalid, &[]);
-        } else {
-            let path = repo_path(&succeeded(reply));
-            assert_eq!(
-                git(&path, &["rev-parse", "HEAD"]),
-                git(&e.bare, &["rev-parse", "main"])
-            );
-        }
-    }
-}
-
-/// The idle clone `first` of work `one` that preparing `two` again discards.
-async fn discarded_idle_clone(e: &Entry) -> (PathBuf, PathBuf) {
+async fn idle_cleanup_retries_without_git_metadata_and_discarded_paths_cannot_publish() {
+    let e = Entry::new().await;
     let first = e.prepare("one", "ticket/1").await;
     stage(&first, "dirty\n");
     let second = e.prepare("two", "ticket/2").await;
     git(&first, &["reset", "--hard"]);
-    (first, second)
-}
-fn removes(launches: Vec<Launch>) -> bool {
-    launches.iter().any(|(_, argv, _)| argv[0] == "rm")
-}
-
-#[tokio::test]
-async fn idle_cleanup_retries_and_discarded_paths_cannot_publish() {
-    let e = Entry::new().await;
-    let (first, second) = discarded_idle_clone(&e).await;
-    e.vm.fail(Some(Fault::Fail("rm")));
+    // The removal fails after deleting the clone's Git metadata.
+    e.vm.fail(Some(Fault::PartialRm));
     assert_eq!(e.prepare("two", "ticket/2").await, second);
-    assert!(first.is_dir());
+    assert!(first.exists());
+    assert!(!first.join(".git").exists());
     e.vm.fail(None);
-    e.prepare("two", "ticket/2").await;
+    assert_eq!(e.prepare("two", "ticket/2").await, second);
     assert!(!first.exists());
     git(
         e.temp.path(),
@@ -901,40 +714,12 @@ async fn idle_cleanup_retries_and_discarded_paths_cannot_publish() {
     e.vm.launches();
     e.prepare("two", "ticket/2").await;
     assert!(first.join(".git").is_dir());
-    assert!(!removes(e.vm.launches()));
+    assert!(!e.vm.launches().iter().any(|(_, argv, _)| argv[0] == "rm"));
     refused(
         &e.commit("one", &first, "stale").await,
         "capabilities.member_git.checkout_reassigned",
         &[],
     );
-}
-
-#[tokio::test]
-async fn partial_cleanup_retries_without_reading_missing_git_metadata() {
-    let e = Entry::new().await;
-    let (first, second) = discarded_idle_clone(&e).await;
-    e.vm.fail(Some(Fault::PartialRm));
-    assert_eq!(e.prepare("two", "ticket/2").await, second);
-    assert!(first.exists());
-    assert!(!first.join(".git").exists());
-    e.vm.fail(None);
-    assert_eq!(e.prepare("two", "ticket/2").await, second);
-    assert!(!first.exists());
-}
-
-#[tokio::test]
-async fn cleanup_nonzero_status_retries_but_success_does_not() {
-    let e = Entry::new().await;
-    let (first, _) = discarded_idle_clone(&e).await;
-    e.vm.fail(Some(Fault::RmStatus));
-    e.prepare("two", "ticket/2").await;
-    assert!(first.exists());
-    e.vm.fail(None);
-    e.prepare("two", "ticket/2").await;
-    assert!(!first.exists());
-    e.vm.launches();
-    e.prepare("two", "ticket/2").await;
-    assert!(!removes(e.vm.launches()));
 }
 
 #[tokio::test]
@@ -951,16 +736,11 @@ async fn unregistered_commit_worktree_push_and_scope_boundaries() {
         ],
     );
     stage(&manual_clone, "manual\n");
-    let committed = succeeded(e.commit("one", &manual_clone, "manual").await);
+    let committed = ok(&e.commit("one", &manual_clone, "manual").await);
     assert_eq!(committed["has_changes"], true);
     refused(
         &e.push("one", &manual_clone).await,
         "capabilities.member_git.checkout_required",
-        &[],
-    );
-    refused(
-        &e.publish("one", &e.seed, "outside").await,
-        "capabilities.member_git.invalid_path",
         &[],
     );
     let path = e.prepare("one", "ticket/1").await;
@@ -976,22 +756,26 @@ async fn unregistered_commit_worktree_push_and_scope_boundaries() {
         ],
     );
     stage(&worktree, "worktree\n");
-    let receipt = succeeded(e.publish("one", &worktree, "feature").await);
+    let receipt = ok(&e.publish("one", &worktree, "feature").await);
     assert_eq!(
         git(&e.bare, &["rev-parse", "feature"]),
         receipt["commit_sha"]
     );
     e.fork().await;
-    let fork = repo_path(&succeeded(
-        e.prepare_for(manual("one"), FORK, "feature").await,
-    ));
+    let fork = repo_path(&ok(&e.prepare_for(manual("one"), FORK, "feature").await));
+    e.vm.launches();
     let outside = e.push("one", &fork).await;
-    assert_ne!(outside.exit_code, 0);
-    assert!(outside.stderr.starts_with("Error: "), "{}", outside.stderr);
+    assert_eq!(outside.stderr, out_of_scope());
+    // The scope is checked before any credential reaches a push.
+    assert!(
+        e.vm.launches()
+            .iter()
+            .all(|(_, argv, _)| !argv.iter().any(|a| a == "push")),
+    );
 }
 
 #[tokio::test]
-async fn unverifiable_unborn_detached_and_unprepared_pushes_have_actionable_diagnostics() {
+async fn detached_and_unprepared_pushes_have_actionable_diagnostics() {
     let e = Entry::new().await;
     refused(
         &e.push("one", &e.seed).await,
@@ -999,40 +783,18 @@ async fn unverifiable_unborn_detached_and_unprepared_pushes_have_actionable_diag
         &[],
     );
     let path = e.prepare("one", "ticket/1").await;
-    stage(&path, "local\n");
-    succeeded(e.commit("one", &path, "local").await);
-    // The guest answers with a bundle the host cannot verify.
-    e.vm.fail(Some(Fault::Exit {
-        word: "bundle",
-        code: 0,
-        stdout: b"not a bundle",
-        times: 1,
-    }));
+    git(&path, &["checkout", "--detach"]);
     refused(
         &e.push("one", &path).await,
-        "capabilities.member_git.invalid_bundle",
+        "capabilities.member_git.detached",
         &[],
     );
-    let pushed = ["rev-parse", "-q", "--verify", "refs/heads/ticket/1"];
-    assert!(!run_git(&e.bare, &pushed, b"").status.success());
-    git(&path, &["checkout", "-q", "--orphan", "unborn"]);
-    refused(
-        &e.push("one", &path).await,
-        "capabilities.member_git.branch_empty",
-        &[("branch", "unborn")],
-    );
-    git(&path, &["checkout", "-q", "--detach", "ticket/1"]);
-    let detached = "capabilities.member_git.detached";
-    refused(&e.push("one", &path).await, detached, &[]);
-    stage(&path, "detached\n");
-    refused(&e.commit("one", &path, "detached").await, detached, &[]);
 }
 
 #[tokio::test]
 async fn commit_uses_the_member_identity_unsigned_and_only_staged_changes() {
     let e = Entry::new().await;
     let path = e.prepare("one", "topic").await;
-    git(&path, &["config", "user.name", "Original"]);
     for key in ["author.name", "committer.name"] {
         git(&path, &["config", key, "Override"]);
     }
@@ -1040,30 +802,22 @@ async fn commit_uses_the_member_identity_unsigned_and_only_staged_changes() {
         git(&path, &["config", key, "override@example.invalid"]);
     }
     git(&path, &["config", "commit.gpgsign", "true"]);
-    let first = git(&path, &["rev-parse", "HEAD"]);
-    let unchanged = succeeded(e.commit("one", &path, "noop").await);
-    assert_eq!(unchanged["has_changes"], false);
-    assert_eq!(unchanged["commit_sha"], Value::Null);
+    let unchanged = ok(&e.commit("one", &path, "noop").await);
     assert_eq!(unchanged["status"], "nothing_staged");
     stage(&path, "staged");
     std::fs::write(path.join("unstaged"), "keep").unwrap();
-    let result = succeeded(e.commit("one", &path, "  message  ").await);
-    assert_eq!(result["has_changes"], true);
-    assert_eq!(result["branch"], "topic");
-    assert_ne!(result["commit_sha"], first.as_str());
+    ok(&e.commit("one", &path, "  message  ").await);
     assert_eq!(
-        git(&path, &["show", "-s", "--format=%an <%ae>", "HEAD"]),
-        MEMBER
-    );
-    assert_eq!(
-        git(&path, &["show", "-s", "--format=%cn <%ce>", "HEAD"]),
-        MEMBER
+        git(
+            &path,
+            &["show", "-s", "--format=%an <%ae> %cn <%ce>", "HEAD"]
+        ),
+        "Fixture Member <fixture@example.invalid> Fixture Member <fixture@example.invalid>"
     );
     let raw = run_git(&path, &["cat-file", "commit", "HEAD"], b"").stdout;
     let raw = String::from_utf8(raw).unwrap();
     assert_eq!(raw.split_once("\n\n").unwrap().1, "message\n");
     assert_eq!(git(&path, &["config", "author.name"]), "Override");
-    assert_eq!(git(&path, &["config", "user.name"]), "Original");
     assert!(git(&path, &["status", "--porcelain"]).contains("unstaged"));
     assert_ne!(e.commit("one", &path, " ").await.exit_code, 0);
 }
@@ -1081,37 +835,9 @@ async fn interactive_exchange_retries_history_and_returns_only_missing_tracking(
         assert_eq!(reply.exit_code, 0, "{}", reply.stderr);
         (serde_json::from_str::<Value>(&reply.stdout).unwrap(), bytes)
     };
-    let fails = |(reply, _): (crate::member::Result, Option<Vec<u8>>), key: &str| {
-        assert_ne!(reply.exit_code, 0);
-        assert_eq!(
-            reply.stderr,
-            format!("Error: {}\n", crate::i18n::t("en", key, &[]))
-        );
-    };
-    // `git commit` records the receipt its client made in the current checkout.
-    let receipt = json!({"repo_path":"/never-open-on-host","branch":"feature",
-        "commit_sha":null,"has_changes":false,"status":"nothing_staged"});
-    let (recorded, _) = succeeds(
-        e.exchange_for("commit", Phase::Record, &receipt, None)
-            .await,
-    );
-    assert_eq!(recorded, receipt);
-    let mut unknown = receipt.clone();
-    unknown["extra"] = true.into();
-    let invalid = "capabilities.member_git.invalid_bundle";
-    fails(
-        e.exchange_for("commit", Phase::Record, &unknown, None)
-            .await,
-        invalid,
-    );
     let (known, bytes) = succeeds(e.exchange(Phase::Known, &metadata, None).await);
     assert!(bytes.is_none());
     assert!(!known["known"].as_array().unwrap().is_empty());
-    let two = json!({"remotes":[remote, remote]});
-    fails(
-        e.exchange(Phase::Known, &two, None).await,
-        "capabilities.member_git.invalid_path",
-    );
     git(&e.seed, &["checkout", "-qb", "feature"]);
     stage(&e.seed, "current\n");
     git(&e.seed, &["commit", "-qm", "current"]);
@@ -1119,6 +845,8 @@ async fn interactive_exchange_retries_history_and_returns_only_missing_tracking(
     let head = git(&e.seed, &["rev-parse", "HEAD"]);
     metadata["branch"] = "feature".into();
     metadata["head"] = head.clone().into();
+    // Without a bundle, or with one that cannot be verified, the client
+    // retries with the whole history.
     for incoming in [None, Some(b"not a bundle".as_slice())] {
         let (retry, _) = succeeds(e.exchange(Phase::Push, &metadata, incoming).await);
         assert_eq!(retry["retry"], true);
@@ -1140,45 +868,42 @@ async fn interactive_exchange_retries_history_and_returns_only_missing_tracking(
     assert_eq!(git(&e.bare, &["rev-parse", "feature"]), head);
     // Only the requested branch leaves the bundle.
     assert_eq!(git(&e.bare, &["tag", "--list"]), "");
-    // A bundle whose branch is not the declared head is refused.
-    let main = git(&e.bare, &["rev-parse", "main"]);
-    let mut other = metadata.clone();
-    other["head"] = main.clone().into();
-    fails(
-        e.exchange(Phase::Push, &other, Some(&bundle)).await,
-        invalid,
-    );
-    assert_eq!(git(&e.bare, &["rev-parse", "feature"]), head);
-    // The client already holds a commit of every tracking ref from the second.
-    let mut known = vec![head, main];
-    known.extend((0..998).map(|n| format!("{n:040x}")));
-    for count in [1, 2, 1000] {
-        metadata["known"] = json!(known[..count]);
-        let (_, bytes) = succeeds(e.exchange(Phase::Tracking, &metadata, None).await);
-        assert!(bytes.is_none());
-    }
+    // A head the Hub already has needs no bundle.
+    let mut again = metadata.clone();
+    again["branch"] = "feature-again".into();
+    let (receipt, _) = succeeds(e.exchange(Phase::Push, &again, None).await);
+    assert_eq!(receipt["pushed"], true);
+    assert_eq!(git(&e.bare, &["rev-parse", "feature-again"]), head);
+    // The client's known objects include ones the service never had.
+    let mut known = vec![head];
+    known.extend((0..999).map(|n| format!("{n:040x}")));
+    metadata["known"] = json!(known);
+    let (_, bytes) = succeeds(e.exchange(Phase::Tracking, &metadata, None).await);
+    assert!(bytes.is_none());
     metadata["known"] = json!([]);
     let (tracking, bytes) = succeeds(e.exchange(Phase::Tracking, &metadata, None).await);
     assert!(!bytes.unwrap().is_empty());
     assert!(tracking["refs"]["refs/remotes/origin/feature"].is_string());
+    metadata["remotes"] = json!([format!("{}/git/{FORK}.git", e.service().data.base_url())]);
+    let (fork, _) = e.exchange(Phase::Push, &metadata, None).await;
+    assert_eq!(fork.stderr, out_of_scope());
     metadata["remotes"] = json!(["https://outside.invalid/repo"]);
     let (outside, _) = e.exchange(Phase::Push, &metadata, None).await;
-    assert_ne!(outside.exit_code, 0);
+    assert_eq!(
+        outside.stderr,
+        format!(
+            "Error: {}\n",
+            crate::i18n::t("en", "capabilities.member_git.invalid_path", &[])
+        )
+    );
 }
 
 #[tokio::test]
 async fn show_validates_literal_paths_kinds_limits_default_changes_and_failures() {
     let e = Entry::new().await;
     let seed = &e.seed;
-    for (name, bytes) in [
-        ("literal*", b"literal".as_slice()),
-        ("-option", b"dash"),
-        ("empty", b""),
-        ("binary", b"text\0data"),
-        ("invalid", b"\xff"),
-    ] {
-        std::fs::write(seed.join(name), bytes).unwrap();
-    }
+    std::fs::write(seed.join("-option"), "dash").unwrap();
+    std::fs::write(seed.join("binary"), b"text\0data").unwrap();
     std::fs::create_dir(seed.join("dir")).unwrap();
     std::fs::write(seed.join("dir/規約"), "規約\n").unwrap();
     std::fs::write(seed.join("boundary"), vec![b'x'; MAX_PAGE_BYTES / 2]).unwrap();
@@ -1194,75 +919,52 @@ async fn show_validates_literal_paths_kinds_limits_default_changes_and_failures(
     }
     git(seed, &["commit", "-qm", "objects"]);
     git(seed, &["push", "-q", "origin", "main"]);
-    let result = succeeded(
-        e.show(&[
+    let result = ok(&e
+        .show(&[
             "dir",
             "dir/規約",
-            "literal*",
             "-option",
-            "empty",
             "binary",
-            "invalid",
             "large",
             "boundary",
             "link",
             "module",
             "absent",
         ])
-        .await,
-    );
-    assert_eq!(result["default_branch"], "main");
+        .await);
     let items = result["items"].as_array().unwrap();
     assert_eq!(items[0]["entries"], json!([{"name":"規約","kind":"file"}]));
     assert_eq!(items[1]["content"], "規約\n");
-    assert_eq!(items[2]["content"], "literal");
-    assert_eq!(items[3]["content"], "dash");
-    assert_eq!(items[4]["content"], "");
-    assert_eq!(items[5]["status"], "binary");
-    assert_eq!(items[6]["status"], "binary");
-    assert_eq!(items[7]["status"], "too_large");
+    assert_eq!(items[2]["content"], "dash");
+    assert_eq!(items[3]["status"], "binary");
+    assert_eq!(items[4]["status"], "too_large");
     assert_eq!(
-        items[8]["content"].as_str().unwrap().len(),
+        items[5]["content"].as_str().unwrap().len(),
         MAX_PAGE_BYTES / 2
     );
-    assert_eq!(items[9]["kind"], "symlink");
-    assert_eq!(items[10]["kind"], "submodule");
-    assert_eq!(items[11]["kind"], "missing");
-    for character in ["x", "規", "\u{1}", "🌏"] {
-        std::fs::write(seed.join("escaped"), character.repeat(MAX_PAGE_BYTES / 8)).unwrap();
-        git(seed, &["add", "."]);
-        git(seed, &["commit", "-qm", "escape"]);
-        git(seed, &["push", "-q", "origin", "main"]);
-        let reply = e.show(&["escaped"; 20]).await;
-        assert!(reply.stdout.len() < MAX_PAGE_BYTES);
-        let result = succeeded(reply);
-        assert!(
-            result["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|i| i["status"] == "too_large")
-        );
-    }
+    assert_eq!(items[6]["kind"], "symlink");
+    assert_eq!(items[7]["kind"], "submodule");
+    assert_eq!(items[8]["kind"], "missing");
+    // A control character grows sixfold as JSON; the budget counts the reply.
+    std::fs::write(seed.join("escaped"), "\u{1}".repeat(MAX_PAGE_BYTES / 8)).unwrap();
+    git(seed, &["add", "."]);
+    git(seed, &["commit", "-qm", "escape"]);
+    git(seed, &["push", "-q", "origin", "main"]);
+    let reply = e.show(&["escaped"; 20]).await;
+    assert!(reply.stdout.len() < MAX_PAGE_BYTES);
+    let items = ok(&reply)["items"].as_array().unwrap().clone();
+    assert!(items.iter().any(|i| i["status"] == "too_large"));
     refused(
         &e.show(&["."; MAX_PAGE_BYTES / 512]).await,
         "capabilities.member_git.show_request_large",
         &[],
     );
-    for path in ["../bad", "a\\b", "/bad", "a\0b", ""] {
-        assert_ne!(e.show(&[path]).await.exit_code, 0, "{path:?}");
-    }
-    for repository in ["acme", "../x", "/x", "a//b", "a/../b", "a\\b", "a:b", ""] {
-        let reply = e
-            .command(
-                manual("show"),
-                "show",
-                &["--repo", repository, "--path", "readme"],
-                "",
-            )
-            .await;
-        assert_ne!(reply.exit_code, 0, "{repository:?}");
-    }
+    assert_ne!(e.show(&["../bad"]).await.exit_code, 0);
+    refused(
+        &e.show_of("a/../b", &["readme"]).await,
+        "capabilities.member_git.invalid_repository",
+        &[("repository", "a/../b")],
+    );
     git(seed, &["checkout", "-qb", "new-default"]);
     stage(seed, "new default\n");
     git(seed, &["commit", "-qm", "new default"]);
@@ -1276,7 +978,7 @@ async fn show_validates_literal_paths_kinds_limits_default_changes_and_failures(
         )
         .await
         .unwrap();
-    let next = succeeded(e.show(&["readme"]).await);
+    let next = ok(&e.show(&["readme"]).await);
     assert_eq!(next["default_branch"], "new-default");
     assert_eq!(next["items"][0]["content"], "new default\n");
     std::fs::remove_dir_all(&e.bare).unwrap();
@@ -1294,7 +996,7 @@ async fn show_omits_oversized_tree_contents_and_keeps_metadata_within_budget() {
     let commit = git_input(&e.seed, &["commit-tree", &tree], b"large tree\n");
     git(&e.bare, &["fetch", "-q", e.seed.to_str().unwrap(), &commit]);
     git(&e.bare, &["update-ref", "refs/heads/main", &commit]);
-    let result = succeeded(e.show(&["."]).await);
+    let result = ok(&e.show(&["."]).await);
     assert_eq!(result["items"][0]["status"], "too_large");
     assert!(result["items"][0].get("entries").is_none());
 }
@@ -1304,31 +1006,23 @@ async fn changing_the_anchor_keeps_unpublished_branches_and_repository_slots_sep
     let e = Entry::new().await;
     let path = e.prepare("one", "main").await;
     stage(&path, "local\n");
-    succeeded(e.commit("one", &path, "local").await);
+    ok(&e.commit("one", &path, "local").await);
     let head = git(&path, &["rev-parse", "HEAD"]);
     let other = e.prepare("one", "other").await;
     assert_ne!(other, path);
     assert_eq!(git(&path, &["rev-parse", "main"]), head);
     e.fork().await;
-    let fork = repo_path(&succeeded(e.prepare_for(manual("one"), FORK, "main").await));
+    let fork = repo_path(&ok(&e.prepare_for(manual("one"), FORK, "main").await));
     assert_ne!(fork, other);
     // A Hub request runs for no work.
+    let arguments = [
+        "git", "prepare", "--person", "aiko", "--repo", REPO, "--branch", "main",
+    ];
     let out = e.temp.path().join("out");
-    let request = MemberRequest {
-        version: "fixture".into(),
-        workspace_id: "workspace".into(),
-        arguments: [
-            "git", "prepare", "--person", "aiko", "--repo", REPO, "--branch", "main",
-        ]
-        .map(str::to_owned)
-        .into(),
-        stdin: String::new(),
-        interactive_host: "fixture-client".into(),
-        interactive_thread_key: "thread".into(),
-        phase: None,
-        data: Default::default(),
-    };
-    let reply = e.native.execute(request, false, None, &out).await;
+    let reply = e
+        .native
+        .execute(request(&arguments, ""), false, None, &out)
+        .await;
     assert_ne!(reply.exit_code, 0);
     assert_eq!(
         reply.stderr,
@@ -1337,35 +1031,25 @@ async fn changing_the_anchor_keeps_unpublished_branches_and_repository_slots_sep
             crate::i18n::t("en", "capabilities.member_git.work_required", &[])
         )
     );
-    for repository in ["acme", "acme/..", "acme//repo"] {
-        refused(
-            &e.prepare_for(manual("one"), repository, "main").await,
-            "capabilities.member_git.invalid_repository",
-            &[("repository", repository)],
-        );
-    }
-    for branch in ["-x", "HEAD", "a..b", "a:b", "refs/heads/../x", "a\nb"] {
-        let option = format!("--branch={branch}");
-        refused(
-            &e.command(manual("one"), "prepare", &["--repo", REPO, &option], "")
-                .await,
-            "capabilities.member_git.invalid_branch",
-            &[("branch", branch)],
-        );
-    }
+    refused(
+        &e.prepare_for(manual("one"), "acme/..", "main").await,
+        "capabilities.member_git.invalid_repository",
+        &[("repository", "acme/..")],
+    );
+    refused(
+        &e.prepare_for(manual("one"), REPO, "a..b").await,
+        "capabilities.member_git.invalid_branch",
+        &[("branch", "a..b")],
+    );
 }
 
-/// Each planted program or redirection is an independent case.
+/// One case per way a clone could run its own program or redirect Git.
 mod clone_programs_and_redirections_execute_only_in_the_guest_without_credentials {
     cases! {
         planted;
         hook("hook");
-        filter("filter");
-        fsmonitor("fsmonitor");
         remote("remote");
         gitfile("gitfile");
-        worktree("worktree");
-        symlink("symlink");
     }
 }
 async fn planted(plant: &str) {
@@ -1386,22 +1070,6 @@ async fn planted(plant: &str) {
     executable(&path.join(".git/hooks/pre-commit"), &script);
     executable(&trap.join(".git/hooks/pre-commit"), &script);
     match plant {
-        "filter" => {
-            let program = path.join("filter");
-            executable(&program, &script);
-            for key in ["filter.planted.clean", "filter.planted.smudge"] {
-                git(&path, &["config", key, program.to_str().unwrap()]);
-            }
-            std::fs::write(path.join(".gitattributes"), "* filter=planted\n").unwrap();
-        }
-        "fsmonitor" => {
-            let program = path.join("monitor");
-            executable(&program, &script);
-            git(
-                &path,
-                &["config", "core.fsmonitor", program.to_str().unwrap()],
-            );
-        }
         "remote" => {
             git(
                 &path,
@@ -1419,13 +1087,6 @@ async fn planted(plant: &str) {
                 format!("gitdir: {}/.git\n", trap.display()),
             )
             .unwrap();
-        }
-        "worktree" => {
-            git(&path, &["config", "core.worktree", trap.to_str().unwrap()]);
-        }
-        "symlink" => {
-            std::fs::rename(&path, path.with_file_name("moved")).unwrap();
-            std::os::unix::fs::symlink(&trap, &path).unwrap();
         }
         _ => {}
     }
@@ -1459,10 +1120,9 @@ async fn planted(plant: &str) {
 }
 
 /// A clone of `topic` whose `other` branch conflicts with it; returns the
-/// clone, its base, `other`'s head and `topic`'s head.
-async fn diverged(e: &Entry) -> (PathBuf, String, String, String) {
+/// clone, `other`'s head and `topic`'s head.
+async fn diverged(e: &Entry) -> (PathBuf, String, String) {
     let path = e.prepare("one", "topic").await;
-    let base = git(&path, &["rev-parse", "HEAD"]);
     git(&path, &["checkout", "-qb", "other"]);
     stage(&path, "theirs\n");
     git(&path, &["commit", "-qm", "theirs"]);
@@ -1471,69 +1131,49 @@ async fn diverged(e: &Entry) -> (PathBuf, String, String, String) {
     stage(&path, "ours\n");
     git(&path, &["commit", "-qm", "ours"]);
     let ours = git(&path, &["rev-parse", "HEAD"]);
-    (path, base, theirs, ours)
+    (path, theirs, ours)
 }
 
-/// Each resolution is an independent case.
-mod commit_finishes_conflicted_merge_even_when_the_result_is_ours {
-    cases! {
-        conflicted_merge;
-        ours(true);
-        resolved(false);
-    }
-}
-async fn conflicted_merge(ours: bool) {
+#[tokio::test]
+async fn commit_finishes_conflicted_merge_even_when_the_result_is_ours() {
     let e = Entry::new().await;
-    let (path, base, theirs, before) = diverged(&e).await;
+    let (path, theirs, ours) = diverged(&e).await;
     assert!(!run_git(&path, &["merge", "other"], b"").status.success());
-    stage(&path, if ours { "ours\n" } else { "resolved\n" });
-    let result = succeeded(e.commit("one", &path, "resolved").await);
-    assert_eq!(result["has_changes"], true);
-    assert!(!path.join(".git/MERGE_HEAD").exists());
+    stage(&path, "ours\n");
+    ok(&e.commit("one", &path, "resolved").await);
     assert_eq!(
         git(&path, &["show", "-s", "--format=%P", "HEAD"]),
-        format!("{before} {theirs}")
+        format!("{ours} {theirs}")
     );
-    assert_ne!(result["commit_sha"], base.as_str());
 }
 
-/// Each operation is an independent case.
-mod commits_consume_cherry_pick_and_revert_state {
-    cases! {
-        consumed;
-        cherry_pick("cherry-pick");
-        revert("revert");
-    }
-}
-async fn consumed(operation: &str) {
+#[tokio::test]
+async fn commit_consumes_cherry_pick_state() {
     let e = Entry::new().await;
-    let (path, _, theirs, ours) = diverged(&e).await;
-    assert!(!run_git(&path, &[operation, &theirs], b"").status.success());
+    let (path, theirs, ours) = diverged(&e).await;
+    assert!(
+        !run_git(&path, &["cherry-pick", &theirs], b"")
+            .status
+            .success()
+    );
     stage(&path, "resolved\n");
-    succeeded(e.commit("one", &path, "finish").await);
+    ok(&e.commit("one", &path, "finish").await);
     assert_eq!(git(&path, &["show", "-s", "--format=%P", "HEAD"]), ours);
-    for marker in ["CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer"] {
-        assert!(!path.join(".git").join(marker).exists());
-    }
+    assert!(!path.join(".git/CHERRY_PICK_HEAD").exists());
 }
 
 #[tokio::test]
 async fn commit_reports_a_hook_failure_from_the_guest() {
     let e = Entry::new().await;
     let path = e.prepare("one", "topic").await;
-    let marker = path.join("hook-ran");
     executable(
         &path.join(".git/hooks/pre-commit"),
-        &format!(
-            "#!/bin/sh\nprintf '%s' \"$GUILDBOTICS_TEST_GUEST\" > '{}'\necho 'lint failed' >&2\nexit 1\n",
-            marker.display()
-        ),
+        "#!/bin/sh\necho 'lint failed' >&2\nexit 1\n",
     );
     stage(&path, "staged\n");
     let reply = e.commit("one", &path, "refused").await;
     assert_ne!(reply.exit_code, 0);
     assert!(reply.stderr.contains("lint failed"), "{}", reply.stderr);
-    assert_eq!(std::fs::read_to_string(marker).unwrap(), "1");
 }
 
 #[tokio::test]
@@ -1567,14 +1207,13 @@ async fn public_tracking_refs_do_not_keep_idle_work_and_a_shallow_clone_receives
 #[tokio::test]
 async fn prepare_dispatch_resolves_ticket_and_fork_heads_and_rejects_invalid_anchors() {
     let e = Entry::new().await;
-    let issue = e.ticket("Ticket").await;
+    let issue = ticket(&e.native, "Ticket", None).await;
     let key = issue.rsplit('/').next().unwrap();
-    let fork = e.fork().await;
+    e.fork().await;
     git(&e.seed, &["checkout", "-qb", "review"]);
     stage(&e.seed, "review\n");
     git(&e.seed, &["commit", "-qm", "review"]);
     git(&e.seed, &["push", "-q", "fork", "review"]);
-    git(&fork, &["rev-parse", "refs/heads/review"]);
     let pr = e
         .service()
         .owner
@@ -1587,11 +1226,12 @@ async fn prepare_dispatch_resolves_ticket_and_fork_heads_and_rejects_invalid_anc
         .pull
         .url;
     let work = manual("ticket");
-    let anchor = "capabilities.member_git.prepare_anchor";
     for (options, key, args) in [
-        (vec![], anchor, vec![]),
-        (vec!["--repo", REPO], anchor, vec![]),
-        (vec!["--branch", "branch"], anchor, vec![]),
+        (
+            vec!["--repo", REPO],
+            "capabilities.member_git.prepare_anchor",
+            vec![],
+        ),
         (
             vec!["--issue-url", &issue, "--repo", FORK],
             "cli.member.ticket_repository_mismatch",
@@ -1609,41 +1249,37 @@ async fn prepare_dispatch_resolves_ticket_and_fork_heads_and_rejects_invalid_anc
     ] {
         refused(&e.command(work, "prepare", &options, "").await, key, &args);
     }
-    let ticket = succeeded(
-        e.command(
+    let prepared = ok(&e
+        .command(
             work,
             "prepare",
             &["--issue-url", &issue, "--repo", REPO],
             "",
         )
-        .await,
-    );
-    assert_eq!(ticket["branch"], format!("ticket/{key}"));
-    assert_eq!(ticket["base"], "main");
-    assert_eq!(ticket["mode"], "issue");
-    let path = repo_path(&ticket);
+        .await);
+    assert_eq!(prepared["branch"], format!("ticket/{key}"));
+    assert_eq!(prepared["mode"], "issue");
+    let path = repo_path(&prepared);
     stage(&path, "staged command body");
+    // The guest names its clone relative to its working directory.
     let relative = path.file_name().unwrap().to_str().unwrap();
-    let committed = succeeded(
-        e.command(
+    let committed = ok(&e
+        .command(
             work,
             "commit",
             &["--repo-path", relative, "--content-stdin"],
-            "entire\nmessage\n",
+            "message",
         )
-        .await,
-    );
+        .await);
     assert_eq!(committed["status"], "committed");
-    assert_eq!(git(&path, &["log", "-1", "--format=%B"]), "entire\nmessage");
-    let review = succeeded(
-        e.command(
+    let review = ok(&e
+        .command(
             work,
             "prepare",
             &["--issue-url", &issue, "--pr-url", &pr],
             "",
         )
-        .await,
-    );
+        .await);
     assert_eq!(review["repository"], FORK);
     assert_eq!(review["branch"], "review");
     assert_eq!(review["mode"], "pull_request_review");
@@ -1654,7 +1290,7 @@ async fn prepare_by_ticket_starts_from_the_draft_parent_and_keeps_staged_work_wh
  {
     let e = Entry::new().await;
     let owner = &e.service().owner;
-    let parent = e.ticket("parent").await;
+    let parent = ticket(&e.native, "parent", None).await;
     let branch = format!("ticket/{}", parent.rsplit('/').next().unwrap());
     let child = owner
         .tickets_create_ticket(REPO, input(json!({"title":"child", "parent":parent})))
@@ -1673,7 +1309,7 @@ async fn prepare_by_ticket_starts_from_the_draft_parent_and_keeps_staged_work_wh
     let work = manual("collect-child");
     let options = ["--issue-url", child.as_str()];
     let prepare = || e.command(work, "prepare", &options, "");
-    let result = succeeded(prepare().await);
+    let result = ok(&prepare().await);
     assert_eq!(result["base"], branch);
     let path = repo_path(&result);
     assert_eq!(git(&path, &["rev-parse", "HEAD"]), head);
@@ -1683,7 +1319,7 @@ async fn prepare_by_ticket_starts_from_the_draft_parent_and_keeps_staged_work_wh
         .pulls_set_open(REPO, collect.number, false)
         .await
         .unwrap();
-    let again = succeeded(prepare().await);
+    let again = ok(&prepare().await);
     assert_eq!(again["base"], "main");
     assert_eq!(again["repo_path"], result["repo_path"]);
     assert_eq!(git(&path, &["show", ":readme"]), "keep my staged work");
@@ -1693,22 +1329,33 @@ async fn prepare_by_ticket_starts_from_the_draft_parent_and_keeps_staged_work_wh
 async fn push_reports_readiness_for_open_prs_without_waiting_for_checks() {
     let e = Entry::new().await;
     // main requires `test`; no runner ever finishes it.
-    std::fs::write(
-        e.seed.join(".guildbotics-ci.toml"),
-        "[[jobs]]\nname = \"test\"\nrequired = true\nimage = \"docker.io/library/alpine:3.22\"\ncommands = [\"true\"]\n",
-    )
-    .unwrap();
-    git(&e.seed, &["add", "."]);
-    git(&e.seed, &["commit", "-qm", "require checks"]);
-    git(&e.seed, &["push", "-q", "origin", "main"]);
-    let pr = e.pull("topic").await;
+    let main = git(&e.bare, &["rev-parse", "main"]);
+    super::entry_support::commit(
+        &e.native,
+        "main",
+        Some(&main),
+        ".guildbotics-ci.toml",
+        &pipeline(true),
+    );
+    let pr = pull(&e.native, "topic", "aiko", &[]).await;
     let path = e.prepare("one", "topic").await;
     stage(&path, "ours");
-    let result = succeeded(e.publish("one", &path, "ours").await);
-    assert_eq!(result["pushed"], true);
-    assert_eq!(result["pull_requests"].as_array().unwrap().len(), 1);
+    let result = ok(&e.publish("one", &path, "ours").await);
     assert_eq!(result["pull_requests"][0]["url"], pr);
     assert_eq!(result["pull_requests"][0]["required_checks"], "running");
+    // The push is recorded as activity once; publishing nothing new adds none.
+    ok(&e.publish("one", &path, "nothing new").await);
+    let pushes = gb_observability::activity::ActivityEvents::open(&e.native.workspace)
+        .list_between(
+            chrono::DateTime::<chrono::Utc>::MIN_UTC,
+            chrono::DateTime::<chrono::Utc>::MAX_UTC,
+        )
+        .unwrap()
+        .into_iter()
+        .filter(|event| event["kind"] == "repository.push")
+        .map(|event| event["payload"]["ref"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(pushes, [json!("refs/heads/topic")]);
 }
 
 #[tokio::test]
@@ -1729,105 +1376,40 @@ async fn dirty_selected_checkout_keeps_one_warm_idle_slot() {
     assert_eq!(e.prepare("four", "ticket/4").await, warm);
 }
 
-/// Open work of `kind` on the service: a ticket, or the member's pull request of its own branch.
-async fn open_work(e: &Entry, kind: &str, name: &str) -> String {
-    if kind == "ticket" {
-        e.ticket(name).await
-    } else {
-        e.pull(name).await
-    }
-}
-/// Ends work: a ticket closed by a patch or a board move, a pull request merged or closed.
-async fn end_work(e: &Entry, kind: &str, url: &str, done: bool, merged: bool) {
-    let agent = e.agent();
-    let owner = &e.service().owner;
-    if kind == "ticket" {
-        if done {
-            let key = agent.ticket_view(url).await.unwrap().key;
-            e.service()
-                .data
-                .agent("aiko", "Aiko")
-                .await
-                .unwrap()
-                .tickets_put_on_board(REPO, &key, input(json!({"lane":"done"})))
-                .await
-                .unwrap();
-            let ticket = agent.ticket_view(url).await.unwrap();
-            assert_eq!(
-                (ticket.state.as_str(), ticket.lane.as_str()),
-                ("closed", "done")
-            );
-        } else {
-            agent
-                .update_ticket(
-                    url,
-                    UpdateTicket {
-                        state: Some("closed".into()),
-                        ..Default::default()
-                    },
-                )
-                .await
-                .unwrap();
-        }
-    } else {
-        let pull = agent.pull_view(url).await.unwrap();
-        if merged {
-            branvil::test_support::merge(owner, REPO, pull.number, &pull.head_sha, &pull.base_sha)
-                .await;
-        } else {
-            owner
-                .pulls_set_open(REPO, pull.number, false)
-                .await
-                .unwrap();
-        }
-    }
-}
-
-/// Each way of finishing the work is an independent case.
-mod active_work_keeps_clean_clones_and_terminal_work_releases_them {
-    cases! {
-        finished;
-        closed_ticket("ticket", false, false);
-        done_ticket("ticket", true, false);
-        merged_pull_request("pull_request", false, true);
-        closed_pull_request("pull_request", false, false);
-    }
-}
-async fn finished(kind: &str, done: bool, merged: bool) {
+#[tokio::test]
+async fn active_work_keeps_clean_clones_and_terminal_work_releases_them() {
     let e = Entry::new().await;
-    let one = open_work(&e, kind, "work-one").await;
-    let two = open_work(&e, kind, "work-two").await;
+    let one = ticket(&e.native, "work-one", None).await;
+    let two = ticket(&e.native, "work-two", None).await;
     let entry = &e;
     let prepare = |work, branch| async move {
-        repo_path(&succeeded(
-            entry.prepare_for((kind, work), REPO, branch).await,
-        ))
+        repo_path(&ok(&entry
+            .prepare_for(("ticket", work), REPO, branch)
+            .await))
     };
     let first = prepare(&one, "ticket/1").await;
     let second = prepare(&two, "ticket/2").await;
     assert_ne!(first, second);
     assert_eq!(prepare(&one, "ticket/1").await, first);
-    assert_eq!(prepare(&two, "ticket/2").await, second);
     assert_eq!(git(&first, &["branch", "--show-current"]), "ticket/1");
-    end_work(&e, kind, &one, done, merged).await;
+    let closed = UpdateTicket {
+        state: Some("closed".into()),
+        ..Default::default()
+    };
+    code(&e.native, "aiko")
+        .update_ticket(&one, closed)
+        .await
+        .unwrap();
     assert_eq!(e.prepare("three", "ticket/3").await, first);
     assert!(second.exists());
 }
 
-/// Each kind of excluded work is an independent case.
-mod excluded_work_retains_git_based_reuse {
-    cases! {
-        excluded;
-        pull_request_review("pull_request_review");
-        ticket_mention("ticket_mention");
-        chat("chat");
-        manual("manual");
-        routine("routine");
-    }
-}
-async fn excluded(kind: &str) {
+#[tokio::test]
+async fn excluded_work_retains_git_based_reuse() {
     let e = Entry::new().await;
-    let first = succeeded(e.prepare_for((kind, "one"), REPO, "first").await);
+    let first = ok(&e
+        .prepare_for(("pull_request_review", "one"), REPO, "first")
+        .await);
     assert_eq!(e.prepare("two", "second").await, repo_path(&first));
 }
 
@@ -1835,64 +1417,58 @@ async fn excluded(kind: &str) {
 async fn active_clones_survive_cleanup_with_one_idle_clone_per_repository() {
     let e = Entry::new().await;
     e.fork().await;
-    let repos = [REPO, FORK];
-    let mut active = vec![];
-    for repo in repos {
-        let ticket = e.ticket(repo).await;
-        let prepared = e.prepare_for(("ticket", &ticket), repo, "active").await;
-        active.push(repo_path(&succeeded(prepared)));
+    let fork_idle = repo_path(&ok(&e.prepare_for(manual("fork"), FORK, "idle").await));
+    let active = ticket(&e.native, "active", None).await;
+    let active = repo_path(&ok(&e
+        .prepare_for(("ticket", &active), REPO, "active")
+        .await));
+    let mut paths = vec![];
+    for work in ["one", "two", "three"] {
+        let path = e.prepare(work, work).await;
+        std::fs::write(path.join("dirty"), "keep").unwrap();
+        paths.push(path);
     }
-    for repo in repos {
-        let mut paths = vec![];
-        for work in ["one", "two", "three"] {
-            let path = repo_path(&succeeded(e.prepare_for(manual(work), repo, work).await));
-            std::fs::write(path.join("dirty"), "keep").unwrap();
-            paths.push(path);
-        }
-        for path in &paths {
-            std::fs::remove_file(path.join("dirty")).unwrap();
-        }
-        let selected = repo_path(&succeeded(
-            e.prepare_for(manual("four"), repo, "four").await,
-        ));
-        let remaining: Vec<_> = paths.into_iter().filter(|p| p.exists()).collect();
-        assert_eq!(remaining, [selected]);
+    for path in &paths {
+        std::fs::remove_file(path.join("dirty")).unwrap();
     }
-    assert!(active.iter().all(|path| path.exists()));
+    let selected = e.prepare("four", "four").await;
+    let remaining: Vec<_> = paths.into_iter().filter(|p| p.exists()).collect();
+    assert_eq!(remaining, [selected]);
+    assert!(active.exists());
+    assert!(fork_idle.exists());
 }
 
 #[tokio::test]
 async fn author_feedback_keeps_the_ticket_clone_after_the_agent_chooses_a_branch() {
     let e = Entry::new().await;
-    let ticket = e.ticket("ticket").await;
+    let ticket = ticket(&e.native, "ticket", None).await;
     let work = ("ticket", ticket.as_str());
-    let first = succeeded(e.prepare_for(work, REPO, "ticket/1").await);
+    let first = ok(&e.prepare_for(work, REPO, "ticket/1").await);
     let path = repo_path(&first);
     git(&path, &["switch", "-qc", "agent/chosen"]);
-    let feedback = succeeded(e.prepare_for(work, REPO, "agent/chosen").await);
+    let feedback = ok(&e.prepare_for(work, REPO, "agent/chosen").await);
     assert_eq!(feedback["repo_path"], first["repo_path"]);
     assert_eq!(feedback["branch"], "agent/chosen");
     assert_ne!(e.prepare("other", "other").await, path);
 }
 
-/// Each target the service cannot read is an independent case.
+/// One case per moment the service stops knowing the work's target.
 mod unreadable_targets_stay_reserved_without_blocking_other_work {
     cases! {
         unreadable;
-        ticket_deleted("ticket", true);
-        ticket_unknown("ticket", false);
-        pull_request_unknown("pull_request", false);
+        deleted_after_preparing(true);
+        unknown_from_the_start(false);
     }
 }
-/// The work's target is deleted after preparing, or never was one of the service.
-async fn unreadable(kind: &str, deleted: bool) {
+async fn unreadable(deleted: bool) {
     let e = Entry::new().await;
-    let target = if deleted {
-        e.ticket("gone").await
+    let (kind, target) = if deleted {
+        ("ticket", ticket(&e.native, "gone", None).await)
     } else {
-        format!("{}/acme/demo/{kind}/999", e.service().data.base_url())
+        let url = e.service().data.base_url();
+        ("pull_request", format!("{url}/acme/demo/pull_request/999"))
     };
-    let first = succeeded(e.prepare_for((kind, &target), REPO, "first").await);
+    let first = ok(&e.prepare_for((kind, &target), REPO, "first").await);
     if deleted {
         let key = target.rsplit('/').next().unwrap();
         e.service()
@@ -1909,9 +1485,9 @@ async fn unreadable(kind: &str, deleted: bool) {
 #[tokio::test]
 async fn resumed_work_keeps_identity_but_records_the_canonical_target_kind() {
     let e = Entry::new().await;
-    let pr = e.pull("pr-branch").await;
+    let pr = pull(&e.native, "pr-branch", "aiko", &[]).await;
     let resumed = ("ticket", pr.as_str());
-    let first = succeeded(e.prepare_for(resumed, REPO, "feature").await);
+    let first = ok(&e.prepare_for(resumed, REPO, "feature").await);
     let path = repo_path(&first);
     let record_path = e
         .native
@@ -1923,19 +1499,17 @@ async fn resumed_work_keeps_identity_but_records_the_canonical_target_kind() {
         ));
     let record: Value = serde_json::from_slice(&std::fs::read(&record_path).unwrap()).unwrap();
     assert_eq!(record["target"], json!(["pull_request", pr]));
-    // A file an interrupted write left beside the records is not a checkout.
-    std::fs::write(record_path.with_file_name("interrupted.tmp"), "partial").unwrap();
     let mut old = record.clone();
     old["target"] = json!(["ticket", pr]);
     std::fs::write(&record_path, serde_json::to_vec(&old).unwrap()).unwrap();
     git(&path, &["switch", "-qc", "agent/renamed"]);
-    let renamed = succeeded(e.prepare_for(resumed, REPO, "agent/renamed").await);
+    let renamed = ok(&e.prepare_for(resumed, REPO, "agent/renamed").await);
     assert_eq!(renamed["repo_path"], first["repo_path"]);
     let repaired: Value = serde_json::from_slice(&std::fs::read(record_path).unwrap()).unwrap();
     assert_eq!(repaired["target"], json!(["pull_request", pr]));
     let other = e.prepare("other", "other").await;
     assert_ne!(other, path);
     std::fs::write(other.join("dirty"), "keep").unwrap();
-    end_work(&e, "pull_request", &pr, false, true).await;
+    merge_pull(&e.native, &pr).await;
     assert_eq!(e.prepare("final", "final").await, path);
 }

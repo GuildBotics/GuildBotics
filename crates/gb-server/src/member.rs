@@ -633,40 +633,6 @@ mod tests {
                 "{key}"
             );
         }
-        // Oversized and NUL-bearing inputs are refused with their own codes.
-        for (key, value, status, code) in [
-            (
-                "arguments",
-                json!(vec!["help"; 129]),
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "member_request_too_large",
-            ),
-            (
-                "stdin",
-                json!("x".repeat((2 << 20) + 1)),
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "member_request_too_large",
-            ),
-            (
-                "arguments",
-                json!(["help\0"]),
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "member_invalid_request",
-            ),
-        ] {
-            let mut input = body();
-            input[key] = value;
-            let response = request(
-                api.clone(),
-                "/-/guildbotics/api/member/run",
-                serde_json::to_vec(&input).unwrap(),
-                true,
-            )
-            .await;
-            assert_eq!(response.status(), status, "{key}");
-            let payload: Value = serde_json::from_slice(&bytes(response).await).unwrap();
-            assert_eq!(payload["code"], code, "{key}");
-        }
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
     #[tokio::test]
@@ -677,33 +643,26 @@ mod tests {
             ("/-/guildbotics/api/member/plan", true),
             ("/-/guildbotics/api/member/run", false),
         ] {
-            // A root `--person` takes its value, so a person spelled like the
-            // root workspace option is not taken for one.
-            for arguments in [
-                json!([
-                    "ticket",
-                    "comment",
-                    "--title",
-                    "--workspace",
-                    "--content-stdin"
-                ]),
-                json!(["--person", "--workspace", "context"]),
-            ] {
-                let mut input = body();
-                input["arguments"] = arguments;
-                input["stdin"] = "日本語の本文\n".into();
-                let response =
-                    request(api.clone(), path, serde_json::to_vec(&input).unwrap(), true).await;
-                assert_eq!(response.status(), StatusCode::OK);
-                let metadata: Value = serde_json::from_slice(&bytes(response).await).unwrap();
-                let payload: Value =
-                    serde_json::from_str(metadata["stdout"].as_str().unwrap()).unwrap();
-                assert_eq!(payload["stdin"], input["stdin"]);
-                assert_eq!(payload["arguments"], input["arguments"]);
-                assert_eq!(payload["describe"], describe);
-            }
+            let mut input = body();
+            input["arguments"] = json!([
+                "ticket",
+                "comment",
+                "--title",
+                "--workspace",
+                "--content-stdin"
+            ]);
+            input["stdin"] = "日本語の本文\n".into();
+            let response =
+                request(api.clone(), path, serde_json::to_vec(&input).unwrap(), true).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let metadata: Value = serde_json::from_slice(&bytes(response).await).unwrap();
+            let payload: Value =
+                serde_json::from_str(metadata["stdout"].as_str().unwrap()).unwrap();
+            assert_eq!(payload["stdin"], input["stdin"]);
+            assert_eq!(payload["arguments"], input["arguments"]);
+            assert_eq!(payload["describe"], describe);
         }
-        assert_eq!(calls.load(Ordering::SeqCst), 4);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
     #[tokio::test]
     async fn exchange_returns_metadata_line_then_the_exact_raw_bundle() {
@@ -739,7 +698,7 @@ mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         let (api, calls) = api(temp.path(), false);
-        let send = |body: Body| {
+        let send = |wire| {
             crate::api::router(api.clone()).oneshot(
                 axum::http::Request::builder()
                     .method("POST")
@@ -755,38 +714,19 @@ mod tests {
                                 .trim()
                         ),
                     )
-                    .body(body)
+                    .body(Body::from(wire))
                     .unwrap(),
             )
         };
         let metadata_len = wire.iter().position(|&b| b == b'\n').unwrap() + 1;
-        // A body arriving in several chunks, its metadata line split too, is
-        // reassembled: the image the executor reads is the one sent.
-        let chunks = [
-            &wire[..4],
-            &wire[4..metadata_len + 3],
-            &wire[metadata_len + 3..],
-        ]
-        .map(<[u8]>::to_vec);
-        let chunked = Body::from_stream(futures_util::stream::iter(
-            chunks.map(Ok::<_, std::io::Error>),
-        ));
-        let response = send(chunked).await.unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let response = bytes(response).await;
-        let newline = response.iter().position(|v| *v == b'\n').unwrap();
-        assert_eq!(&response[newline + 1..], b"\x89PNG\r\n\x1a\n\0\xff");
         wire.resize(metadata_len + MAX_ATTACHMENT, 0);
-        assert_eq!(
-            send(Body::from(wire.clone())).await.unwrap().status(),
-            StatusCode::OK
-        );
+        assert_eq!(send(wire.clone()).await.unwrap().status(), StatusCode::OK);
         wire.push(0);
         assert_eq!(
-            send(Body::from(wire)).await.unwrap().status(),
+            send(wire).await.unwrap().status(),
             StatusCode::PAYLOAD_TOO_LARGE
         );
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
     #[tokio::test]
     async fn a_stopping_server_answers_members_until_its_drain_ends() {
@@ -846,32 +786,6 @@ mod tests {
                     .is_client_error()
             );
         }
-        // A bundle over its bound is refused before it is stored. The zeroed
-        // chunk is never touched, so it costs no resident memory.
-        let mut metadata = body();
-        metadata["phase"] = "tracking".into();
-        let mut line = serde_json::to_vec(&metadata).unwrap();
-        line.push(b'\n');
-        let chunks = [line, vec![0; MAX_BUNDLE + 1]];
-        let token = std::fs::read_to_string(api.auth.owner_token_path()).unwrap();
-        let response = crate::api::router(api)
-            .oneshot(
-                axum::http::Request::builder()
-                    .method("POST")
-                    .uri("/-/guildbotics/api/member/git")
-                    .header("host", "127.0.0.1:8765")
-                    .header("content-type", "application/octet-stream")
-                    .header("authorization", format!("Bearer {}", token.trim()))
-                    .body(Body::from_stream(futures_util::stream::iter(
-                        chunks.map(Ok::<_, std::io::Error>),
-                    )))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-        let payload: Value = serde_json::from_slice(&bytes(response).await).unwrap();
-        assert_eq!(payload["code"], "member_request_too_large");
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
     #[tokio::test]

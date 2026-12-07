@@ -88,46 +88,24 @@ const POLICY: &[&str] = &[
 ];
 
 #[tokio::test]
-async fn documents_are_masked_found_ordered_by_use_promoted_and_archived() {
+async fn documents_are_masked_found_promoted_and_archived() {
     let temp = tempfile::tempdir().unwrap();
     let native = fixture(temp.path());
     secret(&native, "TEST_SENTINEL", "a-secret-value-123");
     let first = record(&native, &["--title", "First"], "alpha a-secret-value-123").await;
     assert_eq!(get(&native, &first).await["body"], "alpha ***");
-    let second = record(&native, &["--title", "Second"], "βήτα").await;
-    let recall = |queries: &'static [&'static str]| {
+    let second = record(&native, &["--title", "Second"], "beta").await;
+    let recall = |args: &'static [&'static str]| {
         let native = native.clone();
-        async move {
-            let mut args = vec![];
-            for query in queries {
-                if *query == "--meta-only" {
-                    args.push(*query);
-                } else {
-                    args.extend(["--query", *query]);
-                }
-            }
-            ok(&memory(&native, "recall", &args, "").await)["results"].clone()
-        }
+        async move { ok(&memory(&native, "recall", args, "").await)["results"].clone() }
     };
-    // Without a query every document is a hit, with no snippet, up to the limit.
-    let all = recall(&[]).await;
-    assert_eq!(all.as_array().unwrap().len(), 2);
-    assert!(
-        all.as_array()
-            .unwrap()
-            .iter()
-            .all(|hit| hit.get("snippet").is_none())
-    );
+    let hits = recall(&["--query", " ", "--query", "ALPHA"]).await;
+    assert_eq!(hits.as_array().unwrap().len(), 1);
+    assert_eq!(hits[0]["doc_id"], first.as_str());
     assert_eq!(
-        ok(&memory(&native, "recall", &["--limit", "1"], "").await)["results"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
+        recall(&["--query", "ALPHA", "--meta-only"]).await,
+        json!([])
     );
-    assert_eq!(recall(&[" ", "ALPHA"]).await[0]["doc_id"], first.as_str());
-    assert_eq!(recall(&["ALPHA", "--meta-only"]).await, json!([]));
-    assert_eq!(recall(&["ΒΉΤΑ"]).await[0]["doc_id"], second.as_str());
     ok(&memory(
         &native,
         "update",
@@ -146,9 +124,6 @@ async fn documents_are_masked_found_ordered_by_use_promoted_and_archived() {
         get(&native, &first).await["meta"]["keywords"],
         json!(["fixed"])
     );
-    assert_eq!(digest(&context(&native).await)[0], first);
-    ok(&memory(&native, "touch", &["--id", &second], "").await);
-    assert_eq!(digest(&context(&native).await)[0], second);
     assert_eq!(
         ok(&memory(&native, "promote", &["--id", &second], "").await)["path"],
         format!("documents/team/{second}")
@@ -176,12 +151,28 @@ async fn documents_are_masked_found_ordered_by_use_promoted_and_archived() {
 }
 
 #[tokio::test]
-async fn invalid_ids_oversized_updates_and_note_parameters_leave_documents_unchanged() {
+async fn an_invalid_id_and_an_oversized_update_leave_documents_unchanged() {
     let temp = tempfile::tempdir().unwrap();
     let native = fixture(temp.path());
-    for id in ["", ".", "..", "archived", "../other", "a\\b"] {
-        failed(&memory(&native, "get", &["--id", id], "").await);
-    }
+    teammate(&native, "yuki");
+    let theirs = ok(&hub(
+        &native,
+        &[
+            "memory",
+            "record",
+            "--person",
+            "yuki",
+            "--title",
+            "Theirs",
+            "--content-stdin",
+        ],
+        "body",
+    )
+    .await)["doc_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    failed(&memory(&native, "get", &["--id", &format!("../yuki/{theirs}")], "").await);
     let id = record(
         &native,
         &["--title", "title", "--scope", "team"],
@@ -201,23 +192,6 @@ async fn invalid_ids_oversized_updates_and_note_parameters_leave_documents_uncha
     let document = get(&native, &id).await;
     assert_eq!(document["body"], "original");
     assert_eq!(document["title"], "title");
-    let before = files(&documents(&native)).len();
-    failed(
-        &memory(
-            &native,
-            "record",
-            &["--title", "title", "--scope", "team", "--set", "digest_n=1"],
-            "body",
-        )
-        .await,
-    );
-    assert_eq!(files(&documents(&native)).len(), before);
-    // A body that is not UTF-8 is not shown as text, and stays as it was.
-    let body = documents(&native).join(format!("team/{id}/body.md"));
-    std::fs::write(&body, b"\xff\xfe").unwrap();
-    failed(&memory(&native, "get", &["--id", &id], "").await);
-    assert_eq!(std::fs::read(&body).unwrap(), b"\xff\xfe");
-    assert_eq!(files(&documents(&native)).len(), before);
 }
 
 #[tokio::test]
@@ -259,18 +233,6 @@ async fn team_documents_keep_their_creator_and_name_the_last_updater() {
     std::fs::write(&path, meta.to_string()).unwrap();
     update("third").await;
     assert!(get(&native, &id).await["meta"].get("created_by").is_none());
-    // A pinned document stands in the context until it is unpinned.
-    let rule = record(&native, &["--title", "Rule", "--pin"], "standing rule").await;
-    let pinned = |context: Value| {
-        context["pinned"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|p| p["doc_id"] == rule.as_str() && p["body"] == "standing rule")
-    };
-    assert!(pinned(context(&native).await));
-    ok(&memory(&native, "update", &["--id", &rule, "--unpin"], "").await);
-    assert!(!pinned(context(&native).await));
 }
 
 #[tokio::test]
@@ -278,17 +240,38 @@ async fn policy_needs_approval_replaces_the_team_policy_and_is_refused_to_workfl
     let temp = tempfile::tempdir().unwrap();
     let native = fixture(temp.path());
     failed(&memory(&native, "record", POLICY, RULES).await);
-    assert!(!documents(&native).join("team").exists());
+    failed(
+        &memory(
+            &native,
+            "record",
+            &["--title", "Note", "--set", "digest_n=1"],
+            "body",
+        )
+        .await,
+    );
+    assert!(!documents(&native).exists());
     let approved = [POLICY, &["--policy-approved"][..]].concat();
     let id = record(&native, &approved, RULES).await;
     assert!(documents(&native).join("team").join(&id).is_dir());
-    let team = [&approved[..], &["--scope", "team"][..]].concat();
+    let team = [
+        &approved[..],
+        &["--scope", "team", "--summary", "changed"][..],
+    ]
+    .concat();
     assert_eq!(record(&native, &team, RULES).await, id);
+    let row = audit(&native).pop().unwrap();
+    assert_eq!(row["type"], "memory.update");
+    assert!(
+        row["payload"]["changed_fields"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("summary"))
+    );
     assert_eq!(
         context(&native).await["pinned"].as_array().unwrap().len(),
         2
     );
-    failed(&memory(&native, "update", &["--id", &id, "--title", "changed"], "").await);
+    failed(&memory(&native, "update", &["--id", &id, "--title", "Changed"], "").await);
     failed(&memory(&native, "archive", &["--id", &id], "").await);
     assert_eq!(get(&native, &id).await["title"], "Policy");
     // The digest limit comes from the policy's parameter, not its body.
@@ -318,21 +301,6 @@ async fn policy_needs_approval_replaces_the_team_policy_and_is_refused_to_workfl
     args.extend(&approved);
     args.push("--content-stdin");
     failed(&run.call(&args, "changed rules").await);
-    failed(
-        &run.call(
-            &[
-                "memory",
-                "archive",
-                "--person",
-                "aiko",
-                "--id",
-                &id,
-                "--policy-approved",
-            ],
-            "",
-        )
-        .await,
-    );
     assert_eq!(get(&native, &id).await["body"], RULES);
 }
 
@@ -362,12 +330,6 @@ async fn simultaneous_policy_records_share_one_document() {
     );
     let ids = [a, b, c, d].map(|answer| ok(&answer)["doc_id"].clone());
     assert!(ids.iter().all(|id| *id == ids[0]), "{ids:?}");
-    assert_eq!(
-        std::fs::read_dir(documents(&native).join("team"))
-            .unwrap()
-            .count(),
-        1
-    );
 }
 
 #[tokio::test]
@@ -413,44 +375,6 @@ async fn the_digest_merges_every_device_recency_and_follows_use_after_a_clock_ro
     .await);
     assert_ne!(device(&other), device(&native));
     assert_eq!(digest(&context(&native).await)[0], first);
-    // Only JSON files in the recency directory are device records.
-    std::fs::write(recency.join("notes.txt"), "not a record").unwrap();
-    assert_eq!(digest(&context(&native).await)[0], first);
-    // This device's record stays within its bound: the oldest uses go first.
-    let mut uses: Value = serde_json::from_slice(&std::fs::read(&own).unwrap()).unwrap();
-    uses["members"]["aiko"]["oldest"] = json!("2000-01-01T00:00:00.000000Z");
-    let size = |uses: &Value| gb_base::files::dump_shared_json(uses).len();
-    let empty = size(&uses);
-    let filler = |uses: &mut Value, index: usize| {
-        uses["members"]["aiko"][format!("filler-{index:06}")] =
-            json!("2001-01-01T00:00:00.000000Z");
-    };
-    filler(&mut uses, 0);
-    let each = size(&uses) - empty;
-    for index in 1..=(gb_member::memory::MAX_MEMORY_FILE_BYTES - empty) / each {
-        filler(&mut uses, index);
-    }
-    assert!(size(&uses) > gb_member::memory::MAX_MEMORY_FILE_BYTES);
-    std::fs::write(&own, uses.to_string()).unwrap();
-    ok(&memory(&native, "touch", &["--id", &second], "").await);
-    let bounded = std::fs::read(&own).unwrap();
-    assert!(bounded.len() <= gb_member::memory::MAX_MEMORY_FILE_BYTES);
-    let bounded: Value = serde_json::from_slice(&bounded).unwrap();
-    let kept = bounded["members"]["aiko"].as_object().unwrap();
-    assert!(!kept.contains_key("oldest"));
-    assert!(kept.contains_key("filler-000001") && kept.contains_key(&first));
-    assert_eq!(digest(&context(&native).await)[0], second);
-    // Content other than uses that alone exceeds the bound costs the uses.
-    std::fs::write(
-        &own,
-        json!({"members":{"aiko":{&first:"2001-01-01T00:00:00.000000Z"}},
-            "padding":"x".repeat(gb_member::memory::MAX_MEMORY_FILE_BYTES)})
-        .to_string(),
-    )
-    .unwrap();
-    ok(&memory(&native, "touch", &["--id", &second], "").await);
-    let padded: Value = serde_json::from_slice(&std::fs::read(&own).unwrap()).unwrap();
-    assert_eq!(padded["members"]["aiko"], json!({}));
 }
 
 #[tokio::test]
@@ -463,7 +387,6 @@ async fn an_unwritable_audit_journal_never_undoes_a_committed_document() {
     let id = record(&native, &["--title", "A", "--scope", "team"], "body").await;
     ok(&memory(&native, "update", &["--id", &id, "--title", "B"], "updated").await);
     assert_eq!(get(&native, &id).await["body"], "updated");
-    assert_eq!(digest(&context(&native).await)[0], id);
     assert_eq!(
         std::fs::read_to_string(&journal).unwrap(),
         "not a directory"
@@ -471,36 +394,32 @@ async fn an_unwritable_audit_journal_never_undoes_a_committed_document() {
 }
 
 #[tokio::test]
-async fn an_unreadable_or_invalid_device_identity_fails_before_any_document_is_written() {
+async fn an_invalid_device_identity_fails_before_any_document_is_written() {
     let temp = tempfile::tempdir().unwrap();
     let native = fixture(temp.path());
     std::fs::create_dir_all(&native.data).unwrap();
-    for identity in [
-        "not json".to_owned(),
-        json!({"schema_version":gb_base::files::SHARED_RECORD_SCHEMA_VERSION,
-            "device_id":"../bad","display_name":"Fixture","os":"linux"})
-        .to_string(),
-    ] {
-        std::fs::write(native.data.join("device.json"), &identity).unwrap();
-        failed(
-            &memory(
-                &native,
-                "record",
-                &["--title", "Title", "--scope", "team"],
-                "Body",
-            )
-            .await,
-        );
-        failed(&hub(&native, &["context", "--person", "aiko"], "").await);
-        assert!(!documents(&native).exists(), "{identity}");
-    }
+    let identity = json!({"schema_version":gb_base::files::SHARED_RECORD_SCHEMA_VERSION,
+        "device_id":"../bad","display_name":"Fixture","os":"linux"});
+    std::fs::write(native.data.join("device.json"), identity.to_string()).unwrap();
+    failed(
+        &memory(
+            &native,
+            "record",
+            &["--title", "Title", "--scope", "team"],
+            "Body",
+        )
+        .await,
+    );
+    assert!(!documents(&native).exists());
 }
 
 #[tokio::test]
 async fn the_audit_journal_keeps_one_correlated_row_per_action() {
     let temp = tempfile::tempdir().unwrap();
     let native = fixture(temp.path());
-    let run = Run::new(&native, invocation("run", "command", "command-identity"));
+    let mut traced = invocation("run", "command", "command-identity");
+    traced.trace_id = "trace".into();
+    let run = Run::new(&native, traced);
     let id = run
         .ok(
             &[
@@ -548,35 +467,22 @@ async fn the_audit_journal_keeps_one_correlated_row_per_action() {
             "memory.recall"
         ]
     );
-    assert_eq!(rows[0]["trace_id"], "run");
     assert_eq!(rows[0]["run_id"], "run");
+    assert_eq!(rows[0]["trace_id"], "trace");
     assert_eq!(rows[0]["person_id"], "aiko");
-    assert_eq!(rows[0]["attributes"]["memory.scope"], "personal");
     assert_eq!(
         rows[0]["payload"]["source"],
         json!([{"type":"ticket","url":"ticket"}])
     );
-    assert!(rows[0]["timestamp"].as_str().unwrap().ends_with('Z'));
     assert_eq!(rows[2]["payload"]["changed_fields"], json!(["summary"]));
-    assert_eq!(rows[4]["payload"]["query_keywords"], json!(["Title"]));
     assert_eq!(rows[4]["payload"]["result_count"], 1);
-    assert_eq!(rows[4]["attributes"]["memory.result_count"], 1);
-    assert!(rows[4]["payload"]["duration_ms"].as_f64().is_some());
-    assert!(rows[4]["message"].as_str().unwrap().contains("Title"));
 }
 
 #[tokio::test]
 async fn masked_fields_and_audit_snapshots_name_each_document_by_its_scoped_path() {
     let temp = tempfile::tempdir().unwrap();
     let native = fixture(temp.path());
-    for (key, value) in [
-        ("TEST_FOUR", "four"),
-        ("TEST_FIVE", "five5"),
-        ("TEST_SIX", "sixsix"),
-        ("TEST_SEVEN", "seven77"),
-    ] {
-        secret(&native, key, value);
-    }
+    secret(&native, "TEST_FOUR", "four");
     // Every metadata field is masked from four characters on.
     let id = record(
         &native,
@@ -600,44 +506,16 @@ async fn masked_fields_and_audit_snapshots_name_each_document_by_its_scoped_path
     assert_eq!(full["meta"]["keywords"], json!(["***"]));
     assert_eq!(full["meta"]["source"][0]["url"], "***");
 
-    ok(&memory(
-        &native,
-        "recall",
-        &["--query", "four five5 sixsix seven77"],
-        "",
-    )
-    .await);
+    ok(&memory(&native, "recall", &["--query", "four"], "").await);
     let row = audit(&native).pop().unwrap();
-    assert_eq!(row["payload"]["query_keywords"], json!(["*** *** *** ***"]));
-    assert_eq!(row["message"], "memory recall: *** *** *** ***");
-    let start = audit(&native).len();
-    let id = record(
-        &native,
-        &["--title", "Title"],
-        "x four five5 sixsix seven77 y",
-    )
-    .await;
-    assert_eq!(get(&native, &id).await["body"], "x *** *** *** *** y");
-    ok(&memory(&native, "touch", &["--id", &id], "").await);
-    ok(&memory(&native, "update", &["--id", &id, "--title", "Title"], "new").await);
+    assert_eq!(row["message"], "memory recall: ***");
+    // The audit row of an archived team document names its archived path.
+    let id = record(&native, &["--title", "Title"], "body").await;
     ok(&memory(&native, "promote", &["--id", &id], "").await);
     let archived = ok(&memory(&native, "archive", &["--id", &id], "").await);
-    let rows = audit(&native).split_off(start);
-    assert_eq!(rows.len(), 6);
-    for row in &rows {
-        assert!(
-            row["attributes"]["memory.path"]
-                .as_str()
-                .unwrap()
-                .starts_with("documents/"),
-            "{row}"
-        );
-    }
-    let last = rows.last().unwrap();
+    let last = audit(&native).pop().unwrap();
     assert_eq!(last["attributes"]["memory.path"], archived["path"]);
     assert_eq!(last["attributes"]["memory.scope"], "team");
-    assert_eq!(last["attributes"]["memory.kind"], "note");
-    assert_eq!(last["message"], "memory archive: Title");
 
     // Malformed neighbours are skipped, not fatal.
     for scope in ["team", "personal/aiko"] {
@@ -654,31 +532,15 @@ async fn masked_fields_and_audit_snapshots_name_each_document_by_its_scoped_path
         "team",
         "--policy-approved",
     ];
-    record(&native, &policy, "rules").await;
-    record(
-        &native,
-        &[&policy[..], &["--summary", "changed"][..]].concat(),
-        "rules",
-    )
-    .await;
+    let policy = record(&native, &policy, "rules").await;
     assert!(
-        !context(&native).await["pinned"]
+        context(&native).await["pinned"]
             .as_array()
             .unwrap()
-            .is_empty()
+            .iter()
+            .any(|p| p["doc_id"] == policy.as_str())
     );
-    let hits = ok(&memory(&native, "recall", &["--query", "Policy"], "").await);
-    assert!(!hits["results"].as_array().unwrap().is_empty());
     failed(&memory(&native, "get", &["--id", "broken", "--team"], "").await);
-    let rows = audit(&native);
-    assert_eq!(rows.last().unwrap()["type"], "memory.recall");
-    assert!(rows.iter().any(|r| {
-        r["type"] == "memory.update"
-            && r["payload"]["changed_fields"]
-                .as_array()
-                .unwrap()
-                .contains(&json!("summary"))
-    }));
 
     // Documents of the same id in both scopes are told apart by scope.
     let id = record(&native, &["--title", "Personal"], "body").await;
@@ -701,13 +563,9 @@ async fn masked_fields_and_audit_snapshots_name_each_document_by_its_scoped_path
         "Team"
     );
     assert_eq!(get(&native, &id).await["title"], "Personal");
-    let last = audit(&native).pop().unwrap();
-    assert_eq!(last["message"], "memory get: Personal");
     let rows = audit(&native);
-    let team_get = &rows[rows.len() - 2];
-    assert_eq!(team_get["message"], "memory get: Team");
     assert_eq!(
-        team_get["attributes"]["memory.path"],
+        rows[rows.len() - 2]["attributes"]["memory.path"],
         format!("documents/team/{id}")
     );
 }

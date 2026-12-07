@@ -2314,6 +2314,39 @@ mod tests {
             "capabilities.member_git.operation_timeout"
         );
     }
+    #[tokio::test]
+    async fn redirected_destinations_are_refused_before_authentication() {
+        let temp = tempfile::tempdir().unwrap();
+        let upstream = seeded(temp.path());
+        let origin = origin(temp.path(), &upstream).await;
+        origin
+            .git(
+                &[
+                    "config",
+                    "remote.origin.pushurl",
+                    "file:///must-not-connect",
+                ],
+                vec![],
+            )
+            .await
+            .unwrap();
+        let err = origin.fetch(None).await.unwrap_err();
+        assert_eq!(err.to_string(), "capabilities.member_git.redirect");
+    }
+    #[tokio::test]
+    async fn deadline_and_fetch_failures_do_not_become_missing_objects() {
+        let temp = tempfile::tempdir().unwrap();
+        let upstream = seeded(temp.path());
+        let mut origin = origin(temp.path(), &upstream).await;
+        origin.deadline = Instant::now() - Duration::from_secs(1);
+        assert_eq!(
+            origin.fetch(None).await.unwrap_err().to_string(),
+            "capabilities.member_git.operation_timeout"
+        );
+        origin.deadline = Instant::now() + Duration::from_secs(10);
+        std::fs::remove_dir_all(upstream).unwrap();
+        assert!(origin.fetch(None).await.is_err());
+    }
     #[test]
     fn object_names_are_full_lowercase_hashes() {
         for sha in ["--all", "HEAD", "0000", &"A".repeat(40)] {

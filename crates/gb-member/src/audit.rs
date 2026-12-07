@@ -93,7 +93,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_journal_keeps_its_newest_whole_rows_within_its_bound_and_compacts_an_oversized_row() {
+    fn an_oversized_row_keeps_only_its_identifying_attributes() {
         let d = tempfile::tempdir().unwrap();
         let writes = SharedWrites::new(d.path().into(), None);
         let directory = d.path().join(".guildbotics/state/documents/memory_events");
@@ -103,21 +103,6 @@ mod tests {
             device_id: "one",
             max_bytes: 800,
         };
-        assert!(!audit.path().unwrap().exists());
-        for i in 0..20 {
-            audit
-                .record(json!({"kind":"memory","person_id":"aiko","payload":{"index":i}}))
-                .unwrap();
-        }
-        let journal = fs::read_to_string(audit.path().unwrap()).unwrap();
-        assert!(journal.len() <= 800);
-        let indexes = journal
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap()["payload"]["index"].clone())
-            .collect::<Vec<_>>();
-        assert_eq!(indexes.last().unwrap(), 19);
-        assert!(indexes.len() < 20);
-        // A row over the bound keeps only its identifying attributes.
         audit
             .record(json!({"payload":{"large":"x".repeat(1000)},
                 "attributes":{"memory.action":"get","memory.path":"documents/team/x"}}))

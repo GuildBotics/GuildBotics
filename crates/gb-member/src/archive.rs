@@ -200,11 +200,110 @@ pub fn extract(content: &[u8], destination: &Path) -> Result<Vec<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
-    // `guildbotics member` tests cover extraction, the archive refusals and
-    // an existing attachment; this covers the many names of one pure rule.
+    fn bundle(names: &[&str]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for name in names {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(b"details").unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+    /// The diagnostic `error` carries, which must be `key`.
+    fn typed(error: &anyhow::Error, key: &str) -> BTreeMap<String, String> {
+        match error.downcast_ref::<crate::MemberError>() {
+            Some(crate::MemberError::CapabilityArgs { key: actual, args }) => {
+                assert_eq!(*actual, key);
+                args.clone()
+            }
+            other => panic!("{other:?}: {error}"),
+        }
+    }
+
     #[test]
-    fn attachments_fall_back_to_their_id_for_any_unsafe_name() {
+    fn extraction_refuses_unsafe_invalid_oversized_and_duplicate_entries_before_writing() {
+        let d = tempfile::tempdir().unwrap();
+        let out = d.path().join("out");
+        for name in ["../escape", "/root", "a/../../escape", ".", "a\\..\\escape"] {
+            let error = extract(&bundle(&[name]), &out).unwrap_err();
+            assert_eq!(typed(&error, "cli.member.artifact_path")["path"], name);
+            assert!(!out.exists());
+        }
+        typed(
+            &extract(b"invalid zip", &out).unwrap_err(),
+            "cli.member.artifact_invalid",
+        );
+        let mut symlink = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        symlink
+            .add_symlink(
+                "link",
+                "../escape",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+        let error = extract(&symlink.finish().unwrap().into_inner(), &out).unwrap_err();
+        typed(&error, "cli.member.artifact_symlink");
+        // The declared expanded size is checked before anything is written.
+        let mut large = bundle(&["report"]);
+        let header = large.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        large[header + 24..header + 28]
+            .copy_from_slice(&((MAX_ARTIFACT_BYTES + 1) as u32).to_le_bytes());
+        let args = typed(
+            &extract(&large, &out).unwrap_err(),
+            "cli.member.artifact_too_large",
+        );
+        assert_eq!(args["size"], (MAX_ARTIFACT_BYTES + 1).to_string());
+        assert_eq!(args["limit"], MAX_ARTIFACT_BYTES.to_string());
+        // The library's index keeps one of two equal names; the headers keep both.
+        let mut duplicate = bundle(&["one", "two"]);
+        let positions = duplicate
+            .windows(3)
+            .enumerate()
+            .filter_map(|(i, w)| (w == b"two").then_some(i))
+            .collect::<Vec<_>>();
+        for i in positions {
+            duplicate[i..i + 3].copy_from_slice(b"one");
+        }
+        let error = extract(&duplicate, &out).unwrap_err();
+        assert_eq!(
+            typed(&error, "cli.member.artifact_duplicate")["path"],
+            "one"
+        );
+        assert!(!out.exists());
+        let mut corrupt = bundle(&["file"]);
+        let offset = zip::ZipArchive::new(Cursor::new(corrupt.clone()))
+            .unwrap()
+            .by_index(0)
+            .unwrap()
+            .data_start()
+            .unwrap() as usize;
+        corrupt[offset] ^= 0xff;
+        typed(
+            &extract(&corrupt, &out).unwrap_err(),
+            "cli.member.artifact_invalid",
+        );
+        // Corrupt data is found while reading it: nothing was written.
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn extraction_writes_nested_files_once_and_never_replaces_one() {
+        let d = tempfile::tempdir().unwrap();
+        let out = d.path().join("out");
+        let paths = extract(&bundle(&["report.md", "nested/log.txt"]), &out).unwrap();
+        assert_eq!(paths.len(), 2);
+        assert_eq!(fs::read(&paths[1]).unwrap(), b"details");
+        let error = extract(&bundle(&["report.md"]), &out).unwrap_err();
+        typed(&error, "cli.member.artifact_exists");
+        assert_eq!(fs::read(&paths[0]).unwrap(), b"details");
+        #[cfg(not(windows))]
+        assert!(extract(&bundle(&["logs/12:00:00.txt"]), &d.path().join("colon")).is_ok());
+    }
+
+    #[test]
+    fn attachments_fall_back_to_their_id_and_never_replace_a_file() {
         let d = tempfile::tempdir().unwrap();
         for (i, name) in [
             "screen.png",
@@ -226,8 +325,13 @@ mod tests {
                 written.file_name().unwrap(),
                 if i == 0 { "screen.png" } else { "screen-1" }
             );
+            let args = typed(
+                &attachment(b"new", &target, name, "screen-1").unwrap_err(),
+                "cli.member.attachment_exists",
+            );
+            assert_eq!(args["path"], written.display().to_string());
+            assert_eq!(fs::read(written).unwrap(), b"png");
         }
         assert!(attachment(b"png", d.path(), "../bad", "../bad").is_err());
-        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 9);
     }
 }
