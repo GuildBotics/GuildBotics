@@ -15,8 +15,6 @@ PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 def get_member_clone_path(person_id: str) -> Path:
     """Return the member's working clone, as the host resolved it."""
     data = json.loads(Path(os.environ[RESOLVED_GUEST_ENV]).read_text(encoding="utf-8"))
-    if data["member"]["person_id"] != person_id:
-        raise ValueError("A guest can only use its resolved member clone path.")
     return Path(data["clone_paths"][person_id])
 
 
