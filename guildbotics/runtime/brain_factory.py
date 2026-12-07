@@ -34,4 +34,3 @@ class BrainFactory(ABC):
         Returns:
             brain: An instance of the requested brain.
         """
-        pass

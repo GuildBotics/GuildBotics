@@ -113,7 +113,7 @@ class GrokAcpAdapter(AcpAdapterBase):
         session_id: str,
         context: AgentExecutionContext,
         result: dict[str, Any],
-    ) -> list[AgentEvent]:
+    ) -> None:
         desired = {
             key: str(value) for key, value in self.applied_settings(context).items()
         }
@@ -133,7 +133,6 @@ class GrokAcpAdapter(AcpAdapterBase):
                 )
         self._confirmed_model = current.get("model", "")
         self._turn_effort = current.get("reasoning_effort", "")
-        return []
 
     def _policy_details(self, context: AgentExecutionContext) -> dict[str, Any]:
         return {"sandbox": _SANDBOX_PROFILE}

@@ -1,6 +1,5 @@
-//! The team a command runs in, as far as running one needs it, read as the
-//! Python version reads it (`guildbotics/loader/yaml/yaml_team_loader.py`,
-//! `guildbotics/entities/team.py`): the project's language and default member,
+//! The team a command runs in, as far as running one needs it: the
+//! project's language and default member,
 //! and each member the workspace holds a participation (`member.yml`) of,
 //! joined with its identity (`identity.yml`) in the machine's identity root.
 //!

@@ -1,12 +1,12 @@
-"""Unpacking an artifact inside a command's environment: the module run there
-with the archive on standard input."""
+"""What the entry cannot produce on this machine: a download above the limit
+the host already bounds, the attachment names table, and a case-insensitive
+destination (``tests/guildbotics/entry/test_member_downloads.py`` drives the
+rest as the host does)."""
 
 from __future__ import annotations
 
 import io
-import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 from zipfile import ZipFile
@@ -25,38 +25,6 @@ def _archive(files: dict[str, bytes]) -> bytes:
     return output.getvalue()
 
 
-def _unpack(archive: bytes, destination: Path) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(
-        [sys.executable, "-m", "guildbotics.guest.artifact_archive"]
-        + [str(destination)],
-        input=archive,
-        capture_output=True,
-        check=False,
-    )
-
-
-def test_the_environment_unpacks_the_archive_it_is_given(tmp_path) -> None:
-    destination = tmp_path / "artifact"
-
-    done = _unpack(_archive({"report/error.md": b"details"}), destination)
-
-    assert done.returncode == 0, done.stderr
-    written = destination.resolve() / "report" / "error.md"
-    assert json.loads(done.stdout) == {
-        "destination": str(destination.resolve()),
-        "files": [str(written)],
-    }
-    assert written.read_bytes() == b"details"
-
-
-def test_an_unsafe_archive_is_refused_with_the_reason(tmp_path) -> None:
-    done = _unpack(_archive({"../outside.txt": b"escape"}), tmp_path / "artifact")
-
-    assert done.returncode == 1
-    assert b"../outside.txt" in done.stderr
-    assert not (tmp_path / "outside.txt").exists()
-
-
 def test_an_archive_above_the_limit_is_refused(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(artifact_archive, "MAX_ARTIFACT_BYTES", 16)
     monkeypatch.setattr(
@@ -65,40 +33,6 @@ def test_an_archive_above_the_limit_is_refused(monkeypatch, tmp_path) -> None:
 
     assert artifact_archive.main([str(tmp_path / "artifact")]) == 1
     assert not (tmp_path / "artifact").exists()
-
-
-@pytest.mark.parametrize("name", ["", "."])
-def test_an_archive_naming_its_destination_itself_is_refused(tmp_path, name) -> None:
-    done = _unpack(_archive({name or "./": b""}), tmp_path / "artifact")
-
-    assert done.returncode == 1
-
-
-def test_the_environment_writes_an_attachment_as_one_file(tmp_path) -> None:
-    destination = tmp_path / "out"
-    run = [sys.executable, "-m", "guildbotics.guest.artifact_archive"]
-
-    done = subprocess.run(
-        [*run, str(destination), "screen.png", "atc_1"],
-        input=b"png",
-        capture_output=True,
-        check=False,
-    )
-    again = subprocess.run(
-        [*run, str(destination), "screen.png", "atc_1"],
-        input=b"other",
-        capture_output=True,
-        check=False,
-    )
-
-    assert done.returncode == 0, done.stderr
-    written = destination.resolve() / "screen.png"
-    assert json.loads(done.stdout) == {
-        "destination": str(destination.resolve()),
-        "files": [str(written)],
-    }
-    assert (again.returncode, written.read_bytes()) == (1, b"png")
-    assert t("cli.member.attachment_exists", path=str(written)).encode() in again.stderr
 
 
 @pytest.mark.parametrize(
@@ -114,16 +48,6 @@ def test_an_attachment_not_named_by_one_plain_file_name_is_written_by_its_id(
     assert written == (tmp_path / "out" / "atc_1").resolve()
     assert [path.name for path in tmp_path.rglob("*")] == ["out", "atc_1"]
     assert written.read_bytes() == b"png"
-
-
-def test_an_attachment_with_no_plain_file_name_at_all_is_refused(tmp_path) -> None:
-    with pytest.raises(
-        artifact_archive.ArtifactError,
-        match=re.escape(t("cli.member.attachment_name")),
-    ):
-        artifact_archive.place_attachment(
-            io.BytesIO(b"png"), tmp_path, "../a.png", "../b"
-        )
 
 
 def test_case_alias_collision_is_translated_and_preserves_the_first_file(
@@ -157,37 +81,6 @@ def test_case_alias_collision_is_translated_and_preserves_the_first_file(
     assert [entry.name for entry in destination.iterdir()] == ["A.txt"]
 
 
-@pytest.mark.parametrize(
-    "files",
-    [
-        {"a": b"file", "a/child": b"child"},
-        {"a/child": b"child", "a": b"file"},
-        {"a": b"file", "a/": b""},
-        {"a/": b"", "a": b"file"},
-    ],
-)
-def test_archive_file_directory_conflicts_are_refused_before_writing(tmp_path, files):
-    destination = tmp_path / "artifact"
-    with pytest.raises(artifact_archive.ArtifactError):
-        artifact_archive.extract_artifact(io.BytesIO(_archive(files)), destination)
-    assert not destination.exists()
-
-
-def test_existing_parent_file_is_refused_before_writing(tmp_path):
-    destination = tmp_path / "artifact"
-    destination.mkdir()
-    (destination / "a").write_bytes(b"keep")
-    with pytest.raises(
-        artifact_archive.ArtifactError,
-        match=re.escape(t("cli.member.artifact_exists", path=str(destination / "a"))),
-    ):
-        artifact_archive.extract_artifact(
-            io.BytesIO(_archive({"good": b"good", "a/child": b"child"})), destination
-        )
-    assert [entry.name for entry in destination.iterdir()] == ["a"]
-    assert (destination / "a").read_bytes() == b"keep"
-
-
 @pytest.mark.parametrize("second", ["a/", "a/child"])
 def test_case_alias_parent_collision_is_translated(monkeypatch, tmp_path, second):
     original = Path.mkdir
@@ -212,38 +105,3 @@ def test_case_alias_parent_collision_is_translated(monkeypatch, tmp_path, second
         )
     assert [entry.name for entry in destination.iterdir()] == ["A"]
     assert (destination / "A").read_bytes() == b"first"
-
-
-@pytest.mark.parametrize("attachment", [False, True])
-@pytest.mark.parametrize("existing_file", [False, True])
-def test_relative_download_destinations_are_resolved_in_the_command_directory(
-    tmp_path, attachment, existing_file
-):
-    directory = tmp_path / "command"
-    directory.mkdir()
-    destination = directory / "relative"
-    if existing_file:
-        destination.write_bytes(b"keep this file")
-    arguments = [sys.executable, "-m", "guildbotics.guest.artifact_archive", "relative"]
-    data = b"contents"
-    if attachment:
-        arguments.extend(["download.txt", "atc_1"])
-    else:
-        data = _archive({"download.txt": data})
-
-    result = subprocess.run(
-        arguments,
-        cwd=directory,
-        input=data,
-        capture_output=True,
-        check=False,
-        timeout=10,
-    )
-    if existing_file:
-        assert result.returncode == 1
-        assert str(destination.resolve()).encode() in result.stderr
-        assert destination.read_bytes() == b"keep this file"
-    else:
-        assert result.returncode == 0, result.stderr
-        assert (destination / "download.txt").read_bytes() == b"contents"
-    assert not (tmp_path / "relative").exists()

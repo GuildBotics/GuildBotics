@@ -63,13 +63,8 @@ def get_command_extensions() -> tuple[str, ...]:
 
 def find_command_class(extension: str) -> type[CommandBase]:
     """Return the registered command class for the given file extension."""
-    from guildbotics.commands.errors import CommandError
-
     _ensure_registry()
     extension = extension.lower()
     registry = _COMMAND_REGISTRY
     assert registry is not None
-    if extension not in registry:
-        raise CommandError(f"Unknown command type: '{extension}'.")
-
     return registry[extension]

@@ -1,6 +1,5 @@
 from typing import Any
 
-import langcodes
 from langcodes import Language
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
@@ -48,19 +47,9 @@ class Project(BaseModel):
         return f"Project(name={self.name})"
 
     def _get_language(self) -> Language:
+        # The host resolves the language to the code of its tag.
         if self._language is None:
-            tag = "en"
-            if self.language:
-                tag = self.language
-
-            try:
-                lang = Language.get(tag)
-            except langcodes.LanguageTagError:
-                try:
-                    lang = langcodes.find(tag)
-                except Exception:
-                    lang = Language.get("en")
-            self._language = lang
+            self._language = Language.get(self.language)
         return self._language
 
     def get_language_code(self) -> str:
@@ -144,41 +133,8 @@ class Role(BaseModel):
     summary: str = Field(..., description="A brief summary of the role.")
     description: str = Field(..., description="A brief description of the role.")
 
-    def update_by(self, other: Role) -> Role:
-        """
-        Update the role with another role's attributes.
-
-        Args:
-            other (Role): The role to update from.
-        """
-        if not isinstance(other, Role):
-            raise TypeError("Expected other to be an instance of Role.")
-        self.summary = other.summary if other.summary else self.summary
-        self.description = other.description if other.description else self.description
-        return self
-
     def __str__(self):
         return f"{self.id}. {self.summary} {self.description}"
-
-
-#: The fields of a member's identity file: who the member is, the same in
-#: every workspace. ``profile`` holds its ``character`` here.
-IDENTITY_FIELDS = frozenset(
-    {
-        "person_id",
-        "name",
-        "person_type",
-        "account_info",
-        "profile",
-        "speaking_style",
-        "relationships",
-    }
-)
-#: The fields of a workspace's participation file: what the member does there.
-#: ``profile`` holds its ``roles`` here, from the workspace's role definitions.
-PARTICIPATION_FIELDS = frozenset(
-    {"is_active", "profile", "message_channels", "routine_commands", "task_schedules"}
-)
 
 
 class Person(BaseModel):

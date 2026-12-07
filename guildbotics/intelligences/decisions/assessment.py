@@ -77,29 +77,27 @@ async def assess(
         )
     except Exception:
         recording_failed = True
-    try:
-        error = (
-            "recording_failed"
-            if recording_failed
-            else "incomplete_input"
-            if state.get("thread_context_complete") is not True
-            else ""
+    error = (
+        "recording_failed"
+        if recording_failed
+        else "incomplete_input"
+        if state.get("thread_context_complete") is not True
+        else ""
+    )
+    # The evaluation tells every failure of its own in its result.
+    result = (
+        Evaluation(error=error)
+        if error
+        else await evaluate(
+            config,
+            state,
+            questions,
+            person_id=person_id,
+            logger=logger,
+            brain_factory=brain_factory,
+            on_resolved=record_configuration,
         )
-        result = (
-            Evaluation(error=error)
-            if error
-            else await evaluate(
-                config,
-                state,
-                questions,
-                person_id=person_id,
-                logger=logger,
-                brain_factory=brain_factory,
-                on_resolved=record_configuration,
-            )
-        )
-    except Exception:
-        result = Evaluation(error="evaluation_failed")
+    )
     selection = select(
         Evaluation(error="recording_failed") if recording_failed else result,
         participation=state.get("chat_participation", "strict"),

@@ -66,11 +66,8 @@ def _answer(error: BaseException) -> str:
     """The body of the response ``error`` carries, else the SDK's account of
     the error: what the provider said, as it said it."""
     response = getattr(error, "response", None)
-    try:
-        body = response.text if response is not None else None
-    except Exception:
-        # A response whose body was never read.
-        body = None
+    # Every SDK reads the body of an error response before raising.
+    body = response.text if response is not None else None
     return body if isinstance(body, str) and body else str(error)
 
 
@@ -142,9 +139,7 @@ def install_inference(implementation: Inference) -> None:
 def inference() -> Inference:
     """The process's way to the external inference APIs.
 
-    Raises:
-        RuntimeError: If the process installed none.
+    The entry installs it before it runs any command.
     """
-    if _installed is None:
-        raise RuntimeError("No inference implementation is installed.")
+    assert _installed is not None
     return _installed

@@ -75,21 +75,16 @@ async def run(
             raise CommandError("The resolved guest member does not match this command.")
         os.environ["AGNO_TELEMETRY"] = "false"
         install_inference(GuestInference(resolved, client))
+        resolved_team = team(resolved)
         context = Context(
             WindowIntegrationFactory(client),
             ResolvedBrainFactory(resolved),
-            message=request.pipe,
-            team=team(resolved),
+            resolved_team.members[0],
+            request.pipe,
+            team=resolved_team,
             resolved_commands=resolved.commands,
             clone_paths=resolved.clone_paths,
         )
-        person = next(
-            (m for m in context.team.members if m.person_id == facts.person_id),
-            None,
-        )
-        if person is None:
-            raise CommandError(f"Person '{facts.person_id}' not found.")
-        context = context.clone_for(person)
         if child:
             # The real path, as a subcommand's: a link from the home is not
             # a mount, and the child's turns work where it is mounted.
@@ -143,6 +138,7 @@ async def serve(
     try:
         return await run(request, facts, client)
     except asyncio.CancelledError:
+        # A command's own cancellation (of a task it awaits) is no request.
         if not interruption.requested():
             raise
         task.uncancel()

@@ -18,9 +18,7 @@ class YamlCommand(CommandBase):
         spec_factory: CommandSpecFactory,
         class_resolver: ClassResolver | None,
     ) -> None:
-        if spec.path is None:
-            return
-
+        assert spec.path is not None
         config = cast(dict, load_yaml_file(spec.path))
         spec_factory.populate_spec(spec, config, class_resolver)
 

@@ -177,7 +177,6 @@ layers = [
   "guildbotics.commands",
   "guildbotics.intelligences",
   "guildbotics.runtime",
-  "guildbotics.loader",
   "guildbotics.entities",
   "guildbotics.utils",
 ]

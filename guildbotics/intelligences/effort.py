@@ -65,17 +65,14 @@ class ResolvedEffort:
         return self.resolved in {LOW, HIGH}
 
 
-def normalize_effort(
-    value: Any, *, strict: bool = True, logger: Logger | None = None
-) -> str:
+def normalize_effort(value: Any, *, strict: bool = True) -> str:
     """Normalize an effort value to a known level.
 
     Args:
         value: The raw value (typically from frontmatter, params, or storage).
         strict: When True an unknown non-empty value raises; when False it is
-            downgraded to ``""`` with a warning. Persisted values are read with
+            downgraded to ``""``. Persisted values are read with
             ``strict=False`` so a corrupted state file cannot block execution.
-        logger: Optional logger used for the non-strict warning.
 
     Returns:
         One of :data:`EFFORT_LEVELS`, or ``""`` when unspecified.
@@ -94,21 +91,17 @@ def normalize_effort(
         raise EffortError(
             f"Unknown effort '{value}'. Expected one of: {', '.join(EFFORT_LEVELS)}."
         )
-    if logger is not None:
-        logger.warning("Ignoring unknown stored effort value: %r", value)
     return ""
 
 
-def promote_effort(
-    current: Any, candidate: Any, *, logger: Logger | None = None
-) -> str:
+def promote_effort(current: Any, candidate: Any) -> str:
     """Return the higher of two effort levels (never a demotion).
 
     String comparison must not be used here: lexicographically ``low`` sorts
     above ``high`` and ``default``, which would invert the intended ordering.
     """
-    current_level = normalize_effort(current, strict=False, logger=logger)
-    candidate_level = normalize_effort(candidate, strict=False, logger=logger)
+    current_level = normalize_effort(current, strict=False)
+    candidate_level = normalize_effort(candidate, strict=False)
     if not current_level:
         return candidate_level
     if not candidate_level:
@@ -116,16 +109,13 @@ def promote_effort(
     return max(current_level, candidate_level, key=lambda level: _EFFORT_RANK[level])
 
 
-def resolve_effort(
-    session_state: Any, frontmatter_effort: Any = "", *, logger: Logger | None = None
-) -> ResolvedEffort:
+def resolve_effort(session_state: Any, frontmatter_effort: Any = "") -> ResolvedEffort:
     """Resolve the effort for one brain run.
 
     Args:
         session_state: The brain's ``session_state`` mapping, or anything else
             (ignored) when the caller has none.
         frontmatter_effort: The command frontmatter ``effort:`` value.
-        logger: Optional logger for stored-value warnings.
 
     Returns:
         The resolved effort, distinguishing the requested value from the
@@ -137,21 +127,21 @@ def resolve_effort(
     if runtime_value.strip():
         return ResolvedEffort(
             requested=runtime_value,
-            resolved=normalize_effort(runtime_value, logger=logger),
+            resolved=normalize_effort(runtime_value),
             source="runtime",
         )
     frontmatter_value = str(frontmatter_effort or "")
     if frontmatter_value.strip():
         return ResolvedEffort(
             requested=frontmatter_value,
-            resolved=normalize_effort(frontmatter_value, logger=logger),
+            resolved=normalize_effort(frontmatter_value),
             source="frontmatter",
         )
     return ResolvedEffort()
 
 
 def effort_settings(
-    overlay: dict[str, dict], resolved: ResolvedEffort, *, logger: Logger | None = None
+    overlay: dict[str, dict], resolved: ResolvedEffort, *, logger: Logger
 ) -> dict:
     """Look up the provider settings for a resolved effort level.
 
@@ -165,11 +155,10 @@ def effort_settings(
     settings = overlay.get(resolved.resolved)
     if settings:
         return dict(settings)
-    if logger is not None:
-        logger.warning(
-            "No 'effort.%s' mapping is configured; continuing without intervention.",
-            resolved.resolved,
-        )
+    logger.warning(
+        "No 'effort.%s' mapping is configured; continuing without intervention.",
+        resolved.resolved,
+    )
     return {}
 
 

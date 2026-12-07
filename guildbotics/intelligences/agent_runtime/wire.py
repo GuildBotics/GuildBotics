@@ -53,14 +53,6 @@ class HostCallError(Exception):
         self.category = category
         self.details = dict(details or {})
 
-    def payload(self) -> dict[str, Any]:
-        """The error as the wire carries it."""
-        return {
-            "category": self.category,
-            "message": str(self),
-            "details": self.details,
-        }
-
 
 @dataclass(frozen=True, slots=True)
 class CommandFacts:

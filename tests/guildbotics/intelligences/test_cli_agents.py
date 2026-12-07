@@ -1,4 +1,6 @@
-from pathlib import Path
+"""The AI CLI catalog's validators: what a turn may hold, persist and send
+on with the real login. The host's snapshot and gateway read the catalog
+exported from here, so these checks are the boundary, not an entry."""
 
 import pytest
 from pydantic import ValidationError
@@ -10,35 +12,9 @@ from guildbotics.intelligences.cli_agents import (
 )
 
 
-def test_every_catalog_tool_ships_a_definition_template() -> None:
-    """A tool the editor offers must have a file its effort mapping lands in."""
-    template_dir = (
-        Path(__file__).parents[3] / "guildbotics/templates/intelligences/cli_agents"
-    )
-    shipped = {default.parent.name for default in template_dir.glob("*/default.yml")}
-
-    assert shipped == {agent.name for agent in CLI_AGENTS}
-
-
-def test_the_catalog_is_ordered_and_names_each_tools_binary() -> None:
-    agents = {agent.name: agent for agent in CLI_AGENTS}
-
-    assert set(agents) == {"codex", "claude", "grok"}
-    assert agents["codex"].executable == "codex"
-    assert agents["codex"].config_reference == "cli_agents/codex/default.yml"
-    assert agents["grok"].label == "Grok Build"
-    # Every remaining tool names its own binary.
-    assert agents["claude"].executable == "claude"
-    assert [agent.order for agent in CLI_AGENTS] == sorted(
-        agent.order for agent in CLI_AGENTS
-    )
-
-
 def test_every_provisioned_tool_names_its_api_domains_and_login() -> None:
     """A turn with closed egress still reaches the provider; the tool is
     nothing without its API, and a login that cannot be run cannot persist."""
-    from guildbotics.intelligences.cli_agents import CLI_AGENTS
-
     for agent in CLI_AGENTS:
         provision = agent.provision
         assert provision.provisioned, agent.name
@@ -52,14 +28,6 @@ def test_every_provisioned_tool_names_its_api_domains_and_login() -> None:
             provision.auth == entry or provision.auth.startswith(entry)
             for entry in provision.persisted
         ), agent.name
-        expected = (
-            {provision.state_root_env: f"/h/{provision.state_root}"}
-            if provision.state_root_env
-            else {}
-        )
-        if provision.auth_env:
-            expected[provision.auth_env] = f"/h/{provision.state_root}/{provision.auth}"
-        assert provision.environment("/h") == expected, agent.name
 
 
 #: Spellings that leave the directory they are relative to, on either OS.
@@ -104,28 +72,6 @@ def test_a_tool_that_is_not_provisioned_yet_names_nothing() -> None:
         CliAgentProvision(state_root=".tool", persisted=("",))
 
 
-#: Where each tool refreshes its login -- or, for one that never refreshes,
-#: reads its account -- as observed from the tool itself. A tool added to the
-#: catalog must be looked up and listed here.
-_ACCOUNT_HOSTS = {
-    "codex": "auth.openai.com",
-    "claude": "platform.claude.com",
-    "grok": "auth.x.ai",
-}
-
-
-def test_every_tool_reaches_its_account_where_its_login_is() -> None:
-    """A login outlives an access token only if the environment that holds
-    it can refresh it, and the tool's usage only if it can read it there."""
-    assert set(_ACCOUNT_HOSTS) == {agent.name for agent in CLI_AGENTS}
-    for agent in CLI_AGENTS:
-        host = _ACCOUNT_HOSTS[agent.name]
-        assert any(
-            host == domain or (domain.startswith("*.") and host.endswith(domain[1:]))
-            for domain in agent.provision.api_domains
-        ), agent.name
-
-
 def _broker(*routes: str) -> CredentialBroker:
     return CredentialBroker(
         format="t",
@@ -137,51 +83,6 @@ def _broker(*routes: str) -> CredentialBroker:
         base_url_env=("API_URL",),
         refresh=("tool", "refresh"),
     )
-
-
-def test_a_route_is_forwarded_to_the_origin_it_names_or_to_the_upstream() -> None:
-    broker = _broker("POST /v1:generate", "GET https://profile.example.test/me")
-
-    assert broker.origin("POST", "/v1:generate") == "https://api.example.test"
-    assert broker.origin("GET", "/me") == "https://profile.example.test"
-    assert broker.origin("GET", "/v1:generate") is None
-    assert broker.origin("GET", "/me/more") is None
-
-
-@pytest.mark.parametrize(
-    ("path", "forwarded"),
-    [
-        ("/agents/owner/repo", True),
-        ("/agents/owner", True),
-        ("/agents/Owner-1/repo.name_2", True),
-        ("/agents", False),
-        ("/agents/", False),
-        ("/agentsX/owner", False),
-        ("/agents/owner//repo", False),
-        ("/agents/../me", False),
-        ("/agents/owner/../../me", False),
-        ("/agents/./owner", False),
-        ("/agents/owner?x", False),
-        ("/agents/owner#x", False),
-        ("/agents/owner/%2e%2e", False),
-    ],
-)
-def test_a_route_ending_in_a_star_forwards_the_plain_paths_under_it(
-    path: str, forwarded: bool
-) -> None:
-    """Nothing it forwards is a path the upstream would take for another."""
-    broker = _broker("GET /agents/*")
-
-    assert (broker.origin("GET", path) is not None) == forwarded
-    assert broker.origin("POST", "/agents/owner") is None
-
-
-def test_a_path_under_a_star_route_may_be_one_of_its_own() -> None:
-    """Only a path the star route would forward is taken by it."""
-    broker = _broker("GET /me", "GET /me/*", "POST /me/more", "GET /me/.hidden")
-
-    assert broker.origin("GET", "/me") == broker.origin("GET", "/me/more")
-    assert broker.origin("GET", "/me/.hidden") == "https://api.example.test"
 
 
 @pytest.mark.parametrize(

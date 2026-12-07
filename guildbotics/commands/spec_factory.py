@@ -184,9 +184,6 @@ class CommandSpecFactory:
         config: dict,
         class_resolver: ClassResolver | None,
     ) -> None:
-        if spec.path is None:
-            return
-
         definitions = parse_command_argument_definitions(config)
         spec.params = resolve_command_argument_params(spec.params, definitions)
         spec.class_resolver = ClassResolver(config.get("schema", ""), class_resolver)

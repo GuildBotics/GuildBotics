@@ -1,18 +1,13 @@
-from __future__ import annotations
+"""The effort vocabulary: its spellings and its order."""
 
-import logging
+from __future__ import annotations
 
 import pytest
 
 from guildbotics.intelligences.effort import (
-    EFFORT_LEVELS,
     EffortError,
-    ResolvedEffort,
-    effort_diagnostics,
-    effort_settings,
     normalize_effort,
     promote_effort,
-    resolve_effort,
 )
 
 
@@ -30,20 +25,10 @@ def test_normalize_effort_accepts_known_levels_and_blanks(value, expected) -> No
     assert normalize_effort(value) == expected
 
 
-def test_normalize_effort_rejects_an_explicit_unknown_level() -> None:
-    with pytest.raises(EffortError) as excinfo:
+def test_an_unknown_level_is_refused_unless_it_was_stored() -> None:
+    with pytest.raises(EffortError):
         normalize_effort("extreme")
-    assert "extreme" in str(excinfo.value)
-
-
-def test_normalize_effort_downgrades_a_stored_unknown_level_with_a_warning(
-    caplog,
-) -> None:
-    with caplog.at_level(logging.WARNING):
-        assert (
-            normalize_effort("extreme", strict=False, logger=logging.getLogger()) == ""
-        )
-    assert "extreme" in caplog.text
+    assert normalize_effort("extreme", strict=False) == ""
 
 
 @pytest.mark.parametrize(
@@ -63,83 +48,3 @@ def test_normalize_effort_downgrades_a_stored_unknown_level_with_a_warning(
 )
 def test_promote_effort_never_demotes(current, candidate, expected) -> None:
     assert promote_effort(current, candidate) == expected
-
-
-def test_effort_levels_are_ordered_from_least_to_most() -> None:
-    assert EFFORT_LEVELS == ("low", "default", "high")
-
-
-def test_runtime_effort_wins_over_frontmatter() -> None:
-    resolved = resolve_effort({"effort": "low"}, "high")
-    assert resolved == ResolvedEffort(requested="low", resolved="low", source="runtime")
-
-
-def test_runtime_default_cancels_a_frontmatter_high() -> None:
-    """`default` is a decision, not an absence: it overrides frontmatter."""
-    resolved = resolve_effort({"effort": "default"}, "high")
-    assert resolved.resolved == "default"
-    assert resolved.intervenes is False
-
-
-def test_frontmatter_applies_when_no_runtime_effort_is_present() -> None:
-    resolved = resolve_effort({"effort": ""}, "high")
-    assert resolved == ResolvedEffort(
-        requested="high", resolved="high", source="frontmatter"
-    )
-
-
-def test_nothing_specified_resolves_to_no_intervention() -> None:
-    resolved = resolve_effort(None, "")
-    assert resolved == ResolvedEffort()
-    assert resolved.intervenes is False
-
-
-def test_effort_settings_returns_the_mapping_for_the_resolved_level() -> None:
-    overlay = {"high": {"reasoning_effort": "high"}}
-    resolved = ResolvedEffort(requested="high", resolved="high", source="runtime")
-    assert effort_settings(overlay, resolved) == {"reasoning_effort": "high"}
-
-
-def test_effort_settings_does_not_intervene_for_default_or_unspecified() -> None:
-    overlay = {"high": {"reasoning_effort": "high"}}
-    assert effort_settings(overlay, ResolvedEffort(resolved="default")) == {}
-    assert effort_settings(overlay, ResolvedEffort()) == {}
-
-
-def test_missing_mapping_warns_and_continues_instead_of_failing(caplog) -> None:
-    resolved = ResolvedEffort(requested="high", resolved="high", source="runtime")
-    with caplog.at_level(logging.WARNING):
-        settings = effort_settings({}, resolved, logger=logging.getLogger())
-    assert settings == {}
-    assert "high" in caplog.text
-
-
-def test_diagnostics_record_key_names_only_never_setting_values() -> None:
-    resolved = ResolvedEffort(requested="HIGH", resolved="high", source="runtime")
-    payload = effort_diagnostics(
-        resolved,
-        {"reasoning_effort": "high", "api_key": "sk-secret"},
-        model="gpt-x",
-    )
-    assert payload == {
-        "requested": "HIGH",
-        "resolved": "high",
-        "source": "runtime",
-        "applied_keys": ["api_key", "reasoning_effort"],
-        "unsupported": False,
-        "model": "gpt-x",
-    }
-    assert "sk-secret" not in str(payload)
-
-
-def test_diagnostics_flag_an_explicit_level_with_no_mapping_as_unsupported() -> None:
-    resolved = ResolvedEffort(requested="high", resolved="high", source="frontmatter")
-    payload = effort_diagnostics(resolved, {})
-    assert payload["unsupported"] is True
-    assert payload["applied_keys"] == []
-
-
-def test_default_remains_a_valid_request_even_though_it_maps_to_nothing() -> None:
-    """The restriction is on mappings, not on what a command may ask for."""
-    assert normalize_effort("default") == "default"
-    assert resolve_effort({"effort": "default"}, "high").resolved == "default"

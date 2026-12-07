@@ -15,13 +15,11 @@ from guildbotics.intelligences.agent_runtime.wire import (
     HOST_URL_ENV,
     MEMBER_BROKER_TOKEN_ENV,
 )
-from guildbotics.utils.fileio import (
-    GUILDBOTICS_CONFIG_DIR,
-    GUILDBOTICS_IDENTITY_ROOT,
-    GUILDBOTICS_WORKSPACE_ROOT,
-)
+from guildbotics.utils.fileio import GUILDBOTICS_CONFIG_DIR
 from guildbotics.utils.i18n_tool import set_language
 
+GUILDBOTICS_IDENTITY_ROOT = "GUILDBOTICS_IDENTITY_ROOT"
+GUILDBOTICS_WORKSPACE_ROOT = "GUILDBOTICS_WORKSPACE_ROOT"
 _PHASE_DURATION_OUTPUT: Path | None = None
 _PHASE_DURATIONS: list[dict[str, object]] = []
 _NETWORK_AUDIT: list[tuple[str, str]] = []

@@ -100,8 +100,7 @@ class LineJsonRpcTransport:
             The Codex App Server omits it; the Agent Client Protocol requires it.
         request_timeout: Seconds to wait for a single request's response, or
             ``None`` when the caller bounds the whole turn.
-        on_reverse_request: Handler for peer-initiated requests. When omitted,
-            every reverse request is answered with ``method not found``.
+        on_reverse_request: Handler for peer-initiated requests.
     """
 
     def __init__(
@@ -110,7 +109,7 @@ class LineJsonRpcTransport:
         label: str,
         include_version: bool = False,
         request_timeout: float | None = 30.0,
-        on_reverse_request: ReverseRequestHandler | None = None,
+        on_reverse_request: ReverseRequestHandler,
     ) -> None:
         self._label = label
         self._include_version = include_version
@@ -124,10 +123,6 @@ class LineJsonRpcTransport:
         self._request_id = 0
         self._stderr: list[str] = []
         self._fatal_error: AgentRuntimeError | None = None
-
-    @property
-    def process(self) -> ProviderProcess | None:
-        return self._process
 
     @property
     def fatal_error(self) -> AgentRuntimeError | None:
@@ -339,12 +334,9 @@ class LineJsonRpcTransport:
         method = str(message.get("method", ""))
         request_id = message.get("id")
         params = message.get("params")
-        if self._on_reverse_request is not None:
-            await self._on_reverse_request(
-                method, request_id, params if isinstance(params, dict) else {}
-            )
-            return
-        await self.respond_unsupported(request_id, method)
+        await self._on_reverse_request(
+            method, request_id, params if isinstance(params, dict) else {}
+        )
 
     async def _drain_stderr(self) -> None:
         process = self._process

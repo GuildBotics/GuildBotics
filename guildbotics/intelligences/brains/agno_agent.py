@@ -88,7 +88,7 @@ class AgnoAgentDefaultBrain(Brain):
                 AgnoCall(
                     brain=self.name,
                     slot=self.model_slot,
-                    effort=resolve_effort(state, self.effort, logger=self.logger),
+                    effort=resolve_effort(state, self.effort),
                     description=description,
                     message=self.patch_message(message),
                     output_schema=output_schema,
@@ -133,10 +133,8 @@ class AgnoAgentDefaultBrain(Brain):
 _RUNTIME_ONLY_SESSION_KEYS = frozenset({"context"})
 
 
-def _agent_session_state(session_state: object) -> dict[str, Any]:
+def _agent_session_state(session_state: dict[str, Any]) -> dict[str, Any]:
     """The prompt-facing part of the session state, safe to hand to agno."""
-    if not isinstance(session_state, dict):
-        return {}
     return {
         key: value
         for key, value in session_state.items()

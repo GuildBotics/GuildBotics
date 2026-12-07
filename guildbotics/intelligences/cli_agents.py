@@ -107,8 +107,8 @@ class CredentialBroker(BaseModel):
     upstream: str
     #: ``METHOD /path``, or ``METHOD https://origin/path``, the gateway
     #: forwards; a query string is not part of the match. A path that ends in
-    #: ``/*`` forwards the paths under it (see :meth:`origin`). Everything else
-    #: is refused before it leaves the device.
+    #: ``/*`` forwards the plain paths under it (the host's gateway matches
+    #: them). Everything else is refused before it leaves the device.
     routes: tuple[str, ...]
     #: The variables that point the tool at the gateway.
     base_url_env: tuple[str, ...]
@@ -173,16 +173,6 @@ class CredentialBroker(BaseModel):
         if len(set(told)) != len(told):
             raise ValueError("a variable tells the turn one thing")
         return self
-
-    def origin(self, method: str, path: str) -> str | None:
-        """The origin the gateway forwards ``method`` ``path`` to, or None
-        when it forwards it nowhere."""
-        for route in self.routes:
-            route_method, _, target = route.partition(" ")
-            origin, route_path = _split_origin(target)
-            if route_method == method and _covers(route_path, path):
-                return origin or self.upstream
-        return None
 
 
 #: A segment a ``/*`` route forwards: plain names only, so that no path the
@@ -304,14 +294,6 @@ class CliAgentProvision(BaseModel):
     def provisioned(self) -> bool:
         """Whether the snapshot puts this tool into the environment."""
         return bool(self.package or self.install)
-
-    def environment(self, home: str) -> dict[str, str]:
-        """The variables that point the tool at its state under ``home``."""
-        root = f"{home}/{self.state_root}"
-        variables = {self.state_root_env: root} if self.state_root_env else {}
-        if self.auth_env:
-            variables[self.auth_env] = f"{root}/{self.auth}"
-        return variables
 
 
 class CliAgentInfo(BaseModel):
@@ -523,10 +505,7 @@ CLI_AGENTS: tuple[CliAgentInfo, ...] = (
 
 def cli_agent_info(name: str) -> CliAgentInfo:
     """The catalog entry for a tool name."""
-    for agent in CLI_AGENTS:
-        if agent.name == name:
-            return agent
-    raise ValueError(f"'{name}' is not a supported AI CLI tool")
+    return next(agent for agent in CLI_AGENTS if agent.name == name)
 
 
 @dataclass(frozen=True)

@@ -1,22 +1,17 @@
+import os
 from pathlib import Path
 from typing import Any
 
 import i18n  # type: ignore
 
-from guildbotics.utils.fileio import (
-    WorkspaceNotConfiguredError,
-    get_primary_config_path,
-    get_template_path,
-)
+from guildbotics.utils.fileio import GUILDBOTICS_CONFIG_DIR, get_template_path
 
 locales_path = Path("locales")
 i18n.load_path.append(get_template_path() / locales_path)
-try:
-    primary_config_locales_path: Path | None = get_primary_config_path(locales_path)
-except WorkspaceNotConfiguredError:
-    primary_config_locales_path = None
-if primary_config_locales_path is not None and primary_config_locales_path.exists():
-    i18n.load_path.append(primary_config_locales_path)
+# The workspace's own locales, mounted with its configuration.
+workspace_locales = Path(os.environ.get(GUILDBOTICS_CONFIG_DIR, "")) / locales_path
+if os.environ.get(GUILDBOTICS_CONFIG_DIR) and workspace_locales.exists():
+    i18n.load_path.append(workspace_locales)
 
 
 def set_language(language_code: str) -> None:

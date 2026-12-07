@@ -1,15 +1,16 @@
 """Frozen chat adoption and normalization contracts, shared with the guest."""
 
 import itertools
+
 import pytest
-from pydantic import ValidationError
+
 from guildbotics.intelligences.decisions.chat_policy import (
     QUESTIONS,
     conjunction,
     disjunction,
     select,
 )
-from guildbotics.intelligences.decisions.models import Evaluation, Question, Selection
+from guildbotics.intelligences.decisions.models import Evaluation, Question
 from guildbotics.intelligences.decisions.normalization import normalize
 
 
@@ -333,33 +334,51 @@ def test_failed_judgment_delegates_without_execution_settings(failure):
     }
 
 
-def test_a_selection_carries_only_a_semantic_reaction():
-    assert Selection(route="agent", reason="r").reaction is None
-    assert (
-        Selection(route="reaction-only", reason="r", reaction="celebrate").reaction
-        == "celebrate"
-    )
-    with pytest.raises(ValidationError):
-        Selection(route="reaction-only", reason="r", reaction="thumbsup")
+_REACTION = QUESTIONS["reaction"]
 
 
-def test_generic_choice_is_not_restricted_to_chat_reactions():
-    result = normalize(
-        {
-            "q": {
-                "type": "choice",
-                "choice": "check",
-                "confidence": 0.95,
-                "probabilities": {"check": 0.98, "other": 0.02},
-            }
-        },
-        {
-            "q": Question(
-                type="choice",
-                instructions="Which?",
-                criteria={"check": "Check", "other": "Other"},
-            )
-        },
-        probabilistic=True,
-    )
-    assert result["q"].value == "check"
+@pytest.mark.parametrize(
+    ("raw", "probabilistic", "refusal"),
+    [
+        ({}, False, "missing_or_extra_answers"),
+        ({"reaction": {"type": "choice", "value": "ack"}, "x": {}}, False, "missing"),
+        ({"reaction": {"type": "noul", "value": "true"}}, False, "invalid_answer_type"),
+        ({"reaction": "ack"}, False, "invalid_answer_type"),
+        ({"reaction": {"type": "choice", "value": "thumbsup"}}, False, "assertion"),
+        (
+            {"reaction": {"type": "choice", "value": "ack", "confidence": 2}},
+            False,
+            "invalid_probability",
+        ),
+        (
+            {"reaction": {"type": "choice", "choice": "ack", "probabilities": {}}},
+            True,
+            "invalid_distribution",
+        ),
+        (
+            {
+                "reaction": {
+                    "type": "choice",
+                    "choice": "thumbsup",
+                    "probabilities": dict.fromkeys(_REACTION.criteria, 0.2),
+                }
+            },
+            True,
+            "invalid_choice",
+        ),
+        (
+            {
+                "reaction": {
+                    "type": "choice",
+                    "choice": "ack",
+                    "probabilities": dict.fromkeys(_REACTION.criteria, 0.3),
+                }
+            },
+            True,
+            "invalid_choice",
+        ),
+    ],
+)
+def test_an_answer_out_of_its_question_is_refused(raw, probabilistic, refusal):
+    with pytest.raises(ValueError, match=refusal):
+        normalize(raw, {"reaction": _REACTION}, probabilistic=probabilistic)

@@ -59,9 +59,7 @@ class EnvironmentProcess:
         await self.process.wait()
 
 
-async def _probe(tool: str, *command: str) -> EnvironmentProcess:
-    if tool not in {"codex", "grok", "claude"}:
-        raise CliAgentUsageError("Unsupported usage probe")
+async def _probe(*command: str) -> EnvironmentProcess:
     return EnvironmentProcess(
         await asyncio.create_subprocess_exec(
             *command,
@@ -81,7 +79,7 @@ async def read_codex_usage(timeout: float = 20.0) -> CliAgentUsageSnapshot:
     not answer in time, or does not expose the rate-limit capability (e.g.
     API-key providers).
     """
-    process = await _probe("codex", "codex", "app-server")
+    process = await _probe("codex", "app-server")
     try:
         async with asyncio.timeout(timeout):
             await _probe_request(process, 1, "initialize", {"clientInfo": CLIENT_INFO})
@@ -105,7 +103,7 @@ async def read_grok_usage(timeout: float = 20.0) -> CliAgentUsageSnapshot:
     login, or does not answer in time.
     """
     # The probe must never let the CLI update itself.
-    process = await _probe("grok", "grok", "--no-auto-update", "agent", "stdio")
+    process = await _probe("grok", "--no-auto-update", "agent", "stdio")
     try:
         async with asyncio.timeout(timeout):
             await _probe_request(
@@ -144,7 +142,7 @@ async def read_claude_usage(timeout: float = 30.0) -> CliAgentUsageSnapshot:
     lines (e.g. API-key auth, where the plan panel does not exist).
     """
     stdout, _returncode = await _print_output(
-        "claude", *CLAUDE_USAGE_COMMAND, timeout=timeout, label="Claude Code"
+        *CLAUDE_USAGE_COMMAND, timeout=timeout, label="Claude Code"
     )
     try:
         payload = json.loads(stdout)
@@ -160,9 +158,9 @@ async def read_claude_usage(timeout: float = 30.0) -> CliAgentUsageSnapshot:
 
 
 async def _print_output(
-    tool: str, *command: str, timeout: float, label: str
+    *command: str, timeout: float, label: str
 ) -> tuple[bytes, int | None]:
-    process = await _probe(tool, *command)
+    process = await _probe(*command)
     try:
         async with asyncio.timeout(timeout):
             stdout, _stderr = await process.communicate()
