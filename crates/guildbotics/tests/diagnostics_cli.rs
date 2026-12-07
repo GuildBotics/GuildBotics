@@ -140,6 +140,27 @@ fn diagnostics_read_summary_transcript_filters_and_system_without_writes() {
         read(&["trace", "trace-bad", "--kind", "io"])["records"][0]["payload"]["stderr"],
         "fatal: could not read Username"
     );
+    // Markdown gives each list its count and each record one JSON line.
+    let shown = run(
+        dir.path(),
+        &workspace,
+        &["trace", "trace-bad", "--format", "markdown"],
+    );
+    assert!(shown.status.success());
+    let shown = String::from_utf8(shown.stdout).unwrap();
+    let lines = shown.lines().collect::<Vec<_>>();
+    let records = lines
+        .iter()
+        .position(|line| *line == "## records (3)")
+        .unwrap();
+    for line in &lines[records + 1..records + 4] {
+        serde_json::from_str::<Value>(line).unwrap();
+    }
+    let summary = lines.iter().position(|line| *line == "## summary").unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(lines[summary + 1]).unwrap(),
+        detail["summary"]
+    );
     let missing = read(&["trace", "trace-missing"]);
     assert_eq!(missing["summary"], Value::Null);
     assert_eq!(missing["records"], json!([]));

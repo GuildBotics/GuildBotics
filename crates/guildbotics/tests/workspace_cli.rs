@@ -38,6 +38,15 @@ fn workspace_current_requires_a_selection_and_status_does_not() {
         None,
     ));
     assert_eq!(status["configured"], false);
+    // The default format names the state file a selection would write.
+    let status = workspace(&root, &["workspace", "status"], None);
+    assert!(status.status.success());
+    let state_file = root.join(".guildbotics/data/active-workspace.json");
+    assert!(
+        String::from_utf8_lossy(&status.stdout).contains(state_file.to_str().unwrap()),
+        "{}",
+        String::from_utf8_lossy(&status.stdout)
+    );
     let current = workspace(&root, &["workspace", "current"], None);
     assert!(!current.status.success());
     assert!(current.stdout.is_empty());
@@ -74,6 +83,12 @@ fn workspace_use_persists_a_workspace_whose_grants_need_repair() {
             None,
         ));
         assert_eq!(current, used);
+        let shown = workspace(&root, &["workspace", "current"], None);
+        assert!(shown.status.success());
+        let shown = String::from_utf8(shown.stdout).unwrap();
+        for path in ["workspace", "config_dir", "state_file"] {
+            assert!(shown.contains(used[path].as_str().unwrap()), "{shown}");
+        }
         assert!(Path::new(used["state_file"].as_str().unwrap()).is_file());
     }
 }

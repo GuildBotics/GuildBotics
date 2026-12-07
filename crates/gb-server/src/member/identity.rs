@@ -1,4 +1,5 @@
 //! Stable IDs retain the frozen host's JSON separators and ASCII escaping.
+//! Every ID is a tuple of strings and numbers.
 use serde::Serialize;
 use serde_json::Value;
 pub fn bytes(value: impl Serialize) -> Vec<u8> {
@@ -7,18 +8,6 @@ pub fn bytes(value: impl Serialize) -> Vec<u8> {
             Value::Array(values) => format!(
                 "[{}]",
                 values.iter().map(render).collect::<Vec<_>>().join(", ")
-            ),
-            Value::Object(values) => format!(
-                "{{{}}}",
-                values
-                    .iter()
-                    .map(|(key, value)| format!(
-                        "{}: {}",
-                        render(&Value::String(key.clone())),
-                        render(value)
-                    ))
-                    .collect::<Vec<_>>()
-                    .join(", ")
             ),
             Value::String(_) => serde_json::to_string(value)
                 .expect("JSON string")

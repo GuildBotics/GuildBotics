@@ -2502,3 +2502,140 @@ async fn server_starts_services_from_settings_or_flag_and_serves_after_a_startup
         server.stop();
     }
 }
+
+/// `server hub-data`: a backup of the running Hub restores into a new
+/// directory whose records the other operations take as `--data-dir`.
+#[tokio::test]
+async fn hub_data_backs_up_the_running_hub_and_maintains_the_restored_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path());
+    code_host(&server, "/workspaces", json!({"name": "acme"})).await;
+    code_host(&server, "/repos", json!({"path": "acme/demo"})).await;
+    let port = server.port.to_string();
+    let hub_data = |args: &[&str]| {
+        Command::new(BIN)
+            .args(["server", "hub-data"])
+            .args(args)
+            .env("GUILDBOTICS_HOME", dir.path().join("home"))
+            .env("GUILDBOTICS_SERVER_PORT", &port)
+            .env("GUILDBOTICS_CODE_HOST_DATA_DIR", dir.path().join("branvil"))
+            .env("LANGUAGE", "en")
+            .env_remove("GUILDBOTICS_WORKSPACE_ROOT")
+            .env_remove("GUILDBOTICS_CONFIG_DIR")
+            .output()
+            .unwrap()
+    };
+    let backup = dir.path().join("backup");
+    let to = backup.to_str().unwrap();
+    assert_ok(&hub_data(&["backup", "--to", to]));
+    // A destination that is not empty keeps what it holds.
+    let refused = hub_data(&["backup", "--to", to]);
+    assert_eq!(refused.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        error.contains("backup destination must be empty"),
+        "{error}"
+    );
+    server.stop();
+
+    let restored = dir.path().join("restored");
+    let data_dir = restored.to_str().unwrap();
+    assert_ok(&hub_data(&[
+        "restore",
+        "--from",
+        to,
+        "--data-dir",
+        data_dir,
+    ]));
+    let repository = restored.join("code-host/repos/acme/demo.git");
+    assert!(repository.is_dir(), "{}", repository.display());
+    for operation in ["check", "upgrade", "reindex"] {
+        assert_ok(&hub_data(&[operation, "--data-dir", data_dir]));
+    }
+    let refused = hub_data(&["restore", "--from", to, "--data-dir", data_dir]);
+    assert_eq!(refused.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        error.contains("restore destination must be empty"),
+        "{error}"
+    );
+}
+
+/// The Hub script's commands that read only this executable: the manual
+/// update it embeds and the time a forced stop is given.
+#[test]
+fn hub_migration_prints_the_embedded_manual_update_and_probe_its_stop_timeout() {
+    let migration = Command::new(BIN)
+        .args(["server", "hub-migration"])
+        .output()
+        .unwrap();
+    assert_ok(&migration);
+    let declared: Value = serde_json::from_str(
+        &std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../hub-update.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let printed: Value = serde_json::from_slice(&migration.stdout).unwrap();
+    assert_eq!(printed, declared);
+    let timeout = Command::new(BIN)
+        .args(["server", "hub-probe", "--exit-timeout"])
+        .output()
+        .unwrap();
+    assert_ok(&timeout);
+    let seconds: u64 = String::from_utf8(timeout.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(seconds > 0);
+}
+
+/// `server hub-phase` announces an update to the running server's status and
+/// clears it; the status refuses an announcement without its commit.
+#[tokio::test]
+async fn hub_phase_announces_and_clears_an_update_on_the_running_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let phase = |port: &str, args: &[&str]| {
+        Command::new(BIN)
+            .args(["server", "hub-phase"])
+            .args(args)
+            .env("GUILDBOTICS_HOME", dir.path().join("home"))
+            .env("GUILDBOTICS_SERVER_PORT", port)
+            .env("LANGUAGE", "en")
+            .output()
+            .unwrap()
+    };
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let announce = [
+        "--phase",
+        "preparing",
+        "--commit",
+        commit,
+        "--subject",
+        "Next",
+    ];
+    let stopped = phase(&free_port().to_string(), &announce);
+    assert_eq!(stopped.status.code(), Some(1));
+    let mut server = Server::start(dir.path());
+    let port = server.port.to_string();
+    assert!(hub_status(&mut server).await["target"].is_null());
+    assert_ok(&phase(&port, &announce));
+    let target = &hub_status(&mut server).await["target"];
+    assert_eq!(target["sha"], commit);
+    assert_eq!(target["subject"], "Next");
+    let invalid = phase(&port, &["--phase", "preparing", "--subject", "Next"]);
+    assert_eq!(invalid.status.code(), Some(1));
+    assert_eq!(hub_status(&mut server).await["target"]["sha"], commit);
+    assert_ok(&phase(&port, &["--clear"]));
+    assert!(hub_status(&mut server).await["target"].is_null());
+    server.stop();
+}
+
+async fn hub_status(server: &mut Server) -> Value {
+    body(server.screen("/-/guildbotics/api/hub-status", true).await)
+        .await
+        .2
+}
