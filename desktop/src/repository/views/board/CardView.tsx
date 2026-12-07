@@ -1,17 +1,18 @@
 import { PullStateIcon } from "../pull/PullStateBadge";
 import {
   ActionIcon,
-  Group,
+  Button,
   Menu,
+  Popover,
+  Stack,
   Text,
   Tooltip,
-  VisuallyHidden,
   useMenuContext,
 } from "@mantine/core";
 import { useClipboard } from "@mantine/hooks";
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
-import { Check, CircleX, Copy, Tag, Trash2, TriangleAlert } from "lucide-react";
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { Check, ChevronDown, CircleX, Copy, Trash2, TriangleAlert } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
 import { ticketRef, type Card, type Lane, type PullSummary } from "../../api/types";
@@ -30,6 +31,7 @@ import { useDeleteTicket } from "../ticket/useDeleteTicket";
 import { href, routeOfUrl } from "../../router/routes";
 import { relationRefusal } from "../ticket/Relations";
 import { TicketLink } from "../ticket/TicketLink";
+import { CardLabels } from "./CardLabels";
 import { CI_TONE, rollup } from "./ordering";
 
 /** The most pull requests whose checks a page of cards loads (one request each). */
@@ -38,7 +40,6 @@ const CI_BUDGET = 30;
 /** How long a menu keeps "copied" on screen before it closes. */
 const COPIED_MS = 1500;
 
-const PULL_STATES = ["open", "merged", "closed"] as const;
 const pullState = (pull: PullSummary) => (pull.merged ? "merged" : pull.state);
 
 /** Keep head checks within the budget first, then load post-merge checks. */
@@ -75,11 +76,20 @@ export function moveRefusal(err: unknown, card: Card, t: Translate): Notice {
   };
 }
 
-function PullCounts({ pulls, loadChecks }: { pulls: PullSummary[]; loadChecks: Set<string> }) {
+function CardPulls({
+  pulls,
+  repository,
+  loadChecks,
+}: {
+  pulls: PullSummary[];
+  repository: string;
+  loadChecks: Set<string>;
+}) {
   const t = useT();
-  const counts = { open: 0, merged: 0, closed: 0 };
+  const [opened, setOpened] = useState(false);
+  const [listAbove, setListAbove] = useState(false);
+  const listId = useId();
   const checked = pulls.flatMap((pull) => {
-    counts[pullState(pull)]++;
     if (!loadChecks.has(pull.url) || pullState(pull) === "closed") return [];
     const route = routeOfUrl(pull.url);
     return route?.name === "pull" ? [{ pull, route }] : [];
@@ -105,61 +115,96 @@ function PullCounts({ pulls, loadChecks }: { pulls: PullSummary[]; loadChecks: S
     ];
   });
   const problem = problems.find(({ status }) => status === "failing") ?? problems[0];
-
-  return (
-    <>
-      {PULL_STATES.filter((state) => counts[state] > 0).map((state) => {
-        const name = t("board.pullCount", {
-          state: t(`pull.state.${state}`),
-          count: counts[state],
-        });
-        return (
-          <Group
-            key={state}
-            component="span"
-            gap="xxs"
-            wrap="nowrap"
-            flex="none"
-            fz="xs"
-            c="dimmed"
-            role="img"
-            aria-label={name}
-            title={name}
-          >
+  const primary = problem?.pull ?? pulls.find((pull) => pullState(pull) === "open") ?? pulls[0];
+  const multiple = pulls.length > 1;
+  const allPulls = t("board.allPulls", { count: pulls.length });
+  const reference = (pull: PullSummary) => {
+    const warning = problems.find((problem) => problem.pull === pull);
+    const state = pullState(pull);
+    const route = routeOfUrl(pull.url);
+    const repo = route?.name === "pull" && route.repo !== repository ? route.repo : undefined;
+    const status = [t(`pull.state.${state}`), warning?.reason, repo].filter(Boolean).join(" · ");
+    return (
+      <ReferenceBadge
+        key={pull.url}
+        url={warning?.url ?? pull.url}
+        icon={
+          warning ? (
+            warning.status === "failing" ? (
+              <CircleX size={14} />
+            ) : (
+              <TriangleAlert size={14} />
+            )
+          ) : (
             <PullStateIcon state={state} />
-            {counts[state]}
-          </Group>
-        );
-      })}
-      {problem && (
-        <span className="card-problem">
-          <ReferenceBadge
-            url={problem.url}
-            icon={
-              problem.status === "failing" ? <CircleX size={14} /> : <TriangleAlert size={14} />
-            }
-            reference={`${problem.pull.label} ${problem.pull.title}`}
-            state={problem.reason}
-            tone={CI_TONE[problem.status]}
-          />
-        </span>
+          )
+        }
+        reference={pull.label}
+        state={status}
+        tone={warning && CI_TONE[warning.status]}
+      />
+    );
+  };
+  const summary = (
+    <div
+      className="card-pulls"
+      data-multiple={multiple || undefined}
+      data-list-side={opened ? (listAbove ? "top" : "bottom") : undefined}
+      role="group"
+      aria-label={t("ticket.linkedPulls")}
+    >
+      {reference(primary)}
+      {multiple && (
+        <Button
+          className="card-pull-list-trigger"
+          size="compact-xs"
+          variant="default"
+          flex="none"
+          aria-label={allPulls}
+          aria-haspopup="dialog"
+          aria-expanded={opened}
+          aria-controls={opened ? listId : undefined}
+          onClick={() => setOpened(!opened)}
+          rightSection={<ChevronDown size={12} aria-hidden />}
+        >
+          <span aria-hidden>+{pulls.length - 1}</span>
+        </Button>
       )}
-      {problems.length > 1 && (
-        <MoreItems
-          count={problems.length - 1}
-          description={t("board.morePullProblems", { count: problems.length - 1 })}
-        />
-      )}
-    </>
+    </div>
   );
-}
+  if (!multiple) return summary;
 
-function MoreItems({ count, description }: { count: number; description: string }) {
   return (
-    <Text span size="xs" c="dimmed" title={description} style={{ whiteSpace: "nowrap" }}>
-      <span aria-hidden>+{count}</span>
-      <VisuallyHidden>{description}</VisuallyHidden>
-    </Text>
+    <Popover
+      position="bottom-start"
+      offset={-1}
+      width="target"
+      opened={opened}
+      onChange={setOpened}
+      onPositionChange={(position) => setListAbove(position.startsWith("top"))}
+      withRoles={false}
+      trapFocus
+      returnFocus
+    >
+      <Popover.Target>{summary}</Popover.Target>
+      <Popover.Dropdown
+        className="card-pull-dropdown"
+        id={listId}
+        role="dialog"
+        aria-label={allPulls}
+        p={0}
+      >
+        <Stack
+          align="flex-start"
+          gap="xxs"
+          p="xxs"
+          mah="min(20rem, 50dvh)"
+          style={{ overflowY: "auto" }}
+        >
+          {pulls.map(reference)}
+        </Stack>
+      </Popover.Dropdown>
+    </Popover>
   );
 }
 
@@ -359,6 +404,7 @@ export function CardView({
   card,
   people,
   loadChecks,
+  filterLabel,
   busy,
   className,
   lane,
@@ -370,6 +416,7 @@ export function CardView({
   people: PersonChoice[];
   /** URLs of the pull requests whose checks this card loads. */
   loadChecks: Set<string>;
+  filterLabel: string;
   busy: boolean;
   className?: string;
   lane?: ReactNode;
@@ -405,7 +452,7 @@ export function CardView({
         ) : (
           <button
             type="button"
-            className="card-control card-who"
+            className="card-control"
             aria-label={t("board.assignee", { key: ref, name: t("board.unassigned") })}
             onClick={open}
             disabled={busy}
@@ -432,7 +479,7 @@ export function CardView({
       <div className="card-row card-head">
         {lead}
         <TicketLink repo={card.repository} ticketKey={card.key} className="key">
-          {ref}
+          {ref.slice(ref.indexOf("/") + 1)}
         </TicketLink>
         {lane}
         {card.repair && <StateBadge tone="warning">{t("ticket.repair")}</StateBadge>}
@@ -459,41 +506,24 @@ export function CardView({
           {card.title}
         </TicketLink>
       </p>
-      <div className="card-row card-summary">
-        {card.labels.length > 0 && (
-          <div className="card-row card-labels" role="group" aria-label={t("ticket.labels")}>
-            <StateBadge tone="info" title={card.labels[0]} leftSection={<Tag size={14} />}>
-              {card.labels[0]}
-            </StateBadge>
-            {card.labels.length > 1 && (
-              <MoreItems
-                count={card.labels.length - 1}
-                description={t("board.moreLabels", { count: card.labels.length - 1 })}
-              />
-            )}
-          </div>
-        )}
-        {assignee ? (
-          // A card is narrow, so the assignee is an avatar whose name shows in its description.
-          // The tooltip sits outside the menu so the menu's own attributes reach its button.
-          <Tooltip
-            label={personLabel(assignee)}
-            events={{ hover: true, focus: true, touch: false }}
-          >
-            <span className="card-who">{assigneeMenu}</span>
-          </Tooltip>
-        ) : (
-          assigneeMenu
-        )}
-      </div>
-      <div className="card-row card-summary" role="group" aria-label={t("ticket.linkedPulls")}>
-        {card.pull_requests.length > 0 ? (
-          <PullCounts pulls={card.pull_requests} loadChecks={loadChecks} />
-        ) : (
-          <Text span size="xs" c="dimmed" truncate>
-            {t("board.noPulls")}
-          </Text>
-        )}
+      <div className="card-footer">
+        <div className="card-details">
+          {card.labels.length > 0 && <CardLabels labels={card.labels} filterLabel={filterLabel} />}
+          {card.pull_requests.length > 0 && (
+            <CardPulls
+              pulls={card.pull_requests}
+              repository={card.repository}
+              loadChecks={loadChecks}
+            />
+          )}
+        </div>
+        <Tooltip
+          label={assignee && personLabel(assignee)}
+          disabled={!assignee}
+          events={{ hover: true, focus: true, touch: false }}
+        >
+          <div className="card-who">{assigneeMenu}</div>
+        </Tooltip>
       </div>
       {assign.isError && <ErrorMessage error={assign.error} />}
       {children}

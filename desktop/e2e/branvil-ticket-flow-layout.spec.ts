@@ -66,7 +66,13 @@ async function fixture(
       ]
     : [pull];
   const labels = dense
-    ? ["アクセシビリティ", "UI", ...Array.from({ length: 12 }, (_, i) => `ラベル ${i + 1}`)]
+    ? [
+        "不具合",
+        "検索",
+        "アクセシビリティ",
+        ...Array.from({ length: 10 }, (_, i) => `ラベル ${i + 1}`),
+        "UI",
+      ]
     : ticket.labels;
   const relations = dense
     ? Array.from({ length: 3 }, (_, index) => ({
@@ -95,9 +101,10 @@ async function fixture(
     url: origin + repoPage + "/tickets/2",
     title: "該当する項目がないときに案内を表示する",
     labels: [],
+    assignee: dense ? null : ticket.assignee,
     blocked_by: withContext ? [] : [ticket],
     blocks: withContext ? [ticket] : [],
-    pull_requests: [],
+    pull_requests: dense ? linkedPulls.slice(-1) : [],
   };
   const ready = [
     {
@@ -228,22 +235,29 @@ async function fixture(
 
 test.use({ locale: "ja-JP", colorScheme: "light" });
 
-async function screenshot(page: Page, name: string, width: number) {
+async function screenshot(page: Page, name: string, width: number, ready?: () => Promise<void>) {
   const dir = process.env.GUILDBOTICS_SCREENSHOT_DIR;
   if (!dir) return;
   mkdirSync(dir, { recursive: true });
-  for (const colorScheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-    await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
-    await page.screenshot({
-      path: join(dir, `${name}-${width}-${colorScheme}.png`),
-      animations: "disabled",
-      style:
-        '[aria-label="警告"], [aria-label="システム健全性アラート"], [aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
-      mask: [page.locator(".secret, .mantine-PasswordInput-input")],
-    });
+  const style = await page.addStyleTag({
+    content:
+      '[aria-label="警告"], [aria-label="システム健全性アラート"], [aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
+  });
+  try {
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+      await ready?.();
+      await page.screenshot({
+        path: join(dir, `${name}-${width}-${colorScheme}.png`),
+        animations: "disabled",
+        mask: [page.locator(".secret, .mantine-PasswordInput-input")],
+      });
+    }
+  } finally {
+    await style.evaluate((element) => element.remove());
+    await page.emulateMedia({ colorScheme: "light" });
   }
-  await page.emulateMedia({ colorScheme: "light" });
 }
 
 for (const width of [1440, 1024]) {
@@ -425,20 +439,20 @@ for (const width of [1440, 1024]) {
     const empty = page.getByRole("article", { name: /^acme\/demo#3 / });
     await expect(dense).toBeVisible();
     await expect(empty).toBeVisible();
+    const filterByUi = async () => {
+      await page.getByRole("combobox", { name: "ラベル", exact: true }).click();
+      await page.getByRole("option", { name: "UI", exact: true }).click();
+    };
     if (capturingBefore) {
       await screenshot(page, "flow-dense", width);
+      await filterByUi();
+      await screenshot(page, "flow-filtered-labels", width);
       return;
     }
 
     const summary = dense.getByRole("group", { name: "プルリクエスト" });
-    for (const name of ["オープン：5 件", "マージ済み：4 件", "クローズ：4 件"]) {
-      const count = summary.getByRole("img", { name });
-      await expect(count).toBeVisible();
-      expect(await count.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-    }
-    await expect(summary.getByText("+1", { exact: true })).toBeVisible();
     await expect(summary.getByRole("link")).toHaveCount(1);
-    const problem = summary.getByRole("link", { name: /マージ後の確認/ });
+    const problem = summary.getByRole("link", { name: /!8 マージ済み.*マージ後の確認/ });
     await expect(problem).toHaveAttribute("href", repoPage + "/pulls/8#post-merge-checks");
     const problemLabel = problem.locator(".mantine-Badge-label");
     await expect(problemLabel).toHaveCSS("text-decoration-line", "none");
@@ -447,6 +461,118 @@ for (const width of [1440, 1024]) {
     await problem.blur();
     await page.mouse.move(0, 0);
     await screenshot(page, "flow-dense", width);
+    const labels = dense.getByRole("group", { name: "ラベル", exact: true });
+    await expect(dense.getByRole("link", { name: "demo#1" })).toBeVisible();
+    await expect(labels.getByText("不具合", { exact: true })).toBeVisible();
+    await expect(labels.getByText("検索", { exact: true })).toBeVisible();
+    await expect(labels.getByText("UI", { exact: true })).toBeHidden();
+    const more = labels.getByRole("button", { name: "ほか 12 件のラベル" });
+    await more.press("Enter");
+    const rest = page.getByRole("dialog", { name: "ほか 12 件のラベル" });
+    await expect(rest.getByText("アクセシビリティ", { exact: true })).toBeVisible();
+    await expect(rest.getByText("UI", { exact: true })).toBeVisible();
+    await expect(rest.getByText("不具合", { exact: true })).toHaveCount(0);
+    await screenshot(page, "flow-label-list", width);
+    await page.keyboard.press("Escape");
+    await expect(rest).toHaveCount(0);
+    await expect(more).toBeFocused();
+    await expect(empty.getByRole("group", { name: "プルリクエスト" })).toHaveCount(0);
+    expect((await dense.boundingBox())!.height).toBeGreaterThan(
+      (await empty.boundingBox())!.height,
+    );
+
+    const withoutLabels = page.getByRole("article", { name: /^acme\/demo#2 / });
+    const single = withoutLabels.getByRole("link", { name: "!15 クローズ" });
+    for (const [card, pull] of [
+      [dense, problem],
+      [withoutLabels, single],
+    ]) {
+      const assignee = card.getByRole("button", { name: /担当/ });
+      await expect(pull).toBeVisible();
+      const [cardBox, pullBox, assigneeBox] = await Promise.all([
+        card.boundingBox(),
+        pull.boundingBox(),
+        assignee.boundingBox(),
+      ]);
+      expect(
+        Math.abs(pullBox!.y + pullBox!.height / 2 - assigneeBox!.y - assigneeBox!.height / 2),
+      ).toBeLessThan(1);
+      expect(pullBox!.x + pullBox!.width).toBeLessThan(assigneeBox!.x);
+      expect(cardBox!.y + cardBox!.height - assigneeBox!.y - assigneeBox!.height).toBeLessThan(16);
+    }
+
+    const trigger = summary.getByRole("button", { name: "全13件" });
+    await expect(trigger).toHaveText("+12");
+    const [linkBox, triggerBox] = await Promise.all([problem.boundingBox(), trigger.boundingBox()]);
+    expect(Math.abs(triggerBox!.x - linkBox!.x - linkBox!.width)).toBeLessThan(1);
+    const height = (await dense.boundingBox())!.height;
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await trigger.press("Enter");
+    const list = page.getByRole("dialog", { name: "全13件" });
+    await expect(list.getByRole("link")).toHaveCount(13);
+    const first = list.getByRole("link", { name: "!3 オープン", exact: true });
+    const warning = list.getByRole("link", { name: /!8 マージ済み.*マージ後の確認/ });
+    await expect(first).toBeVisible();
+    const expectAligned = async () => {
+      await expect(async () => {
+        const [reference, anchor, item, longItem, popup] = await Promise.all([
+          problem.boundingBox(),
+          summary.boundingBox(),
+          first.boundingBox(),
+          warning.boundingBox(),
+          list.boundingBox(),
+        ]);
+        expect(Math.abs(reference!.x - popup!.x)).toBeLessThan(2);
+        expect(item!.x - popup!.x).toBeGreaterThanOrEqual(6);
+        expect(popup!.x + popup!.width - longItem!.x - longItem!.width).toBeGreaterThanOrEqual(6);
+        expect(
+          Math.min(
+            Math.abs(popup!.y - anchor!.y - anchor!.height),
+            Math.abs(anchor!.y - popup!.y - popup!.height),
+          ),
+        ).toBeLessThan(2);
+      }).toPass({ timeout: 5000 });
+    };
+    await expectAligned();
+    await expect(summary).toHaveCSS("border-bottom-left-radius", "0px");
+    await expect(list).toHaveCSS("border-top-left-radius", "0px");
+    const bottomRadius = await list.evaluate(
+      (element) => getComputedStyle(element).borderBottomLeftRadius,
+    );
+    await expect(summary).toHaveCSS("border-top-left-radius", bottomRadius);
+    await expect(problem).toHaveCSS("border-top-left-radius", bottomRadius);
+    await expect(warning).toHaveAttribute("href", repoPage + "/pulls/8#post-merge-checks");
+    expect((await dense.boundingBox())?.height).toBe(height);
+    await expect(page).toHaveURL(flowPage);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await screenshot(page, "flow-pull-list", width, expectAligned);
+    await expectAligned();
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+
+    const anchor = (await summary.boundingBox())!;
+    await page.setViewportSize({ width, height: Math.ceil(anchor.y + anchor.height + 96) });
+    await trigger.press("Enter");
+    await expect(list).toBeVisible();
+    await expectAligned();
+    await expect(summary).toHaveCSS("border-top-left-radius", "0px");
+    await expect(list).toHaveCSS("border-bottom-left-radius", "0px");
+    const topRadius = await list.evaluate(
+      (element) => getComputedStyle(element).borderTopLeftRadius,
+    );
+    await expect(summary).toHaveCSS("border-bottom-left-radius", topRadius);
+    await expect(problem).toHaveCSS("border-bottom-left-radius", topRadius);
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
+    await page.setViewportSize({ width, height: 1100 });
+    await filterByUi();
+    await expect(labels.getByText("UI", { exact: true })).toBeVisible();
+    expect((await labels.getByText("UI", { exact: true }).boundingBox())!.x).toBeLessThan(
+      (await labels.getByText("不具合", { exact: true }).boundingBox())!.x,
+    );
+    await expect(withoutLabels.getByText("UI", { exact: true })).toHaveCount(0);
+    await screenshot(page, "flow-filtered-labels", width);
     if (width === 1024 && process.env.GUILDBOTICS_SCREENSHOT_PHASE === "after") {
       const cdp = await page.context().newCDPSession(page);
       for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
@@ -456,12 +582,6 @@ for (const width of [1440, 1024]) {
       await cdp.send("Emulation.setEmulatedVisionDeficiency", { type: "none" });
       await cdp.detach();
     }
-    const labels = dense.getByRole("group", { name: "ラベル", exact: true });
-    await expect(labels.getByText("+13", { exact: true })).toBeVisible();
-    await expect(labels.locator("svg.lucide-tag")).toBeVisible();
-    await expect(empty).toContainText("紐付いた PR はありません");
-    expect((await dense.boundingBox())?.height).toBe((await empty.boundingBox())?.height);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   });
 
   test(`keeps ticket and task-flow controls close to their results at ${width}px`, async ({
@@ -498,12 +618,9 @@ for (const width of [1440, 1024]) {
     const lane = card.getByRole("button", { name: /^acme\/demo#1 のレーン/ });
     const graph = page.locator(".relations-board");
     await expect(graph.getByRole("search")).toBeVisible();
-    const pull = card.getByRole("link", { name: /^!3 検索結果の件数を表示する CI/ });
+    const pull = card.getByRole("link", { name: /^!3 オープン/ });
     const pullLabel = pull.locator(".mantine-Badge-label");
     await expect(pull).toBeVisible();
-    await expect(
-      card.getByRole("img", { name: "オープン：1 件" }).locator(".pull-state-icon"),
-    ).toHaveCSS("mask-image", /pull-open/);
     await expect(pullLabel).toHaveCSS("text-decoration-line", "none");
     await pull.hover();
     await expect(pullLabel).toHaveCSS("text-decoration-line", "underline");

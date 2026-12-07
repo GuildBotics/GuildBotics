@@ -493,6 +493,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
               lanes={lanes}
               people={people}
               loadChecks={ciUrls}
+              filterLabel={filter.label}
               moving={move.isPending && move.variables ? ticketRef(move.variables.card) : null}
               editable={complete && !relate.isPending && !reorder.isPending && !move.isPending}
               feedback={
