@@ -2963,26 +2963,122 @@ pre {
     gap: 6px;
   }
 
-  .card-summary,
+  .card-footer {
+    align-items: end;
+    display: grid;
+    gap: var(--mantine-spacing-xxs);
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .card-details {
+    display: grid;
+    gap: var(--mantine-spacing-xxs);
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .card-labels {
     flex-wrap: nowrap;
-    min-width: 0;
-  }
-
-  .card-summary {
     min-height: 24px;
+    position: relative;
   }
 
-  .card-summary > .card-who {
+  .card-labels > * {
     flex: none;
   }
 
-  .card-problem {
+  .card-labels > [data-measure] {
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    position: absolute;
+    visibility: hidden;
+  }
+
+  .card-label {
+    display: inline-flex;
+    max-width: 100%;
     min-width: 0;
   }
 
-  .card-problem .reference-badge {
-    vertical-align: middle;
+  .card-labels[data-single-label] > .card-label:first-child {
+    flex-shrink: 1;
+  }
+
+  .card-label[data-match] > .mantine-Badge-root {
+    background: var(--color-brand-bg-subtle);
+    border-color: var(--color-brand-border-subtle);
+    color: var(--color-link);
+  }
+
+  .card-label-count {
+    display: inline-block;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .card-pulls {
+    align-items: center;
+    display: flex;
+    justify-self: start;
+    max-width: 100%;
+    min-height: 24px;
+    min-width: 0;
+  }
+
+  .card-pulls .reference-badge {
+    min-width: 0;
+  }
+
+  .card-pulls[data-multiple] {
+    --card-pull-top-radius: var(--mantine-radius-xl);
+    --card-pull-bottom-radius: var(--mantine-radius-xl);
+
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--card-pull-top-radius) var(--card-pull-top-radius)
+      var(--card-pull-bottom-radius) var(--card-pull-bottom-radius);
+  }
+
+  .card-pulls[data-list-side="top"] {
+    --card-pull-top-radius: 0px;
+    --card-pull-bottom-radius: var(--mantine-radius-md);
+  }
+
+  .card-pulls[data-list-side="bottom"] {
+    --card-pull-top-radius: var(--mantine-radius-md);
+    --card-pull-bottom-radius: 0px;
+  }
+
+  .card-pulls[data-multiple] .reference-badge {
+    align-self: stretch;
+    border-radius: var(--card-pull-top-radius) 0 0 var(--card-pull-bottom-radius);
+  }
+
+  .card-pulls[data-multiple] .mantine-Badge-root {
+    border: 0;
+    border-radius: inherit;
+    height: 100%;
+  }
+
+  .card-pulls .card-pull-list-trigger {
+    align-self: stretch;
+    border: 0;
+    border-inline-start: 1px solid var(--color-border-subtle);
+    border-radius: 0 var(--card-pull-top-radius) var(--card-pull-bottom-radius) 0;
+    height: auto;
+    padding-inline: var(--mantine-spacing-xxs);
+  }
+
+  .card-pull-dropdown {
+    border-color: var(--color-border-subtle);
+    border-radius: var(--mantine-radius-md);
+  }
+
+  .card-pull-dropdown[data-position^="bottom"] {
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+  }
+
+  .card-pull-dropdown[data-position^="top"] {
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
   }
 
   /* The card's first row keeps clear of its menu in the top right corner. */
@@ -2992,11 +3088,8 @@ pre {
 
   .card-who {
     align-items: center;
-    color: var(--color-text-subtle);
-    display: inline-flex;
-    font-size: var(--mantine-font-size-xs);
-    gap: 6px;
-    margin-left: auto;
+    display: flex;
+    min-height: 24px;
   }
 
   /* A busy card dims its assignee's avatar the way it dims the other controls, without a fill. */
