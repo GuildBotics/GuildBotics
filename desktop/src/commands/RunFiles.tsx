@@ -1,6 +1,7 @@
-import { Anchor, Alert, Stack, Text } from "@mantine/core";
+import { Anchor, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { ErrorMessage } from "../repository/components/common";
 import { getRunFiles, runFileUrl } from "../api/client";
 
 export function RunFiles({ traceId, finished }: { traceId: string; finished: boolean }) {
@@ -12,7 +13,7 @@ export function RunFiles({ traceId, finished }: { traceId: string; finished: boo
     refetchInterval: (query) => (query.state.data?.pending ? 1000 : false),
   });
   if (!finished) return null;
-  if (files.error) return <Alert color="danger">{String(files.error)}</Alert>;
+  if (files.error) return <ErrorMessage error={files.error} />;
   if (!files.data || (!files.data.files.length && !files.data.oversized?.length)) return null;
   return (
     <Stack gap="xs">

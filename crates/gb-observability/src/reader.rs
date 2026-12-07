@@ -28,6 +28,7 @@ fn stamp(value: &Value) -> (i64, String) {
 pub struct TraceSearch<'a> {
     pub source: Option<&'a str>,
     pub person: Option<&'a str>,
+    pub command: Option<&'a str>,
     pub query: Option<&'a str>,
     pub attr_key: Option<&'a str>,
     pub attr_value: Option<&'a str>,
@@ -91,6 +92,7 @@ impl Diagnostics {
         self.search_traces(TraceSearch {
             source,
             person,
+            command: None,
             query,
             attr_key,
             attr_value,
@@ -114,6 +116,7 @@ impl Diagnostics {
         let TraceSearch {
             source,
             person,
+            command,
             query,
             attr_key,
             attr_value,
@@ -143,6 +146,7 @@ impl Diagnostics {
             });
             if source.is_some_and(|s| !s.is_empty() && text(&summary, "source") != s)
                 || person.is_some_and(|s| !s.is_empty() && text(&summary, "person_id") != s)
+                || command.is_some_and(|name| text(&summary, "command") != name)
             {
                 continue;
             }
@@ -194,7 +198,12 @@ impl Diagnostics {
             }
             summaries.push(summary);
         }
-        if include_system && source.is_none() && person.is_none() && attr_key.is_none() {
+        if include_system
+            && source.is_none()
+            && person.is_none()
+            && command.is_none()
+            && attr_key.is_none()
+        {
             summaries.extend(system_summaries(&indexed, false).into_iter().filter(|s| {
                 let id = text(s, "trace_id").strip_prefix("system:").unwrap_or("");
                 let records: Vec<_> = indexed

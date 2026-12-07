@@ -1,5 +1,5 @@
-import { StateBadge } from "../repository/components/common";
-import { Alert, Button, Group, Stack, Tabs, Text } from "@mantine/core";
+import { ErrorMessage, StateBadge } from "../repository/components/common";
+import { Button, Group, Stack, Tabs, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import type { CommandAuthoringChange } from "../api/client";
@@ -103,9 +103,7 @@ export function CommandAuthoringWorkspace({
 
       <Stack className="command-authoring-actions" gap="xs">
         {message ? (
-          <Alert color="warning" title={t("commands.authoringProposal.applyErrorTitle")}>
-            {message}
-          </Alert>
+          <ErrorMessage message={message} title={t("commands.authoringProposal.applyErrorTitle")} />
         ) : null}
         <Text className="command-authoring-help" c="dimmed" size="sm">
           {t("commands.authoringProposal.applyHelp", { count: changes.length })}

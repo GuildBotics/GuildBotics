@@ -29,7 +29,7 @@ import {
   runScenarioDiagnostics,
   verify,
 } from "./api/client";
-import type { RuntimeUnitStatus, TraceSummary } from "./api/client";
+import type { RuntimeUnitStatus } from "./api/client";
 import i18n from "./i18n";
 import { LOST_AFTER_MS } from "./repository/query/events";
 import { subscribeChangeStream, type StreamMessage } from "./repository/query/changeStream";
@@ -645,56 +645,18 @@ describe("commandTraceRefetchInterval", () => {
 });
 
 describe("commandOutputText", () => {
-  function summary(status: string): TraceSummary {
-    return {
-      trace_id: "run-1",
-      source: "manual",
-      person_id: "alice",
-      command: "demo",
-      workflow: "",
-      title: "",
-      started_at: "2026-06-04T01:00:00Z",
-      updated_at: "2026-06-04T01:00:00Z",
-      status,
-      event_count: 2,
-      log_count: 0,
-      error_count: 0,
-      span_count: 0,
-      attributes: {},
-    };
-  }
-  const printed = makeTraceRecord({
-    kind: "io",
-    type: "command.output",
-    payload: { output: "report written" },
-  });
-  const failed = makeTraceRecord({
-    type: "command.failed",
-    trace_id: "run-1",
-    payload: { code: "", message: "boom" },
-  });
-
-  it("reads what the run printed from its trace", () => {
-    expect(commandOutputText(summary("success"), [makeTraceRecord(), printed])).toBe(
-      "report written",
-    );
-    expect(commandOutputText(summary("running"), [makeTraceRecord()])).toBe("");
-  });
-
-  it("puts how a run failed before what it printed", () => {
-    const text = commandOutputText(summary("failed"), [failed, printed]);
-    const [detail, output] = text.split("\n---\n");
-
-    expect(JSON.parse(detail)).toEqual({
-      trace_id: "run-1",
+  it("reads printed output without the failure event", () => {
+    const printed = makeTraceRecord({
+      kind: "io",
+      type: "command.output",
+      payload: { output: "report written" },
+    });
+    const failed = makeTraceRecord({
       type: "command.failed",
       payload: { code: "", message: "boom" },
     });
-    expect(output).toBe("report written");
-  });
-
-  it("names the run when its failure was not recorded", () => {
-    expect(JSON.parse(commandOutputText(summary("failed"), []))).toEqual({ trace_id: "run-1" });
+    expect(commandOutputText([failed, printed])).toBe("report written");
+    expect(commandOutputText([failed])).toBe("");
   });
 });
 

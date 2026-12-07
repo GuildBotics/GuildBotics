@@ -278,19 +278,18 @@ describe("Command editor screen", () => {
     ).toBeInTheDocument();
   });
 
-  it("puts selection, save state and path in one command bar", async () => {
+  it("keeps the path by the command selection and the state by Save", async () => {
     const { container } = await renderPage();
     await screen.findByLabelText("editor");
 
-    // All of it is one strip attached to the editor, not a stack of rows above
-    // it, so everything below must resolve inside that single element.
     const bar = container.querySelector<HTMLElement>(".command-bar");
     expect(bar).not.toBeNull();
     const inBar = within(bar as HTMLElement);
     expect(inBar.getByRole("combobox", { name: t("commands.editSelectLabel") })).toHaveValue(
       "Greet (greet)",
     );
-    expect(inBar.getByText(t("commands.saveState.clean"))).toBeInTheDocument();
+    const save = screen.getByRole("button", { name: t("commands.save") });
+    expect(save.parentElement).toContainElement(screen.getByText(t("commands.saveState.clean")));
     expect(inBar.getByTitle("/workspace/.guildbotics/config/commands/greet.md")).toBeVisible();
     expect(inBar.getByRole("button", { name: t("commands.copyScriptPath") })).toBeEnabled();
   });
@@ -320,20 +319,6 @@ describe("Command editor screen", () => {
     // The usual selection stays: the first command, as with no link.
     await waitFor(() => expect(getCommandFileMock).toHaveBeenCalledWith(summary().id));
     expect(getCommandFileMock).not.toHaveBeenCalledWith("weekly-id");
-  });
-
-  it("keeps the save-state label inline inside its status wrapper", async () => {
-    const { container } = await renderPage();
-    await screen.findByLabelText("editor");
-
-    // The dot and its label share an inline <span> wrapper, so the label must
-    // not render as a <p>: that nesting is invalid HTML.
-    const status = container.querySelector<HTMLElement>(".command-bar-status");
-    expect(status).not.toBeNull();
-    expect(status?.querySelector("p")).toBeNull();
-    expect(within(status as HTMLElement).getByText(t("commands.saveState.clean")).tagName).toBe(
-      "SPAN",
-    );
   });
 
   it("hydrates the persisted per-workspace state after the config resolves", async () => {
@@ -457,7 +442,7 @@ describe("Command editor screen", () => {
     expect(assistant).toHaveTextContent("Review the proposed change.");
     expect(within(assistant).queryByDisplayValue(helperChange.content)).not.toBeInTheDocument();
 
-    const review = screen.getByRole("region", {
+    const review = within(screen.getByRole("dialog")).getByRole("region", {
       name: t("commands.authoringProposal.reviewRegion"),
     });
     expect(within(review).getByRole("tab", { name: /Current.*greet\.md/ })).toBeInTheDocument();
@@ -678,6 +663,30 @@ describe("Command editor screen", () => {
     expect(screen.getByText(t("commands.errors.command_file_invalid_source"))).toBeInTheDocument();
     expect(screen.getByRole("button", { name: t("commands.saveAndRun") })).toBeDisabled();
     expect(editor).toHaveValue("---\nname: Greet\n---\nHi\nX");
+  });
+
+  it("shows a save-and-run failure once beside the run action without starting a run", async () => {
+    const user = userEvent.setup();
+    updateCommandFileMock.mockRejectedValue(new Error("The source could not be written."));
+    await renderPage();
+    const editor = await screen.findByLabelText("editor");
+    const select = screen.getByRole("combobox", { name: t("commands.editSelectLabel") });
+    const save = screen.getByRole("button", { name: t("commands.save") });
+    const run = screen.getByRole("button", { name: t("commands.saveAndRun") });
+    const input = screen.getByRole("textbox", { name: t("commands.message") });
+
+    expect(select.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(input.compareDocumentPosition(run) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.change(editor, { target: { value: "changed" } });
+    await user.click(run);
+
+    const error = await screen.findByText("The source could not be written.");
+    expect(error.closest("section")).toContainElement(run);
+    expect(screen.getAllByText("The source could not be written.")).toHaveLength(1);
+    expect(screen.queryByText(t("commands.runFailed"))).not.toBeInTheDocument();
+    expect(runCommandMock).not.toHaveBeenCalled();
+    expect(editor).toHaveValue("changed");
   });
 
   it("shows a conflict alert on a stale revision", async () => {
@@ -1094,6 +1103,7 @@ describe("Command editor screen", () => {
     // command is not a run of this console.
     expect(getTracesMock).toHaveBeenCalledWith({
       source: "manual",
+      command: "greet",
       attrKey: "run.entry",
       attrValue: "command",
       limit: 1,
@@ -1171,7 +1181,21 @@ describe("Command editor screen", () => {
   it("shows how a started run failed from its trace", async () => {
     runCommandMock.mockImplementation(async () => {
       runs.unshift(
-        run("run-2", "failed", [{ type: "command.failed", payload: { message: "agent failed" } }]),
+        run("run-2", "failed", [
+          {
+            type: "command.failed",
+            payload: { message: "agent failed" },
+            presentation: {
+              label_key: "",
+              label_fallback: "command.failed",
+              message_key: "",
+              message: "agent failed",
+              message_params: {},
+              tone: "danger",
+              effort: "",
+            },
+          },
+        ]),
       );
       throw new ApiRequestError({
         code: "command_error",
@@ -1191,7 +1215,13 @@ describe("Command editor screen", () => {
       "aria-selected",
       "true",
     );
-    expect(document.querySelector("pre.command-output")).toHaveTextContent("agent failed");
+    const output = screen.getByRole("tabpanel", { name: t("commands.output") });
+    expect(within(output).getByText("agent failed")).toBeVisible();
+    const details = screen.getByText(t("commands.runFailureDetails")).closest("details");
+    expect(details).not.toHaveAttribute("open");
+    expect(details?.querySelector("pre")).toHaveTextContent('"trace_id": "run-2"');
+    await user.click(screen.getByText(t("commands.runFailureDetails")));
+    expect(details).toHaveAttribute("open");
     expect(screen.queryByText(t("commands.runFailed"))).not.toBeInTheDocument();
   });
 
@@ -1264,12 +1294,15 @@ describe("Command editor screen", () => {
     expect(screen.getByLabelText("editor")).toBeInTheDocument();
   });
 
-  it("keeps the delete button disabled while no command is selected", async () => {
+  it("offers only page actions when no command exists", async () => {
     listCommandFilesMock.mockResolvedValue({ files: [] });
     await renderPage();
 
     await screen.findByText(t("commands.emptyTitle"));
-    expect(screen.getByRole("button", { name: t("commands.deleteFile") })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: t("commands.deleteFile") }),
+    ).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: t("commands.newFile") })).toHaveLength(1);
   });
 
   it("lets the input text box be resized vertically", async () => {

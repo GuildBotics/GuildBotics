@@ -1106,6 +1106,7 @@ export async function getTraces(params?: {
   source?: string;
   personId?: string;
   query?: string;
+  command?: string;
   attrKey?: string;
   attrValue?: string;
   limit?: number;
@@ -1120,6 +1121,9 @@ export async function getTraces(params?: {
   }
   if (params?.query) {
     search.set("q", params.query);
+  }
+  if (params?.command) {
+    search.set("command", params.command);
   }
   if (params?.attrKey && params?.attrValue) {
     search.set("attr_key", params.attrKey);

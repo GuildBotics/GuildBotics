@@ -2,6 +2,7 @@ import { Text, Textarea, type TextareaProps } from "@mantine/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { Refusal } from "../repository/components/common";
 import { uploadCommandInputFile } from "../api/client";
 
 type CommandInputProps = Omit<TextareaProps, "onChange" | "value"> & {
@@ -115,20 +116,14 @@ export function CommandInput({
           {t("commands.inputFileDropActive")}
         </Text>
       ) : null}
-      {folderRefused ? (
-        <Text size="xs" c="var(--color-danger-text)" role="alert">
-          {t("commands.inputFolderRefused")}
-        </Text>
-      ) : null}
+      {folderRefused ? <Refusal>{t("commands.inputFolderRefused")}</Refusal> : null}
       {uploadsInFlight > 0 ? (
         <Text size="xs" c="dimmed" role="status">
           {t("commands.inputFileSaving")}
         </Text>
       ) : null}
       {uploadError ? (
-        <Text size="xs" c="var(--color-danger-text)" role="alert">
-          {t("commands.inputFileSaveError", { message: uploadError })}
-        </Text>
+        <Refusal>{t("commands.inputFileSaveError", { message: uploadError })}</Refusal>
       ) : null}
     </div>
   );

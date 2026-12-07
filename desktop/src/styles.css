@@ -1124,24 +1124,16 @@ pre {
     min-width: 0;
   }
 
-  /* Command editor page: fills the content pane so the editor and the in-place
-   verify area stay visible together without an outer scroll. The editor flexes
-   to take the leftover height and scrolls internally; the verify area keeps its
-   natural height at the bottom. */ /* Pages whose content pane fills the workspace instead of scrolling with it.
-   The workspace is a flex column, so the page takes the leftover height rather
-   than guessing it from the viewport — that keeps working when the system alert
-   band appears above the routes. */
-  .workspace-fill {
-    min-width: 0;
-  }
-
   .command-editor-page {
     container-type: inline-size;
   }
 
-  /* Resizable editor / verify split. The editor and verify panes share the
-   remaining page height via flex-grow (driven by the persisted ratio); a
-   draggable handle between them lets the user rebalance at any time. */
+  .command-editor-card:has(.command-split-verify) {
+    flex: 1;
+    min-height: 780px;
+  }
+
+  /* Give the editor and the run console a shared height with an adjustable split. */
   .command-split {
     display: flex;
     flex: 1;
@@ -1154,18 +1146,16 @@ pre {
     display: flex;
     flex-basis: 0;
     flex-direction: column;
-    min-height: 160px;
+    gap: var(--mantine-spacing-sm);
+    min-height: 240px;
     min-width: 0;
-    overflow: hidden;
   }
 
   .command-split-verify {
     display: grid;
     flex-basis: 0;
-    min-height: 140px;
+    min-height: 480px;
     min-width: 0;
-    /* The run console manages its own scrolling, so the pane itself never does. */
-    overflow: hidden;
   }
 
   .command-split-handle {
@@ -1191,52 +1181,13 @@ pre {
     background: var(--color-accent, var(--color-text-subtle));
   }
 
-  /* The editor pane is one framed surface: the command bar is its header, the
-   code surface (or the proposal review) fills the rest. */
-  .command-split-editor {
-    background: var(--color-bg-panel);
-    border: 1px solid var(--color-border-subtle);
-    border-radius: 10px;
-  }
-
-  .command-bar {
-    background: var(--color-bg-panel-subtle);
-    border-bottom: 1px solid var(--color-border-subtle);
-    border-radius: 10px 10px 0 0;
-    flex: 0 0 auto;
-    padding: var(--mantine-spacing-xxs);
-  }
-
-  .command-bar-identity {
-    flex: 1;
+  .command-bar-select {
+    flex: 0 1 320px;
     min-width: 0;
   }
 
-  .command-bar-status {
-    align-items: center;
-    display: inline-flex;
-    flex: none;
-    gap: var(--mantine-spacing-xxs);
-    padding-inline: var(--mantine-spacing-xxs);
-  }
-
-  .command-bar-status-dot {
-    background: var(--color-text-muted);
-    border-radius: 50%;
-    flex: none;
-    height: 7px;
-    width: 7px;
-  }
-
-  /* Anything other than a saved buffer — dirty, saving, conflict — reads as
-   "not on disk yet", which is the one thing the dot has to convey. */
-  .command-bar-status:not([data-status="clean"]) .command-bar-status-dot {
-    background: var(--color-warning);
-  }
-
-  .command-bar-select {
-    flex: 0 1 320px;
-    min-width: 240px;
+  .command-bar-select input:not(:focus) {
+    text-overflow: ellipsis;
   }
 
   .command-bar-path {
@@ -1246,9 +1197,6 @@ pre {
   }
 
   .command-authoring-workspace {
-    background: var(--color-bg-panel);
-    border: 1px solid var(--color-border-subtle);
-    border-radius: 10px;
     display: flex;
     flex: 1;
     flex-direction: column;
@@ -1285,12 +1233,8 @@ pre {
   }
 
   .command-authoring-actions {
-    background: var(--color-bg-panel);
-    border-top: 1px solid var(--color-border-subtle);
     flex: 0 0 auto;
-    padding: var(--mantine-spacing-sm);
-    position: relative;
-    z-index: 1;
+    padding-block-start: var(--mantine-spacing-sm);
   }
 
   .command-authoring-help {
@@ -1418,6 +1362,14 @@ pre {
     white-space: pre;
   }
 
+  .mantine-Drawer-body:has(> .command-authoring-workspace) {
+    gap: var(--mantine-spacing-md);
+  }
+
+  .mantine-Drawer-body > .command-authoring-workspace {
+    flex: 0 0 52%;
+  }
+
   .mantine-Modal-body .command-authoring-workspace {
     flex: none;
     height: clamp(280px, 55vh, 520px);
@@ -1542,8 +1494,10 @@ pre {
   }
 
   .command-editor-surface {
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--mantine-radius-sm);
     flex: 1;
-    min-height: 0;
+    min-height: 100px;
     min-width: 0;
     overflow: hidden;
   }
@@ -1558,9 +1512,7 @@ pre {
     overflow: auto;
   }
 
-  /* Run console: toolbar row, the inputs the command declares, then the result
-   fills the rest inside its own surface. */ /* Flex rather than fixed grid rows: the inputs and notices are conditional, so
-   the output must claim the leftover height whatever precedes it. */
+  /* The run input and result can scroll independently in the resizable pane. */
   .command-run-panel {
     display: flex;
     flex-direction: column;
@@ -1568,10 +1520,6 @@ pre {
     height: 100%;
     min-height: 0;
     min-width: 0;
-  }
-
-  .command-run-bar {
-    row-gap: var(--mantine-spacing-xxs);
   }
 
   /* Inputs and result side by side: stacking them would halve the height each
@@ -1585,35 +1533,41 @@ pre {
     min-width: 0;
   }
 
-  .command-run-settings {
+  .command-run-settings,
+  .command-run-inputs {
     min-height: 0;
     min-width: 0;
-    overflow-y: auto;
+  }
+
+  .command-run-inputs {
+    overflow: auto;
+  }
+
+  .command-run-actions {
+    flex-shrink: 0;
+    max-height: 75%;
+    overflow: auto;
   }
 
   /* Exactly one scrollbar: the surface and the run summary stay put, the status
    row and tab list stay pinned, and only the active tab's content scrolls. */
   .command-run-output {
-    border: 1px solid var(--color-border-subtle);
-    border-radius: 10px;
     display: flex;
     flex-direction: column;
     min-height: 0;
     min-width: 0;
     overflow: hidden;
-    padding: var(--mantine-spacing-sm);
   }
 
   .command-run-details {
-    display: grid;
     flex: 1;
-    grid-template-rows: auto minmax(0, 1fr);
     min-height: 0;
     min-width: 0;
   }
 
   .command-run-tabs {
     display: grid;
+    flex: 1;
     grid-template-rows: auto minmax(0, 1fr);
     min-height: 0;
     min-width: 0;
@@ -1631,30 +1585,31 @@ pre {
   }
 
   .command-input {
-    border: 1px solid transparent;
     border-radius: var(--mantine-radius-sm);
-    padding: 3px;
-    transition:
-      background-color 120ms ease,
-      border-color 120ms ease;
   }
 
   .command-input-drop-active {
-    background: var(--mantine-color-blue-light);
-    border-color: var(--mantine-color-blue-5);
+    background: var(--color-info-bg);
+    outline: 1px solid var(--color-info);
+    outline-offset: -1px;
   }
 
   /* Stack the run settings / result below each other when the main content
    (not the viewport) is narrow, so a narrow window with a wide-but-cramped
    content area also stacks. Requires container-type on .command-editor-page. */
-  @container (max-width: 900px) {
+  @container (max-width: 640px) {
     .command-run-columns {
       grid-template-columns: minmax(0, 1fr);
       overflow-y: auto;
     }
 
-    .command-run-settings {
-      overflow-y: visible;
+    .command-run-inputs,
+    .command-run-actions {
+      overflow: visible;
+    }
+
+    .command-run-output {
+      min-height: 170px;
     }
   }
 

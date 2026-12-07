@@ -95,6 +95,7 @@ pub async fn run(command: DiagnosticsCommand) -> anyhow::Result<()> {
             TraceSearch {
                 source: source.as_deref(),
                 person: person.as_deref(),
+                command: None,
                 query: query.as_deref(),
                 attr_key: attr_key.as_deref(),
                 attr_value: attr_value.as_deref(),

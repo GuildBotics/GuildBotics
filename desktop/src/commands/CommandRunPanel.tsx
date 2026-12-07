@@ -1,5 +1,7 @@
-import { Heading } from "../ui/Header";
-import { Alert, Button, Group, Loader, Stack, Switch, Text, TextInput } from "@mantine/core";
+import { Header } from "../ui/Header";
+import { ErrorMessage, Loading, Refusal } from "../repository/components/common";
+import type { ReactNode } from "react";
+import { Button, Group, Stack, Switch, Text, TextInput } from "@mantine/core";
 import { Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -8,6 +10,7 @@ import type {
   CommandFileExecutionStatus,
   TraceRecord,
   TraceSummary,
+  TeamSummary,
 } from "../api/client";
 import { CommandRunDetails } from "../App";
 import { MemberSelector } from "../MemberSelector";
@@ -16,10 +19,10 @@ import { CommandInput } from "./CommandInput";
 import { blockingMessageKey, hasMissingRequiredArgument } from "./commandEditorState";
 import { UnmetRequirements } from "./UnmetRequirements";
 
-type ActiveMember = { person_id: string; name: string };
+type ActiveMember = TeamSummary["members"][number];
 
 export type CommandRunPanelProps = {
-  file: CommandFileDetail | null;
+  file: CommandFileDetail;
   members: ActiveMember[];
   /** Explicitly selected member; null runs as the team default. */
   person: string | null;
@@ -39,13 +42,19 @@ export type CommandRunPanelProps = {
   showAdvanced: boolean;
   onToggleAdvanced: (value: boolean) => void;
   executionStatus: CommandFileExecutionStatus | null;
+  executionStatusError: Error | null;
+  checkingStatus: boolean;
   runBusy: boolean;
+  locked: boolean;
+  saveFeedback: ReactNode;
   onSaveAndRun: () => void;
-  /** The current workspace’s active run, or its latest result. */
+  /** The selected command’s active run, or its latest result. */
   runTraceId: string | null;
   runSummary: TraceSummary | null;
   /** Why the last run request failed without naming a trace to show. */
   runError: string | null;
+  traceError: Error | null;
+  displayMember: ActiveMember | undefined;
   traceRecords: TraceRecord[];
   traceLoading: boolean;
   transcriptAvailable?: boolean;
@@ -53,157 +62,151 @@ export type CommandRunPanelProps = {
   onTabChange: (value: string | null) => void;
 };
 
-/**
- * Run console for the command being edited.
- *
- * A toolbar row carries the runner and the run action, then the inputs and the
- * result sit side by side — the same toolbar-over-master/detail shape the
- * diagnostics execution card uses, so neither column loses height to the other.
- */
 export function CommandRunPanel(props: CommandRunPanelProps) {
   const { t } = useTranslation();
   const serverPathHint = useServerPathHint();
   const { file, members, executionStatus } = props;
 
-  const inputs = file?.inputs;
-  const showDefinedArgs = inputs?.defined_args === "auto" && Boolean(file?.arguments.length);
-  const showExtraArgs = inputs?.extra_args === "optional";
-  const showMessage = inputs?.message !== "hidden";
-  const messageRequired = inputs?.message === "required";
-  const missingRequiredArgument =
-    file != null && hasMissingRequiredArgument(file.arguments, file.inputs, props.argValues);
+  const { inputs, arguments: args } = file;
+  const showDefinedArgs = inputs.defined_args === "auto" && args.length > 0;
+  const showExtraArgs = inputs.extra_args === "optional";
+  const showMessage = inputs.message !== "hidden";
+  const messageRequired = inputs.message === "required";
+  const missingRequiredArgument = hasMissingRequiredArgument(args, inputs, props.argValues);
 
   const blockingCode = executionStatus?.blocking_code ?? null;
   const unsatisfied = (executionStatus?.requirements ?? []).filter((req) => !req.satisfied);
-  const noMembers = members.length === 0;
   const runner = members.find((member) => member.person_id === props.person) ?? props.defaultPerson;
-  const runDisabled =
-    !file ||
-    noMembers ||
-    !(props.person || props.defaultPerson) ||
-    missingRequiredArgument ||
-    (messageRequired && !props.message.trim()) ||
-    blockingCode != null;
+  const blockingReason = blockingCode
+    ? t(blockingMessageKey(blockingCode, executionStatus?.blocking_context ?? {}))
+    : !runner
+      ? t("commands.noMembersBody")
+      : missingRequiredArgument
+        ? t("commands.requiredArguments")
+        : messageRequired && !props.message.trim()
+          ? t("commands.requiredMessage")
+          : null;
 
   return (
     <section className="command-run-panel" aria-label={t("commands.verifyHeading")}>
-      <Group className="command-run-bar" gap="xs" justify="space-between" wrap="wrap">
-        <Group gap="xs" wrap="nowrap">
-          <MemberSelector
-            ariaLabel={t("commands.runner", { member: runner?.name ?? "" })}
-            member={runner}
-            members={members}
-            onChange={props.onPersonChange}
-          />
-          <Heading order={5}>{t("commands.verifyHeading")}</Heading>
-        </Group>
-        <Button
-          variant="filled"
-          leftSection={<Play size={16} />}
-          loading={props.runBusy}
-          disabled={runDisabled}
-          onClick={props.onSaveAndRun}
-        >
-          {t("commands.saveAndRun")}
-        </Button>
-      </Group>
-
+      <Header order={4} grow title={t("commands.verifyHeading")} />
       <div className="command-run-columns">
         <Stack className="command-run-settings" gap="sm">
-          {showDefinedArgs ? (
-            <div className="command-args-grid">
-              {file?.arguments.map((argument) => (
-                <TextInput
-                  key={`${argument.kind}-${argument.name}`}
-                  label={argument.name}
-                  required={argument.required}
-                  placeholder={argument.default || argument.kind}
-                  value={props.argValues[argument.name] ?? ""}
-                  onChange={(event) =>
-                    props.onArgValueChange(argument.name, event.currentTarget.value)
-                  }
-                />
-              ))}
-            </div>
-          ) : null}
+          <Stack className="command-run-inputs" gap="sm">
+            <Group>
+              <MemberSelector
+                ariaLabel={t("commands.runner", { member: runner?.name ?? "" })}
+                label={t("commands.runnerLabel")}
+                showName
+                member={runner}
+                members={members}
+                onChange={props.onPersonChange}
+              />
+            </Group>
+            {showDefinedArgs ? (
+              <div className="command-args-grid">
+                {args.map((argument) => (
+                  <TextInput
+                    key={`${argument.kind}-${argument.name}`}
+                    label={argument.name}
+                    required={argument.required}
+                    placeholder={argument.default || t(`commands.argumentKind.${argument.kind}`)}
+                    value={props.argValues[argument.name] ?? ""}
+                    onChange={(event) =>
+                      props.onArgValueChange(argument.name, event.currentTarget.value)
+                    }
+                  />
+                ))}
+              </div>
+            ) : null}
 
-          {showExtraArgs ? (
-            <TextInput
-              label={t("commands.extraArgs")}
-              placeholder={t("commands.extraArgsPlaceholder")}
-              value={props.extraArgs}
-              onChange={(event) => props.onExtraArgsChange(event.currentTarget.value)}
+            {showExtraArgs ? (
+              <TextInput
+                label={t("commands.extraArgs")}
+                placeholder={t("commands.extraArgsPlaceholder")}
+                value={props.extraArgs}
+                onChange={(event) => props.onExtraArgsChange(event.currentTarget.value)}
+              />
+            ) : null}
+
+            {showMessage ? (
+              <CommandInput
+                required={messageRequired}
+                label={t("commands.message")}
+                description={t("commands.messageDescription")}
+                rows={3}
+                resize="vertical"
+                value={props.message}
+                onChange={props.onMessageChange}
+                onUpload={props.onUpload}
+              />
+            ) : null}
+
+            {/* The toggle stays directly above what it reveals. */}
+            <Switch
+              checked={props.showAdvanced}
+              label={t("commands.advanced")}
+              onChange={(event) => props.onToggleAdvanced(event.currentTarget.checked)}
             />
-          ) : null}
+            {props.showAdvanced ? (
+              <TextInput
+                label={t("commands.cwd")}
+                description={`${serverPathHint} ${t("commands.cwdDescription", { cwd: props.workspaceCwd })}`}
+                value={props.cwd}
+                onChange={(event) => props.onCwdChange(event.currentTarget.value)}
+              />
+            ) : null}
+          </Stack>
 
-          {showMessage ? (
-            <CommandInput
-              required={messageRequired}
-              label={t("commands.message")}
-              description={t("commands.messageDescription")}
-              rows={3}
-              resize="vertical"
-              value={props.message}
-              onChange={props.onMessageChange}
-              onUpload={props.onUpload}
-            />
-          ) : null}
-
-          {/* The toggle stays directly above what it reveals. */}
-          <Switch
-            checked={props.showAdvanced}
-            label={t("commands.advanced")}
-            onChange={(event) => props.onToggleAdvanced(event.currentTarget.checked)}
-          />
-          {props.showAdvanced ? (
-            <TextInput
-              label={t("commands.cwd")}
-              description={`${serverPathHint} ${t("commands.cwdDescription", { cwd: props.workspaceCwd })}`}
-              value={props.cwd}
-              onChange={(event) => props.onCwdChange(event.currentTarget.value)}
-            />
-          ) : null}
-
-          {noMembers ? (
-            <Alert color="warning" title={t("commands.noMembersTitle")}>
-              {t("commands.noMembersBody")}
-            </Alert>
-          ) : null}
-
-          {blockingCode ? (
-            <Alert color="warning" title={t("commands.runBlockedTitle")}>
-              <Stack gap="xs">
-                <Text size="sm">
-                  {t(blockingMessageKey(blockingCode, executionStatus?.blocking_context ?? {}))}
-                </Text>
-                {unsatisfied.length > 0 ? (
-                  <UnmetRequirements requirements={unsatisfied} size="sm" />
-                ) : null}
-              </Stack>
-            </Alert>
-          ) : null}
+          <Stack className="command-run-actions" gap="sm">
+            <Group gap="sm" align="flex-start">
+              <Button
+                leftSection={<Play size={16} />}
+                loading={props.runBusy}
+                disabled={
+                  props.locked ||
+                  props.checkingStatus ||
+                  Boolean(blockingReason || props.executionStatusError)
+                }
+                onClick={props.onSaveAndRun}
+              >
+                {t("commands.saveAndRun")}
+              </Button>
+              {props.checkingStatus && !executionStatus ? <Loading /> : null}
+            </Group>
+            {props.saveFeedback ??
+              (props.runError ? (
+                <ErrorMessage message={props.runError} title={t("commands.runFailed")} />
+              ) : props.executionStatusError ? (
+                <ErrorMessage error={props.executionStatusError} />
+              ) : blockingReason ? (
+                <Refusal title={t("commands.runBlockedTitle")}>
+                  <Stack gap="sm">
+                    <Text size="sm">{blockingReason}</Text>
+                    {blockingCode && unsatisfied.length > 0 ? (
+                      <UnmetRequirements requirements={unsatisfied} size="sm" />
+                    ) : null}
+                  </Stack>
+                </Refusal>
+              ) : null)}
+          </Stack>
         </Stack>
 
         <div className="command-run-output">
-          {props.runError ? (
-            <Alert color="danger" mb="sm" title={t("commands.runFailed")}>
-              {props.runError}
-            </Alert>
-          ) : null}
+          {props.traceError ? <ErrorMessage error={props.traceError} /> : null}
           {props.runSummary ? (
             <CommandRunDetails
               key={props.runSummary.trace_id}
               summary={props.runSummary}
+              member={props.displayMember}
               records={props.traceRecords}
               loading={props.traceLoading}
               transcriptAvailable={props.transcriptAvailable}
               activeTab={props.activeTab}
               onTabChange={props.onTabChange}
             />
-          ) : props.runTraceId ? (
-            <div className="empty-row">
-              <Loader size="sm" />
-            </div>
+          ) : props.traceError ? null : props.traceLoading || props.runTraceId ? (
+            <Loading />
           ) : (
             <div className="empty-row">{t("commands.noRunsYet")}</div>
           )}

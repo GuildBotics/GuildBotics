@@ -111,16 +111,14 @@ export function saveEditorState(value: CommandEditorPersisted, storageDir?: stri
   writeStored(storageKey(storageDir), JSON.stringify(value));
 }
 
-export type SaveStatus = "clean" | "dirty" | "saving" | "error" | "conflict";
+type SaveStatus = "clean" | "dirty" | "saving";
 
 export function deriveSaveStatus(
   draftContent: string,
   savedContent: string,
   pending: boolean,
-  conflict: boolean,
 ): SaveStatus {
   if (pending) return "saving";
-  if (conflict) return "conflict";
   if (draftContent !== savedContent) return "dirty";
   return "clean";
 }
