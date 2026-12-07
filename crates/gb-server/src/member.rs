@@ -128,16 +128,12 @@ pub type Execution<'a> = Pin<Box<dyn Future<Output = Result> + Send + 'a>>;
 /// The application supplies the member command grammar and service assembly.
 /// Transport metadata can never assign a run, guest, lease, or identity.
 pub trait Executor: Send + Sync {
-    fn tracker(&self) -> Option<tokio_util::task::TaskTracker> {
-        None
-    }
+    fn tracker(&self) -> Option<tokio_util::task::TaskTracker>;
     fn broker(
         &self,
-        _: gb_environment::broker::Invocation,
-        _: gb_environment::guest_process::Channel,
-    ) -> Option<gb_environment::broker::Handler> {
-        None
-    }
+        invocation: gb_environment::broker::Invocation,
+        guest: gb_environment::guest_process::Channel,
+    ) -> Option<gb_environment::broker::Handler>;
     fn execute<'a>(
         &'a self,
         request: MemberRequest,
@@ -455,6 +451,16 @@ mod tests {
         delay: bool,
     }
     impl Executor for Echo {
+        fn tracker(&self) -> Option<tokio_util::task::TaskTracker> {
+            None
+        }
+        fn broker(
+            &self,
+            _: gb_environment::broker::Invocation,
+            _: gb_environment::guest_process::Channel,
+        ) -> Option<gb_environment::broker::Handler> {
+            None
+        }
         fn execute<'a>(
             &'a self,
             request: MemberRequest,

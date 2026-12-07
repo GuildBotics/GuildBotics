@@ -959,6 +959,7 @@ fn failed_bind_releases_the_server_lock_for_the_next_start() {
     drop(reserved);
     let server = Server::spawn(server_command(root.path(), port), root.path(), port);
     assert!(server.owner_token().starts_with("gbt_"));
+    server.stop();
 }
 
 #[test]

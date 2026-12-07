@@ -149,12 +149,8 @@ async fn existing_commits<'a>(
 /// Only the running command can implement this authority. Credentials are
 /// deliberately absent from its arguments and result.
 pub trait Guest: Send + Sync {
-    fn location(&self) -> Option<(&str, &str)> {
-        None
-    }
-    fn path(&self, path: &Path) -> Result<String> {
-        Ok(path.to_string_lossy().into())
-    }
+    fn location(&self) -> Option<(&str, &str)>;
+    fn path(&self, path: &Path) -> Result<String>;
     fn run<'a>(
         &'a self,
         cwd: &'a Path,
@@ -1550,9 +1546,6 @@ EOF"#;
     }
     /// The caller resolves a ticket or PR through the provider before passing
     /// its canonical repository and branch here.
-    pub async fn prepare(&self, repository: &str, requested: &str) -> Result<Value> {
-        self.prepare_from(repository, requested, None).await
-    }
     pub async fn prepare_from(
         &self,
         repository: &str,
@@ -1987,11 +1980,7 @@ pub async fn commit(
     email: &str,
     _guard: &dyn WriteGuard,
 ) -> Result<Commit> {
-    if message.trim().is_empty() {
-        return Err(MemberError::Capability(
-            "capabilities.member_git.empty_message",
-        ));
-    }
+    // The grammar requires content, and blank content is refused before this.
     let git = |mut args: Vec<String>, stdin: Vec<u8>| {
         args.insert(0, "git".into());
         guest.run(

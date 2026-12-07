@@ -313,7 +313,7 @@ async fn the_context_roster_names_every_member_with_only_the_accounts_it_has() {
         let roster = context["roster"].as_array().unwrap();
         assert_eq!(roster.len(), 3, "{chat}");
         let entry = |id: &str| roster.iter().find(|m| m["person_id"] == id).unwrap();
-        for (id, kind, branvil, slack) in [
+        for (id, kind, account, slack) in [
             ("aiko", "agent", "aiko", Some("U-AIKO")),
             ("yuki", "agent", "yuki", Some("U-YUKI")),
             ("hana", "human", owner.as_str(), None),
@@ -322,7 +322,7 @@ async fn the_context_roster_names_every_member_with_only_the_accounts_it_has() {
             assert_eq!(entry(id)["person_type"], kind);
             assert_eq!(
                 services["branvil"],
-                json!({"names":[branvil],"mention":format!("@{branvil}")})
+                json!({"names":[account],"mention":format!("@{account}")})
             );
             let expected = match (chat, slack) {
                 ("local", _) => {

@@ -7,7 +7,6 @@ ja:
   git_failed: "Git の操作に失敗しました。"
   invalid_branch: "Git ブランチ名「%{branch}」が不正です。"
   invalid_bundle: "Git bundle またはオブジェクト名が不正か上限を超えています。"
-  empty_message: "コミットメッセージを空にはできません。"
   guest_closed: "コマンドの隔離環境は終了しています。"
   git_failed_reason: "Git の操作に失敗しました: %{reason}"
   invalid_repository: "リポジトリが不正です: %{repository}。"

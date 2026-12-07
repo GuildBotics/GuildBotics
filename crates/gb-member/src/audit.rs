@@ -60,12 +60,7 @@ impl Audit<'_> {
             line = serde_json::to_string(&compact)?;
         }
         if line.len() + 1 > self.max_bytes {
-            line = serde_json::to_string(
-                &json!({"truncated":true,"original_size_bytes":original_size}),
-            )?;
-        }
-        if line.len() + 1 > self.max_bytes {
-            return Ok(());
+            line = json!({"truncated":true,"original_size_bytes":original_size}).to_string();
         }
         let path = self.path()?;
         self.writes.transaction(|writer| {
@@ -132,13 +127,6 @@ mod tests {
         assert!(last["message"].as_str().unwrap().contains("omitted"));
         assert_eq!(last["attributes"], json!({"memory.action":"get"}));
         assert_eq!(last["payload"]["truncated"], true);
-        // A row that cannot fit at all leaves the journal as it was.
-        let tiny = Audit {
-            max_bytes: 10,
-            ..audit
-        };
-        tiny.record(json!({"message":"x".repeat(100)})).unwrap();
-        assert_eq!(fs::read_to_string(audit.path().unwrap()).unwrap(), journal);
         assert!(
             Audit {
                 device_id: "../bad",

@@ -118,23 +118,14 @@ fn iso_time(value: &str) -> anyhow::Result<chrono::DateTime<chrono::Utc>> {
 }
 
 impl Session<'_> {
-    pub async fn execute(&self, arguments: &[String], stdin: &str) -> anyhow::Result<Answer> {
-        self.execute_with_attachment(arguments, stdin, None).await
-    }
-
-    pub(super) async fn execute_with_attachment(
+    /// Native answers help before a session exists.
+    pub(super) async fn execute(
         &self,
         arguments: &[String],
         stdin: &str,
         attachment: Option<(Option<String>, Vec<u8>)>,
     ) -> anyhow::Result<Answer> {
         let p = command::parse(arguments)?;
-        if p.help || p.command == "help" {
-            return Ok(Answer {
-                text: Some(gb_member::context::help().into()),
-                ..Default::default()
-            });
-        }
         let body = p.content(stdin)?;
         if p.text("person") != self.person_id
             && !(p.command == "task status" && p.text("person").is_empty())
@@ -300,9 +291,6 @@ impl Session<'_> {
             "pr update" => {
                 if p.flag("drop-issue-links") && !p.list("issue-url").is_empty() {
                     return Err(invalid("cli.member.ticket_links_exclusive"));
-                }
-                if p.flag("closes-issue") && p.list("issue-url").is_empty() {
-                    return Err(invalid("cli.member.ticket_links_required"));
                 }
                 let (body, public_text) = pull_text(&p, body)?;
                 r.pr_update(

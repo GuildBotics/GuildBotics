@@ -487,7 +487,7 @@ impl Native {
         } else {
             None
         };
-        let executed = session.execute_with_attachment(&request.arguments, &request.stdin, attachment).await;
+        let executed = session.execute(&request.arguments, &request.stdin, attachment).await;
         let mut answer = executed?;
         // The work target is the trace's and the run evidence's, not the output's.
         if let Some(payload) = answer.payload.as_object_mut() {

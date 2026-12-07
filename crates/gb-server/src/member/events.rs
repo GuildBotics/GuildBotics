@@ -99,15 +99,6 @@ pub fn record(
     if let Some(event) = event.as_object() {
         result.extend(event.clone());
     }
-    if result.get("source").is_none_or(|v| v == "") {
-        result.insert(
-            "source".into(),
-            attributes
-                .get("target.provider")
-                .cloned()
-                .unwrap_or("".into()),
-        );
-    }
     result.insert("attributes".into(), attributes.into());
     result.insert("kind".into(), "event".into());
     result
