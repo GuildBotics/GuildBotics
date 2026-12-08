@@ -105,7 +105,7 @@ impl CodeAgent {
                     .upstream_dependency_alerts(
                         subject,
                         state,
-                        self.page(&m, resource, subject, &c, continuation)?,
+                        self.page(&m, resource, subject, &c, continuation),
                     )
                     .await
                     .map_err(|e| error(e, "upstream_dependency_alerts"))?;
@@ -135,7 +135,7 @@ impl CodeAgent {
                     .tickets_ticket_pulls(
                         &repo,
                         &key,
-                        self.page(&m, resource, subject, &c, continuation)?,
+                        self.page(&m, resource, subject, &c, continuation),
                     )
                     .await
                     .map_err(|e| error(e, "tickets_ticket_pulls"))?;
@@ -151,7 +151,7 @@ impl CodeAgent {
                 let t = self.target(&value(&v)?, WorkKind::PullRequest);
                 return ReadPage::of([v], None, Some(t));
             }
-            let page = self.page(&m, resource, subject, &c, continuation)?;
+            let page = self.page(&m, resource, subject, &c, continuation);
             match resource {
                 Resource::PullRequestComments => {
                     let p = m
@@ -522,8 +522,7 @@ impl CodeAgent {
                             format!("open:{repo}:{branch}"),
                             Some(100),
                             cursor.as_deref(),
-                        )
-                        .map_err(|e| error(e, "page"))?,
+                        ),
                     )
                     .await
                     .map_err(|e| error(e, "pulls_list"))?;

@@ -238,6 +238,13 @@ async fn concurrent_creates_of_one_head_and_base_make_one_pull_request() {
         .ok(&format!("{}?state=open&head=feature", pulls(&w)), &w.aiko)
         .await;
     assert_eq!(open["items"].as_array().unwrap().len(), 1);
+    let first = format!("{}/{}", pulls(&w), numbers[0]);
+    let (status, closed) = s.post(&format!("{first}/close"), &w.aiko, json!({})).await;
+    assert_eq!(status, 200, "{closed}");
+    let replacement = w.open_pull("feature", json!([])).await;
+    assert_ne!(replacement["number"], numbers[0]);
+    let response = s.post(&format!("{first}/reopen"), &w.aiko, json!({})).await;
+    assert_api_error(response, 409, "conflict", "reopen with another open pull");
 }
 
 #[tokio::test]
@@ -270,6 +277,31 @@ async fn reviews_and_inline_comments_on_a_moved_head_write_nothing() {
         .await;
     assert_eq!(st, 409, "{v}");
     assert_eq!(v["error"]["code"], "head_moved");
+    for (field, value) in [
+        ("body", json!(" ")),
+        ("side", json!("CENTER")),
+        ("start_line", json!(2)),
+    ] {
+        let mut input =
+            json!({"body": "here", "commit": new, "path": "f.txt", "line": 1, "side": "RIGHT"});
+        input[field] = value;
+        assert_api_error(
+            s.post(&format!("{base}/inline-comments"), &w.ken, input)
+                .await,
+            400,
+            "invalid",
+            field,
+        );
+    }
+    let reviews = format!("{base}/reviews");
+    let response = s
+        .post(
+            &reviews,
+            &w.ken,
+            json!({"verdict": "unknown", "commit": new}),
+        )
+        .await;
+    assert_api_error(response, 400, "invalid", "unsupported verdict");
     let activity = s.ok(&format!("{base}/activity"), &w.ken).await;
     assert_eq!(activity["reviews"], json!([]));
     assert_eq!(activity["threads"], json!([]));
@@ -292,6 +324,10 @@ async fn reviews_and_inline_comments_on_a_moved_head_write_nothing() {
         .await;
     assert_eq!(st, 201, "{root}");
     assert_eq!(root["reply_to_id"], Value::Null);
+    let response = s
+        .put(&format!("{base}/reviewers/aiko"), &w.aiko, json!({}))
+        .await;
+    assert_api_error(response, 400, "invalid", "author as reviewer");
     // The author's own comment is recorded.
     let (st, own) = s
         .post(
@@ -313,13 +349,14 @@ async fn reviews_and_inline_comments_on_a_moved_head_write_nothing() {
 
     // Replies and resolution; a later push makes the thread outdated.
     let root_id = root["id"].as_str().unwrap();
-    let (st, reply) = s
-        .post(
-            &format!("{base}/threads/{root_id}/replies"),
-            &w.aiko,
-            json!({"body": "fixed"}),
-        )
-        .await;
+    let replies = format!("{base}/threads/{root_id}/replies");
+    assert_api_error(
+        s.post(&replies, &w.aiko, json!({"body": " "})).await,
+        400,
+        "invalid",
+        "blank reply",
+    );
+    let (st, reply) = s.post(&replies, &w.aiko, json!({"body": "fixed"})).await;
     assert_eq!(st, 201, "{reply}");
     assert_eq!(reply["reply_to_id"], root_id);
     // A reply id does not root a thread.
@@ -344,6 +381,16 @@ async fn reviews_and_inline_comments_on_a_moved_head_write_nothing() {
     let threads = s.ok(&format!("{base}/threads"), &w.ken).await;
     assert_eq!(threads["items"][0]["outdated"], true);
     assert_eq!(threads["items"][0]["comments"].as_array().unwrap().len(), 2);
+    let current = s.ok(&base, &w.ken).await;
+    let (status, closed) = s.post(&format!("{base}/close"), &w.aiko, json!({})).await;
+    assert_eq!(status, 200, "{closed}");
+    let review = json!({"verdict": "comment", "commit": current["head_sha"]});
+    assert_api_error(
+        s.post(&reviews, &w.ken, review).await,
+        409,
+        "conflict",
+        "review on a closed pull",
+    );
 }
 
 #[tokio::test]
@@ -476,6 +523,37 @@ async fn patrol_files_links_and_draft_rules() {
         &["push", "-q", "origin", "HEAD:refs/heads/feature"],
     );
     let s = &w.server;
+    let collection = pulls(&w);
+    for (head, status, code) in [
+        ("branch name", 400, "invalid"),
+        ("main", 400, "invalid"),
+        ("missing-branch", 404, "not_found"),
+    ] {
+        let input = json!({"head": head, "title": "Feature"});
+        assert_api_error(
+            s.post(&collection, &w.aiko, input).await,
+            status,
+            code,
+            head,
+        );
+    }
+    let too_long = format!("https://example.invalid/{}", "a".repeat(2048));
+    for (field, value, code) in [
+        ("tickets", json!([{"url": too_long}]), "invalid"),
+        (
+            "public_text",
+            json!({"title": "First\nSecond", "body": "Body"}),
+            "public_title_invalid",
+        ),
+    ] {
+        let mut input = json!({"head": "feature", "title": "Feature"});
+        input[field] = value;
+        assert_api_error(s.post(&collection, &w.aiko, input).await, 400, code, field);
+    }
+    assert_eq!(s.ok(&collection, &w.aiko).await["items"], json!([]));
+    let path = format!("{collection}?state=unknown");
+    assert_api_error(s.get(&path, &w.aiko).await, 400, "invalid", &path);
+
     // A foreign ticket cannot be closed; a missing ticket of ours is 404.
     let (st, v) = s
         .post(&pulls(&w), &w.aiko, json!({"head": "feature", "title": "x", "tickets": [{"url": "https://example.com/t/1", "closes": true}]}))
@@ -910,6 +988,12 @@ async fn the_owner_merges_the_current_head_and_closes_tickets() {
     assert_eq!(pr["merged"], true);
     // A merged pull request keeps its diff.
     assert_eq!(s.ok(&base, &w.aiko).await["changed_files"], 1);
+    assert_api_error(
+        s.post(&format!("{base}/reopen"), &w.aiko, json!({})).await,
+        409,
+        "conflict",
+        "reopen a merged pull",
+    );
 }
 
 #[tokio::test]

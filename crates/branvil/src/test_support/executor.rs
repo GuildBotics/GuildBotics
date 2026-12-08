@@ -163,6 +163,13 @@ impl Executor for Fake {
                 ["git", args @ ..] => {
                     let _ = log.send(git(job.work, args).into_bytes()).await;
                 }
+                ["print-env", name] => {
+                    let value = job.env.iter().find(|(key, _)| key == name);
+                    let text = value.map_or("(unset)", |(_, value)| value.as_str());
+                    log.send(format!("{name}={text}\n").into_bytes())
+                        .await
+                        .unwrap();
+                }
                 ["exit", code] => return Outcome::Exited(code.parse().unwrap()),
                 ["wait"] => return self.wait(job.attempt_id, cancel).await,
                 _ => return Outcome::Exited(127),

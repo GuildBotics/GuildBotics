@@ -499,7 +499,7 @@ pub(super) async fn retry_main_verification(
                 .tickets_cards(
                     "acme",
                     input(json!({"repair":true,"state":"open","comments":"none"})),
-                    owner.page("repairs".into(), Some(100), None).unwrap(),
+                    owner.page("repairs".into(), Some(100), None),
                 )
                 .await
                 .unwrap();

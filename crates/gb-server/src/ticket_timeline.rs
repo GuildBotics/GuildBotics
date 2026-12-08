@@ -727,7 +727,7 @@ impl Join<'_> {
         loop {
             let page = self
                 .owner
-                .page(binding.to_owned(), Some(100), cursor.as_deref())?;
+                .page(binding.to_owned(), Some(100), cursor.as_deref());
             let page = read(page).await?;
             items.extend(page.items);
             match page.next_cursor {

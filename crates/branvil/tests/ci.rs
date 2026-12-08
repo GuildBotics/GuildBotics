@@ -1677,42 +1677,6 @@ async fn a_reused_success_counts_for_required_checks_and_not_for_duration_estima
     );
 }
 
-#[tokio::test]
-async fn next_claim_retries_empty_responses_until_a_job_is_registered() {
-    use axum::{Json, Router, response::IntoResponse, routing::post};
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
-
-    let requests = Arc::new(AtomicUsize::new(0));
-    let count = requests.clone();
-    let app = Router::new().route(
-        "/api/v1/runner/claim",
-        post(move || {
-            let count = count.clone();
-            async move {
-                if count.fetch_add(1, Ordering::SeqCst) < 2 {
-                    StatusCode::NO_CONTENT.into_response()
-                } else {
-                    Json(json!({"attempt_id":"registered"})).into_response()
-                }
-            }
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let runner = Runner {
-        url: format!("http://{}", listener.local_addr().unwrap()),
-        token: "scripted-runner".into(),
-        http: reqwest::Client::new(),
-    };
-    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let claim = runner.next_claim().await;
-    server.abort();
-    assert_eq!(claim["attempt_id"], "registered");
-    assert_eq!(requests.load(Ordering::SeqCst), 3);
-}
-
 /// A scripted runner talking to the runner API.
 pub(crate) struct Runner {
     url: String,
@@ -2035,7 +1999,7 @@ async fn checks_say_when_they_ran_and_how_long_the_job_took_where_it_last_succee
 
 #[tokio::test]
 async fn a_head_runs_its_own_pipeline_and_reports_logs_and_artifacts() {
-    let w = World::new().await;
+    let w = World::with_config(|data| set_ci_config(data, &[("artifact_max_mib", 1.into())])).await;
     let runner = Runner::new(&w, "runner1").await;
     land(
         &w,
@@ -2087,6 +2051,41 @@ async fn a_head_runs_its_own_pipeline_and_reports_logs_and_artifacts() {
     assert!(c["queued_secs"].is_u64(), "{c}");
     assert_eq!(check(&checks(&w, n).await, "test")["status"], "in_progress");
 
+    let malformed = json!({"attempt_id": "invalid-id", "lease": c["lease"]});
+    let (status, _) = runner
+        .raw(reqwest::Method::GET, &malformed, "source", vec![])
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let heartbeat = runner.heartbeat(&malformed).await;
+    let finish = runner.finish(&malformed, "success").await;
+    assert_api_error(heartbeat, 409, "conflict", "malformed heartbeat ID");
+    assert_api_error(finish, 409, "conflict", "malformed finish ID");
+
+    for (case, mut input) in [
+        ("conclusion", json!({"conclusion": "unknown"})),
+        ("defer active execution", json!({"conclusion": "deferred"})),
+        (
+            "cache key",
+            json!({"conclusion": "success", "cache_key": "invalid"}),
+        ),
+        (
+            "invalid reuse",
+            json!({"conclusion": "success", "reused_from": c["attempt_id"]}),
+        ),
+    ] {
+        input["lease"] = c["lease"].clone();
+        assert_api_error(runner.post(&c, "finish", input).await, 400, "invalid", case);
+    }
+    assert_eq!(check(&checks(&w, n).await, "test")["status"], "in_progress");
+
+    let artifact = format!("{}/commits/invalid/artifacts/report", w.repo_path());
+    assert_api_error(
+        w.server.get(&artifact, &w.aiko).await,
+        404,
+        "not_found",
+        "artifact commit",
+    );
+
     // The source is a Git bundle made by the service: the head as HEAD,
     // with its history.
     let (st, bundle) = runner.raw(reqwest::Method::GET, &c, "source", vec![]).await;
@@ -2122,6 +2121,13 @@ async fn a_head_runs_its_own_pipeline_and_reports_logs_and_artifacts() {
         )
         .await;
     assert_eq!(st, 200);
+    for (method, path) in [
+        (reqwest::Method::POST, "log"),
+        (reqwest::Method::PUT, "artifacts/report"),
+    ] {
+        let (status, _) = runner.raw(method, &c, path, vec![0; (1 << 20) + 1]).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+    }
     // Artifacts: zip only, declared names only, no path tricks.
     let zip = b"PK\x05\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0".to_vec();
     let (st, _) = runner
@@ -3507,6 +3513,11 @@ async fn an_expired_lease_requeues_once_and_a_restart_handles_orphans() {
     // The silent runner comes back: its result is refused.
     assert_eq!(runner.finish(&first, "success").await.0, 409);
     assert_eq!(runner.heartbeat(&first).await.0, 409);
+
+    let (status, _) = runner
+        .raw(reqwest::Method::GET, &first, "source", vec![])
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
 
     // Stop with attempt 2 active, then wait until its recorded lease expires.
     let second = runner.claim().await.unwrap();

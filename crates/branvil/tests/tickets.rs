@@ -210,6 +210,11 @@ async fn creation_rejects_invalid_initial_state_without_leaving_a_ticket() {
         .await;
     assert_eq!(status, 400, "{answer}");
     assert_eq!(answer["error"]["code"], "invalid");
+    let blank = w
+        .server
+        .post(&tickets_path(), &w.aiko, json!({"title": " "}))
+        .await;
+    assert_api_error(blank, 400, "invalid", "blank ticket title");
     let bad = [
         json!({"assignee": "missing"}),
         json!({"parent": "https://elsewhere/tickets/1"}),
@@ -1000,10 +1005,13 @@ async fn workspaces_hold_repositories_and_one_board_each() {
         .post("/workspaces", &w.owner, json!({"name": "BETA"}))
         .await;
     assert_eq!(st, 409);
-    let (st, _) = s
-        .post("/workspaces", &w.owner, json!({"name": "a/b"}))
-        .await;
-    assert_eq!(st, 400);
+    assert_api_error(
+        s.post("/workspaces", &w.owner, json!({"name": "a/b"}))
+            .await,
+        400,
+        "invalid",
+        "workspace name",
+    );
     let names: Vec<Value> = s.ok("/workspaces", &w.aiko).await["items"]
         .as_array()
         .unwrap()
@@ -1026,6 +1034,27 @@ async fn workspaces_hold_repositories_and_one_board_each() {
     let (st, v) = s.post("/repos", &w.owner, json!({"path": "BETA/x"})).await;
     assert_eq!(st, 201, "{v}");
     assert_eq!(v["path"], "beta/x");
+    for (input, status, code) in [
+        (json!({"path": "beta/x"}), 409, "conflict"),
+        (
+            json!({"path": "beta/new", "default_branch": "two words"}),
+            400,
+            "invalid",
+        ),
+        (json!({"path": "beta/new", "labels": [" "]}), 400, "invalid"),
+        (
+            json!({"path": "beta/new", "labels": ["bug", "bug"]}),
+            400,
+            "invalid",
+        ),
+    ] {
+        assert_api_error(
+            s.post("/repos", &w.owner, input.clone()).await,
+            status,
+            code,
+            &input.to_string(),
+        );
+    }
 
     // A ticket goes on its own workspace's board only.
     let beta = format!("/repos/{}/tickets", encode("beta/x"));
@@ -1066,12 +1095,43 @@ async fn workspaces_hold_repositories_and_one_board_each() {
     assert_eq!(cards("acme").await, ["acme/demo#1"]);
     assert_eq!(cards("beta").await, ["beta/x#1"]);
     // A ticket does not leave the board.
-    for body in [json!({"lane": null}), json!({})] {
+    for body in [json!({}), json!({"lane": "unknown"})] {
         let (st, v) = s.put(&format!("{one}/board"), &w.aiko, body).await;
         assert_eq!(st, 400, "{v}");
         assert_eq!(v["error"]["code"], "invalid");
     }
     assert_eq!(cards("acme").await, ["acme/demo#1"]);
+    for title in ["Second", "Third"] {
+        let (status, body) = s
+            .post(
+                &tickets_path(),
+                &w.aiko,
+                json!({"title": title, "lane": "ready"}),
+            )
+            .await;
+        assert_eq!(status, 201, "{body}");
+    }
+    let board = format!("{one}/board");
+    for (before, after, status, code) in [
+        ("acme/demo#3", Some("acme/demo#1"), 404, "not_found"),
+        ("acme/demo#2", Some("acme/demo#3"), 400, "invalid"),
+    ] {
+        assert_api_error(
+            s.put(
+                &board,
+                &w.aiko,
+                json!({"lane": "ready", "before": before, "after": after}),
+            )
+            .await,
+            status,
+            code,
+            "invalid board anchors",
+        );
+    }
+    assert_eq!(
+        cards("acme").await,
+        ["acme/demo#1", "acme/demo#2", "acme/demo#3"]
+    );
 }
 
 #[tokio::test]
@@ -1486,8 +1546,19 @@ async fn cursors_ids_and_member_kinds_are_checked() {
         assert_eq!(st, 400, "{q}: {v}");
         assert_eq!(v["error"]["code"], "invalid_cursor");
     }
-    let (st, _) = s.get(&format!("{}?limit=0", tickets_path()), &w.aiko).await;
-    assert_eq!(st, 400);
+    for query in ["state=unknown", "limit=0"] {
+        let path = format!("{}?{query}", tickets_path());
+        assert_api_error(s.get(&path, &w.aiko).await, 400, "invalid", query);
+    }
+    let board = format!("/workspaces/{WS}/board/cards");
+    for query in ["state=unknown", "comments=unknown", "repair=unknown"] {
+        assert_api_error(
+            s.get(&format!("{board}?{query}"), &w.aiko).await,
+            400,
+            "invalid",
+            query,
+        );
+    }
 
     // A comment id of another ticket is not this ticket's.
     let one = format!("{}/1", tickets_path());
@@ -1510,11 +1581,39 @@ async fn cursors_ids_and_member_kinds_are_checked() {
         .post(&tickets_path(), &runner, json!({"title": "x"}))
         .await;
     assert_eq!(st, 403);
+    let comments = format!("{one}/comments");
+    for (meta, status, code) in [
+        (json!([]), 400, "invalid"),
+        (json!({"detail": "x".repeat(4096)}), 413, "too_large"),
+    ] {
+        let response = s
+            .post(
+                &comments,
+                &w.aiko,
+                json!({"body": "Rejected", "meta": meta}),
+            )
+            .await;
+        assert_api_error(response, status, code, "comment metadata");
+    }
     let (st, _) = s.get(&one, &runner).await;
     assert_eq!(st, 403);
     let (st, v) = s.get(&one, "bvt_bad_token").await;
     assert_eq!(st, 401);
     assert_eq!(v["error"]["code"], "unauthorized");
+    let original = s.ok(&one, &w.aiko).await;
+    for (field, value) in [
+        ("state", "unknown"),
+        ("state_reason", "unknown"),
+        ("state_reason", "not_planned"),
+    ] {
+        assert_api_error(
+            s.patch(&one, &w.aiko, json!({field: value})).await,
+            400,
+            "invalid",
+            field,
+        );
+    }
+    assert_eq!(s.ok(&one, &w.aiko).await, original);
     // Members list: the owner's, with every member's kind.
     assert_eq!(s.get("/members", &w.aiko).await.0, 403);
     let members = s.ok("/members", &w.owner).await;
@@ -1533,22 +1632,39 @@ async fn cursors_ids_and_member_kinds_are_checked() {
 async fn idempotency_keys_replay_and_conflict() {
     let w = World::new().await;
     let s = &w.server;
-    let send = |body: Value| {
+    let send = |key: &str, body: Value| {
         s.http
             .post(format!("{}/api/v1{}", s.url, tickets_path()))
             .bearer_auth(&w.aiko)
-            .header("Idempotency-Key", "create-1")
+            .header("Idempotency-Key", key)
             .json(&body)
             .send()
     };
-    let a = send(json!({"title": "Once"})).await.unwrap();
+    for (key, title, status, code) in [
+        ("x".repeat(129), "Rejected".into(), 400, "invalid"),
+        (
+            "large-request".into(),
+            "x".repeat(1 << 20),
+            413,
+            "too_large",
+        ),
+    ] {
+        let response = send(&key, json!({"title": title})).await.unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["error"]["code"],
+            code
+        );
+    }
+
+    let a = send("create-1", json!({"title": "Once"})).await.unwrap();
     assert_eq!(a.status(), 201);
     let a: Value = a.json().await.unwrap();
-    let b = send(json!({"title": "Once"})).await.unwrap();
+    let b = send("create-1", json!({"title": "Once"})).await.unwrap();
     assert_eq!(b.status(), 201);
     let b: Value = b.json().await.unwrap();
     assert_eq!(a["key"], b["key"]);
-    let c = send(json!({"title": "Other"})).await.unwrap();
+    let c = send("create-1", json!({"title": "Other"})).await.unwrap();
     assert_eq!(c.status(), 409);
     let all = s
         .ok(&format!("{}?state=all", tickets_path()), &w.aiko)

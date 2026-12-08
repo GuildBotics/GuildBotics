@@ -302,7 +302,7 @@ fn pull_numbers_have_the_frozen_canonical_decimal_shape() {
 }
 
 async fn token_labels(owner: &MemberApi, name: &str) -> Vec<String> {
-    let page = owner.page("labels".into(), Some(100), None).unwrap();
+    let page = owner.page("labels".into(), Some(100), None);
     let tokens = owner.members_list_tokens(name.into(), page).await.unwrap();
     tokens.items.into_iter().map(|t| t.label).collect()
 }

@@ -197,6 +197,25 @@ async fn member_kinds_decide_what_a_member_may_do() {
     assert_eq!(st, StatusCode::CREATED, "{v}");
     let beta = format!("/repos/{}", encode("beta/x"));
     assert_eq!(s.get(&beta, &w.aiko).await.0, StatusCode::OK);
+    for (name, status, code) in [
+        ("branvil", 400, "invalid"),
+        ("two words", 400, "invalid"),
+        ("aiko", 409, "conflict"),
+    ] {
+        assert_api_error(
+            s.post("/members", &w.owner, json!({"name": name, "kind": "agent"}))
+                .await,
+            status,
+            code,
+            name,
+        );
+    }
+    assert_api_error(
+        s.delete("/members/aiko/tokens/tok_unknown", &w.owner).await,
+        404,
+        "not_found",
+        "unknown token record",
+    );
     let (st, v) = s
         .post(&format!("{beta}/tickets"), &w.aiko, json!({"title": "x"}))
         .await;

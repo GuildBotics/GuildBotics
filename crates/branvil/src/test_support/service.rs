@@ -22,7 +22,7 @@ pub const SESSION_CSRF: &str = "test-csrf";
 
 /// Authenticates the owner as the GuildBotics server does, by a token and a
 /// browser session of its own.
-pub struct TestHost;
+pub struct TestHost(pub(crate) &'static str);
 
 impl crate::host::Host for TestHost {
     fn check(&self, cookie: &str, csrf: Option<&str>) -> Result<String, crate::host::Denied> {
@@ -35,7 +35,7 @@ impl crate::host::Host for TestHost {
         Ok(SESSION_CSRF.into())
     }
     fn owner_token(&self, token: &str) -> bool {
-        token == OWNER_TOKEN
+        token == self.0
     }
     /// Echo what reached the host, so tests see the delegation.
     fn runner_client(
@@ -47,6 +47,14 @@ impl crate::host::Host for TestHost {
         axum::response::IntoResponse::into_response(axum::Json(
             serde_json::json!({ "target": target, "binary": binary }),
         ))
+    }
+    fn member_runner_request(
+        &self,
+        _: String,
+        _: crate::host::MemberRunnerRoute,
+        _: axum::extract::Request,
+    ) -> futures_util::future::BoxFuture<'_, axum::response::Response> {
+        unreachable!("this fixture does not serve runner member requests")
     }
 }
 
@@ -108,7 +116,7 @@ impl Running {
         data_dir: &Path,
         vault: Arc<dyn crate::vault::Vault>,
     ) -> anyhow::Result<Self> {
-        Self::hosted(data_dir, vault, Arc::new(TestHost)).await
+        Self::hosted(data_dir, vault, Arc::new(TestHost(OWNER_TOKEN))).await
     }
 
     /// [`Running::start`] with `host` in place of the test host.
@@ -178,7 +186,7 @@ pub async fn serve(
         data_dir,
         listen,
         vault,
-        Arc::new(TestHost),
+        Arc::new(TestHost(OWNER_TOKEN)),
         (interrupt, terminate),
         announce,
         ready,

@@ -438,6 +438,12 @@ async fn inline_coordinates_and_own_verdicts() {
     let context = Context::with_repository(REPOSITORY).await;
     let mut f = Fixture::new(&context).await;
     let p = f.open(true, vec![]).await;
+    let params = json!({"page_size": 0});
+    let invalid_page = f
+        .code
+        .read(Resource::PullRequestFiles, &p.url, Some(&params), "")
+        .await;
+    assert!(invalid_page.is_err(), "page size zero");
     let files = f
         .code
         .read(Resource::PullRequestFiles, &p.url, None, "")

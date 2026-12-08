@@ -401,4 +401,17 @@ async fn a_restored_backup_serves_the_attachments() {
         .ok(&format!("{}/tickets/1/attachments", w.repo_path()), &w.aiko)
         .await;
     assert_eq!(list["items"][0]["id"], a["id"]);
+    std::fs::remove_file(
+        restored
+            .data
+            .join("attachments")
+            .join(a["id"].as_str().unwrap()),
+    )
+    .unwrap();
+    let missing = fetch(&restored, &w.aiko, &url).await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        missing.json::<Value>().await.unwrap()["error"]["code"],
+        "not_found"
+    );
 }

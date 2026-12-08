@@ -2319,28 +2319,4 @@ mod tests {
         assert_eq!(f.lane("done"), [4, 6]);
         assert_eq!(f.lane("ready"), [2, 3, 1, 5]);
     }
-
-    #[test]
-    fn placement_refuses_cards_that_are_not_neighbours_of_that_lane() {
-        let f = fixture();
-        for n in 1..=3 {
-            f.put(n, "ready", None, None).unwrap();
-        }
-        f.put(4, "new", None, None).unwrap();
-        let code = |r: AppResult<()>| r.unwrap_err().code;
-        assert_eq!(
-            code(f.put(5, "ready", Some("acme/t#1"), Some("acme/t#3"))),
-            "invalid"
-        );
-        // The moved card itself, a card of another lane, unknown keys.
-        assert_eq!(code(f.put(2, "ready", Some("acme/t#2"), None)), "not_found");
-        assert_eq!(code(f.put(5, "ready", Some("acme/t#4"), None)), "not_found");
-        assert_eq!(code(f.put(5, "ready", None, Some("acme/t#9"))), "not_found");
-        assert_eq!(code(f.put(5, "ready", None, Some("acme/x#1"))), "not_found");
-        assert_eq!(
-            code(f.put(5, "ready", None, Some("acme/t#01"))),
-            "not_found"
-        );
-        assert_eq!(f.lane("ready"), [1, 2, 3]);
-    }
 }

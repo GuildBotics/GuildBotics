@@ -45,7 +45,7 @@ impl TicketAgent {
                     .tickets_list_tickets(
                         subject,
                         query(&c),
-                        self.page(&m, resource, subject, &c, continuation)?,
+                        self.page(&m, resource, subject, &c, continuation),
                     )
                     .await
                     .map_err(|e| error(e, "tickets_list_tickets"))?;
@@ -60,7 +60,7 @@ impl TicketAgent {
                 let target = self.target_ticket(&v);
                 return ReadPage::of([v], None, Some(target));
             }
-            let page = self.page(&m, resource, subject, &c, continuation)?;
+            let page = self.page(&m, resource, subject, &c, continuation);
             match resource {
                 Resource::TicketComments => {
                     let p = m

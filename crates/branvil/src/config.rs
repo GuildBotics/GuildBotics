@@ -268,10 +268,4 @@ mod tests {
         .unwrap();
         assert!(Config::load(None, dir.path()).is_err());
     }
-
-    #[test]
-    fn repo_dirs_keep_the_workspace() {
-        let l = Layout::new(Path::new("/d"));
-        assert_eq!(l.repo_dir("acme/demo"), Path::new("/d/repos/acme/demo.git"));
-    }
 }

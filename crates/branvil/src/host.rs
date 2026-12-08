@@ -1,6 +1,9 @@
 //! The embedding host's authentication. Its owner is Branvil's owner: the
 //! host's owner Bearer token and its browser session both identify them.
 
+use axum::{extract::Request, http::HeaderMap, response::Response};
+use futures_util::future::BoxFuture;
+
 pub enum Denied {
     Unauthorized,
     CsrfMismatch,
@@ -43,25 +46,14 @@ pub trait Host: Send + Sync {
 
     /// The host's client release for `target`, so a runner updates itself
     /// with its own token: the manifest, or with `binary` the executable.
-    fn runner_client(
-        &self,
-        _target: &str,
-        _binary: bool,
-        _headers: &axum::http::HeaderMap,
-    ) -> axum::response::Response {
-        axum::response::IntoResponse::into_response(axum::http::StatusCode::NOT_FOUND)
-    }
+    fn runner_client(&self, target: &str, binary: bool, headers: &HeaderMap) -> Response;
 
     fn member_runner_request(
         &self,
-        _runner: String,
-        _route: MemberRunnerRoute,
-        _request: axum::extract::Request,
-    ) -> std::pin::Pin<Box<dyn Future<Output = axum::response::Response> + Send + '_>> {
-        Box::pin(async {
-            axum::response::IntoResponse::into_response(axum::http::StatusCode::NOT_FOUND)
-        })
-    }
+        runner: String,
+        route: MemberRunnerRoute,
+        request: Request,
+    ) -> BoxFuture<'_, Response>;
 }
 
 pub enum MemberRunnerRoute {

@@ -34,7 +34,7 @@ impl Background {
         host: Option<Arc<dyn crate::host::Host>>,
     ) -> Self {
         let config = config.to_owned();
-        let host = host.unwrap_or_else(|| Arc::new(TestHost));
+        let host = host.unwrap_or_else(|| Arc::new(TestHost(OWNER_TOKEN)));
         let hook_test = hook_test.to_owned();
         let workspace = workspace.to_owned();
         let repositories = repositories
@@ -201,7 +201,7 @@ impl Fixture {
 
     /// Configure upstream stubs before the service opens its configuration.
     pub async fn configured<T>(owner: &str, configure: impl FnOnce(&Path) -> T) -> (Self, T) {
-        Self::hosted(owner, Arc::new(TestHost), configure).await
+        Self::hosted(owner, Arc::new(TestHost(OWNER_TOKEN)), configure).await
     }
 
     /// [`Fixture::configured`] with `host` in place of the test host.

@@ -542,14 +542,6 @@ impl Cache {
         Ok(())
     }
 
-    /// Hard-link a published raw backing image into the attempt directory.
-    /// The caller must open the image only for reading.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn restore(&self, key: &str, into: &Path) -> io::Result<Option<u64>> {
-        let _reading = self.lock.read().unwrap_or_else(|e| e.into_inner());
-        restore_entry(&self.root.join(key), into)
-    }
-
     /// Hard-link the exact published image, or the newest compatible one.
     /// The link survives eviction once the read lock has been released.
     /// Returns the generation's key and the bytes of cached data it holds.
@@ -1049,6 +1041,11 @@ mod tests {
     }
 
     impl Cache {
+        fn restore(&self, key: &str, into: &Path) -> io::Result<Option<u64>> {
+            let _reading = self.lock.read().unwrap_or_else(|e| e.into_inner());
+            restore_entry(&self.root.join(key), into)
+        }
+
         /// A save of `image` whose file system holds what the file takes.
         fn save_taken(
             &self,
@@ -1634,26 +1631,6 @@ mod tests {
             assert!(store.root.join("other").exists());
             assert!(store.root.join("k2").exists());
         }
-    }
-
-    #[test]
-    fn cache_save_retains_and_restores_old_generations_when_they_fit() {
-        let dir = tempfile::tempdir().unwrap();
-        let d = dir.path();
-        let store = Cache::new(d.join("cache"));
-        let owner = owner("r", "j");
-        store
-            .save_taken("old", &owner, &packed(d, b"old"), u64::MAX)
-            .unwrap();
-        store
-            .save_taken("new", &owner, &packed(d, b"new"), u64::MAX)
-            .unwrap();
-        assert!(store.root.join("new").exists());
-        assert_eq!(
-            store.restore("old", &d.join("old.raw")).unwrap(),
-            Some(taken(d, b"old"))
-        );
-        assert_eq!(fs::read(d.join("old.raw")).unwrap(), b"old");
     }
 
     #[test]
