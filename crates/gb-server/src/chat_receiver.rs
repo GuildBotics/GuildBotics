@@ -124,28 +124,6 @@ impl Receiver {
             tracing::warn!("cannot save chat receiver heartbeat");
         }
     }
-    pub async fn run(&self, stop: CancellationToken) -> anyhow::Result<()> {
-        let result = async {
-            self.listener.start().await?;
-            tokio::join!(self.receive_loop(&stop), self.backfill_loop(&stop));
-            Ok(())
-        }
-        .await;
-        for channel in self.channels.lock().await.iter() {
-            self.status(&channel.channel_id, "unavailable");
-        }
-        let stopped = self.listener.stop().await;
-        result.and(stopped.map_err(Into::into))
-    }
-    async fn receive_loop(&self, stop: &CancellationToken) {
-        loop {
-            tokio::select! {biased; ()=stop.cancelled()=>break, ()=self.drain()=>()}
-            tokio::select! {()=stop.cancelled()=>break, ()=self.wake.notified()=>(), ()=tokio::time::sleep(std::time::Duration::from_secs(5))=>()}
-        }
-    }
-    pub async fn drain(&self) {
-        self.accept(self.listener.drain_events()).await;
-    }
     async fn accept(&self, events: Vec<ChatEvent>) {
         let channels = self.channels.lock().await.clone();
         let mut undelivered = self.undelivered.lock().await;
@@ -544,7 +522,7 @@ mod tests {
             Utc::now().timestamp_millis() as f64 / 1000.0,
         )
     }
-    async fn ready(f: &Fixture, receiver: &Receiver) {
+    async fn ready(f: &Fixture, receiver: &Arc<Receiver>) {
         tokio::time::timeout(std::time::Duration::from_secs(1), async {
             loop {
                 receiver.drain().await;
@@ -842,6 +820,15 @@ mod tests {
     }
 
     use super::*;
+    impl Receiver {
+        /// A receiver alone in its connection, as the service groups it.
+        pub(crate) async fn drain(self: &Arc<Self>) {
+            Group::new(vec![self.clone()]).unwrap().drain().await;
+        }
+        pub(crate) async fn run(self: &Arc<Self>, stop: CancellationToken) -> anyhow::Result<()> {
+            Group::new(vec![self.clone()]).unwrap().run(stop).await
+        }
+    }
     use serde_json::{Value, json};
     use std::sync::atomic::Ordering;
     struct Fixture {

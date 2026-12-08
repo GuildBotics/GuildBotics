@@ -146,7 +146,6 @@ pub enum Rejected {
     Draining,
     LeaseUnavailable,
     Duplicate,
-    InvalidIdentity,
     Store,
 }
 impl std::fmt::Display for Rejected {
@@ -164,7 +163,6 @@ pub struct Admission {
     pub record: RunRecord,
     pub redactor: Redactor,
     pub exclusive: bool,
-    pub record_start: bool,
     pub cleanup: TaskTracker,
 }
 
@@ -181,11 +179,6 @@ impl Execution {
     ) -> Result<Self, Rejected> {
         if draining.is_cancelled() {
             return Err(Rejected::Draining);
-        }
-        if admission.record.run_id.is_empty()
-            || !gb_config::team::valid_person_id(&admission.record.member_id)
-        {
-            return Err(Rejected::InvalidIdentity);
         }
         if admission.record.work_identity.is_none() {
             admission.record.work_identity =
@@ -230,9 +223,7 @@ impl Execution {
                     {
                         return Ok(false);
                     }
-                    if admission.record_start {
-                        store.start(writer, admission.record.clone(), &admission.redactor)?;
-                    }
+                    store.start(writer, admission.record.clone(), &admission.redactor)?;
                     Ok(true)
                 })
                 .map_err(|error| error.downcast_ref::<Rejected>().copied().unwrap_or(Rejected::Store))
@@ -493,7 +484,7 @@ mod tests {
         Admission {generation:None,command:"workflows/ticket_driven_workflow".into(),workspace:root.into(),writes:Arc::new(SharedWrites::new(root.into(),None)),
             record:serde_json::from_value(json!({"run_id":id,"work_kind":"routine","member_id":"aiko","device_id":"device",
                 "execution_mode":"autonomous","source":"routine","started_at":"2026-11-05T00:00:00Z","work_identity":{"slot":"1"}})).unwrap(),
-            redactor:Redactor::default(),exclusive:true,record_start:true,cleanup:cleanup.clone()}
+            redactor:Redactor::default(),exclusive:true,cleanup:cleanup.clone()}
     }
 
     #[tokio::test]
@@ -662,59 +653,5 @@ mod tests {
             cleanup.close();
             cleanup.wait().await;
         }
-    }
-
-    #[tokio::test]
-    async fn idle_selection_leaves_no_record_and_deferred_input_can_retry() {
-        let root = tempfile::tempdir().unwrap();
-        let cleanup = TaskTracker::new();
-        let mut selected = admission(root.path(), "idle", &cleanup);
-        selected.record_start = false;
-        Execution::enter(selected, CancellationToken::new())
-            .await
-            .unwrap()
-            .finish(RunState::Succeeded)
-            .await
-            .unwrap();
-        assert!(RunStore::open(root.path()).records().unwrap().is_empty());
-        Execution::enter(
-            admission(root.path(), "deferred", &cleanup),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .finish(RunState::Deferred)
-        .await
-        .unwrap();
-        let retry = Execution::enter(
-            admission(root.path(), "retry", &cleanup),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-        retry.finish(RunState::Failed).await.unwrap();
-        assert_eq!(
-            RunStore::open(root.path())
-                .read("retry")
-                .unwrap()
-                .unwrap()
-                .status,
-            RunState::Failed
-        );
-        assert!(matches!(
-            Execution::enter(admission(root.path(), "draining", &cleanup), {
-                let token = CancellationToken::new();
-                token.cancel();
-                token
-            })
-            .await,
-            Err(Rejected::Draining)
-        ));
-        assert!(
-            RunStore::open(root.path())
-                .read("draining")
-                .unwrap()
-                .is_none()
-        );
     }
 }

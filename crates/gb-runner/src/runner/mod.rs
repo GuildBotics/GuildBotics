@@ -720,8 +720,9 @@ pub async fn run(settings: Settings) -> anyhow::Result<()> {
             settings.work_dir.display()
         );
     }
-    let mut runner = Runner::new(api, settings.work_dir.clone()).idle_wait(settings.idle_wait);
-    runner.member_runs = settings.member_runs.clone();
+    let runner = Runner::new(api, settings.work_dir.clone())
+        .idle_wait(settings.idle_wait)
+        .member_runs(settings.member_runs.clone());
     tracing::info!(
         "runner {name} serving {} (work directory {})",
         settings.url,
@@ -768,6 +769,12 @@ impl Runner {
     /// Sets the delay between successful polls when no job was claimed.
     pub fn idle_wait(mut self, delay: Duration) -> Self {
         self.idle_wait = delay;
+        self
+    }
+
+    /// Sets what runs the member runs this runner claims, if it takes them.
+    pub fn member_runs(mut self, member_runs: Option<Arc<dyn MemberRuns>>) -> Self {
+        self.member_runs = member_runs;
         self
     }
 

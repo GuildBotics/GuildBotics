@@ -16,45 +16,6 @@ use std::{
     time::Duration,
 };
 
-/// Provider observations contain classifications and counters, never credentials.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum IntegrationEvent {
-    ReceiveRecordSkipped {
-        provider: &'static str,
-        code: &'static str,
-    },
-    CredentialFailed {
-        provider: &'static str,
-        code: &'static str,
-    },
-    ReceiveConnected {
-        provider: &'static str,
-    },
-    ReceiveDisconnected {
-        provider: &'static str,
-    },
-    ReceiveAuthFailed {
-        provider: &'static str,
-        code: &'static str,
-        member: String,
-    },
-    ReceiveReconnecting {
-        provider: &'static str,
-        attempt: u64,
-    },
-    ReceiveStopped {
-        provider: &'static str,
-        connect_attempts: u64,
-        reconnects: u64,
-        received_events: u64,
-        acks_sent: u64,
-    },
-    AwaitedChecksReadFailed {
-        provider: String,
-    },
-}
-pub type IntegrationObserver = Arc<dyn Fn(IntegrationEvent) + Send + Sync>;
-
 pub(super) const BASE_URL: &str = "https://slack.com/api";
 pub(super) type Form = BTreeMap<String, String>;
 
@@ -200,7 +161,6 @@ pub(super) struct SlackChatService {
     base: String,
     transport: Arc<dyn SlackTransport>,
     channels: Mutex<BTreeMap<String, String>>,
-    observer: IntegrationObserver,
 }
 impl SlackChatService {
     pub(super) fn new(
@@ -208,7 +168,6 @@ impl SlackChatService {
         app_token: String,
         base: String,
         transport: Arc<dyn SlackTransport>,
-        observer: IntegrationObserver,
     ) -> Self {
         Self {
             member: String::new(),
@@ -218,7 +177,6 @@ impl SlackChatService {
             base: base.trim_end_matches('/').into(),
             transport,
             channels: Mutex::new(BTreeMap::new()),
-            observer,
         }
     }
     pub(super) fn with_member(mut self, member: String) -> Self {
@@ -233,21 +191,11 @@ impl SlackChatService {
         if self.token.is_empty() {
             return Err(SlackFailure::MissingCredential(self.token_name.clone()));
         }
-        let result = match self
-            .transport
-            .post(&self.base, method, &self.token, form)
-            .await
-        {
-            Ok(payload) => answer(payload),
-            Err(error) => Err(error),
-        };
-        if let Err(SlackFailure::Auth(code)) = &result {
-            (self.observer)(IntegrationEvent::CredentialFailed {
-                provider: "slack",
-                code,
-            });
-        }
-        result
+        answer(
+            self.transport
+                .post(&self.base, method, &self.token, form)
+                .await?,
+        )
     }
 }
 fn form(items: &[(&str, &str)]) -> Form {

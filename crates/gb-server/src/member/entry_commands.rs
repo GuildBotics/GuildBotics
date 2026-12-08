@@ -1017,6 +1017,23 @@ async fn local_chat_identity_posts_replies_reactions_and_inspections() {
         &message("en", "cli.member.chat_message_required", &[]),
     )
     .await;
+    // A channel id the agent passes cannot name a file outside the chat's.
+    refused(
+        &native,
+        &[
+            "chat",
+            "post",
+            "--person",
+            "aiko",
+            "--channel-id",
+            "../outside",
+            "--content-stdin",
+        ],
+        "text",
+        &service_message("en", &ServiceError::NotFound),
+    )
+    .await;
+    assert!(!file.parent().unwrap().join("../outside.jsonl").exists());
     let written = std::fs::read_to_string(&file).unwrap();
     let written = written
         .lines()
@@ -1155,6 +1172,38 @@ async fn slack_identity_errors_keep_their_category_and_credentials_report_each_t
         &service_message("en", &ServiceError::Failed),
     )
     .await;
+    *double.mode.lock().unwrap() = "unsafe_scope".into();
+    let scope = run(
+        &native,
+        &[
+            "chat",
+            "resolve-channel",
+            "--person",
+            "aiko",
+            "--channel-name",
+            "general",
+        ],
+        "",
+    )
+    .await;
+    // Only scope names of Slack's missing_scope answer reach the member.
+    let said = scope["stderr"].as_str().unwrap();
+    assert!(
+        said.contains("channels:read") && said.contains("chat:write"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("xoxb") && !said.contains("example.invalid"),
+        "{said}"
+    );
+    // An app token Slack refuses is reported under its own secret name.
+    *double.mode.lock().unwrap() = "app_error".into();
+    let app = credentials().await;
+    assert_eq!(statuses(&app), pair("ok", "failed"));
+    assert_eq!(
+        app["credentials"][1]["error_args"]["name"],
+        gb_config::team::person_secret_name("aiko", "SLACK_APP_TOKEN")
+    );
     slack(&closed);
     refused(
         &native,
@@ -1184,4 +1233,27 @@ async fn slack_identity_errors_keep_their_category_and_credentials_report_each_t
         ),
     )
     .await;
+    // A stored member whose secret names would read as this member's is a
+    // conflict: neither member's secrets are read.
+    slack(&double.base);
+    let other = native
+        .identity_root
+        .join(".guildbotics/config/team/members/AIKO/identity.yml");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::write(&other, "{}").unwrap();
+    double.calls.lock().unwrap().clear();
+    refused(
+        &native,
+        &identity,
+        "",
+        &service_message(
+            "en",
+            &ServiceError::CredentialPrefixConflict {
+                member: "aiko".into(),
+                conflicting_member: "AIKO".into(),
+            },
+        ),
+    )
+    .await;
+    assert!(double.calls.lock().unwrap().is_empty());
 }

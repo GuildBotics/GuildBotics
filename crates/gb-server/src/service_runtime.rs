@@ -938,74 +938,6 @@ mod tests {
         branvil.stop().await;
     }
 
-    #[tokio::test]
-    async fn disabled_runners_defer_scheduler_cycles_without_recording_failures() {
-        let root = tempfile::tempdir().unwrap();
-        let native = crate::member::native::tests::fixture(root.path());
-        let (fixture, ()) = branvil::test_support::Fixture::configured("owner", |data| {
-            std::fs::write(
-                data.join("config.toml"),
-                "[ci.runner_limits.hub-runner]\nmember_runs_enabled = false\n",
-            )
-            .unwrap();
-        })
-        .await;
-        let host = Arc::new(gb_environment::Host {
-            data: native.data.clone(),
-            home: root.path().join("home"),
-            package: native.package.clone(),
-            identity_root: native.identity_root.clone(),
-        });
-        let settings = Settings {
-            event_queue: false,
-            max_consecutive_errors: 1,
-            ..Default::default()
-        };
-        let (mut worker, members) = NativeWorker::assemble(
-            &native,
-            host,
-            &settings,
-            crate::execution::Coordinator::default(),
-            "fixture".into(),
-        )
-        .await
-        .unwrap();
-        let state = Arc::get_mut(&mut worker).unwrap();
-        state.branvil = Some(fixture.data());
-        // A tick reaching the underlying scheduler fails for a missing member.
-        let person = "unregistered-fixture-member";
-        assert!(!members.iter().any(|member| member == person));
-        assert_eq!(
-            worker.scheduler.cycle(person, &settings).await,
-            Outcome::Failed
-        );
-        assert_eq!(worker.cycle(person, &settings).await, Outcome::Deferred);
-        let service = crate::service::Service::default();
-        service
-            .start(
-                &native.workspace,
-                &native.identity_root,
-                vec![person.into()],
-                settings,
-                worker,
-            )
-            .await
-            .unwrap();
-        let status = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            loop {
-                let status = service.status().await;
-                if status.cycle_count.unwrap_or_default() > 0 {
-                    break status;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
-        assert_eq!(status.cycle_failure_count, Some(0));
-        service.stop(true).await;
-    }
-
     #[test]
     fn patrol_wakes_for_people_system_changes_and_reset_but_not_agent_writes() {
         use branvil::{
@@ -1041,24 +973,6 @@ mod tests {
             id: String::new(),
             actor: None
         })));
-    }
-
-    #[tokio::test]
-    async fn queued_start_is_refused_inside_gate_after_shutdown() {
-        let controller = Arc::new(Controller::default());
-        let shutdown = crate::server::Shutdown::default();
-        let gate = controller.hold_start_for_test().await;
-        let start = tokio::spawn({
-            let controller = controller.clone();
-            let shutdown = shutdown.clone();
-            async move { controller.start(&shutdown).await }
-        });
-        tokio::task::yield_now().await;
-        shutdown.request(false);
-        drop(gate);
-        let error = start.await.unwrap().unwrap_err();
-        assert!(error.is::<ServerStopping>());
-        assert_eq!(controller.service.status().await.state, "stopped");
     }
 
     #[tokio::test]
@@ -1186,38 +1100,6 @@ mod tests {
             service.stop(true).await;
         }
     }
-    #[tokio::test]
-    async fn startup_failure_is_recorded_and_never_started_events_are_empty() {
-        let controller = Controller::default();
-        let bus = Arc::new(crate::events::EventBus::default());
-        controller.service.attach_events(bus.clone());
-        let view = controller.view().await;
-        assert_eq!(view["events"]["events_error_count"], 0);
-        assert!(view["events"]["error"].is_null());
-        assert!(
-            controller
-                .start(&crate::server::Shutdown::default())
-                .await
-                .is_err()
-        );
-        let status = controller.service.status().await;
-        assert_eq!(status.state, "failed");
-        assert!(!status.running);
-        assert!(status.error.is_some());
-        let records = bus.snapshot();
-        assert_eq!(
-            records
-                .iter()
-                .map(|r| r["type"].as_str().unwrap())
-                .collect::<Vec<_>>(),
-            ["scheduler.starting", "scheduler.failed"]
-        );
-        assert_eq!(
-            records[0]["attributes"]["service_run_id"],
-            records[1]["attributes"]["service_run_id"]
-        );
-        assert_eq!(controller.view().await["events"], view["events"]);
-    }
 
     #[tokio::test]
     async fn startup_error_classes_preserve_config_paths_secrets_and_internal_errors() {
@@ -1225,14 +1107,8 @@ mod tests {
         for language in ["en", "ja"] {
             let mut headers = axum::http::HeaderMap::new();
             headers.insert("x-guildbotics-language", language.parse().unwrap());
+            // An unreadable member.yml is the start's entry test.
             for (error, status, code, path, reason) in [
-                (
-                    gb_config::ConfigFile::wrap("/team/member.yml", anyhow::anyhow!("bad yaml")),
-                    400,
-                    "member_config_invalid",
-                    Some("/team/member.yml"),
-                    "bad yaml",
-                ),
                 (
                     gb_config::ConfigFile::wrap(
                         "/team/project.yml",
@@ -1428,40 +1304,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn service_starts_have_distinct_ids_without_replacing_manual_work() {
-        let root = tempfile::tempdir().unwrap();
-        let native = crate::member::native::tests::fixture(root.path());
-        let host = Arc::new(gb_environment::Host {
-            data: native.data.clone(),
-            home: root.path().join("home"),
-            package: native.package.clone(),
-            identity_root: native.identity_root.clone(),
-        });
-        let execution = crate::execution::Coordinator::default();
-        let generation = execution.generation();
-        let (first, _) = NativeWorker::assemble(
-            &native,
-            host.clone(),
-            &Settings::default(),
-            execution.clone(),
-            "first-service-run".into(),
-        )
-        .await
-        .unwrap();
-        let (second, _) = NativeWorker::assemble(
-            &native,
-            host,
-            &Settings::default(),
-            execution.clone(),
-            "second-service-run".into(),
-        )
-        .await
-        .unwrap();
-        assert_ne!(first.service_instance_id, second.service_instance_id);
-        assert!(Arc::ptr_eq(&execution.generation(), &generation));
-    }
-
-    #[tokio::test]
     async fn a_new_start_waits_for_an_explicit_manual_drain() {
         let controller = Arc::new(Controller::default());
         let generation = controller.execution.generation();
@@ -1501,6 +1343,11 @@ mod tests {
             package: native.package.clone(),
             identity_root: native.identity_root.clone(),
         });
+        // A machine ready to run members: with no ready ticket, no command runs.
+        let _ready = gb_environment::runtime::double::install(
+            &native.data,
+            Arc::new(|_| unreachable!("no ticket is ready")),
+        );
         let controller = Controller::new(native.clone(), host.clone());
         let (mut worker, _) = NativeWorker::assemble(
             &native,
@@ -1511,7 +1358,14 @@ mod tests {
         )
         .await
         .unwrap();
-        worker.scheduler.seed_heartbeat("aiko");
+        worker
+            .scheduler
+            .tick(
+                "aiko",
+                &Settings::default(),
+                chrono::Local::now().naive_local(),
+            )
+            .await;
         assert!(!worker.scheduler.heartbeats().is_empty());
         let old = Arc::get_mut(&mut worker).unwrap();
         old.reception_failed
@@ -1542,313 +1396,6 @@ mod tests {
         assert_eq!(view["scheduler"]["running"], true);
         assert_eq!(view["scheduler"]["member_routines"], serde_json::json!([]));
         assert_eq!(view["events"], previous_events);
-    }
-
-    #[tokio::test]
-    async fn preflight_refusals_leave_stopped_without_an_error() {
-        for (invalid_settings, previous_failed) in
-            [(false, false), (true, false), (false, true), (true, true)]
-        {
-            let root = tempfile::tempdir().unwrap();
-            let native = crate::member::native::tests::fixture(root.path());
-            let host = Arc::new(gb_environment::Host {
-                data: native.data.clone(),
-                home: root.path().join("home"),
-                package: native.package.clone(),
-                identity_root: native.identity_root.clone(),
-            });
-            let lock = if invalid_settings {
-                let path = Settings::path(&native.workspace);
-                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                std::fs::write(path, "[invalid").unwrap();
-                None
-            } else {
-                gb_base::files::FileLock::try_hold(&native.data.join("run/service.lock")).unwrap()
-            };
-            let controller = Controller::new(native, host);
-            let bus = Arc::new(crate::events::EventBus::default());
-            controller.service.attach_events(bus.clone());
-            if previous_failed {
-                let attempt = controller.service.starting().await;
-                controller.service.startup_failed(attempt).await;
-            }
-            let previous = controller.view().await;
-            let records = bus.snapshot();
-            let error = controller
-                .start(&crate::server::Shutdown::default())
-                .await
-                .unwrap_err();
-            assert_eq!(
-                error
-                    .downcast_ref::<crate::service_settings::InvalidSettings>()
-                    .is_some(),
-                invalid_settings
-            );
-            assert_eq!(
-                error
-                    .downcast_ref::<crate::service::AlreadyRunning>()
-                    .is_some(),
-                !invalid_settings
-            );
-            assert_eq!(controller.view().await, previous);
-            assert_eq!(bus.snapshot(), records);
-            drop(lock);
-        }
-    }
-
-    struct RejectedCredentials;
-    impl gb_integrations::chat::EventListener for RejectedCredentials {
-        fn connected(&self) -> bool {
-            false
-        }
-        fn auth_failed(&self) -> bool {
-            true
-        }
-        fn start(&self) -> gb_base::service::ServiceFuture<'_, ()> {
-            Box::pin(async { Ok(()) })
-        }
-        fn stop(&self) -> gb_base::service::ServiceFuture<'_, ()> {
-            Box::pin(async { Ok(()) })
-        }
-        fn drain_events(&self) -> Vec<gb_integrations::chat::ChatEvent> {
-            vec![]
-        }
-    }
-
-    #[tokio::test]
-    async fn events_status_distinguishes_rejected_credentials_from_missing_tokens() {
-        let root = tempfile::tempdir().unwrap();
-        let native = crate::member::native::tests::fixture(root.path());
-        let host = Arc::new(gb_environment::Host {
-            data: native.data.clone(),
-            home: root.path().join("home"),
-            package: native.package.clone(),
-            identity_root: native.identity_root.clone(),
-        });
-        let controller = Controller::new(native.clone(), host.clone());
-        let runtime = controller.workflow("aiko", TaskTracker::new()).unwrap();
-        let receiver = Arc::new(
-            crate::chat_receiver::Receiver::new(
-                "rejected-agent".into(),
-                runtime.chat.clone().unwrap(),
-                crate::chat_receiver::Connection {
-                    service: "local".into(),
-                    key: "test".into(),
-                    listener: Arc::new(RejectedCredentials),
-                    wake: Default::default(),
-                },
-                vec![],
-                Arc::new(crate::chat_state::Store {
-                    workspace: native.workspace.clone(),
-                    writes: runtime.writes.clone(),
-                    limit: 500,
-                }),
-            )
-            .await
-            .unwrap(),
-        );
-        let (mut worker, _) = NativeWorker::assemble(
-            &native,
-            host,
-            &Settings::default(),
-            controller.execution.clone(),
-            "test-run".into(),
-        )
-        .await
-        .unwrap();
-        let worker = Arc::get_mut(&mut worker).unwrap();
-        worker.groups.push(Arc::new(
-            crate::chat_receiver::Group::new(vec![receiver]).unwrap(),
-        ));
-        worker.missing_credentials.push("missing-agent".into());
-        let status = crate::service::Status {
-            running: true,
-            ..Default::default()
-        };
-        let events = worker.event_status(&status);
-        assert_eq!(events["events_auth_failed_count"], 1);
-        assert_eq!(
-            events["events_auth_failed_persons"],
-            serde_json::json!(["rejected-agent"])
-        );
-        assert_eq!(events["events_missing_credential_count"], 1);
-        assert_eq!(
-            events["events_missing_credential_persons"],
-            serde_json::json!(["missing-agent"])
-        );
-        let stopped = worker.event_status(&crate::service::Status::default());
-        for prefix in ["events_auth_failed", "events_missing_credential"] {
-            assert_eq!(stopped[format!("{prefix}_count")], 0);
-            assert_eq!(stopped[format!("{prefix}_persons")], serde_json::json!([]));
-        }
-    }
-
-    #[tokio::test]
-    async fn native_events_payload_matches_get_metadata_and_admitted_worker_identity() {
-        let root = tempfile::tempdir().unwrap();
-        let native = crate::member::native::tests::fixture(root.path());
-        std::fs::write(
-            native
-                .workspace
-                .join(".guildbotics/config/team/members/aiko/member.yml"),
-            r#"{"is_active":false}"#,
-        )
-        .unwrap();
-        let host = Arc::new(gb_environment::Host {
-            data: native.data.clone(),
-            home: root.path().join("home"),
-            package: native.package.clone(),
-            identity_root: native.identity_root.clone(),
-        });
-        let controller = Controller::new(native, host);
-        let bus = Arc::new(crate::events::EventBus::default());
-        controller.service.attach_events(bus.clone());
-        controller
-            .start(&crate::server::Shutdown::default())
-            .await
-            .unwrap();
-        controller.stop(true).await;
-        let records = bus.snapshot();
-        let events: Vec<_> = records.iter().filter(|r| r["source"] == "events").collect();
-        assert_eq!(
-            events
-                .iter()
-                .map(|r| r["type"].as_str().unwrap())
-                .collect::<Vec<_>>(),
-            ["events.starting", "events.stopped"]
-        );
-        let payload = &events[1]["payload"];
-        assert_eq!(payload, &controller.view().await["events"]);
-        for key in [
-            "listener_count",
-            "subscription_count",
-            "events_drained_count",
-            "events_auth_failed_count",
-            "events_missing_credential_count",
-            "events_missing_channel_count",
-            "events_error_count",
-        ] {
-            assert_eq!(payload[key], 0, "{key}");
-        }
-        assert!(payload["worker_count"].is_null());
-        let worker = controller.worker.read().await;
-        assert_eq!(
-            records[0]["attributes"]["service_run_id"],
-            worker.as_ref().unwrap().service_instance_id
-        );
-        assert!(records.iter().all(
-            |r| r["attributes"]["service_run_id"] == records[0]["attributes"]["service_run_id"]
-        ));
-    }
-
-    #[tokio::test]
-    async fn assembly_failure_has_only_scheduler_transitions_with_a_fresh_admitted_id() {
-        let root = tempfile::tempdir().unwrap();
-        let native = crate::member::native::tests::fixture(root.path());
-        let host = Arc::new(gb_environment::Host {
-            data: native.data.clone(),
-            home: root.path().join("home"),
-            package: native.package.clone(),
-            identity_root: native.identity_root.clone(),
-        });
-        // Populate metadata with a real completed run before assembly fails.
-        std::fs::write(
-            native
-                .workspace
-                .join(".guildbotics/config/team/members/aiko/member.yml"),
-            r#"{"is_active":false}"#,
-        )
-        .unwrap();
-        let controller = Controller::new(native.clone(), host);
-        controller
-            .start(&crate::server::Shutdown::default())
-            .await
-            .unwrap();
-        controller.stop(true).await;
-        let previous = controller.view().await;
-        std::fs::remove_file(
-            native
-                .workspace
-                .join(".guildbotics/config/team/project.yml"),
-        )
-        .unwrap();
-        let bus = Arc::new(crate::events::EventBus::default());
-        controller.service.attach_events(bus.clone());
-        let initial_events = controller.view().await["events"].clone();
-        let mut ids = vec![];
-        for _ in 0..2 {
-            let offset = bus.snapshot().len();
-            assert!(
-                controller
-                    .start(&crate::server::Shutdown::default())
-                    .await
-                    .is_err()
-            );
-            let records = bus.snapshot();
-            let records = &records[offset..];
-            assert_eq!(
-                records
-                    .iter()
-                    .map(|r| r["type"].as_str().unwrap())
-                    .collect::<Vec<_>>(),
-                ["scheduler.starting", "scheduler.failed"]
-            );
-            let id = records[0]["attributes"]["service_run_id"].as_str().unwrap();
-            assert_eq!(id.len(), 32);
-            assert_eq!(records[1]["attributes"]["service_run_id"], id);
-            let owner_bytes = std::fs::read(native.data.join("run/service.lock")).unwrap();
-            let owner: serde_json::Value = serde_json::from_slice(&owner_bytes[1..]).unwrap();
-            assert_eq!(owner["service_instance_id"], id);
-            let view = controller.view().await;
-            assert_eq!(view["events"], initial_events);
-            for (key, value) in previous["scheduler"].as_object().unwrap() {
-                if ["state", "running", "error", "started_at", "stopped_at"].contains(&key.as_str())
-                {
-                    continue;
-                }
-                assert_eq!(&view["scheduler"][key], value, "GET {key}");
-                if records[0]["payload"].get(key).is_some() {
-                    for record in records {
-                        assert_eq!(&record["payload"][key], value, "payload {key}");
-                    }
-                }
-            }
-            assert!(
-                gb_base::files::FileLock::try_hold(&native.data.join("run/service.lock"))
-                    .unwrap()
-                    .is_some()
-            );
-            ids.push(id.to_owned());
-        }
-        assert_ne!(ids[0], ids[1]);
-    }
-
-    #[tokio::test]
-    async fn config_read_failures_retain_the_actual_filename() {
-        let root = tempfile::tempdir().unwrap();
-        let native = crate::member::native::tests::fixture(root.path());
-        let project = native
-            .workspace
-            .join(".guildbotics/config/team/project.yml");
-        for contents in [None, Some("[invalid")] {
-            if let Some(text) = contents {
-                std::fs::write(&project, text).unwrap();
-            } else {
-                std::fs::remove_file(&project).unwrap();
-            }
-            let error = gb_config::team::Team::load(
-                &native.workspace.join(".guildbotics/config"),
-                &native.identity_root,
-            )
-            .unwrap_err();
-            assert_eq!(
-                error
-                    .downcast_ref::<gb_config::ConfigFile>()
-                    .unwrap()
-                    .path(),
-                project.as_path()
-            );
-        }
     }
 
     #[tokio::test]

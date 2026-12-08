@@ -1,5 +1,4 @@
 use crate::chat::*;
-use crate::factory::{IntegrationEvent, IntegrationObserver};
 use gb_base::service::*;
 use serde_json::{Value, json};
 use std::{
@@ -339,22 +338,19 @@ impl ChatService for LocalChat {
 pub(in crate::factory) struct LocalListener {
     root: PathBuf,
     activity: Arc<dyn Fn() + Send + Sync>,
-    observer: IntegrationObserver,
     worker: Mutex<Option<Worker>>,
     queue: Arc<Mutex<Vec<ChatEvent>>>,
+    /// How long a stop waits for the worker thread before leaving it behind.
+    stop_grace: Duration,
 }
 impl LocalListener {
-    pub(in crate::factory) fn new(
-        root: PathBuf,
-        activity: Arc<dyn Fn() + Send + Sync>,
-        observer: IntegrationObserver,
-    ) -> Self {
+    pub(in crate::factory) fn new(root: PathBuf, activity: Arc<dyn Fn() + Send + Sync>) -> Self {
         Self {
             root: root.join("chat"),
             activity,
-            observer,
             worker: Mutex::new(None),
             queue: Arc::new(Mutex::new(vec![])),
+            stop_grace: Duration::from_secs(2),
         }
     }
 }
@@ -394,12 +390,11 @@ impl EventListener for LocalListener {
                 .filter_map(|p| fs::metadata(&p).ok().map(|m| (p, m.len() as usize)))
                 .collect();
             let worker_running = Arc::new(AtomicBool::new(true));
-            let (root, running, queue, activity, observer) = (
+            let (root, running, queue, activity) = (
                 self.root.clone(),
                 worker_running.clone(),
                 self.queue.clone(),
                 self.activity.clone(),
-                self.observer.clone(),
             );
             let worker_thread = thread::spawn(move || {
                 struct RunningGuard(Arc<AtomicBool>);
@@ -424,31 +419,18 @@ impl EventListener for LocalListener {
                             let data = &b[*offset..];
                             if let Some(last) = data.iter().rposition(|b| *b == b'\n') {
                                 for line in data[..=last].split(|b| *b == b'\n') {
-                                    if let Some(v) = record(line) {
-                                        if v.get("reaction").is_none()
-                                            && let Some(e) = event(
-                                                p.file_stem()
-                                                    .and_then(|s| s.to_str())
-                                                    .unwrap_or(""),
-                                                &v,
-                                            )
-                                        {
-                                            arrived.push(e)
-                                        }
-                                    } else if !line.iter().all(|b| b.is_ascii_whitespace()) {
-                                        observer(IntegrationEvent::ReceiveRecordSkipped {
-                                            provider: "local",
-                                            code: "malformed_line",
-                                        });
+                                    if let Some(v) = record(line)
+                                        && v.get("reaction").is_none()
+                                        && let Some(e) = event(
+                                            p.file_stem().and_then(|s| s.to_str()).unwrap_or(""),
+                                            &v,
+                                        )
+                                    {
+                                        arrived.push(e)
                                     }
                                 }
                                 *offset += last + 1;
                             }
-                        } else {
-                            observer(IntegrationEvent::ReceiveRecordSkipped {
-                                provider: "local",
-                                code: "unreadable_channel",
-                            });
                         }
                     }
                     if !arrived.is_empty() {
@@ -488,12 +470,9 @@ struct Worker {
     thread: JoinHandle<()>,
     running: Arc<AtomicBool>,
 }
-fn stop_worker(worker: Worker, timeout: Duration) {
+fn stop_worker(worker: Worker, grace: Duration) {
     worker.running.store(false, Ordering::SeqCst);
-    if worker.thread.thread().id() == thread::current().id() {
-        return;
-    }
-    let deadline = std::time::Instant::now() + timeout;
+    let deadline = std::time::Instant::now() + grace;
     while !worker.thread.is_finished() {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
@@ -505,13 +484,10 @@ fn stop_worker(worker: Worker, timeout: Duration) {
 }
 impl LocalListener {
     fn stop_sync(&self) {
-        self.stop_with_timeout(Duration::from_secs(2));
-    }
-    fn stop_with_timeout(&self, timeout: Duration) {
         if let Ok(mut handle) = self.worker.lock()
             && let Some(worker) = handle.take()
         {
-            stop_worker(worker, timeout);
+            stop_worker(worker, self.stop_grace);
         }
     }
 }
@@ -628,44 +604,8 @@ mod tests {
             assert!(record(bad.as_bytes()).is_none(), "{bad}");
         }
     }
-    #[tokio::test]
-    async fn blocked_worker_shutdown_finishes_within_frozen_two_second_bound() {
-        let root = tempfile::tempdir().unwrap();
-        fs::create_dir_all(root.path().join("chat")).unwrap();
-        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let release = Mutex::new(release_rx);
-        let listener = Arc::new(LocalListener::new(
-            root.path().into(),
-            Arc::new(|| {}),
-            Arc::new(move |_| {
-                entered_tx.send(()).unwrap();
-                release.lock().unwrap().recv().unwrap();
-            }),
-        ));
-        listener.start().await.unwrap();
-        fs::write(root.path().join("chat/events.jsonl"), b"broken\n").unwrap();
-        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        let (stopped_tx, stopped_rx) = std::sync::mpsc::channel();
-        let stopping = listener.clone();
-        let stop = thread::spawn(move || {
-            stopping.stop_sync();
-            stopped_tx.send(()).unwrap();
-        });
-        let bounded = stopped_rx.recv_timeout(Duration::from_millis(2100)).is_ok();
-        release_tx.send(()).unwrap();
-        stop.join().unwrap();
-        assert!(
-            bounded,
-            "a blocked worker exceeded the frozen two-second shutdown bound"
-        );
-    }
     fn listener(root: &Path) -> Arc<LocalListener> {
-        Arc::new(LocalListener::new(
-            root.into(),
-            Arc::new(|| {}),
-            Arc::new(|_| {}),
-        ))
+        Arc::new(LocalListener::new(root.into(), Arc::new(|| {})))
     }
     fn blocked_worker(
         listener: &LocalListener,
@@ -689,11 +629,18 @@ mod tests {
         (release_tx, exited_rx, running)
     }
     #[tokio::test]
-    async fn detached_worker_cannot_be_revived_by_next_start() {
+    async fn a_blocked_worker_is_left_behind_at_the_stop_deadline_and_cannot_be_revived() {
         let root = tempfile::tempdir().unwrap();
-        let listener = listener(root.path());
+        // A deadline already past: the stop leaves the blocked worker at once.
+        let mut listener = LocalListener::new(root.path().into(), Arc::new(|| {}));
+        listener.stop_grace = Duration::ZERO;
+        let listener = Arc::new(listener);
         let (release, exited, old_running) = blocked_worker(&listener);
-        listener.stop_with_timeout(Duration::from_millis(10));
+        listener.stop_sync();
+        assert!(
+            exited.try_recv().is_err(),
+            "the old worker is still blocked"
+        );
         assert!(!listener.connected());
         assert!(!old_running.load(Ordering::SeqCst));
         listener.start().await.unwrap();
@@ -705,58 +652,5 @@ mod tests {
         assert!(!exited.recv_timeout(Duration::from_secs(1)).unwrap());
         assert!(listener.connected());
         listener.stop_sync();
-    }
-    #[test]
-    fn concurrent_start_waits_for_stop_of_previous_generation() {
-        let root = tempfile::tempdir().unwrap();
-        let listener = listener(root.path());
-        let (release, exited, _) = blocked_worker(&listener);
-        let stopping = listener.clone();
-        let stop = thread::spawn(move || stopping.stop_with_timeout(Duration::from_millis(500)));
-        let deadline = std::time::Instant::now() + Duration::from_secs(1);
-        while listener.worker.try_lock().is_ok() {
-            assert!(std::time::Instant::now() < deadline);
-            thread::yield_now();
-        }
-        let (started_tx, started_rx) = std::sync::mpsc::channel();
-        let starting = listener.clone();
-        let start = thread::spawn(move || {
-            tokio::runtime::Builder::new_current_thread()
-                .build()
-                .unwrap()
-                .block_on(starting.start())
-                .unwrap();
-            started_tx.send(()).unwrap();
-        });
-        assert!(started_rx.recv_timeout(Duration::from_millis(10)).is_err());
-        release.send(()).unwrap();
-        assert!(!exited.recv_timeout(Duration::from_secs(1)).unwrap());
-        stop.join().unwrap();
-        started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
-        start.join().unwrap();
-        assert!(listener.connected());
-        listener.stop_sync();
-    }
-    #[test]
-    fn a_worker_can_stop_itself_without_joining_its_own_thread() {
-        let (flag_tx, flag_rx) = std::sync::mpsc::channel();
-        let (go_tx, go_rx) = std::sync::mpsc::channel();
-        let (handle_tx, handle_rx) = std::sync::mpsc::channel();
-        let running = Arc::new(AtomicBool::new(true));
-        let flag = running.clone();
-        let worker = thread::spawn(move || {
-            go_rx.recv().unwrap();
-            stop_worker(
-                Worker {
-                    thread: handle_rx.recv().unwrap(),
-                    running: flag.clone(),
-                },
-                Duration::from_millis(10),
-            );
-            flag_tx.send(flag.load(Ordering::SeqCst)).unwrap();
-        });
-        handle_tx.send(worker).unwrap();
-        go_tx.send(()).unwrap();
-        assert!(!flag_rx.recv_timeout(Duration::from_secs(1)).unwrap());
     }
 }

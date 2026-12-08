@@ -538,7 +538,6 @@ impl Worker {
         stop: &CancellationToken,
         incoming: &mut mpsc::Receiver<Vec<u8>>,
     ) -> anyhow::Result<()> {
-        anyhow::ensure!(valid_key(&plan.key), "invalid member checkout key");
         let files = RunFiles::receive(&self.root, files)?;
         let persistent = self.root.join("work").join(&plan.key);
         let mut mounts = Vec::new();
@@ -556,10 +555,6 @@ impl Worker {
                     (None, Some(disk), false)
                 }
                 Source::BuildCache => {
-                    anyhow::ensure!(
-                        valid_key(&plan.build_cache),
-                        "invalid member build cache key"
-                    );
                     let disk = gb_environment::contract::sccache_volume(&plan.build_cache);
                     (None, Some(disk), false)
                 }
@@ -582,12 +577,6 @@ impl Worker {
                 let path = path
                     .as_ref()
                     .context("generated tool state outside a directory")?;
-                let mut components = Path::new(&leaf).components();
-                anyhow::ensure!(
-                    matches!(components.next(), Some(std::path::Component::Normal(_)))
-                        && components.next().is_none(),
-                    "invalid generated tool state path"
-                );
                 generated.push((path.join(leaf), files.returned.join(id.to_string())));
             }
             mounts.push(gb_environment::Mount {

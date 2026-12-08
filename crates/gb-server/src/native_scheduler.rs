@@ -33,9 +33,7 @@ impl Engine {
             Ok(_) | Err(Refused::Admission(crate::execution::Rejected::Duplicate)) => {
                 Outcome::Succeeded
             }
-            Err(Refused::Admission(
-                crate::execution::Rejected::Store | crate::execution::Rejected::InvalidIdentity,
-            )) => Outcome::Failed,
+            Err(Refused::Admission(crate::execution::Rejected::Store)) => Outcome::Failed,
             Err(Refused::Admission(_)) => Outcome::Deferred,
             Err(Refused::Dispatch(crate::dispatcher::DispatchFailure::Cancelled)) => {
                 Outcome::Deferred

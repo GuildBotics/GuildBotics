@@ -37,20 +37,13 @@ pub enum Failure {
     RateLimited { at: String, hint: String },
 }
 pub trait Runner: Send + Sync {
-    fn stopping(&self) -> bool {
-        false
-    }
-
+    fn stopping(&self) -> bool;
     fn selection_failed<'a>(
         &'a self,
-        _pending: &'a Pending,
-        _error: &'a anyhow::Error,
-    ) -> Future<'a, ()> {
-        Box::pin(async {})
-    }
-    fn roster<'a>(&'a self, fallback: &'a [PublicMember]) -> Future<'a, Vec<PublicMember>> {
-        Box::pin(async move { fallback.to_vec() })
-    }
+        pending: &'a Pending,
+        error: &'a anyhow::Error,
+    ) -> Future<'a, ()>;
+    fn roster<'a>(&'a self, fallback: &'a [PublicMember]) -> Future<'a, Vec<PublicMember>>;
     /// Admission precedes incrementing and saving the attempt. Rejected work
     /// consumes no budget. Successful dispatch returns the terminal journal.
     fn dispatch<'a>(
@@ -63,12 +56,10 @@ pub trait Runner: Send + Sync {
     /// Persist missing terminal observability before acknowledging the input.
     fn completed(
         &self,
-        _pending: &Pending,
-        _record: &RunRecord,
-        _recovered: bool,
-    ) -> anyhow::Result<()> {
-        Ok(())
-    }
+        pending: &Pending,
+        record: &RunRecord,
+        recovered: bool,
+    ) -> anyhow::Result<()>;
     fn event(&self, kind: &str, pending: &Pending, payload: Value);
 }
 pub struct Dispatcher {
@@ -781,6 +772,9 @@ mod tests {
         }
         fn record(&self, _: &str) -> anyhow::Result<Option<RunRecord>> {
             Ok(None)
+        }
+        fn completed(&self, _: &Pending, _: &RunRecord, _: bool) -> anyhow::Result<()> {
+            Ok(())
         }
         fn event(&self, kind: &str, _: &Pending, _: Value) {
             self.events.lock().unwrap().push(kind.into());

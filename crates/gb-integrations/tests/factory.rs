@@ -38,54 +38,11 @@ fn config(root: &std::path::Path) -> IntegrationConfig {
         slack_base_url: String::new(),
     }
 }
-#[tokio::test]
-async fn public_factory_constructs_local_chat_and_shares_listener_identity() {
-    let d = tempfile::tempdir().unwrap();
-    let writes = SharedWrites::new(d.path().join("identity"), Some(d.path().join("workspace")));
-    let key = FakeKeychain::default();
-    let secrets = SecretStore::new(
-        &writes,
-        Scope::Identity,
-        DeviceKey {
-            machine_root: d.path().join("machine"),
-            keychain: &key,
-        },
-    )
-    .unwrap();
-    let factory =
-        ServiceIntegrationFactory::new(config(d.path()), &secrets, Arc::new(|_| {})).unwrap();
-    let chat = factory.create_chat_service().unwrap();
-    assert_eq!(chat.get_bot_identity().await.unwrap().user_id, "local-aiko");
-    let mut another = config(d.path());
-    another.person_id = "bob".into();
-    let another = ServiceIntegrationFactory::new(another, &secrets, Arc::new(|_| {})).unwrap();
-    assert_eq!(
-        factory.listener_key().unwrap(),
-        another.listener_key().unwrap()
-    );
-    let listener = factory.create_event_listener(Arc::new(|| {})).unwrap();
-    listener.start().await.unwrap();
-    assert!(listener.connected());
-    listener.stop().await.unwrap();
-    assert!(!listener.connected());
-}
 #[test]
-fn factory_refuses_workspace_secrets_and_unknown_providers() {
+fn factory_refuses_unknown_providers() {
     let d = tempfile::tempdir().unwrap();
     let writes = SharedWrites::new(d.path().join("identity"), Some(d.path().join("workspace")));
     let key = FakeKeychain::default();
-    let workspace = SecretStore::new(
-        &writes,
-        Scope::Workspace,
-        DeviceKey {
-            machine_root: d.path().join("machine"),
-            keychain: &key,
-        },
-    )
-    .unwrap();
-    assert!(
-        ServiceIntegrationFactory::new(config(d.path()), &workspace, Arc::new(|_| {})).is_err()
-    );
     let identity = SecretStore::new(
         &writes,
         Scope::Identity,
@@ -100,7 +57,7 @@ fn factory_refuses_workspace_secrets_and_unknown_providers() {
         .unwrap();
     let mut c = config(d.path());
     c.chat_provider = "unknown".into();
-    let f = ServiceIntegrationFactory::new(c, &identity, Arc::new(|_| {})).unwrap();
+    let f = ServiceIntegrationFactory::new(c, &identity);
     for (service, error) in [
         ("chat_service", f.create_chat_service().err().unwrap()),
         ("chat_service", f.listener_key().unwrap_err()),
@@ -150,14 +107,14 @@ fn member_scoped_secrets_and_collision_withholding() {
         .unwrap();
     let mut c = config(d.path());
     c.chat_provider = "slack".into();
-    let a = ServiceIntegrationFactory::new(c.clone(), &secrets, Arc::new(|_| {})).unwrap();
+    let a = ServiceIntegrationFactory::new(c.clone(), &secrets);
     let a_key = a.listener_key().unwrap();
     assert!(!a_key.contains("test-value"));
     c.person_id = "bob".into();
-    let b = ServiceIntegrationFactory::new(c.clone(), &secrets, Arc::new(|_| {})).unwrap();
+    let b = ServiceIntegrationFactory::new(c.clone(), &secrets);
     assert_ne!(a_key, b.listener_key().unwrap());
     c.person_id = "nobody".into();
-    let empty = ServiceIntegrationFactory::new(c.clone(), &secrets, Arc::new(|_| {})).unwrap();
+    let empty = ServiceIntegrationFactory::new(c.clone(), &secrets);
     assert!(matches!(
         empty.listener_key(),
         Err(ServiceError::MissingCredential { .. })
@@ -175,7 +132,7 @@ fn member_scoped_secrets_and_collision_withholding() {
         .identity_root
         .join(".guildbotics/config/team/members/aiko_bob");
     // A leftover directory is not a configured identity.
-    let stale = ServiceIntegrationFactory::new(c.clone(), &secrets, Arc::new(|_| {})).unwrap();
+    let stale = ServiceIntegrationFactory::new(c.clone(), &secrets);
     assert!(stale.listener_key().is_ok());
     fs::write(member_dir.join("member.yml"), "{}").unwrap();
     assert!(stale.listener_key().is_ok());
@@ -185,7 +142,7 @@ fn member_scoped_secrets_and_collision_withholding() {
     fs::write(member_dir.join("identity.yml"), "{}").unwrap();
     // Collision checks must use the store's root even if the caller supplies another.
     c.identity_root = d.path().join("unrelated-root");
-    let collision = ServiceIntegrationFactory::new(c, &secrets, Arc::new(|_| {})).unwrap();
+    let collision = ServiceIntegrationFactory::new(c, &secrets);
     let error = collision.listener_key().unwrap_err();
     // The collision is found before any secret is read: a store whose
     // keychain cannot be touched answers the same.
@@ -201,8 +158,7 @@ fn member_scoped_secrets_and_collision_withholding() {
     let mut colliding = config(d.path());
     colliding.chat_provider = "slack".into();
     colliding.person_id = "aiko-bob".into();
-    let refused =
-        ServiceIntegrationFactory::new(colliding, &untouchable, Arc::new(|_| {})).unwrap();
+    let refused = ServiceIntegrationFactory::new(colliding, &untouchable);
     assert!(matches!(
         refused.listener_key(),
         Err(ServiceError::CredentialPrefixConflict { .. })
@@ -253,8 +209,7 @@ fn slack_shared_connections_base_and_required_token_population() {
     let mut c = config(dir.path());
     c.chat_provider = "slack".into();
     c.person_id = "alice".into();
-    let factory =
-        |config| ServiceIntegrationFactory::new(config, &secrets, Arc::new(|_| {})).unwrap();
+    let factory = |config| ServiceIntegrationFactory::new(config, &secrets);
     assert_eq!(
         factory(c.clone()).listener_key().unwrap_err(),
         ServiceError::MissingCredential {
@@ -274,63 +229,4 @@ fn slack_shared_connections_base_and_required_token_population() {
     assert_eq!(shared, factory(c.clone()).listener_key().unwrap());
     c.slack_base_url = "https://other.invalid/api".into();
     assert_ne!(shared, factory(c.clone()).listener_key().unwrap());
-}
-
-#[tokio::test]
-async fn slack_listener_uses_bound_members_app_token_and_base() {
-    use std::io::{Read, Write};
-    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}/slack", server.local_addr().unwrap());
-    let served = std::thread::spawn(move || {
-        let (mut stream, _) = server.accept().unwrap();
-        stream
-            .set_read_timeout(Some(std::time::Duration::from_secs(3)))
-            .unwrap();
-        let mut request = Vec::new();
-        let mut buffer = [0; 1024];
-        while !request.windows(4).any(|part| part == b"\r\n\r\n") {
-            let n = stream.read(&mut buffer).unwrap();
-            assert!(n > 0);
-            request.extend_from_slice(&buffer[..n]);
-        }
-        let body = r#"{"ok":false,"error":"invalid_auth"}"#;
-        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
-        String::from_utf8(request).unwrap()
-    });
-    let dir = tempfile::tempdir().unwrap();
-    let writes = SharedWrites::new(dir.path().join("identity"), None);
-    let key = FakeKeychain::default();
-    let secrets = SecretStore::new(
-        &writes,
-        Scope::Identity,
-        DeviceKey {
-            machine_root: dir.path().join("machine"),
-            keychain: &key,
-        },
-    )
-    .unwrap();
-    secrets
-        .set("AIKO_SLACK_APP_TOKEN", "synthetic-aiko-app")
-        .unwrap();
-    secrets
-        .set("BOB_SLACK_APP_TOKEN", "synthetic-bob-app")
-        .unwrap();
-    let mut c = config(dir.path());
-    c.chat_provider = "slack".into();
-    c.slack_base_url = base;
-    let factory = ServiceIntegrationFactory::new(c, &secrets, Arc::new(|_| {})).unwrap();
-    let listener = factory.create_event_listener(Arc::new(|| {})).unwrap();
-    listener.start().await.unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        while !listener.auth_failed() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
-    listener.stop().await.unwrap();
-    let request = served.join().unwrap().to_ascii_lowercase();
-    assert!(request.starts_with("post /slack/apps.connections.open "));
-    assert!(request.contains("authorization: bearer synthetic-aiko-app"));
-    assert!(!request.contains("synthetic-bob-app"));
 }

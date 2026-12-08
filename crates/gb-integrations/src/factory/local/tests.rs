@@ -57,17 +57,10 @@ async fn chat_malformed_records_cursor_status_and_listener_partial_lines() {
     );
     let calls = Arc::new(AtomicUsize::new(0));
     let copy = calls.clone();
-    let diagnostics = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let received_diagnostics = diagnostics.clone();
     let listener = LocalListener::new(
         d.path().into(),
         Arc::new(move || {
             copy.fetch_add(1, Ordering::SeqCst);
-        }),
-        Arc::new(move |event| {
-            if let crate::factory::IntegrationEvent::ReceiveRecordSkipped { code, .. } = event {
-                received_diagnostics.lock().unwrap().push(code);
-            }
         }),
     );
     listener.start().await.unwrap();
@@ -151,11 +144,6 @@ async fn chat_malformed_records_cursor_status_and_listener_partial_lines() {
     listener.stop().await.unwrap();
     assert!(!listener.connected());
     assert!(!listener.auth_failed());
-    {
-        let diagnostics = diagnostics.lock().unwrap();
-        assert!(diagnostics.contains(&"malformed_line"));
-        assert!(diagnostics.contains(&"unreadable_channel"));
-    }
     let q = ChannelEventsQuery {
         cursor: Some("bad".into()),
         ..Default::default()

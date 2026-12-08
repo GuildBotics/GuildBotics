@@ -1,5 +1,5 @@
 use super::{
-    Form, IntegrationEvent, IntegrationObserver, SlackFailure, SlackFuture, SlackTransport, answer,
+    Form, SlackFailure, SlackFuture, SlackTransport, answer,
     events::{event, text},
 };
 use crate::chat::{ChatEvent, EventListener};
@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -112,20 +112,10 @@ struct State {
     auth_failed: AtomicBool,
     queue: Mutex<Vec<ChatEvent>>,
     activity: Arc<dyn Fn() + Send + Sync>,
-    observer: IntegrationObserver,
-    attempts: AtomicU64,
-    received: AtomicU64,
-    acks: AtomicU64,
 }
 impl State {
     fn connected(&self, value: bool) {
-        if self.connected.swap(value, Ordering::AcqRel) != value {
-            (self.observer)(if value {
-                IntegrationEvent::ReceiveConnected { provider: "slack" }
-            } else {
-                IntegrationEvent::ReceiveDisconnected { provider: "slack" }
-            });
-        }
+        self.connected.store(value, Ordering::Release);
         (self.activity)();
     }
 }
@@ -141,7 +131,6 @@ impl Drop for Running {
 pub(in crate::factory) struct SlackListener {
     state: Arc<State>,
     token: String,
-    member: String,
     base: String,
     http: Arc<dyn SlackTransport>,
     sockets: Arc<dyn SocketTransport>,
@@ -153,20 +142,8 @@ impl SlackListener {
         base: String,
         http: Arc<dyn SlackTransport>,
         activity: Arc<dyn Fn() + Send + Sync>,
-        observer: IntegrationObserver,
     ) -> Self {
-        Self::with_socket(
-            token,
-            base,
-            http,
-            Arc::new(WebSocketTransport),
-            activity,
-            observer,
-        )
-    }
-    pub(in crate::factory) fn with_member(mut self, member: String) -> Self {
-        self.member = member;
-        self
+        Self::with_socket(token, base, http, Arc::new(WebSocketTransport), activity)
     }
     pub(super) fn with_socket(
         token: String,
@@ -174,7 +151,6 @@ impl SlackListener {
         http: Arc<dyn SlackTransport>,
         sockets: Arc<dyn SocketTransport>,
         activity: Arc<dyn Fn() + Send + Sync>,
-        observer: IntegrationObserver,
     ) -> Self {
         Self {
             state: Arc::new(State {
@@ -183,13 +159,8 @@ impl SlackListener {
                 auth_failed: AtomicBool::new(false),
                 queue: Mutex::new(Vec::new()),
                 activity,
-                observer,
-                attempts: AtomicU64::new(0),
-                received: AtomicU64::new(0),
-                acks: AtomicU64::new(0),
             }),
             token,
-            member: String::new(),
             base: base.trim_end_matches('/').into(),
             http,
             sockets,
@@ -228,22 +199,11 @@ impl EventListener for SlackListener {
                 self.http.clone(),
                 self.sockets.clone(),
             );
-            let member = self.member.clone();
             state.terminated.store(false, Ordering::Release);
             let task = tokio::spawn(async move {
                 let _guard = Connected(state.clone());
                 loop {
-                    let attempt = state.attempts.fetch_add(1, Ordering::Relaxed) + 1;
-                    if attempt > 1 {
-                        (state.observer)(IntegrationEvent::ReceiveReconnecting {
-                            provider: "slack",
-                            attempt,
-                        });
-                    }
                     let connection = async {
-                        if token.is_empty() {
-                            return Err(SlackFailure::Auth("not_configured"));
-                        }
                         let payload = answer(
                             http.post(&base, "apps.connections.open", &token, Form::new())
                                 .await?,
@@ -258,11 +218,6 @@ impl EventListener for SlackListener {
                     match opened {
                         Err(SlackFailure::Auth(code)) if code != "unauthorized" => {
                             state.auth_failed.store(true, Ordering::Release);
-                            (state.observer)(IntegrationEvent::ReceiveAuthFailed {
-                                provider: "slack",
-                                code,
-                                member: member.clone(),
-                            });
                             (state.activity)();
                             break;
                         }
@@ -316,7 +271,6 @@ impl EventListener for SlackListener {
                                     continue;
                                 };
                                 if let Some(item) = incoming(&payload) {
-                                    state.received.fetch_add(1, Ordering::Relaxed);
                                     state.queue.lock().unwrap().push(item);
                                     (state.activity)();
                                 }
@@ -330,11 +284,7 @@ impl EventListener for SlackListener {
                                         .min(tokio::time::Instant::now() + Duration::from_secs(10));
                                     tokio::select! {
                                         _=stop.changed()=>break,
-                                        result=tokio::time::timeout_at(ack_deadline, ack)=>{
-                                            if matches!(result, Ok(Ok(()))) {
-                                                state.acks.fetch_add(1,Ordering::Relaxed);
-                                            }
-                                        }
+                                        _=tokio::time::timeout_at(ack_deadline, ack)=>{}
                                     }
                                 }
                             }
@@ -368,14 +318,6 @@ impl EventListener for SlackListener {
                 }
             }
             self.state.connected(false);
-            let attempts = self.state.attempts.load(Ordering::Relaxed);
-            (self.state.observer)(IntegrationEvent::ReceiveStopped {
-                provider: "slack",
-                connect_attempts: attempts,
-                reconnects: attempts.saturating_sub(1),
-                received_events: self.state.received.load(Ordering::Relaxed),
-                acks_sent: self.state.acks.load(Ordering::Relaxed),
-            });
             Ok(())
         })
     }

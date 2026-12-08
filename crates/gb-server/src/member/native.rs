@@ -187,7 +187,7 @@ impl Native {
             &project,
             &public_person,
         );
-        let factory = ServiceIntegrationFactory::new(config.clone(), &secrets, Arc::new(|_| {}))?;
+        let factory = ServiceIntegrationFactory::new(config.clone(), &secrets);
         let workspace_name =
             crate::workspace::execution_name(self.branvil.as_ref(), &self.workspace)?;
         let services = Services {
@@ -1195,6 +1195,15 @@ pub(crate) mod tests {
         }
     }
     pub(crate) fn fixture(root: &Path) -> Native {
+        hosted(root, "", None)
+    }
+    /// The fixture whose Branvil has `config` appended to its configuration
+    /// and, when given, `host` as its host.
+    pub(crate) fn hosted(
+        root: &Path,
+        config: &str,
+        host: Option<Arc<dyn branvil::host::Host>>,
+    ) -> Native {
         static LIVE: std::sync::LazyLock<Mutex<BTreeMap<PathBuf, std::sync::Weak<Support>>>> =
             std::sync::LazyLock::new(Default::default);
         let mut live = LIVE.lock().unwrap();
@@ -1208,6 +1217,8 @@ pub(crate) mod tests {
                         &["acme/demo"],
                         &["aiko", "yuki", "kenji"],
                         "test_branvil::hook",
+                        config,
+                        host,
                     ),
                     keys: Arc::new(Keys::default()),
                 });
@@ -2454,14 +2465,14 @@ pub(crate) mod tests {
         let native = fixture(root.path());
         let cleanup = tokio_util::task::TaskTracker::new();
         let (runtime, driver) = workflow_fixture(&native, root.path(), &cleanup, false);
-        for source in ["manual", "scheduled", "routine", "event_queue"] {
+        for source in ["scheduled", "routine"] {
             for problem in [
                 gb_base::service::ServiceError::Failed,
                 gb_base::service::ServiceError::NotFound,
                 gb_base::service::ServiceError::Unsupported,
                 gb_base::service::ServiceError::Unavailable,
             ] {
-                let deferred = source != "manual" && problem.is_unavailable();
+                let deferred = problem.is_unavailable();
                 let error_type = if problem.is_unavailable() {
                     "ServiceUnavailable"
                 } else if problem.is_not_found() {
@@ -2492,14 +2503,7 @@ pub(crate) mod tests {
                 let records = RunStore::open(&native.workspace).records().unwrap();
                 let id = driver.calls.lock().unwrap().last().unwrap().run_id.clone();
                 let record = records.iter().find(|r| r.run_id == id).unwrap();
-                assert_eq!(
-                    record.work_kind,
-                    if source == "manual" {
-                        "manual"
-                    } else {
-                        "functions/talk_as"
-                    }
-                );
+                assert_eq!(record.work_kind, "functions/talk_as");
                 assert_eq!(
                     record.status,
                     if deferred {
@@ -3790,6 +3794,30 @@ pub(crate) mod tests {
         }
         fn record(&self, id: &str) -> anyhow::Result<Option<RunRecord>> {
             Ok(self.records.lock().unwrap().get(id).cloned())
+        }
+        fn stopping(&self) -> bool {
+            false
+        }
+        fn selection_failed<'a>(
+            &'a self,
+            _: &'a crate::chat_state::Pending,
+            _: &'a anyhow::Error,
+        ) -> crate::service::Pending<'a, ()> {
+            Box::pin(async {})
+        }
+        fn roster<'a>(
+            &'a self,
+            fallback: &'a [gb_member::context::PublicMember],
+        ) -> crate::service::Pending<'a, Vec<gb_member::context::PublicMember>> {
+            Box::pin(async move { fallback.to_vec() })
+        }
+        fn completed(
+            &self,
+            _: &crate::chat_state::Pending,
+            _: &RunRecord,
+            _: bool,
+        ) -> anyhow::Result<()> {
+            Ok(())
         }
         fn event(&self, kind: &str, pending: &crate::chat_state::Pending, payload: Value) {
             self.events.lock().unwrap().push(json!({"type":kind,"run_id":pending.run_id,"attempt":pending.attempt_count,"max_attempts":pending.max_attempts,"payload":payload}));
@@ -5262,6 +5290,7 @@ pub(crate) mod tests {
             store.clone(),
         )
         .await
+        .map(Arc::new)
         .unwrap();
         receiver
             .backfill(&receiver.channels.lock().await[0], chrono::Utc::now())
@@ -5337,7 +5366,7 @@ pub(crate) mod tests {
         stop.cancel();
         receiver.run(stop).await.unwrap();
         assert!(!listener.connected());
-        let primary = Arc::new(receiver);
+        let primary = receiver;
         let second = Arc::new(
             Receiver::new(
                 "yuki".into(),

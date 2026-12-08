@@ -73,6 +73,10 @@ pub struct Process<'a> {
 }
 
 pub fn ready(home: &Path) -> Result<(), Failure> {
+    #[cfg(feature = "test-support")]
+    if double::get(home).is_some() {
+        return Ok(());
+    }
     gb_vm::ready(home).map_err(|error| match error {
         gb_vm::Readiness::Missing => Failure::Command(Sentence::key(
             "intelligences.agent_environment.runtime.not_installed",
@@ -445,6 +449,57 @@ pub async fn run_once(
     .await
 }
 
+/// Stand-ins for the microVM in other crates' tests. A machine whose runtime
+/// home has one is ready, and its commands run the stand-in, which answers as
+/// the guest would, in place of a microVM.
+#[cfg(feature = "test-support")]
+pub mod double {
+    use std::{
+        collections::BTreeMap,
+        future::Future,
+        path::{Path, PathBuf},
+        pin::Pin,
+        sync::{Arc, LazyLock, Mutex},
+    };
+    /// What the guest is started with.
+    pub struct Guest {
+        pub env: Vec<(String, String)>,
+        pub stdin: Vec<u8>,
+        /// Asks the guest to save its turn and end, as a stopping server does.
+        pub interrupted: tokio_util::sync::CancellationToken,
+    }
+    pub type Run = Arc<
+        dyn Fn(
+                Guest,
+            ) -> Pin<
+                Box<dyn Future<Output = Result<gb_wire::CommandReply, crate::Failure>> + Send>,
+            > + Send
+            + Sync,
+    >;
+    static INSTALLED: LazyLock<Mutex<BTreeMap<PathBuf, Run>>> = LazyLock::new(Default::default);
+    /// Removes the stand-in when dropped.
+    pub struct Installed(PathBuf);
+    impl Drop for Installed {
+        fn drop(&mut self) {
+            INSTALLED.lock().unwrap().remove(&self.0);
+        }
+    }
+    /// Stands `run` in for the microVMs of the machine whose data directory is `data`.
+    pub fn install(data: &Path, run: Run) -> Installed {
+        install_at(&super::home(data), run)
+    }
+    /// Stands `run` in for the microVMs under the runtime home `home`, as a
+    /// runner's: the runtime is ready, holds no disks, and builds a snapshot
+    /// by making its directory.
+    pub fn install_at(home: &Path, run: Run) -> Installed {
+        INSTALLED.lock().unwrap().insert(home.to_owned(), run);
+        Installed(home.to_owned())
+    }
+    pub(crate) fn get(home: &Path) -> Option<Run> {
+        INSTALLED.lock().unwrap().get(home).cloned()
+    }
+}
+
 /// Boots a microVM, runs `process` in it, and ends it once `settle` has taken
 /// the command's reply. The microVM runs the host's processes (`channel`)
 /// until then: a write the member window accepted before the entry ended
@@ -457,6 +512,19 @@ pub async fn run_with_capture<T>(
     begin_write_back: impl FnOnce() -> bool,
     settle: impl AsyncFnOnce(Result<gb_wire::CommandReply, Failure>) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
+    #[cfg(feature = "test-support")]
+    if let Some(run) = double::get(boot.home) {
+        // The stand-in runs no host process: dropping the jobs refuses them.
+        drop(channel.take().await);
+        let reply = run(double::Guest {
+            env: process.env.to_vec(),
+            stdin: process.stdin.to_vec(),
+            interrupted: stop.interrupted.clone(),
+        })
+        .await;
+        begin_write_back();
+        return settle(reply).await;
+    }
     let cancelled = &stop.cancelled;
     let mut jobs = match channel.take().await {
         Ok(jobs) => jobs,
@@ -1714,6 +1782,12 @@ pub async fn build_snapshot(
         resources,
         nameservers,
     } = plan;
+    #[cfg(feature = "test-support")]
+    if double::get(home).is_some() {
+        let path = directory.join(recipe.name(expected_image_digest));
+        std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+        return Ok(path);
+    }
     tokio::select! {
         biased;
         _ = cancelled.cancelled() => return Err("Environment build cancelled".into()),
@@ -2284,6 +2358,10 @@ pub async fn volume_keys(
     home: &Path,
     prefix: &str,
 ) -> Result<std::collections::BTreeSet<String>, String> {
+    #[cfg(feature = "test-support")]
+    if double::get(home).is_some() {
+        return Ok(Default::default());
+    }
     in_runtime(home, async {
         let volumes = microsandbox::Volume::list()
             .await
@@ -2321,6 +2399,10 @@ pub async fn create_disks(
 /// disk a microVM still has attached stays, and the error says so. The name
 /// stays usable: a later command may attach a new disk of the same name.
 pub async fn remove_volume(home: &Path, name: &str) -> Result<(), String> {
+    #[cfg(feature = "test-support")]
+    if double::get(home).is_some() {
+        return Ok(());
+    }
     in_runtime(home, async {
         match microsandbox::Volume::remove(name).await {
             Ok(()) | Err(microsandbox::MicrosandboxError::VolumeNotFound(_)) => Ok(()),

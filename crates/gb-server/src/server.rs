@@ -357,6 +357,7 @@ impl Server {
         let (work, cancelled) = (self.api.work.clone(), self.api.cancelled.clone());
         let autostart_api = self.api.clone();
         let start_services = self.start_services;
+        let member_ready = ready_rx.clone();
         let mut ready_rx = ready_rx;
         let autostart = tokio::spawn(async move {
             if ready_rx.wait_for(|ready| *ready).await.is_err() {
@@ -394,7 +395,10 @@ impl Server {
         });
         let maintenance = tokio::spawn(crate::diagnostics::maintenance(self.api.clone()));
         let upkeep = tokio::spawn(crate::environment::upkeep(self.api.clone()));
-        let member_upkeep = tokio::spawn(crate::runner_member::hub::Hub::upkeep(self.api.clone()));
+        let member_upkeep = tokio::spawn(crate::runner_member::hub::Hub::upkeep(
+            self.api.clone(),
+            member_ready,
+        ));
         let service_api = self.api.clone();
         let router = api::router_with_host(self.api, host);
         let (network_stop, network_stopped) = tokio::sync::oneshot::channel();
@@ -895,6 +899,69 @@ mod tests {
         ServerLock::hold(data.path(), 8766).unwrap();
         assert_eq!(read_lock(&path), Some((std::process::id(), 8766)));
     }
+    /// The Hub collects what changed while it was down as soon as its code
+    /// host is attached on start, not a minute later: a runner the code host
+    /// no longer has loses its placements.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_starting_hub_collects_its_leftovers_once_the_code_host_is_attached() {
+        let root = tempfile::tempdir().unwrap();
+        let placements = root.path().join("member-run-placements.json");
+        let gone = serde_json::json!({"gone":{"runner":"gone-runner","slot":"slot",
+            "repository":"acme/demo","subject":null,"closed":false}});
+        std::fs::write(&placements, gone.to_string()).unwrap();
+        let saved = || -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(&placements).unwrap()).unwrap()
+        };
+        let code_host = root.path().join("code-host");
+        branvil::test_support::initialize(&code_host, "owner").unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let api = Arc::new(Api::for_test_with(
+            root.path(),
+            Selected::default(),
+            root.path(),
+            port,
+            "fixture",
+        ));
+        let server = Server {
+            lock: ServerLock::hold(root.path(), port).unwrap(),
+            listener,
+            api,
+            start_services: false,
+        };
+        let (base, host, agents) = (server.base_url(), server.host(), server.active_agents());
+        let (attach, attached) = tokio::sync::oneshot::channel();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let vm_home = root.path().join("vm");
+        let serving = tokio::spawn(server.serve_embedded(
+            async {
+                let _ = stopped.await;
+            },
+            std::future::pending(),
+            async move {
+                attached.await.unwrap();
+                let vault = Arc::new(branvil::vault::Memory::default());
+                branvil::prepare_embedded(&code_host, vm_home, vault, &base, host, agents).await
+            },
+        ));
+        // Until the code host is attached, nothing is collected.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(saved().get("gone").is_some());
+        attach.send(()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while saved().get("gone").is_some() {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("collected without waiting for the next minute");
+        stop.send(()).unwrap();
+        let (_, result) = serving.await.unwrap();
+        result.unwrap();
+    }
+
     #[tokio::test]
     async fn embedded_routes_are_unavailable_until_preparation_finishes() {
         let root = tempfile::tempdir().unwrap();

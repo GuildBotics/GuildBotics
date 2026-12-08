@@ -5,7 +5,6 @@ use crate::chat::*;
 use gb_base::service::*;
 use gb_config::secrets::SecretStore;
 use sha2::{Digest, Sha256};
-pub use slack::{IntegrationEvent, IntegrationObserver};
 use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone, Debug)]
@@ -36,22 +35,12 @@ impl ChatProvider {
 pub struct ServiceIntegrationFactory<'a> {
     config: IntegrationConfig,
     secrets: &'a SecretStore<'a>,
-    observer: IntegrationObserver,
 }
 impl<'a> ServiceIntegrationFactory<'a> {
-    pub fn new(
-        config: IntegrationConfig,
-        secrets: &'a SecretStore<'a>,
-        observer: IntegrationObserver,
-    ) -> Result<Self, ServiceError> {
-        if !secrets.is_identity() || !gb_config::team::valid_person_id(&config.person_id) {
-            return Err(ServiceError::InvalidParameters);
-        }
-        Ok(Self {
-            config,
-            secrets,
-            observer,
-        })
+    /// The Hub binds it to a roster member (checked when the team loads)
+    /// and the identity's secret store.
+    pub fn new(config: IntegrationConfig, secrets: &'a SecretStore<'a>) -> Self {
+        Self { config, secrets }
     }
     fn secret(&self, name: &str) -> Result<String, ServiceError> {
         let prefix = gb_config::team::person_secret_prefix(
@@ -106,7 +95,6 @@ impl<'a> ServiceIntegrationFactory<'a> {
                     self.secret("SLACK_APP_TOKEN")?,
                     self.slack_base(),
                     Arc::new(slack::WebTransport::new()?),
-                    self.observer.clone(),
                 )
                 .with_member(self.config.person_id.clone())
                 .with_token_name(gb_config::team::person_secret_name(
@@ -132,9 +120,6 @@ impl<'a> ServiceIntegrationFactory<'a> {
             "local" => Ok(format!("local:{}", self.config.local_root.display())),
             "slack" => {
                 let token = self.required_secret("SLACK_APP_TOKEN")?;
-                if token.is_empty() {
-                    return Err(ServiceError::Unavailable);
-                }
                 Ok(format!(
                     "slack:{:x}",
                     Sha256::digest(format!("{}\0{token}", self.slack_base()).as_bytes())
@@ -154,18 +139,13 @@ impl<'a> ServiceIntegrationFactory<'a> {
             "local" => Ok(Arc::new(local::LocalListener::new(
                 self.config.local_root.clone(),
                 on_activity,
-                self.observer.clone(),
             ))),
-            "slack" => Ok(Arc::new(
-                slack::SlackListener::new(
-                    self.required_secret("SLACK_APP_TOKEN")?,
-                    self.slack_base(),
-                    Arc::new(slack::WebTransport::new()?),
-                    on_activity,
-                    self.observer.clone(),
-                )
-                .with_member(self.config.person_id.clone()),
-            )),
+            "slack" => Ok(Arc::new(slack::SlackListener::new(
+                self.required_secret("SLACK_APP_TOKEN")?,
+                self.slack_base(),
+                Arc::new(slack::WebTransport::new()?),
+                on_activity,
+            ))),
             _ => Err(Self::unsupported_provider(
                 "chat_service",
                 &self.config.chat_provider,

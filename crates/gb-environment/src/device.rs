@@ -36,6 +36,22 @@ impl Device {
 
 pub async fn read(host: &Host, workspace: &Path) -> Device {
     let home = runtime::home(&host.data);
+    #[cfg(feature = "test-support")]
+    if runtime::double::get(&home).is_some() {
+        let config = workspace.join(".guildbotics/config");
+        let templates = host.package.join("templates");
+        let recipe = Recipe::load(&templates).expect("a stand-in machine reads the recipe");
+        return Device {
+            view: json!({"snapshot":{"state":"ready","name":recipe.name(None)}}),
+            resources: agent_environment::resources(&config, &templates)
+                .expect("a stand-in machine reads a valid declaration"),
+            snapshot: Some(home.join("snapshot")),
+            image: None,
+            refusal: None,
+            warning: None,
+            dns_problem: None,
+        };
+    }
     let health = runtime::ensure(&home).err().map(Failure::sentence);
     let templates = host.package.join("templates");
     let config = workspace.join(".guildbotics/config");

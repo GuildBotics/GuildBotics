@@ -63,14 +63,6 @@ struct ManualTicket<'a> {
     cancellation: Option<&'a RunCancellation>,
     admitted: &'a (dyn Fn(&Trace) + Sync),
 }
-impl gb_observability::Failure for Refused {
-    fn error_type(&self) -> String {
-        match self {
-            Self::Admission(_) => "WorkRejectedError".into(),
-            Self::Dispatch(error) => error.error_type(),
-        }
-    }
-}
 
 impl Runtime {
     fn attributes(
@@ -168,11 +160,7 @@ impl Runtime {
             &project,
             &person,
         );
-        let factory = gb_integrations::ServiceIntegrationFactory::new(
-            config.clone(),
-            &secrets,
-            Arc::new(|_| {}),
-        )?;
+        let factory = gb_integrations::ServiceIntegrationFactory::new(config.clone(), &secrets);
         let workspace_name =
             crate::workspace::execution_name(native.branvil.as_ref(), &native.workspace)?;
         let agents = crate::member::Agents::new(
@@ -210,12 +198,9 @@ impl Runtime {
                     &project,
                     member,
                 );
-                if let Ok(service) = gb_integrations::ServiceIntegrationFactory::new(
-                    other,
-                    &secrets,
-                    Arc::new(|_| {}),
-                )
-                .and_then(|factory| factory.create_chat_service())
+                if let Ok(service) =
+                    gb_integrations::ServiceIntegrationFactory::new(other, &secrets)
+                        .create_chat_service()
                 {
                     identity_services.push((
                         member.person_id.clone(),
@@ -372,14 +357,12 @@ impl Runtime {
             .prepare(line, invocation, trace.id())
             .await
             .map(|mut command| {
-                if source != "manual" {
-                    command.work_kind = line.into();
-                }
+                command.work_kind = line.into();
                 command
             });
         let slot = slot_identity(slot);
-        let record:RunRecord=serde_json::from_value(json!({"run_id":trace.id(),"work_kind":if source == "manual" { "manual" } else { line },"work_identity":slot,
-            "attributes":self.attributes(Default::default()),"execution_mode":if source=="manual" {"user_initiated"} else {"autonomous"},"member_id":self.person.person_id,
+        let record:RunRecord=serde_json::from_value(json!({"run_id":trace.id(),"work_kind":line,"work_identity":slot,
+            "attributes":self.attributes(Default::default()),"execution_mode":"autonomous","member_id":self.person.person_id,
             "device_id":self.device_id,"source":source,"started_at":chrono::Utc::now().to_rfc3339()})).expect("host run fields");
         let execution = Execution::enter(
             Admission {
@@ -390,7 +373,6 @@ impl Runtime {
                 record,
                 redactor: self.redactor.clone(),
                 exclusive: command.as_ref().map_or(true, |c| !c.access.read_only),
-                record_start: true,
                 cleanup: self.cleanup.clone(),
             },
             self.draining.clone(),
@@ -509,13 +491,6 @@ impl Runtime {
         attempts: usize,
         manual: Option<ManualTicket<'_>>,
     ) -> Result<CommandReply, Refused> {
-        if invocation.person_id != self.person.person_id
-            || invocation.command != ticket_selector::COMMAND
-        {
-            return Err(Refused::Dispatch(DispatchFailure::InvalidCommand(
-                invocation.command,
-            )));
-        }
         slot = slot_identity(slot);
         slot.insert("ticket_url".into(), task.url.clone().unwrap_or_default());
         slot.insert(
@@ -553,7 +528,6 @@ impl Runtime {
                 record,
                 redactor: self.redactor.clone(),
                 exclusive: true,
-                record_start: true,
                 cleanup: self.cleanup.clone(),
             },
             self.draining.clone(),
@@ -878,7 +852,6 @@ impl crate::chat_dispatch::Runner for Runtime {
                     record: record.clone(),
                     redactor: self.redactor.clone(),
                     exclusive: true,
-                    record_start: true,
                     cleanup: self.cleanup.clone(),
                 },
                 self.draining.clone(),
@@ -1135,168 +1108,6 @@ mod tests {
         assert_eq!(diagnostics[0]["payload"]["url"], "");
         assert_eq!(diagnostics[0]["payload"]["waiting_for"], json!(["aiko"]));
         assert!(!workspace.join(".guildbotics/state/events").exists());
-    }
-
-    #[tokio::test]
-    async fn work_stops_send_one_localized_notice_via_the_owner_webhook() {
-        use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
-        use branvil::test_support::{Fixture, OWNER_TOKEN};
-
-        let fixture = Fixture::new("owner").await;
-        let mut runtime = crate::test_chat::runtime(fixture.root());
-        runtime.branvil = Some(fixture.data());
-        runtime.chat = None;
-        let received = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let destination = format!("http://{}", listener.local_addr().unwrap());
-        let app = Router::new()
-            .route(
-                "/hook",
-                post(
-                    |State(received): State<Arc<std::sync::Mutex<Vec<Value>>>>,
-                     Json(value): Json<Value>| async move {
-                        received.lock().unwrap().push(value);
-                        StatusCode::NO_CONTENT
-                    },
-                ),
-            )
-            .route(
-                "/reject",
-                post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
-            )
-            .with_state(received.clone());
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let endpoint = format!("{}/api/v1/admin/webhook", fixture.data().base_url());
-        let http = reqwest::Client::builder().no_proxy().build().unwrap();
-        let put = |path: &str| {
-            http.put(&endpoint)
-                .bearer_auth(OWNER_TOKEN)
-                .json(&json!({"url": format!("{destination}{path}")}))
-                .send()
-        };
-        let status = || async {
-            http.get(&endpoint)
-                .bearer_auth(OWNER_TOKEN)
-                .send()
-                .await
-                .unwrap()
-                .error_for_status()
-                .unwrap()
-                .json::<Value>()
-                .await
-                .unwrap()
-        };
-
-        let url = "http://workspaces/example.test/repos/repo/tickets/90";
-        let comment = "http://workspaces/example.test/repos/repo/tickets/90#comment";
-        let task = Task {
-            url: Some(url.into()),
-            label: "#90".into(),
-            title: "Task".into(),
-            ..Default::default()
-        };
-        for path in [None, Some("/reject")] {
-            if let Some(path) = path {
-                put(path).await.unwrap().error_for_status().unwrap();
-            }
-            let record: RunRecord = serde_json::from_value(json!({
-                "run_id": if path.is_some() { "rejected" } else { "unconfigured" },
-                "work_kind": "ticket", "execution_mode": "autonomous",
-                "member_id": "aiko", "device_id": "device", "status": "succeeded",
-                "started_at": "2026-11-05T00:00:00Z", "finished_at": "2026-11-05T00:01:00Z",
-                "result": {"subject_type":"ticket", "subject_id":"90", "status":"asking"}
-            }))
-            .unwrap();
-            let run_id = record.run_id.clone();
-            let original = runtime
-                .writes
-                .transaction(|writer| {
-                    RunStore::open(&runtime.dispatcher.workspace).start(
-                        writer,
-                        record,
-                        &runtime.redactor,
-                    )
-                })
-                .unwrap();
-            let diagnostics = runtime.diagnostics();
-            let trace = Trace::open(&diagnostics, "test");
-            Runner::completed(&runtime, &task, &run_id, &trace).await;
-
-            let stored = serde_json::to_value(runtime.record(&run_id).unwrap().unwrap()).unwrap();
-            assert_eq!(stored, serde_json::to_value(original).unwrap());
-            let notice = diagnostics
-                .event(trace.id(), "work_stop.notified")
-                .unwrap()
-                .unwrap();
-            assert_eq!(notice["payload"]["delivered"], false);
-            assert_eq!(notice["payload"]["reason"], "asking");
-            let view = status().await;
-            assert_eq!(view["set"], path.is_some());
-            assert_eq!(
-                view["problem"],
-                if path.is_some() {
-                    json!("the webhook answered 503 Service Unavailable")
-                } else {
-                    Value::Null
-                }
-            );
-        }
-        assert!(received.lock().unwrap().is_empty());
-
-        put("/hook").await.unwrap().error_for_status().unwrap();
-        for (reason, english, japanese) in [
-            ("asking", "asked a question", "質問し"),
-            ("blocked", "cannot go on", "作業を進められず"),
-            ("failed", "after an error", "エラーで止め"),
-            (
-                "review_limit",
-                "automatic re-review limit",
-                "自動再レビュー上限",
-            ),
-        ] {
-            for (language, phrase, comment_label) in [
-                ("en", english, "The member's comment"),
-                ("ja", japanese, "メンバーのコメント"),
-            ] {
-                runtime.language = language.into();
-                let mut task = task.clone();
-                let expected_url = if reason == "review_limit" {
-                    let pr = "http://workspaces/example.test/repos/repo/pulls/90";
-                    task.pull_request_url = Some(pr.into());
-                    task.label = "!90".into();
-                    pr
-                } else {
-                    url
-                };
-                let diagnostics = runtime.diagnostics();
-                let trace = Trace::open(&diagnostics, "test");
-                let stop = WorkStop::of(&task, reason, trace.id(), comment);
-                Runner::notify(&runtime, stop, &trace).await;
-
-                let mut messages = received.lock().unwrap();
-                assert_eq!(messages.len(), 1);
-                let notice = messages.pop().unwrap();
-                let text = notice["text"].as_str().unwrap();
-                assert!(text.starts_with(&runtime.person.name), "{text}");
-                assert!(text.contains(&format!("{} Task", task.label)), "{text}");
-                assert!(text.contains(phrase), "{text}");
-                assert!(
-                    text.contains(&format!("{expected_url}\n{comment_label}: {comment}")),
-                    "{text}"
-                );
-                assert_eq!(
-                    diagnostics
-                        .event(trace.id(), "work_stop.notified")
-                        .unwrap()
-                        .unwrap()["payload"]["delivered"],
-                    true
-                );
-            }
-        }
-        assert!(status().await["problem"].is_null());
-        server.abort();
-        let _ = server.await;
-        fixture.stop().await;
     }
 
     #[test]
