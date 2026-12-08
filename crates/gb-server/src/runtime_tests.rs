@@ -638,6 +638,38 @@ async fn a_rate_limited_chat_run_tells_the_thread_and_waits_until_the_limit_rese
         .await;
 }
 
+/// A reply posted in the member's thread while the service is stopped
+/// reaches the member when the service starts again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_posted_while_stopped_reaches_the_member_when_it_starts_again() {
+    let entry = Entry::new(crate::service_settings::Settings {
+        scheduled: false,
+        routine: false,
+        ..Default::default()
+    });
+    guest(&entry, chat_steps);
+    let channel = entry.ask_in_local_chat().await;
+    let replies = || {
+        lines(&channel)
+            .iter()
+            .filter(|l| l["text"] == "On it.")
+            .count()
+    };
+    until(|| replies() == 1).await;
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
+    let more = json!({"message_id":"M3","thread_id":"M1","author":"owner","text":"@local-aiko one more thing?","occurred_at":chrono::Utc::now().to_rfc3339()});
+    let mut said = std::fs::read_to_string(&channel).unwrap();
+    said.push_str(&format!("{more}\n"));
+    std::fs::write(&channel, said).unwrap();
+    entry.call("POST", "/scheduler/start", json!({})).await;
+    until(|| replies() == 2).await;
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
+}
+
 /// A message that does not address the member is settled without a run,
 /// while the member still answers the one that does.
 #[tokio::test(flavor = "multi_thread")]
