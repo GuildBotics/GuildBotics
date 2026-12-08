@@ -463,12 +463,21 @@ impl Slack {
         async fn call(
             State((calls, _, open, messages, _)): State<Shared>,
             P(method): P<String>,
+            headers: axum::http::HeaderMap,
             Form(form): Form<std::collections::BTreeMap<String, String>>,
         ) -> axum::Json<Value> {
             calls
                 .lock()
                 .unwrap()
                 .push((method.clone(), serde_json::to_value(&form).unwrap()));
+            // Only the member's own token of each kind is accepted.
+            let token = match method.as_str() {
+                "apps.connections.open" => "Bearer xapp-fixture",
+                _ => "Bearer xoxb-fixture",
+            };
+            if headers.get("authorization").is_none_or(|v| v != token) {
+                return axum::Json(json!({"ok":false,"error":"invalid_auth"}));
+            }
             axum::Json(match method.as_str() {
                 "auth.test" => json!({"ok":true,"user_id":"U0BOT","user":"Aiko","team":"Acme"}),
                 "apps.connections.open" => open,
