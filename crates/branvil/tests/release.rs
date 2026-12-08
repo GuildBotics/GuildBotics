@@ -50,15 +50,10 @@ async fn only_the_owner_releases_and_release_tags_are_never_pushed() {
         &["ls-remote", "origin", "refs/tags/*"],
     );
     assert_eq!(tags.trim(), format!("{main}\trefs/tags/{tag}"));
-    let (status, e) = w.server.post(&path, &w.owner, body).await;
-    assert_eq!(status, 409, "{e}");
-    assert_eq!(e["error"]["code"], "release_not_newer");
-    let (status, e) = w
-        .server
-        .post(&path, &w.owner, json!({"sha": feature}))
-        .await;
-    assert_eq!(status, 409, "{e}");
-    assert_eq!(e["error"]["code"], "release_not_newer");
+    for sha in [main, feature] {
+        let response = w.server.post(&path, &w.owner, json!({"sha": sha})).await;
+        assert_api_error(response, 409, "release_not_newer", "non-release commit");
+    }
     let (status, e) = w.server.post(&path, &w.owner, json!({"sha": "main"})).await;
     assert_eq!(status, 400, "{e}");
 

@@ -2543,6 +2543,8 @@ async fn feature_collection(auto: bool) {
     })
     .await;
     if !auto {
+        let refused = publish(&w, p["number"].as_u64().unwrap()).await;
+        assert_api_error(refused, 409, "not_mergeable", "publish a child pull");
         let p = s.ok(&child_url, &w.owner).await;
         assert_eq!(p["landing"]["next"], "owner_merge");
         let (st, v) = s

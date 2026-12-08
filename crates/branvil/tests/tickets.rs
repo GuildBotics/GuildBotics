@@ -210,17 +210,11 @@ async fn creation_rejects_invalid_initial_state_without_leaving_a_ticket() {
         .await;
     assert_eq!(status, 400, "{answer}");
     assert_eq!(answer["error"]["code"], "invalid");
-    for input in [
-        json!({"title": " "}),
-        json!({"title": "Invalid", "lane": "unknown"}),
-    ] {
-        assert_api_error(
-            w.server.post(&tickets_path(), &w.aiko, input).await,
-            400,
-            "invalid",
-            "ticket creation",
-        );
-    }
+    let blank = w
+        .server
+        .post(&tickets_path(), &w.aiko, json!({"title": " "}))
+        .await;
+    assert_api_error(blank, 400, "invalid", "blank ticket title");
     let bad = [
         json!({"assignee": "missing"}),
         json!({"parent": "https://elsewhere/tickets/1"}),
@@ -1101,7 +1095,7 @@ async fn workspaces_hold_repositories_and_one_board_each() {
     assert_eq!(cards("acme").await, ["acme/demo#1"]);
     assert_eq!(cards("beta").await, ["beta/x#1"]);
     // A ticket does not leave the board.
-    for body in [json!({"lane": null}), json!({})] {
+    for body in [json!({}), json!({"lane": "unknown"})] {
         let (st, v) = s.put(&format!("{one}/board"), &w.aiko, body).await;
         assert_eq!(st, 400, "{v}");
         assert_eq!(v["error"]["code"], "invalid");
@@ -1646,14 +1640,22 @@ async fn idempotency_keys_replay_and_conflict() {
             .json(&body)
             .send()
     };
-    let invalid = send(&"x".repeat(129), json!({"title": "Rejected"}))
-        .await
-        .unwrap();
-    assert_eq!(invalid.status(), 400);
-    assert_eq!(
-        invalid.json::<Value>().await.unwrap()["error"]["code"],
-        "invalid"
-    );
+    for (key, title, status, code) in [
+        ("x".repeat(129), "Rejected".into(), 400, "invalid"),
+        (
+            "large-request".into(),
+            "x".repeat(1 << 20),
+            413,
+            "too_large",
+        ),
+    ] {
+        let response = send(&key, json!({"title": title})).await.unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["error"]["code"],
+            code
+        );
+    }
 
     let a = send("create-1", json!({"title": "Once"})).await.unwrap();
     assert_eq!(a.status(), 201);
