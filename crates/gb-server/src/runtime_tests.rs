@@ -286,43 +286,7 @@ async fn a_mention_in_a_subscribed_channel_gets_the_members_reply_in_its_thread(
             routine: false,
             ..Default::default()
         },
-        |command| {
-            let subject = &command.invocation.as_ref().unwrap().payload["subject"];
-            let (channel, thread) = (
-                subject["channel_id"].as_str().unwrap().to_owned(),
-                subject["thread_id"].as_str().unwrap().to_owned(),
-            );
-            steps(&[
-                (&["chat", "updates", "--person", "aiko"], ""),
-                (
-                    &[
-                        "chat",
-                        "reply",
-                        "--person",
-                        "aiko",
-                        "--channel-id",
-                        &channel,
-                        "--thread-id",
-                        &thread,
-                        "--content-stdin",
-                    ],
-                    "On it.",
-                ),
-                (&["chat", "updates", "--person", "aiko"], ""),
-                (
-                    &[
-                        "chat",
-                        "complete",
-                        "--person",
-                        "aiko",
-                        "--status",
-                        "done",
-                        "--content-stdin",
-                    ],
-                    "Replied.",
-                ),
-            ])
-        },
+        chat_turn,
     );
     std::fs::write(
         entry
@@ -408,6 +372,45 @@ fn ticket_turn(command: &gb_environment::Command) -> Vec<(Vec<String>, String)> 
                 "--content-stdin",
             ],
             "Done.",
+        ),
+    ])
+}
+
+/// The member turn of a chat run: read the thread, reply in it, and finish.
+fn chat_turn(command: &gb_environment::Command) -> Vec<(Vec<String>, String)> {
+    let subject = &command.invocation.as_ref().unwrap().payload["subject"];
+    let (channel, thread) = (
+        subject["channel_id"].as_str().unwrap().to_owned(),
+        subject["thread_id"].as_str().unwrap().to_owned(),
+    );
+    steps(&[
+        (&["chat", "updates", "--person", "aiko"], ""),
+        (
+            &[
+                "chat",
+                "reply",
+                "--person",
+                "aiko",
+                "--channel-id",
+                &channel,
+                "--thread-id",
+                &thread,
+                "--content-stdin",
+            ],
+            "On it.",
+        ),
+        (&["chat", "updates", "--person", "aiko"], ""),
+        (
+            &[
+                "chat",
+                "complete",
+                "--person",
+                "aiko",
+                "--status",
+                "done",
+                "--content-stdin",
+            ],
+            "Replied.",
         ),
     ])
 }
@@ -646,43 +649,7 @@ async fn a_slack_mention_over_socket_mode_is_acked_and_gets_the_members_reply() 
             routine: false,
             ..Default::default()
         },
-        |command| {
-            let subject = &command.invocation.as_ref().unwrap().payload["subject"];
-            let (channel, thread) = (
-                subject["channel_id"].as_str().unwrap().to_owned(),
-                subject["thread_id"].as_str().unwrap().to_owned(),
-            );
-            steps(&[
-                (&["chat", "updates", "--person", "aiko"], ""),
-                (
-                    &[
-                        "chat",
-                        "reply",
-                        "--person",
-                        "aiko",
-                        "--channel-id",
-                        &channel,
-                        "--thread-id",
-                        &thread,
-                        "--content-stdin",
-                    ],
-                    "On it.",
-                ),
-                (&["chat", "updates", "--person", "aiko"], ""),
-                (
-                    &[
-                        "chat",
-                        "complete",
-                        "--person",
-                        "aiko",
-                        "--status",
-                        "done",
-                        "--content-stdin",
-                    ],
-                    "Replied.",
-                ),
-            ])
-        },
+        chat_turn,
     );
     let ts = format!("{}.000100", chrono::Utc::now().timestamp());
     let asked = json!({"type":"message","channel":"C0GENERAL","user":"U0OWNER","text":"<@U0BOT> can you look?","ts":ts});

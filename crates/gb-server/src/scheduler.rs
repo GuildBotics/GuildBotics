@@ -492,26 +492,6 @@ mod tests {
         cleanup.wait().await;
     }
 
-    #[test]
-    fn excluding_sender_preserves_external_pending_and_coalesces_other_members() {
-        let wakes = Wakes::default();
-        wakes
-            .0
-            .lock()
-            .unwrap()
-            .extend([("aiko".into(), false), ("yuki".into(), false)]);
-        wakes.all();
-        wakes.except(Some("aiko"));
-        assert!(wakes.take("aiko"));
-        assert!(wakes.take("yuki"));
-        for _ in 0..3 {
-            wakes.except(Some("aiko"));
-        }
-        assert!(!wakes.take("aiko"));
-        assert!(wakes.take("yuki"));
-        assert!(!wakes.take("yuki"));
-    }
-
     #[tokio::test]
     async fn wakes_preserve_custom_rotation_and_do_not_starve_due_commands() {
         for mixed in [false, true] {

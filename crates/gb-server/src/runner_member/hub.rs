@@ -2125,7 +2125,7 @@ pub(crate) mod tests {
             ..JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default())
         };
         let mut pending = hub.enqueue(work("hub-job", "hub-job"));
-        claim_hub(&hub, &machine(), limits);
+        claim_hub(hub, &machine(), limits);
         assert!(matches!(
             pending.placement.try_recv(),
             Ok(Ok(Placement::Hub { .. }))
