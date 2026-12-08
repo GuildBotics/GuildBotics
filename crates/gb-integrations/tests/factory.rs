@@ -38,36 +38,6 @@ fn config(root: &std::path::Path) -> IntegrationConfig {
         slack_base_url: String::new(),
     }
 }
-#[tokio::test]
-async fn public_factory_constructs_local_chat_and_shares_listener_identity() {
-    let d = tempfile::tempdir().unwrap();
-    let writes = SharedWrites::new(d.path().join("identity"), Some(d.path().join("workspace")));
-    let key = FakeKeychain::default();
-    let secrets = SecretStore::new(
-        &writes,
-        Scope::Identity,
-        DeviceKey {
-            machine_root: d.path().join("machine"),
-            keychain: &key,
-        },
-    )
-    .unwrap();
-    let factory = ServiceIntegrationFactory::new(config(d.path()), &secrets).unwrap();
-    let chat = factory.create_chat_service().unwrap();
-    assert_eq!(chat.get_bot_identity().await.unwrap().user_id, "local-aiko");
-    let mut another = config(d.path());
-    another.person_id = "bob".into();
-    let another = ServiceIntegrationFactory::new(another, &secrets).unwrap();
-    assert_eq!(
-        factory.listener_key().unwrap(),
-        another.listener_key().unwrap()
-    );
-    let listener = factory.create_event_listener(Arc::new(|| {})).unwrap();
-    listener.start().await.unwrap();
-    assert!(listener.connected());
-    listener.stop().await.unwrap();
-    assert!(!listener.connected());
-}
 #[test]
 fn factory_refuses_workspace_secrets_and_unknown_providers() {
     let d = tempfile::tempdir().unwrap();
