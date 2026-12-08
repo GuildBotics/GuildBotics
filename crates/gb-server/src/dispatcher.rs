@@ -788,7 +788,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_ticket_with_a_custom_image_is_claimed_by_a_runner_with_a_different_cpu() {
-        use crate::runner_member::hub::{Hub, Placement};
+        use crate::runner_member::hub::{Placement, tests::opened};
         use branvil::test_support::{Fixture, input};
         use gb_environment::{device, image, recipe::Recipe, runtime, snapshot};
         use gb_runner::{
@@ -836,7 +836,7 @@ mod tests {
         drop(admission);
 
         let root = fixture.root();
-        let hub = Arc::new(Hub::default());
+        let (_placements, hub) = opened();
         let dispatcher = Dispatcher {
             keychain: Arc::new(TestKeys),
             driver: Arc::new(MicroVm),

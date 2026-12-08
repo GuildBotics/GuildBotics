@@ -102,10 +102,9 @@ impl Snapshot {
     }
 }
 
-#[derive(Default)]
 pub struct Hub {
     state: Mutex<State>,
-    file: Option<PathBuf>,
+    file: PathBuf,
     pub changed: tokio::sync::Notify,
 }
 
@@ -278,7 +277,7 @@ impl Hub {
                 locations,
                 ..Default::default()
             }),
-            file: Some(file),
+            file,
             changed: Default::default(),
         };
         let mut state = hub.state.lock().unwrap();
@@ -389,12 +388,10 @@ impl Hub {
     }
 
     fn flush(&self, state: &mut State) {
-        if state.locations_dirty
-            && let Some(file) = &self.file
-        {
+        if state.locations_dirty {
             let result = serde_json::to_vec(&state.locations)
                 .map_err(std::io::Error::other)
-                .and_then(|bytes| gb_base::files::atomic_write(file, &bytes));
+                .and_then(|bytes| gb_base::files::atomic_write(&self.file, &bytes));
             if let Err(error) = result {
                 tracing::warn!("cannot save member runner placement: {error}");
                 return;
@@ -482,7 +479,7 @@ impl Hub {
                 digest: digest.clone(),
             }));
         };
-        if let Some(data) = self.file.as_deref().and_then(Path::parent) {
+        if let Some(data) = self.file.parent() {
             match gb_environment::registered_workspaces(data) {
                 Ok(workspaces) => {
                     for workspace in workspaces {
@@ -520,7 +517,7 @@ impl Hub {
     }
 
     fn preparation_build_caches(&self) -> Option<BTreeSet<String>> {
-        let data = self.file.as_deref()?.parent()?;
+        let data = self.file.parent()?;
         let read = || Self::build_caches(data, &gb_base::home::identity_root()?);
         read()
             .inspect_err(|error| {
@@ -706,26 +703,6 @@ impl Hub {
 
     pub fn usage(&self, runner: &str) -> Usage {
         State::usage(&self.state.lock().unwrap(), runner)
-    }
-
-    #[cfg(test)]
-    fn claim_hub(&self, machine: &Machine, limits: JobLimits, ci: Usage) {
-        let capacity = MemberRunCapacity {
-            hub_enabled: true,
-            hub_machine: Some(machine.clone()),
-            remote: vec![],
-            limits,
-            ci: CiAdmission {
-                usage: ci,
-                ..Default::default()
-            },
-        };
-        self.assign(
-            &mut self.state.lock().unwrap(),
-            HUB,
-            Some(machine),
-            &capacity,
-        );
     }
 
     fn assign(
@@ -1091,6 +1068,22 @@ impl State {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    /// A Hub that keeps its placements in a directory of its own.
+    pub(crate) fn opened() -> (tempfile::TempDir, Arc<Hub>) {
+        let data = tempfile::tempdir().unwrap();
+        let hub = Hub::open(data.path().join("placements.json")).unwrap();
+        (data, Arc::new(hub))
+    }
+    /// The Hub takes work when it polls for its own capacity.
+    fn claim_hub(hub: &Hub, machine: &Machine, limits: JobLimits) {
+        hub.fill_local_capacity(&MemberRunCapacity {
+            hub_enabled: true,
+            hub_machine: Some(machine.clone()),
+            remote: vec![],
+            limits,
+            ci: Default::default(),
+        });
+    }
 
     const ALLOCATION: Usage = Usage {
         slots: 1,
@@ -1235,7 +1228,7 @@ pub(crate) mod tests {
                     max_jobs: slots,
                     ..JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default())
                 };
-                let hub = Arc::new(Hub::default());
+                let (_placements, hub) = opened();
                 let mut report = report(limits);
                 let claim = |hub: &Hub, capacity: &MemberRunCapacity, report: &RunnerReport| {
                     if runner == HUB {
@@ -1313,7 +1306,7 @@ pub(crate) mod tests {
 
     #[test]
     fn hub_takes_only_overflow_and_hub_only_work_when_it_polls_first() {
-        let hub = Arc::new(Hub::default());
+        let (_placements, hub) = opened();
         let defaults = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
         let remote_limits = JobLimits {
             max_jobs: 1,
@@ -1355,10 +1348,10 @@ pub(crate) mod tests {
         };
         for runner in ["runner", HUB] {
             for running in [false, true] {
-                let hub = Arc::new(Hub::default());
+                let (_placements, hub) = opened();
                 let mut original = Some(hub.enqueue(work("original", "work")));
                 if runner == HUB {
-                    hub.claim_hub(&machine(), limits, Usage::default());
+                    claim_hub(&hub, &machine(), limits);
                 } else {
                     hub.claim(runner, Some("recipe"), &machine(), limits, Usage::default())
                         .unwrap();
@@ -1386,7 +1379,7 @@ pub(crate) mod tests {
                 let hub_slots = hub.usage(HUB).slots;
                 let mut diagnostic = hub.enqueue(Work::hub_only(ALLOCATION));
 
-                hub.claim_hub(&machine(), limits, Usage::default());
+                claim_hub(&hub, &machine(), limits);
                 assert!(
                     matches!(
                         diagnostic.placement.try_recv(),
@@ -1415,11 +1408,11 @@ pub(crate) mod tests {
             (true, false, HUB),
             (true, true, "runner"),
         ] {
-            let hub = Arc::new(Hub::default());
+            let (_placements, hub) = opened();
             let mut report = report(limits);
             if hub_idle {
                 let run = hub.enqueue(work("hub-old", "hub-old"));
-                hub.claim_hub(&machine(), limits, Usage::default());
+                claim_hub(&hub, &machine(), limits);
                 drop(run);
                 hub.close_subject("hub-old");
             }
@@ -1482,7 +1475,7 @@ pub(crate) mod tests {
             (ci, Usage::default(), "second"),
             (Usage::default(), Usage::default(), "first"),
         ] {
-            let hub = Arc::new(Hub::default());
+            let (_placements, hub) = opened();
             let report = report(limits);
             let candidates = capacity(
                 limits,
@@ -1642,7 +1635,7 @@ pub(crate) mod tests {
 
     #[test]
     fn custom_work_requires_the_claiming_cpus_snapshot_and_current_image() {
-        let hub = Arc::new(Hub::default());
+        let (_placements, hub) = opened();
         let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
         let recipe = Recipe {
             image: "base:1".into(),
@@ -1728,7 +1721,7 @@ pub(crate) mod tests {
 
     #[test]
     fn oversized_work_is_refused_without_blocking_the_next_run() {
-        let hub = Arc::new(Hub::default());
+        let (_placements, hub) = opened();
         let limits = JobLimits {
             cpu_multiplier_percent: 100,
             memory_reserve_percent: 10,
@@ -1740,17 +1733,16 @@ pub(crate) mod tests {
         let mut oversized = hub.enqueue(oversized);
         let mut next = hub.enqueue(work("next", "next"));
         let total = Usage::capacity(&machine(), limits);
-        hub.claim_hub(&machine(), limits, Usage::default());
-        assert!(matches!(
-            next.placement.try_recv(),
-            Ok(Ok(Placement::Hub { .. }))
-        ));
-
         let remote = Usage { cpus: 1, ..total };
         hub.state
             .lock()
             .unwrap()
             .reject_unplaceable([(HUB, Some(total)), ("_east_", Some(remote))].into_iter());
+        claim_hub(&hub, &machine(), limits);
+        assert!(matches!(
+            next.placement.try_recv(),
+            Ok(Ok(Placement::Hub { .. }))
+        ));
         let Ok(Err(DispatchFailure::RunnerCapacity(reason))) = oversized.placement.try_recv()
         else {
             panic!("the oversized run must receive its refusal");
@@ -1784,7 +1776,7 @@ pub(crate) mod tests {
 
     #[test]
     fn manual_read_only_work_uses_only_the_hub_limit() {
-        let hub = Arc::new(Hub::default());
+        let (_placements, hub) = opened();
         let manual = Work::hub_only(ALLOCATION);
         let need = manual.allocation;
         let mut manual = hub.enqueue(manual);
@@ -1814,7 +1806,7 @@ pub(crate) mod tests {
 
     #[test]
     fn waiting_for_free_memory_reserves_the_first_run_until_capacity_changes() {
-        let hub = Arc::new(Hub::default());
+        let (_placements, hub) = opened();
         let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
         let mut machine = machine();
         machine.available_memory_mib = 5000;
@@ -1829,7 +1821,7 @@ pub(crate) mod tests {
                 .reject_unplaceable([(HUB, Some(Usage::capacity(&machine, limits)))].into_iter())
         };
         check(limits);
-        hub.claim_hub(&machine, limits, Usage::default());
+        claim_hub(&hub, &machine, limits);
         assert!(matches!(
             first.placement.try_recv(),
             Err(oneshot::error::TryRecvError::Empty)
@@ -1849,7 +1841,7 @@ pub(crate) mod tests {
             Ok(Err(DispatchFailure::RunnerCapacity(_)))
         ));
         machine.available_memory_mib = machine.total_memory_mib;
-        hub.claim_hub(&machine, limits, Usage::default());
+        claim_hub(&hub, &machine, limits);
         assert!(matches!(
             small.placement.try_recv(),
             Ok(Ok(Placement::Hub { .. }))
@@ -1858,7 +1850,7 @@ pub(crate) mod tests {
 
     #[test]
     fn eligible_runner_with_unknown_capacity_keeps_oversized_work_queued() {
-        let hub = Arc::new(Hub::default());
+        let (_placements, hub) = opened();
         let run = work("waiting", "waiting");
         let total = Usage {
             memory_mib: 2000,
@@ -1926,7 +1918,7 @@ pub(crate) mod tests {
         let mut first = hub.enqueue(first);
         let mut preferred = hub.enqueue(work("preferred", "preferred"));
         let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
-        hub.claim_hub(&machine(), limits, Usage::default());
+        claim_hub(&hub, &machine(), limits);
         assert!(matches!(
             first.placement.try_recv(),
             Err(oneshot::error::TryRecvError::Empty)
@@ -2024,7 +2016,7 @@ pub(crate) mod tests {
         let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
 
         let warm = hub.enqueue(work("warm", "a-warm"));
-        hub.claim_hub(&machine(), limits, Usage::default());
+        claim_hub(&hub, &machine(), limits);
         drop(warm.registration);
         hub.close_subject("a-warm");
 
@@ -2040,7 +2032,7 @@ pub(crate) mod tests {
         drop(remote.registration);
         let mut moved = hub.enqueue(work("hub-run", "ticket"));
         tokio::time::advance(RELOCATE_AFTER).await;
-        hub.claim_hub(&machine(), limits, Usage::default());
+        claim_hub(&hub, &machine(), limits);
         let Ok(Ok(Placement::Hub {
             checkout: Some(slot),
         })) = moved.placement.try_recv()
@@ -2133,7 +2125,7 @@ pub(crate) mod tests {
             ..JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default())
         };
         let mut pending = hub.enqueue(work("hub-job", "hub-job"));
-        hub.claim_hub(&machine(), limits, Usage::default());
+        claim_hub(&hub, &machine(), limits);
         assert!(matches!(
             pending.placement.try_recv(),
             Ok(Ok(Placement::Hub { .. }))
@@ -2184,7 +2176,7 @@ pub(crate) mod tests {
     #[test]
     fn an_idle_checkout_only_takes_priority_when_its_runner_can_fit_the_run() {
         let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
-        let hub = Arc::new(Hub::default());
+        let (_placements, hub) = opened();
         let mut report = report(limits);
         report
             .member_runs
@@ -2224,7 +2216,7 @@ pub(crate) mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_work_stays_at_its_checkout_until_placement_times_out_then_old_slot_is_removed() {
-        let hub = Arc::new(Hub::default());
+        let (_placements, hub) = opened();
         let first = hub.enqueue(work("first", "work"));
         let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
         assert!(
