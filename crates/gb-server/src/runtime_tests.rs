@@ -1175,6 +1175,22 @@ impl StandInRunner {
         let request = request.header(gb_runner::ci::api::LEASE_HEADER, lease);
         request.send().await.unwrap().status()
     }
+    /// Connects the run's stream as the runner's relay does.
+    async fn connect(
+        &self,
+        id: &str,
+        lease: &str,
+    ) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>
+    {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+        let url = format!("{}/member-runs/{id}/stream", self.base).replacen("http", "ws", 1);
+        let mut request = url.into_client_request().unwrap();
+        let headers = request.headers_mut();
+        let bearer = format!("Bearer {}", self.token);
+        headers.insert("authorization", bearer.parse().unwrap());
+        headers.insert(gb_runner::ci::api::LEASE_HEADER, lease.parse().unwrap());
+        tokio_tungstenite::connect_async(request).await.unwrap().0
+    }
     async fn heartbeat(&self, id: &str, lease: &str) -> StatusCode {
         let url = format!("{}/member-runs/{id}/heartbeat", self.base);
         let request = self.http.post(url).bearer_auth(&self.token);
@@ -1184,9 +1200,10 @@ impl StandInRunner {
 }
 
 /// The member run a runner claimed answers only that runner holding that
-/// lease: another runner, or another lease, is refused.
+/// lease (another runner, or another lease, is refused), and its stream
+/// opens only the ports of the Hub's machine the run was given.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_member_runs_lease_admits_only_the_runner_that_claimed_it() {
+async fn a_runner_reaches_only_the_run_it_claimed_and_the_ports_it_was_given() {
     let entry = Entry::hosted(
         crate::service_settings::Settings {
             scheduled: false,
@@ -1213,6 +1230,29 @@ async fn a_member_runs_lease_admits_only_the_runner_that_claimed_it() {
     assert_eq!(other.stream(id, lease).await, StatusCode::CONFLICT);
     // The claimant is admitted, and only lacks the upgrade.
     assert_eq!(runner.stream(id, lease).await, StatusCode::BAD_REQUEST);
+    // Over the stream, the runner cannot open a connection to a port of the
+    // Hub's machine the run was not given, even one that listens.
+    use futures_util::{SinkExt as _, StreamExt as _};
+    use tokio_tungstenite::tungstenite::Message;
+    let mut stream = runner.connect(id, lease).await;
+    let hubs = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = hubs.local_addr().unwrap().port();
+    let mut open = 7u32.to_be_bytes().to_vec();
+    open.push(1);
+    open.extend_from_slice(&port.to_be_bytes());
+    stream.send(Message::Binary(open.into())).await.unwrap();
+    let answer = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Some(Ok(Message::Binary(frame))) = stream.next().await
+                && frame[..4] == 7u32.to_be_bytes()
+            {
+                break frame[4];
+            }
+        }
+    });
+    assert_eq!(answer.await.unwrap(), 4, "the stream is reset");
+    let reached = tokio::time::timeout(Duration::from_millis(300), hubs.accept()).await;
+    assert!(reached.is_err(), "nothing reached the port");
     entry
         .call("POST", "/scheduler/stop", json!({"force":true}))
         .await;
