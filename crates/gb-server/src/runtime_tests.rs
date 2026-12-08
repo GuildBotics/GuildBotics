@@ -856,10 +856,13 @@ async fn a_routine_command_runs_as_the_member_and_is_recorded_under_its_slot() {
         json!({"is_active":true,"routine_commands":["functions/talk_as hello"]}).to_string(),
     )
     .unwrap();
+    // The command runs in the member's microVM, which ends without a step.
+    guest(&entry, |_| vec![]);
     entry.call("POST", "/scheduler/start", json!({})).await;
-    until(|| !entry.turn.ran.lock().unwrap().is_empty()).await;
-    let (name, _, run_id) = entry.turn.ran.lock().unwrap()[0].clone();
-    assert_eq!(name, "functions/talk_as");
+    until(|| runs(&entry) == 1).await;
+    let run_id = RunStore::open(entry.workspace()).records().unwrap()[0]
+        .run_id
+        .clone();
     let record = finished(&entry, &run_id).await;
     assert_eq!(record.status, RunState::Succeeded);
     assert_eq!(record.source, "routine");
