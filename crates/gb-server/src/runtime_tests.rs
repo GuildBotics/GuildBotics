@@ -173,6 +173,25 @@ impl Entry {
     }
     /// Subscribes the member to the local chat's channel C1, starts the
     /// service, and asks the member there; returns the channel's file.
+    /// Writes the member's `member.yml`.
+    fn member(&self, config: Value) {
+        let path = "config/team/members/aiko/member.yml";
+        std::fs::write(
+            self.workspace().join(".guildbotics").join(path),
+            config.to_string(),
+        )
+        .unwrap();
+    }
+    /// Makes every member run's guest fail (not rate limited).
+    fn fails(&self) {
+        self.stand_in(Arc::new(|_| {
+            Box::pin(async {
+                let failure =
+                    json!({"failure":{"command":false,"type":"CommandError","message":"broke"}});
+                Ok(serde_json::from_value(failure).unwrap())
+            })
+        }));
+    }
     /// The member's chat reception state.
     fn chat_store(&self) -> crate::chat_state::Store {
         crate::chat_state::Store {
@@ -190,13 +209,7 @@ impl Entry {
     /// Starts the member subscribed to a local channel, where `before` was
     /// said and then the member is asked.
     async fn ask_in_local_chat_after(&self, before: &[Value]) -> std::path::PathBuf {
-        std::fs::write(
-            self.workspace()
-                .join(".guildbotics/config/team/members/aiko/member.yml"),
-            json!({"is_active":true,"message_channels":[{"name":"general","chat":{"channel_id":"C1"}}]})
-                .to_string(),
-        )
-        .unwrap();
+        self.member(json!({"is_active":true,"message_channels":[{"name":"general","chat":{"channel_id":"C1"}}]}));
         let (status, started) = self.call("POST", "/scheduler/start", json!({})).await;
         assert_eq!(status, StatusCode::OK, "{started}");
         let channel = self
@@ -741,14 +754,7 @@ async fn a_failed_chat_run_is_retried_later_without_telling_the_thread() {
         routine: false,
         ..Default::default()
     });
-    entry.stand_in(Arc::new(|_| {
-        Box::pin(async {
-            Ok(serde_json::from_value(
-                json!({"failure":{"command":false,"type":"CommandError","message":"broke"}}),
-            )
-            .unwrap())
-        })
-    }));
+    entry.fails();
     let channel = entry.ask_in_local_chat().await;
     let store = entry.chat_store();
     let pending = || store.pending("local", "aiko", "C1").unwrap();
@@ -777,13 +783,7 @@ async fn a_routine_command_runs_as_the_member_and_is_recorded_under_its_slot() {
         event_queue: false,
         ..Default::default()
     });
-    std::fs::write(
-        entry
-            .workspace()
-            .join(".guildbotics/config/team/members/aiko/member.yml"),
-        json!({"is_active":true,"routine_commands":["functions/talk_as hello"]}).to_string(),
-    )
-    .unwrap();
+    entry.member(json!({"is_active":true,"routine_commands":["functions/talk_as hello"]}));
     // The command runs in the member's microVM, which ends without a step.
     guest(&entry, |_| vec![]);
     entry.call("POST", "/scheduler/start", json!({})).await;
@@ -810,14 +810,9 @@ async fn a_routine_ticket_workflow_command_works_on_a_ready_ticket() {
         event_queue: false,
         ..Default::default()
     });
-    std::fs::write(
-        entry
-            .workspace()
-            .join(".guildbotics/config/team/members/aiko/member.yml"),
-        json!({"is_active":true,"routine_commands":["workflows/ticket_driven_workflow --quick"]})
-            .to_string(),
-    )
-    .unwrap();
+    entry.member(
+        json!({"is_active":true,"routine_commands":["workflows/ticket_driven_workflow --quick"]}),
+    );
     guest(&entry, ticket_steps);
     let ticket = ready_ticket(&entry, "Fix login").await;
     entry.call("POST", "/scheduler/start", json!({})).await;
@@ -844,21 +839,8 @@ async fn a_member_that_keeps_failing_stops_after_the_allowed_errors() {
         max_consecutive_errors: 1,
         ..Default::default()
     });
-    std::fs::write(
-        entry
-            .workspace()
-            .join(".guildbotics/config/team/members/aiko/member.yml"),
-        json!({"is_active":true,"routine_commands":["functions/talk_as hello"]}).to_string(),
-    )
-    .unwrap();
-    entry.stand_in(Arc::new(|_| {
-        Box::pin(async {
-            Ok(serde_json::from_value(
-                json!({"failure":{"command":false,"type":"CommandError","message":"broke"}}),
-            )
-            .unwrap())
-        })
-    }));
+    entry.member(json!({"is_active":true,"routine_commands":["functions/talk_as hello"]}));
+    entry.fails();
     entry.call("POST", "/scheduler/start", json!({})).await;
     let status = || async {
         entry.call("GET", "/scheduler/status", Value::Null).await.1["scheduler"].clone()
