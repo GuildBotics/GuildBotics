@@ -63,14 +63,6 @@ struct ManualTicket<'a> {
     cancellation: Option<&'a RunCancellation>,
     admitted: &'a (dyn Fn(&Trace) + Sync),
 }
-impl gb_observability::Failure for Refused {
-    fn error_type(&self) -> String {
-        match self {
-            Self::Admission(_) => "WorkRejectedError".into(),
-            Self::Dispatch(error) => error.error_type(),
-        }
-    }
-}
 
 impl Runtime {
     fn attributes(
@@ -499,13 +491,6 @@ impl Runtime {
         attempts: usize,
         manual: Option<ManualTicket<'_>>,
     ) -> Result<CommandReply, Refused> {
-        if invocation.person_id != self.person.person_id
-            || invocation.command != ticket_selector::COMMAND
-        {
-            return Err(Refused::Dispatch(DispatchFailure::InvalidCommand(
-                invocation.command,
-            )));
-        }
         slot = slot_identity(slot);
         slot.insert("ticket_url".into(), task.url.clone().unwrap_or_default());
         slot.insert(
