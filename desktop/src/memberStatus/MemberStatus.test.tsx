@@ -1,16 +1,8 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import {
-  getMemberStatus,
-  getTeam,
-  getTraceDetail,
-  type CliAgentUsageResponse,
-  type RuntimeActiveWork,
-  type TraceRecord,
-} from "../api/client";
-import { useMemberCliAgentUsage } from "../cliAgent";
-import { tickets, workspaces } from "../repository/api/endpoints";
+import type { CliAgentUsageResponse, RuntimeActiveWork, TraceRecord } from "../api/client";
+import { fakeApi, json } from "../test/http";
 import { card } from "../repository/__tests__/fixtures";
 import { runtimeStatus } from "../test/factories";
 import { renderWithProviders } from "../test/render";
@@ -25,26 +17,15 @@ import {
 } from "./status";
 import "../i18n";
 
-vi.mock("../api/client", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../api/client")>()),
-  getMemberStatus: vi.fn(),
-  getSchedulerStatus: vi.fn(async () => runtimeStatus()),
-  getTeam: vi.fn(),
-  getTraceDetail: vi.fn(),
-}));
-vi.mock("../cliAgent", () => ({
-  useMemberCliAgentLabel: () => "Codex",
-  useMemberCliAgentLastTurn: () => ({ model: longModel, effort: "high" }),
-  useMemberCliAgentUsage: vi.fn(() => null),
-}));
-vi.mock("../repository/api/endpoints", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../repository/api/endpoints")>();
-  return {
-    ...actual,
-    workspaces: { ...actual.workspaces, cards: vi.fn() },
-    tickets: { ...actual.tickets, pulls: vi.fn() },
-  };
-});
+const prefix = "/-/guildbotics/api";
+const toolRoutes = {
+  ["GET " + prefix + "/config/intelligences"]: json(200, {
+    cli_agent_mapping: { default: "cli_agents/codex/default.yml" },
+  }),
+  ["GET " + prefix + "/intelligences/agent-environment"]: json(200, {
+    tools: [{ name: "codex", label: "Codex", usage_supported: true }],
+  }),
+};
 
 const longModel = "model-with-a-name-that-does-not-fit-in-the-member-column".repeat(8);
 const old = "2026-12-02T12:00:00Z";
@@ -71,7 +52,10 @@ const pull = (number: number, title: string, state: "open" | "closed" = "open") 
 });
 
 function renderMemberUsage(usage: CliAgentUsageResponse) {
-  vi.mocked(useMemberCliAgentUsage).mockReturnValue(usage);
+  fakeApi({
+    ...toolRoutes,
+    ["GET " + prefix + "/intelligences/cli-agents/codex/usage"]: json(200, usage),
+  });
   renderWithProviders(
     <MemberCell
       member={{
@@ -108,7 +92,7 @@ describe("member status", () => {
       pull_requests: [pull(8, "Review the UI")],
     });
     const agents = ["aiko", "yuki", "reviewer", "chat", "manual", "mention", "human", "disabled"];
-    vi.mocked(getTeam).mockResolvedValue({
+    const team = {
       project: { language_code: "en" },
       members: agents.map((id) => ({
         person_id: id,
@@ -118,9 +102,9 @@ describe("member status", () => {
         person_type: id === "human" ? "human" : "agent",
       })),
       default_person_id: "aiko",
-    });
+    };
     const { pathname } = new URL(active.url);
-    vi.mocked(getMemberStatus).mockResolvedValue({
+    const memberStatus = {
       active_works: [
         run("t1", "aiko", { kind: "ticket", url: pathname, label: "#42", title: active.title }),
         {
@@ -153,34 +137,46 @@ describe("member status", () => {
       ],
       member_routines: [{ person_id: "yuki", last_routine_at: old }],
       rate_limits: { aiko: { retry_after_at: "", retry_after_text: "shortly" } },
-    });
+    };
     const traceOutput = "Full diff: " + "+ added line\n".repeat(200);
-    vi.mocked(getTraceDetail).mockImplementation(async (id) => ({
-      trace_id: id,
-      summary: null,
-      records: [
-        {
-          command: id === "t4" ? "workflows/example" : "repository/pr_inspect",
-          presentation: { label_fallback: "", message: traceOutput },
-        } as TraceRecord,
-      ],
-    }));
-    vi.mocked(tickets.pulls).mockResolvedValue({
-      items: [pull(9, "Related to the question")],
-      complete: true,
-    });
-    vi.mocked(workspaces.cards).mockResolvedValue({
-      items: [
-        { ...active, interactive_ancestor: followup },
-        followup,
-        owned,
-        reviewed,
-        ...["46", "47", "48", "49"].map((key) =>
-          card(key, "in_progress", { assignee: assignee("aiko") }),
-        ),
-      ],
-      complete: true,
-    });
+    const routes: Parameters<typeof fakeApi>[0] = {
+      ...toolRoutes,
+      ["GET " + prefix + "/team"]: json(200, team),
+      ["GET " + prefix + "/scheduler/status"]: json(200, runtimeStatus()),
+      ["GET " + prefix + "/members/status"]: json(200, memberStatus),
+      ["GET " + prefix + "/intelligences/cli-agents/last-turns"]: json(200, [
+        { person_id: "aiko", agent: "codex", model: longModel, effort: "high" },
+      ]),
+      "GET /api/v1/repos/acme/demo/tickets/12/pulls": json(200, {
+        items: [pull(9, "Related to the question")],
+        next_cursor: null,
+      }),
+      "GET /api/v1/workspaces/acme/board/cards": json(200, {
+        items: [
+          { ...active, interactive_ancestor: followup },
+          followup,
+          owned,
+          reviewed,
+          ...["46", "47", "48", "49"].map((key) =>
+            card(key, "in_progress", { assignee: assignee("aiko") }),
+          ),
+        ],
+        next_cursor: null,
+      }),
+    };
+    for (const work of memberStatus.active_works) {
+      routes["GET " + prefix + "/diagnostics/traces/" + work.id] = json(200, {
+        trace_id: work.id,
+        summary: null,
+        records: [
+          {
+            command: work.id === "t4" ? "workflows/example" : "repository/pr_inspect",
+            presentation: { label_fallback: "", message: traceOutput },
+          } as TraceRecord,
+        ],
+      });
+    }
+    const api = fakeApi(routes);
     renderWithProviders(<MemberStatusPage workspace="acme" />, {
       router: "memory",
       initialPath: "/workspaces/acme/members",
@@ -212,7 +208,7 @@ describe("member status", () => {
       "/workspaces/acme/diagnostics?tab=executions&trace_id=t1",
     );
     expect(table).not.toHaveTextContent("Full diff:");
-    expect(within(row(/^aiko/)).getByText(longModel, { exact: false })).toHaveAttribute(
+    expect(await within(row(/^aiko/)).findByText(longModel, { exact: false })).toHaveAttribute(
       "data-truncate",
       "end",
     );
@@ -242,7 +238,11 @@ describe("member status", () => {
     ).toBeVisible();
     expect(within(table).queryByRole("rowheader", { name: /human|disabled/ })).toBeNull();
     expect(table).not.toHaveTextContent("Confirm layout");
-    expect(workspaces.cards).toHaveBeenCalledWith("acme", "open", "in_progress");
+    expect(
+      api
+        .calls("GET", "/api/v1/workspaces/acme/board/cards")
+        .map(({ search }) => Object.fromEntries(new URLSearchParams(search))),
+    ).toContainEqual({ state: "open", lane: "in_progress", comments: "none", limit: "100" });
   });
 
   it("shows the highest usage in the row and every period in member details", async () => {
@@ -251,35 +251,33 @@ describe("member status", () => {
       ["weekly", "", 10080, 70],
       ["model", "Fable", 10080, 100],
     ] as const;
-    try {
-      renderMemberUsage({
-        check: null,
-        refreshing: false,
-        usage: {
-          agent: "fixture",
-          checked_at: old,
-          limit_reached: true,
-          windows: windows.map(([window, label, window_minutes, used_percent]) => ({
-            window,
-            label,
-            window_minutes,
-            used_percent,
-            resets_at: "2026-12-08T12:00:00Z",
-          })),
-        },
-      });
-      const row = within(screen.getByRole("row"));
-      expect(row.getAllByRole("meter")).toHaveLength(1);
-      expect(row.getByRole("meter", { name: "1w Fable 100%" })).toHaveAttribute("tabindex", "0");
-      expect(row.getByText(/^Rate limited/)).toHaveClass("mantine-Badge-label");
-      await userEvent.click(row.getByRole("button", { name: "Sample" }));
-      const details = within(screen.getAllByRole("row")[1]);
-      expect(
-        details.getAllByRole("meter").map((meter) => meter.getAttribute("aria-label")),
-      ).toEqual(["5h 20%", "1w 70%", "1w Fable 100%"]);
-    } finally {
-      vi.mocked(useMemberCliAgentUsage).mockReturnValue(null);
-    }
+    renderMemberUsage({
+      check: null,
+      refreshing: false,
+      usage: {
+        agent: "fixture",
+        checked_at: old,
+        limit_reached: true,
+        windows: windows.map(([window, label, window_minutes, used_percent]) => ({
+          window,
+          label,
+          window_minutes,
+          used_percent,
+          resets_at: "2026-12-08T12:00:00Z",
+        })),
+      },
+    });
+    const row = within(screen.getByRole("row"));
+    expect(await row.findAllByRole("meter")).toHaveLength(1);
+    expect(row.getByRole("meter", { name: "1w Fable 100%" })).toHaveAttribute("tabindex", "0");
+    expect(row.getByText(/^Rate limited/)).toHaveClass("mantine-Badge-label");
+    await userEvent.click(row.getByRole("button", { name: "Sample" }));
+    const details = within(screen.getAllByRole("row")[1]);
+    expect(details.getAllByRole("meter").map((meter) => meter.getAttribute("aria-label"))).toEqual([
+      "5h 20%",
+      "1w 70%",
+      "1w Fable 100%",
+    ]);
   });
 
   const resetUsage = {
@@ -322,47 +320,38 @@ describe("member status", () => {
   it("summarizes available resets in the row and shows the ordered details on expansion", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(old));
-    try {
-      renderMemberUsage(resetUsage);
-      const row = within(screen.getByRole("row"));
-      expect(row.getByText("4 usage limit resets")).toBeVisible();
-      expect(row.queryByText("Plan credit")).toBeNull();
-      await userEvent.click(row.getByRole("button", { name: "Sample" }));
+    renderMemberUsage(resetUsage);
+    const row = within(screen.getByRole("row"));
+    expect(await row.findByText("4 usage limit resets")).toBeVisible();
+    expect(row.queryByText("Plan credit")).toBeNull();
+    await userEvent.click(row.getByRole("button", { name: "Sample" }));
 
-      const items = screen.getAllByRole("listitem");
-      const [early, later, noExpiry] = items;
-      expect(items).toHaveLength(3);
-      expect(early).toHaveTextContent("Plan creditGranted with the planExpires");
-      expect(early.querySelector("time")).toHaveAttribute("datetime", "2026-12-02T13:00:00Z");
-      expect(later).toHaveTextContent("Codex usage limit resetExpires");
-      expect(later.querySelector("time")).toHaveAttribute("datetime", "2027-01-10T13:00:00Z");
-      expect(noExpiry).toHaveTextContent("Usage limit resetNo expiration");
-      expect(screen.getByText("1 more")).toBeVisible();
-      expect(early.className).toBe(later.className);
-      expect(early.querySelector("time")?.parentElement?.className).toBe(
-        later.querySelector("time")?.parentElement?.className,
-      );
-      expect(screen.queryByRole("button", { name: /reset|redeem/i })).toBeNull();
-    } finally {
-      vi.useRealTimers();
-      vi.mocked(useMemberCliAgentUsage).mockReturnValue(null);
-    }
+    const items = screen.getAllByRole("listitem");
+    const [early, later, noExpiry] = items;
+    expect(items).toHaveLength(3);
+    expect(early).toHaveTextContent("Plan creditGranted with the planExpires");
+    expect(early.querySelector("time")).toHaveAttribute("datetime", "2026-12-02T13:00:00Z");
+    expect(later).toHaveTextContent("Codex usage limit resetExpires");
+    expect(later.querySelector("time")).toHaveAttribute("datetime", "2027-01-10T13:00:00Z");
+    expect(noExpiry).toHaveTextContent("Usage limit resetNo expiration");
+    expect(screen.getByText("1 more")).toBeVisible();
+    expect(early.className).toBe(later.className);
+    expect(early.querySelector("time")?.parentElement?.className).toBe(
+      later.querySelector("time")?.parentElement?.className,
+    );
+    expect(screen.queryByRole("button", { name: /reset|redeem/i })).toBeNull();
   });
 
   it("keeps the count visible when no individual reset details were returned", async () => {
-    try {
-      renderMemberUsage({
-        ...resetUsage,
-        usage: { ...resetUsage.usage, reset_credits: { available_count: 3, credits: [] } },
-      });
-      expect(screen.getByText("3 usage limit resets")).toBeVisible();
-      await userEvent.click(screen.getByRole("button", { name: "Sample" }));
-      expect(screen.getByRole("heading", { name: "Usage limit resets" })).toBeVisible();
-      expect(screen.getByText("3 more")).toBeVisible();
-      expect(screen.queryByRole("listitem")).toBeNull();
-    } finally {
-      vi.mocked(useMemberCliAgentUsage).mockReturnValue(null);
-    }
+    renderMemberUsage({
+      ...resetUsage,
+      usage: { ...resetUsage.usage, reset_credits: { available_count: 3, credits: [] } },
+    });
+    expect(await screen.findByText("3 usage limit resets")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Sample" }));
+    expect(screen.getByRole("heading", { name: "Usage limit resets" })).toBeVisible();
+    expect(screen.getByText("3 more")).toBeVisible();
+    expect(screen.queryByRole("listitem")).toBeNull();
   });
 
   it.each([
@@ -382,14 +371,10 @@ describe("member status", () => {
   ] satisfies [string, CliAgentUsageResponse["usage"], CliAgentUsageResponse["check"]][])(
     "omits resets for %s",
     async (_label, usage, check) => {
-      try {
-        renderMemberUsage({ ...resetUsage, usage, check });
-        await userEvent.click(screen.getByRole("button", { name: "Sample" }));
-        expect(screen.queryByText(/usage limit reset/i)).toBeNull();
-        expect(screen.queryByText("Plan credit")).toBeNull();
-      } finally {
-        vi.mocked(useMemberCliAgentUsage).mockReturnValue(null);
-      }
+      renderMemberUsage({ ...resetUsage, usage, check });
+      await userEvent.click(screen.getByRole("button", { name: "Sample" }));
+      expect(screen.queryByText(/usage limit reset/i)).toBeNull();
+      expect(screen.queryByText("Plan credit")).toBeNull();
     },
   );
 

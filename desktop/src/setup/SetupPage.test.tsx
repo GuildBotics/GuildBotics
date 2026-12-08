@@ -6,35 +6,12 @@ import { Link } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  addMemberConfig,
   ApiRequestError,
-  buildAgentEnvironment,
-  deleteIdentity,
-  deleteMemberConfig,
-  getCommandOptions,
-  getRoutineCommandOptions,
-  getConfigStatus,
-  getIntelligenceConfig,
-  getCliAgentLastTurns,
-  getInferenceFailures,
-  saveDecisionCredential,
-  getMemberConfig,
-  getAgentEnvironmentStatus,
-  getProjectConfig,
-  getProviders,
-  getRoleOptions,
-  getTeam,
-  listIdentities,
-  importAvatarFromProvider,
-  initConfig,
-  runScenarioDiagnostics,
-  setWorkspace,
-  stopScheduler,
-  updateDefaultPerson,
-  updateIntelligenceConfig,
-  updateMemberConfig,
-  updateProjectConfig,
   type CommandOption,
+  type ProjectConfigUpdateRequest,
+  type MemberConfigUpdateRequest,
+  type MemberSetupRequest,
+  type IntelligenceConfigUpdateRequest,
   type ConfigStatus,
   type ProjectConfig,
   type IntelligenceConfig,
@@ -46,14 +23,14 @@ import {
 } from "../api/client";
 import { type AgentEnvironmentStatusResponse } from "../api/client";
 import i18n from "../i18n";
-import { apiError, fakeApi, json, ME, SESSION } from "../repository/test/fakeApi";
+import { apiError, fakeApi, json, ME, SESSION, type Recorded } from "../repository/test/fakeApi";
 import { fill } from "../test/fill";
 import {
   configStatus as baseConfigStatus,
   projectConfig as baseProjectConfig,
+  runtimeStatus,
 } from "../test/factories";
 import { renderWithProviders } from "../test/render";
-import { verifySlackTokens } from "./providers/slack/api";
 import {
   type ScheduledCommandDraft,
   SetupPage,
@@ -71,70 +48,157 @@ import {
   parseCron,
   quoteCommandArg,
   splitCommandLine,
-  toIntelligenceUpdatePayload,
   toProjectSetupRequest,
   toProjectUpdateRequest,
 } from "./SetupPage";
 import "../i18n";
 
 const t = i18n.getFixedT("en");
-vi.mock("../api/client", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../api/client")>();
+const apiRoot = "/-/guildbotics/api";
+const paths = {
+  selectWorkspace: "POST " + apiRoot + "/workspace",
+  decisionOptions: "GET " + apiRoot + "/intelligences/decisions/options",
+  build: "POST " + apiRoot + "/intelligences/agent-environment/build",
+  images: "GET " + apiRoot + "/intelligences/agent-environment/images",
+  saveDecision: "POST " + apiRoot + "/intelligences/decisions/credential",
+  addMember: "POST " + apiRoot + "/config/members",
+  workspaces: "GET " + apiRoot + "/device/workspaces",
+  health: "GET " + apiRoot + "/health",
+  removeMember: "DELETE " + apiRoot + "/config/members/",
+  removeIdentity: "DELETE " + apiRoot + "/identities/",
+  identities: "GET " + apiRoot + "/identities",
+  models: "GET " + apiRoot + "/intelligences/model-providers",
+  commands: "GET " + apiRoot + "/commands/options",
+  routines: "GET " + apiRoot + "/commands/routine-options",
+  config: "GET " + apiRoot + "/config/status",
+  lastTurns: "GET " + apiRoot + "/intelligences/cli-agents/last-turns",
+  inferenceFailures: "GET " + apiRoot + "/intelligences/inference-failures",
+  intelligences: "GET " + apiRoot + "/config/intelligences",
+  member: "GET " + apiRoot + "/config/members/",
+  environment: "GET " + apiRoot + "/intelligences/agent-environment",
+  project: "GET " + apiRoot + "/config/project",
+  providers: "GET " + apiRoot + "/config/providers",
+  avatar: "POST " + apiRoot + "/config/members/",
+  roles: "GET " + apiRoot + "/config/roles",
+  team: "GET " + apiRoot + "/team",
+  init: "POST " + apiRoot + "/config/init",
+  diagnostics: "POST " + apiRoot + "/diagnostics/scenario",
+  stop: "POST " + apiRoot + "/scheduler/stop",
+  saveDefaultPerson: "PUT " + apiRoot + "/config/project/default-person",
+  saveIntelligences: "PUT " + apiRoot + "/config/intelligences",
+  saveMember: "PUT " + apiRoot + "/config/members/",
+  saveProject: "PUT " + apiRoot + "/config/project",
+  startSlack: "POST " + apiRoot + "/config/providers/slack/app-registrations",
+  verifySlack: "POST " + apiRoot + "/config/providers/slack/verify-tokens",
+  gitConfig: "POST " + apiRoot + "/config/providers/branvil/git_config",
+};
+
+let routes: Parameters<typeof fakeApi>[0];
+let http: ReturnType<typeof fakeApi>;
+type Reply = ReturnType<typeof json>;
+
+function matchesRoute({ method, path }: Recorded, route: string) {
+  const key = method + " " + path;
+  return route.endsWith("/") ? key.startsWith(route) : key === route;
+}
+
+function requests(route: string) {
+  return http.requests.filter((request) => matchesRoute(request, route));
+}
+
+function writes<T>(route: string) {
+  return requests(route).map(({ body }) => body as T);
+}
+
+function answerOnce(
+  route: string,
+  ...answers: Array<Reply | ((request: Recorded) => Reply | Promise<Reply>)>
+) {
+  const fallback = routes[route];
+  routes[route] = (request) => {
+    const answer = answers.shift()!;
+    if (!answers.length) routes[route] = fallback;
+    return typeof answer === "function" ? answer(request) : answer;
+  };
+}
+
+function refusal(error: Error) {
+  if (error instanceof ApiRequestError) {
+    const status = error.code === "not_found" ? 404 : 409;
+    return json(status, { code: error.code, message: error.message, context: error.context });
+  }
+  return json(500, { code: "test_error", message: error.message });
+}
+
+function defaultTeam() {
   return {
-    ...actual,
-    setWorkspace: vi.fn(async () => configStatus()),
-    getDecisionOptions: vi.fn(async () => ({ credential_present: true })),
-    buildAgentEnvironment: vi.fn(async () => environmentStatus()),
-    getAgentEnvironmentImages: vi.fn(async () => ({
+    project: { name: "Demo", language_code: "en", language_name: "English" },
+    default_person_id: "",
+    members: [{ person_id: "alice", name: "Alice", is_active: true, roles: ["product"] }],
+  };
+}
+
+const CODE_HOST_GIT_CONFIG =
+  '[credential "http://127.0.0.1:8866"]\n\thelper = "!guildbotics git-credential"';
+
+beforeEach(() => {
+  localStorage.clear();
+  routes = {
+    [paths.selectWorkspace]: json(200, configStatus()),
+    [paths.decisionOptions]: json(200, { credential_present: true }),
+    [paths.build]: json(200, environmentStatus()),
+    [paths.images]: json(200, {
       architecture: "arm64",
       images: [],
       problem: "",
-    })),
-    saveDecisionCredential: vi.fn(async () => {}),
-    addMemberConfig: vi.fn(async () => configWriteResponse()),
-    getRegisteredWorkspaces: vi.fn(async () => ["/workspace", "/other-workspace"]),
-    getServerMachineName: vi.fn(async () => "studio"),
-    deleteMemberConfig: vi.fn(async () => configWriteResponse()),
-    deleteIdentity: vi.fn(async () => configWriteResponse()),
-    listIdentities: vi.fn(async () => []),
-    getLlmProviders: vi.fn(async () => [
-      {
-        provider: "openai",
-        label: "OpenAI",
-        order: 10,
-        api_key_env: "OPENAI_API_KEY",
-        model_class: "OpenAIModel",
-        parameters: { id: "gpt-5-mini" },
-        effort: {},
-      },
-      {
-        provider: "gemini",
-        label: "Google Gemini",
-        order: 20,
-        api_key_env: "GOOGLE_API_KEY",
-        model_class: "GeminiModel",
-        parameters: { id: "gemini-3-flash" },
-        effort: {},
-      },
-      {
-        provider: "anthropic",
-        label: "Anthropic Claude",
-        order: 30,
-        api_key_env: "ANTHROPIC_API_KEY",
-        model_class: "ClaudeModel",
-        parameters: { id: "claude-haiku" },
-        effort: {},
-      },
-    ]),
-    getCommandOptions: vi.fn(async () => ({ options: [] })),
-    getRoutineCommandOptions: vi.fn(async () => ({
+    }),
+    [paths.saveDecision]: json(200, {}),
+    [paths.addMember]: json(200, configWriteResponse()),
+    [paths.workspaces]: json(200, ["/workspace", "/other-workspace"]),
+    [paths.health]: json(200, { machine_name: "studio" }),
+    [paths.removeMember]: json(200, configWriteResponse()),
+    [paths.removeIdentity]: json(200, configWriteResponse()),
+    [paths.identities]: json(200, []),
+    [paths.models]: json(200, {
+      providers: [
+        {
+          provider: "openai",
+          label: "OpenAI",
+          order: 10,
+          api_key_env: "OPENAI_API_KEY",
+          model_class: "OpenAIModel",
+          parameters: { id: "gpt-5-mini" },
+          effort: {},
+        },
+        {
+          provider: "gemini",
+          label: "Google Gemini",
+          order: 20,
+          api_key_env: "GOOGLE_API_KEY",
+          model_class: "GeminiModel",
+          parameters: { id: "gemini-3-flash" },
+          effort: {},
+        },
+        {
+          provider: "anthropic",
+          label: "Anthropic Claude",
+          order: 30,
+          api_key_env: "ANTHROPIC_API_KEY",
+          model_class: "ClaudeModel",
+          parameters: { id: "claude-haiku" },
+          effort: {},
+        },
+      ],
+    }),
+    [paths.commands]: json(200, { options: [] }),
+    [paths.routines]: json(200, {
       options: [],
       default_command: "workflows/ticket_driven_workflow",
-    })),
-    getConfigStatus: vi.fn(async () => configStatus({ project_file_exists: true })),
-    getCliAgentLastTurns: vi.fn(async () => []),
-    getInferenceFailures: vi.fn(async () => ({ llm: {}, jev: null })),
-    getIntelligenceConfig: vi.fn(async () => ({
+    }),
+    [paths.config]: json(200, configStatus({ project_file_exists: true })),
+    [paths.lastTurns]: json(200, []),
+    [paths.inferenceFailures]: json(200, { llm: {}, jev: null }),
+    [paths.intelligences]: json(200, {
       config_dir: "/workspace/.guildbotics/config",
       revisions: {},
       person_id: null,
@@ -177,9 +241,10 @@ vi.mock("../api/client", async (importOriginal) => {
       },
       filesystem_grants: { documents: [] },
       local_grants: { paths: [], deny: [] },
-    })),
-    getMemberConfig: vi.fn(async () => memberConfig()),
-    getAgentEnvironmentStatus: vi.fn(async () =>
+    }),
+    [paths.member]: json(200, memberConfig()),
+    [paths.environment]: json(
+      200,
       environmentStatus({
         tools: [
           {
@@ -211,97 +276,32 @@ vi.mock("../api/client", async (importOriginal) => {
         ],
       }),
     ),
-    getProjectConfig: vi.fn(async () => projectConfig({ description: "Demo project" })),
-    getProviders: vi.fn(async () => PROVIDERS),
-    importAvatarFromProvider: vi.fn(async () => ({ avatar_timestamp: 2 })),
-    getRoleOptions: vi.fn(async () => ({
+    [paths.project]: json(200, projectConfig({ description: "Demo project" })),
+    [paths.providers]: json(200, PROVIDERS),
+    [paths.avatar]: json(200, { avatar_timestamp: 2 }),
+    [paths.roles]: json(200, {
       roles: [{ role_id: "product", summary: "Product", description: "" }],
-    })),
-    getTeam: vi.fn(async () => ({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
-      default_person_id: "",
-      members: [{ person_id: "alice", name: "Alice", is_active: true, roles: ["product"] }],
-    })),
-    initConfig: vi.fn(async () => configWriteResponse()),
-    runScenarioDiagnostics: vi.fn(async () => ({
+    }),
+    [paths.team]: json(200, defaultTeam()),
+    [paths.init]: json(200, configWriteResponse()),
+    [paths.diagnostics]: json(200, {
       ok: true,
       active_members: ["alice"],
       checks: [],
       warnings: [],
       errors: [],
-    })),
-    stopScheduler: vi.fn(async () => ({
-      scheduler: {
-        target: "scheduler",
-        state: "stopped",
-        running: false,
-        started_at: null,
-        stopped_at: null,
-        error: null,
-        routine_commands: [],
-        max_consecutive_errors: null,
-        routine_interval_minutes: null,
-        active_member_count: null,
-        worker_count: null,
-        scheduled_source_enabled: null,
-        routine_source_enabled: null,
-        event_queue_source_enabled: null,
-        subscription_count: null,
-        listener_count: null,
-        cycle_count: null,
-        cycle_failure_count: null,
-        events_drained_count: null,
-        events_auth_failed_count: null,
-        events_auth_failed_persons: [],
-        events_missing_credential_count: 0,
-        events_missing_credential_persons: [],
-        member_routines: [],
-      },
-      events: {
-        target: "events",
-        state: "stopped",
-        running: false,
-        started_at: null,
-        stopped_at: null,
-        error: null,
-        routine_commands: [],
-        max_consecutive_errors: null,
-        routine_interval_minutes: null,
-        active_member_count: null,
-        worker_count: null,
-        scheduled_source_enabled: null,
-        routine_source_enabled: null,
-        event_queue_source_enabled: null,
-        subscription_count: null,
-        listener_count: null,
-        cycle_count: null,
-        cycle_failure_count: null,
-        events_drained_count: null,
-        events_auth_failed_count: null,
-        events_auth_failed_persons: [],
-        events_missing_credential_count: 0,
-        events_missing_credential_persons: [],
-        member_routines: [],
-      },
-      active_works: [],
-    })),
-    updateDefaultPerson: vi.fn(async () => configWriteResponse()),
-    updateIntelligenceConfig: vi.fn(async () => configWriteResponse()),
-    updateMemberConfig: vi.fn(async () => configWriteResponse()),
-    updateProjectConfig: vi.fn(async () => configWriteResponse()),
-  };
-});
-
-vi.mock("./providers/slack/api", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./providers/slack/api")>();
-  return {
-    ...actual,
-    startSlackAppRegistration: vi.fn(async () => ({
+    }),
+    [paths.stop]: json(200, runtimeStatus()),
+    [paths.saveDefaultPerson]: json(200, configWriteResponse()),
+    [paths.saveIntelligences]: json(200, configWriteResponse()),
+    [paths.saveMember]: json(200, configWriteResponse()),
+    [paths.saveProject]: json(200, configWriteResponse()),
+    [paths.startSlack]: json(200, {
       app_name: "alice",
       registration_url: "https://api.slack.com/apps?new_app=1&manifest_json=%7B%7D",
       app_directory_url: "https://api.slack.com/apps",
-    })),
-    verifySlackTokens: vi.fn(async () => ({
+    }),
+    [paths.verifySlack]: json(200, {
       bot_ok: true,
       bot_user_id: "U0BOT",
       bot_display_name: "alice-bot",
@@ -315,23 +315,18 @@ vi.mock("./providers/slack/api", async (importOriginal) => {
       app_token_error: "",
       app_token_source: "input",
       channels: [],
-    })),
+    }),
+    [paths.gitConfig]: json(200, { git_config: CODE_HOST_GIT_CONFIG }),
   };
-});
-const CODE_HOST_GIT_CONFIG = vi.hoisted(
-  () => '[credential "http://127.0.0.1:8866"]\n\thelper = "!guildbotics git-credential"',
-);
-vi.mock("./providers/branvil/api", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./providers/branvil/api")>();
-  return {
-    ...actual,
-    getGitConfig: vi.fn(async () => ({ git_config: CODE_HOST_GIT_CONFIG })),
-  };
-});
-vi.mock("../openExternal", () => ({ openExternal: vi.fn(async () => {}) }));
-
-beforeEach(() => {
-  localStorage.clear();
+  const memberRoutes = [
+    paths.member,
+    paths.saveMember,
+    paths.removeMember,
+    paths.removeIdentity,
+    paths.avatar,
+  ];
+  http = fakeApi(routes, (request) => memberRoutes.find((route) => matchesRoute(request, route)));
+  vi.spyOn(window, "open").mockReturnValue(null);
 });
 
 afterEach(() => {
@@ -351,10 +346,10 @@ function userOnFakeClock() {
 
 describe("SetupPage", () => {
   it("opens the requested member and provider account tab from a deep link", async () => {
-    vi.mocked(getProjectConfig).mockResolvedValue(projectConfig({ services: CODE_HOST_AND_SLACK }));
+    routes[paths.project] = json(200, projectConfig({ services: CODE_HOST_AND_SLACK }));
     renderSetupPage("/setup?section=members&person_id=alice&tab=slack");
 
-    await waitFor(() => expect(vi.mocked(getMemberConfig).mock.calls[0]?.[0]).toBe("alice"));
+    await waitFor(() => expect(requests(paths.member)[0]?.path.split("/").at(-1)).toBe("alice"));
     expect(
       await screen.findByText(t("setup.members.editingBadge", { id: "alice" })),
     ).toBeInTheDocument();
@@ -367,7 +362,7 @@ describe("SetupPage", () => {
   it("opens a member's AI CLI slot from a sandbox alert link", async () => {
     renderSetupPage("/setup?section=members&person_id=alice&tab=intelligence&slot=default");
 
-    await waitFor(() => expect(vi.mocked(getMemberConfig).mock.calls[0]?.[0]).toBe("alice"));
+    await waitFor(() => expect(requests(paths.member)[0]?.path.split("/").at(-1)).toBe("alice"));
     expect(screen.getByRole("tab", { name: t("setup.members.tabs.intelligence") })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -378,7 +373,7 @@ describe("SetupPage", () => {
   });
 
   it("opens the device access settings from an environment alert link", async () => {
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(teamIntelligenceConfig());
+    routes[paths.intelligences] = json(200, teamIntelligenceConfig());
     renderSetupPage("/setup?section=environment&focus=grants-device");
 
     expect(
@@ -388,7 +383,7 @@ describe("SetupPage", () => {
   });
 
   it("groups shared settings before local status, login, and directories", async () => {
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(teamIntelligenceConfig());
+    routes[paths.intelligences] = json(200, teamIntelligenceConfig());
     renderSetupPage("/setup?section=environment");
 
     const shared = await screen.findByRole("region", {
@@ -413,7 +408,7 @@ describe("SetupPage", () => {
 
   it("links each AI CLI tool to its own login row and back to its settings", async () => {
     const user = userEvent.setup();
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(teamIntelligenceConfig());
+    routes[paths.intelligences] = json(200, teamIntelligenceConfig());
     renderSetupPage("/setup?section=intelligence");
 
     const link = (tool: string) =>
@@ -449,8 +444,8 @@ describe("SetupPage", () => {
     ],
   ])("shows the localized save failure near Save and retains the draft", async (error, message) => {
     const user = userEvent.setup();
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(teamIntelligenceConfig());
-    vi.mocked(updateIntelligenceConfig).mockRejectedValueOnce(error);
+    routes[paths.intelligences] = json(200, teamIntelligenceConfig());
+    answerOnce(paths.saveIntelligences, refusal(error));
     renderSetupPage("/setup?section=environment");
 
     const memory = await screen.findByRole("textbox", {
@@ -467,8 +462,8 @@ describe("SetupPage", () => {
   });
 
   it("shows on each provider why its key was refused until a call succeeds", async () => {
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(teamIntelligenceConfig());
-    vi.mocked(getInferenceFailures).mockResolvedValue({
+    routes[paths.intelligences] = json(200, teamIntelligenceConfig());
+    routes[paths.inferenceFailures] = json(200, {
       llm: {
         openai: { category: "credit", timestamp: "2026-10-08T10:00:00Z" },
         anthropic: { category: "rate_limit", timestamp: "2026-10-08T11:00:00Z" },
@@ -502,7 +497,7 @@ describe("SetupPage", () => {
 
   it("keeps environment controls out of the intelligence advanced settings", async () => {
     const user = userEvent.setup();
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(teamIntelligenceConfig());
+    routes[paths.intelligences] = json(200, teamIntelligenceConfig());
     renderSetupPage("/setup?section=intelligence");
 
     await user.click(await screen.findByRole("button", { name: t("setup.intelligence.advanced") }));
@@ -516,7 +511,8 @@ describe("SetupPage", () => {
 
   it("saves only environment settings against the revisions that were loaded", async () => {
     const user = userEvent.setup();
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(
+    routes[paths.intelligences] = json(
+      200,
       teamIntelligenceConfig({ revisions: { "intelligences/agent_environment.yml": "env-1" } }),
     );
     renderSetupPage("/setup?section=environment");
@@ -528,8 +524,8 @@ describe("SetupPage", () => {
     await fill(user, memory, "8192");
     await saveSection(user);
 
-    await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalledTimes(1));
-    const body = vi.mocked(updateIntelligenceConfig).mock.calls[0][0];
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
+    const body = writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0];
     expect(body).toMatchObject({
       expected_revisions: { "intelligences/agent_environment.yml": "env-1" },
       agent_environment: { resources: { memory_mib: 8192, cpus: 2 } },
@@ -543,12 +539,12 @@ describe("SetupPage", () => {
 
   it("keeps snapshot build as an immediate device action outside Save", async () => {
     const user = userEvent.setup();
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(teamIntelligenceConfig());
+    routes[paths.intelligences] = json(200, teamIntelligenceConfig());
     const missing = environmentStatus({
       snapshot: { state: "missing", name: "guildbotics-new", detail: "", output: [] },
     });
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(missing);
-    vi.mocked(buildAgentEnvironment).mockResolvedValue({
+    routes[paths.environment] = json(200, missing);
+    routes[paths.build] = json(200, {
       ...missing,
       snapshot: { state: "building", name: "guildbotics-new", detail: "", output: [] },
     });
@@ -558,8 +554,8 @@ describe("SetupPage", () => {
       await screen.findByRole("button", { name: t("setup.intelligence.environment.build") }),
     );
 
-    await waitFor(() => expect(buildAgentEnvironment).toHaveBeenCalledTimes(1));
-    expect(updateIntelligenceConfig).not.toHaveBeenCalled();
+    await waitFor(() => expect(requests(paths.build)).toHaveLength(1));
+    expect(requests(paths.saveIntelligences)).toHaveLength(0);
   });
 
   it("puts the integrations before the members whose accounts follow them", async () => {
@@ -591,20 +587,24 @@ describe("SetupPage", () => {
 
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
 
-    vi.mocked(getConfigStatus).mockResolvedValueOnce(
-      configStatus({
-        cwd: "/empty-workspace",
-        workspace: "/empty-workspace",
-        config_dir: "/empty-workspace/.guildbotics/config",
-        project_file_exists: false,
-      }),
+    answerOnce(
+      paths.config,
+      json(
+        200,
+        configStatus({
+          cwd: "/empty-workspace",
+          workspace: "/empty-workspace",
+          config_dir: "/empty-workspace/.guildbotics/config",
+          project_file_exists: false,
+        }),
+      ),
     );
-    vi.mocked(getTeam).mockRejectedValueOnce(new Error("project config missing"));
+    answerOnce(paths.team, refusal(new Error("project config missing")));
 
     await openWorkspace(user, "/empty-workspace");
 
     await waitFor(() =>
-      expect(setWorkspace).toHaveBeenCalledWith({ workspace_dir: "/empty-workspace" }),
+      expect(writes(paths.selectWorkspace)).toContainEqual({ workspace_dir: "/empty-workspace" }),
     );
     expect(await screen.findByRole("heading", { name: "First setup" })).toBeInTheDocument();
     expect(screen.getByText("Input progress: 1 of 4 sections completed")).toBeInTheDocument();
@@ -623,12 +623,14 @@ describe("SetupPage", () => {
     await user.clear(field);
     await user.type(field, "/srv/demo");
     // A partial path is never opened as a workspace.
-    expect(setWorkspace).not.toHaveBeenCalled();
+    expect(requests(paths.selectWorkspace)).toHaveLength(0);
 
     await user.keyboard("{Enter}");
 
-    await waitFor(() => expect(setWorkspace).toHaveBeenCalledWith({ workspace_dir: "/srv/demo" }));
-    expect(setWorkspace).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(writes(paths.selectWorkspace)).toContainEqual({ workspace_dir: "/srv/demo" }),
+    );
+    expect(requests(paths.selectWorkspace)).toHaveLength(1);
   });
 
   it("switches to a registered workspace picked from the list", async () => {
@@ -642,7 +644,7 @@ describe("SetupPage", () => {
     await user.click(await screen.findByRole("menuitem", { name: "/other-workspace" }));
 
     await waitFor(() =>
-      expect(setWorkspace).toHaveBeenCalledWith({ workspace_dir: "/other-workspace" }),
+      expect(writes(paths.selectWorkspace)).toContainEqual({ workspace_dir: "/other-workspace" }),
     );
   });
 
@@ -664,9 +666,10 @@ describe("SetupPage", () => {
 
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
     // The configured workspace has a stored OpenAI key.
-    await waitFor(() => expect(getProjectConfig).toHaveBeenCalled());
+    await waitFor(() => expect(requests(paths.project)).not.toHaveLength(0));
 
-    vi.mocked(getConfigStatus).mockResolvedValue(
+    routes[paths.config] = json(
+      200,
       configStatus({
         cwd: "/empty-workspace",
         workspace: "/empty-workspace",
@@ -674,7 +677,7 @@ describe("SetupPage", () => {
         project_file_exists: false,
       }),
     );
-    vi.mocked(getTeam).mockRejectedValue(new Error("project config missing"));
+    routes[paths.team] = refusal(new Error("project config missing"));
 
     await openWorkspace(user, "/empty-workspace");
 
@@ -691,8 +694,8 @@ describe("SetupPage", () => {
 
   it("completes the LLM section in first setup once the selected provider key is typed", async () => {
     const user = userEvent.setup();
-    vi.mocked(getConfigStatus).mockResolvedValue(configStatus({ project_file_exists: false }));
-    vi.mocked(getTeam).mockRejectedValue(
+    routes[paths.config] = json(200, configStatus({ project_file_exists: false }));
+    routes[paths.team] = refusal(
       new ApiRequestError({ code: "not_found", message: "missing", context: {} }),
     );
     renderSetupPage("/setup");
@@ -736,42 +739,59 @@ describe("SetupPage", () => {
 
   it("switches from first setup mode to settings mode when the selected workspace is configured", async () => {
     const user = userEvent.setup();
-    vi.mocked(getConfigStatus).mockResolvedValueOnce(
-      configStatus({
-        cwd: "/empty-workspace",
-        workspace: "/empty-workspace",
-        config_dir: "/empty-workspace/.guildbotics/config",
-        project_file_exists: false,
-      }),
+    answerOnce(
+      paths.config,
+      json(
+        200,
+        configStatus({
+          cwd: "/empty-workspace",
+          workspace: "/empty-workspace",
+          config_dir: "/empty-workspace/.guildbotics/config",
+          project_file_exists: false,
+        }),
+      ),
     );
     renderSetupPage("/setup");
 
     expect(await screen.findByRole("heading", { name: "First setup" })).toBeInTheDocument();
 
-    vi.mocked(getConfigStatus).mockResolvedValueOnce(
-      configStatus({
-        cwd: "/configured-workspace",
-        workspace: "/configured-workspace",
-        config_dir: "/configured-workspace/.guildbotics/config",
-        project_file_exists: true,
+    answerOnce(
+      paths.config,
+      json(
+        200,
+        configStatus({
+          cwd: "/configured-workspace",
+          workspace: "/configured-workspace",
+          config_dir: "/configured-workspace/.guildbotics/config",
+          project_file_exists: true,
+        }),
+      ),
+    );
+    answerOnce(
+      paths.project,
+      json(
+        200,
+        projectConfig({
+          config_dir: "/configured-workspace/.guildbotics/config",
+          description: "Configured workspace",
+        }),
+      ),
+    );
+    answerOnce(
+      paths.team,
+      json(200, {
+        project: { language_code: "en" },
+        default_person_id: "",
+        members: [{ person_id: "bob", name: "Bob", is_active: true }],
       }),
     );
-    vi.mocked(getProjectConfig).mockResolvedValueOnce(
-      projectConfig({
-        config_dir: "/configured-workspace/.guildbotics/config",
-        description: "Configured workspace",
-      }),
-    );
-    vi.mocked(getTeam).mockResolvedValueOnce({
-      project: { language_code: "en" },
-      default_person_id: "",
-      members: [{ person_id: "bob", name: "Bob", is_active: true }],
-    });
 
     await openWorkspace(user, "/configured-workspace");
 
     await waitFor(() =>
-      expect(setWorkspace).toHaveBeenCalledWith({ workspace_dir: "/configured-workspace" }),
+      expect(writes(paths.selectWorkspace)).toContainEqual({
+        workspace_dir: "/configured-workspace",
+      }),
     );
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
     expect(screen.getByLabelText("Workspace")).toHaveValue("/configured-workspace");
@@ -779,15 +799,17 @@ describe("SetupPage", () => {
 
   it("offers force stop when workspace switching is blocked by active work", async () => {
     const user = userEvent.setup();
-    vi.mocked(setWorkspace)
-      .mockRejectedValueOnce(
+    answerOnce(
+      paths.selectWorkspace,
+      refusal(
         new ApiRequestError({
           code: "workspace_switch_blocked_by_active_work",
           message: "Service or command work is still running.",
           context: {},
         }),
-      )
-      .mockResolvedValueOnce(configStatus());
+      ),
+      json(200, configStatus()),
+    );
     renderSetupPage("/setup");
 
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
@@ -798,14 +820,14 @@ describe("SetupPage", () => {
 
     await user.click(screen.getByRole("button", { name: t("setup.workspaceSwitchBlocked.force") }));
 
-    await waitFor(() => expect(stopScheduler).toHaveBeenCalledWith({ force: true }));
-    await waitFor(() => expect(setWorkspace).toHaveBeenCalledTimes(2));
-    expect(setWorkspace).toHaveBeenLastCalledWith({ workspace_dir: "/busy-workspace" });
+    await waitFor(() => expect(writes(paths.stop)).toContainEqual({ force: true }));
+    await waitFor(() => expect(requests(paths.selectWorkspace)).toHaveLength(2));
+    expect(writes(paths.selectWorkspace).at(-1)).toEqual({ workspace_dir: "/busy-workspace" });
   });
 
   it("renders the first-setup required progress and project section fields", async () => {
-    vi.mocked(getConfigStatus).mockResolvedValue(configStatus({ project_file_exists: false }));
-    vi.mocked(getTeam).mockRejectedValue(
+    routes[paths.config] = json(200, configStatus({ project_file_exists: false }));
+    routes[paths.team] = refusal(
       new ApiRequestError({ code: "not_found", message: "missing", context: {} }),
     );
     renderSetupPage("/setup");
@@ -825,8 +847,8 @@ describe("SetupPage", () => {
     // The machine-scoped section does not belong to a workspace, so it cannot
     // wait for a saved project.
     const user = userEvent.setup();
-    vi.mocked(getConfigStatus).mockResolvedValue(configStatus({ project_file_exists: false }));
-    vi.mocked(getTeam).mockRejectedValue(
+    routes[paths.config] = json(200, configStatus({ project_file_exists: false }));
+    routes[paths.team] = refusal(
       new ApiRequestError({ code: "not_found", message: "missing", context: {} }),
     );
     renderSetupPage("/setup");
@@ -842,8 +864,8 @@ describe("SetupPage", () => {
   it("lists only the sections that can be opened", async () => {
     // A nav entry that leaves the screen where it was reads as a broken app,
     // so sections the first-setup flow does not serve are not offered.
-    vi.mocked(getConfigStatus).mockResolvedValue(configStatus({ project_file_exists: false }));
-    vi.mocked(getTeam).mockRejectedValue(
+    routes[paths.config] = json(200, configStatus({ project_file_exists: false }));
+    routes[paths.team] = refusal(
       new ApiRequestError({ code: "not_found", message: "missing", context: {} }),
     );
     renderSetupPage("/setup");
@@ -881,8 +903,8 @@ describe("SetupPage", () => {
 
   it("shows the LLM provider and AI CLI tool selection with API-key availability", async () => {
     const user = userEvent.setup();
-    vi.mocked(getConfigStatus).mockResolvedValue(configStatus({ project_file_exists: false }));
-    vi.mocked(getTeam).mockRejectedValue(
+    routes[paths.config] = json(200, configStatus({ project_file_exists: false }));
+    routes[paths.team] = refusal(
       new ApiRequestError({ code: "not_found", message: "missing", context: {} }),
     );
     renderSetupPage("/setup");
@@ -920,7 +942,8 @@ describe("SetupPage", () => {
 
   it("offers only the tools the isolated agent environment provisions", async () => {
     const user = userEvent.setup();
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(
+    routes[paths.environment] = json(
+      200,
       environmentStatus({
         tools: [
           {
@@ -952,8 +975,8 @@ describe("SetupPage", () => {
         ],
       }),
     );
-    vi.mocked(getConfigStatus).mockResolvedValue(configStatus({ project_file_exists: false }));
-    vi.mocked(getTeam).mockRejectedValue(
+    routes[paths.config] = json(200, configStatus({ project_file_exists: false }));
+    routes[paths.team] = refusal(
       new ApiRequestError({ code: "not_found", message: "missing", context: {} }),
     );
     renderSetupPage("/setup");
@@ -983,14 +1006,17 @@ describe("SetupPage", () => {
   it("saves Slack without replacing the workspace's code and ticket services", async () => {
     const user = userEvent.setup();
     const internal = { name: "branvil" };
-    vi.mocked(getProjectConfig).mockResolvedValue(
+    routes[paths.project] = json(
+      200,
       projectConfig({ services: { code_hosting_service: internal, ticket_service: internal } }),
     );
     renderSetupPage("/setup?section=integrations");
     await chooseSlack(user);
     await saveSection(user);
-    await waitFor(() => expect(updateProjectConfig).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(updateProjectConfig).mock.calls[0][0].services).toEqual(CODE_HOST_AND_SLACK);
+    await waitFor(() => expect(requests(paths.saveProject)).toHaveLength(1));
+    expect(writes<ProjectConfigUpdateRequest>(paths.saveProject)[0].services).toEqual(
+      CODE_HOST_AND_SLACK,
+    );
   });
 
   it("displays the Git credential helper in this machine's settings", async () => {
@@ -1001,8 +1027,8 @@ describe("SetupPage", () => {
 
   it("navigates between sections with the next and back buttons", async () => {
     const user = userEvent.setup();
-    vi.mocked(getConfigStatus).mockResolvedValue(configStatus({ project_file_exists: false }));
-    vi.mocked(getTeam).mockRejectedValue(
+    routes[paths.config] = json(200, configStatus({ project_file_exists: false }));
+    routes[paths.team] = refusal(
       new ApiRequestError({ code: "not_found", message: "missing", context: {} }),
     );
     renderSetupPage("/setup");
@@ -1033,12 +1059,12 @@ describe("SetupPage", () => {
     await fill(user, description, "Updated description");
     await saveSection(user);
 
-    await waitFor(() => expect(updateProjectConfig).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(updateProjectConfig).mock.calls[0][0]).toMatchObject({
+    await waitFor(() => expect(requests(paths.saveProject)).toHaveLength(1));
+    expect(writes<ProjectConfigUpdateRequest>(paths.saveProject)[0]).toMatchObject({
       description: "Updated description",
       expected_revisions: { "team/project.yml": "abc123" },
     });
-    expect(initConfig).not.toHaveBeenCalled();
+    expect(requests(paths.init)).toHaveLength(0);
   });
 
   it("does not write while the user is only typing", async () => {
@@ -1051,7 +1077,7 @@ describe("SetupPage", () => {
     await user.type(description, "Half a thou");
 
     await vi.advanceTimersByTimeAsync(LONGER_THAN_ANY_AUTOSAVE_MS);
-    expect(updateProjectConfig).not.toHaveBeenCalled();
+    expect(requests(paths.saveProject)).toHaveLength(0);
   });
 
   it("does not save when the form has a validation error", async () => {
@@ -1064,7 +1090,7 @@ describe("SetupPage", () => {
     await saveSection(user);
 
     await vi.advanceTimersByTimeAsync(LONGER_THAN_ANY_AUTOSAVE_MS);
-    expect(updateProjectConfig).not.toHaveBeenCalled();
+    expect(requests(paths.saveProject)).toHaveLength(0);
   });
 
   it("rebuilds the form when its snapshot is read in another workspace", async () => {
@@ -1077,7 +1103,8 @@ describe("SetupPage", () => {
 
     // Another workspace, set up alike, is opened elsewhere, and its snapshot
     // arrives before the status does.
-    vi.mocked(getProjectConfig).mockResolvedValue(
+    routes[paths.project] = json(
+      200,
       projectConfig({ description: "Demo project", config_dir: "/other/.guildbotics/config" }),
     );
     await queryClient.refetchQueries({ queryKey: ["project-config"] });
@@ -1088,7 +1115,8 @@ describe("SetupPage", () => {
     expect(screen.queryByRole("button", { name: t("setup.save.action") })).not.toBeInTheDocument();
     await fill(user, description, " typed while the status lags");
 
-    vi.mocked(getConfigStatus).mockResolvedValue(
+    routes[paths.config] = json(
+      200,
       configStatus({
         project_file_exists: true,
         workspace: "/other",
@@ -1098,8 +1126,8 @@ describe("SetupPage", () => {
     await queryClient.refetchQueries({ queryKey: ["config"] });
     await waitFor(() => expect(description).toHaveValue("Demo project"));
     await saveSection(user);
-    await waitFor(() => expect(updateProjectConfig).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(updateProjectConfig).mock.calls[0][0]).toMatchObject({
+    await waitFor(() => expect(requests(paths.saveProject)).toHaveLength(1));
+    expect(writes<ProjectConfigUpdateRequest>(paths.saveProject)[0]).toMatchObject({
       config_dir: "/other/.guildbotics/config",
       description: "Demo project",
     });
@@ -1112,12 +1140,13 @@ describe("SetupPage", () => {
     const user = userEvent.setup();
     // Stand in for the file the save actually changes, so a later read of it
     // reports what the save left rather than what it replaced.
-    vi.mocked(updateProjectConfig).mockImplementation(async () => {
-      vi.mocked(getProjectConfig).mockResolvedValue(
+    routes[paths.saveProject] = async () => {
+      routes[paths.project] = json(
+        200,
         projectConfig({ revisions: { "team/project.yml": "after-first-save" } }),
       );
-      return configWriteResponse({ "team/project.yml": "after-first-save" });
-    });
+      return json(200, configWriteResponse({ "team/project.yml": "after-first-save" }));
+    };
     renderSetupPage("/setup");
 
     const description = await screen.findByLabelText("Project description");
@@ -1125,14 +1154,14 @@ describe("SetupPage", () => {
     await user.clear(description);
     await fill(user, description, "First");
     await saveSection(user);
-    await waitFor(() => expect(updateProjectConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(requests(paths.saveProject)).toHaveLength(1));
 
     await user.clear(description);
     await fill(user, description, "Second");
     await saveSection(user);
 
-    await waitFor(() => expect(updateProjectConfig).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(updateProjectConfig).mock.calls[1][0]).toMatchObject({
+    await waitFor(() => expect(requests(paths.saveProject)).toHaveLength(2));
+    expect(writes<ProjectConfigUpdateRequest>(paths.saveProject)[1]).toMatchObject({
       expected_revisions: { "team/project.yml": "after-first-save" },
     });
   });
@@ -1142,12 +1171,15 @@ describe("SetupPage", () => {
     // screen was open. Re-sending the form is exactly the overwrite the
     // backend refused, so the screen takes the current content instead.
     const user = userEvent.setup();
-    vi.mocked(updateProjectConfig).mockRejectedValueOnce(
-      new ApiRequestError({
-        code: "config_changed",
-        message: "changed since it was read",
-        context: { path: "config/team/project.yml", revisions: {} },
-      }),
+    answerOnce(
+      paths.saveProject,
+      refusal(
+        new ApiRequestError({
+          code: "config_changed",
+          message: "changed since it was read",
+          context: { path: "config/team/project.yml", revisions: {} },
+        }),
+      ),
     );
     renderSetupPage("/setup");
 
@@ -1155,20 +1187,21 @@ describe("SetupPage", () => {
     await waitFor(() => expect(description).toHaveValue("Demo project"));
     await user.clear(description);
     await fill(user, description, "From the stale screen");
-    vi.mocked(getProjectConfig).mockResolvedValue(projectConfig({ description: "From elsewhere" }));
+    routes[paths.project] = json(200, projectConfig({ description: "From elsewhere" }));
     await saveSection(user);
 
     expect(await screen.findByText(t("setup.staleSave.title"))).toBeInTheDocument();
     await waitFor(() => expect(description).toHaveValue("From elsewhere"));
-    expect(updateProjectConfig).toHaveBeenCalledTimes(1);
+    expect(requests(paths.saveProject)).toHaveLength(1);
   });
 
   it("renders the verification section and runs diagnostics", async () => {
     const user = userEvent.setup();
-    vi.mocked(getProjectConfig).mockResolvedValue(
+    routes[paths.project] = json(
+      200,
       projectConfig({ services: { ticket_service: CODE_HOST_AND_SLACK.ticket_service } }),
     );
-    vi.mocked(runScenarioDiagnostics).mockResolvedValue(scenarioResponse());
+    routes[paths.diagnostics] = json(200, scenarioResponse());
     renderSetupPage("/setup?section=verification");
 
     await screen.findByRole("heading", { name: t("setup.verification.title") });
@@ -1182,14 +1215,15 @@ describe("SetupPage", () => {
 
     await user.click(screen.getByRole("button", { name: t("overview.scenarioDiagnostics.run") }));
 
-    await waitFor(() => expect(runScenarioDiagnostics).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(requests(paths.diagnostics)).toHaveLength(1));
     expect(await screen.findByText(t("overview.scenarioDiagnostics.ok"))).toBeInTheDocument();
   });
 
   it("renders warning and error scenario checks in verification section", async () => {
     const user = userEvent.setup();
-    vi.mocked(getProjectConfig).mockResolvedValue(projectConfig({ github_enabled: true }));
-    vi.mocked(runScenarioDiagnostics).mockResolvedValue(
+    routes[paths.project] = json(200, projectConfig({ github_enabled: true }));
+    routes[paths.diagnostics] = json(
+      200,
       scenarioResponse({
         ok: false,
         checks: [
@@ -1225,8 +1259,9 @@ describe("SetupPage", () => {
     "explains an LLM live check refused for %s by why",
     async (category) => {
       const user = userEvent.setup();
-      vi.mocked(getProjectConfig).mockResolvedValue(projectConfig({ github_enabled: true }));
-      vi.mocked(runScenarioDiagnostics).mockResolvedValue(
+      routes[paths.project] = json(200, projectConfig({ github_enabled: true }));
+      routes[paths.diagnostics] = json(
+        200,
         scenarioResponse({
           ok: false,
           checks: [
@@ -1262,8 +1297,9 @@ describe("SetupPage", () => {
   it("names the server machine in a check of what that machine holds", async () => {
     // "This machine" is the server's, not the browser's: the check says which.
     const user = userEvent.setup();
-    vi.mocked(getProjectConfig).mockResolvedValue(projectConfig({ github_enabled: true }));
-    vi.mocked(runScenarioDiagnostics).mockResolvedValue(
+    routes[paths.project] = json(200, projectConfig({ github_enabled: true }));
+    routes[paths.diagnostics] = json(
+      200,
       scenarioResponse({
         ok: false,
         checks: [
@@ -1293,8 +1329,8 @@ describe("SetupPage", () => {
 
   it("shows an alert when scenario diagnostics fail in verification section", async () => {
     const user = userEvent.setup();
-    vi.mocked(getProjectConfig).mockResolvedValue(projectConfig({ github_enabled: true }));
-    vi.mocked(runScenarioDiagnostics).mockRejectedValue(new Error("scenario blew up"));
+    routes[paths.project] = json(200, projectConfig({ github_enabled: true }));
+    routes[paths.diagnostics] = refusal(new Error("scenario blew up"));
     renderSetupPage("/setup?section=verification");
 
     const runBtn = await screen.findByRole("button", {
@@ -1820,90 +1856,6 @@ describe("character payload round trip", () => {
   });
 });
 
-describe("toIntelligenceUpdatePayload", () => {
-  const team = {
-    config_dir: "/workspace/.guildbotics/config",
-    revisions: {},
-    person_id: null,
-    inherited: false,
-    model_mapping: { default: "models/openai.yml" },
-    models: [
-      {
-        path: "models/openai.yml",
-        provider: "openai",
-        model_class: "OpenAIModel",
-        parameters: { id: "gpt-5" },
-        effort: {},
-        effort_fields: [
-          { key: "id", type: "model_id" as const, values: [], minimum: null, maximum: null },
-        ],
-      },
-    ],
-    cli_agent_mapping: { default: "cli_agents/codex/default.yml" },
-    cli_agents: [
-      {
-        path: "cli_agents/codex/default.yml",
-        name: "codex" as const,
-        effort: {},
-      },
-    ],
-    brain_mapping: [],
-  };
-
-  it("emits a full team-default update", () => {
-    const payload = toIntelligenceUpdatePayload({
-      ...team,
-      agent_environment: {
-        image: null,
-        resources: { memory_mib: 4096, cpus: 2 },
-        network: { mode: "deny", allowed_domains: [], allow_local_network: false },
-        dns: { nameservers: "host" },
-      },
-      filesystem_grants: { documents: [] },
-      local_grants: { paths: [], deny: [] },
-    });
-    expect(payload).toMatchObject({
-      person_id: null,
-      inherit_team_defaults: false,
-      model_mapping: team.model_mapping,
-      models: team.models,
-      cli_agents: team.cli_agents,
-      brain_mapping: team.brain_mapping,
-    });
-    expect(payload).not.toHaveProperty("agent_environment");
-    expect(payload).not.toHaveProperty("filesystem_grants");
-    expect(payload).not.toHaveProperty("local_grants");
-  });
-
-  it("emits a full member override update so the backend can diff definitions", () => {
-    const payload = toIntelligenceUpdatePayload({ ...team, person_id: "alice", inherited: false });
-    expect(payload).toEqual({
-      config_dir: team.config_dir,
-      person_id: "alice",
-      inherit_team_defaults: false,
-      model_mapping: team.model_mapping,
-      models: team.models,
-      cli_agent_mapping: team.cli_agent_mapping,
-      cli_agents: team.cli_agents,
-      brain_mapping: team.brain_mapping,
-    });
-  });
-
-  it("emits an inherit-team-defaults update", () => {
-    const payload = toIntelligenceUpdatePayload({ ...team, person_id: "alice", inherited: true });
-    expect(payload).toEqual({
-      config_dir: team.config_dir,
-      person_id: "alice",
-      inherit_team_defaults: true,
-    });
-  });
-
-  it("substitutes person_id via savePersonId", () => {
-    const payload = toIntelligenceUpdatePayload(team, "bob");
-    expect(payload.person_id).toBe("bob");
-  });
-});
-
 describe("patrol / schedule helpers", () => {
   it("creates a catalog draft when a command is supplied", () => {
     const draft = createScheduledCommandDraft("workflows/ticket_driven_workflow");
@@ -2088,14 +2040,14 @@ async function fillRequiredMemberBasics(
 }
 
 function lastMemberAddRequest() {
-  const calls = vi.mocked(addMemberConfig).mock.calls;
-  return calls[calls.length - 1][0];
+  const calls = writes<MemberSetupRequest>(paths.addMember);
+  return calls.at(-1)!;
 }
 
 describe("MembersSection", () => {
   it("names missing Basic fields beside Save from another tab", async () => {
     const user = userEvent.setup();
-    vi.mocked(getMemberConfig).mockResolvedValue(memberConfigDetail({ person_name: "" }));
+    routes[paths.member] = json(200, memberConfigDetail({ person_name: "" }));
     renderSetupPage("/setup?section=members");
     await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
     await user.click(
@@ -2110,9 +2062,7 @@ describe("MembersSection", () => {
 
   it("explains missing Slack tokens beside Save while editing another tab", async () => {
     const user = userEvent.setup();
-    vi.mocked(getMemberConfig).mockResolvedValue(
-      memberConfigDetail({ chat_channels: ["general"] }),
-    );
+    routes[paths.member] = json(200, memberConfigDetail({ chat_channels: ["general"] }));
     renderSetupPage("/setup?section=members");
     await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
     await user.click(
@@ -2151,12 +2101,12 @@ describe("MembersSection", () => {
     };
     const bob = { ...alice, name: "bob", display_name: "Bob", accounts: [] };
     const items = (found: unknown[]) => json(200, { items: found, next_cursor: null });
-    fakeApi({
+    Object.assign(routes, {
       "GET /api/v1/session": json(200, SESSION),
       "GET /api/v1/members": items([ME, alice, bob]),
       "GET /api/v1/members/alice/tokens": items([]),
     });
-    vi.mocked(getMemberConfig).mockResolvedValue(memberConfigDetail());
+    routes[paths.member] = json(200, memberConfigDetail());
     renderSetupPage("/setup?section=members", false, true, "demo");
 
     const members = await screen.findByRole("list", { name: t("setup.members.title") });
@@ -2196,11 +2146,11 @@ describe("MembersSection", () => {
   it("says that the code host cannot be read, not that a saved member is to be saved", async () => {
     const user = userEvent.setup();
     let answer!: (reply: ReturnType<typeof apiError>) => void;
-    fakeApi({
+    Object.assign(routes, {
       "GET /api/v1/session": json(200, SESSION),
       "GET /api/v1/members": () => new Promise((resolve) => (answer = resolve)),
     });
-    vi.mocked(getMemberConfig).mockResolvedValue(memberConfigDetail());
+    routes[paths.member] = json(200, memberConfigDetail());
     renderSetupPage("/setup?section=members", false, true, "demo");
     await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
     await user.click(await screen.findByRole("tab", { name: "Review and authentication" }));
@@ -2218,7 +2168,7 @@ describe("MembersSection", () => {
   ])("lets the owner revoke what members left on the code host when %s", async (_, team) => {
     const user = userEvent.setup();
     const items = (found: unknown[]) => json(200, { items: found, next_cursor: null });
-    const fake = fakeApi({
+    Object.assign(routes, {
       "GET /api/v1/session": json(200, SESSION),
       "GET /api/v1/members": items([
         ME,
@@ -2230,10 +2180,10 @@ describe("MembersSection", () => {
       "DELETE /api/v1/members/bob/tokens/tok1": json(204, null),
     });
     if (team) {
-      const read = await getTeam();
-      vi.mocked(getTeam).mockResolvedValue({ ...read, ...team });
+      const read = defaultTeam();
+      routes[paths.team] = json(200, { ...read, ...team });
     } else {
-      vi.mocked(getTeam).mockRejectedValue(new Error("unreadable"));
+      routes[paths.team] = refusal(new Error("unreadable"));
     }
     renderSetupPage("/setup?section=members", false, true, "demo");
 
@@ -2245,18 +2195,19 @@ describe("MembersSection", () => {
     const dialog = await screen.findByRole("dialog", { name: "Revoke" });
     await user.click(within(dialog).getByRole("button", { name: "Revoke" }));
     await waitFor(() =>
-      expect(fake.calls("DELETE", "/api/v1/members/bob/tokens/tok1")).toHaveLength(1),
+      expect(http.calls("DELETE", "/api/v1/members/bob/tokens/tok1")).toHaveLength(1),
     );
   });
 
   it("does not take the team for members outside the workspace before it is read", async () => {
-    const fake = fakeApi({
+    Object.assign(routes, {
       "GET /api/v1/session": json(200, SESSION),
       "GET /api/v1/members": json(200, { items: [ME], next_cursor: null }),
     });
-    vi.mocked(getTeam).mockReturnValue(new Promise(() => {}));
+    routes[paths.team] = () =>
+      Promise.resolve(new Promise(() => {})).then((body) => json(200, body));
     renderSetupPage("/setup?section=members", false, true, "demo");
-    await waitFor(() => expect(fake.calls("GET", "/api/v1/members")).toHaveLength(1));
+    await waitFor(() => expect(http.calls("GET", "/api/v1/members")).toHaveLength(1));
     await screen.findByRole("tab", { name: "Review and authentication" });
     expect(
       screen.queryByRole("list", { name: "Members outside this workspace" }),
@@ -2264,24 +2215,24 @@ describe("MembersSection", () => {
   });
 
   it("offers nothing of the code host to a viewer other than its owner", async () => {
-    const fake = fakeApi({
+    Object.assign(routes, {
       "GET /api/v1/session": json(200, { ...SESSION, me: { ...ME, name: "a", kind: "agent" } }),
     });
     renderSetupPage("/setup?section=members", false, true, "demo");
     await screen.findByRole("list", { name: t("setup.members.title") });
-    await waitFor(() => expect(fake.calls("GET", "/api/v1/session")).toHaveLength(1));
+    await waitFor(() => expect(http.calls("GET", "/api/v1/session")).toHaveLength(1));
     await userEvent
       .setup()
       .click(screen.getByRole("button", { name: t("setup.members.editButton") }));
     expect(
       screen.queryByRole("tab", { name: "Review and authentication" }),
     ).not.toBeInTheDocument();
-    expect(fake.calls("GET", "/api/v1/members")).toHaveLength(0);
+    expect(http.calls("GET", "/api/v1/members")).toHaveLength(0);
   });
 
   describe("member form busy state", () => {
     async function editAlice(user: ReturnType<typeof userEvent.setup>) {
-      vi.mocked(getMemberConfig).mockResolvedValue(memberConfigDetail());
+      routes[paths.member] = json(200, memberConfigDetail());
       renderSetupPage("/setup?section=members");
       await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
       await screen.findByText(t("setup.members.editingBadge", { id: "alice" }));
@@ -2308,11 +2259,11 @@ describe("MembersSection", () => {
 
     it("keeps the form on its member until the save answers", async () => {
       const user = userEvent.setup();
-      const save = pending<Awaited<ReturnType<typeof updateMemberConfig>>>();
-      vi.mocked(updateMemberConfig).mockReturnValueOnce(save.promise);
+      const save = pending<ReturnType<typeof configWriteResponse>>();
+      answerOnce(paths.saveMember, () => save.promise.then((body) => json(200, body)));
       await editAlice(user);
       await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
-      await waitFor(() => expect(updateMemberConfig).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(1));
 
       expectFormHeld(true);
       save.settle(configWriteResponse());
@@ -2323,13 +2274,16 @@ describe("MembersSection", () => {
       const user = userEvent.setup();
       await editAlice(user);
       const reload = pending<MemberConfig>();
-      vi.mocked(getMemberConfig).mockReturnValueOnce(reload.promise);
-      vi.mocked(updateMemberConfig).mockRejectedValueOnce(
-        new ApiRequestError({
-          code: "config_changed",
-          message: "changed since it was read",
-          context: { path: "config/team/members/alice/person.yml", revisions: {} },
-        }),
+      answerOnce(paths.member, () => reload.promise.then((body) => json(200, body)));
+      answerOnce(
+        paths.saveMember,
+        refusal(
+          new ApiRequestError({
+            code: "config_changed",
+            message: "changed since it was read",
+            context: { path: "config/team/members/alice/person.yml", revisions: {} },
+          }),
+        ),
       );
       await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
       await screen.findByText(t("setup.staleSave.title"));
@@ -2341,8 +2295,8 @@ describe("MembersSection", () => {
 
     it("keeps the form on its member until a deletion answers", async () => {
       const user = userEvent.setup();
-      const deletion = pending<Awaited<ReturnType<typeof deleteMemberConfig>>>();
-      vi.mocked(deleteMemberConfig).mockReturnValueOnce(deletion.promise);
+      const deletion = pending<ReturnType<typeof configWriteResponse>>();
+      answerOnce(paths.removeMember, () => deletion.promise.then((body) => json(200, body)));
       await editAlice(user);
       await user.click(screen.getByRole("button", { name: t("setup.members.removeButton") }));
       await user.click(
@@ -2350,7 +2304,7 @@ describe("MembersSection", () => {
           name: t("setup.members.removeButton"),
         }),
       );
-      await waitFor(() => expect(deleteMemberConfig).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(requests(paths.removeMember)).toHaveLength(1));
 
       for (const name of ["editButton", "newButton"]) {
         expect(screen.getByRole("button", { name: t(`setup.members.${name}`) })).toBeDisabled();
@@ -2361,7 +2315,7 @@ describe("MembersSection", () => {
 
   beforeEach(() => {
     // The member's account tabs are those of the providers the project uses.
-    vi.mocked(getProjectConfig).mockResolvedValue(projectConfig({ services: CODE_HOST_AND_SLACK }));
+    routes[paths.project] = json(200, projectConfig({ services: CODE_HOST_AND_SLACK }));
   });
 
   afterEach(async () => {
@@ -2370,13 +2324,12 @@ describe("MembersSection", () => {
 
   it("can reload a deep-linked member after StrictMode remounts the subscription", async () => {
     const path = "team/members/alice/person.yml";
-    vi.mocked(getMemberConfig).mockResolvedValue(
-      memberConfigDetail({ revisions: { [path]: "before" } }),
-    );
+    routes[paths.member] = json(200, memberConfigDetail({ revisions: { [path]: "before" } }));
     const { queryClient } = renderSetupPage("/setup?section=members&person_id=alice", true);
     const name = await screen.findByLabelText(t("setup.members.personName"));
     await waitFor(() => expect(name).toHaveValue("Alice"));
-    vi.mocked(getMemberConfig).mockResolvedValue(
+    routes[paths.member] = json(
+      200,
       memberConfigDetail({ person_name: "Adopted", revisions: { [path]: "adopted" } }),
     );
     await queryClient.invalidateQueries({ queryKey: ["member-config"] });
@@ -2386,7 +2339,7 @@ describe("MembersSection", () => {
 
   it("keeps entries when a reload leaves this member unchanged", async () => {
     const snapshot = memberConfigDetail({ revisions: { "team/members/alice/person.yml": "same" } });
-    vi.mocked(getMemberConfig).mockResolvedValue(snapshot);
+    routes[paths.member] = json(200, snapshot);
     const { queryClient } = renderSetupPage("/setup?section=members&person_id=alice");
     const name = await screen.findByLabelText(t("setup.members.personName"));
     await waitFor(() => expect(name).toHaveValue("Alice"));
@@ -2408,17 +2361,19 @@ describe("MembersSection", () => {
     const delayedRead = new Promise<MemberConfig>((resolve) => {
       finishRead = resolve;
     });
-    vi.mocked(getMemberConfig).mockResolvedValueOnce(snapshot).mockReturnValueOnce(delayedRead);
-    vi.mocked(updateMemberConfig).mockResolvedValue(configWriteResponse({ [path]: "saved" }));
+    answerOnce(paths.member, json(200, snapshot), () =>
+      Promise.resolve(delayedRead).then((body) => json(200, body)),
+    );
+    routes[paths.saveMember] = json(200, configWriteResponse({ [path]: "saved" }));
     const { queryClient } = renderSetupPage("/setup?section=members&person_id=alice");
     const name = await screen.findByLabelText(t("setup.members.personName"));
     await waitFor(() => expect(name).toHaveValue("Alice"));
     fireEvent.change(name, { target: { value: "Own saved name" } });
     void queryClient.invalidateQueries({ queryKey: ["member-config"] });
-    await waitFor(() => expect(getMemberConfig).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(requests(paths.member)).toHaveLength(2));
 
     await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
-    await waitFor(() => expect(updateMemberConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(1));
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: t("setup.members.saveButton") }),
@@ -2439,7 +2394,8 @@ describe("MembersSection", () => {
       const t = i18n.getFixedT(language);
       const user = userEvent.setup();
       const revisionPath = "team/members/alice/person.yml";
-      vi.mocked(getMemberConfig).mockResolvedValue(
+      routes[paths.member] = json(
+        200,
         memberConfigDetail({ revisions: { [revisionPath]: "before" } }),
       );
       const { queryClient } = renderSetupPage("/setup?section=members&person_id=alice");
@@ -2451,9 +2407,9 @@ describe("MembersSection", () => {
         person_name: "Adopted name",
         revisions: { [revisionPath]: "adopted" },
       });
-      vi.mocked(getMemberConfig).mockResolvedValue(adopted);
-      const team = await getTeam();
-      vi.mocked(getTeam).mockResolvedValue({
+      routes[paths.member] = json(200, adopted);
+      const team = defaultTeam();
+      routes[paths.team] = json(200, {
         ...team,
         members: team.members.map((member) =>
           member.person_id === "alice" ? { ...member, name: "Adopted name" } : member,
@@ -2479,7 +2435,7 @@ describe("MembersSection", () => {
           t("setup.members.changedSaveHint"),
         ),
       ).toBeInTheDocument();
-      expect(updateMemberConfig).not.toHaveBeenCalled();
+      expect(requests(paths.saveMember)).toHaveLength(0);
 
       await user.click(screen.getByRole("button", { name: t("setup.members.reloadButton") }));
       await waitFor(() => expect(name).toHaveValue("Adopted name"));
@@ -2487,8 +2443,8 @@ describe("MembersSection", () => {
       expect(screen.queryByText(t("setup.members.changedSaveHint"))).not.toBeInTheDocument();
       expect(save).not.toHaveAttribute("aria-describedby");
       await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
-      await waitFor(() => expect(updateMemberConfig).toHaveBeenCalledTimes(1));
-      expect(vi.mocked(updateMemberConfig).mock.calls[0][1].expected_revisions).toEqual({
+      await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(1));
+      expect(writes<MemberConfigUpdateRequest>(paths.saveMember)[0].expected_revisions).toEqual({
         [revisionPath]: "adopted",
       });
     },
@@ -2500,9 +2456,9 @@ describe("MembersSection", () => {
   ] as const)(
     "puts %s form away when the server opens another workspace",
     async (_, url, members) => {
-      vi.mocked(getConfigStatus).mockResolvedValue(configStatus({ project_file_exists: true }));
+      routes[paths.config] = json(200, configStatus({ project_file_exists: true }));
       if (members) {
-        vi.mocked(getTeam).mockResolvedValue({
+        routes[paths.team] = json(200, {
           project: { language_code: "en" },
           default_person_id: "",
           members: [...members],
@@ -2521,14 +2477,16 @@ describe("MembersSection", () => {
 
       // The server opens another workspace, by way of none selected; the
       // member the page names reads differently there.
-      vi.mocked(getMemberConfig).mockResolvedValue(
+      routes[paths.member] = json(
+        200,
         memberConfigDetail({
           config_dir: "/other/.guildbotics/config",
           person_name: "Alice in the other workspace",
         }),
       );
       for (const workspace of [null, "/other"]) {
-        vi.mocked(getConfigStatus).mockResolvedValue(
+        routes[paths.config] = json(
+          200,
           configStatus({
             project_file_exists: true,
             workspace,
@@ -2550,7 +2508,8 @@ describe("MembersSection", () => {
   );
 
   async function openWorkspace(queryClient: QueryClient, workspace: string) {
-    vi.mocked(getConfigStatus).mockResolvedValue(
+    routes[paths.config] = json(
+      200,
       configStatus({
         project_file_exists: true,
         workspace,
@@ -2562,10 +2521,11 @@ describe("MembersSection", () => {
 
   it("composes a member's form only from a read of the workspace it shows", async () => {
     const user = userEvent.setup();
-    vi.mocked(getConfigStatus).mockResolvedValue(configStatus({ project_file_exists: true }));
+    routes[paths.config] = json(200, configStatus({ project_file_exists: true }));
     // The server has opened another workspace, which answers the read, while
     // this screen still shows the first one.
-    vi.mocked(getMemberConfig).mockResolvedValue(
+    routes[paths.member] = json(
+      200,
       memberConfigDetail({
         config_dir: "/other/.guildbotics/config",
         person_name: "Alice there",
@@ -2574,10 +2534,8 @@ describe("MembersSection", () => {
     );
     const { queryClient } = renderSetupPage("/setup?section=members&person_id=alice");
     // The read is dropped, and the screen reads again which workspace is open.
-    await waitFor(() => expect(getMemberConfig).toHaveBeenCalled());
-    await waitFor(() =>
-      expect(vi.mocked(getConfigStatus).mock.calls.length).toBeGreaterThanOrEqual(2),
-    );
+    await waitFor(() => expect(requests(paths.member)).not.toHaveLength(0));
+    await waitFor(() => expect(requests(paths.config).length).toBeGreaterThanOrEqual(2));
     expect(screen.queryByDisplayValue("Alice there")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: t("setup.members.saveButton") })).toBeDisabled();
 
@@ -2586,26 +2544,29 @@ describe("MembersSection", () => {
     const name = await screen.findByDisplayValue("Alice there");
     fireEvent.change(name, { target: { value: "Alice B" } });
     await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
-    await waitFor(() => expect(updateMemberConfig).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(updateMemberConfig).mock.calls[0][1]).toMatchObject({
+    await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(1));
+    expect(writes<MemberConfigUpdateRequest>(paths.saveMember)[0]).toMatchObject({
       config_dir: "/other/.guildbotics/config",
       expected_revisions: { "team/members/alice/member.yml": "read-there" },
     });
   });
 
   it("never composes a rebuilt member form from a read begun in the previous workspace", async () => {
-    vi.mocked(getConfigStatus).mockResolvedValue(configStatus({ project_file_exists: true }));
+    routes[paths.config] = json(200, configStatus({ project_file_exists: true }));
     let answerFirst: (member: MemberConfig) => void = () => {};
-    vi.mocked(getMemberConfig)
-      .mockImplementationOnce(() => new Promise((done) => (answerFirst = done)))
-      .mockResolvedValue(
-        memberConfigDetail({
-          config_dir: "/other/.guildbotics/config",
-          person_name: "Alice there",
-        }),
-      );
+    routes[paths.member] = json(
+      200,
+      memberConfigDetail({
+        config_dir: "/other/.guildbotics/config",
+        person_name: "Alice there",
+      }),
+    );
+    answerOnce(
+      paths.member,
+      async () => new Promise((resolve) => (answerFirst = (answer) => resolve(json(200, answer)))),
+    );
     const { queryClient } = renderSetupPage("/setup?section=members&person_id=alice");
-    await waitFor(() => expect(getMemberConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(requests(paths.member)).toHaveLength(1));
     await waitFor(() =>
       expect(queryClient.getQueryData(["config"])).toMatchObject({ workspace: "/workspace" }),
     );
@@ -2622,7 +2583,7 @@ describe("MembersSection", () => {
   });
 
   it("shows the add form when there are no members", async () => {
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -2645,7 +2606,7 @@ describe("MembersSection", () => {
   });
 
   it("marks a member whose AI CLI slot cannot start on this device, with the reasons", async () => {
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [
@@ -2653,7 +2614,8 @@ describe("MembersSection", () => {
         { person_id: "kenji", name: "Kenji", person_type: "agent", is_active: true },
       ],
     });
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(
+    routes[paths.environment] = json(
+      200,
       environmentStatus({
         members: [
           {
@@ -2694,7 +2656,7 @@ describe("MembersSection", () => {
   });
 
   it("sorts members by name and shows the AI CLI tool badge only for agents", async () => {
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [
@@ -2720,7 +2682,7 @@ describe("MembersSection", () => {
 
   it("saves the picked default executor and marks that member in the list", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "alice",
       members: [
@@ -2735,11 +2697,13 @@ describe("MembersSection", () => {
     await user.click(screen.getByDisplayValue("Alice (alice)"));
     await user.click(await screen.findByRole("option", { name: "Charlie (charlie)" }));
 
-    await waitFor(() => expect(updateDefaultPerson).toHaveBeenCalledWith("charlie"));
+    await waitFor(() =>
+      expect(writes(paths.saveDefaultPerson)).toContainEqual({ person_id: "charlie" }),
+    );
   });
 
   it("hides the default executor select when only one member can run commands", async () => {
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "alice",
       members: [
@@ -2756,7 +2720,7 @@ describe("MembersSection", () => {
   });
 
   it("keeps a deactivated default executor selectable so it can be changed", async () => {
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "carol",
       members: [
@@ -2770,12 +2734,14 @@ describe("MembersSection", () => {
     await user.click(await screen.findByDisplayValue("Carol (carol)"));
     await user.click(await screen.findByRole("option", { name: "Alice (alice)" }));
 
-    await waitFor(() => expect(updateDefaultPerson).toHaveBeenCalledWith("alice"));
+    await waitFor(() =>
+      expect(writes(paths.saveDefaultPerson)).toContainEqual({ person_id: "alice" }),
+    );
   });
 
   it("adds a member through addMemberConfig with the built payload", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -2785,7 +2751,7 @@ describe("MembersSection", () => {
     await fillRequiredMemberBasics(user, { personId: "bob", personName: "Bob" });
     await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
 
-    await waitFor(() => expect(addMemberConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(requests(paths.addMember)).toHaveLength(1));
     const request = lastMemberAddRequest();
     expect(request).toMatchObject({
       person_id: "bob",
@@ -2805,7 +2771,7 @@ describe("MembersSection", () => {
 
   it("sends each provider's account and the neutral chat channels of a new agent", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -2824,7 +2790,7 @@ describe("MembersSection", () => {
     await fill(user, screen.getByLabelText(t("setup.members.slackAppToken")), "xapp-0123456789");
     await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
 
-    await waitFor(() => expect(addMemberConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(requests(paths.addMember)).toHaveLength(1));
     expect(lastMemberAddRequest()).toMatchObject({
       git_email: "bot@example.com",
       chat_channels: ["#general"],
@@ -2836,10 +2802,11 @@ describe("MembersSection", () => {
   });
 
   it("offers the account tabs of the providers the project uses only", async () => {
-    vi.mocked(getProjectConfig).mockResolvedValue(
+    routes[paths.project] = json(
+      200,
       projectConfig({ services: { chat_service: { name: "slack" } } }),
     );
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -2851,11 +2818,12 @@ describe("MembersSection", () => {
   });
 
   it("offers no account tab for Branvil", async () => {
-    vi.mocked(getProviders).mockResolvedValue(PROVIDERS);
-    vi.mocked(getProjectConfig).mockResolvedValue(
+    routes[paths.providers] = json(200, PROVIDERS);
+    routes[paths.project] = json(
+      200,
       projectConfig({ services: { ticket_service: { name: "branvil" } } }),
     );
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -2873,8 +2841,8 @@ describe("MembersSection", () => {
   it("offers the account tabs of the integrations once they are saved", async () => {
     const user = userEvent.setup();
     const saved = projectConfig({ services: {} });
-    vi.mocked(getProjectConfig).mockResolvedValue(saved);
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.project] = json(200, saved);
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -2890,23 +2858,26 @@ describe("MembersSection", () => {
     expect(screen.queryByRole("tab", { name: "Slack" })).not.toBeInTheDocument();
 
     // Stand in for the project file the save changes.
-    vi.mocked(updateProjectConfig).mockImplementation(async (request) => {
-      vi.mocked(getProjectConfig).mockResolvedValue({ ...saved, services: request.services });
-      return configWriteResponse();
-    });
+    routes[paths.saveProject] = async (req) => {
+      const request = req.body as ProjectConfigUpdateRequest;
+
+      routes[paths.project] = json(200, { ...saved, services: request.services });
+      return json(200, configWriteResponse());
+    };
     await user.click(screen.getByRole("link", { name: t("setup.nav.integrations") }));
     await saveSection(user);
-    await waitFor(() => expect(updateProjectConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(requests(paths.saveProject)).toHaveLength(1));
     await user.click(screen.getByRole("link", { name: t("setup.nav.members") }));
     expect(await screen.findByRole("tab", { name: "Slack" })).toBeInTheDocument();
   });
 
   it("keeps the chat channels in a tab of their own for a chat without an account", async () => {
     const user = userEvent.setup();
-    vi.mocked(getProjectConfig).mockResolvedValue(
+    routes[paths.project] = json(
+      200,
       projectConfig({ services: { chat_service: { name: "local" } } }),
     );
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -2923,7 +2894,8 @@ describe("MembersSection", () => {
 
   it("blocks saving while a chat channel is one the chat does not accept", async () => {
     const user = userEvent.setup();
-    vi.mocked(getMemberConfig).mockResolvedValue(
+    routes[paths.member] = json(
+      200,
       memberConfigDetail({
         accounts: { slack: { user_id: "", has_bot_token: true, has_app_token: true } },
         chat_channels: ["general"],
@@ -2951,7 +2923,7 @@ describe("MembersSection", () => {
 
   it("marks the account tab and blocks saving while the account is incomplete", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -2982,8 +2954,8 @@ describe("MembersSection", () => {
     "preselects the ticket workflow for a new agent only when the project %s",
     async (_, services: ProjectServices, routine: string[]) => {
       const user = userEvent.setup();
-      vi.mocked(getProjectConfig).mockResolvedValue(projectConfig({ services }));
-      vi.mocked(getTeam).mockResolvedValue({
+      routes[paths.project] = json(200, projectConfig({ services }));
+      routes[paths.team] = json(200, {
         project: { language_code: "en" },
         default_person_id: "",
         members: [],
@@ -2993,7 +2965,7 @@ describe("MembersSection", () => {
       await fillRequiredMemberBasics(user, { personId: "bot", personName: "Bot" });
       await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
 
-      await waitFor(() => expect(addMemberConfig).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(requests(paths.addMember)).toHaveLength(1));
       expect(lastMemberAddRequest().routine_commands).toEqual(routine);
     },
   );
@@ -3002,8 +2974,8 @@ describe("MembersSection", () => {
     // Before the project is saved there are no commands to read a default
     // from; the form must not ask for a routine the save will seed itself.
     const user = userEvent.setup();
-    vi.mocked(getRoutineCommandOptions).mockResolvedValue({ options: [], default_command: "" });
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.routines] = json(200, { options: [], default_command: "" });
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -3013,13 +2985,13 @@ describe("MembersSection", () => {
     await fillRequiredMemberBasics(user, { personId: "bot", personName: "Bot" });
     await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
 
-    await waitFor(() => expect(addMemberConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(requests(paths.addMember)).toHaveLength(1));
     expect(lastMemberAddRequest().routine_commands).toEqual([]);
   });
 
   it("does not touch the Agent field when the saved member has no GitHub link", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -3029,16 +3001,16 @@ describe("MembersSection", () => {
     await fillRequiredMemberBasics(user, { personId: "bob", personName: "Bob" });
     await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
 
-    await waitFor(() => expect(addMemberConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(requests(paths.addMember)).toHaveLength(1));
   });
 
   it("preselects patrol commands for a new agent when the project has a ticket service", async () => {
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
     });
-    vi.mocked(getRoutineCommandOptions).mockResolvedValue({
+    routes[paths.routines] = json(200, {
       options: [
         commandOption({
           command: "workflows/ticket_driven_workflow",
@@ -3061,12 +3033,12 @@ describe("MembersSection", () => {
 
   it("edits a persisted member and submits an update payload", async () => {
     const user = userEvent.setup();
-    vi.mocked(getMemberConfig).mockResolvedValue(memberConfigDetail({ person_name: "Alice" }));
+    routes[paths.member] = json(200, memberConfigDetail({ person_name: "Alice" }));
     renderSetupPage("/setup?section=members");
 
     await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
     expect(await screen.findByText(t("setup.members.editingBadge", { id: "alice" })));
-    await waitFor(() => expect(vi.mocked(getMemberConfig).mock.calls[0]?.[0]).toBe("alice"));
+    await waitFor(() => expect(requests(paths.member)[0]?.path.split("/").at(-1)).toBe("alice"));
 
     expect(screen.getAllByText("Alice (alice)").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Upload File" })).toBeInTheDocument();
@@ -3077,8 +3049,9 @@ describe("MembersSection", () => {
     await fill(user, nameInput, "Alice Cooper");
     await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
 
-    await waitFor(() => expect(updateMemberConfig).toHaveBeenCalledTimes(1));
-    const [personId, body] = vi.mocked(updateMemberConfig).mock.calls[0];
+    await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(1));
+    const personId = requests(paths.saveMember)[0].path.split("/").at(-1);
+    const body = writes<MemberConfigUpdateRequest>(paths.saveMember)[0];
     expect(personId).toBe("alice");
     expect(body).toMatchObject({ person_id: "alice", person_name: "Alice Cooper" });
     expect(body).not.toHaveProperty("original_person_id");
@@ -3088,10 +3061,9 @@ describe("MembersSection", () => {
 
   it("adds a member another workspace has, as its identity was read", async () => {
     const user = userEvent.setup();
-    vi.mocked(listIdentities).mockResolvedValue([
-      { person_id: "bob", name: "Bob", participating: false },
-    ]);
-    vi.mocked(getMemberConfig).mockResolvedValue(
+    routes[paths.identities] = json(200, [{ person_id: "bob", name: "Bob", participating: false }]);
+    routes[paths.member] = json(
+      200,
       memberConfigDetail({
         person_id: "bob",
         person_name: "Bob",
@@ -3107,20 +3079,21 @@ describe("MembersSection", () => {
     expect(screen.getByLabelText("Member ID")).toBeDisabled();
     await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
 
-    await waitFor(() => expect(addMemberConfig).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(addMemberConfig).mock.calls[0][0]).toMatchObject({
+    await waitFor(() => expect(requests(paths.addMember)).toHaveLength(1));
+    expect(writes<MemberSetupRequest>(paths.addMember)[0]).toMatchObject({
       person_id: "bob",
       person_name: "Bob",
       expected_revisions: { "team/members/bob/identity.yml": "rev-1" },
     });
   });
 
-  it("imports the avatar from each provider the project uses that offers one", async () => {
+  it("imports an avatar from a configured provider and uploads a replacement", async () => {
     const user = userEvent.setup();
-    vi.mocked(getProjectConfig).mockResolvedValue(
+    routes[paths.project] = json(
+      200,
       projectConfig({ services: { chat_service: { name: "slack" } } }),
     );
-    vi.mocked(getMemberConfig).mockResolvedValue(memberConfigDetail());
+    routes[paths.member] = json(200, memberConfigDetail());
     renderSetupPage("/setup?section=members");
 
     await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
@@ -3135,14 +3108,27 @@ describe("MembersSection", () => {
 
     await user.click(slack);
 
-    await waitFor(() => expect(importAvatarFromProvider).toHaveBeenCalledWith("alice", "slack"));
+    await waitFor(() =>
+      expect(requests(paths.avatar).map(({ path }) => path)).toContain(
+        apiRoot + "/config/members/alice/avatar/slack",
+      ),
+    );
     expect(
       await screen.findByText(t("setup.members.avatar.importSuccess", { provider: "Slack" })),
     ).toBeInTheDocument();
+
+    const avatarPath = apiRoot + "/config/members/alice/avatar";
+    routes["POST " + avatarPath] = json(200, { avatar_timestamp: 3 });
+    const image = new File(["small picture"], "avatar.png", { type: "image/png" });
+    await user.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, image);
+    expect(await screen.findByText(t("setup.members.avatar.uploadSuccess"))).toBeInTheDocument();
+    const uploads = http.calls("POST", avatarPath);
+    expect(uploads).toHaveLength(1);
+    expect((uploads[0].body as FormData).get("file")).toEqual(image);
   });
 
   it("offers no avatar import until the member is saved", async () => {
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -3158,7 +3144,7 @@ describe("MembersSection", () => {
 
   it("defaults a new member to registering a Slack app and can switch to an existing one", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -3184,7 +3170,8 @@ describe("MembersSection", () => {
   });
 
   it("defaults a member that already has Slack tokens to the existing-app mode", async () => {
-    vi.mocked(getMemberConfig).mockResolvedValue(
+    routes[paths.member] = json(
+      200,
       memberConfigDetail({
         accounts: { slack: { user_id: "", has_bot_token: true, has_app_token: true } },
       }),
@@ -3205,7 +3192,7 @@ describe("MembersSection", () => {
 
   it("keeps the Slack registration name when moving between tabs", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -3222,7 +3209,7 @@ describe("MembersSection", () => {
   });
 
   it("resets the Slack app registration panel when switching members", async () => {
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [
@@ -3230,9 +3217,10 @@ describe("MembersSection", () => {
         { person_id: "bob", name: "Bob", person_type: "agent", is_active: true },
       ],
     });
-    vi.mocked(getMemberConfig).mockImplementation(async (personId: string) =>
-      memberConfigDetail({ person_id: personId, person_name: personId }),
-    );
+    routes[paths.member] = async (req) => {
+      const personId = req.path.split("/").at(-1)!;
+      return json(200, memberConfigDetail({ person_id: personId, person_name: personId }));
+    };
     const user = userEvent.setup();
     renderSetupPage("/setup?section=members&tab=slack");
 
@@ -3257,7 +3245,7 @@ describe("MembersSection", () => {
   });
 
   it("verifies the entered Slack tokens and reports the resolved bot", async () => {
-    vi.mocked(verifySlackTokens).mockResolvedValue({
+    routes[paths.verifySlack] = json(200, {
       bot_ok: true,
       bot_user_id: "U0BOT",
       bot_display_name: "alice-bot",
@@ -3273,7 +3261,7 @@ describe("MembersSection", () => {
       channels: [],
     });
     const user = userEvent.setup();
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -3287,7 +3275,7 @@ describe("MembersSection", () => {
     );
 
     await waitFor(() =>
-      expect(verifySlackTokens).toHaveBeenCalledWith({
+      expect(writes(paths.verifySlack)).toContainEqual({
         bot_token: "xoxb-1",
         app_token: "xapp-1",
         // A member being added has no saved tokens to fall back to.
@@ -3306,7 +3294,8 @@ describe("MembersSection", () => {
 
   it("edits Slack channel participation policies", async () => {
     const user = userEvent.setup();
-    vi.mocked(getMemberConfig).mockResolvedValue(
+    routes[paths.member] = json(
+      200,
       memberConfigDetail({
         accounts: { slack: { user_id: "", has_bot_token: true, has_app_token: true } },
         chat_channels: ["general", "random"],
@@ -3335,8 +3324,8 @@ describe("MembersSection", () => {
     await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
     await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
 
-    await waitFor(() => expect(updateMemberConfig).toHaveBeenCalledTimes(1));
-    const body = vi.mocked(updateMemberConfig).mock.calls[0][1];
+    await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(1));
+    const body = writes<MemberConfigUpdateRequest>(paths.saveMember)[0];
     expect(body.chat_channels).toEqual(["general", "random"]);
     expect(body.chat_channel_participation).toEqual({
       general: "strict",
@@ -3346,7 +3335,8 @@ describe("MembersSection", () => {
 
   it("keeps participation choices on their own rows while both names are empty", async () => {
     const user = userEvent.setup();
-    vi.mocked(getMemberConfig).mockResolvedValue(
+    routes[paths.member] = json(
+      200,
       memberConfigDetail({
         accounts: { slack: { user_id: "", has_bot_token: true, has_app_token: true } },
         chat_channels: ["general", "random"],
@@ -3362,23 +3352,23 @@ describe("MembersSection", () => {
     await user.type(second, "ops");
     await user.type(first, "general");
     await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
-    await waitFor(() => expect(updateMemberConfig).toHaveBeenCalledTimes(1));
-    const body = vi.mocked(updateMemberConfig).mock.calls[0][1];
+    await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(1));
+    const body = writes<MemberConfigUpdateRequest>(paths.saveMember)[0];
     expect(body.chat_channel_participation).toEqual({ general: "strict", ops: "muted" });
   });
 
   it.each([
-    ["removeButton", "removeConfirmTitle", deleteMemberConfig],
-    ["deleteButton", "deleteConfirmTitle", deleteIdentity],
+    ["removeButton", "removeConfirmTitle", paths.removeMember],
+    ["deleteButton", "deleteConfirmTitle", paths.removeIdentity],
   ] as const)(
     "takes the member out after confirming %s in the modal",
     async (button, title, call) => {
       const user = userEvent.setup();
-      vi.mocked(getMemberConfig).mockResolvedValue(memberConfigDetail());
+      routes[paths.member] = json(200, memberConfigDetail());
       renderSetupPage("/setup?section=members");
 
       await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
-      await waitFor(() => expect(vi.mocked(getMemberConfig).mock.calls[0]?.[0]).toBe("alice"));
+      await waitFor(() => expect(requests(paths.member)[0]?.path.split("/").at(-1)).toBe("alice"));
 
       // The footer button opens the confirmation modal; the modal's own
       // button performs it.
@@ -3387,17 +3377,17 @@ describe("MembersSection", () => {
       const modal = screen.getByRole("dialog");
       await user.click(within(modal).getByRole("button", { name: t(`setup.members.${button}`) }));
 
-      await waitFor(() => expect(call).toHaveBeenCalledTimes(1));
-      expect(vi.mocked(call).mock.calls[0]).toEqual(["alice"]);
+      await waitFor(() => expect(requests(call)).toHaveLength(1));
+      expect(requests(call)[0]?.path.split("/").at(-1)).toBe("alice");
       expect(
-        button === "removeButton" ? deleteIdentity : deleteMemberConfig,
-      ).not.toHaveBeenCalled();
+        requests(button === "removeButton" ? paths.removeIdentity : paths.removeMember),
+      ).toHaveLength(0);
     },
   );
 
   it("reloads a saved member after leaving the members section during first setup", async () => {
     const user = userEvent.setup();
-    vi.mocked(getConfigStatus).mockResolvedValue(configStatus({ project_file_exists: false }));
+    routes[paths.config] = json(200, configStatus({ project_file_exists: false }));
     let members: Array<{
       person_id: string;
       name: string;
@@ -3405,12 +3395,16 @@ describe("MembersSection", () => {
       is_active: boolean;
       roles: string[];
     }> = [];
-    vi.mocked(getTeam).mockImplementation(async () => ({
-      project: { name: "", language_code: "en", language_name: "English" },
-      default_person_id: "",
-      members,
-    }));
-    vi.mocked(addMemberConfig).mockImplementationOnce(async (request) => {
+    routes[paths.team] = async () => {
+      return json(200, {
+        project: { name: "", language_code: "en", language_name: "English" },
+        default_person_id: "",
+        members,
+      });
+    };
+    answerOnce(paths.addMember, async (req) => {
+      const request = req.body as MemberSetupRequest;
+
       members = [
         {
           person_id: request.person_id,
@@ -3420,14 +3414,14 @@ describe("MembersSection", () => {
           roles: request.roles ?? [],
         },
       ];
-      return configWriteResponse();
+      return json(200, configWriteResponse());
     });
     renderSetupPage("/setup?section=members");
 
     await fillRequiredMemberBasics(user, { personId: "carol", personName: "Carol" });
     await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
 
-    await waitFor(() => expect(addMemberConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(requests(paths.addMember)).toHaveLength(1));
     expect(await screen.findByText("Carol", { exact: true })).toBeInTheDocument();
     expect(screen.getByText("Input progress: 2 of 4 sections completed")).toBeInTheDocument();
 
@@ -3439,8 +3433,8 @@ describe("MembersSection", () => {
   });
 
   it("loads saved members again after remounting first setup", async () => {
-    vi.mocked(getConfigStatus).mockResolvedValue(configStatus({ project_file_exists: false }));
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.config] = json(200, configStatus({ project_file_exists: false }));
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [
@@ -3460,12 +3454,12 @@ describe("MembersSection", () => {
     renderSetupPage("/setup?section=members");
 
     expect(await screen.findByText("Carol", { exact: true })).toBeInTheDocument();
-    expect(getTeam).toHaveBeenCalledTimes(2);
+    expect(requests(paths.team)).toHaveLength(2);
   });
 
   it("locks human members inactive and uses Slack User ID settings", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -3517,7 +3511,7 @@ describe("MembersSection", () => {
 
   it("saves human members with agent execution settings cleared", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -3531,7 +3525,7 @@ describe("MembersSection", () => {
     await fill(user, await screen.findByLabelText(t("setup.members.slackUserId")), "U012345678");
     await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
 
-    await waitFor(() => expect(addMemberConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(requests(paths.addMember)).toHaveLength(1));
     expect(lastMemberAddRequest()).toMatchObject({
       person_type: "human",
       is_active: false,
@@ -3552,7 +3546,7 @@ describe("MembersSection", () => {
 
   it("validates Slack channels and tokens", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -3581,7 +3575,7 @@ describe("MembersSection", () => {
 
   it("applies and clears the character preset on the Basic tab", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -3602,8 +3596,8 @@ describe("MembersSection", () => {
   });
 
   it("surfaces a roles loading error", async () => {
-    vi.mocked(getRoleOptions).mockRejectedValue(new Error("roles down"));
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[paths.roles] = refusal(new Error("roles down"));
+    routes[paths.team] = json(200, {
       project: { language_code: "en" },
       default_person_id: "",
       members: [],
@@ -3615,8 +3609,8 @@ describe("MembersSection", () => {
 
   it("runs member diagnostics from the diagnostics tab", async () => {
     const user = userEvent.setup();
-    vi.mocked(getMemberConfig).mockResolvedValue(memberConfigDetail());
-    vi.mocked(runScenarioDiagnostics).mockResolvedValue({
+    routes[paths.member] = json(200, memberConfigDetail());
+    routes[paths.diagnostics] = json(200, {
       ok: false,
       checks: [
         {
@@ -3633,13 +3627,17 @@ describe("MembersSection", () => {
     renderSetupPage("/setup?section=members");
 
     await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
-    await waitFor(() => expect(vi.mocked(getMemberConfig).mock.calls[0]?.[0]).toBe("alice"));
+    await waitFor(() => expect(requests(paths.member)[0]?.path.split("/").at(-1)).toBe("alice"));
     await user.click(screen.getByRole("tab", { name: t("setup.members.tabs.diagnostics") }));
     await user.click(
       await screen.findByRole("button", { name: t("setup.members.diagnostics.run") }),
     );
 
-    await waitFor(() => expect(vi.mocked(runScenarioDiagnostics).mock.calls[0]?.[0]).toBe("alice"));
+    await waitFor(() =>
+      expect(new URLSearchParams(requests(paths.diagnostics)[0]?.search).get("person_id")).toBe(
+        "alice",
+      ),
+    );
     // The failing check has no localized title/description, so its raw message
     // appears in both the alert title and body.
     expect((await screen.findAllByText("Token missing")).length).toBeGreaterThan(0);
@@ -3709,9 +3707,9 @@ describe("PatrolSettingsEditor", () => {
   beforeEach(() => {
     // The loaded member has no GitHub linking, so the rest of the form stays
     // valid and save reflects only the patrol/schedule changes under test.
-    vi.mocked(getMemberConfig).mockResolvedValue(memberConfigDetail());
-    vi.mocked(getCommandOptions).mockResolvedValue({ options: PATROL_COMMAND_OPTIONS });
-    vi.mocked(getRoutineCommandOptions).mockResolvedValue({
+    routes[paths.member] = json(200, memberConfigDetail());
+    routes[paths.commands] = json(200, { options: PATROL_COMMAND_OPTIONS });
+    routes[paths.routines] = json(200, {
       options: PATROL_ROUTINE_OPTIONS,
       default_command: "workflows/ticket_driven_workflow",
     });
@@ -3722,7 +3720,8 @@ describe("PatrolSettingsEditor", () => {
     async (kind) => {
       const user = userEvent.setup();
       if (kind === "routine-ineligible") {
-        vi.mocked(getMemberConfig).mockResolvedValue(
+        routes[paths.member] = json(
+          200,
           memberConfigDetail({ routine_commands: ["workflows/needs_input"] }),
         );
       }
@@ -3799,8 +3798,9 @@ describe("PatrolSettingsEditor", () => {
 
   it("does not seed the default routine while editing an existing GitHub member with no patrol commands", async () => {
     const user = userEvent.setup();
-    vi.mocked(getProjectConfig).mockResolvedValue(projectConfig({ services: CODE_HOST_AND_SLACK }));
-    vi.mocked(getMemberConfig).mockResolvedValue(
+    routes[paths.project] = json(200, projectConfig({ services: CODE_HOST_AND_SLACK }));
+    routes[paths.member] = json(
+      200,
       memberConfigDetail({
         git_email: "bot@example.com",
         accounts: {
@@ -3827,8 +3827,8 @@ describe("PatrolSettingsEditor", () => {
 
     await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
 
-    await waitFor(() => expect(updateMemberConfig).toHaveBeenCalledTimes(1));
-    const [, body] = vi.mocked(updateMemberConfig).mock.calls[0];
+    await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(1));
+    const body = writes<MemberConfigUpdateRequest>(paths.saveMember)[0];
     expect(body.routine_commands).toEqual([]);
   });
 
@@ -3852,7 +3852,7 @@ describe("PatrolSettingsEditor", () => {
 
   it("shows a routine catalog loading error and disables patrol command editing", async () => {
     const user = userEvent.setup();
-    vi.mocked(getRoutineCommandOptions).mockRejectedValue(new Error("routine catalog failed"));
+    routes[paths.routines] = refusal(new Error("routine catalog failed"));
     await openPatrolTab(user);
 
     expect(await screen.findByText(t("setup.members.patrol.routineLoadError"))).toBeInTheDocument();
@@ -3927,8 +3927,8 @@ describe("PatrolSettingsEditor", () => {
 
     await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
 
-    await waitFor(() => expect(updateMemberConfig).toHaveBeenCalledTimes(1));
-    const [, body] = vi.mocked(updateMemberConfig).mock.calls[0];
+    await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(1));
+    const body = writes<MemberConfigUpdateRequest>(paths.saveMember)[0];
     expect(body.task_schedules).toEqual([
       { command: 'report "weekly report" --format=pdf', schedules: ["0 9 * * *"] },
     ]);
@@ -3945,8 +3945,8 @@ describe("PatrolSettingsEditor", () => {
     await fill(user, screen.getByLabelText(t("commands.extraArgs")), "--verbose");
     await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
 
-    await waitFor(() => expect(updateMemberConfig).toHaveBeenCalledTimes(1));
-    const [, body] = vi.mocked(updateMemberConfig).mock.calls[0];
+    await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(1));
+    const body = writes<MemberConfigUpdateRequest>(paths.saveMember)[0];
     expect(body.task_schedules).toEqual([
       { command: "my/custom_command --verbose", schedules: ["0 9 * * *"] },
     ]);
@@ -4118,8 +4118,9 @@ async function openMemberIntelligenceAdvanced(user: ReturnType<typeof userEvent.
 
 describe("IntelligenceEditor (team default)", () => {
   beforeEach(() => {
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(teamIntelligenceConfig());
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(
+    routes[paths.intelligences] = json(200, teamIntelligenceConfig());
+    routes[paths.environment] = json(
+      200,
       environmentStatus({
         tools: [
           {
@@ -4141,7 +4142,8 @@ describe("IntelligenceEditor (team default)", () => {
   });
 
   it("renames an LLM slot on blur and sends it on save, without losing focus while typing", async () => {
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(
+    routes[paths.intelligences] = json(
+      200,
       teamIntelligenceConfig({
         model_mapping: {
           default: "models/openai/default.yml",
@@ -4200,15 +4202,15 @@ describe("IntelligenceEditor (team default)", () => {
     await fill(user, slotInput!, "renamed-slot");
 
     expect(slotInput).toHaveFocus();
-    expect(updateIntelligenceConfig).not.toHaveBeenCalled();
+    expect(requests(paths.saveIntelligences)).toHaveLength(0);
 
     // The rename commits on blur; the save button is what sends it.
     fireEvent.blur(slotInput!);
-    expect(updateIntelligenceConfig).not.toHaveBeenCalled();
+    expect(requests(paths.saveIntelligences)).toHaveLength(0);
     await saveSection(user);
 
-    await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalledTimes(1));
-    const body = vi.mocked(updateIntelligenceConfig).mock.calls[0][0];
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
+    const body = writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0];
     expect(body.model_mapping).toHaveProperty("renamed-slot");
     expect(body.model_mapping).not.toHaveProperty("custom_slot");
   });
@@ -4225,19 +4227,20 @@ describe("IntelligenceEditor (team default)", () => {
 
     await saveSection(user);
 
-    await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalledTimes(1));
-    const body = vi.mocked(updateIntelligenceConfig).mock.calls[0][0];
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
+    const body = writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0];
     expect(body.cli_agent_mapping).toMatchObject({
       default: "cli_agents/codex/default.yml",
       new_cli_slot: "cli_agents/codex/new_cli_slot.yml",
     });
     // Same tool, separate definitions.
-    const paths = body.cli_agents?.map((agent) => agent.path) ?? [];
-    expect(new Set(paths).size).toBe(paths.length);
+    const definitions = body.cli_agents?.map((agent) => agent.path) ?? [];
+    expect(new Set(definitions).size).toBe(definitions.length);
   });
 
   it("renames a CLI slot on blur and sends it on save, without losing focus while typing", async () => {
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(
+    routes[paths.intelligences] = json(
+      200,
       teamIntelligenceConfig({
         cli_agent_mapping: {
           default: "cli_agents/codex/default.yml",
@@ -4276,15 +4279,15 @@ describe("IntelligenceEditor (team default)", () => {
     await fill(user, slotInput!, "renamed-cli");
 
     expect(slotInput).toHaveFocus();
-    expect(updateIntelligenceConfig).not.toHaveBeenCalled();
+    expect(requests(paths.saveIntelligences)).toHaveLength(0);
 
     // The rename commits on blur; the save button is what sends it.
     fireEvent.blur(slotInput!);
-    expect(updateIntelligenceConfig).not.toHaveBeenCalled();
+    expect(requests(paths.saveIntelligences)).toHaveLength(0);
     await saveSection(user);
 
-    await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalledTimes(1));
-    const body = vi.mocked(updateIntelligenceConfig).mock.calls[0][0];
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
+    const body = writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0];
     expect(body.cli_agent_mapping).toHaveProperty("renamed-cli");
     expect(body.cli_agent_mapping).not.toHaveProperty("custom_cli");
   });
@@ -4296,7 +4299,7 @@ describe("IntelligenceEditor (team default)", () => {
     // One button, two writes. Applying only the second is worse than applying
     // neither, and it contradicts the message the user was just shown.
     const user = userEvent.setup();
-    vi.mocked(updateProjectConfig).mockRejectedValue(
+    routes[paths.saveProject] = refusal(
       new ApiRequestError({ code, message: "refused", context: { revisions: {} } }),
     );
     await openTeamIntelligenceAdvanced(user);
@@ -4306,8 +4309,8 @@ describe("IntelligenceEditor (team default)", () => {
 
     await saveSection(user);
 
-    await waitFor(() => expect(updateProjectConfig).toHaveBeenCalledTimes(1));
-    expect(updateIntelligenceConfig).not.toHaveBeenCalled();
+    await waitFor(() => expect(requests(paths.saveProject)).toHaveLength(1));
+    expect(requests(paths.saveIntelligences)).toHaveLength(0);
   });
 
   it("composes the advanced save against what the basic save just wrote", async () => {
@@ -4316,7 +4319,8 @@ describe("IntelligenceEditor (team default)", () => {
     // write would make the screen collide with itself on every provider
     // change, and report it as a conflict with another edit.
     const user = userEvent.setup();
-    vi.mocked(updateProjectConfig).mockResolvedValue(
+    routes[paths.saveProject] = json(
+      200,
       configWriteResponse({
         "team/project.yml": "p2",
         "intelligences/model_mapping.yml": "m2",
@@ -4330,8 +4334,10 @@ describe("IntelligenceEditor (team default)", () => {
     await fill(user, modelId, "gpt-6");
     await saveSection(user);
 
-    await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(updateIntelligenceConfig).mock.calls[0][0].expected_revisions).toMatchObject({
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
+    expect(
+      writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0].expected_revisions,
+    ).toMatchObject({
       "intelligences/model_mapping.yml": "m2",
       "intelligences/cli_agent_mapping.yml": "c2",
     });
@@ -4350,14 +4356,15 @@ describe("IntelligenceEditor (team default)", () => {
       releaseRefetch = resolve;
     });
     let loaded = false;
-    vi.mocked(getIntelligenceConfig).mockImplementation(async () => {
+    routes[paths.intelligences] = async () => {
       if (loaded) {
         await refetched;
       }
       loaded = true;
-      return teamIntelligenceConfig({ revisions: { "intelligences/": "tree-1" } });
-    });
-    vi.mocked(updateIntelligenceConfig).mockResolvedValue(
+      return json(200, teamIntelligenceConfig({ revisions: { "intelligences/": "tree-1" } }));
+    };
+    routes[paths.saveIntelligences] = json(
+      200,
       configWriteResponse({ "intelligences/": "tree-2" }),
     );
     await openTeamIntelligenceAdvanced(user);
@@ -4366,16 +4373,20 @@ describe("IntelligenceEditor (team default)", () => {
     await user.clear(modelId);
     await fill(user, modelId, "gpt-6");
     await saveSection(user);
-    await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
     await user.clear(modelId);
     await fill(user, modelId, "gpt-7");
     await saveSection(user);
 
-    await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(updateIntelligenceConfig).mock.calls[0][0].expected_revisions).toMatchObject({
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(2));
+    expect(
+      writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0].expected_revisions,
+    ).toMatchObject({
       "intelligences/": "tree-1",
     });
-    expect(vi.mocked(updateIntelligenceConfig).mock.calls[1][0].expected_revisions).toMatchObject({
+    expect(
+      writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[1].expected_revisions,
+    ).toMatchObject({
       "intelligences/": "tree-2",
     });
     releaseRefetch();
@@ -4391,8 +4402,8 @@ describe("IntelligenceEditor (team default)", () => {
 
     await saveSection(user);
 
-    await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalledTimes(1));
-    const body = vi.mocked(updateIntelligenceConfig).mock.calls[0][0];
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
+    const body = writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0];
     expect(body).toMatchObject({ person_id: null, inherit_team_defaults: false });
     expect(body.models?.[0]).toMatchObject({
       path: "models/openai/default.yml",
@@ -4408,11 +4419,11 @@ describe("IntelligenceEditor (team default)", () => {
     await fill(user, modelId, "X");
 
     await vi.advanceTimersByTimeAsync(LONGER_THAN_ANY_AUTOSAVE_MS);
-    expect(updateIntelligenceConfig).not.toHaveBeenCalled();
+    expect(requests(paths.saveIntelligences)).toHaveLength(0);
 
     await saveSection(user);
 
-    await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
   });
 
   it("does not offer Jev for ordinary command assignments", async () => {
@@ -4443,8 +4454,10 @@ describe("IntelligenceEditor (team default)", () => {
       expect(card.getByText(t("decision.jevLatest"))).toBeInTheDocument();
     }
     await saveSection(user);
-    await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(updateIntelligenceConfig).mock.calls[0][0].brain_mapping).toEqual([
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
+    expect(
+      writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0].brain_mapping,
+    ).toEqual([
       teamIntelligenceConfig().brain_mapping[0],
       expect.objectContaining({
         name: "chat_decision",
@@ -4455,7 +4468,8 @@ describe("IntelligenceEditor (team default)", () => {
   });
 
   it("shows an existing CLI chat assignment as unresolved", async () => {
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(
+    routes[paths.intelligences] = json(
+      200,
       teamIntelligenceConfig({
         brain_mapping: [
           {
@@ -4487,16 +4501,16 @@ describe("IntelligenceEditor (team default)", () => {
     await user.click(screen.getByRole("option", { name: "Jev" }));
     const key = card.getByLabelText(t("decision.key"));
     await fill(user, key, "synthetic-new-key");
-    expect(saveDecisionCredential).not.toHaveBeenCalled();
+    expect(requests(paths.saveDecision)).toHaveLength(0);
     await saveSection(user);
     await waitFor(() =>
-      expect(saveDecisionCredential).toHaveBeenCalledWith("synthetic-new-key", expect.anything()),
+      expect(writes(paths.saveDecision)).toContainEqual({ value: "synthetic-new-key" }),
     );
     await waitFor(() => expect(key).toHaveValue(""));
-    expect(JSON.stringify(vi.mocked(updateIntelligenceConfig).mock.calls)).not.toContain(
-      "synthetic-new-key",
-    );
-    expect(JSON.stringify(vi.mocked(updateProjectConfig).mock.calls)).not.toContain(
+    expect(
+      JSON.stringify(writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)),
+    ).not.toContain("synthetic-new-key");
+    expect(JSON.stringify(writes<ProjectConfigUpdateRequest>(paths.saveProject))).not.toContain(
       "synthetic-new-key",
     );
   });
@@ -4516,13 +4530,14 @@ describe("IntelligenceEditor (team default)", () => {
         expect(card.queryByLabelText(t("decision.key"))).not.toBeInTheDocument();
       }
       await saveSection(user);
-      await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalled());
-      expect(saveDecisionCredential).not.toHaveBeenCalled();
+      await waitFor(() => expect(requests(paths.saveIntelligences)).not.toHaveLength(0));
+      expect(requests(paths.saveDecision)).toHaveLength(0);
     },
   );
 
   it("retries a key-only save after failure without losing the input", async () => {
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(
+    routes[paths.intelligences] = json(
+      200,
       teamIntelligenceConfig({
         brain_mapping: [
           {
@@ -4534,7 +4549,7 @@ describe("IntelligenceEditor (team default)", () => {
         ],
       }),
     );
-    vi.mocked(saveDecisionCredential).mockRejectedValueOnce(new Error("save failed"));
+    answerOnce(paths.saveDecision, refusal(new Error("save failed")));
     const user = userEvent.setup();
     await openTeamIntelligenceAdvanced(user);
     const card = within(document.getElementById("decision-settings")!);
@@ -4543,10 +4558,10 @@ describe("IntelligenceEditor (team default)", () => {
     await saveSection(user);
     await screen.findByText(t("decision.failed"));
     expect(key).toHaveValue("synthetic-retry-key");
-    expect(updateIntelligenceConfig).not.toHaveBeenCalled();
+    expect(requests(paths.saveIntelligences)).toHaveLength(0);
     await saveSection(user);
     await waitFor(() => expect(key).toHaveValue(""));
-    expect(saveDecisionCredential).toHaveBeenCalledTimes(2);
+    expect(requests(paths.saveDecision)).toHaveLength(2);
   });
 
   it("edits the brain feature-to-engine mapping and sends the new assignment", async () => {
@@ -4563,8 +4578,8 @@ describe("IntelligenceEditor (team default)", () => {
 
     await saveSection(user);
 
-    await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalledTimes(1));
-    const body = vi.mocked(updateIntelligenceConfig).mock.calls[0][0];
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
+    const body = writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0];
     expect(body.brain_mapping?.[0]).toMatchObject({
       name: "writer",
       engine: "cli",
@@ -4583,8 +4598,8 @@ describe("IntelligenceEditor (team default)", () => {
     await user.click(await screen.findByRole("option", { name: "low" }));
     await saveSection(user);
 
-    await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalledTimes(1));
-    const body = vi.mocked(updateIntelligenceConfig).mock.calls[0][0];
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
+    const body = writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0];
     // Customizing one level keeps the inherited settings of the other, instead
     // of saving a mapping that silently drops `high`.
     expect(body.models?.[0].effort).toEqual({
@@ -4613,8 +4628,8 @@ describe("IntelligenceEditor (team default)", () => {
     await saveSection(user);
 
     expect(await screen.findByText(t("setup.invalidSave.body"))).toBeInTheDocument();
-    expect(updateProjectConfig).not.toHaveBeenCalled();
-    expect(updateIntelligenceConfig).not.toHaveBeenCalled();
+    expect(requests(paths.saveProject)).toHaveLength(0);
+    expect(requests(paths.saveIntelligences)).toHaveLength(0);
   });
 
   it("reseeds the model effort editor when the slot switches provider", async () => {
@@ -4651,7 +4666,7 @@ describe("IntelligenceEditor (team default)", () => {
 
   it("surfaces a save error returned by updateIntelligenceConfig", async () => {
     const user = userEvent.setup();
-    vi.mocked(updateIntelligenceConfig).mockRejectedValueOnce(new Error("write blew up"));
+    answerOnce(paths.saveIntelligences, refusal(new Error("write blew up")));
     await openTeamIntelligenceAdvanced(user);
 
     const modelId = await screen.findByLabelText(t("setup.intelligence.effort.modelAlwaysLabel"));
@@ -4665,16 +4680,18 @@ describe("IntelligenceEditor (team default)", () => {
 
 describe("IntelligenceEditor (member override)", () => {
   beforeEach(() => {
-    vi.mocked(getCliAgentLastTurns).mockResolvedValue([]);
+    routes[paths.lastTurns] = json(200, []);
     // Two providers and two AI CLI tools are available so the full editor offers
     // a non-default option to select for the member override.
-    vi.mocked(getProjectConfig).mockResolvedValue(
+    routes[paths.project] = json(
+      200,
       projectConfig({
         description: "Demo project",
         provider_api_keys: { openai: true, gemini: true, anthropic: false },
       }),
     );
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(
+    routes[paths.environment] = json(
+      200,
       environmentStatus({
         tools: [
           {
@@ -4706,8 +4723,8 @@ describe("IntelligenceEditor (member override)", () => {
         ],
       }),
     );
-    vi.mocked(getMemberConfig).mockResolvedValue(memberConfigDetail());
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(memberIntelligenceConfig());
+    routes[paths.member] = json(200, memberConfigDetail());
+    routes[paths.intelligences] = json(200, memberIntelligenceConfig());
   });
 
   it.each(
@@ -4722,11 +4739,15 @@ describe("IntelligenceEditor (member override)", () => {
   )(
     "shows the member card's $key last turn on this machine (inherited=$inherited)",
     async ({ model, specified, key, inherited, effort }) => {
-      vi.mocked(getIntelligenceConfig).mockImplementation(async (personId) =>
-        personId ? memberIntelligenceConfig({ inherited }) : teamIntelligenceConfig(),
-      );
+      routes[paths.intelligences] = async (req) => {
+        const personId = new URLSearchParams(req.search).get("person_id");
+        return json(
+          200,
+          personId ? memberIntelligenceConfig({ inherited }) : teamIntelligenceConfig(),
+        );
+      };
       const timestamp = "2026-09-29T10:02:00Z";
-      vi.mocked(getCliAgentLastTurns).mockResolvedValue([
+      routes[paths.lastTurns] = json(200, [
         {
           person_id: "another-member",
           agent: "codex",
@@ -4789,13 +4810,17 @@ describe("IntelligenceEditor (member override)", () => {
   );
 
   it("shows the team tool while inheriting and preserves the editable member choice", async () => {
-    vi.mocked(getIntelligenceConfig).mockImplementation(async (personId) =>
-      personId
-        ? memberIntelligenceConfig()
-        : teamIntelligenceConfig({
-            cli_agent_mapping: { default: "cli_agents/claude/default.yml" },
-          }),
-    );
+    routes[paths.intelligences] = async (req) => {
+      const personId = new URLSearchParams(req.search).get("person_id");
+      return json(
+        200,
+        personId
+          ? memberIntelligenceConfig()
+          : teamIntelligenceConfig({
+              cli_agent_mapping: { default: "cli_agents/claude/default.yml" },
+            }),
+      );
+    };
     const user = userEvent.setup();
     await openMemberIntelligenceTab(user);
     expect(await screen.findByRole("button", { name: "OpenAI Codex CLI" })).toHaveClass("active");
@@ -4810,7 +4835,7 @@ describe("IntelligenceEditor (member override)", () => {
     expect(screen.queryByRole("button", { name: "Claude Code" })).not.toBeInTheDocument();
     await user.click(codex);
     expect(teamCard).toHaveClass("active");
-    expect(updateIntelligenceConfig).not.toHaveBeenCalled();
+    expect(requests(paths.saveIntelligences)).toHaveLength(0);
     await user.click(inherit);
     expect(await screen.findByRole("button", { name: "OpenAI Codex CLI" })).toHaveClass("active");
     await user.click(screen.getByRole("button", { name: "Claude Code" }));
@@ -4818,7 +4843,8 @@ describe("IntelligenceEditor (member override)", () => {
   });
 
   it("saves the workspace Jev key from an inheriting member's save button", async () => {
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(
+    routes[paths.intelligences] = json(
+      200,
       memberIntelligenceConfig({
         inherited: true,
         brain_mapping: [
@@ -4837,14 +4863,11 @@ describe("IntelligenceEditor (member override)", () => {
     await fill(user, key, "synthetic-member-key");
     await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
     await waitFor(() =>
-      expect(saveDecisionCredential).toHaveBeenCalledWith(
-        "synthetic-member-key",
-        expect.anything(),
-      ),
+      expect(writes(paths.saveDecision)).toContainEqual({ value: "synthetic-member-key" }),
     );
     await waitFor(() => expect(key).toHaveValue(""));
-    expect(updateIntelligenceConfig).not.toHaveBeenCalled();
-    expect(JSON.stringify(vi.mocked(updateMemberConfig).mock.calls)).not.toContain(
+    expect(requests(paths.saveIntelligences)).toHaveLength(0);
+    expect(JSON.stringify(writes<MemberConfigUpdateRequest>(paths.saveMember))).not.toContain(
       "synthetic-member-key",
     );
   });
@@ -4854,7 +4877,8 @@ describe("IntelligenceEditor (member override)", () => {
     // that save replaced would report a conflict with another edit where
     // there is none, and discard the second round of edits.
     const user = userEvent.setup();
-    vi.mocked(updateMemberConfig).mockResolvedValue(
+    routes[paths.saveMember] = json(
+      200,
       configWriteResponse({ "team/members/alice/person.yml": "after-first-save" }),
     );
     renderSetupPage("/setup?section=members");
@@ -4864,14 +4888,14 @@ describe("IntelligenceEditor (member override)", () => {
     await user.clear(name);
     await fill(user, name, "First");
     await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
-    await waitFor(() => expect(updateMemberConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(1));
 
     await user.clear(name);
     await fill(user, name, "Second");
     await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
 
-    await waitFor(() => expect(updateMemberConfig).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(updateMemberConfig).mock.calls[1][1]).toMatchObject({
+    await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(2));
+    expect(writes<MemberConfigUpdateRequest>(paths.saveMember)[1]).toMatchObject({
       expected_revisions: { "team/members/alice/person.yml": "after-first-save" },
     });
   });
@@ -4889,12 +4913,12 @@ describe("IntelligenceEditor (member override)", () => {
     await fill(user, modelIds[0], "gpt-6");
 
     // External save mode: nothing persists until the member Save button is used.
-    expect(updateIntelligenceConfig).not.toHaveBeenCalled();
+    expect(requests(paths.saveIntelligences)).toHaveLength(0);
 
     await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
 
-    await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalledTimes(1));
-    const body = vi.mocked(updateIntelligenceConfig).mock.calls[0][0];
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
+    const body = writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0];
     expect(body).toMatchObject({ person_id: "alice", inherit_team_defaults: false });
     // The full editor state (definitions and assignments) is sent so the
     // backend can reduce it to a member diff.
@@ -4914,8 +4938,8 @@ describe("IntelligenceEditor (member override)", () => {
     await user.click(screen.getByRole("tab", { name: t("setup.members.tabs.basic") }));
     await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
 
-    await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalledTimes(1));
-    const body = vi.mocked(updateIntelligenceConfig).mock.calls[0][0];
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
+    const body = writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0];
     expect(body.models?.some((model) => model.parameters?.id === "gpt-6")).toBe(true);
   });
 
@@ -4930,8 +4954,8 @@ describe("IntelligenceEditor (member override)", () => {
 
     await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
 
-    await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalledTimes(1));
-    const body = vi.mocked(updateIntelligenceConfig).mock.calls[0][0];
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
+    const body = writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0];
     expect(body.model_mapping?.default).toBe("models/gemini/default.yml");
   });
 
@@ -4944,16 +4968,17 @@ describe("IntelligenceEditor (member override)", () => {
     await user.click(await screen.findByRole("button", { name: "Google Gemini" }));
     await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
 
-    await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(updateIntelligenceConfig).mock.calls[0][0].model_mapping?.default).toBe(
-      "models/gemini/default.yml",
-    );
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
+    expect(
+      writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0].model_mapping?.default,
+    ).toBe("models/gemini/default.yml");
   });
 
   it("keeps the default CLI slot renderable after a simple-card switch", async () => {
     // Load a member config whose cli_agents does NOT yet include the tool we
     // pick, so the simple card must register its definition itself.
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(
+    routes[paths.intelligences] = json(
+      200,
       memberIntelligenceConfig({
         cli_agent_mapping: { default: "cli_agents/codex/default.yml" },
         cli_agents: [
@@ -4979,7 +5004,8 @@ describe("IntelligenceEditor (member override)", () => {
   it("saves neither the member nor its advanced settings while an entry is invalid", async () => {
     // The effort JSON editor needs a model with effort levels to edit.
     const team = teamIntelligenceConfig();
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(
+    routes[paths.intelligences] = json(
+      200,
       memberIntelligenceConfig({ model_mapping: team.model_mapping, models: team.models }),
     );
     const user = userEvent.setup();
@@ -4998,12 +5024,13 @@ describe("IntelligenceEditor (member override)", () => {
     await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
 
     expect(await screen.findByText(t("setup.invalidSave.body"))).toBeInTheDocument();
-    expect(updateMemberConfig).not.toHaveBeenCalled();
-    expect(updateIntelligenceConfig).not.toHaveBeenCalled();
+    expect(requests(paths.saveMember)).toHaveLength(0);
+    expect(requests(paths.saveIntelligences)).toHaveLength(0);
   });
 
   it("locks rename of team-owned slots but keeps member-added ones editable", async () => {
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(
+    routes[paths.intelligences] = json(
+      200,
       memberIntelligenceConfig({
         model_mapping: {
           default: "models/openai.yml",
@@ -5026,7 +5053,8 @@ describe("IntelligenceEditor (member override)", () => {
 
   it("shows the member's own editor when inheriting is switched off", async () => {
     const user = userEvent.setup();
-    vi.mocked(getIntelligenceConfig).mockResolvedValue(
+    routes[paths.intelligences] = json(
+      200,
       teamIntelligenceConfig({ person_id: "alice", inherited: true }),
     );
     await openMemberIntelligenceTab(user);
@@ -5055,8 +5083,8 @@ describe("IntelligenceEditor (member override)", () => {
 
     await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
 
-    await waitFor(() => expect(updateIntelligenceConfig).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(updateIntelligenceConfig).mock.calls[0][0]).toEqual({
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
+    expect(writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0]).toEqual({
       config_dir: "/workspace/.guildbotics/config",
       expected_revisions: {},
       person_id: "alice",

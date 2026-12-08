@@ -4,17 +4,19 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getAgentEnvironmentImages, type AgentEnvironmentDeclaration } from "../api/client";
+import type { AgentEnvironmentDeclaration, EnvironmentImagesResponse } from "../api/client";
+import { fakeApi, json } from "../test/http";
 import i18n from "../i18n";
 import "../i18n";
 import { AgentEnvironmentDeclarationCard } from "./AgentEnvironmentDeclarationCard";
 import { TestMantineProvider } from "../test/TestMantineProvider";
 
-vi.mock("../api/client", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../api/client")>()),
-  getAgentEnvironmentImages: vi.fn(),
-  getServerMachineName: vi.fn(async () => "studio"),
-}));
+function environmentApi(images: EnvironmentImagesResponse) {
+  fakeApi({
+    "GET /-/guildbotics/api/intelligences/agent-environment/images": json(200, images),
+    "GET /-/guildbotics/api/health": json(200, { machine_name: "studio" }),
+  });
+}
 
 const t = i18n.getFixedT("en");
 const DIGEST = "sha256:" + "c".repeat(64);
@@ -62,7 +64,7 @@ function Harness({
 
 describe("AgentEnvironmentDeclarationCard", () => {
   beforeEach(() => {
-    vi.mocked(getAgentEnvironmentImages).mockResolvedValue({
+    environmentApi({
       architecture: "arm64",
       images: [
         {
@@ -244,7 +246,7 @@ describe("AgentEnvironmentDeclarationCard", () => {
   it("keeps the declared reference as the current choice when only an alias holds its digest", async () => {
     // `image load --tag` can name one image twice; the declaration names a
     // reference, so an alias at the same digest does not stand in for it.
-    vi.mocked(getAgentEnvironmentImages).mockResolvedValue({
+    environmentApi({
       architecture: "arm64",
       images: [{ reference: "local/alias:1", digest: DIGEST }],
       problem: "",
@@ -303,7 +305,7 @@ describe("AgentEnvironmentDeclarationCard", () => {
   });
 
   it("says why this device's images cannot be offered", async () => {
-    vi.mocked(getAgentEnvironmentImages).mockResolvedValue({
+    environmentApi({
       architecture: "arm64",
       images: [],
       problem: "no hypervisor",

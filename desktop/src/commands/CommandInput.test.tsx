@@ -2,18 +2,13 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { uploadCommandInputFile } from "../api/client";
+import { fakeApi, json } from "../test/http";
 import i18n from "../i18n";
 import "../i18n";
 import { appendCommandInputPath, CommandInput } from "./CommandInput";
 import { TestMantineProvider } from "../test/TestMantineProvider";
 
-vi.mock("../api/client", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../api/client")>();
-  return { ...actual, uploadCommandInputFile: vi.fn() };
-});
-
-const uploadMock = vi.mocked(uploadCommandInputFile);
+const uploadRoute = "/-/guildbotics/api/commands/input-files";
 const t = i18n.getFixedT("en");
 const selectedUpload = vi.fn();
 
@@ -56,15 +51,12 @@ describe("CommandInput", () => {
   }
 
   it("uploads each dropped file and appends the copies' paths", async () => {
-    uploadMock
-      .mockResolvedValueOnce({
-        id: "upload-id",
-        guest_path: "/in/a-notes.md",
-      })
-      .mockResolvedValueOnce({
-        id: "upload-id",
-        guest_path: "/in/b-shot.png",
-      });
+    const api = fakeApi({
+      [`POST ${uploadRoute}`]: [
+        json(200, { id: "notes-id", guest_path: "/in/a-notes.md" }),
+        json(200, { id: "shot-id", guest_path: "/in/b-shot.png" }),
+      ],
+    });
     renderInput("describe");
     const input = screen.getByRole("textbox", { name: t("commands.message") });
     const notes = new File(["# notes"], "notes.md", { type: "text/markdown" });
@@ -73,13 +65,16 @@ describe("CommandInput", () => {
     dropItems(input, [fileItem(notes), fileItem(shot)]);
 
     await waitFor(() => expect(input).toHaveValue("describe\n/in/a-notes.md\n/in/b-shot.png"));
-    expect(selectedUpload).toHaveBeenCalledWith("upload-id", "/in/a-notes.md");
-    expect(uploadMock).toHaveBeenCalledWith(notes);
-    expect(uploadMock).toHaveBeenCalledWith(shot);
+    expect(selectedUpload).toHaveBeenCalledWith("notes-id", "/in/a-notes.md");
+    expect(
+      api.calls("POST", uploadRoute).map(({ body }) => (body as FormData).get("file")),
+    ).toEqual([notes, shot]);
   });
 
   it("refuses a dropped folder, asking for its server path, and still uploads the files", async () => {
-    uploadMock.mockResolvedValue({ id: "upload-id", guest_path: "/in/a.md" });
+    const api = fakeApi({
+      [`POST ${uploadRoute}`]: json(200, { id: "upload-id", guest_path: "/in/a.md" }),
+    });
     renderInput();
     const input = screen.getByRole("textbox", { name: t("commands.message") });
 
@@ -87,7 +82,7 @@ describe("CommandInput", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent(t("commands.inputFolderRefused"));
     await waitFor(() => expect(input).toHaveValue("/in/a.md"));
-    expect(uploadMock).toHaveBeenCalledTimes(1);
+    expect(api.calls("POST", uploadRoute)).toHaveLength(1);
   });
 
   it("says the drop hands over a copy while a file is dragged over", () => {
@@ -100,9 +95,11 @@ describe("CommandInput", () => {
   });
 
   it("uploads a pasted image and appends the returned temporary path", async () => {
-    uploadMock.mockResolvedValue({
-      id: "upload-id",
-      guest_path: "/workspace/.guildbotics/data/input.png",
+    const api = fakeApi({
+      [`POST ${uploadRoute}`]: json(200, {
+        id: "upload-id",
+        guest_path: "/workspace/.guildbotics/data/input.png",
+      }),
     });
     renderInput("inspect");
     const input = screen.getByRole("textbox", { name: t("commands.message") });
@@ -114,14 +111,16 @@ describe("CommandInput", () => {
       },
     });
 
-    await waitFor(() => expect(uploadMock).toHaveBeenCalledWith(image));
+    await waitFor(() =>
+      expect((api.calls("POST", uploadRoute)[0].body as FormData).get("file")).toEqual(image),
+    );
     await waitFor(() =>
       expect(input).toHaveValue("inspect\n/workspace/.guildbotics/data/input.png"),
     );
   });
 
   it("shows an upload failure without replacing the existing input", async () => {
-    uploadMock.mockRejectedValue(new Error("disk full"));
+    fakeApi({ [`POST ${uploadRoute}`]: json(500, { code: "io_error", message: "disk full" }) });
     renderInput("keep this");
     const input = screen.getByRole("textbox", { name: t("commands.message") });
     const image = new File(["pixels"], "clipboard.png", { type: "image/png" });

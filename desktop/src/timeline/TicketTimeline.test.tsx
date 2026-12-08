@@ -2,15 +2,20 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getTicketTimeline, memberAvatarUrl, type TicketTimelineResponse } from "../api/client";
+import { memberAvatarUrl, type TicketTimelineResponse } from "../api/client";
 import i18n from "../i18n";
+import { fakeApi, json } from "../test/http";
 import { renderWithProviders } from "../test/render";
 import { memberRows, TicketTimelinePage } from "./TicketTimeline";
 
-vi.mock("../api/client", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../api/client")>();
-  return { ...actual, getTicketTimeline: vi.fn() };
-});
+const endpoint = "/-/guildbotics/api/ticket-timeline";
+const route = "GET " + endpoint;
+let responses: Parameters<typeof fakeApi>[0];
+let api: ReturnType<typeof fakeApi>;
+
+function requests() {
+  return api.calls("GET", endpoint);
+}
 
 const DAY = new Date(2026, 6, 1);
 /** A local time of the shown day. */
@@ -165,7 +170,8 @@ describe("TicketTimelinePage", () => {
   beforeEach(async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date(2026, 6, 1, 20));
-    vi.mocked(getTicketTimeline).mockResolvedValue(TIMELINE);
+    responses = { [route]: json(200, TIMELINE) };
+    api = fakeApi(responses);
     await i18n.changeLanguage("ja");
   });
   afterEach(() => {
@@ -177,7 +183,9 @@ describe("TicketTimelinePage", () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });
     const wait = await screen.findByRole("button", { name: /待ち 2 時間 14 分（10:05〜12:19）/ });
-    expect(getTicketTimeline).toHaveBeenCalledWith({
+    expect(
+      requests().map(({ search }) => Object.fromEntries(new URLSearchParams(search))),
+    ).toContainEqual({
       start: DAY.toISOString(),
       end: new Date(2026, 6, 2).toISOString(),
     });
@@ -262,7 +270,7 @@ describe("TicketTimelinePage", () => {
       ],
       merge_wait: { started_at: at(14, 25), ended_at: at(14, 35) },
     };
-    vi.mocked(getTicketTimeline).mockResolvedValue(data);
+    responses[route] = json(200, data);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });
 
@@ -392,7 +400,7 @@ describe("TicketTimelinePage", () => {
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });
     await user.click(await screen.findByRole("link", { name: "#445 Timeline" }));
     // From its start (6/30 17:00) until now (7/1 20:00), with room on each side.
-    const asked = vi.mocked(getTicketTimeline).mock.lastCall![0];
+    const asked = Object.fromEntries(new URLSearchParams(requests().at(-1)?.search));
     expect(Date.parse(asked.start)).toBeLessThan(new Date(2026, 5, 30, 17).getTime());
     expect(Date.parse(asked.end)).toBeGreaterThan(new Date(2026, 6, 1, 20).getTime());
     expect(Date.parse(asked.end) - Date.parse(asked.start)).toBeLessThan(30 * 60 * 60 * 1000);
@@ -439,7 +447,7 @@ describe("TicketTimelinePage", () => {
       work: pull.work.slice(1),
       reviews: pull.reviews.map((review) => ({ ...review, started_at: at(13, 35) })),
     });
-    vi.mocked(getTicketTimeline).mockResolvedValue(shared);
+    responses[route] = json(200, shared);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });
     await user.click(await screen.findByRole("link", { name: "#445 Timeline" }));
@@ -492,18 +500,18 @@ describe("TicketTimelinePage", () => {
     const past = `?ticket=${encodeURIComponent(`${HUB}/tickets/446`)}&start=${at(10)}&end=${at(16)}`;
     renderWithProviders(<TicketTimelinePage />, { router: "memory", initialPath: `/${past}` });
     await screen.findAllByText("#446 Other work");
-    vi.mocked(getTicketTimeline).mockClear();
+    const before = requests().length;
     await vi.advanceTimersByTimeAsync(61000);
-    expect(getTicketTimeline).not.toHaveBeenCalled();
+    expect(requests()).toHaveLength(before);
   });
 
   it("refreshes the day that is still going on", async () => {
     vi.setSystemTime(new Date(2026, 6, 1, 15));
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });
     await screen.findByRole("link", { name: "#446 Other work" });
-    vi.mocked(getTicketTimeline).mockClear();
+    const before = requests().length;
     await vi.advanceTimersByTimeAsync(31000);
-    expect(getTicketTimeline).toHaveBeenCalled();
+    expect(requests().length).toBeGreaterThan(before);
   });
 
   it("counts only the work shown in the span", async () => {
@@ -520,7 +528,7 @@ describe("TicketTimelinePage", () => {
     const before = structuredClone(TIMELINE);
     before.tickets[1].work[0].started_at = new Date(2026, 5, 30, 22).toISOString();
     before.tickets[1].work[0].ended_at = new Date(2026, 5, 30, 23).toISOString();
-    vi.mocked(getTicketTimeline).mockResolvedValue(before);
+    responses[route] = json(200, before);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });
     const row = (await screen.findByTestId(`track-${HUB}/tickets/446`)).parentElement!;
@@ -532,7 +540,7 @@ describe("TicketTimelinePage", () => {
   it("marks a pull request's merge on its row and its ticket's", async () => {
     const merged = structuredClone(TIMELINE);
     merged.tickets[0].pulls[0].merged_at = at(13, 50);
-    vi.mocked(getTicketTimeline).mockResolvedValue(merged);
+    responses[route] = json(200, merged);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });
     const ticket = await screen.findByTestId(`track-${HUB}/tickets/445`);
@@ -572,7 +580,7 @@ describe("TicketTimelinePage", () => {
     );
     // Merged the next day.
     day.tickets[0].pulls[0].merged_at = new Date(2026, 6, 2, 10).toISOString();
-    vi.mocked(getTicketTimeline).mockResolvedValue(day);
+    responses[route] = json(200, day);
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });
     const other = await screen.findByTestId(`track-${HUB}/tickets/446`);
     expect(
@@ -588,13 +596,13 @@ describe("TicketTimelinePage", () => {
   });
 
   it("says when no ticket moved on the day", async () => {
-    vi.mocked(getTicketTimeline).mockResolvedValue({ ...TIMELINE, tickets: [] });
+    responses[route] = json(200, { ...TIMELINE, tickets: [] });
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });
     expect(await screen.findByText("この日に動いたチケットはありません。")).toBeInTheDocument();
   });
 
   it("uses the navigation name and shows loading and failure in the card", async () => {
-    vi.mocked(getTicketTimeline).mockRejectedValue(new Error("Unavailable"));
+    responses[route] = json(503, { code: "unavailable", message: "Unavailable" });
     renderWithProviders(<TicketTimelinePage />, { router: "memory" });
     expect(screen.getByRole("heading", { name: "タイムライン" })).toBeInTheDocument();
     const loading = screen.getByRole("status");
