@@ -1417,6 +1417,20 @@ mod tests {
             package: native.package.clone(),
             identity_root: native.identity_root.clone(),
         });
+        // A machine that can run members lets the patrol finish and beat.
+        struct Ready;
+        impl crate::dispatcher::Driver for Ready {
+            fn execute<'a>(
+                &'a self,
+                _: &'a crate::dispatcher::Dispatcher,
+                _: gb_environment::Command,
+                _: &'a CancellationToken,
+            ) -> Pending<'a, Result<gb_wire::CommandReply, crate::dispatcher::DispatchFailure>>
+            {
+                unreachable!("no ticket is ready")
+            }
+        }
+        *native.fixture.as_ref().unwrap().driver.lock().unwrap() = Some(Arc::new(Ready));
         let controller = Controller::new(native.clone(), host.clone());
         let (mut worker, _) = NativeWorker::assemble(
             &native,
@@ -1427,7 +1441,14 @@ mod tests {
         )
         .await
         .unwrap();
-        worker.scheduler.seed_heartbeat("aiko");
+        worker
+            .scheduler
+            .tick(
+                "aiko",
+                &Settings::default(),
+                chrono::Local::now().naive_local(),
+            )
+            .await;
         assert!(!worker.scheduler.heartbeats().is_empty());
         let old = Arc::get_mut(&mut worker).unwrap();
         old.reception_failed

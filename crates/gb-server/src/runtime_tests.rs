@@ -28,6 +28,8 @@ struct Turn {
     refusal: Mutex<Option<String>>,
     /// Runs wait until the host cancels or interrupts them, as a long turn does.
     hold: std::sync::atomic::AtomicBool,
+    /// How the next run ends instead of running its steps.
+    failure: Mutex<Option<crate::dispatcher::DispatchFailure>>,
     /// Each run's command, member and run id.
     ran: Mutex<Vec<(String, String, String)>>,
 }
@@ -59,6 +61,14 @@ impl crate::dispatcher::Driver for Turn {
                     () = cancelled.cancelled() => crate::dispatcher::DispatchFailure::Cancelled,
                     () = command.interrupted.cancelled() => crate::dispatcher::DispatchFailure::Interrupted,
                 });
+            }
+            if let Some(failure) = self.failure.lock().unwrap().take() {
+                self.ran.lock().unwrap().push((
+                    command.name.clone(),
+                    command.person_id.clone(),
+                    command.run_id.clone(),
+                ));
+                return Err(failure);
             }
             let mut native = self.native.clone();
             let bound = crate::host_window::broker_invocation(&command);
@@ -120,6 +130,7 @@ impl Entry {
             steps: Box::new(steps),
             refusal: Default::default(),
             hold: Default::default(),
+            failure: Default::default(),
             ran: Default::default(),
         });
         *native.fixture.as_ref().unwrap().driver.lock().unwrap() = Some(turn.clone());
@@ -221,12 +232,41 @@ impl Entry {
                 .unwrap();
         }
     }
+    /// Subscribes the member to the local chat's channel C1, starts the
+    /// service, and asks the member there; returns the channel's file.
+    async fn ask_in_local_chat(&self) -> std::path::PathBuf {
+        std::fs::write(
+            self.workspace()
+                .join(".guildbotics/config/team/members/aiko/member.yml"),
+            json!({"is_active":true,"message_channels":[{"name":"general","chat":{"channel_id":"C1"}}]})
+                .to_string(),
+        )
+        .unwrap();
+        let (status, started) = self.call("POST", "/scheduler/start", json!({})).await;
+        assert_eq!(status, StatusCode::OK, "{started}");
+        let channel = self
+            .workspace()
+            .join(".guildbotics/local/services/chat/C1.jsonl");
+        std::fs::create_dir_all(channel.parent().unwrap()).unwrap();
+        let asked = json!({"message_id":"M1","thread_id":"M1","author":"owner","text":"@local-aiko can you look?","occurred_at":chrono::Utc::now().to_rfc3339()});
+        std::fs::write(&channel, format!("{asked}\n")).unwrap();
+        channel
+    }
     fn workspace(&self) -> &Path {
         &self.native.workspace
     }
     fn branvil(&self) -> &branvil::test_support::Background {
         self.native.fixture.as_ref().unwrap()
     }
+}
+
+/// The messages of a local chat channel, oldest first.
+fn lines(channel: &Path) -> Vec<Value> {
+    std::fs::read_to_string(channel)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
 }
 
 /// Waits for a condition the runtime makes true on its own schedule.
@@ -288,30 +328,10 @@ async fn a_mention_in_a_subscribed_channel_gets_the_members_reply_in_its_thread(
         },
         chat_turn,
     );
-    std::fs::write(
-        entry
-            .workspace()
-            .join(".guildbotics/config/team/members/aiko/member.yml"),
-        json!({"is_active":true,"message_channels":[{"name":"general","chat":{"channel_id":"C1"}}]})
-            .to_string(),
-    )
-    .unwrap();
-    let (status, started) = entry.call("POST", "/scheduler/start", json!({})).await;
-    assert_eq!(status, StatusCode::OK, "{started}");
-    let channel = entry
-        .workspace()
-        .join(".guildbotics/local/services/chat/C1.jsonl");
-    std::fs::create_dir_all(channel.parent().unwrap()).unwrap();
-    let asked = json!({"message_id":"M1","thread_id":"M1","author":"owner","text":"@local-aiko can you look?","occurred_at":chrono::Utc::now().to_rfc3339()});
-    std::fs::write(&channel, format!("{asked}\n")).unwrap();
+    let channel = entry.ask_in_local_chat().await;
     until(|| !entry.turn.ran.lock().unwrap().is_empty()).await;
-    let lines: Vec<Value> = std::fs::read_to_string(&channel)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    let reply = lines
-        .iter()
+    let reply = lines(&channel)
+        .into_iter()
         .find(|line| line["text"] == "On it.")
         .expect("the member replied");
     assert_eq!(reply["thread_id"], "M1");
@@ -795,4 +815,47 @@ async fn a_shutdown_that_interrupts_leaves_the_run_for_its_next_run_to_resume() 
         "server_stop"
     );
     assert!(record.left_work_undone());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rate_limited_chat_run_tells_the_thread_and_waits_until_the_limit_resets() {
+    let entry = Entry::new(
+        crate::service_settings::Settings {
+            scheduled: false,
+            routine: false,
+            ..Default::default()
+        },
+        chat_turn,
+    );
+    let reset = "2099-01-01T00:00:00+00:00";
+    *entry.turn.failure.lock().unwrap() = Some(crate::dispatcher::DispatchFailure::Guest(
+        serde_json::from_value(json!({"command":false,"type":"CliAgentError","message":"limited",
+            "cli_agent_result":{"error_category":"rate_limited","error_details":{"retry_after_at":reset,"retry_after_text":"in a while"}}}))
+        .unwrap(),
+    ));
+    let channel = entry.ask_in_local_chat().await;
+    until(|| lines(&channel).len() == 2).await;
+    let notice = &lines(&channel)[1];
+    assert_eq!(notice["thread_id"], "M1");
+    assert_eq!(notice["status"]["reason"], "rate_limited");
+    let store = crate::chat_state::Store {
+        workspace: entry.workspace().into(),
+        writes: Arc::new(gb_base::shared_writes::SharedWrites::new(
+            entry.native.identity_root.clone(),
+            Some(entry.native.workspace.clone()),
+        )),
+        limit: 500,
+    };
+    // The message stays to be retried when the limit resets.
+    until(|| {
+        store.pending("local", "aiko", "C1").unwrap()[0]
+            .next_attempt_at
+            .as_deref()
+            == Some(reset)
+    })
+    .await;
+    assert_eq!(entry.turn.ran.lock().unwrap().len(), 1);
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
 }

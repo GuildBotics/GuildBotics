@@ -372,14 +372,12 @@ impl Runtime {
             .prepare(line, invocation, trace.id())
             .await
             .map(|mut command| {
-                if source != "manual" {
-                    command.work_kind = line.into();
-                }
+                command.work_kind = line.into();
                 command
             });
         let slot = slot_identity(slot);
-        let record:RunRecord=serde_json::from_value(json!({"run_id":trace.id(),"work_kind":if source == "manual" { "manual" } else { line },"work_identity":slot,
-            "attributes":self.attributes(Default::default()),"execution_mode":if source=="manual" {"user_initiated"} else {"autonomous"},"member_id":self.person.person_id,
+        let record:RunRecord=serde_json::from_value(json!({"run_id":trace.id(),"work_kind":line,"work_identity":slot,
+            "attributes":self.attributes(Default::default()),"execution_mode":"autonomous","member_id":self.person.person_id,
             "device_id":self.device_id,"source":source,"started_at":chrono::Utc::now().to_rfc3339()})).expect("host run fields");
         let execution = Execution::enter(
             Admission {

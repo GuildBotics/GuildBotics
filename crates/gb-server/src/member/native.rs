@@ -2457,14 +2457,14 @@ pub(crate) mod tests {
         let native = fixture(root.path());
         let cleanup = tokio_util::task::TaskTracker::new();
         let (runtime, driver) = workflow_fixture(&native, root.path(), &cleanup, false);
-        for source in ["manual", "scheduled", "routine", "event_queue"] {
+        for source in ["scheduled", "routine"] {
             for problem in [
                 gb_base::service::ServiceError::Failed,
                 gb_base::service::ServiceError::NotFound,
                 gb_base::service::ServiceError::Unsupported,
                 gb_base::service::ServiceError::Unavailable,
             ] {
-                let deferred = source != "manual" && problem.is_unavailable();
+                let deferred = problem.is_unavailable();
                 let error_type = if problem.is_unavailable() {
                     "ServiceUnavailable"
                 } else if problem.is_not_found() {
@@ -2495,14 +2495,7 @@ pub(crate) mod tests {
                 let records = RunStore::open(&native.workspace).records().unwrap();
                 let id = driver.calls.lock().unwrap().last().unwrap().run_id.clone();
                 let record = records.iter().find(|r| r.run_id == id).unwrap();
-                assert_eq!(
-                    record.work_kind,
-                    if source == "manual" {
-                        "manual"
-                    } else {
-                        "functions/talk_as"
-                    }
-                );
+                assert_eq!(record.work_kind, "functions/talk_as");
                 assert_eq!(
                     record.status,
                     if deferred {
