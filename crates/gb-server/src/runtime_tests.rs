@@ -747,8 +747,10 @@ async fn a_message_not_addressed_to_the_member_gets_no_run() {
         .await;
 }
 
+/// A chat run that fails is retried later without a word in the thread,
+/// until its last attempt fails: then the thread hears it was given up.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_failed_chat_run_is_retried_later_without_telling_the_thread() {
+async fn a_failed_chat_run_is_retried_quietly_until_its_last_attempt() {
     let entry = Entry::new(crate::service_settings::Settings {
         scheduled: false,
         routine: false,
@@ -771,6 +773,18 @@ async fn a_failed_chat_run_is_retried_later_without_telling_the_thread() {
     assert!(due.unwrap() > chrono::Utc::now());
     // Only the question is in the channel: a plain failure posts no notice.
     assert_eq!(lines(&channel).len(), 1);
+    // Its saved state says the next attempt, due now, is the last one.
+    let last = crate::chat_state::Pending {
+        attempt_count: retry.max_attempts - 1,
+        next_attempt_at: Some(chrono::Utc::now().to_rfc3339()),
+        ..retry
+    };
+    store.save("local", "aiko", &last).unwrap();
+    until(|| lines(&channel).len() == 2).await;
+    let notice = &lines(&channel)[1];
+    assert_eq!(notice["thread_id"], "M1");
+    assert_eq!(notice["status"]["reason"], "failed");
+    until(|| pending().is_empty()).await;
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;

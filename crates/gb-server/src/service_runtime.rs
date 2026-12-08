@@ -1180,14 +1180,8 @@ mod tests {
         for language in ["en", "ja"] {
             let mut headers = axum::http::HeaderMap::new();
             headers.insert("x-guildbotics-language", language.parse().unwrap());
+            // An unreadable member.yml is the start's entry test.
             for (error, status, code, path, reason) in [
-                (
-                    gb_config::ConfigFile::wrap("/team/member.yml", anyhow::anyhow!("bad yaml")),
-                    400,
-                    "member_config_invalid",
-                    Some("/team/member.yml"),
-                    "bad yaml",
-                ),
                 (
                     gb_config::ConfigFile::wrap(
                         "/team/project.yml",
