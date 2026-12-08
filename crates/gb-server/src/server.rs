@@ -357,6 +357,7 @@ impl Server {
         let (work, cancelled) = (self.api.work.clone(), self.api.cancelled.clone());
         let autostart_api = self.api.clone();
         let start_services = self.start_services;
+        let member_ready = ready_rx.clone();
         let mut ready_rx = ready_rx;
         let autostart = tokio::spawn(async move {
             if ready_rx.wait_for(|ready| *ready).await.is_err() {
@@ -394,7 +395,10 @@ impl Server {
         });
         let maintenance = tokio::spawn(crate::diagnostics::maintenance(self.api.clone()));
         let upkeep = tokio::spawn(crate::environment::upkeep(self.api.clone()));
-        let member_upkeep = tokio::spawn(crate::runner_member::hub::Hub::upkeep(self.api.clone()));
+        let member_upkeep = tokio::spawn(crate::runner_member::hub::Hub::upkeep(
+            self.api.clone(),
+            member_ready,
+        ));
         let service_api = self.api.clone();
         let router = api::router_with_host(self.api, host);
         let (network_stop, network_stopped) = tokio::sync::oneshot::channel();

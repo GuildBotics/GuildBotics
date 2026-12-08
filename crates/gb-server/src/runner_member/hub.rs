@@ -329,15 +329,23 @@ impl Hub {
         }
     }
 
-    pub(crate) async fn upkeep(api: crate::api::Shared) {
+    /// Once the code host is attached (`ready`), and every minute after:
+    /// right after the Hub starts, what it left behind is collected at once.
+    pub(crate) async fn upkeep(
+        api: crate::api::Shared,
+        mut ready: tokio::sync::watch::Receiver<bool>,
+    ) {
+        if ready.wait_for(|ready| *ready).await.is_err() {
+            return;
+        }
+        let Some(data) = api.branvil.get() else {
+            return;
+        };
         let hub = &api.auth.member_runs;
         let mut tick = tokio::time::interval(Duration::from_secs(60));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tick.tick().await;
-            let Some(data) = api.branvil.get() else {
-                continue;
-            };
             let mut closed = BTreeSet::new();
             for subject in hub.subjects(None) {
                 if data.member_subject_closed(&subject).await {

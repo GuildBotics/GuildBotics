@@ -1317,6 +1317,55 @@ async fn a_runners_result_cannot_write_outside_the_runs_files() {
         .await;
 }
 
+/// What changed while the Hub was down is collected as soon as it starts
+/// again with its code host: the checkout of a ticket closed meanwhile is
+/// closed, and the placements of a runner the code host no longer has go.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_starting_hub_collects_what_changed_while_it_was_down() {
+    use branvil::test_support::input;
+    let entry = Entry::hosted(Default::default(), REMOTE_RUNNERS);
+    StandInRunner::enroll(&entry, "fixture-runner").await;
+    let ticket = ready_ticket(&entry, "Done work").await;
+    let key = ticket.rsplit('/').next().unwrap();
+    let closed = input(json!({"state":"closed"}));
+    let owner = &entry.branvil().owner;
+    owner
+        .tickets_update_ticket("acme/demo", key, closed)
+        .await
+        .unwrap();
+    // The placements the Hub saved before it stopped.
+    let file = entry.native.data.join("member-run-placements.json");
+    let place = |runner: &str, subject: Value| json!({"runner":runner,"slot":"slot","repository":"acme/demo","subject":subject,"closed":false});
+    let saved = json!({"ticket":place("fixture-runner", json!(ticket)),"gone":place("gone-runner", Value::Null)});
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let started = crate::api::Api::for_test_with(
+        &entry._root.path().join("started"),
+        crate::api::Selected::default(),
+        &entry.native.data,
+        8765,
+        "started",
+    );
+    started
+        .branvil
+        .set(entry.branvil().data.clone())
+        .ok()
+        .unwrap();
+    let (_attached, ready) = tokio::sync::watch::channel(true);
+    let upkeep = tokio::spawn(crate::runner_member::hub::Hub::upkeep(
+        Arc::new(started),
+        ready,
+    ));
+    let collected = || {
+        let saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        saved.get("gone").is_none()
+            && saved
+                .get("ticket")
+                .is_none_or(|place| place["closed"] == true)
+    };
+    until(collected).await;
+    upkeep.abort();
+}
+
 /// A run whose member may read the Hub machine's files never goes to a
 /// runner on another machine.
 #[tokio::test(flavor = "multi_thread")]
