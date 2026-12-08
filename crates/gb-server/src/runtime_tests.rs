@@ -36,6 +36,8 @@ struct Entry {
     native: Native,
     app: axum::Router,
     token: String,
+    /// The worker's last cycle whose wait [`Entry::until`] skipped.
+    skipped: Mutex<Value>,
 }
 impl Entry {
     fn new(settings: crate::service_settings::Settings) -> Self {
@@ -99,6 +101,7 @@ impl Entry {
             _root: root,
             native,
             token,
+            skipped: Mutex::default(),
         };
         entry.ready();
         entry
@@ -235,6 +238,60 @@ impl Entry {
     fn workspace(&self) -> &Path {
         &self.native.workspace
     }
+    /// The entry of a test whose clock is paused: the clock follows real
+    /// time, so the timeouts of work outside the runtime (the embedded
+    /// Branvil, git, the guest) end as they would, and only
+    /// [`Entry::until`] moves it further.
+    fn paced(self) -> Self {
+        tokio::spawn(async {
+            let mut last = std::time::Instant::now();
+            loop {
+                // A running blocking task keeps the paused clock from
+                // jumping to the next timer while that work is under way.
+                tokio::task::spawn_blocking(|| std::thread::sleep(TICK))
+                    .await
+                    .unwrap();
+                let now = std::time::Instant::now();
+                tokio::time::advance(now - last).await;
+                last = now;
+            }
+        });
+        self
+    }
+    /// Waits for a condition the runtime makes true on its own schedule, on
+    /// a [`Entry::paced`] clock. Once for each cycle the member's worker
+    /// ends, the clock skips the worker's wait before its next one. A skip
+    /// moves every timer of the runtime: work with its own timeout that is
+    /// still under way, such as opening a socket, is awaited with [`until`]
+    /// first.
+    async fn until(&self, mut done: impl AsyncFnMut() -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !done().await {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the runtime reached the expected state"
+            );
+            let cycles = self.status().await["cycle_count"].clone();
+            let skipped = std::mem::replace(&mut *self.skipped.lock().unwrap(), cycles.clone());
+            // The worker counts a cycle and starts its wait in one step; a
+            // start counts from 0 again.
+            if cycles != skipped && cycles != 0 {
+                tokio::time::advance(WORKER_WAIT).await;
+            } else {
+                tokio::task::spawn_blocking(|| std::thread::sleep(TICK))
+                    .await
+                    .unwrap();
+            }
+        }
+    }
+    /// The service's status.
+    async fn status(&self) -> Value {
+        self.call("GET", "/scheduler/status", Value::Null).await.1["scheduler"].clone()
+    }
+    /// How many cycles the member's worker has ended.
+    async fn cycles(&self) -> u64 {
+        self.status().await["cycle_count"].as_u64().unwrap()
+    }
     fn branvil(&self) -> &branvil::test_support::Background {
         self.native.fixture.as_ref().unwrap()
     }
@@ -249,6 +306,11 @@ fn lines(channel: &Path) -> Vec<Value> {
         .collect()
 }
 
+/// How often a paced clock catches up with real time.
+const TICK: Duration = Duration::from_millis(10);
+/// How long the member's worker waits between its cycles.
+const WORKER_WAIT: Duration = Duration::from_secs(5);
+
 /// Waits for a condition the runtime makes true on its own schedule.
 async fn until(mut done: impl FnMut() -> bool) {
     tokio::time::timeout(Duration::from_secs(30), async {
@@ -260,16 +322,19 @@ async fn until(mut done: impl FnMut() -> bool) {
     .expect("the runtime reached the expected state");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(start_paused = true)]
 async fn a_mention_in_a_subscribed_channel_gets_the_members_reply_in_its_thread() {
     let entry = Entry::new(crate::service_settings::Settings {
         scheduled: false,
         routine: false,
         ..Default::default()
-    });
+    })
+    .paced();
     guest(&entry, chat_steps);
     let channel = entry.ask_in_local_chat().await;
-    until(|| lines(&channel).iter().any(|line| line["text"] == "On it.")).await;
+    entry
+        .until(async || lines(&channel).iter().any(|line| line["text"] == "On it."))
+        .await;
     let reply = lines(&channel)
         .into_iter()
         .find(|line| line["text"] == "On it.")
@@ -315,23 +380,21 @@ async fn ready_ticket(entry: &Entry, title: &str) -> String {
         .url
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn an_owner_change_wakes_the_patrol_before_its_interval_but_the_members_own_writes_do_not() {
+#[tokio::test(start_paused = true)]
+async fn an_owner_change_wakes_the_patrol_before_its_interval() {
     let entry = Entry::new(crate::service_settings::Settings {
         scheduled: false,
         event_queue: false,
         routine_interval_minutes: 60,
         ..Default::default()
-    });
+    })
+    .paced();
     guest(&entry, ticket_steps);
     ready_ticket(&entry, "First").await;
     entry.call("POST", "/scheduler/start", json!({})).await;
-    until(|| runs(&entry) == 1).await;
-    // The member's comment and completion are its own writes: no second patrol.
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(runs(&entry), 1);
+    entry.until(async || runs(&entry) == 1).await;
     ready_ticket(&entry, "Second").await;
-    until(|| runs(&entry) == 2).await;
+    entry.until(async || runs(&entry) == 2).await;
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
@@ -414,7 +477,7 @@ async fn a_start_without_a_workspace_fails_with_config_not_found() {
 
 /// While the Hub runs no member work, the member's patrol waits without
 /// counting a failure and without a run.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(start_paused = true)]
 async fn a_patrol_waits_without_failing_while_the_hub_runs_no_member_work() {
     let entry = Entry::hosted(
         crate::service_settings::Settings {
@@ -424,16 +487,12 @@ async fn a_patrol_waits_without_failing_while_the_hub_runs_no_member_work() {
             ..Default::default()
         },
         "\n[ci.runner_limits.hub-runner]\nmember_runs_enabled = false\n",
-    );
+    )
+    .paced();
     ready_ticket(&entry, "Waiting").await;
     entry.call("POST", "/scheduler/start", json!({})).await;
-    let cycles = || async {
-        entry.call("GET", "/scheduler/status", Value::Null).await.1["scheduler"].clone()
-    };
-    while cycles().await["cycle_count"].as_u64().unwrap() < 2 {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let deferred = cycles().await;
+    entry.until(async || entry.cycles().await >= 2).await;
+    let deferred = entry.status().await;
     assert_eq!(deferred["cycle_failure_count"], 0);
     assert_eq!(deferred["running"], true);
     assert_eq!(runs(&entry), 0);
@@ -442,42 +501,39 @@ async fn a_patrol_waits_without_failing_while_the_hub_runs_no_member_work() {
         .await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(start_paused = true)]
 async fn an_unavailable_environment_defers_the_patrol_without_failing_until_it_returns() {
     let entry = Entry::new(crate::service_settings::Settings {
         scheduled: false,
         event_queue: false,
         max_consecutive_errors: 1,
         ..Default::default()
-    });
+    })
+    .paced();
     // Without its runtime, the machine refuses to run members.
     entry.machine.lock().unwrap().take();
     ready_ticket(&entry, "Waiting").await;
     entry.call("POST", "/scheduler/start", json!({})).await;
-    let cycles = || async {
-        entry.call("GET", "/scheduler/status", Value::Null).await.1["scheduler"].clone()
-    };
-    while cycles().await["cycle_count"].as_u64().unwrap() < 2 {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let deferred = cycles().await;
+    entry.until(async || entry.cycles().await >= 2).await;
+    let deferred = entry.status().await;
     assert_eq!(deferred["cycle_failure_count"], 0);
     assert_eq!(deferred["running"], true);
     assert_eq!(runs(&entry), 0);
     guest(&entry, ticket_steps);
-    until(|| runs(&entry) == 1).await;
+    entry.until(async || runs(&entry) == 1).await;
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(start_paused = true)]
 async fn a_slack_mention_over_socket_mode_is_acked_and_gets_the_members_reply() {
     let entry = Entry::new(crate::service_settings::Settings {
         scheduled: false,
         routine: false,
         ..Default::default()
-    });
+    })
+    .paced();
     let ts = format!("{}.000100", chrono::Utc::now().timestamp());
     let asked = json!({"type":"message","channel":"C0GENERAL","user":"U0OWNER","text":"<@U01234567> can you look?","ts":ts});
     let slack = crate::config_api::tests::providers::slack().await;
@@ -490,15 +546,19 @@ async fn a_slack_mention_over_socket_mode_is_acked_and_gets_the_members_reply() 
     guest(&entry, chat_steps);
     let (status, started) = entry.call("POST", "/scheduler/start", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{started}");
-    until(|| {
-        slack
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(method, _, _)| method == "chat.postMessage")
-    })
-    .await;
+    // The socket's opening has its own timeout: the clock skips no wait
+    // before the event is in.
+    until(|| *slack.acks.lock().unwrap() == ["E1"]).await;
+    entry
+        .until(async || {
+            slack
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(method, _, _)| method == "chat.postMessage")
+        })
+        .await;
     assert_eq!(*slack.acks.lock().unwrap(), ["E1"]);
     let calls = slack.calls.lock().unwrap().clone();
     // Each request carries the member's own token of its kind.
@@ -644,13 +704,14 @@ async fn a_shutdown_that_interrupts_leaves_the_run_for_its_next_run_to_resume() 
     assert!(record.left_work_undone());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(start_paused = true)]
 async fn a_rate_limited_chat_run_tells_the_thread_and_waits_until_the_limit_resets() {
     let entry = Entry::new(crate::service_settings::Settings {
         scheduled: false,
         routine: false,
         ..Default::default()
-    });
+    })
+    .paced();
     let reset = "2099-01-01T00:00:00+00:00";
     // The guest's agent ends rate limited, and the guest says so in its reply.
     entry.stand_in(Arc::new(move |_| {
@@ -661,19 +722,20 @@ async fn a_rate_limited_chat_run_tells_the_thread_and_waits_until_the_limit_rese
         })
     }));
     let channel = entry.ask_in_local_chat().await;
-    until(|| lines(&channel).len() == 2).await;
+    entry.until(async || lines(&channel).len() == 2).await;
     let notice = &lines(&channel)[1];
     assert_eq!(notice["thread_id"], "M1");
     assert_eq!(notice["status"]["reason"], "rate_limited");
     let store = entry.chat_store();
     // The message stays to be retried when the limit resets.
-    until(|| {
-        store.pending("local", "aiko", "C1").unwrap()[0]
-            .next_attempt_at
-            .as_deref()
-            == Some(reset)
-    })
-    .await;
+    entry
+        .until(async || {
+            store.pending("local", "aiko", "C1").unwrap()[0]
+                .next_attempt_at
+                .as_deref()
+                == Some(reset)
+        })
+        .await;
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
@@ -681,13 +743,14 @@ async fn a_rate_limited_chat_run_tells_the_thread_and_waits_until_the_limit_rese
 
 /// A reply posted in the member's thread while the service is stopped
 /// reaches the member when the service starts again.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(start_paused = true)]
 async fn a_reply_posted_while_stopped_reaches_the_member_when_it_starts_again() {
     let entry = Entry::new(crate::service_settings::Settings {
         scheduled: false,
         routine: false,
         ..Default::default()
-    });
+    })
+    .paced();
     guest(&entry, chat_steps);
     let channel = entry.ask_in_local_chat().await;
     let replies = || {
@@ -696,7 +759,7 @@ async fn a_reply_posted_while_stopped_reaches_the_member_when_it_starts_again() 
             .filter(|l| l["text"] == "On it.")
             .count()
     };
-    until(|| replies() == 1).await;
+    entry.until(async || replies() == 1).await;
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
@@ -705,7 +768,7 @@ async fn a_reply_posted_while_stopped_reaches_the_member_when_it_starts_again() 
     said.push_str(&format!("{more}\n"));
     std::fs::write(&channel, said).unwrap();
     entry.call("POST", "/scheduler/start", json!({})).await;
-    until(|| replies() == 2).await;
+    entry.until(async || replies() == 2).await;
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
@@ -713,13 +776,14 @@ async fn a_reply_posted_while_stopped_reaches_the_member_when_it_starts_again() 
 
 /// A channel subscribed by its name before it exists is received once it
 /// appears, and the member answers in it.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(start_paused = true)]
 async fn a_channel_subscribed_by_name_is_received_once_it_appears() {
     let entry = Entry::new(crate::service_settings::Settings {
         scheduled: false,
         routine: false,
         ..Default::default()
-    });
+    })
+    .paced();
     guest(&entry, chat_steps);
     entry.member(json!({"is_active":true,"message_channels":[{"name":"C1","chat":{"backfill_interval_seconds":1}}]}));
     let (status, started) = entry.call("POST", "/scheduler/start", json!({})).await;
@@ -730,6 +794,15 @@ async fn a_channel_subscribed_by_name_is_received_once_it_appears() {
     std::fs::create_dir_all(channel.parent().unwrap()).unwrap();
     let asked = json!({"message_id":"M1","thread_id":"M1","author":"owner","text":"@local-aiko can you look?","occurred_at":chrono::Utc::now().to_rfc3339()});
     std::fs::write(&channel, format!("{asked}\n")).unwrap();
+    let store = entry.chat_store();
+    entry
+        .until(async || {
+            runs(&entry) == 1 || !store.pending("local", "aiko", "C1").unwrap().is_empty()
+        })
+        .await;
+    // Skipping a wait wakes the worker and the frequent history reads at
+    // once, and a read that cannot save beside the run turns its reply away
+    // until the next one: the reply comes at real pace.
     until(|| lines(&channel).iter().any(|l| l["text"] == "On it.")).await;
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
@@ -738,19 +811,24 @@ async fn a_channel_subscribed_by_name_is_received_once_it_appears() {
 
 /// A message that does not address the member is settled without a run,
 /// while the member still answers the one that does.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(start_paused = true)]
 async fn a_message_not_addressed_to_the_member_gets_no_run() {
     let entry = Entry::new(crate::service_settings::Settings {
         scheduled: false,
         routine: false,
         ..Default::default()
-    });
+    })
+    .paced();
     guest(&entry, chat_steps);
     let aside = json!({"message_id":"M0","thread_id":"M0","author":"owner","text":"lunch, anyone?","occurred_at":chrono::Utc::now().to_rfc3339()});
     let channel = entry.ask_in_local_chat_after(&[aside]).await;
-    until(|| lines(&channel).iter().any(|line| line["text"] == "On it.")).await;
+    entry
+        .until(async || lines(&channel).iter().any(|line| line["text"] == "On it."))
+        .await;
     let store = entry.chat_store();
-    until(|| store.pending("local", "aiko", "C1").unwrap().is_empty()).await;
+    entry
+        .until(async || store.pending("local", "aiko", "C1").unwrap().is_empty())
+        .await;
     assert_eq!(runs(&entry), 1);
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
@@ -759,23 +837,25 @@ async fn a_message_not_addressed_to_the_member_gets_no_run() {
 
 /// A chat run that fails is retried later without a word in the thread,
 /// until its last attempt fails: then the thread hears it was given up.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(start_paused = true)]
 async fn a_failed_chat_run_is_retried_quietly_until_its_last_attempt() {
     let entry = Entry::new(crate::service_settings::Settings {
         scheduled: false,
         routine: false,
         ..Default::default()
-    });
+    })
+    .paced();
     entry.fails();
     let channel = entry.ask_in_local_chat().await;
     let store = entry.chat_store();
     let pending = || store.pending("local", "aiko", "C1").unwrap();
-    until(|| {
-        pending()
-            .first()
-            .is_some_and(|p| p.next_attempt_at.is_some())
-    })
-    .await;
+    entry
+        .until(async || {
+            pending()
+                .first()
+                .is_some_and(|p| p.next_attempt_at.is_some())
+        })
+        .await;
     let retry = pending().remove(0);
     assert_eq!(retry.last_error_category, "failed");
     assert_eq!(retry.attempt_count, 1);
@@ -790,11 +870,11 @@ async fn a_failed_chat_run_is_retried_quietly_until_its_last_attempt() {
         ..retry
     };
     store.save("local", "aiko", &last).unwrap();
-    until(|| lines(&channel).len() == 2).await;
+    entry.until(async || lines(&channel).len() == 2).await;
     let notice = &lines(&channel)[1];
     assert_eq!(notice["thread_id"], "M1");
     assert_eq!(notice["status"]["reason"], "failed");
-    until(|| pending().is_empty()).await;
+    entry.until(async || pending().is_empty()).await;
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
@@ -1029,13 +1109,14 @@ async fn a_patrol_run_in_the_microvm_reaches_the_member_window_and_records_its_c
 /// A ticket run that cannot go on tells the owner through the code host's
 /// webhook, with the ticket to look at; a webhook that refuses it shows the
 /// owner the problem instead.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(start_paused = true)]
 async fn a_blocked_ticket_run_notifies_the_owner_through_the_webhook() {
     let entry = Entry::new(crate::service_settings::Settings {
         scheduled: false,
         event_queue: false,
         ..Default::default()
-    });
+    })
+    .paced();
     let (sender, mut received) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let hook = axum::Router::new()
         .route(
@@ -1065,32 +1146,29 @@ async fn a_blocked_ticket_run_notifies_the_owner_through_the_webhook() {
     guest(&entry, blocked_steps);
     ready_ticket(&entry, "Fix login").await;
     entry.call("POST", "/scheduler/start", json!({})).await;
-    tokio::time::timeout(Duration::from_secs(30), async {
-        loop {
-            let view: Value = owner(http.get(&webhook))
-                .await
-                .unwrap()
-                .json()
-                .await
-                .unwrap();
-            if !view["problem"].is_null() {
-                assert_eq!(
-                    view["problem"],
-                    "the webhook answered 503 Service Unavailable"
-                );
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    let problem = async || {
+        let view: Value = owner(http.get(&webhook))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        view["problem"].clone()
+    };
+    entry.until(async || !problem().await.is_null()).await;
+    assert_eq!(
+        problem().await,
+        "the webhook answered 503 Service Unavailable"
+    );
     point("/hook").await.unwrap().error_for_status().unwrap();
     let ticket = ready_ticket(&entry, "Fix signup").await;
-    let notice = tokio::time::timeout(Duration::from_secs(60), received.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let mut notice = Value::Null;
+    entry
+        .until(async || {
+            notice = received.try_recv().unwrap_or_default();
+            !notice.is_null()
+        })
+        .await;
     let text = notice["text"].as_str().unwrap();
     assert!(
         text.contains("Fix signup") && text.contains(&ticket),

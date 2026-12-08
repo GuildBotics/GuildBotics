@@ -262,7 +262,12 @@ pub(crate) async fn slack() -> SlackDouble {
                 let sent = socket.send(Message::Text(envelope.to_string().into()));
                 sent.await.unwrap();
             }
-            while let Some(Ok(Message::Text(text))) = socket.recv().await {
+            // As Slack does, the socket answers the client's pings and
+            // stays open.
+            while let Some(Ok(message)) = socket.recv().await {
+                let Message::Text(text) = message else {
+                    continue;
+                };
                 let ack: Value = serde_json::from_str(&text).unwrap();
                 let id = ack["envelope_id"].as_str().unwrap().to_owned();
                 acks.lock().unwrap().push(id);
