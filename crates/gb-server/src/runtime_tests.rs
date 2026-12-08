@@ -185,6 +185,11 @@ impl Entry {
         }
     }
     async fn ask_in_local_chat(&self) -> std::path::PathBuf {
+        self.ask_in_local_chat_after(&[]).await
+    }
+    /// Starts the member subscribed to a local channel, where `before` was
+    /// said and then the member is asked.
+    async fn ask_in_local_chat_after(&self, before: &[Value]) -> std::path::PathBuf {
         std::fs::write(
             self.workspace()
                 .join(".guildbotics/config/team/members/aiko/member.yml"),
@@ -199,7 +204,8 @@ impl Entry {
             .join(".guildbotics/local/services/chat/C1.jsonl");
         std::fs::create_dir_all(channel.parent().unwrap()).unwrap();
         let asked = json!({"message_id":"M1","thread_id":"M1","author":"owner","text":"@local-aiko can you look?","occurred_at":chrono::Utc::now().to_rfc3339()});
-        std::fs::write(&channel, format!("{asked}\n")).unwrap();
+        let said = before.iter().chain([&asked]).map(|m| format!("{m}\n"));
+        std::fs::write(&channel, said.collect::<String>()).unwrap();
         channel
     }
     fn workspace(&self) -> &Path {
@@ -702,6 +708,27 @@ async fn a_rate_limited_chat_run_tells_the_thread_and_waits_until_the_limit_rese
             == Some(reset)
     })
     .await;
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
+}
+
+/// A message that does not address the member is settled without a run,
+/// while the member still answers the one that does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_not_addressed_to_the_member_gets_no_run() {
+    let entry = Entry::new(crate::service_settings::Settings {
+        scheduled: false,
+        routine: false,
+        ..Default::default()
+    });
+    guest(&entry, chat_steps);
+    let aside = json!({"message_id":"M0","thread_id":"M0","author":"owner","text":"lunch, anyone?","occurred_at":chrono::Utc::now().to_rfc3339()});
+    let channel = entry.ask_in_local_chat_after(&[aside]).await;
+    until(|| lines(&channel).iter().any(|line| line["text"] == "On it.")).await;
+    let store = entry.chat_store();
+    until(|| store.pending("local", "aiko", "C1").unwrap().is_empty()).await;
+    assert_eq!(runs(&entry), 1);
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
