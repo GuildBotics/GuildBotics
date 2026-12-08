@@ -209,12 +209,8 @@ pub trait ChatService: Send + Sync {
         message: &'a str,
         reaction: SemanticReaction,
     ) -> ServiceFuture<'a, ()>;
-    fn normalize_participant_text(&self, text: &str, _labels: &BTreeMap<String, String>) -> String {
-        text.into()
-    }
-    fn render_participant_text(&self, text: &str, _labels: &BTreeMap<String, String>) -> String {
-        text.into()
-    }
+    fn normalize_participant_text(&self, text: &str, labels: &BTreeMap<String, String>) -> String;
+    fn render_participant_text(&self, text: &str, labels: &BTreeMap<String, String>) -> String;
 }
 
 /// One provider connection; queued events survive reconnects and stop/start.

@@ -204,9 +204,6 @@ impl EventListener for SlackListener {
                 let _guard = Connected(state.clone());
                 loop {
                     let connection = async {
-                        if token.is_empty() {
-                            return Err(SlackFailure::Auth("not_configured"));
-                        }
                         let payload = answer(
                             http.post(&base, "apps.connections.open", &token, Form::new())
                                 .await?,

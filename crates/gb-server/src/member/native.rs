@@ -3795,6 +3795,30 @@ pub(crate) mod tests {
         fn record(&self, id: &str) -> anyhow::Result<Option<RunRecord>> {
             Ok(self.records.lock().unwrap().get(id).cloned())
         }
+        fn stopping(&self) -> bool {
+            false
+        }
+        fn selection_failed<'a>(
+            &'a self,
+            _: &'a crate::chat_state::Pending,
+            _: &'a anyhow::Error,
+        ) -> crate::service::Pending<'a, ()> {
+            Box::pin(async {})
+        }
+        fn roster<'a>(
+            &'a self,
+            fallback: &'a [gb_member::context::PublicMember],
+        ) -> crate::service::Pending<'a, Vec<gb_member::context::PublicMember>> {
+            Box::pin(async move { fallback.to_vec() })
+        }
+        fn completed(
+            &self,
+            _: &crate::chat_state::Pending,
+            _: &RunRecord,
+            _: bool,
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
         fn event(&self, kind: &str, pending: &crate::chat_state::Pending, payload: Value) {
             self.events.lock().unwrap().push(json!({"type":kind,"run_id":pending.run_id,"attempt":pending.attempt_count,"max_attempts":pending.max_attempts,"payload":payload}));
         }
