@@ -496,30 +496,21 @@ def test_the_application_opens_once_with_this_data_directory(
     assert opening["branvil_listened"]
 
 
-def test_a_browser_failure_keeps_the_server_until_stopped(
-    launcher: Launcher,
-) -> None:
-    run = launcher.start(DEV_TEST_BROWSER_EXIT="7")
-    wait_until(lambda: launcher.calls("open") != [], run[0])
-    time.sleep(0.3)
-    assert run[0].poll() is None
-    launcher.finish(run)
-
-    [opening] = launcher.calls("open")
-    assert opening["args"] == ["open"]
-    with pytest.raises(ProcessLookupError):
-        os.kill(launcher.server()["pid"], 0)
-
-
-def test_termination_after_a_browser_failure_stops_the_server(
+def test_a_browser_failure_keeps_the_server_running_until_terminated(
     launcher: Launcher,
 ) -> None:
     proc, _, _ = launcher.start(DEV_TEST_BROWSER_EXIT="7", DEV_TEST_SERVER_EXIT="5")
     wait_until(lambda: launcher.calls("open") != [], proc)
+    time.sleep(0.3)
+    assert proc.poll() is None
     proc.terminate()
 
     assert proc.wait(timeout=5) == 5
     assert launcher.signals() == ["SIGTERM"]
+    [opening] = launcher.calls("open")
+    assert opening["args"] == ["open"]
+    with pytest.raises(ProcessLookupError):
+        os.kill(launcher.server()["pid"], 0)
 
 
 def test_no_open_skips_the_browser(launcher: Launcher) -> None:

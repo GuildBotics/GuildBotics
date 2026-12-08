@@ -1,13 +1,13 @@
 """Replay judgments through the command line, host window and model gateway."""
 
 import json
-import os
-import subprocess
+import runpy
 import sys
 from pathlib import Path
 
 import pytest
 
+import guildbotics.intelligences.brains.inference as inference_runtime
 from guildbotics.intelligences.agent_runtime.wire import (
     HOST_TOKEN_ENV,
     HOST_URL_ENV,
@@ -57,32 +57,35 @@ def replay(tmp_path, monkeypatch, request):
         outside_command=False,
         resolved_person=None,
     ):
-        env = guest.environ() if not outside_command else os.environ.copy()
-        if outside_command:
-            env.pop(HOST_URL_ENV, None)
-            env.pop(HOST_TOKEN_ENV, None)
+        guest.boot(guest.facts())
         if resolved_person is not None:
-            resolved = Path(env[RESOLVED_GUEST_ENV])
+            resolved = guest.root / "resolved.json"
             data = json.loads(resolved.read_text(encoding="utf-8"))
             data["member"]["person_id"] = resolved_person
             resolved.write_text(json.dumps(data), encoding="utf-8")
         source.write_text(json.dumps(payload), encoding="utf-8")
-        return subprocess.run(
-            [
-                sys.executable,
-                str(SCRIPT),
-                str(source),
-                "--workspace",
-                str(workspace),
-                "--person",
-                person,
-                "--report",
-                str(report),
-            ],
-            env=env,
-            capture_output=True,
-            encoding="utf-8",
-        )
+        with monkeypatch.context() as case:
+            if outside_command:
+                case.delenv(HOST_URL_ENV)
+                case.delenv(HOST_TOKEN_ENV)
+                case.delenv(RESOLVED_GUEST_ENV)
+            # The CLI installs process-wide inference; restore it after this invocation.
+            case.setattr(inference_runtime, "_installed", None)
+            case.setattr(
+                sys,
+                "argv",
+                [
+                    str(SCRIPT),
+                    str(source),
+                    "--workspace",
+                    str(workspace),
+                    "--person",
+                    person,
+                    "--report",
+                    str(report),
+                ],
+            )
+            runpy.run_path(str(SCRIPT), run_name="__main__")
 
     return run, report, host, gateway
 
@@ -93,12 +96,11 @@ CASE_SET = {
 }
 
 
-def test_case_set_writes_the_same_report_to_stdout_and_disk(replay):
+def test_case_set_writes_the_same_report_to_stdout_and_disk(replay, capsys):
     run, report, host, gateway = replay
-    result = run(CASE_SET)
+    run(CASE_SET)
 
-    assert result.returncode == 0, result.stderr
-    item = json.loads(result.stdout)
+    item = json.loads(capsys.readouterr().out)
     assert json.loads(report.read_text(encoding="utf-8")) == [item]
     assert item["case"] == "c1" and item["matches_expectation"] is True
     assert item["selection"]["route"] == "agent"
@@ -113,10 +115,12 @@ def test_case_set_writes_the_same_report_to_stdout_and_disk(replay):
     assert host.members == []
 
 
-def test_saved_judgment_uses_saved_questions_and_keeps_its_original_selection(replay):
+def test_saved_judgment_uses_saved_questions_and_keeps_its_original_selection(
+    replay, capsys
+):
     run, _, _, gateway = replay
     selection = {"route": "agent", "reason": "saved"}
-    result = run(
+    run(
         {
             "payload": {
                 "evaluation_id": "original",
@@ -130,32 +134,36 @@ def test_saved_judgment_uses_saved_questions_and_keeps_its_original_selection(re
         }
     )
 
-    assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["original_selection"] == selection
+    assert json.loads(capsys.readouterr().out)["original_selection"] == selection
     assert len(gateway.requests) == 1
 
 
-def test_obsolete_saved_questions_are_rejected_before_accessing_the_host(replay):
+def test_obsolete_saved_questions_are_rejected_before_accessing_the_host(
+    replay, capsys
+):
     run, report, host, gateway = replay
-    result = run({"payload": {"question_version": -1}}, outside_command=True)
+    with pytest.raises(SystemExit) as error:
+        run({"payload": {"question_version": -1}}, outside_command=True)
 
-    assert result.returncode == 2
-    assert "older schema" in result.stderr
+    assert error.value.code == 2
+    assert "older schema" in capsys.readouterr().err
     assert not report.exists() and host.calls == [] and gateway.requests == []
 
 
 @pytest.mark.parametrize(
-    ("options", "error"),
+    ("options", "error_type", "error"),
     [
-        ({"person": "bob"}, "outside this command"),
-        ({"workspace": Path("/")}, "outside this command"),
-        ({"resolved_person": "bob"}, "differs from the resolved member"),
-        ({"outside_command": True}, "command environment"),
+        ({"person": "bob"}, ValueError, "outside this command"),
+        ({"workspace": Path("/")}, ValueError, "outside this command"),
+        ({"resolved_person": "bob"}, ValueError, "differs from the resolved member"),
+        ({"outside_command": True}, RuntimeError, "command environment"),
     ],
 )
-def test_replay_refuses_requests_outside_its_command(replay, options, error):
+def test_replay_refuses_requests_outside_its_command(
+    replay, options, error_type, error
+):
     run, report, host, gateway = replay
-    result = run(CASE_SET, **options)
+    with pytest.raises(error_type, match=error):
+        run(CASE_SET, **options)
 
-    assert result.returncode != 0 and error in result.stderr
     assert not report.exists() and host.calls == [] and gateway.requests == []
