@@ -108,18 +108,30 @@ impl Running {
         data_dir: &Path,
         vault: Arc<dyn crate::vault::Vault>,
     ) -> anyhow::Result<Self> {
+        Self::hosted(data_dir, vault, Arc::new(TestHost)).await
+    }
+
+    /// [`Running::start`] with `host` in place of the test host.
+    pub async fn hosted(
+        data_dir: &Path,
+        vault: Arc<dyn crate::vault::Vault>,
+        host: Arc<dyn crate::host::Host>,
+    ) -> anyhow::Result<Self> {
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let (ready, started) = tokio::sync::oneshot::channel();
         let data_dir = data_dir.to_path_buf();
         let mut task = tokio::spawn(async move {
-            serve(
+            serve_hosted(
                 &data_dir,
                 "127.0.0.1:0",
                 vault,
-                async {
-                    let _ = stopped.await;
-                },
-                std::future::pending(),
+                host,
+                (
+                    async {
+                        let _ = stopped.await;
+                    },
+                    std::future::pending(),
+                ),
                 false,
                 Some(ready),
             )
@@ -162,6 +174,31 @@ pub async fn serve(
     announce: bool,
     ready: Option<tokio::sync::oneshot::Sender<DataApi>>,
 ) -> anyhow::Result<u8> {
+    serve_hosted(
+        data_dir,
+        listen,
+        vault,
+        Arc::new(TestHost),
+        (interrupt, terminate),
+        announce,
+        ready,
+    )
+    .await
+}
+
+/// [`serve`] with `host` in place of the test host.
+async fn serve_hosted(
+    data_dir: &Path,
+    listen: &str,
+    vault: Arc<dyn crate::vault::Vault>,
+    host: Arc<dyn crate::host::Host>,
+    (interrupt, terminate): (
+        impl Future<Output = ()> + Send + 'static,
+        impl Future<Output = ()> + Send + 'static,
+    ),
+    announce: bool,
+    ready: Option<tokio::sync::oneshot::Sender<DataApi>>,
+) -> anyhow::Result<u8> {
     let config = crate::service::load_config(data_dir)?;
     let (mut interrupt, mut terminate) = (Box::pin(interrupt), Box::pin(terminate));
     let store = tokio::select! {
@@ -183,7 +220,7 @@ pub async fn serve(
         None,
     )
     .await?;
-    let _ = prepared.app.host.set(Arc::new(TestHost));
+    let _ = prepared.app.host.set(host);
     let app = prepared.app.clone();
     if std::env::var_os("GUILDBOTICS_TEST_SUPERVISE_RUNNER").is_some() {
         crate::ci::supervise::start(app.clone(), base_url.clone());

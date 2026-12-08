@@ -840,3 +840,82 @@ async fn a_patrol_run_in_the_microvm_reaches_the_member_window_and_records_its_c
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
 }
+
+/// An enrolled runner that takes member runs prepares the member VM from the
+/// Hub's package and recipe, and the Hub shows it ready for them.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_enrolled_runner_prepares_the_member_vm_and_the_hub_shows_it_ready() {
+    use branvil::test_support::input;
+    let root = tempfile::tempdir().unwrap();
+    let hub = Arc::new(crate::auth::ServerAuth::open(&root.path().join("hub"), 8765).unwrap());
+    let native = crate::member::native::tests::hosted(
+        root.path(),
+        "\n[ci.runner_limits.fixture-runner]\nmember_runs_enabled = true\n",
+        Some(hub.clone()),
+    );
+    let branvil = native.fixture.as_ref().unwrap();
+    branvil
+        .owner
+        .members_create(input(json!({"name":"fixture-runner","kind":"runner"})))
+        .await
+        .unwrap();
+    let token = branvil
+        .owner
+        .members_issue_token("fixture-runner".into(), input(json!({"label":"runner"})))
+        .await
+        .unwrap()
+        .token;
+    let runner = root.path().join("runner");
+    let vm_home = runner.join("msb-home");
+    let _machine = gb_environment::runtime::double::install_at(
+        &vm_home,
+        Arc::new(|_| unreachable!("the runner runs no member")),
+    );
+    let serving = tokio::spawn(
+        Arc::new(
+            gb_runner::runner::Runner::new(
+                gb_runner::runner::Api::new(branvil.data.base_url(), &token),
+                runner.join("work"),
+            )
+            .idle_wait(Duration::from_millis(50))
+            .member_runs(Some(Arc::new(crate::runner_member::worker::Worker::new(
+                runner.join("member-runs"),
+                vm_home,
+            )))),
+        )
+        .serve(|| Arc::new(branvil::test_support::Fake::new())),
+    );
+    let owner = std::fs::read_to_string(hub.owner_token_path()).unwrap();
+    let diagnostics = format!("{}/api/v1/admin/diagnostics", branvil.data.base_url());
+    let client = reqwest::Client::new();
+    let mut row = Value::Null;
+    for _ in 0..400 {
+        let view: Value = client
+            .get(&diagnostics)
+            .bearer_auth(owner.trim())
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        row = view["runner"]["runners"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["name"] == "fixture-runner")
+            .cloned()
+            .unwrap_or_default();
+        if row["member_run_preparation"] == json!({"state":"ready"}) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(row["member_runs_enabled"], true, "{row}");
+    assert_eq!(
+        row["member_run_preparation"],
+        json!({"state":"ready"}),
+        "{row}"
+    );
+    serving.abort();
+}

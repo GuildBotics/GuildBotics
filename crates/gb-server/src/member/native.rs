@@ -1195,6 +1195,15 @@ pub(crate) mod tests {
         }
     }
     pub(crate) fn fixture(root: &Path) -> Native {
+        hosted(root, "", None)
+    }
+    /// The fixture whose Branvil has `config` appended to its configuration
+    /// and, when given, `host` as its host.
+    pub(crate) fn hosted(
+        root: &Path,
+        config: &str,
+        host: Option<Arc<dyn branvil::host::Host>>,
+    ) -> Native {
         static LIVE: std::sync::LazyLock<Mutex<BTreeMap<PathBuf, std::sync::Weak<Support>>>> =
             std::sync::LazyLock::new(Default::default);
         let mut live = LIVE.lock().unwrap();
@@ -1208,6 +1217,8 @@ pub(crate) mod tests {
                         &["acme/demo"],
                         &["aiko", "yuki", "kenji"],
                         "test_branvil::hook",
+                        config,
+                        host,
                     ),
                     keys: Arc::new(Keys::default()),
                 });

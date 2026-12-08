@@ -1,6 +1,8 @@
 //! Embedded service fixtures for downstream tests. No external runner is needed.
+pub(crate) mod executor;
 pub(crate) mod routes;
 mod service;
+pub use executor::Fake;
 pub use service::{
     FileVault, OWNER_TOKEN, Running, SESSION_COOKIE, SESSION_CSRF, TestHost, initialize, serve,
 };
@@ -21,12 +23,18 @@ pub struct Background {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 impl Background {
+    /// The service with `config` appended to its configuration, and `host`,
+    /// when given, in place of the test host.
     pub fn start(
         workspace: &str,
         repositories: &[&str],
         members: &[&str],
         hook_test: &str,
+        config: &str,
+        host: Option<Arc<dyn crate::host::Host>>,
     ) -> Self {
+        let config = config.to_owned();
+        let host = host.unwrap_or_else(|| Arc::new(TestHost));
         let hook_test = hook_test.to_owned();
         let workspace = workspace.to_owned();
         let repositories = repositories
@@ -43,7 +51,16 @@ impl Background {
                 .build()
                 .unwrap()
                 .block_on(async move {
-                    let fixture = Fixture::new("owner").await;
+                    let (fixture, ()) = Fixture::hosted("owner", host, |root| {
+                        use std::io::Write as _;
+                        std::fs::OpenOptions::new()
+                            .append(true)
+                            .open(root.join("config.toml"))
+                            .unwrap()
+                            .write_all(config.as_bytes())
+                            .unwrap();
+                    })
+                    .await;
                     fixture.install_test_hooks(&hook_test);
                     fixture.workspace(&workspace).await;
                     for repository in repositories {
@@ -184,6 +201,15 @@ impl Fixture {
 
     /// Configure upstream stubs before the service opens its configuration.
     pub async fn configured<T>(owner: &str, configure: impl FnOnce(&Path) -> T) -> (Self, T) {
+        Self::hosted(owner, Arc::new(TestHost), configure).await
+    }
+
+    /// [`Fixture::configured`] with `host` in place of the test host.
+    pub async fn hosted<T>(
+        owner: &str,
+        host: Arc<dyn crate::host::Host>,
+        configure: impl FnOnce(&Path) -> T,
+    ) -> (Self, T) {
         let owner_name = owner.to_string();
         let root = tempfile::tempdir().unwrap();
         initialize(root.path(), owner).unwrap();
@@ -192,7 +218,7 @@ impl Fixture {
             .unwrap()
             .insert(crate::config::Layout::new(root.path()).git_config(), None);
         let configured = configure(root.path());
-        let running = Running::start(root.path(), Arc::new(crate::vault::Memory::default()))
+        let running = Running::hosted(root.path(), Arc::new(crate::vault::Memory::default()), host)
             .await
             .unwrap();
         let owner = running.data.owner();

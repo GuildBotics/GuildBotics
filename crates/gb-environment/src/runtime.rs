@@ -73,6 +73,10 @@ pub struct Process<'a> {
 }
 
 pub fn ready(home: &Path) -> Result<(), Failure> {
+    #[cfg(feature = "test-support")]
+    if double::get(home).is_some() {
+        return Ok(());
+    }
     gb_vm::ready(home).map_err(|error| match error {
         gb_vm::Readiness::Missing => Failure::Command(Sentence::key(
             "intelligences.agent_environment.runtime.not_installed",
@@ -482,9 +486,14 @@ pub mod double {
     }
     /// Stands `run` in for the microVMs of the machine whose data directory is `data`.
     pub fn install(data: &Path, run: Run) -> Installed {
-        let home = super::home(data);
-        INSTALLED.lock().unwrap().insert(home.clone(), run);
-        Installed(home)
+        install_at(&super::home(data), run)
+    }
+    /// Stands `run` in for the microVMs under the runtime home `home`, as a
+    /// runner's: the runtime is ready, holds no disks, and builds a snapshot
+    /// by making its directory.
+    pub fn install_at(home: &Path, run: Run) -> Installed {
+        INSTALLED.lock().unwrap().insert(home.to_owned(), run);
+        Installed(home.to_owned())
     }
     pub(crate) fn get(home: &Path) -> Option<Run> {
         INSTALLED.lock().unwrap().get(home).cloned()
@@ -1773,6 +1782,12 @@ pub async fn build_snapshot(
         resources,
         nameservers,
     } = plan;
+    #[cfg(feature = "test-support")]
+    if double::get(home).is_some() {
+        let path = directory.join(recipe.name(expected_image_digest));
+        std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+        return Ok(path);
+    }
     tokio::select! {
         biased;
         _ = cancelled.cancelled() => return Err("Environment build cancelled".into()),
@@ -2343,6 +2358,10 @@ pub async fn volume_keys(
     home: &Path,
     prefix: &str,
 ) -> Result<std::collections::BTreeSet<String>, String> {
+    #[cfg(feature = "test-support")]
+    if double::get(home).is_some() {
+        return Ok(Default::default());
+    }
     in_runtime(home, async {
         let volumes = microsandbox::Volume::list()
             .await
@@ -2380,6 +2399,10 @@ pub async fn create_disks(
 /// disk a microVM still has attached stays, and the error says so. The name
 /// stays usable: a later command may attach a new disk of the same name.
 pub async fn remove_volume(home: &Path, name: &str) -> Result<(), String> {
+    #[cfg(feature = "test-support")]
+    if double::get(home).is_some() {
+        return Ok(());
+    }
     in_runtime(home, async {
         match microsandbox::Volume::remove(name).await {
             Ok(()) | Err(microsandbox::MicrosandboxError::VolumeNotFound(_)) => Ok(()),
