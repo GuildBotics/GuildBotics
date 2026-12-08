@@ -171,6 +171,42 @@ impl Entry {
             })
             .collect()
     }
+    /// Makes Slack the chat service, with the member subscribed to its
+    /// general channel and holding both of its tokens.
+    fn use_slack(&self, slack: &Slack) {
+        let config = self.workspace().join(".guildbotics/config/team");
+        let mut project: Value =
+            serde_json::from_slice(&std::fs::read(config.join("project.yml")).unwrap()).unwrap();
+        project["services"]["chat_service"] = json!({"name":"slack","base_url":slack.base});
+        std::fs::write(config.join("project.yml"), project.to_string()).unwrap();
+        std::fs::write(
+            config.join("members/aiko/member.yml"),
+            json!({"is_active":true,"message_channels":[{"name":"general","chat":{"channel_id":"C0GENERAL"}}]})
+                .to_string(),
+        )
+        .unwrap();
+        let writes = gb_base::shared_writes::SharedWrites::new(
+            self.native.identity_root.clone(),
+            Some(self.native.workspace.clone()),
+        );
+        let secrets = gb_config::secrets::SecretStore::new(
+            &writes,
+            gb_config::secrets::Scope::Identity,
+            gb_config::secrets::DeviceKey {
+                machine_root: self.native.data.parent().unwrap().into(),
+                keychain: self.native.keychain.as_ref(),
+            },
+        )
+        .unwrap();
+        for (name, value) in [
+            ("SLACK_BOT_TOKEN", "xoxb-fixture"),
+            ("SLACK_APP_TOKEN", "xapp-fixture"),
+        ] {
+            secrets
+                .set(&gb_config::team::person_secret_name("aiko", name), value)
+                .unwrap();
+        }
+    }
     fn workspace(&self) -> &Path {
         &self.native.workspace
     }
@@ -512,7 +548,8 @@ impl Drop for Slack {
     }
 }
 impl Slack {
-    async fn start(messages: Vec<Value>, envelopes: Vec<Value>) -> Self {
+    /// `open` answers apps.connections.open; by default it opens the socket.
+    async fn start(messages: Vec<Value>, envelopes: Vec<Value>, open: Option<Value>) -> Self {
         use axum::{
             extract::{Form, Path as P, State, ws::WebSocketUpgrade},
             routing::{any, post},
@@ -520,7 +557,7 @@ impl Slack {
         type Shared = (
             Arc<Mutex<Vec<(String, Value)>>>,
             Arc<Mutex<Vec<String>>>,
-            String,
+            Value,
             Vec<Value>,
             Vec<Value>,
         );
@@ -528,7 +565,7 @@ impl Slack {
         let address = listener.local_addr().unwrap();
         let (calls, acks) = (Arc::default(), Arc::default());
         async fn call(
-            State((calls, _, socket, messages, _)): State<Shared>,
+            State((calls, _, open, messages, _)): State<Shared>,
             P(method): P<String>,
             Form(form): Form<std::collections::BTreeMap<String, String>>,
         ) -> axum::Json<Value> {
@@ -538,7 +575,7 @@ impl Slack {
                 .push((method.clone(), serde_json::to_value(&form).unwrap()));
             axum::Json(match method.as_str() {
                 "auth.test" => json!({"ok":true,"user_id":"U0BOT","user":"Aiko","team":"Acme"}),
-                "apps.connections.open" => json!({"ok":true,"url":socket}),
+                "apps.connections.open" => open,
                 "conversations.replies" | "conversations.history" => {
                     json!({"ok":true,"messages":messages,"has_more":false})
                 }
@@ -574,7 +611,7 @@ impl Slack {
             .with_state((
                 Arc::clone(&calls),
                 Arc::clone(&acks),
-                format!("ws://{address}/socket"),
+                open.unwrap_or_else(|| json!({"ok":true,"url":format!("ws://{address}/socket")})),
                 messages,
                 envelopes,
             ));
@@ -641,40 +678,10 @@ async fn a_slack_mention_over_socket_mode_is_acked_and_gets_the_members_reply() 
             json!({"type":"hello"}),
             json!({"type":"events_api","envelope_id":"E1","payload":{"event":asked}}),
         ],
+        None,
     )
     .await;
-    let config = entry.workspace().join(".guildbotics/config/team");
-    let mut project: Value =
-        serde_json::from_slice(&std::fs::read(config.join("project.yml")).unwrap()).unwrap();
-    project["services"]["chat_service"] = json!({"name":"slack","base_url":slack.base});
-    std::fs::write(config.join("project.yml"), project.to_string()).unwrap();
-    std::fs::write(
-        config.join("members/aiko/member.yml"),
-        json!({"is_active":true,"message_channels":[{"name":"general","chat":{"channel_id":"C0GENERAL"}}]})
-            .to_string(),
-    )
-    .unwrap();
-    let writes = gb_base::shared_writes::SharedWrites::new(
-        entry.native.identity_root.clone(),
-        Some(entry.native.workspace.clone()),
-    );
-    let secrets = gb_config::secrets::SecretStore::new(
-        &writes,
-        gb_config::secrets::Scope::Identity,
-        gb_config::secrets::DeviceKey {
-            machine_root: entry.native.data.parent().unwrap().into(),
-            keychain: entry.native.keychain.as_ref(),
-        },
-    )
-    .unwrap();
-    for (name, value) in [
-        ("SLACK_BOT_TOKEN", "xoxb-fixture"),
-        ("SLACK_APP_TOKEN", "xapp-fixture"),
-    ] {
-        secrets
-            .set(&gb_config::team::person_secret_name("aiko", name), value)
-            .unwrap();
-    }
+    entry.use_slack(&slack);
     let (status, started) = entry.call("POST", "/scheduler/start", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{started}");
     until(|| !entry.turn.ran.lock().unwrap().is_empty()).await;
@@ -714,4 +721,41 @@ async fn a_start_refused_before_admission_changes_neither_the_status_nor_the_eve
         before
     );
     assert!(entry.events().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slack_app_token_the_api_rejects_shows_as_failed_authentication_in_the_events() {
+    let entry = Entry::new(
+        crate::service_settings::Settings {
+            scheduled: false,
+            routine: false,
+            ..Default::default()
+        },
+        ticket_turn,
+    );
+    let slack = Slack::start(
+        vec![],
+        vec![],
+        Some(json!({"ok":false,"error":"invalid_auth"})),
+    )
+    .await;
+    entry.use_slack(&slack);
+    entry.call("POST", "/scheduler/start", json!({})).await;
+    let events =
+        || async { entry.call("GET", "/scheduler/status", Value::Null).await.1["events"].clone() };
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while events().await["events_auth_failed_count"] != 1 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        events().await["events_auth_failed_persons"],
+        json!(["aiko"])
+    );
+    let (_, stopped) = entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
+    assert_eq!(stopped["events"]["events_auth_failed_count"], 0);
 }
