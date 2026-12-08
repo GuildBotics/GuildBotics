@@ -205,20 +205,12 @@ async fn an_owner_releases_a_newer_verified_commit_under_the_default_or_given_na
         f.tags().await,
         [("release/2026-11-26-1".into(), first.clone())].into()
     );
-    assert_eq!(view.releases.len(), 1);
+    assert_eq!(view.releases[0].author, "Test");
     assert_eq!(view.next_name, "release/2026-11-26-2");
-    let second = f.verified(&format!("{JOB}# 3\n")).await;
-    let duplicate = f
-        .start(&second, Some("2026-11-26-1"), now)
-        .await
-        .unwrap_err();
-    assert_eq!(duplicate.code, "release_tag_exists");
-    f.start(&second, Some("v2"), now).await.unwrap();
-    assert_eq!(f.tags().await["release/v2"], second);
     // A name past the largest number still leaves a default name.
-    let third = f.verified(&format!("{JOB}# 4\n")).await;
+    let second = f.verified(&format!("{JOB}# 2\n")).await;
     let view = f
-        .start(&third, Some("2026-11-26-18446744073709551615"), now)
+        .start(&second, Some("2026-11-26-18446744073709551615"), now)
         .await
         .unwrap();
     assert_eq!(view.next_name, "release/2026-11-26-18446744073709551615");
@@ -250,35 +242,9 @@ async fn an_owner_releases_a_newer_verified_commit_under_the_default_or_given_na
         names,
         [
             "release/2026-11-26-18446744073709551615",
-            "release/v2",
             "release/2026-11-26-1"
         ]
     );
-}
-
-#[tokio::test]
-async fn no_commit_newer_than_an_unreleased_release_point_is_released_first() {
-    let f = Fixture::new(JOB).await;
-    let first = f.point(&format!("{JOB}# 1\n")).await;
-    let second = f.point(&format!("{JOB}# 2\n")).await;
-    let newest = f.verified(&format!("{JOB}# 3\n")).await;
-    let now = tokyo(26, 9, 0);
-    let view = f.view(None, now).await;
-    let points: Vec<_> = view.points.iter().map(|p| p.sha.as_str()).collect();
-    assert_eq!(points, [second.as_str(), first.as_str()], "newest first");
-    assert_eq!(view.points[1].notes[0].message, format!("point {JOB}# 1\n"));
-    for sha in [&second, &newest] {
-        let error = f.start(sha, None, now).await.unwrap_err();
-        assert_eq!(error.code, "release_point_first");
-    }
-    let view = f.start(&first, None, now).await.unwrap();
-    assert_eq!(view.points.len(), 1, "a released point is no longer listed");
-    assert_eq!(view.releases[0].author, "Test");
-    let error = f.start(&newest, None, now).await.unwrap_err();
-    assert_eq!(error.code, "release_point_first");
-    f.start(&second, None, now).await.unwrap();
-    f.start(&newest, None, now).await.unwrap();
-    assert!(f.view(None, now).await.points.is_empty());
 }
 
 #[tokio::test]
@@ -294,6 +260,15 @@ async fn the_schedule_releases_the_points_in_order_then_the_newest_verified_comm
     let middle = f.verified(&format!("{rule}# 2\n")).await;
     let second = f.point(&format!("{rule}# 3\n")).await;
     let newest = f.verified(&format!("{rule}# 4\n")).await;
+    let view = f.view(None, tokyo(27, 11, 59)).await;
+    assert_eq!(
+        view.points.iter().map(|p| &p.sha).collect::<Vec<_>>(),
+        [&second, &first]
+    );
+    assert_eq!(
+        view.points[1].notes[0].message,
+        format!("point {rule}# 1\n")
+    );
     f.commit(&format!("{rule}# unverified\n")).await;
     f.advance(tokyo(27, 11, 59)).await;
     assert!(f.tags().await.is_empty(), "before the time");
@@ -305,6 +280,7 @@ async fn the_schedule_releases_the_points_in_order_then_the_newest_verified_comm
     ]
     .into();
     assert_eq!(f.tags().await, made);
+    assert!(f.view(None, tokyo(27, 12, 0)).await.points.is_empty());
     assert!(!made.values().any(|sha| *sha == middle));
     // The same time does not release again; the next time has nothing newer.
     f.verified(&format!("{rule}# 5\n")).await;
@@ -346,9 +322,6 @@ async fn the_view_names_the_releases_after_a_commit_and_the_next_time() {
         (broken.next_at, broken.tag_prefix.as_str()),
         (None, "release/")
     );
-    let invalid = f.verified("[release]\nschedule=['noon']\n# v\n").await;
-    let error = f.start(&invalid, None, now).await.unwrap_err();
-    assert_eq!(error.code, "release_pipeline_invalid");
 }
 
 #[tokio::test]

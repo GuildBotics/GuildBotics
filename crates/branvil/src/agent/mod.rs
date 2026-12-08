@@ -210,13 +210,12 @@ impl TicketAgent {
         subject: &str,
         conditions: &Value,
         continuation: &str,
-    ) -> Result<crate::api::PageReq, ServiceError> {
+    ) -> crate::api::PageReq {
         m.page(
             format!("{}:{subject}:{conditions}", resource.name()),
             Some(conditions["page_size"].as_u64().unwrap_or(30) as usize),
             (!continuation.is_empty()).then_some(continuation),
         )
-        .map_err(|e| error(e, "page"))
     }
     pub async fn ticket_view(&self, url: &str) -> Result<tickets::TicketView, ServiceError> {
         self.fault("ticket_view", url).await?;

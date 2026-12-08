@@ -260,17 +260,7 @@ pub(crate) async fn host_session(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct Host;
-    impl crate::host::Host for Host {
-        fn check(&self, _: &str, _: Option<&str>) -> Result<String, crate::host::Denied> {
-            Ok("fixture-csrf".into())
-        }
-
-        fn owner_token(&self, token: &str) -> bool {
-            token == "bvt_host-owner-token"
-        }
-    }
+    use crate::test_support::{SESSION_COOKIE, TestHost};
 
     #[tokio::test]
     async fn a_session_needs_a_host_and_bearer_tokens_do_not_fall_back() {
@@ -299,7 +289,7 @@ mod tests {
             "http://127.0.0.1:7878".into(),
         );
         let mut session = HeaderMap::new();
-        session.insert("cookie", "host_session_7878=fixture".parse().unwrap());
+        session.insert("cookie", SESSION_COOKIE.parse().unwrap());
         // Without a host, only member tokens authenticate.
         assert_eq!(
             authenticate(&app, &Method::GET, &session)
@@ -308,8 +298,9 @@ mod tests {
                 .code,
             "unauthorized"
         );
-        let _ = app.host.set(Arc::new(Host));
-        for refused in ["other-token", "bvt_host-owner-token", ""] {
+        let owner_token = "bvt_host-owner-token";
+        let _ = app.host.set(Arc::new(TestHost(owner_token)));
+        for refused in ["other-token", owner_token, ""] {
             session.insert(
                 "authorization",
                 format!("Bearer {refused}").parse().unwrap(),

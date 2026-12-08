@@ -192,10 +192,7 @@ mod tests {
         }
         let admin = running.data.owner();
         let tokens = admin
-            .members_list_tokens(
-                "owner".into(),
-                admin.page("test".into(), Some(100), None).unwrap(),
-            )
+            .members_list_tokens("owner".into(), admin.page("test".into(), Some(100), None))
             .await
             .unwrap();
         assert_eq!(

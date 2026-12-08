@@ -158,9 +158,7 @@ impl CodeAgent {
         let mut out = vec![];
         let mut cursor = None;
         loop {
-            let p = m
-                .page("gb:patrol".into(), Some(100), cursor.as_deref())
-                .map_err(|e| error(e, "page"))?;
+            let p = m.page("gb:patrol".into(), Some(100), cursor.as_deref());
             let page = m
                 .pulls_patrol(Some(false), p)
                 .await

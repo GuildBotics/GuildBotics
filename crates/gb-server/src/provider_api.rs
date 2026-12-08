@@ -46,9 +46,7 @@ async fn list_workspaces(api: &Shared) -> Result<Vec<String>, gb_setup::SetupErr
     let mut cursor = None;
     let mut items = vec![];
     loop {
-        let page = member
-            .page("setup-workspaces".into(), Some(100), cursor.as_deref())
-            .map_err(|e| refused(e, "page"))?;
+        let page = member.page("setup-workspaces".into(), Some(100), cursor.as_deref());
         let page = member
             .repos_list_workspaces(page)
             .await

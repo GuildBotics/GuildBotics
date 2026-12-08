@@ -79,34 +79,18 @@ async fn only_the_owner_releases_and_release_tags_are_never_pushed() {
 
 #[tokio::test]
 async fn a_release_point_a_runner_reports_holds_back_newer_commits() {
-    use crate::ci::{Runner, eventually, pipeline};
+    use crate::ci::{Runner, eventually, land, pipeline};
     let w = World::new().await;
-    let path = "acme/points";
-    let created = w
-        .server
-        .post(
-            "/repos",
-            &w.owner,
-            json!({"path": path, "default_branch": "main", "labels": []}),
-        )
-        .await;
-    assert_eq!(created.0, 201, "{}", created.1);
-    let work = w.dir.path().join("points");
-    std::fs::create_dir(&work).unwrap();
-    git_ok(&work, &["init", "-q", "-b", "main"]);
-    std::fs::write(work.join(".guildbotics-ci.toml"), pipeline(&["schema"])).unwrap();
-    git_ok(&work, &["add", ".guildbotics-ci.toml"]);
-    git_ok(&work, &["commit", "-qm", "raise"]);
-    let raised = git_ok(&work, &["rev-parse", "HEAD"]).trim().to_owned();
     let runner = Runner::new(&w, "points-runner").await;
-    git_as_ok(
-        &work,
-        "alice",
-        &w.owner_git,
-        &["push", "-q", &w.server.remote(path), "main"],
-    );
-    let c = runner.next_claim().await;
-    let releases = format!("/repos/{}/releases", encode(path));
+    let raised = land(
+        &w,
+        "raise",
+        &[(".guildbotics-ci.toml", &pipeline(&["schema"]))],
+        None,
+    )
+    .await;
+    let c = runner.claim_head(&raised).await;
+    let releases = format!("{}/releases", w.repo_path());
     assert_api_error(
         w.server
             .post(&releases, &w.owner, json!({"sha": raised}))
@@ -131,10 +115,47 @@ async fn a_release_point_a_runner_reports_holds_back_newer_commits() {
                 "attempt_id": c["attempt_id"], "message": "storage format 47 → 48"}]}])
     })
     .await;
-    let (status, made) = w
-        .server
-        .post(&releases, &w.owner, json!({"sha": raised}))
-        .await;
+    let newer = land(&w, "later", &[("later.txt", "later")], None).await;
+    let attempt = runner.claim_head(&newer).await;
+    assert_eq!(runner.finish(&attempt, "success").await.0, 200);
+    let verification = format!("{}/verification", w.repo_path());
+    eventually("the later commit is verified", || async {
+        w.server.ok(&verification, &w.owner).await["latest_verified"]["sha"] == newer
+    })
+    .await;
+
+    let publish = |sha: &str, name: &str| {
+        w.server
+            .post(&releases, &w.owner, json!({"sha": sha, "name": name}))
+    };
+    let too_early = publish(&newer, "first").await;
+    assert_api_error(too_early, 409, "release_point_first", "release order");
+    let (status, made) = publish(&raised, "first").await;
     assert_eq!(status, 200, "{made}");
     assert_eq!(made["points"], json!([]));
+    let duplicate = publish(&newer, "first").await;
+    assert_api_error(duplicate, 409, "release_tag_exists", "used release name");
+
+    let broken = w.push_change(
+        "broken-rule",
+        ".guildbotics-ci.toml",
+        "[release]\nschedule=['noon']\n",
+    );
+    let repo = w.server.ok(&w.repo_path(), &w.owner).await;
+    let (status, changed) = w
+        .server
+        .patch(
+            &w.repo_path(),
+            &w.owner,
+            json!({"revision": repo["revision"], "default_branch": "broken-rule"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{changed}");
+    let invalid_rule = publish(&broken, "next").await;
+    assert_api_error(
+        invalid_rule,
+        409,
+        "release_pipeline_invalid",
+        "invalid release rule",
+    );
 }

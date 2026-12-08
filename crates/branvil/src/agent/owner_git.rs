@@ -19,13 +19,11 @@ pub async fn credential(
     let mut cursor = None;
     let mut expired = Vec::new();
     loop {
-        let page = admin
-            .page(
-                format!("owner-git:{device_id}"),
-                Some(100),
-                cursor.as_deref(),
-            )
-            .map_err(|e| super::error(e, "page"))?;
+        let page = admin.page(
+            format!("owner-git:{device_id}"),
+            Some(100),
+            cursor.as_deref(),
+        );
         let page = admin
             .members_list_tokens(owner.clone(), page)
             .await
@@ -105,7 +103,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        let page = admin.page("test".into(), Some(100), None).unwrap();
+        let page = admin.page("test".into(), Some(100), None);
         let tokens = admin
             .members_list_tokens("owner".into(), page)
             .await

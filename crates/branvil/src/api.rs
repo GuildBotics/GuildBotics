@@ -419,20 +419,12 @@ impl MemberApi {
             .await?;
         Ok(Caller { member })
     }
-    pub fn page(
-        &self,
-        binding: String,
-        limit: Option<usize>,
-        cursor: Option<&str>,
-    ) -> AppResult<PageReq> {
-        if !(1..=100).contains(&limit.unwrap_or(30)) {
-            return Err(AppError::invalid("limit must be between 1 and 100."));
-        }
-        Ok(PageReq {
+    pub fn page(&self, binding: String, limit: Option<usize>, cursor: Option<&str>) -> PageReq {
+        PageReq {
             binding,
             limit,
             cursor: cursor.map(str::to_owned),
-        })
+        }
     }
     fn bound_page(
         &self,
@@ -1073,9 +1065,7 @@ mod tests {
                 .title,
             "Test"
         );
-        let page = agent
-            .page("tickets:test/repo".into(), Some(1), None)
-            .unwrap();
+        let page = agent.page("tickets:test/repo".into(), Some(1), None);
         assert_eq!(
             agent
                 .tickets_list_tickets("test/repo", Default::default(), page)
@@ -1094,12 +1084,12 @@ mod tests {
             .tickets_list_tickets(
                 "test/repo",
                 Default::default(),
-                agent.page("same".into(), Some(1), None).unwrap(),
+                agent.page("same".into(), Some(1), None),
             )
             .await
             .unwrap();
         let cursor = first.next_cursor.unwrap();
-        let next = || agent.page("same".into(), Some(2), Some(&cursor)).unwrap();
+        let next = || agent.page("same".into(), Some(2), Some(&cursor));
         assert_eq!(
             agent
                 .tickets_list_tickets("test/repo", Default::default(), next())
@@ -1117,7 +1107,7 @@ mod tests {
         rejects!(owner.tickets_list_tickets(
             "test/repo",
             Default::default(),
-            owner.page("same".into(), Some(2), Some(&cursor)).unwrap()
+            owner.page("same".into(), Some(2), Some(&cursor))
         ));
         rejects!(agent.tickets_list_tickets("test/other", Default::default(), next()));
         for q in [
@@ -1194,7 +1184,7 @@ mod tests {
             .tickets_list_comments(
                 "test/repo",
                 key,
-                owner.page("comments".into(), Some(10), None).unwrap(),
+                owner.page("comments".into(), Some(10), None),
             )
             .await
             .unwrap();
@@ -1229,9 +1219,7 @@ mod tests {
         let labels = |name: &'static str| {
             let owner = owner.clone();
             async move {
-                let page = owner
-                    .page(format!("labels:{name}"), Some(100), None)
-                    .unwrap();
+                let page = owner.page(format!("labels:{name}"), Some(100), None);
                 owner
                     .members_list_tokens(name.into(), page)
                     .await
