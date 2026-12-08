@@ -16,8 +16,10 @@ use std::{
 };
 use tower::ServiceExt as _;
 
+/// The member commands a run runs, each with its standard input.
+type MemberSteps = Vec<(Vec<String>, String)>;
 /// What the AI CLI does in a run: the member commands it runs, with their input.
-type Steps = Box<dyn Fn(&gb_environment::Command) -> Vec<(Vec<String>, String)> + Send + Sync>;
+type Steps = Box<dyn Fn(&gb_environment::Command) -> MemberSteps + Send + Sync>;
 
 /// Stands in for the microVM and the AI CLI in it: each run runs the member
 /// commands its steps give, through the member window, and then ends.
@@ -99,7 +101,7 @@ impl crate::dispatcher::Driver for Turn {
 }
 
 /// The member commands of a run, as the member CLI takes them.
-fn steps(list: &[(&[&str], &str)]) -> Vec<(Vec<String>, String)> {
+fn steps(list: &[(&[&str], &str)]) -> MemberSteps {
     list.iter()
         .map(|(args, stdin)| {
             (
@@ -121,9 +123,10 @@ struct Entry {
 impl Entry {
     fn new(
         settings: crate::service_settings::Settings,
-        steps: impl Fn(&gb_environment::Command) -> Vec<(Vec<String>, String)> + Send + Sync + 'static,
+        steps: impl Fn(&gb_environment::Command) -> MemberSteps + Send + Sync + 'static,
     ) -> Self {
         let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("home")).unwrap();
         let native = fixture(root.path());
         let turn = Arc::new(Turn {
             native: native.clone(),
@@ -363,7 +366,7 @@ async fn a_mention_in_a_subscribed_channel_gets_the_members_reply_in_its_thread(
 }
 
 /// The member turn of a ticket run: comment on the ticket and finish.
-fn ticket_turn(command: &gb_environment::Command) -> Vec<(Vec<String>, String)> {
+fn ticket_turn(command: &gb_environment::Command) -> MemberSteps {
     let url = command.invocation.as_ref().unwrap().payload["task"]["url"]
         .as_str()
         .unwrap()
@@ -397,7 +400,7 @@ fn ticket_turn(command: &gb_environment::Command) -> Vec<(Vec<String>, String)> 
 }
 
 /// The member turn of a chat run: read the thread, reply in it, and finish.
-fn chat_turn(command: &gb_environment::Command) -> Vec<(Vec<String>, String)> {
+fn chat_turn(command: &gb_environment::Command) -> MemberSteps {
     let subject = &command.invocation.as_ref().unwrap().payload["subject"];
     let (channel, thread) = (
         subject["channel_id"].as_str().unwrap().to_owned(),
@@ -886,6 +889,110 @@ async fn a_routine_command_runs_as_the_member_and_is_recorded_under_its_slot() {
     assert_eq!(record.source, "routine");
     assert_eq!(record.work_kind, "functions/talk_as hello");
     assert_eq!(record.work_identity.unwrap()["slot_kind"], "routine");
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
+}
+
+/// Stands in for the microVM of the entry's machine: the guest reads the
+/// command it is started with and runs `steps` through the host window, as
+/// the real guest's member CLI does.
+fn guest(
+    entry: &Entry,
+    steps: fn(&Value) -> MemberSteps,
+) -> gb_environment::runtime::double::Installed {
+    *entry
+        .native
+        .fixture
+        .as_ref()
+        .unwrap()
+        .driver
+        .lock()
+        .unwrap() = None;
+    gb_environment::runtime::double::install(
+        &entry.native.data,
+        Arc::new(move |guest| {
+            Box::pin(async move {
+                let env: std::collections::BTreeMap<_, _> = guest.env.into_iter().collect();
+                let window =
+                    env["GUILDBOTICS_HOST_URL"].replace("host.microsandbox.internal", "127.0.0.1");
+                let command: Value = serde_json::from_str(&env["GUILDBOTICS_COMMAND"]).unwrap();
+                let client = reqwest::Client::new();
+                for (arguments, stdin) in steps(&command) {
+                    let answer: Value = client
+                        .post(format!("{window}/member"))
+                        .bearer_auth(&env["GUILDBOTICS_HOST_TOKEN"])
+                        .json(&json!({"arguments":arguments,"stdin":stdin}))
+                        .send()
+                        .await
+                        .unwrap()
+                        .json()
+                        .await
+                        .unwrap();
+                    assert_eq!(answer["result"]["exit_code"], 0, "{arguments:?}: {answer}");
+                }
+                Ok(gb_wire::CommandReply::default())
+            })
+        }),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_patrol_run_in_the_microvm_reaches_the_member_window_and_records_its_completion() {
+    let entry = Entry::new(
+        crate::service_settings::Settings {
+            scheduled: false,
+            event_queue: false,
+            ..Default::default()
+        },
+        ticket_turn,
+    );
+    let _guest = guest(&entry, |command| {
+        let url = command["work_identity"].as_str().unwrap();
+        steps(&[
+            (
+                &[
+                    "ticket",
+                    "comment",
+                    "--person",
+                    "aiko",
+                    "--url",
+                    url,
+                    "--content-stdin",
+                ],
+                "Fixed.",
+            ),
+            (
+                &[
+                    "task",
+                    "complete",
+                    "--person",
+                    "aiko",
+                    "--status",
+                    "done",
+                    "--content-stdin",
+                ],
+                "Done.",
+            ),
+        ])
+    });
+    let ticket = ready_ticket(&entry, "Fix login").await;
+    entry.call("POST", "/scheduler/start", json!({})).await;
+    until(|| {
+        RunStore::open(entry.workspace())
+            .records()
+            .unwrap()
+            .iter()
+            .any(|record| record.status != RunState::Running)
+    })
+    .await;
+    let record = RunStore::open(entry.workspace())
+        .records()
+        .unwrap()
+        .remove(0);
+    assert_eq!(record.status, RunState::Succeeded);
+    assert_eq!(record.safe_summary, "Done.");
+    assert_eq!(record.result.unwrap().subject_url, ticket);
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
