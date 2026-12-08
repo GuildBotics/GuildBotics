@@ -301,9 +301,31 @@ async fn a_mention_in_a_subscribed_channel_gets_the_members_reply_in_its_thread(
         .find(|line| line["text"] == "On it.")
         .expect("the member replied");
     assert_eq!(reply["thread_id"], "M1");
-    entry
+    let (_, stopped) = entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
+    // The event stream tells the reception's end as the status reads it, all
+    // under the one service run.
+    let events = entry.events();
+    let reception: Vec<_> = events.iter().filter(|e| e["source"] == "events").collect();
+    assert_eq!(
+        reception
+            .iter()
+            .map(|e| e["type"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "events.starting",
+            "events.running",
+            "events.stopping",
+            "events.stopped"
+        ]
+    );
+    assert_eq!(reception[3]["payload"], stopped["events"]);
+    assert!(
+        events
+            .iter()
+            .all(|e| e["attributes"]["service_run_id"] == events[0]["attributes"]["service_run_id"])
+    );
 }
 
 /// The member turn of a ticket run: comment on the ticket and finish.
@@ -474,4 +496,222 @@ async fn an_unavailable_environment_defers_the_patrol_without_failing_until_it_r
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
+}
+
+/// Slack's Web API and Socket Mode at one address: each Web API call is
+/// recorded, and the socket sends `envelopes` and records the acks it gets.
+struct Slack {
+    base: String,
+    calls: Arc<Mutex<Vec<(String, Value)>>>,
+    acks: Arc<Mutex<Vec<String>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+impl Drop for Slack {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+impl Slack {
+    async fn start(messages: Vec<Value>, envelopes: Vec<Value>) -> Self {
+        use axum::{
+            extract::{Form, Path as P, State, ws::WebSocketUpgrade},
+            routing::{any, post},
+        };
+        type Shared = (
+            Arc<Mutex<Vec<(String, Value)>>>,
+            Arc<Mutex<Vec<String>>>,
+            String,
+            Vec<Value>,
+            Vec<Value>,
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (calls, acks) = (Arc::default(), Arc::default());
+        async fn call(
+            State((calls, _, socket, messages, _)): State<Shared>,
+            P(method): P<String>,
+            Form(form): Form<std::collections::BTreeMap<String, String>>,
+        ) -> axum::Json<Value> {
+            calls
+                .lock()
+                .unwrap()
+                .push((method.clone(), serde_json::to_value(&form).unwrap()));
+            axum::Json(match method.as_str() {
+                "auth.test" => json!({"ok":true,"user_id":"U0BOT","user":"Aiko","team":"Acme"}),
+                "apps.connections.open" => json!({"ok":true,"url":socket}),
+                "conversations.replies" | "conversations.history" => {
+                    json!({"ok":true,"messages":messages,"has_more":false})
+                }
+                "chat.postMessage" => {
+                    json!({"ok":true,"channel":form["channel"],"ts":"1800000000.000200"})
+                }
+                _ => json!({"ok":true}),
+            })
+        }
+        async fn socket(
+            State((_, acks, _, _, envelopes)): State<Shared>,
+            upgrade: WebSocketUpgrade,
+        ) -> axum::response::Response {
+            use axum::extract::ws::Message;
+            upgrade.on_upgrade(move |mut socket| async move {
+                for envelope in envelopes {
+                    socket
+                        .send(Message::Text(envelope.to_string().into()))
+                        .await
+                        .unwrap();
+                }
+                while let Some(Ok(Message::Text(text))) = socket.recv().await {
+                    let ack: Value = serde_json::from_str(&text).unwrap();
+                    acks.lock()
+                        .unwrap()
+                        .push(ack["envelope_id"].as_str().unwrap().to_owned());
+                }
+            })
+        }
+        let app = axum::Router::new()
+            .route("/api/{method}", post(call))
+            .route("/socket", any(socket))
+            .with_state((
+                Arc::clone(&calls),
+                Arc::clone(&acks),
+                format!("ws://{address}/socket"),
+                messages,
+                envelopes,
+            ));
+        Self {
+            base: format!("http://{address}/api"),
+            calls,
+            acks,
+            task: tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slack_mention_over_socket_mode_is_acked_and_gets_the_members_reply() {
+    let entry = Entry::new(
+        crate::service_settings::Settings {
+            scheduled: false,
+            routine: false,
+            ..Default::default()
+        },
+        |command| {
+            let subject = &command.invocation.as_ref().unwrap().payload["subject"];
+            let (channel, thread) = (
+                subject["channel_id"].as_str().unwrap().to_owned(),
+                subject["thread_id"].as_str().unwrap().to_owned(),
+            );
+            steps(&[
+                (&["chat", "updates", "--person", "aiko"], ""),
+                (
+                    &[
+                        "chat",
+                        "reply",
+                        "--person",
+                        "aiko",
+                        "--channel-id",
+                        &channel,
+                        "--thread-id",
+                        &thread,
+                        "--content-stdin",
+                    ],
+                    "On it.",
+                ),
+                (&["chat", "updates", "--person", "aiko"], ""),
+                (
+                    &[
+                        "chat",
+                        "complete",
+                        "--person",
+                        "aiko",
+                        "--status",
+                        "done",
+                        "--content-stdin",
+                    ],
+                    "Replied.",
+                ),
+            ])
+        },
+    );
+    let ts = format!("{}.000100", chrono::Utc::now().timestamp());
+    let asked = json!({"type":"message","channel":"C0GENERAL","user":"U0OWNER","text":"<@U0BOT> can you look?","ts":ts});
+    let slack = Slack::start(
+        vec![asked.clone()],
+        vec![
+            json!({"type":"hello"}),
+            json!({"type":"events_api","envelope_id":"E1","payload":{"event":asked}}),
+        ],
+    )
+    .await;
+    let config = entry.workspace().join(".guildbotics/config/team");
+    let mut project: Value =
+        serde_json::from_slice(&std::fs::read(config.join("project.yml")).unwrap()).unwrap();
+    project["services"]["chat_service"] = json!({"name":"slack","base_url":slack.base});
+    std::fs::write(config.join("project.yml"), project.to_string()).unwrap();
+    std::fs::write(
+        config.join("members/aiko/member.yml"),
+        json!({"is_active":true,"message_channels":[{"name":"general","chat":{"channel_id":"C0GENERAL"}}]})
+            .to_string(),
+    )
+    .unwrap();
+    let writes = gb_base::shared_writes::SharedWrites::new(
+        entry.native.identity_root.clone(),
+        Some(entry.native.workspace.clone()),
+    );
+    let secrets = gb_config::secrets::SecretStore::new(
+        &writes,
+        gb_config::secrets::Scope::Identity,
+        gb_config::secrets::DeviceKey {
+            machine_root: entry.native.data.parent().unwrap().into(),
+            keychain: entry.native.keychain.as_ref(),
+        },
+    )
+    .unwrap();
+    for (name, value) in [
+        ("SLACK_BOT_TOKEN", "xoxb-fixture"),
+        ("SLACK_APP_TOKEN", "xapp-fixture"),
+    ] {
+        secrets
+            .set(&gb_config::team::person_secret_name("aiko", name), value)
+            .unwrap();
+    }
+    let (status, started) = entry.call("POST", "/scheduler/start", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    until(|| !entry.turn.ran.lock().unwrap().is_empty()).await;
+    assert_eq!(*slack.acks.lock().unwrap(), ["E1"]);
+    let calls = slack.calls.lock().unwrap().clone();
+    let (_, reply) = calls
+        .iter()
+        .find(|(method, _)| method == "chat.postMessage")
+        .expect("the member replied through the Web API");
+    assert_eq!(reply["channel"], "C0GENERAL");
+    assert_eq!(reply["thread_ts"], ts.as_str());
+    assert_eq!(reply["text"], "On it.");
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_refused_before_admission_changes_neither_the_status_nor_the_events() {
+    let entry = Entry::new(Default::default(), ticket_turn);
+    let (_, before) = entry.call("GET", "/scheduler/status", Value::Null).await;
+    // Another service of this machine holds the service lock.
+    let held = gb_base::files::FileLock::try_hold(&entry.native.data.join("run/service.lock"))
+        .unwrap()
+        .unwrap();
+    let (status, answer) = entry.call("POST", "/scheduler/start", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["code"], "service_already_running");
+    drop(held);
+    let settings = crate::service_settings::Settings::path(entry.workspace());
+    std::fs::write(&settings, "[invalid").unwrap();
+    let (status, answer) = entry.call("POST", "/scheduler/start", json!({})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["code"], "service_settings_invalid");
+    assert_eq!(
+        entry.call("GET", "/scheduler/status", Value::Null).await.1,
+        before
+    );
+    assert!(entry.events().is_empty());
 }

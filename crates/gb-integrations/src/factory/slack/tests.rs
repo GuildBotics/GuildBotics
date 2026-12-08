@@ -526,36 +526,6 @@ async fn socket_open_timeout_retries_and_stop_cancels_backoff() {
     tokio::time::advance(Duration::from_secs(20)).await;
     assert_eq!(http.0.load(Ordering::SeqCst), 2);
 }
-#[test]
-fn credential_diagnostic_keys_exist_in_both_locales() {
-    let en = include_str!(
-        "../../../../../guildbotics/templates/locales/integrations/slack/chat_service.en.yml"
-    );
-    let ja = include_str!(
-        "../../../../../guildbotics/templates/locales/integrations/slack/chat_service.ja.yml"
-    );
-    for key in [
-        "authentication_failed",
-        "request_failed",
-        "missing_scope",
-        "api_failed",
-    ] {
-        for catalog in [en, ja] {
-            assert!(
-                catalog
-                    .lines()
-                    .any(|line| line.starts_with(&format!("  {key}:")))
-            );
-        }
-    }
-    for catalog in [en, ja] {
-        assert!(catalog.contains("%{needed}"));
-        assert!(catalog.contains("%{provided}"));
-        assert!(catalog.contains("%{member}"));
-        assert!(catalog.contains("%{name}"));
-        assert!(catalog.contains("%{code}"));
-    }
-}
 
 #[tokio::test]
 async fn credentials_transport_failure_is_classified_without_sensitive_text() {

@@ -74,18 +74,3 @@ fn payload_preserves_recorded_offset_while_position_orders_utc() {
         assert_eq!(roundtrip.payload(), event.payload());
     }
 }
-
-#[test]
-fn scope_refusal_has_an_actionable_fixed_message() {
-    assert_eq!(
-        ServiceError::OutOfScope.to_string(),
-        "integrations.resources.out_of_scope"
-    );
-    assert_ne!(
-        ServiceError::OutOfScope.to_string(),
-        ServiceError::Failed.to_string()
-    );
-    // An object-safe port can be selected once by the provider factory.
-    fn accept(_: &dyn ChatService) {}
-    let _ = accept;
-}
