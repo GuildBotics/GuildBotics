@@ -244,3 +244,60 @@ def test_prune_removes_registry_crates_missing_from_lockfile(cache: CargoCache) 
     assert {path.name for path in source.iterdir()} == {f"{DEP}-2.0.0"}
     assert {path.name for path in archives.iterdir()} == {f"{DEP}-2.0.0.crate"}
     assert cache.dependency_is_fresh("--locked")
+
+
+def prune_report(root: Path, artifact: Path) -> subprocess.CompletedProcess:
+    report = root / ".ci/cargo-cache-artifacts.jsonl"
+    report.parent.mkdir()
+    report.write_text(json.dumps([str(artifact)]) + "\n", encoding="utf-8")
+    (root / "Cargo.lock").write_text("package = []\n", encoding="utf-8")
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), "prune"],
+        cwd=root,
+        env={**os.environ, "CARGO_HOME": str(root / "cargo-home")},
+        capture_output=True,
+        encoding="utf-8",
+    )
+
+
+def test_prune_requires_a_reported_unit_in_the_target(tmp_path: Path) -> None:
+    cached = tmp_path / "target/debug/deps/keep-1234567890abcdef"
+    cached.parent.mkdir(parents=True)
+    cached.touch()
+    outside = tmp_path / "elsewhere/debug/deps/other-1234567890abcdef"
+    outside.parent.mkdir(parents=True)
+    outside.touch()
+
+    result = prune_report(tmp_path, outside)
+
+    assert result.returncode != 0
+    assert "did not report any units" in result.stderr
+    assert cached.is_file() and outside.is_file()
+    assert (tmp_path / ".ci/cargo-cache-artifacts.jsonl").is_file()
+
+
+def test_prune_does_not_follow_cache_directory_symlinks(tmp_path: Path) -> None:
+    kept = tmp_path / "target/debug/deps/keep-1234567890abcdef"
+    kept.parent.mkdir(parents=True)
+    kept.touch()
+    stale = kept.with_name("stale-abcdef1234567890")
+    stale.touch()
+
+    outside = tmp_path / "outside"
+    crate = outside / "unused-1.0.0"
+    crate.mkdir(parents=True)
+    artifact = outside / stale.name
+    artifact.touch()
+
+    linked_deps = tmp_path / "target/release/deps"
+    linked_sources = tmp_path / "cargo-home/registry/src/index"
+    for link in (linked_deps, linked_sources):
+        link.parent.mkdir(parents=True)
+        link.symlink_to(outside, target_is_directory=True)
+
+    result = prune_report(tmp_path, kept)
+
+    assert result.returncode == 0, result.stderr
+    assert kept.is_file() and not stale.exists()
+    assert linked_deps.is_symlink() and linked_sources.is_symlink()
+    assert artifact.is_file() and crate.is_dir()

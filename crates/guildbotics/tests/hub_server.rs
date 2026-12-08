@@ -384,6 +384,26 @@ fn install_needs_a_signing_identity_before_building() {
 }
 
 #[test]
+fn install_rejects_unsafe_service_paths() {
+    let hub = Hub::new();
+    let multiline = hub.root().join("hub\nstate");
+    for (key, path) in [
+        ("GUILDBOTICS_CODE_HOST_DATA_DIR", "relative"),
+        ("GUILDBOTICS_HOME", "relative"),
+        ("GUILDBOTICS_HOME", multiline.to_str().unwrap()),
+    ] {
+        hub.run_with(
+            "install",
+            &[("GUILDBOTICS_HUB_SIGNING_IDENTITY", IDENTITY), (key, path)],
+            false,
+        );
+        assert!(!hub.calls_contain("cargo|"));
+        assert!(!hub.calls_contain("launchctl|"));
+        assert!(!hub.plist().exists());
+    }
+}
+
+#[test]
 fn install_leaves_an_unspecified_port_to_the_server() {
     let hub = Hub::new();
     hub.install();
@@ -517,6 +537,22 @@ fn restart_waits_for_graceful_stop_before_bootstrap() {
         ],
     );
     assert_eq!(hub.lines("holder"), "42\n");
+}
+
+#[test]
+fn hub_operations_leave_a_server_outside_the_launch_agent_running() {
+    let hub = Hub::new();
+    hub.install();
+    fs::write(hub.root().join("holder"), "999\n").unwrap();
+
+    for action in ["restart", "update"] {
+        hub.run(action, None, false);
+
+        assert_eq!(hub.lines("holder"), "999\n");
+        assert_eq!(hub.lines("job-pid"), "42\n");
+        assert!(!hub.calls_contain("current|server|stop"));
+        assert!(!hub.calls_contain("launchctl|bootout|"));
+    }
 }
 
 #[test]
