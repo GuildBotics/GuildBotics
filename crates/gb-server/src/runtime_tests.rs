@@ -26,6 +26,8 @@ struct Turn {
     steps: Steps,
     /// Why the machine cannot run members now, while it cannot.
     refusal: Mutex<Option<String>>,
+    /// Runs wait until the host cancels or interrupts them, as a long turn does.
+    hold: std::sync::atomic::AtomicBool,
     /// Each run's command, member and run id.
     ran: Mutex<Vec<(String, String, String)>>,
 }
@@ -41,12 +43,23 @@ impl crate::dispatcher::Driver for Turn {
         &'a self,
         _: &'a crate::dispatcher::Dispatcher,
         command: gb_environment::Command,
-        _: &'a tokio_util::sync::CancellationToken,
+        cancelled: &'a tokio_util::sync::CancellationToken,
     ) -> crate::service::Pending<
         'a,
         Result<gb_wire::CommandReply, crate::dispatcher::DispatchFailure>,
     > {
         Box::pin(async move {
+            if self.hold.load(std::sync::atomic::Ordering::SeqCst) {
+                self.ran.lock().unwrap().push((
+                    command.name.clone(),
+                    command.person_id.clone(),
+                    command.run_id.clone(),
+                ));
+                return Err(tokio::select! {
+                    () = cancelled.cancelled() => crate::dispatcher::DispatchFailure::Cancelled,
+                    () = command.interrupted.cancelled() => crate::dispatcher::DispatchFailure::Interrupted,
+                });
+            }
             let mut native = self.native.clone();
             let bound = crate::host_window::broker_invocation(&command);
             native.chat_subject = bound.chat_subject.as_ref().map(|subject| {
@@ -106,6 +119,7 @@ impl Entry {
             native: native.clone(),
             steps: Box::new(steps),
             refusal: Default::default(),
+            hold: Default::default(),
             ran: Default::default(),
         });
         *native.fixture.as_ref().unwrap().driver.lock().unwrap() = Some(turn.clone());
@@ -758,4 +772,60 @@ async fn a_slack_app_token_the_api_rejects_shows_as_failed_authentication_in_the
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
     assert_eq!(stopped["events"]["events_auth_failed_count"], 0);
+}
+
+/// Starts a patrol whose run holds until the host ends it, and returns the
+/// run's id once the run is under way.
+async fn held_patrol(entry: &Entry) -> String {
+    entry
+        .turn
+        .hold
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    ready_ticket(entry, "Long work").await;
+    entry.call("POST", "/scheduler/start", json!({})).await;
+    until(|| !entry.turn.ran.lock().unwrap().is_empty()).await;
+    entry.turn.ran.lock().unwrap()[0].2.clone()
+}
+
+async fn finished(entry: &Entry, run_id: &str) -> gb_observability::runs::RunRecord {
+    until(|| {
+        RunStore::open(entry.workspace())
+            .read(run_id)
+            .unwrap()
+            .is_some_and(|record| record.status != RunState::Running)
+    })
+    .await;
+    RunStore::open(entry.workspace())
+        .read(run_id)
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forced_stop_cancels_the_running_member_run() {
+    let entry = Entry::new(Default::default(), ticket_turn);
+    let run_id = held_patrol(&entry).await;
+    let (status, stopped) = entry
+        .call("POST", "/scheduler/stop", json!({"force":true}))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(stopped["has_active_work"], false);
+    assert_eq!(finished(&entry, &run_id).await.status, RunState::Cancelled);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shutdown_that_interrupts_leaves_the_run_for_its_next_run_to_resume() {
+    let entry = Entry::new(Default::default(), ticket_turn);
+    let run_id = held_patrol(&entry).await;
+    let (status, _) = entry
+        .call("POST", "/shutdown", json!({"interrupt":true}))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let record = finished(&entry, &run_id).await;
+    assert_eq!(record.status, RunState::Interrupted);
+    assert_eq!(
+        record.attributes[crate::execution::INTERRUPTED_FOR],
+        "server_stop"
+    );
+    assert!(record.left_work_undone());
 }
