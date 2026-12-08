@@ -45,7 +45,12 @@ impl Entry {
     fn hosted(settings: crate::service_settings::Settings, config: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("home")).unwrap();
-        let native = hosted(root.path(), config, None);
+        // The server's credentials host the embedded Branvil's runner routes,
+        // as the server's do.
+        let data = root.path().join("machine/data");
+        let auth = Arc::new(crate::auth::ServerAuth::open(&data, 8765).unwrap());
+        let native = hosted(root.path(), config, Some(auth.clone()));
+        assert_eq!(native.data, data);
         settings.write(&native.workspace).unwrap();
         // A run small enough for any machine the tests run on, which the Hub
         // samples as its own.
@@ -66,13 +71,15 @@ impl Entry {
             package: native.package.clone(),
             identity_root: native.identity_root.clone(),
         });
-        let api = Arc::new(crate::api::Api::for_test_with(
+        let mut api = crate::api::Api::for_test_with(
             root.path(),
             crate::api::Selected::default(),
             &native.data,
             8765,
             "fixture",
-        ));
+        );
+        api.auth = auth;
+        let api = Arc::new(api);
         // As the server does: every member run is placed through the Hub.
         let mut service = crate::service_runtime::Controller::new(native.clone(), host);
         service.attach_member_runs(api.auth.member_runs.clone());
@@ -1047,11 +1054,7 @@ async fn a_blocked_ticket_run_notifies_the_owner_through_the_webhook() {
     tokio::spawn(async move { axum::serve(listener, hook).await.unwrap() });
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
     let webhook = format!("{}/api/v1/admin/webhook", entry.branvil().data.base_url());
-    let owner = |request: reqwest::RequestBuilder| {
-        request
-            .bearer_auth(branvil::test_support::OWNER_TOKEN)
-            .send()
-    };
+    let owner = |request: reqwest::RequestBuilder| request.bearer_auth(&entry.token).send();
     let point = |path: &str| {
         owner(
             http.put(&webhook)
@@ -1097,6 +1100,157 @@ async fn a_blocked_ticket_run_notifies_the_owner_through_the_webhook() {
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
     assert!(received.try_recv().is_err(), "one notice per stop");
+}
+
+/// Branvil configuration where only the stand-in runners take member runs.
+const REMOTE_RUNNERS: &str = "\n[ci.runner_limits.hub-runner]\nmember_runs_enabled = false\n\
+    [ci.runner_limits.fixture-runner]\nmember_runs_enabled = true\n\
+    [ci.runner_limits.other-runner]\nmember_runs_enabled = true\n";
+
+/// A runner the code host enrolled, standing in for one on another machine:
+/// it calls the Hub's runner API with its token, as a real runner does, and
+/// opens no relay, so it runs beside the Hub on one machine.
+struct StandInRunner {
+    base: String,
+    token: String,
+    http: reqwest::Client,
+}
+impl StandInRunner {
+    async fn enroll(entry: &Entry, name: &str) -> Self {
+        use branvil::test_support::input;
+        let owner = &entry.branvil().owner;
+        owner
+            .members_create(input(json!({"name":name,"kind":"runner"})))
+            .await
+            .unwrap();
+        let label = input(json!({"label":"runner"}));
+        Self {
+            base: format!("{}/api/v1/runner", entry.branvil().data.base_url()),
+            token: owner
+                .members_issue_token(name.into(), label)
+                .await
+                .unwrap()
+                .token,
+            http: reqwest::Client::new(),
+        }
+    }
+    /// Claims work as a ready runner holding the default member snapshot.
+    async fn claim(&self) -> Value {
+        let snapshot = gb_environment::recipe::Recipe::load(
+            &gb_base::home::python_package().join("templates"),
+        )
+        .unwrap()
+        .name(None);
+        let report = json!({"version":gb_base::BUILD_VERSION,"max_jobs":1,
+            "architecture":gb_environment::image::device_architecture(),"executor":"fixture",
+            "executor_state":"ready","images":[],"accept":true,"running_jobs":0,
+            "machine":{"logical_cpus":8,"total_memory_mib":16384,"available_memory_mib":16384},
+            "member_runs":{"snapshots":[snapshot],"checkouts":[],"preparation":{"state":"ready"}}});
+        let response = self
+            .http
+            .post(format!("{}/claim", self.base))
+            .bearer_auth(&self.token);
+        let response = response.json(&report).send().await.unwrap();
+        if response.status() == StatusCode::NO_CONTENT {
+            return Value::Null;
+        }
+        response.json().await.unwrap()
+    }
+    /// Claims until a member run is given.
+    async fn claim_member_run(&self) -> Value {
+        for _ in 0..600 {
+            let claimed = self.claim().await;
+            if claimed["work"] == "member" {
+                return claimed["claim"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("no member run was given to the runner");
+    }
+    /// Opens the run's stream with a plain request, which the Hub refuses
+    /// before the upgrade when the lease does not admit the runner.
+    async fn stream(&self, id: &str, lease: &str) -> StatusCode {
+        let url = format!("{}/member-runs/{id}/stream", self.base);
+        let request = self.http.get(url).bearer_auth(&self.token);
+        let request = request.header(gb_runner::ci::api::LEASE_HEADER, lease);
+        request.send().await.unwrap().status()
+    }
+    async fn heartbeat(&self, id: &str, lease: &str) -> StatusCode {
+        let url = format!("{}/member-runs/{id}/heartbeat", self.base);
+        let request = self.http.post(url).bearer_auth(&self.token);
+        let request = request.header(gb_runner::ci::api::LEASE_HEADER, lease);
+        request.send().await.unwrap().status()
+    }
+}
+
+/// The member run a runner claimed answers only that runner holding that
+/// lease: another runner, or another lease, is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_runs_lease_admits_only_the_runner_that_claimed_it() {
+    let entry = Entry::hosted(
+        crate::service_settings::Settings {
+            scheduled: false,
+            event_queue: false,
+            ..Default::default()
+        },
+        REMOTE_RUNNERS,
+    );
+    let runner = StandInRunner::enroll(&entry, "fixture-runner").await;
+    let other = StandInRunner::enroll(&entry, "other-runner").await;
+    ready_ticket(&entry, "Remote work").await;
+    entry.call("POST", "/scheduler/start", json!({})).await;
+    let claim = runner.claim_member_run().await;
+    let (id, lease) = (
+        claim["id"].as_str().unwrap(),
+        claim["lease"].as_str().unwrap(),
+    );
+    assert_eq!(
+        runner.heartbeat(id, "another-lease").await,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(other.heartbeat(id, lease).await, StatusCode::CONFLICT);
+    assert_eq!(runner.heartbeat(id, lease).await, StatusCode::NO_CONTENT);
+    assert_eq!(other.stream(id, lease).await, StatusCode::CONFLICT);
+    // The claimant is admitted, and only lacks the upgrade.
+    assert_eq!(runner.stream(id, lease).await, StatusCode::BAD_REQUEST);
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":true}))
+        .await;
+}
+
+/// A run whose member may read the Hub machine's files never goes to a
+/// runner on another machine.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_granted_the_hubs_files_is_not_given_to_another_machine() {
+    let entry = Entry::hosted(
+        crate::service_settings::Settings {
+            scheduled: false,
+            event_queue: false,
+            ..Default::default()
+        },
+        REMOTE_RUNNERS,
+    );
+    let runner = StandInRunner::enroll(&entry, "fixture-runner").await;
+    std::fs::create_dir_all(entry._root.path().join("home/Documents/reference")).unwrap();
+    std::fs::write(
+        entry
+            .workspace()
+            .join(".guildbotics/config/intelligences/cli_agent_filesystem_grants.yml"),
+        "documents:\n  - path: Documents/reference\n    access: read\n",
+    )
+    .unwrap();
+    ready_ticket(&entry, "Local work").await;
+    entry.call("POST", "/scheduler/start", json!({})).await;
+    until(|| runs(&entry) == 1).await;
+    let run_id = RunStore::open(entry.workspace()).records().unwrap()[0]
+        .run_id
+        .clone();
+    // With the Hub taking no member runs, the run waits for it.
+    assert_eq!(finished(&entry, &run_id).await.status, RunState::Deferred);
+    assert_ne!(runner.claim().await["work"], "member");
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":true}))
+        .await;
 }
 
 /// An enrolled runner that takes member runs prepares the member VM from the

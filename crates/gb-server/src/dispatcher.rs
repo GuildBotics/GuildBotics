@@ -722,9 +722,7 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, content).unwrap();
         }
-        let allowed = dispatcher.host.home.join("Documents/reference");
-        std::fs::create_dir_all(allowed).unwrap();
-
+        std::fs::create_dir_all(&dispatcher.host.home).unwrap();
         let templates = dispatcher.host.package.join("templates");
         let recipe = Recipe::load(&templates).unwrap();
         let (hub_cpu, runner_cpu) = match image::device_architecture() {
@@ -862,18 +860,6 @@ mod tests {
         assert_eq!((usage.slots, usage.cpus, usage.memory_mib), (1, 2, 4096));
         drop(registration);
         assert_eq!(hub.subjects(Some("fixture-runner")), [ticket].into());
-
-        std::fs::write(
-            config.join("intelligences/cli_agent_filesystem_grants.yml"),
-            "documents:\n  - path: Documents/reference\n    access: read\n",
-        )
-        .unwrap();
-        assert!(
-            dispatcher
-                .remote_snapshot(&command, &device)
-                .unwrap()
-                .is_none()
-        );
         fixture.stop().await;
     }
 
