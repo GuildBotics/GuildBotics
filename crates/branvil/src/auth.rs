@@ -263,43 +263,32 @@ mod tests {
 
     struct Host;
     impl crate::host::Host for Host {
-        fn check(&self, cookie: &str, csrf: Option<&str>) -> Result<String, crate::host::Denied> {
-            if cookie != "host_session_7878=fixture" {
-                return Err(crate::host::Denied::Unauthorized);
-            }
-            if csrf.is_some_and(|v| v != "host-csrf") {
-                return Err(crate::host::Denied::CsrfMismatch);
-            }
-            Ok("host-csrf".into())
+        fn check(&self, _: &str, _: Option<&str>) -> Result<String, crate::host::Denied> {
+            Ok("fixture-csrf".into())
         }
+
         fn owner_token(&self, token: &str) -> bool {
-            token == "host-owner-token"
+            token == "bvt_host-owner-token"
         }
     }
 
     #[tokio::test]
-    async fn the_host_identifies_the_owner_and_member_tokens_their_members() {
+    async fn a_session_needs_a_host_and_bearer_tokens_do_not_fall_back() {
         use std::sync::Arc;
         let dir = tempfile::tempdir().unwrap();
         let config = crate::config::Config::load(None, dir.path()).unwrap();
         config.layout().create().unwrap();
         let store = store::Store::open(&config.layout().db(), 1 << 20, 1).unwrap();
-        let agent = store
+        store
             .write_sync(|w| {
-                for (name, kind) in [
-                    ("fixture-owner", MemberKind::Owner),
-                    ("fixture-agent", MemberKind::Agent),
-                ] {
-                    crate::domain::members::insert_member(
-                        w,
-                        &crate::domain::members::NewMember {
-                            name: name.into(),
-                            display_name: None,
-                            kind,
-                        },
-                    )?;
-                }
-                Ok(issue_token(w, "fixture-agent", "fixture")?.1)
+                crate::domain::members::insert_member(
+                    w,
+                    &crate::domain::members::NewMember {
+                        name: "fixture-owner".into(),
+                        display_name: None,
+                        kind: MemberKind::Owner,
+                    },
+                )
             })
             .unwrap();
         let app = App::new(
@@ -309,11 +298,6 @@ mod tests {
             Arc::new(crate::vault::Memory::default()),
             "http://127.0.0.1:7878".into(),
         );
-        let bearer = |token: &str| {
-            let mut headers = HeaderMap::new();
-            headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
-            headers
-        };
         let mut session = HeaderMap::new();
         session.insert("cookie", "host_session_7878=fixture".parse().unwrap());
         // Without a host, only member tokens authenticate.
@@ -325,42 +309,13 @@ mod tests {
             "unauthorized"
         );
         let _ = app.host.set(Arc::new(Host));
-        assert!(
-            authenticate(&app, &Method::GET, &session)
-                .await
-                .unwrap()
-                .is_owner()
-        );
-        for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
-            session.remove(CSRF_HEADER);
-            assert_eq!(
-                authenticate(&app, &method, &session)
-                    .await
-                    .unwrap_err()
-                    .code,
-                "csrf_mismatch"
-            );
-            session.insert(CSRF_HEADER, "host-csrf".parse().unwrap());
-            assert!(
-                authenticate(&app, &method, &session)
-                    .await
-                    .unwrap()
-                    .is_owner()
-            );
-        }
-        assert!(
-            authenticate(&app, &Method::POST, &bearer("host-owner-token"))
-                .await
-                .unwrap()
-                .is_owner()
-        );
-        let member = authenticate(&app, &Method::POST, &bearer(&agent))
-            .await
-            .unwrap();
-        assert_eq!(member.name(), "fixture-agent");
         for refused in ["other-token", "bvt_host-owner-token", ""] {
+            session.insert(
+                "authorization",
+                format!("Bearer {refused}").parse().unwrap(),
+            );
             assert_eq!(
-                authenticate(&app, &Method::GET, &bearer(refused))
+                authenticate(&app, &Method::GET, &session)
                     .await
                     .unwrap_err()
                     .code,

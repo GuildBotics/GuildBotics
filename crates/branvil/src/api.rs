@@ -608,13 +608,13 @@ impl MemberApi {
     }
     pub async fn pulls_patrol(
         &self,
-        q: pulls::PatrolQuery,
+        draft: Option<bool>,
         page: PageReq,
     ) -> AppResult<Page<pulls::PatrolEntry>> {
         let _open = self.api.guard()?;
         let caller = self.caller().await?;
-        let page = self.bound_page(page, &caller, "pulls_patrol", (&q,))?;
-        pulls::patrol(&self.api.app, &caller, q, page).await
+        let page = self.bound_page(page, &caller, "pulls_patrol", (draft,))?;
+        pulls::patrol(&self.api.app, &caller, draft, page).await
     }
     pub async fn pulls_update(
         &self,
@@ -1149,7 +1149,7 @@ mod tests {
         rejects!(agent.tickets_cards("test", Default::default(), next()));
         rejects!(agent.tickets_closed("test", Default::default(), next()));
         rejects!(agent.pulls_list("test/repo", Default::default(), next()));
-        rejects!(agent.pulls_patrol(Default::default(), next()));
+        rejects!(agent.pulls_patrol(Some(false), next()));
         rejects!(agent.pulls_list_comments("test/repo", 1, next()));
         rejects!(agent.pulls_list_reviews("test/repo", 1, next()));
         rejects!(agent.pulls_list_threads("test/repo", 1, next()));

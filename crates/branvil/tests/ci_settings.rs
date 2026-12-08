@@ -142,12 +142,24 @@ async fn the_owner_changes_the_runner_and_limits_and_they_survive_a_restart() {
         assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}: {v}");
     }
 
-    // The file's own settings are kept beside the new ones.
-    let text = config_text(&w);
+    let config = w.server.data.join("config.toml");
+    let saved = config_text(&w);
+    for invalid in ["[broken", "unknown_setting = 1\n"] {
+        std::fs::write(&config, invalid).unwrap();
+        let mut updated = limits.clone();
+        updated["max_cpus"] = json!(1);
+        let response = w.server.put("/admin/ci/limits", &w.owner, updated).await;
+        assert_api_error(response, 409, "conflict", invalid);
+        assert_eq!(config_text(&w), invalid);
+        assert_eq!(settings(&w).await["limits"], limits);
+    }
+    // Keep comments and unrelated settings; the old runner key was migrated.
     assert!(
-        text.contains("# kept") && text.contains("[limits]"),
-        "{text}"
+        saved.contains("# kept") && saved.contains("git_concurrency = 8"),
+        "{saved}"
     );
+    assert!(!saved.contains("runner ="), "{saved}");
+    std::fs::write(config, &saved).unwrap();
     isolate_with(&mut w, &supervised);
     runner_connected(&w).await;
     let v = settings(&w).await;
@@ -717,6 +729,20 @@ async fn the_owner_deletes_a_stopped_runner_and_it_can_join_again() {
 async fn only_a_runner_reaches_the_hosts_client_release() {
     let w = World::new().await;
     let runner = w.server.member(&w.owner, "client-runner", "runner").await;
+    assert_api_error(
+        w.server.get("/runner/member-runs/package", &runner).await,
+        403,
+        "forbidden",
+        "runner with member runs disabled",
+    );
+    assert_api_error(
+        w.server
+            .post("/runner/cache", &runner, json!(["invalid-id"]))
+            .await,
+        400,
+        "invalid",
+        "malformed cache attempt ID",
+    );
     for (path, binary) in [
         ("/runner/clients/fixture-target", false),
         ("/runner/clients/fixture-target/binary", true),

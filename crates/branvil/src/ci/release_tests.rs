@@ -199,10 +199,7 @@ fn release_times_follow_the_rule_s_zone_day_and_hour() {
 async fn an_owner_releases_a_newer_verified_commit_under_the_default_or_given_name() {
     let f = Fixture::new(JOB).await;
     let first = f.verified(&format!("{JOB}# 1\n")).await;
-    let unverified = f.commit(&format!("{JOB}# 2\n")).await;
     let now = tokyo(26, 9, 0);
-    let error = f.start(&unverified, None, now).await.unwrap_err();
-    assert_eq!(error.code, "release_not_verified");
     let view = f.start(&first, None, now).await.unwrap();
     assert_eq!(
         f.tags().await,
@@ -210,19 +207,12 @@ async fn an_owner_releases_a_newer_verified_commit_under_the_default_or_given_na
     );
     assert_eq!(view.releases.len(), 1);
     assert_eq!(view.next_name, "release/2026-11-26-2");
-    // Only a commit newer than the latest release.
-    let error = f.start(&first, None, now).await.unwrap_err();
-    assert_eq!(error.code, "release_not_newer");
     let second = f.verified(&format!("{JOB}# 3\n")).await;
-    for (name, code) in [
-        ("", "invalid"),
-        ("a b", "invalid"),
-        ("x/", "invalid"),
-        ("2026-11-26-1", "release_tag_exists"),
-    ] {
-        let error = f.start(&second, Some(name), now).await.unwrap_err();
-        assert_eq!(error.code, code, "{name:?}");
-    }
+    let duplicate = f
+        .start(&second, Some("2026-11-26-1"), now)
+        .await
+        .unwrap_err();
+    assert_eq!(duplicate.code, "release_tag_exists");
     f.start(&second, Some("v2"), now).await.unwrap();
     assert_eq!(f.tags().await["release/v2"], second);
     // A name past the largest number still leaves a default name.

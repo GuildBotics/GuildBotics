@@ -181,12 +181,6 @@ async fn create_locked(
     let written = app
         .store
         .write(move |w| {
-            if super::path_id(w, "repo", &record.path)?.is_some() {
-                return Err(AppError::conflict(format!(
-                    "Repository {} already exists.",
-                    record.path
-                )));
-            }
             model::put_indexed(
                 w,
                 store::REPOS,
@@ -503,12 +497,6 @@ pub async fn create_workspace(
     input: NewWorkspace,
 ) -> AppResult<WorkspaceView> {
     caller.require_owner()?;
-    if !util::valid_name(&input.name) {
-        return Err(AppError::invalid(format!(
-            "'{}' is not a valid workspace name.",
-            input.name
-        )));
-    }
     app.store
         .write(move |w| {
             if super::path_id(w, "workspace", &input.name)?.is_some() {

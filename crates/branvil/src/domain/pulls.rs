@@ -984,33 +984,12 @@ pub struct PatrolEntry {
     pub activity: Activity,
 }
 
-#[derive(Deserialize, Debug, Default)]
-pub struct PatrolQuery {
-    pub involves: Option<String>,
-    pub state: Option<String>,
-    pub draft: Option<String>,
-}
-
 pub async fn patrol(
     app: &App,
     caller: &Caller,
-    q: PatrolQuery,
+    draft: Option<bool>,
     page: PageReq,
 ) -> AppResult<Page<PatrolEntry>> {
-    if q.involves.as_deref() != Some("me") {
-        return Err(AppError::invalid("involves=me is required."));
-    }
-    if q.state.as_deref().is_some_and(|s| s != "open") {
-        return Err(AppError::invalid(
-            "Only state=open is offered for involves=me.",
-        ));
-    }
-    let draft = match q.draft.as_deref() {
-        None => None,
-        Some("true") => Some(true),
-        Some("false") => Some(false),
-        Some(_) => return Err(AppError::invalid("draft must be true or false.")),
-    };
     caller.require_agent_or_owner()?;
     let me = fold(caller.name());
     let owner = caller.is_owner();

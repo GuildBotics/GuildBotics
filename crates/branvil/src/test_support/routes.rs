@@ -84,12 +84,12 @@ async fn pulls_create(
 
 async fn patrol(State(app): State<Shared>, c: Caller, q: Q) -> R {
     let page = q.page(&app, &c, "patrol")?;
-    let query = pulls::PatrolQuery {
-        involves: q.get("involves"),
-        state: q.get("state"),
-        draft: q.get("draft"),
-    };
-    Ok(ok(pulls::patrol(&app, &c, query, page).await?))
+    let draft = q
+        .get("draft")
+        .map(|value| value.parse())
+        .transpose()
+        .map_err(|_| AppError::invalid("draft must be true or false."))?;
+    Ok(ok(pulls::patrol(&app, &c, draft, page).await?))
 }
 
 async fn pull_comments(State(app): State<Shared>, c: Caller, P((repo, n)): RepoNum, q: Q) -> R {

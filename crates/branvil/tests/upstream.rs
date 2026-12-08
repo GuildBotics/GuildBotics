@@ -134,6 +134,29 @@ async fn accounts_are_checked_with_the_host_and_their_tokens_never_returned() {
     let (w, _gh) = followed().await;
     let s = &w.server;
     let account = "/members/aiko/accounts/github";
+    assert_api_error(
+        s.put(
+            account,
+            &w.owner,
+            json!({"app": {"app_id": "", "installation_id": "1", "private_key": "fixture"}}),
+        )
+        .await,
+        400,
+        "invalid",
+        "invalid app identifiers",
+    );
+    s.member(&w.owner, "account-runner", "runner").await;
+    assert_api_error(
+        s.put(
+            "/members/account-runner/accounts/github",
+            &w.owner,
+            json!({"token": AIKO_TOKEN}),
+        )
+        .await,
+        400,
+        "invalid",
+        "upstream account for a runner",
+    );
     // The host refuses the token: nothing is kept.
     let (st, v) = s.put(account, &w.owner, json!({"token": "wrong"})).await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
@@ -172,6 +195,13 @@ async fn a_repository_follows_its_upstream_and_its_default_branch_changes_only_t
     let s = &w.server;
     let upstream = format!("{}/upstream", w.repo_path());
     let setting = json!({"provider": "github", "repository": GH});
+    assert_api_error(
+        s.post(&format!("{upstream}/refresh"), &w.aiko, json!({}))
+            .await,
+        409,
+        "conflict",
+        "refresh an unconfigured upstream",
+    );
     // The owner's account reads the upstream, so it comes first.
     let (st, v) = s.put(&upstream, &w.owner, setting.clone()).await;
     assert_eq!(st, StatusCode::CONFLICT, "{v}");

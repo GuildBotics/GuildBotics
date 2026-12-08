@@ -162,14 +162,7 @@ impl CodeAgent {
                 .page("gb:patrol".into(), Some(100), cursor.as_deref())
                 .map_err(|e| error(e, "page"))?;
             let page = m
-                .pulls_patrol(
-                    pulls::PatrolQuery {
-                        involves: Some("me".into()),
-                        state: Some("open".into()),
-                        draft: Some("false".into()),
-                    },
-                    p,
-                )
+                .pulls_patrol(Some(false), p)
                 .await
                 .map_err(|e| error(e, "pulls_patrol"))?;
             for p in page.items {

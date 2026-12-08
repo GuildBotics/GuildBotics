@@ -19,6 +19,20 @@ async fn only_the_owner_releases_and_release_tags_are_never_pushed() {
     assert_eq!(view["releases"], json!([]));
     assert!(view["next_name"].as_str().unwrap().starts_with("release/"));
 
+    assert_api_error(
+        w.server.get(&format!("{path}?since=main"), &w.owner).await,
+        400,
+        "invalid",
+        "release cursor",
+    );
+    assert_api_error(
+        w.server
+            .post(&path, &w.owner, json!({"sha": main, "name": "two words"}))
+            .await,
+        400,
+        "invalid",
+        "release name",
+    );
     let body = json!({"sha": main});
     let (status, e) = w.server.post(&path, &w.aiko, body.clone()).await;
     assert_eq!(status, 403, "{e}");
@@ -97,6 +111,15 @@ async fn a_release_point_a_runner_reports_holds_back_newer_commits() {
         &["push", "-q", &w.server.remote(path), "main"],
     );
     let c = runner.next_claim().await;
+    let releases = format!("/repos/{}/releases", encode(path));
+    assert_api_error(
+        w.server
+            .post(&releases, &w.owner, json!({"sha": raised}))
+            .await,
+        409,
+        "release_not_verified",
+        "a commit still running verification",
+    );
     let (status, finished) = runner
         .post(
             &c,
@@ -107,7 +130,6 @@ async fn a_release_point_a_runner_reports_holds_back_newer_commits() {
         )
         .await;
     assert_eq!(status, 200, "{finished}");
-    let releases = format!("/repos/{}/releases", encode(path));
     eventually("the verified release point", || async {
         w.server.ok(&releases, &w.owner).await["points"]
             == json!([{"sha": raised, "notes": [{"job": "schema",

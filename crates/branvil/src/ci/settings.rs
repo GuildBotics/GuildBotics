@@ -508,48 +508,6 @@ mod tests {
         assert!(control.remote_member_runs_enabled());
     }
 
-    #[tokio::test]
-    async fn settings_are_saved_keeping_the_rest_of_the_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("config.toml");
-        let before = "# Branvil\n[storage]\ncache_size_mib = 16\n\n[ci]\nrunner = \"off\"\n# queue size\nqueue_max = 9\n";
-        std::fs::write(&file, before).unwrap();
-        let parsed: crate::config::ConfigFile = toml::from_str(before).unwrap();
-        let control = Control::new(file.clone(), &parsed.ci);
-        control.set_ci_enabled(AUTO_RUNNER, true).await.unwrap();
-        control.set_ci_enabled("remote", false).await.unwrap();
-        control.set_limits(None, limits()).await.unwrap();
-        assert!(matches!(
-            control.runner_limits("remote"),
-            (_, LimitsSource::Default)
-        ));
-        control
-            .set_limits(
-                Some("remote"),
-                Limits {
-                    max_jobs: 2,
-                    ..limits()
-                },
-            )
-            .await
-            .unwrap();
-
-        let text = std::fs::read_to_string(&file).unwrap();
-        assert!(
-            text.contains("# Branvil") && text.contains("# queue size"),
-            "{text}"
-        );
-        let parsed: crate::config::ConfigFile = toml::from_str(&text).unwrap();
-        assert!(parsed.ci.runner.is_none());
-        assert_eq!(parsed.ci.queue_max, 9);
-        assert_eq!(parsed.storage.cache_size_mib, 16);
-        let restored = Control::new(file, &parsed.ci);
-        assert!(restored.ci_enabled(AUTO_RUNNER));
-        assert!(!restored.ci_enabled("remote"));
-        assert_eq!(restored.limits(), limits());
-        assert_eq!(restored.runner_limits("remote").0.max_jobs, 2);
-    }
-
     /// A deleted runner's own job resources leave the file, and nothing else
     /// does: the other runners' resources, the defaults, and the comments.
     /// Until the runner is deleted, claims keep reading them: a runner that
@@ -715,26 +673,6 @@ mod tests {
         );
         let mode = std::fs::metadata(&real).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
-    }
-
-    #[tokio::test]
-    async fn a_file_that_is_no_configuration_is_refused_not_overwritten() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("config.toml");
-        std::fs::write(&file, "unknown_setting = 1\n").unwrap();
-        let control = Control::new(file.clone(), &CiConfig::default());
-        assert_eq!(
-            control
-                .set_ci_enabled(AUTO_RUNNER, true)
-                .await
-                .unwrap_err()
-                .code,
-            "conflict"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&file).unwrap(),
-            "unknown_setting = 1\n"
-        );
     }
 
     #[tokio::test]
