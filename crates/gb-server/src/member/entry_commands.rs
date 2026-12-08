@@ -1155,6 +1155,14 @@ async fn slack_identity_errors_keep_their_category_and_credentials_report_each_t
         &service_message("en", &ServiceError::Failed),
     )
     .await;
+    // An app token Slack refuses is reported under its own secret name.
+    *double.mode.lock().unwrap() = "app_error".into();
+    let app = credentials().await;
+    assert_eq!(statuses(&app), pair("ok", "failed"));
+    assert_eq!(
+        app["credentials"][1]["error_args"]["name"],
+        gb_config::team::person_secret_name("aiko", "SLACK_APP_TOKEN")
+    );
     slack(&closed);
     refused(
         &native,
