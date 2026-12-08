@@ -3,7 +3,7 @@
 //! guest stand-in answer in place of the microVM and its AI CLI, and reads
 //! what the entries show:
 //! HTTP answers, run records, Branvil and the chat files.
-use crate::member::native::{Native, tests::fixture};
+use crate::member::native::{Native, tests::hosted};
 use axum::http::StatusCode;
 use gb_observability::runs::{RunState, RunStore};
 use serde_json::{Value, json};
@@ -39,9 +39,13 @@ struct Entry {
 }
 impl Entry {
     fn new(settings: crate::service_settings::Settings) -> Self {
+        Self::hosted(settings, "")
+    }
+    /// The entry whose Branvil has `config` appended to its configuration.
+    fn hosted(settings: crate::service_settings::Settings, config: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("home")).unwrap();
-        let native = fixture(root.path());
+        let native = hosted(root.path(), config, None);
         settings.write(&native.workspace).unwrap();
         // A run small enough for any machine the tests run on, which the Hub
         // samples as its own.
@@ -399,6 +403,36 @@ async fn a_start_without_a_workspace_fails_with_config_not_found() {
         .map(|e| e["type"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(kinds, ["scheduler.starting", "scheduler.failed"]);
+}
+
+/// While the Hub runs no member work, the member's patrol waits without
+/// counting a failure and without a run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_patrol_waits_without_failing_while_the_hub_runs_no_member_work() {
+    let entry = Entry::hosted(
+        crate::service_settings::Settings {
+            scheduled: false,
+            event_queue: false,
+            max_consecutive_errors: 1,
+            ..Default::default()
+        },
+        "\n[ci.runner_limits.hub-runner]\nmember_runs_enabled = false\n",
+    );
+    ready_ticket(&entry, "Waiting").await;
+    entry.call("POST", "/scheduler/start", json!({})).await;
+    let cycles = || async {
+        entry.call("GET", "/scheduler/status", Value::Null).await.1["scheduler"].clone()
+    };
+    while cycles().await["cycle_count"].as_u64().unwrap() < 2 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let deferred = cycles().await;
+    assert_eq!(deferred["cycle_failure_count"], 0);
+    assert_eq!(deferred["running"], true);
+    assert_eq!(runs(&entry), 0);
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
