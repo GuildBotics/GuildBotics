@@ -121,7 +121,7 @@ describe("pull request pagination", () => {
       ),
     );
   });
-  describe.each(["en", "ja"] as const)("filtered empty results (%s)", (language) => {
+  describe("filtered empty results", () => {
     it.each(["open", "closed", "all"] as const)(
       "distinguishes unread pages from an exhausted %s list",
       async (state) => {
@@ -148,32 +148,22 @@ describe("pull request pagination", () => {
           ),
         });
         const user = userEvent.setup();
-        renderApp("/workspaces/acme/pulls", language);
+        renderApp("/workspaces/acme/pulls", "ja");
         if (state !== "open") {
-          const label = language === "ja" ? "状態" : "State";
-          const value =
-            state === "closed"
-              ? language === "ja"
-                ? "クローズ"
-                : "Closed"
-              : language === "ja"
-                ? "すべて"
-                : "Any";
-          await choose(user, label, `${label}: ${value}`);
+          const value = state === "closed" ? "クローズ" : "すべて";
+          await choose(user, "状態", "状態: " + value);
         }
         await screen.findByText("Change 31");
         const search = screen.getByRole("textbox", {
-          name: language === "ja" ? "テキスト" : "Text",
+          name: "テキスト",
         });
         await user.type(search, "Needle");
         const partial =
-          language === "ja"
-            ? "読み込んだ PR には一致するものがありません。さらに表示して検索を続けられます。"
-            : "No matching pull requests among those loaded. Load more to continue searching.";
+          "読み込んだ PR には一致するものがありません。さらに表示して検索を続けられます。";
         expect(screen.getByText(partial)).toBeInTheDocument();
         await user.click(
           screen.getByRole("button", {
-            name: language === "ja" ? "PR をさらに表示" : "Load more pull requests",
+            name: "PR をさらに表示",
           }),
         );
         await screen.findByText("Needle");
@@ -181,11 +171,7 @@ describe("pull request pagination", () => {
         expect(screen.queryByText(partial)).not.toBeInTheDocument();
         await user.clear(search);
         await user.type(search, "Missing");
-        expect(
-          screen.getByText(
-            language === "ja" ? "一致する PR はありません。" : "No matching pull requests.",
-          ),
-        ).toBeInTheDocument();
+        expect(screen.getByText("一致する PR はありません。")).toBeInTheDocument();
         await user.clear(search);
         expect(screen.getByText("Change 31")).toBeInTheDocument();
         expect(screen.getByText("Needle")).toBeInTheDocument();

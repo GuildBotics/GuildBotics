@@ -2,22 +2,17 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiRequestError } from "../../../api/client";
 import i18n from "../../../i18n";
 import "../../../i18n";
-import { openExternal } from "../../../openExternal";
 import { TestMantineProvider } from "../../../test/TestMantineProvider";
-import { startSlackAppRegistration, type SlackAppRegistrationStatus } from "./api";
+import type { SlackAppRegistrationStatus } from "./api";
+import { fakeApi, json } from "../../../test/http";
 import { SlackAppRegistrationPanel } from "./SlackAppRegistration";
 
-vi.mock("./api", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./api")>();
-  return {
-    ...actual,
-    startSlackAppRegistration: vi.fn(),
-  };
-});
-vi.mock("../../../openExternal", () => ({ openExternal: vi.fn(async () => {}) }));
+const endpoint = "/-/guildbotics/api/config/providers/slack/app-registrations";
+const route = "POST " + endpoint;
+let responses: Parameters<typeof fakeApi>[0];
+let api: ReturnType<typeof fakeApi>;
 
 const t = i18n.getFixedT("en");
 
@@ -45,8 +40,9 @@ function registerButton() {
 }
 
 beforeEach(() => {
-  vi.mocked(startSlackAppRegistration).mockReset().mockResolvedValue(registration);
-  vi.mocked(openExternal).mockClear();
+  responses = { [route]: json(200, registration) };
+  api = fakeApi(responses);
+  vi.spyOn(window, "open").mockReturnValue(null);
 });
 
 describe("SlackAppRegistrationPanel", () => {
@@ -61,9 +57,17 @@ describe("SlackAppRegistrationPanel", () => {
     await user.click(registerButton());
 
     await waitFor(() =>
-      expect(startSlackAppRegistration).toHaveBeenCalledWith({ app_name: "alice" }),
+      expect(api.calls("POST", endpoint).map(({ body }) => body)).toContainEqual({
+        app_name: "alice",
+      }),
     );
-    expect(openExternal).toHaveBeenCalledWith(registration.registration_url);
+    await waitFor(() =>
+      expect(window.open).toHaveBeenCalledWith(
+        registration.registration_url,
+        "_blank",
+        "noopener,noreferrer",
+      ),
+    );
   });
 
   it("uses the edited app name instead of the prefilled member ID", async () => {
@@ -78,7 +82,9 @@ describe("SlackAppRegistrationPanel", () => {
     await user.click(registerButton());
 
     await waitFor(() =>
-      expect(startSlackAppRegistration).toHaveBeenCalledWith({ app_name: "Alice Bot" }),
+      expect(api.calls("POST", endpoint).map(({ body }) => body)).toContainEqual({
+        app_name: "Alice Bot",
+      }),
     );
   });
 
@@ -91,7 +97,7 @@ describe("SlackAppRegistrationPanel", () => {
     );
 
     expect(registerButton()).toBeDisabled();
-    expect(startSlackAppRegistration).not.toHaveBeenCalled();
+    expect(api.calls("POST", endpoint)).toHaveLength(0);
   });
 
   it("shows the remaining manual steps only after the app was started", async () => {
@@ -135,13 +141,10 @@ describe("SlackAppRegistrationPanel", () => {
   });
 
   it("translates the invalid app name error code", async () => {
-    vi.mocked(startSlackAppRegistration).mockRejectedValue(
-      new ApiRequestError({
-        code: "invalid_slack_app_name",
-        message: "Slack App name must be 1-35 characters.",
-        context: {},
-      }),
-    );
+    responses[route] = json(400, {
+      code: "invalid_slack_app_name",
+      message: "Slack App name must be 1-35 characters.",
+    });
     const user = userEvent.setup();
     renderPanel();
 
@@ -150,14 +153,14 @@ describe("SlackAppRegistrationPanel", () => {
     expect(
       await screen.findByText(t("setup.members.slackAppRegistration.errors.invalidAppName")),
     ).toBeInTheDocument();
-    expect(openExternal).not.toHaveBeenCalled();
+    expect(window.open).not.toHaveBeenCalled();
     expect(
       screen.queryByText(t("setup.members.slackAppRegistration.stepsTitle")),
     ).not.toBeInTheDocument();
   });
 
   it("shows an unexpected backend error message as-is", async () => {
-    vi.mocked(startSlackAppRegistration).mockRejectedValue(new Error("backend is down"));
+    responses[route] = json(500, { code: "service_error", message: "backend is down" });
     const user = userEvent.setup();
     renderPanel();
 
@@ -200,7 +203,7 @@ describe("SlackAppRegistrationPanel", () => {
       screen.getByText(t("setup.members.slackAppRegistration.errors.invalidAppName")),
     ).toBeInTheDocument();
     expect(registerButton()).toBeDisabled();
-    expect(startSlackAppRegistration).not.toHaveBeenCalled();
+    expect(api.calls("POST", endpoint)).toHaveLength(0);
   });
 
   it("disables registration when there is no name to use", () => {

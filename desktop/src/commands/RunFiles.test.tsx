@@ -1,17 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
-import { getRunFiles } from "../api/client";
+import { expect, it } from "vitest";
+import { fakeApi, json } from "../test/http";
 import { TestMantineProvider } from "../test/TestMantineProvider";
 import "../i18n";
 import { RunFiles } from "./RunFiles";
 
-vi.mock("../api/client", async (original) => ({
-  ...(await original<typeof import("../api/client")>()),
-  getRunFiles: vi.fn(async () => ({ files: ["nested/report.pdf"] })),
-}));
-
 it("offers a download only after the run finishes", async () => {
+  const path = "/-/guildbotics/api/diagnostics/traces/run-id/files";
+  const api = fakeApi({ [`GET ${path}`]: json(200, { files: ["nested/report.pdf"] }) });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = (finished: boolean) => (
     <QueryClientProvider client={client}>
@@ -21,7 +18,7 @@ it("offers a download only after the run finishes", async () => {
     </QueryClientProvider>
   );
   const { rerender } = render(view(false));
-  expect(getRunFiles).not.toHaveBeenCalled();
+  expect(api.calls("GET", path)).toHaveLength(0);
   rerender(view(true));
   const link = await screen.findByRole("link", { name: "nested/report.pdf" });
   expect(link).toHaveAttribute(
@@ -32,7 +29,12 @@ it("offers a download only after the run finishes", async () => {
 });
 
 it("shows oversized outputs without a download link", async () => {
-  vi.mocked(getRunFiles).mockResolvedValue({ files: [], oversized: ["large.bin"] });
+  fakeApi({
+    "GET /-/guildbotics/api/diagnostics/traces/large/files": json(200, {
+      files: [],
+      oversized: ["large.bin"],
+    }),
+  });
   const client = new QueryClient();
   render(
     <QueryClientProvider client={client}>

@@ -5,7 +5,6 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  evaluateGrant,
   type GrantEvaluation,
   type LocalGrants,
   type EnvironmentAccessStatus,
@@ -14,13 +13,11 @@ import {
 import i18n from "../i18n";
 import "../i18n";
 import { DeviceAccessCard, DocumentsCard } from "./GrantsCards";
+import { fakeApi, json } from "../test/http";
 import { TestMantineProvider } from "../test/TestMantineProvider";
 
-vi.mock("../api/client", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../api/client")>()),
-  evaluateGrant: vi.fn(),
-  getServerMachineName: vi.fn(async () => "studio"),
-}));
+const evaluationRoute = "/-/guildbotics/api/intelligences/grant-evaluation";
+let api: ReturnType<typeof fakeApi>;
 
 const t = i18n.getFixedT("en");
 
@@ -104,21 +101,25 @@ function evaluation(overrides: Partial<GrantEvaluation> = {}): GrantEvaluation {
 }
 
 beforeEach(() => {
-  vi.mocked(evaluateGrant).mockImplementation(async ({ scope, path }) => {
-    if (path === "..") {
-      return evaluation({
-        valid: false,
-        reason: "'..' must name a directory",
-      });
-    }
-    if (scope === "deny") {
-      return evaluation();
-    }
-    return evaluation({
-      present: path !== "Projects/new",
-      valid: !path.startsWith(".ssh"),
-      reason: path.startsWith(".ssh") ? "Protected path: ~/.ssh" : "",
-    });
+  api = fakeApi({
+    "GET /-/guildbotics/api/health": json(200, { machine_name: "studio" }),
+    [`GET ${evaluationRoute}`]: ({ search }) => {
+      const params = new URLSearchParams(search);
+      const path = params.get("path") ?? "";
+      if (path === "..") {
+        return json(200, evaluation({ valid: false, reason: "'..' must name a directory" }));
+      }
+      if (params.get("scope") === "deny") return json(200, evaluation());
+      const protectedPath = path.startsWith(".ssh");
+      return json(
+        200,
+        evaluation({
+          present: path !== "Projects/new",
+          valid: !protectedPath,
+          reason: protectedPath ? "Protected path: ~/.ssh" : "",
+        }),
+      );
+    },
   });
 });
 
@@ -222,8 +223,13 @@ describe("directory access cards", () => {
     );
     await settle();
     await waitFor(() => expect(denyAdd).toBeEnabled());
-    const judged = vi.mocked(evaluateGrant).mock.calls.map(([args]) => [args.scope, args.path]);
-    expect(judged.filter(([, p]) => p.startsWith("/opt"))).toEqual([["deny", "/opt/homebrew/etc"]]);
+    const judged = api.calls("GET", evaluationRoute).map(({ search }) => {
+      const params = new URLSearchParams(search);
+      return [params.get("scope"), params.get("path")];
+    });
+    expect(judged.filter(([, p]) => p?.startsWith("/opt"))).toEqual([
+      ["deny", "/opt/homebrew/etc"],
+    ]);
     await user.click(denyAdd);
     expect(onLocal).toHaveBeenLastCalledWith({
       paths: [{ path: ".cache/uv", access: "read_write" }],

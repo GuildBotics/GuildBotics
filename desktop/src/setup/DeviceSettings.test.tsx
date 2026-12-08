@@ -1,54 +1,38 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { getConfigStatus, getRegisteredWorkspaces, unregisterWorkspace } from "../api/client";
+import { fakeApi, json } from "../test/http";
 import i18n from "../i18n";
 import { DeviceSettings } from "./DeviceSettings";
-import { TestMantineProvider } from "../test/TestMantineProvider";
+import { renderWithProviders } from "../test/render";
 
 const t = i18n.getFixedT("en");
 
-vi.mock("../api/client", async () => {
-  const actual = await vi.importActual<typeof import("../api/client")>("../api/client");
-  return {
-    ...actual,
-    getRegisteredWorkspaces: vi.fn(),
-    getConfigStatus: vi.fn(),
-    unregisterWorkspace: vi.fn(),
-  };
-});
+const workspaceRoute = "/-/guildbotics/api/device/workspaces";
 
-function renderSettings() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
-      <TestMantineProvider>
-        <DeviceSettings />
-      </TestMantineProvider>
-    </QueryClientProvider>,
-  );
+function renderSettings(
+  workspaces: string[] = [],
+  active: string | null = null,
+  remove: () => ReturnType<typeof json> | Promise<ReturnType<typeof json>> = () => json(200, []),
+) {
+  const api = fakeApi({
+    [`GET ${workspaceRoute}`]: json(200, workspaces),
+    [`DELETE ${workspaceRoute}`]: remove,
+    "GET /-/guildbotics/api/config/status": json(200, { workspace: active }),
+  });
+  renderWithProviders(<DeviceSettings />);
+  return api;
 }
-
-beforeEach(() => {
-  vi.mocked(getRegisteredWorkspaces).mockResolvedValue([]);
-  vi.mocked(getConfigStatus).mockResolvedValue({ workspace: null } as Awaited<
-    ReturnType<typeof getConfigStatus>
-  >);
-});
 
 describe("registered workspaces", () => {
   it("keeps the confirmation open during removal and shows a later failure", async () => {
-    vi.mocked(getRegisteredWorkspaces).mockResolvedValue(["/work/one"]);
-    let reject!: (error: Error) => void;
-    vi.mocked(unregisterWorkspace).mockReturnValue(
-      new Promise((_, fail) => {
-        reject = fail;
-      }),
-    );
+    let respond!: (result: ReturnType<typeof json>) => void;
+    const response = new Promise<ReturnType<typeof json>>((resolve) => {
+      respond = resolve;
+    });
     const user = userEvent.setup();
-    renderSettings();
+    renderSettings(["/work/one"], null, () => response);
     await user.click(
       await screen.findByRole("button", {
         name: t("setup.device.registeredWorkspaces.remove", { path: "/work/one" }),
@@ -63,7 +47,7 @@ describe("registered workspaces", () => {
     expect(
       screen.getByRole("button", { name: t("setup.device.registeredWorkspaces.cancel") }),
     ).toBeDisabled();
-    reject(new Error("Removal failed"));
+    respond(json(500, { code: "registry_error", message: "Removal failed" }));
     const error = await screen.findByText("Removal failed");
     expect(error.closest('[role="dialog"]')).not.toBeNull();
     expect(
@@ -71,10 +55,10 @@ describe("registered workspaces", () => {
     ).toBeEnabled();
   });
   it("allows cancellation and displays mutation failures inside the confirmation", async () => {
-    vi.mocked(getRegisteredWorkspaces).mockResolvedValue(["/work/one"]);
-    vi.mocked(unregisterWorkspace).mockRejectedValue(new Error("Registry is locked"));
     const user = userEvent.setup();
-    renderSettings();
+    const api = renderSettings(["/work/one"], null, () =>
+      json(500, { code: "registry_error", message: "Registry is locked" }),
+    );
     const open = await screen.findByRole("button", {
       name: t("setup.device.registeredWorkspaces.remove", { path: "/work/one" }),
     });
@@ -82,7 +66,7 @@ describe("registered workspaces", () => {
     await user.click(
       screen.getByRole("button", { name: t("setup.device.registeredWorkspaces.cancel") }),
     );
-    expect(unregisterWorkspace).not.toHaveBeenCalled();
+    expect(api.calls("DELETE", workspaceRoute)).toHaveLength(0);
     await user.click(open);
     await user.click(
       screen.getByRole("button", { name: t("setup.device.registeredWorkspaces.confirmLabel") }),
@@ -96,11 +80,7 @@ describe("registered workspaces", () => {
     expect(screen.queryByText("Registry is locked")).not.toBeInTheDocument();
   });
   it("marks the selected workspace and disables its removal", async () => {
-    vi.mocked(getConfigStatus).mockResolvedValue({ workspace: "/work/one" } as Awaited<
-      ReturnType<typeof getConfigStatus>
-    >);
-    vi.mocked(getRegisteredWorkspaces).mockResolvedValue(["/work/one"]);
-    renderSettings();
+    const api = renderSettings(["/work/one"], "/work/one");
     expect(
       await screen.findByText(t("setup.device.registeredWorkspaces.active")),
     ).toBeInTheDocument();
@@ -109,23 +89,32 @@ describe("registered workspaces", () => {
         name: t("setup.device.registeredWorkspaces.remove", { path: "/work/one" }),
       }),
     ).toBeDisabled();
-    expect(unregisterWorkspace).not.toHaveBeenCalled();
+    expect(api.calls("DELETE", workspaceRoute)).toHaveLength(0);
   });
   it("lists every location and removes only the requested registration", async () => {
-    vi.mocked(getRegisteredWorkspaces).mockResolvedValue(["/work/one", "/work/two"]);
-    vi.mocked(unregisterWorkspace).mockResolvedValue(["/work/two"]);
     const user = userEvent.setup();
-    renderSettings();
+    let workspaces = ["/work/one", "/work/two"];
+    const api = fakeApi({
+      [`GET ${workspaceRoute}`]: () => json(200, workspaces),
+      [`DELETE ${workspaceRoute}`]: ({ body }) => {
+        const { workspace_dir } = body as { workspace_dir: string };
+        workspaces = workspaces.filter((path) => path !== workspace_dir);
+        return json(200, workspaces);
+      },
+    });
+    renderWithProviders(<DeviceSettings />);
     await user.click(
       await screen.findByRole("button", {
         name: t("setup.device.registeredWorkspaces.remove", { path: "/work/one" }),
       }),
     );
-    expect(unregisterWorkspace).not.toHaveBeenCalled();
+    expect(api.calls("DELETE", workspaceRoute)).toHaveLength(0);
     await user.click(
       screen.getByRole("button", { name: t("setup.device.registeredWorkspaces.confirmLabel") }),
     );
-    expect(unregisterWorkspace).toHaveBeenCalledWith("/work/one", expect.anything());
+    expect(api.calls("DELETE", workspaceRoute).map(({ body }) => body)).toEqual([
+      { workspace_dir: "/work/one" },
+    ]);
     await waitFor(() => expect(screen.queryByText("/work/one")).not.toBeInTheDocument());
     expect(screen.getByText("/work/two")).toBeInTheDocument();
   });

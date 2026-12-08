@@ -3,32 +3,18 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { fill } from "./test/fill";
 
-import {
-  ApiRequestError,
-  applyCommandAuthoring,
-  authorCommand,
-  createCommandFile,
-  deleteCommandFile,
-  getCommandFile,
-  getCommandFileExecutionStatus,
-  getConfigStatus,
-  getTeam,
-  getTraceDetail,
-  getTraces,
-  listCommandFiles,
-  runCommand,
-  uploadCommandInputFile,
-  updateCommandFile,
-  type CommandFileDetail,
-  type CommandFileExecutionStatus,
-  type CommandFileSummary,
-  type TeamSummary,
-  type TraceDetailResponse,
-  type TraceRecord,
+import type {
+  CommandFileDetail,
+  CommandFileExecutionStatus,
+  CommandFileSummary,
+  TeamSummary,
+  TraceDetailResponse,
+  TraceRecord,
 } from "./api/client";
+import { fakeApi, json } from "./test/http";
 import i18n from "./i18n";
 import "./i18n";
 import { configStatus, makeTraceRecord } from "./test/factories";
@@ -37,58 +23,37 @@ import { TestMantineProvider } from "./test/TestMantineProvider";
 
 const t = i18n.getFixedT("en");
 
-// Replace the CodeMirror editor with a plain textarea + save button so the
-// page's dirty/save wiring is testable without driving CodeMirror in jsdom.
-vi.mock("./commands/CommandEditor", () => ({
-  CommandEditor: ({
-    value,
-    onChange,
-    onSave,
-  }: {
-    value: string;
-    onChange: (value: string) => void;
-    onSave: () => void;
-  }) => (
-    <div>
-      <textarea aria-label="editor" value={value} onChange={(e) => onChange(e.target.value)} />
-      <button type="button" onClick={onSave}>
-        mock-save-shortcut
-      </button>
-    </div>
-  ),
-}));
+const prefix = "/-/guildbotics/api";
+const files = prefix + "/commands/files";
+const tracePath = prefix + "/diagnostics/traces";
+const config = "GET " + prefix + "/config/status";
+const author = "POST " + prefix + "/commands/author";
+const apply = "POST " + prefix + "/commands/author/apply";
+const getTeam = "GET " + prefix + "/team";
+const listFiles = "GET " + files;
+const create = "POST " + files;
+const update = "PUT " + files + "/greet-id";
+const remove = "DELETE " + files + "/greet-id";
+const runRequest = "POST " + prefix + "/commands/run";
+const upload = "POST " + prefix + "/commands/input-files";
+let routes: Parameters<typeof fakeApi>[0];
+let http: ReturnType<typeof fakeApi>;
 
-vi.mock("./setup/SetupPage", () => ({ SetupPage: () => <div>Setup Mock</div> }));
+function requests(route: string) {
+  const [method, path] = route.split(" ");
+  return http.calls(method, path);
+}
 
-vi.mock("./api/client", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./api/client")>();
-  return {
-    ...actual,
-    getRunFiles: vi.fn(async () => ({ files: [] })),
-    applyCommandAuthoring: vi.fn(),
-    authorCommand: vi.fn(),
-    getConfigStatus: vi.fn(),
-    getServerMachineName: vi.fn(async () => "studio"),
-    getTeam: vi.fn(),
-    getTraceDetail: vi.fn(),
-    getTraces: vi.fn(),
-    listCommandFiles: vi.fn(),
-    getCommandFile: vi.fn(),
-    createCommandFile: vi.fn(),
-    deleteCommandFile: vi.fn(),
-    updateCommandFile: vi.fn(),
-    getCommandFileExecutionStatus: vi.fn(),
-    runCommand: vi.fn(),
-    uploadCommandInputFile: vi.fn(),
-  };
-});
+function sentBodies(route: string) {
+  return requests(route).map(({ body }) => body);
+}
 
-const getConfigStatusMock = vi.mocked(getConfigStatus);
-const applyCommandAuthoringMock = vi.mocked(applyCommandAuthoring);
-const authorCommandMock = vi.mocked(authorCommand);
-const getTeamMock = vi.mocked(getTeam);
-const getTraceDetailMock = vi.mocked(getTraceDetail);
-const getTracesMock = vi.mocked(getTraces);
+function servedFile(file: CommandFileDetail) {
+  routes["GET " + files + "/" + file.id] = json(200, file);
+}
+function requestError(message: string, code = "io_error", context: object = {}) {
+  return json(409, { code, message, context });
+}
 
 // The runs the server recorded, newest first: what every screen reads.
 let runs: TraceDetailResponse[];
@@ -123,14 +88,6 @@ function run(
 function printed(output: string): Partial<TraceRecord> {
   return { kind: "io", type: "command.output", payload: { output } };
 }
-const listCommandFilesMock = vi.mocked(listCommandFiles);
-const getCommandFileMock = vi.mocked(getCommandFile);
-const createCommandFileMock = vi.mocked(createCommandFile);
-const deleteCommandFileMock = vi.mocked(deleteCommandFile);
-const updateCommandFileMock = vi.mocked(updateCommandFile);
-const executionStatusMock = vi.mocked(getCommandFileExecutionStatus);
-const runCommandMock = vi.mocked(runCommand);
-
 function team(overrides: Partial<TeamSummary> = {}): TeamSummary {
   return {
     project: { language_code: "en" },
@@ -175,49 +132,75 @@ function status(overrides: Partial<CommandFileExecutionStatus> = {}): CommandFil
 beforeEach(() => {
   notifications.clean();
   window.localStorage.clear();
-  getConfigStatusMock.mockReset().mockResolvedValue(configStatus());
-  authorCommandMock.mockReset().mockResolvedValue({
-    trace_id: "author-trace-1",
-    message: "This is possible.",
-    action: "answer",
-    changes: [],
-  });
-  applyCommandAuthoringMock.mockReset().mockResolvedValue({
-    files: [
-      detail({
-        content: "---\nname: Friendly greet\nbrain: none\n---\nHello there!\n",
-        revision: "rev-2",
-      }),
-    ],
-  });
-  getTeamMock.mockReset().mockResolvedValue(team());
   runs = [];
-  getTracesMock
-    .mockReset()
-    .mockImplementation(async () => ({ traces: runs.flatMap((item) => item.summary ?? []) }));
-  getTraceDetailMock.mockReset().mockImplementation(
-    async (traceId) =>
-      runs.find((item) => item.summary?.trace_id === traceId) ?? {
-        summary: null,
-        records: [],
-      },
-  );
-  listCommandFilesMock.mockReset().mockResolvedValue({ files: [summary()] });
-  getCommandFileMock.mockReset().mockResolvedValue(detail());
-  createCommandFileMock
-    .mockReset()
-    .mockResolvedValue(detail({ id: "new-id", command: "reports/weekly" }));
-  deleteCommandFileMock.mockReset().mockResolvedValue({ files: [] });
-  updateCommandFileMock
-    .mockReset()
-    .mockImplementation((_id, body) =>
-      Promise.resolve(detail({ revision: "rev-2", content: body.content })),
-    );
-  executionStatusMock.mockReset().mockResolvedValue(status());
-  runCommandMock.mockReset().mockImplementation(async () => {
-    runs.unshift(run("run-1", "success", [printed("done")]));
-  });
+  routes = {
+    [config]: json(200, configStatus()),
+    [author]: json(200, {
+      trace_id: "author-trace-1",
+      message: "This is possible.",
+      action: "answer",
+      changes: [],
+    }),
+    [apply]: json(200, {
+      files: [
+        detail({
+          content: "---\nname: Friendly greet\nbrain: none\n---\nHello there!\n",
+          revision: "rev-2",
+        }),
+      ],
+    }),
+    [getTeam]: json(200, team()),
+    ["GET " + prefix + "/health"]: json(200, { machine_name: "studio" }),
+    ["GET " + tracePath]: () => json(200, { traces: runs.flatMap((item) => item.summary ?? []) }),
+    [listFiles]: json(200, { files: [summary()] }),
+    [create]: json(200, detail({ id: "new-id", command: "reports/weekly" })),
+    [remove]: json(200, { files: [] }),
+    [update]: ({ body }) =>
+      json(200, detail({ revision: "rev-2", content: (body as { content: string }).content })),
+    [runRequest]: () => {
+      runs.unshift(run("run-1", "success", [printed("done")]));
+      return json(200, {});
+    },
+  };
+  servedFile(detail());
+  servedFile(detail({ id: "other-id", command: "other" }));
+  servedFile(detail({ id: "weekly-id", command: "reports/weekly" }));
+  for (const id of ["greet-id", "other-id", "weekly-id", "new-id", "helper-id"]) {
+    routes["GET " + files + "/" + id + "/execution-status"] = json(200, status());
+  }
+  for (const id of ["earlier", "evt-1", "evt-2", "run-0", "run-1", "run-2"]) {
+    routes["GET " + tracePath + "/" + id] = () =>
+      json(
+        200,
+        runs.find((item) => item.summary?.trace_id === id) ?? { summary: null, records: [] },
+      );
+    routes["GET " + tracePath + "/" + id + "/files"] = json(200, { files: [] });
+  }
+  http = fakeApi(routes);
 });
+
+function editorBox() {
+  return within(screen.getByTestId("command-editor")).getByRole("textbox");
+}
+
+async function findEditor() {
+  await screen.findByTestId("command-editor");
+  return editorBox();
+}
+
+function editorText(editor: HTMLElement) {
+  return Array.from(editor.querySelectorAll(".cm-line"), (line) => line.textContent).join("\n");
+}
+
+async function appendToEditor(
+  user: ReturnType<typeof userEvent.setup>,
+  editor: HTMLElement,
+  text: string,
+) {
+  await user.click(editor);
+  await user.keyboard("{Control>}{End}{/Control}");
+  await user.paste(text);
+}
 
 async function renderPage(entry = "/commands") {
   const { CommandsPage } = await import("./commands/CommandsPage");
@@ -246,7 +229,7 @@ async function openAssistant(user: ReturnType<typeof userEvent.setup>) {
 
 describe("Command editor screen", () => {
   it("shows the empty state when there are no commands", async () => {
-    listCommandFilesMock.mockResolvedValue({ files: [] });
+    routes[listFiles] = json(200, { files: [] });
     await renderPage();
 
     expect(await screen.findByText(t("commands.emptyTitle"))).toBeInTheDocument();
@@ -255,15 +238,15 @@ describe("Command editor screen", () => {
   it("loads the selected command source and path into the editor", async () => {
     await renderPage();
 
-    const editor = await screen.findByLabelText<HTMLTextAreaElement>("editor");
-    expect(editor).toHaveValue("---\nname: Greet\n---\nHi\n");
+    const editor = await findEditor();
+    expect(editorText(editor)).toBe("---\nname: Greet\n---\nHi\n");
     expect(screen.getByTitle("/workspace/.guildbotics/config/commands/greet.md")).toBeVisible();
   });
 
   it("keeps the assistant out of the way until it is asked for", async () => {
     const user = userEvent.setup();
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     // The conversation is a drawer, as on the diagnostics screen, so the editor
     // owns the full width until the user opens it.
@@ -280,7 +263,7 @@ describe("Command editor screen", () => {
 
   it("keeps the path by the command selection and the state by Save", async () => {
     const { container } = await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     const bar = container.querySelector<HTMLElement>(".command-bar");
     expect(bar).not.toBeNull();
@@ -295,17 +278,17 @@ describe("Command editor screen", () => {
   });
 
   it("shows the command a link names", async () => {
-    listCommandFilesMock.mockResolvedValue({
+    routes[listFiles] = json(200, {
       files: [summary(), summary({ id: "weekly-id", command: "reports/weekly", label: "Weekly" })],
     });
     await renderPage("/commands?command=reports%2Fweekly");
 
-    await waitFor(() => expect(getCommandFileMock).toHaveBeenCalledWith("weekly-id"));
+    await waitFor(() => expect(http.calls("GET", files + "/" + "weekly-id")).not.toHaveLength(0));
     expect(screen.queryByText(t("commands.linkedCommandMissing.title"))).not.toBeInTheDocument();
   });
 
   it("says so when a link names a command the workspace does not have", async () => {
-    listCommandFilesMock.mockResolvedValue({
+    routes[listFiles] = json(200, {
       files: [summary(), summary({ id: "weekly-id", command: "reports/weekly", label: "Weekly" })],
     });
     await renderPage("/commands?command=workflows%2Fticket_driven_workflow");
@@ -317,19 +300,16 @@ describe("Command editor screen", () => {
       ),
     ).toBeInTheDocument();
     // The usual selection stays: the first command, as with no link.
-    await waitFor(() => expect(getCommandFileMock).toHaveBeenCalledWith(summary().id));
-    expect(getCommandFileMock).not.toHaveBeenCalledWith("weekly-id");
+    await waitFor(() => expect(http.calls("GET", files + "/" + summary().id)).not.toHaveLength(0));
+    expect(http.calls("GET", files + "/weekly-id")).toHaveLength(0);
   });
 
   it("hydrates the persisted per-workspace state after the config resolves", async () => {
     // storageDir arrives asynchronously; a value stored under that workspace key
     // must still be restored even though the first render had no storageDir.
-    listCommandFilesMock.mockResolvedValue({
+    routes[listFiles] = json(200, {
       files: [summary(), summary({ id: "other-id", command: "other", label: "Other" })],
     });
-    getCommandFileMock.mockImplementation((id) =>
-      Promise.resolve(id === "other-id" ? detail({ id: "other-id", command: "other" }) : detail()),
-    );
     window.localStorage.setItem(
       "guildbotics.commands.editorState:/workspace/.guildbotics",
       JSON.stringify({ selectedFileId: "other-id" }),
@@ -347,12 +327,12 @@ describe("Command editor screen", () => {
   it("marks the buffer dirty on edit and enables save", async () => {
     const user = userEvent.setup();
     await renderPage();
-    const editor = await screen.findByLabelText<HTMLTextAreaElement>("editor");
+    const editor = await findEditor();
 
     expect(screen.getByText(t("commands.saveState.clean"))).toBeInTheDocument();
     expect(screen.getByRole("button", { name: t("commands.save") })).toBeDisabled();
 
-    await fill(user, editor, "!");
+    await appendToEditor(user, editor, "!");
 
     expect(await screen.findByText(t("commands.saveState.dirty"))).toBeInTheDocument();
     expect(screen.getByRole("button", { name: t("commands.save") })).toBeEnabled();
@@ -361,7 +341,7 @@ describe("Command editor screen", () => {
   it("does not change the editor when the AI answers a question", async () => {
     const user = userEvent.setup();
     await renderPage();
-    const editor = await screen.findByLabelText<HTMLTextAreaElement>("editor");
+    const editor = await findEditor();
 
     await fill(
       user,
@@ -371,7 +351,7 @@ describe("Command editor screen", () => {
     await user.click(screen.getByRole("button", { name: t("commands.authoring.send") }));
 
     await waitFor(() =>
-      expect(authorCommandMock).toHaveBeenCalledWith({
+      expect(sentBodies(author)).toContainEqual({
         mode: "edit",
         conversation_id: expect.any(String),
         command: "greet",
@@ -383,10 +363,10 @@ describe("Command editor screen", () => {
         person: "bot",
       }),
     );
-    expect(editor).toHaveValue("---\nname: Greet\n---\nHi\n");
+    expect(editorText(editor)).toBe("---\nname: Greet\n---\nHi\n");
     expect(screen.getByText("This is possible.")).toBeInTheDocument();
     expect(screen.getByText(t("commands.saveState.clean"))).toBeInTheDocument();
-    expect(applyCommandAuthoringMock).not.toHaveBeenCalled();
+    expect(requests(apply)).toHaveLength(0);
   });
 
   it("changes the editor only after the user applies an AI proposal", async () => {
@@ -409,13 +389,13 @@ describe("Command editor screen", () => {
       file_id: "greet-id",
       expected_revision: "rev-1",
     };
-    authorCommandMock.mockResolvedValue({
+    routes[author] = json(200, {
       trace_id: "author-trace-1",
       message: "Review the proposed change.",
       action: "propose_changes",
       changes: [helperChange, updateChange],
     });
-    applyCommandAuthoringMock.mockResolvedValue({
+    routes[apply] = json(200, {
       files: [
         detail({
           id: "helper-id",
@@ -430,7 +410,7 @@ describe("Command editor screen", () => {
     });
     const user = userEvent.setup();
     await renderPage();
-    await screen.findByLabelText<HTMLTextAreaElement>("editor");
+    await findEditor();
 
     await fill(user, await openAssistant(user), "Make it friendlier");
     await user.click(screen.getByRole("button", { name: t("commands.authoring.send") }));
@@ -476,14 +456,14 @@ describe("Command editor screen", () => {
     expect(diff.querySelector('[data-diff-kind="addition"]')).toHaveTextContent(
       "name: Friendly greet",
     );
-    expect(applyCommandAuthoringMock).not.toHaveBeenCalled();
+    expect(requests(apply)).toHaveLength(0);
 
     await user.click(screen.getByRole("button", { name: t("commands.authoringProposal.apply") }));
 
     await waitFor(() =>
-      expect(applyCommandAuthoringMock).toHaveBeenCalledWith([helperChange, updateChange]),
+      expect(sentBodies(apply)).toContainEqual({ changes: [helperChange, updateChange] }),
     );
-    expect(await screen.findByLabelText<HTMLTextAreaElement>("editor")).toHaveValue(proposed);
+    expect(editorText(await findEditor())).toBe(proposed);
     expect(screen.getByText(t("commands.saveState.clean"))).toBeInTheDocument();
   });
 
@@ -497,13 +477,13 @@ describe("Command editor screen", () => {
       file_id: "",
       expected_revision: "",
     };
-    authorCommandMock.mockResolvedValue({
+    routes[author] = json(200, {
       trace_id: "author-trace-1",
       message: helperChange.content,
       action: "propose_changes",
       changes: [helperChange],
     });
-    applyCommandAuthoringMock.mockResolvedValue({
+    routes[apply] = json(200, {
       files: [
         detail({
           id: "helper-id",
@@ -517,7 +497,7 @@ describe("Command editor screen", () => {
     });
     const user = userEvent.setup();
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     await fill(user, await openAssistant(user), "Create a helper instead of changing this command");
     await user.click(screen.getByRole("button", { name: t("commands.authoring.send") }));
@@ -540,13 +520,14 @@ describe("Command editor screen", () => {
       within(review).getByRole("button", { name: t("commands.authoringProposal.apply") }),
     );
 
-    await waitFor(() => expect(applyCommandAuthoringMock).toHaveBeenCalledWith([helperChange]));
-    expect(screen.getByLabelText("editor")).toHaveValue("---\nname: Greet\n---\nHi\n");
+    await waitFor(() => expect(sentBodies(apply)).toContainEqual({ changes: [helperChange] }));
+    expect(editorText(editorBox())).toBe("---\nname: Greet\n---\nHi\n");
     expect(screen.getByTitle("/workspace/.guildbotics/config/commands/greet.md")).toBeVisible();
   });
 
   it("switches the member used by the AI assistant", async () => {
-    getTeamMock.mockResolvedValue(
+    routes[getTeam] = json(
+      200,
       team({
         members: [
           { person_id: "bot", name: "Bot", is_active: true },
@@ -556,7 +537,7 @@ describe("Command editor screen", () => {
     );
     const user = userEvent.setup();
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     // The assistant's member lives in the drawer title; the run member stays on
     // the run bar, so the two selectors can no longer be confused.
@@ -576,7 +557,7 @@ describe("Command editor screen", () => {
     await user.click(screen.getByRole("button", { name: t("commands.authoring.send") }));
 
     await waitFor(() =>
-      expect(authorCommandMock).toHaveBeenCalledWith(expect.objectContaining({ person: "aiko" })),
+      expect(sentBodies(author)).toContainEqual(expect.objectContaining({ person: "aiko" })),
     );
     expect(
       screen.getByRole("button", { name: t("commands.runner", { member: "Bot" }) }),
@@ -584,10 +565,10 @@ describe("Command editor screen", () => {
   });
 
   it("shows AI authoring errors in the assistant panel", async () => {
-    authorCommandMock.mockRejectedValue(new Error("Agent unavailable"));
+    routes[author] = requestError("Agent unavailable");
     const user = userEvent.setup();
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     await fill(user, await openAssistant(user), "Update it");
     await user.click(screen.getByRole("button", { name: t("commands.authoring.send") }));
@@ -600,16 +581,13 @@ describe("Command editor screen", () => {
   });
 
   it("leaves an AI authoring failure behind when another command is opened", async () => {
-    listCommandFilesMock.mockResolvedValue({
+    routes[listFiles] = json(200, {
       files: [summary(), summary({ id: "other-id", command: "other", label: "Other" })],
     });
-    getCommandFileMock.mockImplementation((id) =>
-      Promise.resolve(id === "other-id" ? detail({ id: "other-id", command: "other" }) : detail()),
-    );
-    authorCommandMock.mockRejectedValue(new Error("Agent unavailable"));
+    routes[author] = requestError("Agent unavailable");
     const user = userEvent.setup();
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     await fill(user, await openAssistant(user), "Update it");
     await user.click(screen.getByRole("button", { name: t("commands.authoring.send") }));
@@ -626,13 +604,13 @@ describe("Command editor screen", () => {
   it("saves via the editor shortcut and returns to a clean state", async () => {
     const user = userEvent.setup();
     await renderPage();
-    const editor = await screen.findByLabelText<HTMLTextAreaElement>("editor");
-    await fill(user, editor, "X");
+    const editor = await findEditor();
+    await appendToEditor(user, editor, "X");
 
-    await user.click(screen.getByRole("button", { name: "mock-save-shortcut" }));
+    await user.keyboard("{Control>}s{/Control}");
 
     await waitFor(() =>
-      expect(updateCommandFileMock).toHaveBeenCalledWith("greet-id", {
+      expect(sentBodies(update)).toContainEqual({
         content: "---\nname: Greet\n---\nHi\nX",
         expected_revision: "rev-1",
       }),
@@ -641,20 +619,20 @@ describe("Command editor screen", () => {
   });
 
   it("saves invalid source but blocks execution until it is corrected", async () => {
-    executionStatusMock.mockImplementation((_fileId, params) =>
-      Promise.resolve(
-        params.expected_revision === "rev-2"
+    routes["GET " + files + "/greet-id/execution-status"] = ({ search }) =>
+      json(
+        200,
+        new URLSearchParams(search).get("expected_revision") === "rev-2"
           ? status({
               blocking_code: "command_file_invalid_source",
               blocking_context: { message: "Command 'args' must be a mapping." },
             })
           : status(),
-      ),
-    );
+      );
     const user = userEvent.setup();
     await renderPage();
-    const editor = await screen.findByLabelText<HTMLTextAreaElement>("editor");
-    await fill(user, editor, "X");
+    const editor = await findEditor();
+    await appendToEditor(user, editor, "X");
     await user.click(screen.getByRole("button", { name: t("commands.save") }));
 
     expect(await screen.findByText(t("commands.saveState.clean"))).toBeInTheDocument();
@@ -662,14 +640,14 @@ describe("Command editor screen", () => {
     expect(await screen.findByText(t("commands.runBlockedTitle"))).toBeInTheDocument();
     expect(screen.getByText(t("commands.errors.command_file_invalid_source"))).toBeInTheDocument();
     expect(screen.getByRole("button", { name: t("commands.saveAndRun") })).toBeDisabled();
-    expect(editor).toHaveValue("---\nname: Greet\n---\nHi\nX");
+    expect(editorText(editor)).toBe("---\nname: Greet\n---\nHi\nX");
   });
 
   it("shows a save-and-run failure once beside the run action without starting a run", async () => {
     const user = userEvent.setup();
-    updateCommandFileMock.mockRejectedValue(new Error("The source could not be written."));
+    routes[update] = requestError("The source could not be written.");
     await renderPage();
-    const editor = await screen.findByLabelText("editor");
+    const editor = await findEditor();
     const select = screen.getByRole("combobox", { name: t("commands.editSelectLabel") });
     const save = screen.getByRole("button", { name: t("commands.save") });
     const run = screen.getByRole("button", { name: t("commands.saveAndRun") });
@@ -678,50 +656,51 @@ describe("Command editor screen", () => {
     expect(select.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(input.compareDocumentPosition(run) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    fireEvent.change(editor, { target: { value: "changed" } });
+    await appendToEditor(user, editor, "changed");
     await user.click(run);
 
     const error = await screen.findByText("The source could not be written.");
     expect(error.closest("section")).toContainElement(run);
     expect(screen.getAllByText("The source could not be written.")).toHaveLength(1);
     expect(screen.queryByText(t("commands.runFailed"))).not.toBeInTheDocument();
-    expect(runCommandMock).not.toHaveBeenCalled();
-    expect(editor).toHaveValue("changed");
+    expect(requests(runRequest)).toHaveLength(0);
+    expect(editorText(editor)).toBe(detail().content + "changed");
   });
 
-  it("shows a conflict alert on a stale revision", async () => {
-    updateCommandFileMock.mockRejectedValue(
-      new ApiRequestError({
-        code: "command_file_changed",
-        message: "changed",
-        context: {},
-      }),
-    );
+  it("keeps the draft after a stale revision and reloads when asked", async () => {
+    routes[update] = requestError("changed", "command_file_changed");
     const user = userEvent.setup();
     await renderPage();
-    const editor = await screen.findByLabelText<HTMLTextAreaElement>("editor");
-    await fill(user, editor, "X");
+    const editor = await findEditor();
+    await appendToEditor(user, editor, "X");
     await user.click(screen.getByRole("button", { name: t("commands.save") }));
 
     expect(await screen.findByText(t("commands.conflictTitle"))).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: t("commands.conflictReload") })).toBeInTheDocument();
+    expect(editorText(editor)).toBe(detail().content + "X");
+    servedFile(detail({ revision: "rev-2", content: "Saved elsewhere" }));
+    await user.click(screen.getByRole("button", { name: t("commands.conflictReload") }));
+    await waitFor(() => expect(editorText(editorBox())).toBe("Saved elsewhere"));
+    expect(screen.queryByText(t("commands.conflictTitle"))).not.toBeInTheDocument();
   });
 
   it("guards a command switch when there are unsaved changes", async () => {
-    listCommandFilesMock.mockResolvedValue({
+    routes[listFiles] = json(200, {
       files: [summary(), summary({ id: "other-id", command: "other", label: "Other" })],
     });
     const user = userEvent.setup();
     await renderPage();
-    const editor = await screen.findByLabelText<HTMLTextAreaElement>("editor");
-    await fill(user, editor, "X");
+    const editor = await findEditor();
+    await appendToEditor(user, editor, "X");
 
     await user.click(screen.getByRole("combobox", { name: t("commands.editSelectLabel") }));
     await user.click(await screen.findByText("Other (other)"));
 
-    expect(
-      await screen.findByRole("heading", { name: t("commands.unsavedTitle"), level: 2 }),
-    ).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog", { name: t("commands.unsavedTitle") });
+    expect(editorText(editor)).toBe(detail().content + "X");
+    expect(http.calls("GET", files + "/other-id")).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: t("commands.unsavedDiscard") }));
+    await waitFor(() => expect(http.calls("GET", files + "/other-id")).not.toHaveLength(0));
+    expect(requests(update)).toHaveLength(0);
   });
 
   it("creates a new command through the dialog and selects it in the editor", async () => {
@@ -731,18 +710,16 @@ describe("Command editor screen", () => {
       label: "Weekly",
       content: "NEW COMMAND SOURCE",
     });
-    createCommandFileMock.mockResolvedValue(created);
-    getCommandFileMock.mockImplementation((id) =>
-      Promise.resolve(id === "new-id" ? created : detail()),
-    );
+    routes[create] = json(200, created);
+    servedFile(created);
     // After creation the backend list includes the new file; the selection must
     // survive the refetch rather than snapping back to the first file.
-    listCommandFilesMock.mockResolvedValue({
+    routes[listFiles] = json(200, {
       files: [summary(), summary({ id: "new-id", command: "reports/weekly", label: "Weekly" })],
     });
     const user = userEvent.setup();
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     await user.click(screen.getByRole("button", { name: t("commands.newFile") }));
     await user.click(await screen.findByText(t("commands.createMethodManual")));
@@ -754,17 +731,13 @@ describe("Command editor screen", () => {
     await user.click(screen.getByRole("button", { name: t("commands.createSubmit") }));
 
     await waitFor(() =>
-      expect(createCommandFileMock).toHaveBeenCalledWith({
+      expect(sentBodies(create)).toContainEqual({
         command: "reports/weekly",
         format: "markdown",
       }),
     );
     // The created file is now the loaded, selected file.
-    await waitFor(() =>
-      expect(screen.getByLabelText<HTMLTextAreaElement>("editor")).toHaveValue(
-        "NEW COMMAND SOURCE",
-      ),
-    );
+    await waitFor(() => expect(editorText(editorBox())).toBe("NEW COMMAND SOURCE"));
   });
 
   it("reviews and applies an AI-created command explicitly", async () => {
@@ -786,14 +759,14 @@ describe("Command editor screen", () => {
       file_id: "",
       expected_revision: "",
     };
-    authorCommandMock.mockResolvedValue({
+    routes[author] = json(200, {
       trace_id: "author-create-trace",
       message: "Review the new Python command.",
       action: "propose_changes",
       changes: [change],
     });
-    applyCommandAuthoringMock.mockResolvedValue({ files: [created] });
-    listCommandFilesMock.mockResolvedValue({
+    routes[apply] = json(200, { files: [created] });
+    routes[listFiles] = json(200, {
       files: [
         summary(),
         summary({
@@ -805,12 +778,10 @@ describe("Command editor screen", () => {
         }),
       ],
     });
-    getCommandFileMock.mockImplementation((id) =>
-      Promise.resolve(id === created.id ? created : detail()),
-    );
+    servedFile(created);
     const user = userEvent.setup();
     await renderPage();
-    const editor = await screen.findByLabelText<HTMLTextAreaElement>("editor");
+    const editor = await findEditor();
 
     await user.click(screen.getByRole("button", { name: t("commands.newFile") }));
     await fill(
@@ -835,17 +806,17 @@ describe("Command editor screen", () => {
         }),
       }),
     ).toHaveTextContent("return 'weekly'");
-    expect(editor).toHaveValue("---\nname: Greet\n---\nHi\n");
-    expect(applyCommandAuthoringMock).not.toHaveBeenCalled();
+    expect(editorText(editor)).toBe("---\nname: Greet\n---\nHi\n");
+    expect(requests(apply)).toHaveLength(0);
 
     await user.click(screen.getByRole("button", { name: t("commands.authoringProposal.apply") }));
 
-    await waitFor(() => expect(applyCommandAuthoringMock).toHaveBeenCalledWith([change]));
-    expect(editor).toHaveValue(source);
+    await waitFor(() => expect(sentBodies(apply)).toContainEqual({ changes: [change] }));
+    expect(editorText(editor)).toBe(source);
     expect(
       screen.getByTitle("/workspace/.guildbotics/config/commands/reports/weekly.py"),
     ).toBeVisible();
-    expect(createCommandFileMock).not.toHaveBeenCalled();
+    expect(requests(create)).toHaveLength(0);
   });
 
   it("keeps a failed AI proposal available for review", async () => {
@@ -858,22 +829,16 @@ describe("Command editor screen", () => {
       file_id: "",
       expected_revision: "",
     };
-    authorCommandMock.mockResolvedValue({
+    routes[author] = json(200, {
       trace_id: "author-create-trace",
       message: "Review the greeting command.",
       action: "propose_changes",
       changes: [change],
     });
-    applyCommandAuthoringMock.mockRejectedValue(
-      new ApiRequestError({
-        code: "command_file_exists",
-        message: "Command 'greet' already exists.",
-        context: {},
-      }),
-    );
+    routes[apply] = requestError("Command 'greet' already exists.", "command_file_exists");
     const user = userEvent.setup();
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     await user.click(screen.getByRole("button", { name: t("commands.newFile") }));
     await fill(
@@ -893,14 +858,15 @@ describe("Command editor screen", () => {
   });
 
   it("blocks the run with a member-shadow message and disables save-and-run", async () => {
-    executionStatusMock.mockResolvedValue(
+    routes["GET " + files + "/greet-id/execution-status"] = json(
+      200,
       status({
         blocking_code: "command_file_shadowed",
         blocking_context: { shadow_source: "member" },
       }),
     );
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     expect(await screen.findByText(t("commands.shadow.member"))).toBeInTheDocument();
     expect(screen.getByRole("button", { name: t("commands.saveAndRun") })).toBeDisabled();
@@ -908,7 +874,8 @@ describe("Command editor screen", () => {
 
   it("names each missing requirement and the environment's reason when blocked", async () => {
     const reason = "The agent environment snapshot is being built.";
-    executionStatusMock.mockResolvedValue(
+    routes["GET " + files + "/greet-id/execution-status"] = json(
+      200,
       status({
         blocking_code: "command_requirement_missing",
         requirements: [
@@ -919,7 +886,7 @@ describe("Command editor screen", () => {
       }),
     );
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     expect(
       await screen.findByText(t("commands.errors.command_requirement_missing")),
@@ -941,26 +908,26 @@ describe("Command editor screen", () => {
     // The pre-save file accepts a message; the saved response changes inputs to
     // hidden. The run payload must follow the saved definition, not the stale
     // one, so the typed message is dropped.
-    updateCommandFileMock.mockImplementation((_id, body) =>
-      Promise.resolve(
+    routes[update] = ({ body }) =>
+      json(
+        200,
         detail({
           revision: "rev-2",
-          content: body.content,
+          content: (body as { content: string }).content,
           inputs: { defined_args: "auto", extra_args: "hidden", message: "hidden" },
         }),
-      ),
-    );
+      );
     const user = userEvent.setup();
     await renderPage();
-    const editor = await screen.findByLabelText<HTMLTextAreaElement>("editor");
-    await fill(user, editor, "X");
+    const editor = await findEditor();
+    await appendToEditor(user, editor, "X");
     await fill(user, screen.getByRole("textbox", { name: t("commands.message") }), "hello");
 
     await user.click(screen.getByRole("button", { name: t("commands.saveAndRun") }));
 
-    await waitFor(() => expect(updateCommandFileMock).toHaveBeenCalled());
+    await waitFor(() => expect(requests(update)).not.toHaveLength(0));
     await waitFor(() =>
-      expect(runCommandMock).toHaveBeenCalledWith(
+      expect(sentBodies(runRequest)).toContainEqual(
         expect.objectContaining({
           command: "greet",
           message: "",
@@ -973,15 +940,10 @@ describe("Command editor screen", () => {
   });
 
   it("sends only uploads whose paths remain in the message", async () => {
-    vi.mocked(uploadCommandInputFile)
-      .mockResolvedValueOnce({
-        id: "first",
-        guest_path: "/inputs/first/a.txt",
-      })
-      .mockResolvedValueOnce({
-        id: "second",
-        guest_path: "/inputs/second/b.txt",
-      });
+    routes[upload] = [
+      json(200, { id: "first", guest_path: "/inputs/first/a.txt" }),
+      json(200, { id: "second", guest_path: "/inputs/second/b.txt" }),
+    ];
     const user = userEvent.setup();
     await renderPage();
     const message = await screen.findByRole("textbox", { name: t("commands.message") });
@@ -1002,14 +964,15 @@ describe("Command editor screen", () => {
     fireEvent.change(message, { target: { value: "/inputs/second/b.txt" } });
     await user.click(screen.getByRole("button", { name: t("commands.saveAndRun") }));
     await waitFor(() =>
-      expect(runCommandMock).toHaveBeenCalledWith(
+      expect(sentBodies(runRequest)).toContainEqual(
         expect.objectContaining({ input_ids: ["second"] }),
       ),
     );
   });
 
   it("runs without a person when no member is picked and shows the default avatar", async () => {
-    getTeamMock.mockResolvedValue(
+    routes[getTeam] = json(
+      200,
       team({
         members: [
           { person_id: "bot", name: "Bot", is_active: true },
@@ -1020,7 +983,7 @@ describe("Command editor screen", () => {
     );
     const user = userEvent.setup();
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     expect(
       screen.getByRole("button", { name: t("commands.runner", { member: "Aiko" }) }),
@@ -1028,12 +991,13 @@ describe("Command editor screen", () => {
 
     await user.click(screen.getByRole("button", { name: t("commands.saveAndRun") }));
 
-    await waitFor(() => expect(runCommandMock).toHaveBeenCalled());
-    expect(runCommandMock.mock.calls[0][0].person).toBeUndefined();
+    await waitFor(() => expect(requests(runRequest)).not.toHaveLength(0));
+    expect((sentBodies(runRequest)[0] as { person?: string }).person).toBeUndefined();
   });
 
   it("sends the member picked from the run heading", async () => {
-    getTeamMock.mockResolvedValue(
+    routes[getTeam] = json(
+      200,
       team({
         members: [
           { person_id: "bot", name: "Bot", is_active: true },
@@ -1044,7 +1008,7 @@ describe("Command editor screen", () => {
     );
     const user = userEvent.setup();
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     await user.click(
       screen.getByRole("button", { name: t("commands.runner", { member: "Aiko" }) }),
@@ -1059,20 +1023,21 @@ describe("Command editor screen", () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: t("commands.saveAndRun") }));
 
-    await waitFor(() => expect(runCommandMock).toHaveBeenCalled());
-    expect(runCommandMock.mock.calls[0][0].person).toBe("bot");
+    await waitFor(() => expect(requests(runRequest)).not.toHaveLength(0));
+    expect((sentBodies(runRequest)[0] as { person?: string }).person).toBe("bot");
   });
 
   it("disables save-and-run when no member can execute commands", async () => {
     // A human member cannot run commands, so the backend reports no default.
-    getTeamMock.mockResolvedValue(
+    routes[getTeam] = json(
+      200,
       team({
         members: [{ person_id: "hana", name: "Hana", person_type: "human", is_active: true }],
         default_person_id: "",
       }),
     );
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     expect(screen.getByRole("button", { name: t("commands.saveAndRun") })).toBeDisabled();
   });
@@ -1080,7 +1045,7 @@ describe("Command editor screen", () => {
   it("keeps only the cwd input inside the collapsed advanced section", async () => {
     const user = userEvent.setup();
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     expect(
       screen.getByRole("button", { name: t("commands.runner", { member: "Bot" }) }),
@@ -1094,28 +1059,32 @@ describe("Command editor screen", () => {
     runs = [run("run-0", "success", [printed("report written")])];
     const user = userEvent.setup();
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     expect(await screen.findByText(t("diagnostics.executions.status.success"))).toBeVisible();
     await user.click(screen.getByRole("tab", { name: t("commands.output") }));
     expect(await screen.findByText("report written")).toBeVisible();
     // Only command runs are asked for: an assistant answering through a
     // command is not a run of this console.
-    expect(getTracesMock).toHaveBeenCalledWith({
+    expect(
+      http
+        .calls("GET", tracePath)
+        .map(({ search }) => Object.fromEntries(new URLSearchParams(search))),
+    ).toContainEqual({
       source: "manual",
       command: "greet",
-      attrKey: "run.entry",
-      attrValue: "command",
-      limit: 1,
-      preferRunning: true,
+      attr_key: "run.entry",
+      attr_value: "command",
+      limit: "1",
+      prefer_running: "true",
     });
   });
 
   it("shows a previous server instance's unfinished command as interrupted", async () => {
     runs = [run("earlier", "interrupted")];
-    getTraceDetailMock.mockResolvedValue(run("earlier", "running"));
+    routes["GET " + tracePath + "/earlier"] = json(200, run("earlier", "running"));
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     expect(await screen.findByText(t("diagnostics.executions.status.interrupted"))).toBeVisible();
     expect(screen.queryByText(t("diagnostics.executions.status.running"))).toBeNull();
@@ -1123,7 +1092,7 @@ describe("Command editor screen", () => {
 
   it("follows the workspace run list when a command starts on another screen", async () => {
     const { client } = await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
     expect(await screen.findByText(t("commands.noRunsYet"))).toBeVisible();
 
     runs = [run("evt-1", "running")];
@@ -1139,21 +1108,25 @@ describe("Command editor screen", () => {
     runs = [run("run-0", "success", [printed("this workspace")])];
     const user = userEvent.setup();
     const { client } = await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
     await screen.findByText(t("diagnostics.executions.status.success"));
 
     act(() => applyChange({ kind: "command", path: "commands" }, client));
     await user.click(await screen.findByRole("tab", { name: t("commands.output") }));
     expect(await screen.findByText("this workspace")).toBeVisible();
-    expect(new Set(getTraceDetailMock.mock.calls.map(([traceId]) => traceId))).toEqual(
-      new Set(["run-0"]),
-    );
+    expect(
+      new Set(
+        http.requests
+          .filter(({ path }) => path.startsWith(tracePath + "/") && !path.endsWith("/files"))
+          .map(({ path }) => path.split("/").at(-1)),
+      ),
+    ).toEqual(new Set(["run-0"]));
   });
 
   it("shows the run timeline without the diagnostics record filter", async () => {
     runs = [run("run-0", "success")];
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     await screen.findByText(t("diagnostics.executions.status.success"));
     // A single run is already scoped to one command, so the kind filter that
@@ -1170,7 +1143,7 @@ describe("Command editor screen", () => {
     runs = [run("run-0", "success", [printed("older")])];
     const user = userEvent.setup();
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     await user.click(screen.getByRole("button", { name: t("commands.saveAndRun") }));
 
@@ -1179,7 +1152,7 @@ describe("Command editor screen", () => {
   });
 
   it("shows how a started run failed from its trace", async () => {
-    runCommandMock.mockImplementation(async () => {
+    routes[runRequest] = () => {
       runs.unshift(
         run("run-2", "failed", [
           {
@@ -1197,15 +1170,11 @@ describe("Command editor screen", () => {
           },
         ]),
       );
-      throw new ApiRequestError({
-        code: "command_error",
-        message: "agent failed",
-        context: { trace_id: "run-2" },
-      });
-    });
+      return requestError("agent failed", "command_error", { trace_id: "run-2" });
+    };
     const user = userEvent.setup();
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     await user.click(screen.getByRole("button", { name: t("commands.saveAndRun") }));
 
@@ -1226,16 +1195,10 @@ describe("Command editor screen", () => {
   });
 
   it("says why a run request failed until another run starts", async () => {
-    runCommandMock.mockRejectedValue(
-      new ApiRequestError({
-        code: "work_rejected",
-        message: "Another command is running.",
-        context: {},
-      }),
-    );
+    routes[runRequest] = requestError("Another command is running.", "work_rejected");
     const user = userEvent.setup();
     const { client } = await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     await user.click(screen.getByRole("button", { name: t("commands.saveAndRun") }));
 
@@ -1251,15 +1214,15 @@ describe("Command editor screen", () => {
   });
 
   it("deletes the selected command after confirmation and selects what remains", async () => {
-    listCommandFilesMock.mockResolvedValue({
+    routes[listFiles] = json(200, {
       files: [summary(), summary({ id: "other-id", command: "other", label: "Other" })],
     });
-    deleteCommandFileMock.mockResolvedValue({
+    routes[remove] = json(200, {
       files: [summary({ id: "other-id", command: "other", label: "Other" })],
     });
     const user = userEvent.setup();
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     await user.click(screen.getByRole("button", { name: t("commands.deleteFile") }));
     const dialog = await screen.findByRole("dialog");
@@ -1269,21 +1232,22 @@ describe("Command editor screen", () => {
 
     // The loaded revision travels with the request so a file changed elsewhere
     // is refused by the backend instead of being discarded.
-    await waitFor(() => expect(deleteCommandFileMock).toHaveBeenCalledWith("greet-id", "rev-1"));
-    await waitFor(() => expect(getCommandFileMock).toHaveBeenCalledWith("other-id"));
+    await waitFor(() =>
+      expect(
+        requests(remove).map(({ search }) => new URLSearchParams(search).get("expected_revision")),
+      ).toContain("rev-1"),
+    );
+    await waitFor(() => expect(http.calls("GET", files + "/" + "other-id")).not.toHaveLength(0));
   });
 
   it("explains a delete refused because the file changed elsewhere", async () => {
-    deleteCommandFileMock.mockRejectedValue(
-      new ApiRequestError({
-        code: "command_file_changed",
-        message: "The command file changed since it was loaded.",
-        context: {},
-      }),
+    routes[remove] = requestError(
+      "The command file changed since it was loaded.",
+      "command_file_changed",
     );
     const user = userEvent.setup();
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     await user.click(screen.getByRole("button", { name: t("commands.deleteFile") }));
     const dialog = await screen.findByRole("dialog");
@@ -1291,11 +1255,11 @@ describe("Command editor screen", () => {
 
     expect(await within(dialog).findByText(t("commands.deleteConflictBody"))).toBeInTheDocument();
     // The command stays selected so the latest version can be reviewed.
-    expect(screen.getByLabelText("editor")).toBeInTheDocument();
+    expect(editorBox()).toBeInTheDocument();
   });
 
   it("offers only page actions when no command exists", async () => {
-    listCommandFilesMock.mockResolvedValue({ files: [] });
+    routes[listFiles] = json(200, { files: [] });
     await renderPage();
 
     await screen.findByText(t("commands.emptyTitle"));
@@ -1307,7 +1271,7 @@ describe("Command editor screen", () => {
 
   it("lets the input text box be resized vertically", async () => {
     await renderPage();
-    await screen.findByLabelText("editor");
+    await findEditor();
 
     const messageBox = screen.getByRole("textbox", { name: t("commands.message") });
     expect(messageBox.style.getPropertyValue("--input-resize")).toBe("vertical");

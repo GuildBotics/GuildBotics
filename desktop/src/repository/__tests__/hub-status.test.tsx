@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useHubStatus } from "../../HubStatus";
-import { act, renderHook, screen } from "@testing-library/react";
+import { act, fireEvent, renderHook, screen, within } from "@testing-library/react";
 import { it, expect, vi } from "vitest";
 import { fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
 
@@ -41,6 +41,9 @@ it.each([true, false])(
       expect(
         screen.queryByText(/GuildBotics is waiting for CI jobs before stopping/),
       ).not.toBeInTheDocument();
+      const banner = screen.getByRole("alert", { name: /The Hub is updating automatically/i });
+      fireEvent.click(within(banner).getByRole("button", { name: "Close" }));
+      expect(banner).not.toBeInTheDocument();
     } else {
       expect(
         await screen.findByText(/GuildBotics is waiting for CI jobs before stopping/),

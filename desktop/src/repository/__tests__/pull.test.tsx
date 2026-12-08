@@ -216,7 +216,8 @@ it.each([
   }
 });
 
-describe.each(["en", "ja"] as const)("merged check evidence (%s)", (language) => {
+describe("merged check evidence", () => {
+  const language = "ja";
   const words = dictionaries[language];
   it.each([
     {

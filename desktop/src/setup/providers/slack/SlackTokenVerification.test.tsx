@@ -1,17 +1,18 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import i18n from "../../../i18n";
 import "../../../i18n";
 import { TestMantineProvider } from "../../../test/TestMantineProvider";
-import { verifySlackTokens, type SlackTokenVerifyResponse } from "./api";
+import type { SlackTokenVerifyResponse } from "./api";
+import { fakeApi, json } from "../../../test/http";
 import { SlackTokenVerificationPanel } from "./SlackTokenVerification";
 
-vi.mock("./api", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./api")>();
-  return { ...actual, verifySlackTokens: vi.fn() };
-});
+const endpoint = "/-/guildbotics/api/config/providers/slack/verify-tokens";
+const route = "POST " + endpoint;
+let responses: Parameters<typeof fakeApi>[0];
+let api: ReturnType<typeof fakeApi>;
 
 const t = i18n.getFixedT("en");
 
@@ -89,7 +90,8 @@ function verifyButton() {
 }
 
 beforeEach(() => {
-  vi.mocked(verifySlackTokens).mockReset().mockResolvedValue(bothOk);
+  responses = { [route]: json(200, bothOk) };
+  api = fakeApi(responses);
 });
 
 describe("SlackTokenVerificationPanel", () => {
@@ -99,7 +101,7 @@ describe("SlackTokenVerificationPanel", () => {
 
     await user.click(verifyButton());
 
-    expect(verifySlackTokens).toHaveBeenCalledWith({
+    expect(api.calls("POST", endpoint).map(({ body }) => body)).toContainEqual({
       bot_token: "xoxb-1",
       app_token: "xapp-1",
       person_id: "alice",
@@ -110,7 +112,7 @@ describe("SlackTokenVerificationPanel", () => {
   });
 
   it("omits the workspace from the message when Slack did not return one", async () => {
-    vi.mocked(verifySlackTokens).mockResolvedValue({ ...bothOk, workspace: "" });
+    responses[route] = json(200, { ...bothOk, workspace: "" });
     const user = userEvent.setup();
     renderPanel();
 
@@ -120,7 +122,7 @@ describe("SlackTokenVerificationPanel", () => {
   });
 
   it("explains a swapped bot/app token pair", async () => {
-    vi.mocked(verifySlackTokens).mockResolvedValue({
+    responses[route] = json(200, {
       ...bothOk,
       bot_ok: false,
       bot_error: "wrong_token_type",
@@ -140,7 +142,7 @@ describe("SlackTokenVerificationPanel", () => {
   });
 
   it("shows one token as valid while the other failed", async () => {
-    vi.mocked(verifySlackTokens).mockResolvedValue({
+    responses[route] = json(200, {
       ...bothOk,
       app_token_ok: false,
       app_token_error: "invalid_auth",
@@ -157,7 +159,7 @@ describe("SlackTokenVerificationPanel", () => {
   });
 
   it("falls back to the raw code for an unknown Slack error", async () => {
-    vi.mocked(verifySlackTokens).mockResolvedValue({
+    responses[route] = json(200, {
       ...bothOk,
       bot_ok: false,
       bot_error: "ratelimited",
@@ -186,11 +188,10 @@ describe("SlackTokenVerificationPanel", () => {
 
   it("ignores a response that arrives after the tokens were changed", async () => {
     let resolveVerify: (value: SlackTokenVerifyResponse) => void = () => {};
-    vi.mocked(verifySlackTokens).mockReturnValue(
-      new Promise<SlackTokenVerifyResponse>((resolve) => {
-        resolveVerify = resolve;
-      }),
-    );
+    responses[route] = () =>
+      new Promise((resolve) => {
+        resolveVerify = (result) => resolve(json(200, result));
+      });
     const user = userEvent.setup();
     const setTokens = renderPanel();
 
@@ -203,7 +204,7 @@ describe("SlackTokenVerificationPanel", () => {
   });
 
   it("shows a request failure instead of a per-token result", async () => {
-    vi.mocked(verifySlackTokens).mockRejectedValue(new Error("backend is down"));
+    responses[route] = json(500, { code: "service_error", message: "backend is down" });
     const user = userEvent.setup();
     renderPanel();
 
@@ -214,7 +215,7 @@ describe("SlackTokenVerificationPanel", () => {
   });
 
   it("reports a token that authenticates but carries no scopes", async () => {
-    vi.mocked(verifySlackTokens).mockResolvedValue({
+    responses[route] = json(200, {
       ...bothOk,
       scopes_ok: false,
       scope_error: "missing_scope",
@@ -235,7 +236,7 @@ describe("SlackTokenVerificationPanel", () => {
   });
 
   it("omits the scope line when the token itself was rejected", async () => {
-    vi.mocked(verifySlackTokens).mockResolvedValue({
+    responses[route] = json(200, {
       ...bothOk,
       bot_ok: false,
       bot_error: "invalid_auth",
@@ -259,7 +260,7 @@ describe("SlackTokenVerificationPanel", () => {
     void scopes_ok;
     void scope_error;
     void scope_needed;
-    vi.mocked(verifySlackTokens).mockResolvedValue(withoutScopeFields as SlackTokenVerifyResponse);
+    responses[route] = json(200, withoutScopeFields as SlackTokenVerifyResponse);
     const user = userEvent.setup();
     renderPanel();
 
@@ -272,7 +273,7 @@ describe("SlackTokenVerificationPanel", () => {
   });
 
   it("reports each channel the bot cannot read, naming the invite to run", async () => {
-    vi.mocked(verifySlackTokens).mockResolvedValue({
+    responses[route] = json(200, {
       ...bothOk,
       channels: [
         { channel: "general", ok: true, error: "" },
@@ -315,7 +316,7 @@ describe("SlackTokenVerificationPanel", () => {
 
     await user.click(verifyButton());
 
-    expect(verifySlackTokens).toHaveBeenCalledWith({
+    expect(api.calls("POST", endpoint).map(({ body }) => body)).toContainEqual({
       bot_token: "xoxb-1",
       app_token: "xapp-1",
       person_id: "alice",
@@ -324,7 +325,7 @@ describe("SlackTokenVerificationPanel", () => {
   });
 
   it("names the saved token when an empty field was checked against it", async () => {
-    vi.mocked(verifySlackTokens).mockResolvedValue({
+    responses[route] = json(200, {
       ...bothOk,
       bot_source: "stored",
       app_token_source: "stored",

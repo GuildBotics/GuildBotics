@@ -1102,7 +1102,7 @@ export async function runScenarioDiagnostics(
   return request(`/diagnostics/scenario${query}`, { method: "POST" });
 }
 
-export async function getTraces(params?: {
+export async function getTraces(params: {
   source?: string;
   personId?: string;
   query?: string;
@@ -1113,26 +1113,26 @@ export async function getTraces(params?: {
   preferRunning?: boolean;
 }): Promise<TracesResponse> {
   const search = new URLSearchParams();
-  if (params?.source) {
+  if (params.source) {
     search.set("source", params.source);
   }
-  if (params?.personId) {
+  if (params.personId) {
     search.set("person_id", params.personId);
   }
-  if (params?.query) {
+  if (params.query) {
     search.set("q", params.query);
   }
-  if (params?.command) {
+  if (params.command) {
     search.set("command", params.command);
   }
-  if (params?.attrKey && params?.attrValue) {
+  if (params.attrKey && params.attrValue) {
     search.set("attr_key", params.attrKey);
     search.set("attr_value", params.attrValue);
   }
-  if (params?.limit) {
+  if (params.limit) {
     search.set("limit", String(params.limit));
   }
-  if (params?.preferRunning) {
+  if (params.preferRunning) {
     search.set("prefer_running", "true");
   }
   const suffix = search.toString();
@@ -1143,8 +1143,8 @@ export async function getTraceDetail(traceId: string): Promise<TraceDetailRespon
   return request(`/diagnostics/traces/${encodeURIComponent(traceId)}`);
 }
 
-export async function getGlobalRecords(limit = 200): Promise<TraceDetailResponse> {
-  return request(`/diagnostics/global?limit=${encodeURIComponent(String(limit))}`);
+export async function getGlobalRecords(): Promise<TraceDetailResponse> {
+  return request("/diagnostics/global?limit=200");
 }
 
 export async function getMemberStatus(): Promise<MemberStatus> {
@@ -1236,43 +1236,31 @@ export async function getTicketTimeline(params: {
   return request(`/ticket-timeline?${search.toString()}`);
 }
 
-export async function getMemoryEvents(params?: {
+export async function getMemoryEvents(params: {
   personId?: string;
   docId?: string;
   action?: string;
   traceId?: string;
-  source?: string;
   query?: string;
-  since?: string;
-  until?: string;
   limit?: number;
 }): Promise<MemoryEventsResponse> {
   const search = new URLSearchParams();
-  if (params?.personId) {
+  if (params.personId) {
     search.set("person_id", params.personId);
   }
-  if (params?.docId) {
+  if (params.docId) {
     search.set("doc_id", params.docId);
   }
-  if (params?.action) {
+  if (params.action) {
     search.set("action", params.action);
   }
-  if (params?.traceId) {
+  if (params.traceId) {
     search.set("trace_id", params.traceId);
   }
-  if (params?.source) {
-    search.set("source", params.source);
-  }
-  if (params?.query) {
+  if (params.query) {
     search.set("q", params.query);
   }
-  if (params?.since) {
-    search.set("since", params.since);
-  }
-  if (params?.until) {
-    search.set("until", params.until);
-  }
-  if (params?.limit) {
+  if (params.limit) {
     search.set("limit", String(params.limit));
   }
   const suffix = search.toString();
@@ -1717,7 +1705,7 @@ function buildUrl(path: string, query?: Query): string {
       if (v !== undefined && v !== null && v !== "") params.set(k, String(v));
     }
     const qs = params.toString();
-    if (qs) url += (url.includes("?") ? "&" : "?") + qs;
+    if (qs) url += "?" + qs;
   }
   return url;
 }
@@ -1760,8 +1748,8 @@ export async function repositoryRequest<T>(
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
-export const repositoryGet = <T>(path: string, query?: Query, signal?: AbortSignal) =>
-  repositoryRequest<T>("GET", path, { query, signal });
+export const repositoryGet = <T>(path: string, query?: Query) =>
+  repositoryRequest<T>("GET", path, { query });
 
 /**
  * Follows `next_cursor` until the collection ends or `maxItems` is reached.
@@ -1770,17 +1758,13 @@ export const repositoryGet = <T>(path: string, query?: Query, signal?: AbortSign
 export async function getAll<T>(
   path: string,
   query: Query = {},
-  opts: { maxItems?: number; signal?: AbortSignal } = {},
+  opts: { maxItems?: number } = {},
 ): Promise<{ items: T[]; complete: boolean }> {
   const items: T[] = [];
   let cursor: string | null = null;
   const max = opts.maxItems ?? Infinity;
   for (;;) {
-    const page: Page<T> = await repositoryGet<Page<T>>(
-      path,
-      { ...query, limit: 100, cursor },
-      opts.signal,
-    );
+    const page: Page<T> = await repositoryGet<Page<T>>(path, { ...query, limit: 100, cursor });
     items.push(...page.items);
     cursor = page.next_cursor;
     if (!cursor) return { items, complete: true };

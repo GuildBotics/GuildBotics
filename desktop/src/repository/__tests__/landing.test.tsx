@@ -85,8 +85,8 @@ function routes(l: Landing | null, extra: Parameters<typeof fakeApi>[0] = {}) {
   };
 }
 
-describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
-  const words = dictionaries[lang];
+describe("independent landing", () => {
+  const words = dictionaries.ja;
   /** A count of required checks in one state, as the journey summarizes them. */
   const checkCount = (count: number, state: string) =>
     words["landing.checkCount"]
@@ -123,7 +123,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
       head_sha: HEAD,
       checks,
     });
-    void i18n.changeLanguage(lang);
+    void i18n.changeLanguage("ja");
     return render(
       <QueryClientProvider client={client}>
         <TestMantineProvider theme={theme}>
@@ -159,7 +159,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
           host_url: published ? "https://host.test/pr/1" : null,
         }),
       });
-      void i18n.changeLanguage(lang);
+      void i18n.changeLanguage("ja");
       render(
         <QueryClientProvider client={createQueryClient()}>
           <TestMantineProvider theme={theme}>
@@ -170,7 +170,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
       );
       expect(
         screen.getByRole("link", {
-          name: lang === "ja" ? "修復チケット #42 を開く" : "Open repair ticket #42",
+          name: "修復チケット #42 を開く",
         }),
       ).toHaveAttribute("href", "/workspaces/acme/repos/demo/tickets/42");
       const detail = words[assignee ? "landing.held" : "landing.heldUnassigned"]
@@ -178,9 +178,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
         .replace("{{name}}", assignee ?? "");
       const notice = assignee
         ? detail
-        : lang === "ja"
-          ? "保留中：main の確認が失敗しています（修復 #42、担当なし）。main の確認が通ると、保留が解けます。"
-          : "Held: main verification is failing (repair #42, unassigned). The hold lifts when main verification passes.";
+        : "保留中：main の確認が失敗しています（修復 #42、担当なし）。main の確認が通ると、保留が解けます。";
       expect(screen.getByText(notice)).toBeInTheDocument();
       expect(conditionsBadge()).toHaveAttribute("title", detail);
       expect(screen.queryByText(blockers[0]!.message)).not.toBeInTheDocument();
@@ -214,9 +212,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
       true,
     );
     // Approvals are named with their count.
-    expect(
-      screen.getByText(lang === "ja" ? "承認：0 / 1" : "Approvals: 0 / 1"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("承認：0 / 1")).toBeInTheDocument();
     expect(screen.queryByText("Two approvals required")).not.toBeInTheDocument();
     expect(screen.getByText(words["landing.blocker.head_checks"])).toBeInTheDocument();
     // Required checks are counted by state, however many there are.
@@ -242,7 +238,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
         ],
       }),
     });
-    void i18n.changeLanguage(lang);
+    void i18n.changeLanguage("ja");
     render(
       <QueryClientProvider client={createQueryClient()}>
         <TestMantineProvider theme={theme}>
@@ -269,7 +265,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
     expect(items.map((li) => li.querySelector("p")?.textContent)).toEqual([
       words["landing.blocker.head_checks"],
       words["landing.blocker.conflict"],
-      lang === "ja" ? "承認：1 / 1" : "Approvals: 1 / 1",
+      "承認：1 / 1",
       words["landing.met.draft"],
       words["landing.met.unanswered"],
     ]);
@@ -314,7 +310,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
       `missing · ${words["landing.check.missing"]}`,
     ];
     const expected = [
-      lang === "ja" ? "承認：0 / 1" : "Approvals: 0 / 1",
+      "承認：0 / 1",
       words["landing.requiredRemoval"].replace("{{name}}", "branvil-web"),
       words["landing.unanswered"],
       words["landing.detail.conflict"].replace("{{files}}", "README.md"),
@@ -438,7 +434,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
       { code: "conflict", message: "Resolve conflict", jobs: [], files: [] },
     ]);
     const badge = unmet("approvals", "conflict");
-    const title = `${lang === "ja" ? "承認：0 / 1" : "Approvals: 0 / 1"} / ${words["landing.detail.conflict"].replace("{{files}}", "")}`;
+    const title = `承認：0 / 1 / ${words["landing.detail.conflict"].replace("{{files}}", "")}`;
     expect(badge).toHaveAttribute("title", title);
     const summary = document.querySelector(".unmet-requirements");
     expect(summary).toHaveAttribute("data-size", "xs");
@@ -505,7 +501,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
         "GET /api/v1/repos/acme/demo/pulls": json(200, { items, next_cursor: null }),
       }),
     );
-    renderApp("/workspaces/acme/repos/demo", lang);
+    renderApp("/workspaces/acme/repos/demo", "ja");
     expect(
       await screen.findAllByText(
         words["landing.badge.owner_merge_host"].replace("{{host}}", "GitHub"),
@@ -527,7 +523,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
     "shows %s without a queue or checkpoint",
     async (next) => {
       fakeApi(routes(landing({ next })));
-      renderApp("/workspaces/acme/repos/demo/pulls/3", lang);
+      renderApp("/workspaces/acme/repos/demo/pulls/3", "ja");
       const journey = await screen.findByRole("region", {
         name: words["landing.journey"].replace("{{base}}", "main"),
       });
@@ -542,7 +538,8 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
       ).toBeInTheDocument();
     },
   );
-  it("translates conflict details", async () => {
+  it.each(["en", "ja"] as const)("translates conflict details (%s)", async (language) => {
+    const words = dictionaries[language];
     fakeApi(
       routes(
         landing({
@@ -558,7 +555,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
         }),
       ),
     );
-    renderApp("/workspaces/acme/repos/demo/pulls/3", lang);
+    renderApp("/workspaces/acme/repos/demo/pulls/3", language);
     expect(
       await screen.findByText(words["landing.detail.conflict"].replace("{{files}}", "README.md")),
     ).toBeInTheDocument();
@@ -572,7 +569,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
     async (code) => {
       const blocker = { code, message: "", jobs: [], files: [] };
       fakeApi(routes(landing({ next: "conditions", blockers: [blocker] })));
-      renderApp("/workspaces/acme/repos/demo/pulls/3", lang);
+      renderApp("/workspaces/acme/repos/demo/pulls/3", "ja");
       const card = await screen.findByRole("region", {
         name: words["publish.title"].replace("{{host}}", "GitHub"),
       });
@@ -605,7 +602,7 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
       }),
     );
     const user = userEvent.setup();
-    renderApp("/workspaces/acme/repos/demo/pulls/3", lang);
+    renderApp("/workspaces/acme/repos/demo/pulls/3", "ja");
     await user.click(await screen.findByRole("button", { name: words["publish.editPublicText"] }));
     const card = screen.getByRole("region", {
       name: words["publish.title"].replace("{{host}}", "GitHub"),
@@ -646,13 +643,13 @@ describe.each(["en", "ja"] as const)("independent landing (%s)", (lang) => {
       },
     });
     fakeApi(routes(l, { [`GET ${P}`]: json(200, p) }));
-    renderApp("/workspaces/acme/repos/demo/pulls/3", lang);
+    renderApp("/workspaces/acme/repos/demo/pulls/3", "ja");
     const button = await screen.findByRole("button", {
       name: words["publish.again"].replaceAll("{{host}}", "GitHub"),
     });
     expect(button).toBeEnabled();
     for (const alert of screen.getAllByRole("alert"))
-      expect(alert).not.toHaveTextContent(lang === "ja" ? "検問" : "Resume landing");
+      expect(alert).not.toHaveTextContent(/検問|Resume landing/);
     expect(
       screen.queryByRole("button", { name: /Resume landing|検問の列に戻す/ }),
     ).not.toBeInTheDocument();

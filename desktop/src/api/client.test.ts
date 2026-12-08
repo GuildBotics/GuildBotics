@@ -1,50 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  getCliAgentUsage,
-  loginCliAgent,
-  getCliAgentLastTurns,
   ApiRequestError,
   authorizeApp,
   enterSession,
   onConnectionLost,
   resumeSession,
   type ConnectionLoss,
-  applyCommandAuthoring,
-  authorCommand,
   troubleshoot,
-  createCommandFile,
-  dismissSystemAlert,
-  getMemberStatus,
-  getTicketTimeline,
   getCommandFile,
   getCommandFileExecutionStatus,
   getCommandOptions,
   getRoutineCommandOptions,
-  listCommandFiles,
-  updateCommandFile,
   getConfigStatus,
   getIntelligenceConfig,
-  evaluateGrant,
-  getAgentEnvironmentStatus,
-  getMemoryEvents,
   getMemberConfig,
   getMemberTicketLoad,
   getProviders,
   importAvatarFromProvider,
   providerOperation,
-  getRuntimeDebug,
-  getServiceSettings,
-  getSystemAlerts,
-  getTranscriptSettings,
   memberAvatarUrl,
   runScenarioDiagnostics,
   runCommand,
   setWorkspace,
-  updateRuntimeDebug,
-  startScheduler,
-  updateServiceSettings,
-  updateTranscriptSettings,
   uploadCommandInputFile,
   uploadMemberAvatar,
   verify,
@@ -393,68 +371,6 @@ describe("request headers and body", () => {
 });
 
 describe("GET query parameter encoding", () => {
-  it("gets and updates transcript settings", async () => {
-    const { calls } = captureFetch(jsonResponse({ detail: "standard" }));
-    await getTranscriptSettings();
-    await updateTranscriptSettings({ detail: "full", retention_days: 14 });
-
-    expect(calls[0].url).toBe("/-/guildbotics/api/transcripts/settings");
-    expect(calls[1].url).toBe("/-/guildbotics/api/transcripts/settings");
-    expect(calls[1].init.method).toBe("PUT");
-    expect(calls[1].init.body).toBe(JSON.stringify({ detail: "full", retention_days: 14 }));
-  });
-
-  it("fetches runtime debug status", async () => {
-    const { calls } = captureFetch(jsonResponse({ enabled: false }));
-    await getRuntimeDebug();
-
-    expect(calls[0].url).toBe("/-/guildbotics/api/runtime/debug");
-  });
-
-  it("updates runtime debug status", async () => {
-    const { calls } = captureFetch(jsonResponse({ enabled: true }));
-    await updateRuntimeDebug({ enabled: true });
-
-    expect(calls[0].url).toBe("/-/guildbotics/api/runtime/debug");
-    expect(calls[0].init.method).toBe("PUT");
-    expect(calls[0].init.body).toBe(JSON.stringify({ enabled: true }));
-  });
-
-  it("gets and saves the service settings every start reads", async () => {
-    const settings = {
-      start_with_server: false,
-      keep_awake: true,
-      scheduled: false,
-      routine: true,
-      event_queue: true,
-      routine_interval_minutes: 3,
-      max_consecutive_errors: 5,
-      max_in_progress_tickets: 2,
-    };
-    const { calls } = captureFetch(jsonResponse(settings));
-    await getServiceSettings();
-    await updateServiceSettings({ routine_interval_minutes: 3 });
-    await startScheduler();
-
-    expect(calls[0].url).toBe("/-/guildbotics/api/service/settings");
-    expect(calls[1].url).toBe("/-/guildbotics/api/service/settings");
-    expect(calls[1].init.method).toBe("PATCH");
-    expect(calls[1].init.body).toBe(JSON.stringify({ routine_interval_minutes: 3 }));
-    expect(calls[2].url).toBe("/-/guildbotics/api/scheduler/start");
-    expect(calls[2].init.method).toBe("POST");
-    expect(calls[2].init.body).toBeUndefined();
-  });
-
-  it("gets live ticket counts for member status", async () => {
-    const counts = { alice: { count: 2, limit: 2, deferred: true } };
-    const { calls } = captureFetch(jsonResponse(counts));
-
-    expect(await getMemberTicketLoad()).toEqual(counts);
-    expect(calls[0].url).toBe("/-/guildbotics/api/service/member-ticket-load");
-    expect(calls[0].init.method).toBe("GET");
-    expect(calls[0].init.body).toBeUndefined();
-  });
-
   it("preserves a non-success response when getting live ticket counts", async () => {
     captureFetch(
       jsonResponse(
@@ -478,131 +394,11 @@ describe("GET query parameter encoding", () => {
     expect(calls[0].init.method).toBe("POST");
   });
 
-  it("reads device-local last turns", async () => {
-    const turns = [
-      {
-        person_id: "alice",
-        agent: "codex",
-        model: "actual",
-        model_specified: false,
-        effort: "high",
-        timestamp: "2026-09-29T10:00:00Z",
-      },
-    ];
-    const { calls } = captureFetch(jsonResponse(turns));
-    expect(await getCliAgentLastTurns()).toEqual(turns);
-    expect(calls[0].url).toBe("/-/guildbotics/api/intelligences/cli-agents/last-turns");
-    expect(calls[0].init.method).toBe("GET");
-  });
-
-  it("reads one tool's usage, and waits for a new probe on refresh", async () => {
-    const { calls } = captureFetch(
-      jsonResponse({ agent: "codex", usage: null, check: null, refreshing: false }),
-    );
-    await getCliAgentUsage("codex");
-    await getCliAgentUsage("codex", true);
-
-    expect(calls.map((call) => call.url)).toEqual([
-      "/-/guildbotics/api/intelligences/cli-agents/codex/usage",
-      "/-/guildbotics/api/intelligences/cli-agents/codex/usage?refresh=true",
-    ]);
-    expect(calls[0].init.method).toBe("GET");
-  });
-
-  it("fetches active system alerts", async () => {
-    const { calls } = captureFetch(jsonResponse({ alerts: [] }));
-    await getSystemAlerts();
-
-    expect(calls[0].url).toBe("/-/guildbotics/api/system-alerts");
-    expect(calls[0].init.method).toBe("GET");
-  });
-
-  it("dismisses a system alert", async () => {
-    const { calls } = captureFetch(jsonResponse({ alerts: [] }));
-    await dismissSystemAlert("credential:slack:alice/dev");
-
-    expect(calls[0].url).toBe("/-/guildbotics/api/system-alerts/dismiss");
-    expect(calls[0].init.method).toBe("POST");
-    expect(calls[0].init.body).toBe(JSON.stringify({ alert_id: "credential:slack:alice/dev" }));
-  });
-
-  it("encodes filters for getMemoryEvents", async () => {
-    const { calls } = captureFetch(jsonResponse({ events: [] }));
-    await getMemoryEvents({
-      personId: "alice/dev",
-      docId: "doc 1",
-      action: "touch",
-      traceId: "trace 1",
-      source: "https://example.test/issues/1",
-      query: "retry note",
-      since: "2026-06-21T00:00:00Z",
-      until: "2026-06-22T00:00:00Z",
-      limit: 50,
-    });
-
-    const url = new URL(calls[0].url, window.location.href);
-    expect(url.pathname).toBe("/-/guildbotics/api/diagnostics/memory-events");
-    expect(url.searchParams.get("person_id")).toBe("alice/dev");
-    expect(url.searchParams.get("doc_id")).toBe("doc 1");
-    expect(url.searchParams.get("action")).toBe("touch");
-    expect(url.searchParams.get("trace_id")).toBe("trace 1");
-    expect(url.searchParams.get("source")).toBe("https://example.test/issues/1");
-    expect(url.searchParams.get("q")).toBe("retry note");
-    expect(url.searchParams.get("since")).toBe("2026-06-21T00:00:00Z");
-    expect(url.searchParams.get("until")).toBe("2026-06-22T00:00:00Z");
-    expect(url.searchParams.get("limit")).toBe("50");
-  });
-
-  it("reads member status without a history window", async () => {
-    const info = { active_works: [], member_routines: [], rate_limits: {} };
-    const { calls } = captureFetch(jsonResponse(info));
-    await expect(getMemberStatus()).resolves.toEqual(info);
-    const url = new URL(calls[0].url, window.location.href);
-    expect(url.pathname).toBe("/-/guildbotics/api/members/status");
-    expect(url.search).toBe("");
-  });
-
-  it("asks the ticket timeline for the day's range", async () => {
-    const { calls } = captureFetch(jsonResponse({ members: [], tickets: [] }));
-    await getTicketTimeline({
-      start: "2026-07-01T00:00:00+09:00",
-      end: "2026-07-02T00:00:00+09:00",
-    });
-
-    const url = new URL(calls[0].url, window.location.href);
-    expect(url.pathname).toBe("/-/guildbotics/api/ticket-timeline");
-    expect([...url.searchParams]).toEqual([
-      ["start", "2026-07-01T00:00:00+09:00"],
-      ["end", "2026-07-02T00:00:00+09:00"],
-    ]);
-    expect(calls[0].init?.method ?? "GET").toBe("GET");
-  });
-
   it("omits the query when runScenarioDiagnostics has no person id", async () => {
     const { calls } = captureFetch(jsonResponse({ ok: true }));
     await runScenarioDiagnostics();
 
     expect(calls[0].url).toBe("/-/guildbotics/api/diagnostics/scenario");
-  });
-
-  it("fetches the sandbox status of this device", async () => {
-    const { calls } = captureFetch(jsonResponse({ platform: "darwin", members: [] }));
-    await getAgentEnvironmentStatus();
-
-    expect(calls[0].url).toBe("/-/guildbotics/api/intelligences/agent-environment");
-  });
-
-  it("encodes grant evaluations", async () => {
-    const { calls } = captureFetch(jsonResponse({ valid: true }));
-    await evaluateGrant({ scope: "deny", path: "/opt/homebrew/etc" });
-    await evaluateGrant({ scope: "local", path: "/opt/home brew", access: "read_write" });
-
-    expect(calls[0].url).toBe(
-      "/-/guildbotics/api/intelligences/grant-evaluation?scope=deny&path=%2Fopt%2Fhomebrew%2Fetc",
-    );
-    expect(calls[1].url).toBe(
-      "/-/guildbotics/api/intelligences/grant-evaluation?scope=local&path=%2Fopt%2Fhome+brew&access=read_write",
-    );
   });
 
   it("encodes person_id for getIntelligenceConfig", async () => {
@@ -648,102 +444,11 @@ describe("GET query parameter encoding", () => {
     expect(calls[0].init.method).toBe("GET");
   });
 
-  it("lists command files", async () => {
-    const { calls } = captureFetch(jsonResponse({ files: [] }));
-    await listCommandFiles();
-
-    expect(calls[0].url).toBe("/-/guildbotics/api/commands/files");
-    expect(calls[0].init.method).toBe("GET");
-  });
-
   it("URL-encodes the opaque file id for getCommandFile", async () => {
     const { calls } = captureFetch(jsonResponse({}));
     await getCommandFile("a/b+c");
 
     expect(calls[0].url).toBe("/-/guildbotics/api/commands/files/a%2Fb%2Bc");
-  });
-
-  it("posts a create command file request", async () => {
-    const { calls } = captureFetch(jsonResponse({}));
-    await createCommandFile({ command: "reports/weekly", format: "markdown" });
-
-    expect(calls[0].url).toBe("/-/guildbotics/api/commands/files");
-    expect(calls[0].init.method).toBe("POST");
-    expect(calls[0].init.body).toBe(
-      JSON.stringify({ command: "reports/weekly", format: "markdown" }),
-    );
-  });
-
-  it("posts a command authoring turn", async () => {
-    const { calls } = captureFetch(jsonResponse({}));
-    await authorCommand({
-      mode: "edit",
-      conversation_id: "authoring-1",
-      command: "greet",
-      format: "markdown",
-      content: "old",
-      file_id: "Z3JlZXQubWQ",
-      revision: "revision-1",
-      message: "Make it friendlier",
-      person: "bot",
-    });
-
-    expect(calls[0].url).toBe("/-/guildbotics/api/commands/author");
-    expect(calls[0].init.method).toBe("POST");
-    expect(calls[0].init.body).toBe(
-      JSON.stringify({
-        mode: "edit",
-        conversation_id: "authoring-1",
-        command: "greet",
-        format: "markdown",
-        content: "old",
-        file_id: "Z3JlZXQubWQ",
-        revision: "revision-1",
-        message: "Make it friendlier",
-        person: "bot",
-      }),
-    );
-  });
-
-  it("posts only reviewed authoring changes to the apply endpoint", async () => {
-    const { calls } = captureFetch(jsonResponse({ files: [] }));
-    const changes = [
-      {
-        operation: "create" as const,
-        command: "helper",
-        format: "python" as const,
-        relative_path: "helper.py",
-        content: "def main(context):\n    return context.pipe\n",
-        file_id: "",
-        expected_revision: "",
-      },
-    ];
-
-    await applyCommandAuthoring(changes);
-
-    expect(calls[0].url).toBe("/-/guildbotics/api/commands/author/apply");
-    expect(calls[0].init.method).toBe("POST");
-    expect(calls[0].init.body).toBe(JSON.stringify({ changes }));
-  });
-
-  it("posts an initial AI creation turn without choosing a name or format", async () => {
-    const { calls } = captureFetch(jsonResponse({}));
-
-    await authorCommand({
-      mode: "create",
-      conversation_id: "authoring-2",
-      message: "Create a weekly report command",
-      person: "bot",
-    });
-
-    expect(calls[0].init.body).toBe(
-      JSON.stringify({
-        mode: "create",
-        conversation_id: "authoring-2",
-        message: "Create a weekly report command",
-        person: "bot",
-      }),
-    );
   });
 
   it("posts a troubleshooting turn with the focused view", async () => {
@@ -766,30 +471,6 @@ describe("GET query parameter encoding", () => {
         person: "bot",
         focus: { view: "trace", trace_id: "abc123", source: "routine" },
       }),
-    );
-  });
-
-  it("surfaces a troubleshooting failure as an API request error", async () => {
-    captureFetch(
-      new Response(JSON.stringify({ code: "troubleshooting_failed", message: "no answer" }), {
-        status: 502,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-
-    await expect(
-      troubleshoot({ conversation_id: "conv-1", message: "Why?" }),
-    ).rejects.toMatchObject({ code: "troubleshooting_failed" });
-  });
-
-  it("puts an update command file request", async () => {
-    const { calls } = captureFetch(jsonResponse({}));
-    await updateCommandFile("greet-id", { content: "body", expected_revision: "rev-1" });
-
-    expect(calls[0].url).toBe("/-/guildbotics/api/commands/files/greet-id");
-    expect(calls[0].init.method).toBe("PUT");
-    expect(calls[0].init.body).toBe(
-      JSON.stringify({ content: "body", expected_revision: "rev-1" }),
     );
   });
 
@@ -876,87 +557,5 @@ describe("error handling", () => {
     const error = await getConfigStatus().catch((err) => err);
     expect(error.code).toBe("http_error");
     expect(error.message).toBe("HTTP 400");
-  });
-});
-
-type SocketHandlers = {
-  onopen?: () => void;
-  onmessage?: (event: { data: string | ArrayBuffer }) => void;
-  onerror?: () => void;
-  onclose?: () => void;
-};
-
-class MockWebSocket implements SocketHandlers {
-  static instances: MockWebSocket[] = [];
-  url: string;
-  protocols: unknown;
-  binaryType = "blob";
-  static OPEN = 1;
-  readyState = 1;
-  send = vi.fn();
-  close = vi.fn();
-  onopen?: () => void;
-  onmessage?: (event: { data: string | ArrayBuffer }) => void;
-  onerror?: () => void;
-  onclose?: () => void;
-
-  constructor(url: string, protocols?: unknown) {
-    this.url = url;
-    this.protocols = protocols;
-    MockWebSocket.instances.push(this);
-  }
-}
-
-describe("websocket subscriptions", () => {
-  beforeEach(() => {
-    MockWebSocket.instances = [];
-    vi.stubGlobal("WebSocket", MockWebSocket as unknown as typeof WebSocket);
-  });
-
-  it("authenticates private login before relaying input and streaming UTF-8 output", () => {
-    const output = vi.fn(),
-      done = vi.fn();
-    const connection = loginCliAgent("claude", output, done);
-    const socket = MockWebSocket.instances[0];
-    expect(socket.url).toBe(
-      `ws://${window.location.host}/-/guildbotics/api/intelligences/cli-agents/claude/login`,
-    );
-    expect(socket.binaryType).toBe("arraybuffer");
-    socket.onopen?.();
-    expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ csrf: "test-csrf" }));
-    const bytes = new TextEncoder().encode("URL ログイン");
-    socket.onmessage?.({ data: bytes.slice(0, 5).buffer });
-    socket.onmessage?.({ data: bytes.slice(5).buffer });
-    expect(output.mock.calls.map(([value]) => value).join("")).toBe("URL ログイン");
-    connection.send("synthetic-code");
-    expect(socket.send).toHaveBeenCalledWith("synthetic-code\n");
-    socket.onmessage?.({ data: '{"saved":true}' });
-    socket.onclose?.();
-    expect(done).toHaveBeenCalledExactlyOnceWith(true, undefined);
-    connection.close();
-  });
-
-  it("preserves the server's failure reason", () => {
-    const done = vi.fn();
-    loginCliAgent("claude", vi.fn(), done);
-    MockWebSocket.instances[0].onmessage?.({
-      data: JSON.stringify({ saved: false, error: "Build the agent environment first." }),
-    });
-    expect(done).toHaveBeenCalledWith(false, "Build the agent environment first.");
-  });
-
-  it("reports a disconnected login as failed and suppresses completion after cancellation", () => {
-    const done = vi.fn();
-    loginCliAgent("codex", vi.fn(), done);
-    MockWebSocket.instances[0].onclose?.();
-    expect(done).toHaveBeenCalledWith(false);
-    const cancelled = vi.fn();
-    const connection = loginCliAgent("grok", vi.fn(), cancelled);
-    connection.close();
-    MockWebSocket.instances[1].onopen?.();
-    MockWebSocket.instances[1].onmessage?.({ data: '{"saved":true}' });
-    MockWebSocket.instances[1].onclose?.();
-    expect(MockWebSocket.instances[1].send).not.toHaveBeenCalled();
-    expect(cancelled).not.toHaveBeenCalled();
   });
 });

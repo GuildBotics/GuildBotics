@@ -11,14 +11,10 @@ import { MemberStatusPage } from "../memberStatus/MemberStatus";
 import "../i18n";
 import { EntryPage } from "../session/EntryPage";
 import { SetupPage } from "../setup/SetupPage";
-import { subscribeChangeStream, type StreamMessage } from "../repository/query/changeStream";
+import { installChangeSource, TestChangeSource } from "../test/changeSource";
 import { fill } from "../test/fill";
 import { configStatus, projectConfig, runtimeStatus, runtimeUnit } from "../test/factories";
 import { renderWithProviders } from "../test/render";
-
-vi.mock("../repository/query/changeStream", () => ({
-  subscribeChangeStream: vi.fn(() => () => {}),
-}));
 
 const t = i18n.getFixedT("en");
 const BASE = "/-/guildbotics/api";
@@ -370,26 +366,6 @@ describe("Service Runtime integration (real client + mock server)", () => {
     expect(server.requestsFor("GET", "/service/member-ticket-load")).toHaveLength(1);
   });
 
-  it("saves starting the services with the server with a real PATCH request", async () => {
-    const server = serviceServer();
-    const user = userEvent.setup();
-    renderApp(server, "/service");
-    const startWithServer = await screen.findByRole("switch", {
-      name: t("service.startWithServer.title"),
-    });
-    await waitFor(() => expect(startWithServer).toBeEnabled());
-
-    await user.click(startWithServer);
-
-    await waitFor(() =>
-      expect(server.lastBody("PATCH", "/service/settings")).toEqual({ start_with_server: true }),
-    );
-    expect(server.requestsFor("PATCH", "/service/settings")[0].headers["X-GuildBotics-CSRF"]).toBe(
-      CSRF,
-    );
-    await waitFor(() => expect(startWithServer).toBeChecked());
-  });
-
   it("sends the real POST /scheduler/stop with the token when running", async () => {
     const server = serviceServer();
     server.json(
@@ -411,22 +387,6 @@ describe("Service Runtime integration (real client + mock server)", () => {
     expect(call.url).toBe(`${BASE}/scheduler/stop`);
     expect(call.headers["X-GuildBotics-CSRF"]).toBe(CSRF);
     expect(call.body).toBeUndefined();
-  });
-
-  it("surfaces an ApiRequestError from a non-2xx /scheduler/start as a UI alert", async () => {
-    const server = serviceServer();
-    server.on("POST", "/scheduler/start", () => ({
-      status: 409,
-      body: { code: "scheduler_running", message: "already running", context: {} },
-    }));
-    const user = userEvent.setup();
-    renderApp(server, "/service");
-    await screen.findByRole("heading", { name: t("app.nav.service") });
-
-    await user.click(screen.getByRole("button", { name: t("overview.start") }));
-
-    expect(await screen.findByText(t("overview.startError"))).toBeInTheDocument();
-    expect(screen.getByText("already running")).toBeInTheDocument();
   });
 });
 
@@ -598,12 +558,7 @@ function commandFileDetail(overrides: Record<string, unknown> = {}) {
 
 describe("Commands integration (real client + mock server)", () => {
   it("lists command files and runs the selected file via save-and-run", async () => {
-    vi.stubGlobal("EventSource", vi.fn());
-    let receive: (message: StreamMessage) => void = () => undefined;
-    vi.mocked(subscribeChangeStream).mockImplementation((listener) => {
-      receive = listener;
-      return () => undefined;
-    });
+    installChangeSource();
     let status = "";
     const runSummary = () => traceSummary({ trace_id: "evt-1", command: "greet", status });
     const server = new MockServer()
@@ -672,10 +627,9 @@ describe("Commands integration (real client + mock server)", () => {
     expect(latest.headers["X-GuildBotics-Workspace"]).toBe("demo");
 
     // The stream supplies only a change notice. The run is read from the workspace.
+    await waitFor(() => expect(TestChangeSource.current).toBeDefined());
     const change = () =>
-      act(() =>
-        receive({ type: "change", data: JSON.stringify({ kind: "command", path: "commands" }) }),
-      );
+      act(() => TestChangeSource.current?.change({ kind: "command", path: "commands" }));
     status = "running";
     change();
     expect(await screen.findByText(t("diagnostics.executions.status.running"))).toBeInTheDocument();

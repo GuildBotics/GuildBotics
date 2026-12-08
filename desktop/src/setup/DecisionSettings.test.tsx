@@ -3,17 +3,22 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
-import { getDecisionOptions, getInferenceFailures } from "../api/client";
+import { fakeApi, json } from "../test/http";
 import i18n from "../i18n";
 import { TestMantineProvider } from "../test/TestMantineProvider";
 import { DecisionSettings } from "./DecisionSettings";
 
-vi.mock("../api/client", async (original) => ({
-  ...(await original<typeof import("../api/client")>()),
-  getDecisionOptions: vi.fn(),
-  getInferenceFailures: vi.fn(),
-  getServerMachineName: vi.fn(async () => "studio"),
-}));
+const optionsRoute = "/-/guildbotics/api/intelligences/decisions/options";
+const failuresRoute = "/-/guildbotics/api/intelligences/inference-failures";
+
+function decisionApi(credentialPresent = false, failures: unknown = { llm: {}, jev: null }) {
+  return fakeApi({
+    [`GET ${optionsRoute}`]: json(200, { credential_present: credentialPresent }),
+    [`GET ${failuresRoute}`]: json(200, failures),
+    "GET /-/guildbotics/api/health": json(200, { machine_name: "studio" }),
+  });
+}
+
 const t = i18n.getFixedT("en");
 function mount(engine: "llm" | "cli" | "jev" | null = "llm") {
   const onApiKeyChange = vi.fn();
@@ -38,15 +43,11 @@ function mount(engine: "llm" | "cli" | "jev" | null = "llm") {
 }
 beforeEach(async () => {
   await i18n.changeLanguage("en");
-  vi.mocked(getDecisionOptions).mockResolvedValue({
-    credential_present: false,
-  });
-  vi.mocked(getInferenceFailures).mockResolvedValue({ llm: {}, jev: null });
+  decisionApi();
 });
 
 it("shows why Jev refused the latest call until a call succeeds", async () => {
-  vi.mocked(getDecisionOptions).mockResolvedValue({ credential_present: true });
-  vi.mocked(getInferenceFailures).mockResolvedValue({
+  decisionApi(true, {
     llm: { openai: { category: "credit", timestamp: "2026-10-08T10:00:00Z" } },
     jev: {
       category: "authentication",
@@ -83,7 +84,7 @@ it("shows why Jev refused the latest call until a call succeeds", async () => {
 });
 
 it("shows credential input for the draft Jev selection without action buttons", async () => {
-  vi.mocked(getDecisionOptions).mockResolvedValue({ credential_present: true });
+  decisionApi(true);
   const { onApiKeyChange } = mount("jev");
   expect(await screen.findByPlaceholderText("••••••••••••")).toBeInTheDocument();
   expect(screen.getByLabelText(t("decision.key"))).toHaveValue("");
@@ -95,10 +96,11 @@ it("shows credential input for the draft Jev selection without action buttons", 
 });
 
 it.each(["llm", "cli"] as const)("hides Jev credentials for the draft %s engine", (engine) => {
+  const api = decisionApi();
   mount(engine);
   expect(screen.queryByLabelText(t("decision.key"))).not.toBeInTheDocument();
   expect(screen.queryByText(t("decision.keyMissing"))).not.toBeInTheDocument();
-  expect(getDecisionOptions).not.toHaveBeenCalled();
+  expect(api.calls("GET", optionsRoute)).toHaveLength(0);
 });
 
 it("explains the conservative fallback when no engine is configured", () => {
