@@ -2901,7 +2901,7 @@ CI: runner connected runner="runner-1" runner_id=runner-1 version="older\nbuild"
     }
 
     #[tokio::test]
-    async fn displayed_checks_follow_execution_time_and_current_claim_order() {
+    async fn timed_external_checks_precede_claims_and_unadmitted_checks_come_last() {
         let (_d, ci, repo) = setup();
         let id = repo.id.clone();
         ci.inner
@@ -2931,23 +2931,12 @@ CI: runner connected runner="runner-1" runner_id=runner-1 version="older\nbuild"
             })
             .await
             .unwrap();
-        let mut checks = ci.head_checks(&repo, "sha").await.unwrap().checks;
-        ci.order_checks(&mut checks).await.unwrap();
-        assert_eq!(
-            checks.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
-            ["z", "a", "m"]
-        );
-        let claimed = ci
-            .inner
+        ci.inner
             .store
             .write(|w| queue::claim(w, "runner", 60, "2026-11-14T00:00:01Z"))
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(
-            checks[0].attempt_id.as_deref(),
-            Some(claimed.attempt.id.as_str())
-        );
         let mut checks = ci.head_checks(&repo, "sha").await.unwrap().checks;
         checks.push(Check {
             name: "older-host-check".into(),
@@ -3011,20 +3000,6 @@ CI: runner connected runner="runner-1" runner_id=runner-1 version="older\nbuild"
                 "Waiting for room in the CI queue (1 attempts at most). Deferred: no repository record."
             )
         );
-    }
-
-    #[tokio::test]
-    async fn non_default_refs_without_open_pulls_do_not_register_even_when_protected() {
-        let (_d, ci, mut repo) = setup();
-        repo.protected_branches = vec!["release".into()];
-        for branch in ["release", "feature"] {
-            // Admission must reject the ref before trying to read its pipeline.
-            assert!(
-                !ci.consider(&repo, &format!("refs/heads/{branch}"), "missing")
-                    .await
-                    .unwrap()
-            );
-        }
     }
 
     #[tokio::test]

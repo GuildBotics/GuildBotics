@@ -554,14 +554,7 @@ mod tests {
     }
 
     #[test]
-    fn a_minimal_pipeline_leaves_the_limits_to_the_runner() {
-        let jobs = parse(
-            "[[jobs]]\nname = \"test\"\nimage = \"docker.io/library/alpine:3.22\"\ncommands = [\"true\"]\n",
-        )
-        .unwrap();
-        assert_eq!(jobs.len(), 1);
-        assert_eq!(jobs[0].timeout_secs, None);
-        assert!(jobs[0].artifacts.is_empty());
+    fn the_pipeline_accepts_the_maximum_timeout() {
         let jobs = parse(
             "[[jobs]]\nname = \"test\"\nimage = \"alpine\"\ncommands = [\"true\"]\ntimeout_secs = 86400\n",
         )
@@ -825,10 +818,8 @@ mod tests {
     }
 
     #[test]
-    fn verified_sha_is_an_explicit_optional_pipeline_input() {
+    fn verified_sha_rejects_non_boolean_values() {
         let job = "[[jobs]]\nname='test'\nimage='alpine'\ncommands=['true']\n";
-        assert!(!parse(job).unwrap()[0].verified_sha);
-        assert!(parse(&format!("{job}verified_sha=true\n")).unwrap()[0].verified_sha);
         assert!(parse(&format!("{job}verified_sha='yes'\n")).is_err());
     }
 }

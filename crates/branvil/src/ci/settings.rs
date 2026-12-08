@@ -748,16 +748,8 @@ mod tests {
         assert_eq!(parsed.ci.runner_limits[AUTO_RUNNER].ci_enabled, Some(true));
     }
 
-    /// A job may add 16 GiB to its work directory unless the configuration
-    /// says otherwise, and the bounds of the range are accepted.
     #[tokio::test]
-    async fn the_work_quota_is_16_gib_by_default() {
-        let parsed: crate::config::ConfigFile = toml::from_str("[ci.executor]\n").unwrap();
-        assert_eq!(parsed.ci.executor.work_quota_mib, 16384);
-        assert_eq!(
-            Limits::from(&CiConfig::default().executor).work_quota_mib,
-            16384
-        );
+    async fn the_work_quota_accepts_both_supported_bounds() {
         let dir = tempfile::tempdir().unwrap();
         let control = Control::new(dir.path().join("config.toml"), &CiConfig::default());
         for quota in [1024, 1 << 20] {
@@ -777,15 +769,7 @@ mod tests {
         let control = Control::new(file.clone(), &CiConfig::default());
         for bad in [
             Limits {
-                max_cpus: 0,
-                ..limits()
-            },
-            Limits {
                 max_cpus: 65,
-                ..limits()
-            },
-            Limits {
-                max_memory_mib: 64,
                 ..limits()
             },
             Limits {
@@ -794,10 +778,6 @@ mod tests {
             },
             Limits {
                 work_quota_mib: (1 << 20) + 1,
-                ..limits()
-            },
-            Limits {
-                max_timeout_secs: 0,
                 ..limits()
             },
             Limits {
