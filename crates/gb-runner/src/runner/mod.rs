@@ -771,11 +771,6 @@ impl Runner {
         self
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn test_cache(&self) -> &workspace::Cache {
-        &self.cache
-    }
-
     /// Sweeps leftovers, then claims attempts and runs up to `max_jobs` of
     /// them at once, until its token is refused. It claims only when it can
     /// start the job, so waiting attempts stay queued in the service; with
@@ -1604,7 +1599,7 @@ async fn upload_log(api: Api, c: Claim, mut rx: mpsc::Receiver<Vec<u8>>) -> Vec<
 }
 
 /// Environment supplied to a job, including only its declared inputs.
-pub fn job_environment(c: &Claim) -> Vec<(String, String)> {
+fn job_environment(c: &Claim) -> Vec<(String, String)> {
     let mut env = vec![
         ("CI".to_string(), "true".to_string()),
         ("GB_CI_REPOSITORY".to_string(), c.repo.clone()),

@@ -14,6 +14,47 @@ fn text(out: &std::process::Output) -> String {
     )
 }
 
+#[test]
+fn runner_doctor_distinguishes_a_missing_runtime_from_an_old_installation() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("runtime");
+    let configured_home = toml::Value::String(home.to_str().unwrap().to_owned());
+    let work = toml::Value::String(dir.path().join("work").to_str().unwrap().to_owned());
+    std::fs::write(
+        dir.path().join("config.toml"),
+        format!("[ci.microsandbox]\nhome = {configured_home}\n[ci.executor]\nwork_dir = {work}\n"),
+    )
+    .unwrap();
+    let doctor = || {
+        branvil_command()
+            .args(["runner", "doctor"])
+            .env("GUILDBOTICS_CODE_HOST_DATA_DIR", dir.path())
+            .env("GUILDBOTICS_RUNNER_URL", "http://127.0.0.1:9")
+            .env_remove("GUILDBOTICS_TEST_VM_DATA")
+            .env_remove("GUILDBOTICS_RUNNER_TOKEN")
+            .output()
+            .unwrap()
+    };
+    let missing = doctor();
+    assert_eq!(missing.status.code(), Some(1), "{}", text(&missing));
+    assert!(text(&missing).contains("microVM runtime is missing"));
+
+    let (executable, firmware) = if cfg!(target_os = "macos") {
+        ("bin/msb", "lib/libkrunfw.5.dylib")
+    } else {
+        ("bin/msb", "lib/libkrunfw.so.5.6.1")
+    };
+    for file in [executable, firmware] {
+        let path = home.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, []).unwrap();
+    }
+    std::fs::write(home.join("version"), "old-runtime").unwrap();
+    let outdated = doctor();
+    assert_eq!(outdated.status.code(), Some(1), "{}", text(&outdated));
+    assert!(text(&outdated).contains("is version \"old-runtime\", expected"));
+}
+
 #[tokio::test]
 async fn maintenance_refuses_a_running_service_and_the_runner_needs_its_own_token() {
     let mut w = World::new().await;

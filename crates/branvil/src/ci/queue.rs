@@ -1397,6 +1397,7 @@ pub fn branch_left(
 pub struct Claimed {
     pub attempt: Attempt,
     pub lease: String,
+    pub expires_at: String,
     pub reuse: Option<Reuse>,
 }
 
@@ -2259,10 +2260,11 @@ fn claim_selected(
 ) -> AppResult<Claimed> {
     let old = get_attempt(w, &a.id)?.unwrap();
     let lease = format!("bvl_{}", util::random_secret::<24>());
+    let expires_at = later(now, lease_secs);
     a.status = "in_progress".into();
     a.wait_for_runner = false;
     a.lease_hash = Some(lease_hash(&lease));
-    a.lease_expires_at = Some(later(now, lease_secs));
+    a.lease_expires_at = Some(expires_at.clone());
     a.runner = Some(runner.to_string());
     a.allocation = allocation;
     a.started_at = Some(now.to_string());
@@ -2270,6 +2272,7 @@ fn claim_selected(
     Ok(Claimed {
         attempt: a,
         lease,
+        expires_at,
         reuse,
     })
 }

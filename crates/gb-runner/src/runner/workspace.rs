@@ -542,14 +542,6 @@ impl Cache {
         Ok(())
     }
 
-    /// Hard-link a published raw backing image into the attempt directory.
-    /// The caller must open the image only for reading.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn restore(&self, key: &str, into: &Path) -> io::Result<Option<u64>> {
-        let _reading = self.lock.read().unwrap_or_else(|e| e.into_inner());
-        restore_entry(&self.root.join(key), into)
-    }
-
     /// Hard-link the exact published image, or the newest compatible one.
     /// The link survives eviction once the read lock has been released.
     /// Returns the generation's key and the bytes of cached data it holds.
@@ -1049,6 +1041,11 @@ mod tests {
     }
 
     impl Cache {
+        fn restore(&self, key: &str, into: &Path) -> io::Result<Option<u64>> {
+            let _reading = self.lock.read().unwrap_or_else(|e| e.into_inner());
+            restore_entry(&self.root.join(key), into)
+        }
+
         /// A save of `image` whose file system holds what the file takes.
         fn save_taken(
             &self,
