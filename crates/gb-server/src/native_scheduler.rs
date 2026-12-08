@@ -138,12 +138,13 @@ impl crate::scheduler::Engine for Engine {
             if self.runtime.draining.is_cancelled() {
                 return false;
             }
-            let dispatcher = &self.runtime.dispatcher;
-            let refusal = dispatcher
-                .driver
-                .refusal(dispatcher)
-                .await
-                .map(|s| crate::commands::say(s, &self.runtime.language));
+            let refusal = gb_environment::device::read(
+                &self.runtime.dispatcher.host,
+                &self.runtime.dispatcher.workspace,
+            )
+            .await
+            .refusal
+            .map(|s| crate::commands::say(s, &self.runtime.language));
             self.environment_ready(refusal)
         })
     }

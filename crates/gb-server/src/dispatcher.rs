@@ -175,23 +175,9 @@ pub trait Driver: Send + Sync {
         command: Command,
         cancelled: &'a CancellationToken,
     ) -> crate::service::Pending<'a, Result<CommandReply, DispatchFailure>>;
-    /// Why this machine cannot run members now; autonomous work waits for it.
-    fn refusal<'a>(&'a self, _: &'a Dispatcher) -> crate::service::Pending<'a, Option<Sentence>> {
-        Box::pin(async { None })
-    }
 }
 pub struct MicroVm;
 impl Driver for MicroVm {
-    fn refusal<'a>(
-        &'a self,
-        dispatcher: &'a Dispatcher,
-    ) -> crate::service::Pending<'a, Option<Sentence>> {
-        Box::pin(async {
-            gb_environment::device::read(&dispatcher.host, &dispatcher.workspace)
-                .await
-                .refusal
-        })
-    }
     fn execute<'a>(
         &'a self,
         dispatcher: &'a Dispatcher,

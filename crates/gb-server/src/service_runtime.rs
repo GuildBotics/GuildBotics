@@ -730,21 +730,6 @@ fn wakes_patrol(notice: &branvil::events::Notice) -> bool {
 mod tests {
     use super::*;
 
-    /// A machine that can run members: with no ready ticket, a patrol ends
-    /// without running one.
-    struct Ready;
-    impl crate::dispatcher::Driver for Ready {
-        fn execute<'a>(
-            &'a self,
-            _: &'a crate::dispatcher::Dispatcher,
-            _: gb_environment::Command,
-            _: &'a CancellationToken,
-        ) -> Pending<'a, Result<gb_wire::CommandReply, crate::dispatcher::DispatchFailure>>
-        {
-            unreachable!("no ticket is ready")
-        }
-    }
-
     #[tokio::test]
     async fn http_counts_current_scoped_tickets_with_the_running_workers_limit() {
         use axum::{
@@ -976,7 +961,11 @@ mod tests {
             max_consecutive_errors: 1,
             ..Default::default()
         };
-        *native.fixture.as_ref().unwrap().driver.lock().unwrap() = Some(Arc::new(Ready));
+        // A machine ready to run members: with no ready ticket, no command runs.
+        let _ready = gb_environment::runtime::double::install(
+            &native.data,
+            Arc::new(|_| unreachable!("no ticket is ready")),
+        );
         let (mut worker, members) = NativeWorker::assemble(
             &native,
             host,
@@ -1433,7 +1422,11 @@ mod tests {
             package: native.package.clone(),
             identity_root: native.identity_root.clone(),
         });
-        *native.fixture.as_ref().unwrap().driver.lock().unwrap() = Some(Arc::new(Ready));
+        // A machine ready to run members: with no ready ticket, no command runs.
+        let _ready = gb_environment::runtime::double::install(
+            &native.data,
+            Arc::new(|_| unreachable!("no ticket is ready")),
+        );
         let controller = Controller::new(native.clone(), host.clone());
         let (mut worker, _) = NativeWorker::assemble(
             &native,

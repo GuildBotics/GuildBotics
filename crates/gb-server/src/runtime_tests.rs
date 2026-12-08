@@ -26,8 +26,6 @@ type Steps = Box<dyn Fn(&gb_environment::Command) -> MemberSteps + Send + Sync>;
 struct Turn {
     native: Native,
     steps: Steps,
-    /// Why the machine cannot run members now, while it cannot.
-    refusal: Mutex<Option<String>>,
     /// Runs wait until the host cancels or interrupts them, as a long turn does.
     hold: std::sync::atomic::AtomicBool,
     /// How the next run ends instead of running its steps.
@@ -36,13 +34,6 @@ struct Turn {
     ran: Mutex<Vec<(String, String, String)>>,
 }
 impl crate::dispatcher::Driver for Turn {
-    fn refusal<'a>(
-        &'a self,
-        _: &'a crate::dispatcher::Dispatcher,
-    ) -> crate::service::Pending<'a, Option<gb_environment::Sentence>> {
-        let refusal = self.refusal.lock().unwrap().clone();
-        Box::pin(async move { refusal.map(gb_environment::Sentence::Text) })
-    }
     fn execute<'a>(
         &'a self,
         _: &'a crate::dispatcher::Dispatcher,
@@ -114,6 +105,8 @@ fn steps(list: &[(&[&str], &str)]) -> MemberSteps {
 
 struct Entry {
     _root: tempfile::TempDir,
+    /// What makes the machine ready to run members, while it is.
+    machine: Mutex<Option<gb_environment::runtime::double::Installed>>,
     api: Arc<crate::api::Api>,
     native: Native,
     turn: Arc<Turn>,
@@ -131,7 +124,6 @@ impl Entry {
         let turn = Arc::new(Turn {
             native: native.clone(),
             steps: Box::new(steps),
-            refusal: Default::default(),
             hold: Default::default(),
             failure: Default::default(),
             ran: Default::default(),
@@ -159,14 +151,29 @@ impl Entry {
             .unwrap()
             .trim()
             .to_owned();
-        Self {
+        let entry = Self {
+            machine: Mutex::default(),
             app: crate::api::router(api.clone()),
             api,
             _root: root,
             native,
             turn,
             token,
-        }
+        };
+        entry.ready();
+        entry
+    }
+    /// Makes the machine ready; the member turn, not a microVM, runs commands.
+    fn ready(&self) {
+        self.stand_in(Arc::new(|_| unreachable!("the member turn runs commands")));
+    }
+    fn stand_in(&self, run: gb_environment::runtime::double::Run) {
+        let mut machine = self.machine.lock().unwrap();
+        machine.take();
+        *machine = Some(gb_environment::runtime::double::install(
+            &self.native.data,
+            run,
+        ));
     }
     async fn call(&self, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
         let request = axum::http::Request::builder()
@@ -554,7 +561,8 @@ async fn an_unavailable_environment_defers_the_patrol_without_failing_until_it_r
         },
         ticket_turn,
     );
-    *entry.turn.refusal.lock().unwrap() = Some("The microVM runtime is not installed.".into());
+    // Without its runtime, the machine refuses to run members.
+    entry.machine.lock().unwrap().take();
     ready_ticket(&entry, "Waiting").await;
     entry.call("POST", "/scheduler/start", json!({})).await;
     let cycles = || async {
@@ -567,7 +575,7 @@ async fn an_unavailable_environment_defers_the_patrol_without_failing_until_it_r
     assert_eq!(deferred["cycle_failure_count"], 0);
     assert_eq!(deferred["running"], true);
     assert!(entry.turn.ran.lock().unwrap().is_empty());
-    *entry.turn.refusal.lock().unwrap() = None;
+    entry.ready();
     until(|| entry.turn.ran.lock().unwrap().len() == 1).await;
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
@@ -897,10 +905,7 @@ async fn a_routine_command_runs_as_the_member_and_is_recorded_under_its_slot() {
 /// Stands in for the microVM of the entry's machine: the guest reads the
 /// command it is started with and runs `steps` through the host window, as
 /// the real guest's member CLI does.
-fn guest(
-    entry: &Entry,
-    steps: fn(&Value) -> MemberSteps,
-) -> gb_environment::runtime::double::Installed {
+fn guest(entry: &Entry, steps: fn(&Value) -> MemberSteps) {
     *entry
         .native
         .fixture
@@ -909,32 +914,29 @@ fn guest(
         .driver
         .lock()
         .unwrap() = None;
-    gb_environment::runtime::double::install(
-        &entry.native.data,
-        Arc::new(move |guest| {
-            Box::pin(async move {
-                let env: std::collections::BTreeMap<_, _> = guest.env.into_iter().collect();
-                let window =
-                    env["GUILDBOTICS_HOST_URL"].replace("host.microsandbox.internal", "127.0.0.1");
-                let command: Value = serde_json::from_str(&env["GUILDBOTICS_COMMAND"]).unwrap();
-                let client = reqwest::Client::new();
-                for (arguments, stdin) in steps(&command) {
-                    let answer: Value = client
-                        .post(format!("{window}/member"))
-                        .bearer_auth(&env["GUILDBOTICS_HOST_TOKEN"])
-                        .json(&json!({"arguments":arguments,"stdin":stdin}))
-                        .send()
-                        .await
-                        .unwrap()
-                        .json()
-                        .await
-                        .unwrap();
-                    assert_eq!(answer["result"]["exit_code"], 0, "{arguments:?}: {answer}");
-                }
-                Ok(gb_wire::CommandReply::default())
-            })
-        }),
-    )
+    entry.stand_in(Arc::new(move |guest| {
+        Box::pin(async move {
+            let env: std::collections::BTreeMap<_, _> = guest.env.into_iter().collect();
+            let window =
+                env["GUILDBOTICS_HOST_URL"].replace("host.microsandbox.internal", "127.0.0.1");
+            let command: Value = serde_json::from_str(&env["GUILDBOTICS_COMMAND"]).unwrap();
+            let client = reqwest::Client::new();
+            for (arguments, stdin) in steps(&command) {
+                let answer: Value = client
+                    .post(format!("{window}/member"))
+                    .bearer_auth(&env["GUILDBOTICS_HOST_TOKEN"])
+                    .json(&json!({"arguments":arguments,"stdin":stdin}))
+                    .send()
+                    .await
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                assert_eq!(answer["result"]["exit_code"], 0, "{arguments:?}: {answer}");
+            }
+            Ok(gb_wire::CommandReply::default())
+        })
+    }));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -947,7 +949,7 @@ async fn a_patrol_run_in_the_microvm_reaches_the_member_window_and_records_its_c
         },
         ticket_turn,
     );
-    let _guest = guest(&entry, |command| {
+    guest(&entry, |command| {
         let url = command["work_identity"].as_str().unwrap();
         steps(&[
             (
