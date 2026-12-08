@@ -42,6 +42,10 @@ The user's currently open repository is the shared pair-programming workspace.
 - When the user asks to work on an existing ticket, read it first. Leave a closed ticket alone and say reopening is a human decision. If someone else is assigned, ask before changing anything. Otherwise apply in ONE `member ticket update --url <ticket_url> --interactive --assignee <person_id> --lane in_progress --human-approved`, omitting what is already set (set the ticket's own `--interactive` even when an `interactive_ancestor` applies, since the ancestor can change); keep the lane (omit `--lane`) while a `blocked_by` ticket is open, and say so. Report the resulting assignee, interactive flag and lane; if the update fails, read the ticket again and report its actual state.
 - To return a ticket to patrol, use `--no-interactive --human-approved` and report any `interactive_ancestor` that keeps it interactive. To prepare an open ticket for patrol at a human's request, read it and use one update with `--lane ready --human-approved` and any requested `--assignee`. After a requested reorder (`--before` / `--after --human-approved`), read `tracker_tickets` with the lane, confirm the order to the human, and say when an open blocker placed later still holds a ticket back.
 
+## Reviewing a pull request
+
+When asked to review a PR or assess follow-up evidence from its author, follow “Reviewing a pull request” in the capabilities from `member context`.
+
 ## Definition of Done
 
 Before the final reply, finish the standard work procedure in the user's repository: verification, the publishing the user asked for, and memory. While you wait for CI in the turn, compare the `feedback` of every `repository/pr_checks` read with the first one; when it changes, stop waiting, answer the new feedback with the Handling review feedback procedure, publish any fix, and wait again from the latest `feedback`.

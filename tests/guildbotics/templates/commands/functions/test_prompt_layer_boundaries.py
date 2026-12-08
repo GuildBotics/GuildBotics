@@ -457,20 +457,20 @@ def test_review_verdict_finishes_done_and_waits_use_the_public_roster():
             assert "person_id" in line
 
 
-def test_reviewer_runs_only_its_own_checks_and_not_the_ci_again():
-    for language, own, ci in (
-        (
-            "en",
-            "breaking the changed behavior on purpose",
-            "do not rerun what the repository's CI runs",
-        ),
-        ("ja", "わざと壊してテストが落ちることの確認", "リポジトリの CI が流す検査"),
-    ):
+def test_review_procedure_is_shared_by_workflow_and_interactive_mode():
+    heading = "Reviewing a pull request"
+    procedure = capability_reference_text().split(f"#### {heading}\n", 1)[1]
+    procedure = procedure.split("\n#### ", 1)[0]
+    assert "Leave CI jobs to CI and proceed while they run." in procedure
+
+    entrypoints = [load_markdown_with_frontmatter(SKILL_PATH)["body"]]
+    for language in ("en", "ja"):
         body = _prompt_body("handle_ticket", language)
-        reviewer = next(line for line in body.splitlines() if line.startswith("7. "))
-        assert own in reviewer, language
-        assert ci in reviewer, language
-        assert "relevant checks" not in reviewer and "関連する検査" not in reviewer
+        entrypoints.append(body.split("\n7. ", 1)[1].split("\n8. ", 1)[0])
+    for entrypoint in entrypoints:
+        assert f"“{heading}”" in entrypoint or f"「{heading}」" in entrypoint
+        assert "pr review --event" not in entrypoint
+        assert "include_diff=true" not in entrypoint
 
 
 def test_issue_comment_contract_not_in_chat_prompt():
