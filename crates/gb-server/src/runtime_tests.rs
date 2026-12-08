@@ -774,6 +774,39 @@ async fn a_routine_command_runs_as_the_member_and_is_recorded_under_its_slot() {
         .await;
 }
 
+/// A routine command line naming the ticket workflow picks the member's
+/// ready ticket and works on it, as the patrol does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_routine_ticket_workflow_command_works_on_a_ready_ticket() {
+    let entry = Entry::new(crate::service_settings::Settings {
+        scheduled: false,
+        event_queue: false,
+        ..Default::default()
+    });
+    std::fs::write(
+        entry
+            .workspace()
+            .join(".guildbotics/config/team/members/aiko/member.yml"),
+        json!({"is_active":true,"routine_commands":["workflows/ticket_driven_workflow --quick"]})
+            .to_string(),
+    )
+    .unwrap();
+    guest(&entry, ticket_steps);
+    let ticket = ready_ticket(&entry, "Fix login").await;
+    entry.call("POST", "/scheduler/start", json!({})).await;
+    until(|| runs(&entry) == 1).await;
+    let run_id = RunStore::open(entry.workspace()).records().unwrap()[0]
+        .run_id
+        .clone();
+    let record = finished(&entry, &run_id).await;
+    assert_eq!(record.status, RunState::Succeeded);
+    assert_eq!(record.source, "routine");
+    assert_eq!(record.result.unwrap().subject_url, ticket);
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
+}
+
 /// A member whose work fails as many times in a row as the settings allow
 /// stops taking work, and the status shows it gone with its failures.
 #[tokio::test(flavor = "multi_thread")]
