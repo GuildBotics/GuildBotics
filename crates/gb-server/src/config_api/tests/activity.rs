@@ -297,7 +297,10 @@ async fn service_source_combinations_publish_transitions_once_and_stop_keeps_htt
 #[tokio::test]
 async fn app_consent_requires_owner_or_session_csrf_and_uses_public_pkce_exchange() {
     let f = fixture();
-    let form = json!({"client":"Example CLI","redirect_uri":"http://127.0.0.1:12345/callback","state":"state","code_challenge":loopback_auth::b64(&loopback_auth::sha256(b"test-verifier"))});
+    let verifier = "a".repeat(43);
+    let redirect_uri = "http://127.0.0.1:12345/callback";
+    let challenge = loopback_auth::b64(&loopback_auth::sha256(verifier.as_bytes()));
+    let form = json!({"client":"Example CLI","redirect_uri":redirect_uri,"state":"state","code_challenge":challenge});
     let request = Request::builder()
         .method("POST")
         .uri("/-/guildbotics/api/apps/authorizations")
@@ -306,8 +309,30 @@ async fn app_consent_requires_owner_or_session_csrf_and_uses_public_pkce_exchang
         .body(HttpBody::from(form.to_string()))
         .unwrap();
     assert_eq!(f.respond(request).await.status(), StatusCode::UNAUTHORIZED);
-    let (status, _) = f.call("POST", "/apps/authorizations", form.clone()).await;
+    let (status, authorization) = f.call("POST", "/apps/authorizations", form.clone()).await;
     assert_eq!(status, StatusCode::CREATED);
+    let redirect = url::Url::parse(authorization["redirect"].as_str().unwrap()).unwrap();
+    let code = redirect
+        .query_pairs()
+        .find(|(key, _)| key == "code")
+        .unwrap()
+        .1;
+    let exchange = json!({"code":code,"redirect_uri":redirect_uri,"code_verifier":verifier});
+    for (expected, field, value) in [
+        (StatusCode::CREATED, "label", "app:Example CLI"),
+        (StatusCode::BAD_REQUEST, "code", "invalid"),
+    ] {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/-/guildbotics/api/apps/token")
+            .header("host", "127.0.0.1:8765")
+            .header("content-type", "application/json")
+            .body(HttpBody::from(exchange.to_string()))
+            .unwrap();
+        let (status, response) = answer(f.respond(request).await).await;
+        assert_eq!(status, expected);
+        assert_eq!(response[field].as_str(), Some(value));
+    }
     let entry = f.api.auth.entry_link("/");
     let (cookie, csrf) = f
         .api

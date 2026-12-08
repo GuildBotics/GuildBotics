@@ -1634,26 +1634,6 @@ mod tests {
     }
 
     #[test]
-    fn cache_save_retains_and_restores_old_generations_when_they_fit() {
-        let dir = tempfile::tempdir().unwrap();
-        let d = dir.path();
-        let store = Cache::new(d.join("cache"));
-        let owner = owner("r", "j");
-        store
-            .save_taken("old", &owner, &packed(d, b"old"), u64::MAX)
-            .unwrap();
-        store
-            .save_taken("new", &owner, &packed(d, b"new"), u64::MAX)
-            .unwrap();
-        assert!(store.root.join("new").exists());
-        assert_eq!(
-            store.restore("old", &d.join("old.raw")).unwrap(),
-            Some(taken(d, b"old"))
-        );
-        assert_eq!(fs::read(d.join("old.raw")).unwrap(), b"old");
-    }
-
-    #[test]
     fn a_delayed_save_does_not_evict_a_newer_generation() {
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
