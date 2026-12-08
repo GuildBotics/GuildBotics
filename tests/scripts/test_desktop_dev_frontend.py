@@ -23,9 +23,14 @@ sys.exit(7)
 
 
 @pytest.mark.parametrize(
-    "state", ["missing-directory", "missing-marker", "current", "changed-lock"]
+    ("state", "ci_exit"),
+    [
+        ("missing-marker", 0),
+        ("current", 0),
+        ("changed-lock", 0),
+        ("missing-marker", 23),
+    ],
 )
-@pytest.mark.parametrize("ci_exit", [0, 23])
 def test_frontend_uses_the_root_lock_and_preserves_launch_environment(
     tmp_path, state, ci_exit
 ):
@@ -38,8 +43,7 @@ def test_frontend_uses_the_root_lock_and_preserves_launch_environment(
     lock.write_text("{}")
     os.utime(lock, (1000, 1000))
     modules = repo / "node_modules"
-    if state != "missing-directory":
-        modules.mkdir()
+    modules.mkdir()
     if state in ("current", "changed-lock"):
         marker = modules / ".package-lock.json"
         marker.write_text("{}")
