@@ -291,44 +291,6 @@ async fn until(mut done: impl FnMut() -> bool) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_started_service_patrols_a_ready_ticket_and_records_its_run() {
-    let entry = Entry::new(
-        crate::service_settings::Settings {
-            scheduled: false,
-            event_queue: false,
-            ..Default::default()
-        },
-        ticket_turn,
-    );
-    let ticket = ready_ticket(&entry, "Fix login").await;
-    let (status, started) = entry.call("POST", "/scheduler/start", json!({})).await;
-    assert_eq!(status, StatusCode::OK, "{started}");
-    until(|| !entry.turn.ran.lock().unwrap().is_empty()).await;
-    let (name, person, run_id) = entry.turn.ran.lock().unwrap()[0].clone();
-    assert_eq!(name, "workflows/ticket_driven_workflow");
-    assert_eq!(person, "aiko");
-    until(|| {
-        RunStore::open(entry.workspace())
-            .read(&run_id)
-            .unwrap()
-            .is_some_and(|record| record.status != RunState::Running)
-    })
-    .await;
-    let record = RunStore::open(entry.workspace())
-        .read(&run_id)
-        .unwrap()
-        .unwrap();
-    assert_eq!(record.source, "routine");
-    assert_eq!(record.member_id, "aiko");
-    assert_eq!(record.work_identity.unwrap()["ticket_url"], ticket.as_str());
-    let (status, stopped) = entry
-        .call("POST", "/scheduler/stop", json!({"force":false}))
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(stopped["scheduler"]["running"], false);
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_mention_in_a_subscribed_channel_gets_the_members_reply_in_its_thread() {
     let entry = Entry::new(
         crate::service_settings::Settings {
@@ -994,6 +956,9 @@ async fn a_patrol_run_in_the_microvm_reaches_the_member_window_and_records_its_c
         .remove(0);
     assert_eq!(record.status, RunState::Succeeded);
     assert_eq!(record.safe_summary, "Done.");
+    assert_eq!(record.source, "routine");
+    assert_eq!(record.member_id, "aiko");
+    assert_eq!(record.work_identity.unwrap()["ticket_url"], ticket.as_str());
     assert_eq!(record.result.unwrap().subject_url, ticket);
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
