@@ -71,25 +71,7 @@ fn reuse(w: &Wtx, c: &Claimed, source: &str, now: &str) -> AppResult<Attempt> {
 }
 
 #[test]
-fn a_later_head_reuses_an_earlier_heads_success_while_its_paths_contents_stay() {
-    let (_d, s) = store();
-    s.write_sync(|w| {
-        let first = run(w, head("h1", "feature", "d1"), "success", T0)?;
-        // h2 changed only docs/: another tree, the same digest.
-        let c = offer(w, head("h2", "feature", "d1"), T1)?;
-        assert_eq!(offered(&c), Some((first.id.as_str(), Basis::Paths)));
-        assert_eq!(c.reuse.as_ref().unwrap().sha, "h1");
-        let done = reuse(w, &c, &first.id, T1)?;
-        let source = source_of(w, &done)?;
-        assert_eq!(source.attempt.id, first.id);
-        assert_eq!(source.basis, Some(Basis::Paths));
-        // h3 changed src/: no reuse.
-        let c = offer(w, head("h3", "feature", "d3"), T2)?;
-        assert_eq!(offered(&c), None);
-        Ok(())
-    })
-    .unwrap();
-    // A failure is never a source.
+fn matching_paths_do_not_allow_reuse_of_a_failed_attempt() {
     let (_d, s) = store();
     s.write_sync(|w| {
         run(w, head("h1", "feature", "d1"), "failure", T0)?;

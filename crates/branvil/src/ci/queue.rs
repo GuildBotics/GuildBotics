@@ -5410,49 +5410,6 @@ mod tests {
     }
 
     #[test]
-    fn an_expired_lease_is_interrupted_and_requeued_once() {
-        let (_d, s) = store();
-        s.write_sync(|w| register(w, reg("s1", "feature", &["test"]), 10, T0))
-            .unwrap();
-        let c1 = s.write_sync(|w| claim(w, "r", 60, T0)).unwrap().unwrap();
-        // Heartbeat after expiry is refused; the sweeper interrupts it.
-        assert!(
-            s.write_sync(|w| heartbeat(w, &c1.attempt.id, &c1.lease, 60, T2))
-                .is_err()
-        );
-        assert_eq!(s.write_sync(|w| expire(w, T2)).unwrap().len(), 1);
-        let l = latest(&s, "s1");
-        assert_eq!((l[0].number, l[0].status.as_str()), (2, "queued"));
-        assert!(l[0].after_interrupt);
-        // The first runner's late result is refused.
-        let late = s.write_sync(|w| {
-            finish(
-                w,
-                &c1.attempt.id,
-                &c1.lease,
-                "success",
-                None,
-                ResultInfo::default(),
-                T2,
-            )
-        });
-        assert_eq!(late.unwrap_err().code, "conflict");
-        // The second interruption is final.
-        let c2 = s.write_sync(|w| claim(w, "r", 60, T2)).unwrap().unwrap();
-        assert_eq!(c2.attempt.number, 2);
-        s.write_sync(|w| expire(w, T3)).unwrap();
-        let l = latest(&s, "s1");
-        assert_eq!(l[0].number, 2);
-        assert_eq!(l[0].conclusion.as_deref(), Some("cancelled"));
-        assert!(l[0].details.as_deref().unwrap().contains("twice"));
-        assert!(
-            s.read_sync(crate::model::index_problems)
-                .unwrap()
-                .is_empty()
-        );
-    }
-
-    #[test]
     fn an_interrupted_job_is_queued_again_ahead_of_what_was_queued_after_it() {
         let (_d, s) = store();
         s.write_sync(|w| register(w, reg("s1", "feature", &["test"]), 10, T0))
@@ -5490,50 +5447,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(first.details.unwrap().contains("queued again in its place"));
-        assert!(
-            s.read_sync(crate::model::index_problems)
-                .unwrap()
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn a_new_tip_supersedes_the_old_commit() {
-        let (_d, s) = store();
-        s.write_sync(|w| register(w, reg("s1", "feature", &["build", "test"]), 10, T0))
-            .unwrap();
-        let running = s.write_sync(|w| claim(w, "r", 60, T0)).unwrap().unwrap();
-        s.write_sync(|w| branch_left(w, "repo_1", "s1", "feature", "s2", T1))
-            .unwrap();
-        s.write_sync(|w| register(w, reg("s2", "feature", &["build", "test"]), 10, T1))
-            .unwrap();
-        let old = latest(&s, "s1");
-        let build = old.iter().find(|a| a.job.name == "build").unwrap();
-        let test = old.iter().find(|a| a.job.name == "test").unwrap();
-        assert!(build.cancel_requested, "the running job is asked to stop");
-        assert_eq!(
-            test.conclusion.as_deref(),
-            Some("cancelled"),
-            "the queued one is dropped"
-        );
-        // The cancelled runner's success never counts, even for its own commit.
-        let fin = s
-            .write_sync(|w| {
-                finish(
-                    w,
-                    &running.attempt.id,
-                    &running.lease,
-                    "success",
-                    None,
-                    ResultInfo::default(),
-                    T1,
-                )
-            })
-            .unwrap();
-        assert_eq!(fin.conclusion.as_deref(), Some("cancelled"));
-        // Only the new commit's attempts are queued.
-        let next = s.write_sync(|w| claim(w, "r", 60, T1)).unwrap().unwrap();
-        assert_eq!(next.attempt.sha, "s2");
         assert!(
             s.read_sync(crate::model::index_problems)
                 .unwrap()

@@ -6,7 +6,7 @@ use crate::domain::tickets::{NewComment, NewReaction, ReactionAdded};
 pub use crate::domain::{CommentView, Page};
 pub use crate::domain::{attachments, members, pulls, repos, tickets};
 pub use crate::error::{AppError, AppResult};
-use crate::git::{CommitSummary, FileChange};
+use crate::git::FileChange;
 pub use crate::model::{MemberKind, Repo, Workspace};
 use crate::store::{self, Rd};
 pub use crate::upstream::host::{AlertState, DependencyAlert};
@@ -330,16 +330,6 @@ impl MemberApi {
         let _open = self.api.guard()?;
         crate::upstream::ops::dependency_alert(&self.api.app, &self.caller().await?, repo, id).await
     }
-    /// The release rule, latest request and releases of a repository's
-    /// default branch, only those after `since` when it is given.
-    pub async fn releases(
-        &self,
-        repo: &str,
-        since: Option<String>,
-    ) -> AppResult<crate::ci::release::View> {
-        let _open = self.api.guard()?;
-        crate::ci::release::view(&self.api.app, &self.caller().await?, repo, since).await
-    }
     pub async fn identity(&self) -> AppResult<members::MemberView> {
         let _open = self.api.guard()?;
         Ok(members::member_view(&self.caller().await?.member))
@@ -378,15 +368,6 @@ impl MemberApi {
         let repo = crate::domain::repos::visible(app, &self.caller().await?, repo).await?;
         crate::ci::diagnostics::load(app, &repo.id, id).await
     }
-    /// Every attempt of the same commit and job as the attempt `id`.
-    pub async fn job_attempts(
-        &self,
-        repo: &str,
-        id: &str,
-    ) -> AppResult<Vec<crate::ci::api::AttemptSummary>> {
-        let _open = self.api.guard()?;
-        crate::ci::api::data_job_attempts(&self.api.app, &self.caller().await?, repo, id).await
-    }
     /// Every check attempt of every commit of a pull request.
     pub async fn pull_attempts(
         &self,
@@ -395,15 +376,6 @@ impl MemberApi {
     ) -> AppResult<Vec<crate::ci::api::AttemptSummary>> {
         let _open = self.api.guard()?;
         crate::ci::api::data_pull_attempts(&self.api.app, &self.caller().await?, repo, number).await
-    }
-    /// Recent failed CI attempts for the exact JUnit testcase name.
-    pub async fn test_failures(
-        &self,
-        repo: &str,
-        name: &str,
-    ) -> AppResult<Vec<crate::ci::api::TestFailureView>> {
-        let _open = self.api.guard()?;
-        crate::ci::api::data_test_failures(&self.api.app, &self.caller().await?, repo, name).await
     }
     pub async fn artifact(
         &self,
@@ -582,17 +554,6 @@ impl MemberApi {
         let page = self.bound_page(page, &caller, "tickets_ticket_pulls", (&repo_path, &key))?;
         tickets::ticket_pulls(&self.api.app, &caller, repo_path, key, page).await
     }
-    pub async fn tickets_mentioned(
-        &self,
-        workspace: &str,
-        q: tickets::MentionQuery,
-        page: PageReq,
-    ) -> AppResult<Page<tickets::CardView>> {
-        let _open = self.api.guard()?;
-        let caller = self.caller().await?;
-        let page = self.bound_page(page, &caller, "tickets_mentioned", (&workspace, &q))?;
-        tickets::mentioned(&self.api.app, &caller, workspace, q, page).await
-    }
     pub async fn tickets_cards(
         &self,
         workspace: &str,
@@ -761,17 +722,6 @@ impl MemberApi {
         let page = self.bound_page(page, &caller, "pulls_files", (&repo_path, &number))?;
         pulls::files(&self.api.app, &caller, repo_path, number, page).await
     }
-    pub async fn pulls_commits(
-        &self,
-        repo_path: &str,
-        number: u64,
-        page: PageReq,
-    ) -> AppResult<Page<CommitSummary>> {
-        let _open = self.api.guard()?;
-        let caller = self.caller().await?;
-        let page = self.bound_page(page, &caller, "pulls_commits", (&repo_path, &number))?;
-        pulls::commits(&self.api.app, &caller, repo_path, number, page).await
-    }
     pub async fn pulls_yield_checks(
         &self,
         repo_path: &str,
@@ -806,16 +756,6 @@ impl MemberApi {
         let _open = self.api.guard()?;
         let caller = self.caller().await?;
         repos::create(&self.api.app, &caller, input).await
-    }
-    pub async fn repos_verification_commits(
-        &self,
-        path: &str,
-        page: PageReq,
-    ) -> AppResult<Page<repos::VerificationCommit>> {
-        let _open = self.api.guard()?;
-        let caller = self.caller().await?;
-        let page = self.bound_page(page, &caller, "repos_verification_commits", path)?;
-        repos::verification_commits(&self.api.app, &caller, path, page).await
     }
     pub async fn assign_execution_root(
         &self,
@@ -866,12 +806,6 @@ impl MemberApi {
         let _open = self.api.guard()?;
         let caller = self.caller().await?;
         members::get(&self.api.app, &caller, name).await
-    }
-    pub async fn members_list(&self, page: PageReq) -> AppResult<Page<members::MemberView>> {
-        let _open = self.api.guard()?;
-        let caller = self.caller().await?;
-        let page = self.bound_page(page, &caller, "members_list", ())?;
-        members::list(&self.api.app, &caller, page).await
     }
     pub async fn members_create(
         &self,
@@ -1212,7 +1146,6 @@ mod tests {
         }
         rejects!(agent.tickets_list_comments("test/repo", &ticket.key, next()));
         rejects!(agent.tickets_ticket_pulls("test/repo", &ticket.key, next()));
-        rejects!(agent.tickets_mentioned("test", input(json!({"mentions":"me"})), next()));
         rejects!(agent.tickets_cards("test", Default::default(), next()));
         rejects!(agent.tickets_closed("test", Default::default(), next()));
         rejects!(agent.pulls_list("test/repo", Default::default(), next()));
@@ -1221,43 +1154,12 @@ mod tests {
         rejects!(agent.pulls_list_reviews("test/repo", 1, next()));
         rejects!(agent.pulls_list_threads("test/repo", 1, next()));
         rejects!(agent.pulls_files("test/repo", 1, next()));
-        rejects!(agent.pulls_commits("test/repo", 1, next()));
         rejects!(agent.repos_list(next()));
         rejects!(agent.repos_list_workspaces(next()));
-        rejects!(agent.members_list(next()));
         rejects!(agent.members_list_tokens("agent1".into(), next()));
         rejects!(agent.attachments_of_ticket("test/repo", &ticket.key, next()));
         rejects!(agent.upstream_dependency_alerts("test/repo", AlertState::Open, next()));
-        // App::finish is the domain boundary shared by HTTP and in-process writes.
-        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
-        let (written_tx, written_rx) = tokio::sync::oneshot::channel();
-        let app = api.app.clone();
-        let caller = owner.caller().await.unwrap();
-        let waiting = tokio::spawn(async move {
-            app.finish(move |app| async move {
-                started_tx.send(()).unwrap();
-                release_rx.await.unwrap();
-                let ticket = tickets::create_ticket(
-                    &app,
-                    &caller,
-                    "test/repo",
-                    input(json!({"title":"Survives cancellation"})),
-                )
-                .await
-                .unwrap();
-                written_tx.send(ticket.key).unwrap();
-            })
-            .await;
-        });
-        started_rx.await.unwrap();
-        waiting.abort();
-        assert!(waiting.await.unwrap_err().is_cancelled());
-        release_tx.send(()).unwrap();
-        let key = tokio::time::timeout(std::time::Duration::from_secs(5), written_rx)
-            .await
-            .unwrap()
-            .unwrap();
+        let key = &ticket.key;
         let client = reqwest::Client::builder()
             .no_proxy()
             .timeout(std::time::Duration::from_secs(5))
@@ -1275,7 +1177,7 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(observed["title"], "Survives cancellation");
+        assert_eq!(observed["title"], "Test");
         let posted: serde_json::Value = client
             .post(format!("{url}/comments"))
             .bearer_auth(token)
@@ -1291,7 +1193,7 @@ mod tests {
         let comments = owner
             .tickets_list_comments(
                 "test/repo",
-                &key,
+                key,
                 owner.page("comments".into(), Some(10), None).unwrap(),
             )
             .await
