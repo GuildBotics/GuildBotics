@@ -173,6 +173,17 @@ impl Entry {
     }
     /// Subscribes the member to the local chat's channel C1, starts the
     /// service, and asks the member there; returns the channel's file.
+    /// The member's chat reception state.
+    fn chat_store(&self) -> crate::chat_state::Store {
+        crate::chat_state::Store {
+            workspace: self.workspace().into(),
+            writes: Arc::new(gb_base::shared_writes::SharedWrites::new(
+                self.native.identity_root.clone(),
+                Some(self.native.workspace.clone()),
+            )),
+            limit: 500,
+        }
+    }
     async fn ask_in_local_chat(&self) -> std::path::PathBuf {
         std::fs::write(
             self.workspace()
@@ -682,14 +693,7 @@ async fn a_rate_limited_chat_run_tells_the_thread_and_waits_until_the_limit_rese
     let notice = &lines(&channel)[1];
     assert_eq!(notice["thread_id"], "M1");
     assert_eq!(notice["status"]["reason"], "rate_limited");
-    let store = crate::chat_state::Store {
-        workspace: entry.workspace().into(),
-        writes: Arc::new(gb_base::shared_writes::SharedWrites::new(
-            entry.native.identity_root.clone(),
-            Some(entry.native.workspace.clone()),
-        )),
-        limit: 500,
-    };
+    let store = entry.chat_store();
     // The message stays to be retried when the limit resets.
     until(|| {
         store.pending("local", "aiko", "C1").unwrap()[0]
@@ -719,14 +723,7 @@ async fn a_failed_chat_run_is_retried_later_without_telling_the_thread() {
         })
     }));
     let channel = entry.ask_in_local_chat().await;
-    let store = crate::chat_state::Store {
-        workspace: entry.workspace().into(),
-        writes: Arc::new(gb_base::shared_writes::SharedWrites::new(
-            entry.native.identity_root.clone(),
-            Some(entry.native.workspace.clone()),
-        )),
-        limit: 500,
-    };
+    let store = entry.chat_store();
     let pending = || store.pending("local", "aiko", "C1").unwrap();
     until(|| {
         pending()
@@ -772,6 +769,52 @@ async fn a_routine_command_runs_as_the_member_and_is_recorded_under_its_slot() {
     assert_eq!(record.source, "routine");
     assert_eq!(record.work_kind, "functions/talk_as hello");
     assert_eq!(record.work_identity.unwrap()["slot_kind"], "routine");
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
+}
+
+/// A member whose work fails as many times in a row as the settings allow
+/// stops taking work, and the status shows it gone with its failures.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_that_keeps_failing_stops_after_the_allowed_errors() {
+    let entry = Entry::new(crate::service_settings::Settings {
+        scheduled: false,
+        event_queue: false,
+        max_consecutive_errors: 1,
+        ..Default::default()
+    });
+    std::fs::write(
+        entry
+            .workspace()
+            .join(".guildbotics/config/team/members/aiko/member.yml"),
+        json!({"is_active":true,"routine_commands":["functions/talk_as hello"]}).to_string(),
+    )
+    .unwrap();
+    entry.stand_in(Arc::new(|_| {
+        Box::pin(async {
+            Ok(serde_json::from_value(
+                json!({"failure":{"command":false,"type":"CommandError","message":"broke"}}),
+            )
+            .unwrap())
+        })
+    }));
+    entry.call("POST", "/scheduler/start", json!({})).await;
+    let status = || async {
+        entry.call("GET", "/scheduler/status", Value::Null).await.1["scheduler"].clone()
+    };
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let status = status().await;
+            if status["cycle_failure_count"] == 1 && status["worker_count"] == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(runs(&entry), 1);
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
