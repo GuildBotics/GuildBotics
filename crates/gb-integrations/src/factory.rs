@@ -37,14 +37,10 @@ pub struct ServiceIntegrationFactory<'a> {
     secrets: &'a SecretStore<'a>,
 }
 impl<'a> ServiceIntegrationFactory<'a> {
-    pub fn new(
-        config: IntegrationConfig,
-        secrets: &'a SecretStore<'a>,
-    ) -> Result<Self, ServiceError> {
-        if !secrets.is_identity() || !gb_config::team::valid_person_id(&config.person_id) {
-            return Err(ServiceError::InvalidParameters);
-        }
-        Ok(Self { config, secrets })
+    /// The Hub binds it to a roster member (checked when the team loads)
+    /// and the identity's secret store.
+    pub fn new(config: IntegrationConfig, secrets: &'a SecretStore<'a>) -> Self {
+        Self { config, secrets }
     }
     fn secret(&self, name: &str) -> Result<String, ServiceError> {
         let prefix = gb_config::team::person_secret_prefix(

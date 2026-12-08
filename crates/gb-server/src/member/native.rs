@@ -187,7 +187,7 @@ impl Native {
             &project,
             &public_person,
         );
-        let factory = ServiceIntegrationFactory::new(config.clone(), &secrets)?;
+        let factory = ServiceIntegrationFactory::new(config.clone(), &secrets);
         let workspace_name =
             crate::workspace::execution_name(self.branvil.as_ref(), &self.workspace)?;
         let services = Services {

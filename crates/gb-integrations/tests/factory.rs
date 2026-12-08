@@ -39,20 +39,10 @@ fn config(root: &std::path::Path) -> IntegrationConfig {
     }
 }
 #[test]
-fn factory_refuses_workspace_secrets_and_unknown_providers() {
+fn factory_refuses_unknown_providers() {
     let d = tempfile::tempdir().unwrap();
     let writes = SharedWrites::new(d.path().join("identity"), Some(d.path().join("workspace")));
     let key = FakeKeychain::default();
-    let workspace = SecretStore::new(
-        &writes,
-        Scope::Workspace,
-        DeviceKey {
-            machine_root: d.path().join("machine"),
-            keychain: &key,
-        },
-    )
-    .unwrap();
-    assert!(ServiceIntegrationFactory::new(config(d.path()), &workspace).is_err());
     let identity = SecretStore::new(
         &writes,
         Scope::Identity,
@@ -67,7 +57,7 @@ fn factory_refuses_workspace_secrets_and_unknown_providers() {
         .unwrap();
     let mut c = config(d.path());
     c.chat_provider = "unknown".into();
-    let f = ServiceIntegrationFactory::new(c, &identity).unwrap();
+    let f = ServiceIntegrationFactory::new(c, &identity);
     for (service, error) in [
         ("chat_service", f.create_chat_service().err().unwrap()),
         ("chat_service", f.listener_key().unwrap_err()),
@@ -117,14 +107,14 @@ fn member_scoped_secrets_and_collision_withholding() {
         .unwrap();
     let mut c = config(d.path());
     c.chat_provider = "slack".into();
-    let a = ServiceIntegrationFactory::new(c.clone(), &secrets).unwrap();
+    let a = ServiceIntegrationFactory::new(c.clone(), &secrets);
     let a_key = a.listener_key().unwrap();
     assert!(!a_key.contains("test-value"));
     c.person_id = "bob".into();
-    let b = ServiceIntegrationFactory::new(c.clone(), &secrets).unwrap();
+    let b = ServiceIntegrationFactory::new(c.clone(), &secrets);
     assert_ne!(a_key, b.listener_key().unwrap());
     c.person_id = "nobody".into();
-    let empty = ServiceIntegrationFactory::new(c.clone(), &secrets).unwrap();
+    let empty = ServiceIntegrationFactory::new(c.clone(), &secrets);
     assert!(matches!(
         empty.listener_key(),
         Err(ServiceError::MissingCredential { .. })
@@ -142,7 +132,7 @@ fn member_scoped_secrets_and_collision_withholding() {
         .identity_root
         .join(".guildbotics/config/team/members/aiko_bob");
     // A leftover directory is not a configured identity.
-    let stale = ServiceIntegrationFactory::new(c.clone(), &secrets).unwrap();
+    let stale = ServiceIntegrationFactory::new(c.clone(), &secrets);
     assert!(stale.listener_key().is_ok());
     fs::write(member_dir.join("member.yml"), "{}").unwrap();
     assert!(stale.listener_key().is_ok());
@@ -152,7 +142,7 @@ fn member_scoped_secrets_and_collision_withholding() {
     fs::write(member_dir.join("identity.yml"), "{}").unwrap();
     // Collision checks must use the store's root even if the caller supplies another.
     c.identity_root = d.path().join("unrelated-root");
-    let collision = ServiceIntegrationFactory::new(c, &secrets).unwrap();
+    let collision = ServiceIntegrationFactory::new(c, &secrets);
     let error = collision.listener_key().unwrap_err();
     // The collision is found before any secret is read: a store whose
     // keychain cannot be touched answers the same.
@@ -168,7 +158,7 @@ fn member_scoped_secrets_and_collision_withholding() {
     let mut colliding = config(d.path());
     colliding.chat_provider = "slack".into();
     colliding.person_id = "aiko-bob".into();
-    let refused = ServiceIntegrationFactory::new(colliding, &untouchable).unwrap();
+    let refused = ServiceIntegrationFactory::new(colliding, &untouchable);
     assert!(matches!(
         refused.listener_key(),
         Err(ServiceError::CredentialPrefixConflict { .. })
@@ -219,7 +209,7 @@ fn slack_shared_connections_base_and_required_token_population() {
     let mut c = config(dir.path());
     c.chat_provider = "slack".into();
     c.person_id = "alice".into();
-    let factory = |config| ServiceIntegrationFactory::new(config, &secrets).unwrap();
+    let factory = |config| ServiceIntegrationFactory::new(config, &secrets);
     assert_eq!(
         factory(c.clone()).listener_key().unwrap_err(),
         ServiceError::MissingCredential {

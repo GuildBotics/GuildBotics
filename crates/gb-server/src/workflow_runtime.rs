@@ -168,7 +168,7 @@ impl Runtime {
             &project,
             &person,
         );
-        let factory = gb_integrations::ServiceIntegrationFactory::new(config.clone(), &secrets)?;
+        let factory = gb_integrations::ServiceIntegrationFactory::new(config.clone(), &secrets);
         let workspace_name =
             crate::workspace::execution_name(native.branvil.as_ref(), &native.workspace)?;
         let agents = crate::member::Agents::new(
@@ -208,7 +208,7 @@ impl Runtime {
                 );
                 if let Ok(service) =
                     gb_integrations::ServiceIntegrationFactory::new(other, &secrets)
-                        .and_then(|factory| factory.create_chat_service())
+                        .create_chat_service()
                 {
                     identity_services.push((
                         member.person_id.clone(),
