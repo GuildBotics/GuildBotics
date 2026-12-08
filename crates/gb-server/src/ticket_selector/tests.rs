@@ -813,8 +813,7 @@ impl Fixture {
         let page = self
             .embedded
             .owner
-            .page("fixture-ticket-comments".into(), None, None)
-            .unwrap();
+            .page("fixture-ticket-comments".into(), None, None);
         value["comments"] = serde_json::to_value(
             self.embedded
                 .owner
@@ -838,8 +837,7 @@ impl Fixture {
         let page = self
             .embedded
             .owner
-            .page("fixture-pull-comments".into(), None, None)
-            .unwrap();
+            .page("fixture-pull-comments".into(), None, None);
         value["comments"] = serde_json::to_value(
             self.embedded
                 .owner

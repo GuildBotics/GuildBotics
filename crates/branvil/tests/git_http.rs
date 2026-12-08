@@ -51,6 +51,31 @@ async fn clone_fetch_and_push_need_the_members_token() {
         .success()
     );
 
+    for (path, status) in [
+        ("/git/acme/demo", 404),
+        ("/git/acme/demo.git/info/refs", 403),
+        ("/git/acme/demo.git/objects/info/packs", 404),
+        (
+            "/git/acme/missing.git/info/refs?service=git-upload-pack",
+            404,
+        ),
+    ] {
+        let response = w
+            .server
+            .http
+            .get(format!("{}{path}", w.server.url))
+            .basic_auth("ken", Some(&w.ken))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status, "{path}");
+        assert_eq!(
+            response.headers()["content-type"],
+            "text/plain; charset=utf-8",
+            "{path}"
+        );
+    }
+
     // An agent pushes a feature branch.
     let tip = w.push_change("feature", "f.txt", "one");
     let (_, branch) = w

@@ -582,7 +582,7 @@ mod cycle_tests {
                             branvil::test_support::input(
                                 json!({"repair":true,"state":"open","comments":"none"}),
                             ),
-                            owner.page("repairs".into(), Some(100), None).unwrap(),
+                            owner.page("repairs".into(), Some(100), None),
                         )
                         .await
                         .unwrap();

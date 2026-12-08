@@ -902,10 +902,8 @@ async fn runner_client(
     request: axum::extract::Request,
 ) -> R {
     member_runner_caller(app, request.method(), request.headers()).await?;
-    Ok(match app.host.get() {
-        Some(host) => host.runner_client(target, binary, request.headers()),
-        None => StatusCode::NOT_FOUND.into_response(),
-    })
+    let host = app.host.get().expect("runner routes require a host");
+    Ok(host.runner_client(target, binary, request.headers()))
 }
 
 async fn member_runner_caller(
@@ -927,9 +925,7 @@ async fn member_runner(
     route: crate::host::MemberRunnerRoute,
     request: axum::extract::Request,
 ) -> R {
-    let Some(host) = app.host.get() else {
-        return Ok(StatusCode::NOT_FOUND.into_response());
-    };
+    let host = app.host.get().expect("runner routes require a host");
     Ok(host
         .member_runner_request(caller.name().into(), route, request)
         .await)
@@ -1327,8 +1323,11 @@ mod tests {
     use super::*;
     use crate::app::App;
     use crate::config::Config;
+    use crate::host::MemberRunnerRoute;
     use crate::model::{self, Member};
     use crate::store::{self, Store};
+    use axum::extract::Request;
+    use futures_util::future::BoxFuture;
     use gb_runner::ci::config::JobLimits;
     use std::time::Duration;
 
@@ -1403,6 +1402,18 @@ mod tests {
 
         fn owner_token(&self, _: &str) -> bool {
             false
+        }
+        fn runner_client(&self, _: &str, _: bool, _: &HeaderMap) -> Response {
+            unreachable!("this fixture does not serve client releases")
+        }
+
+        fn member_runner_request(
+            &self,
+            _: String,
+            _: MemberRunnerRoute,
+            _: Request,
+        ) -> BoxFuture<'_, Response> {
+            unreachable!("this fixture does not serve runner member requests")
         }
 
         fn member_usage(&self, _: &str) -> gb_runner::ci::api::Usage {

@@ -22,7 +22,7 @@ pub const SESSION_CSRF: &str = "test-csrf";
 
 /// Authenticates the owner as the GuildBotics server does, by a token and a
 /// browser session of its own.
-pub struct TestHost;
+pub struct TestHost(pub(crate) &'static str);
 
 impl crate::host::Host for TestHost {
     fn check(&self, cookie: &str, csrf: Option<&str>) -> Result<String, crate::host::Denied> {
@@ -35,7 +35,7 @@ impl crate::host::Host for TestHost {
         Ok(SESSION_CSRF.into())
     }
     fn owner_token(&self, token: &str) -> bool {
-        token == OWNER_TOKEN
+        token == self.0
     }
     /// Echo what reached the host, so tests see the delegation.
     fn runner_client(
@@ -47,6 +47,14 @@ impl crate::host::Host for TestHost {
         axum::response::IntoResponse::into_response(axum::Json(
             serde_json::json!({ "target": target, "binary": binary }),
         ))
+    }
+    fn member_runner_request(
+        &self,
+        _: String,
+        _: crate::host::MemberRunnerRoute,
+        _: axum::extract::Request,
+    ) -> futures_util::future::BoxFuture<'_, axum::response::Response> {
+        unreachable!("this fixture does not serve runner member requests")
     }
 }
 
@@ -183,7 +191,7 @@ pub async fn serve(
         None,
     )
     .await?;
-    let _ = prepared.app.host.set(Arc::new(TestHost));
+    let _ = prepared.app.host.set(Arc::new(TestHost(OWNER_TOKEN)));
     let app = prepared.app.clone();
     if std::env::var_os("GUILDBOTICS_TEST_SUPERVISE_RUNNER").is_some() {
         crate::ci::supervise::start(app.clone(), base_url.clone());

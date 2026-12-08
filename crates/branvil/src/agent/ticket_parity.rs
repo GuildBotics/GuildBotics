@@ -476,10 +476,7 @@ async fn creation_assignees_labels_status_and_parent_preserve_contract() {
         .unwrap();
     // A status notice calls no one, not even a human author.
     assert_eq!(comments.items()[0]["body"], "It failed");
-    let page = f
-        .owner
-        .page("parity-status".into(), Some(100), None)
-        .unwrap();
+    let page = f.owner.page("parity-status".into(), Some(100), None);
     let raw = f
         .owner
         .tickets_list_comments("test/repo", authored.rsplit('/').next().unwrap(), page)

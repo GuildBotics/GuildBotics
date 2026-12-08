@@ -595,6 +595,18 @@ pub struct World {
     pub work: PathBuf,
 }
 
+#[track_caller]
+pub fn assert_api_error(
+    response: (StatusCode, Value),
+    expected_status: u16,
+    expected_code: &str,
+    case: &str,
+) {
+    let (status, body) = response;
+    assert_eq!(status, expected_status, "{case}: {body}");
+    assert_eq!(body["error"]["code"], expected_code, "{case}: {body}");
+}
+
 pub const WS: &str = "acme";
 pub const REPO: &str = "acme/demo";
 
