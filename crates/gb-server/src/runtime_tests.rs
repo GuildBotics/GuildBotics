@@ -300,8 +300,9 @@ async fn a_mention_in_a_subscribed_channel_gets_the_members_reply_in_its_thread(
         },
         chat_turn,
     );
+    guest(&entry, chat_steps);
     let channel = entry.ask_in_local_chat().await;
-    until(|| !entry.turn.ran.lock().unwrap().is_empty()).await;
+    until(|| lines(&channel).iter().any(|line| line["text"] == "On it.")).await;
     let reply = lines(&channel)
         .into_iter()
         .find(|line| line["text"] == "On it.")
@@ -334,77 +335,14 @@ async fn a_mention_in_a_subscribed_channel_gets_the_members_reply_in_its_thread(
     );
 }
 
-/// The member turn of a ticket run: comment on the ticket and finish.
+/// The member turn of a ticket run, as the guest's steps.
 fn ticket_turn(command: &gb_environment::Command) -> MemberSteps {
-    let url = command.invocation.as_ref().unwrap().payload["task"]["url"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    steps(&[
-        (
-            &[
-                "ticket",
-                "comment",
-                "--person",
-                "aiko",
-                "--url",
-                &url,
-                "--content-stdin",
-            ],
-            "Fixed.",
-        ),
-        (
-            &[
-                "task",
-                "complete",
-                "--person",
-                "aiko",
-                "--status",
-                "done",
-                "--content-stdin",
-            ],
-            "Done.",
-        ),
-    ])
+    ticket_steps(&json!({"work_identity": command.work_identity}))
 }
 
-/// The member turn of a chat run: read the thread, reply in it, and finish.
+/// The member turn of a chat run, as the guest's steps.
 fn chat_turn(command: &gb_environment::Command) -> MemberSteps {
-    let subject = &command.invocation.as_ref().unwrap().payload["subject"];
-    let (channel, thread) = (
-        subject["channel_id"].as_str().unwrap().to_owned(),
-        subject["thread_id"].as_str().unwrap().to_owned(),
-    );
-    steps(&[
-        (&["chat", "updates", "--person", "aiko"], ""),
-        (
-            &[
-                "chat",
-                "reply",
-                "--person",
-                "aiko",
-                "--channel-id",
-                &channel,
-                "--thread-id",
-                &thread,
-                "--content-stdin",
-            ],
-            "On it.",
-        ),
-        (&["chat", "updates", "--person", "aiko"], ""),
-        (
-            &[
-                "chat",
-                "complete",
-                "--person",
-                "aiko",
-                "--status",
-                "done",
-                "--content-stdin",
-            ],
-            "Replied.",
-        ),
-    ])
+    chat_steps(&json!({"work_identity": command.work_identity}))
 }
 
 async fn ready_ticket(entry: &Entry, title: &str) -> String {
@@ -657,9 +595,18 @@ async fn a_slack_mention_over_socket_mode_is_acked_and_gets_the_members_reply() 
     )
     .await;
     entry.use_slack(&slack);
+    guest(&entry, chat_steps);
     let (status, started) = entry.call("POST", "/scheduler/start", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{started}");
-    until(|| !entry.turn.ran.lock().unwrap().is_empty()).await;
+    until(|| {
+        slack
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(method, _)| method == "chat.postMessage")
+    })
+    .await;
     assert_eq!(*slack.acks.lock().unwrap(), ["E1"]);
     let calls = slack.calls.lock().unwrap().clone();
     let (_, reply) = calls
@@ -937,6 +884,44 @@ fn ticket_steps(command: &Value) -> MemberSteps {
                 "--content-stdin",
             ],
             "Done.",
+        ),
+    ])
+}
+
+/// The guest's member steps of a chat run: read the thread, reply in it, and
+/// finish. The chat work is named by its channel and thread, last.
+fn chat_steps(command: &Value) -> MemberSteps {
+    let identity = command["work_identity"].as_str().unwrap();
+    let mut parts = identity.rsplitn(3, ':');
+    let (thread, channel) = (parts.next().unwrap(), parts.next().unwrap());
+    steps(&[
+        (&["chat", "updates", "--person", "aiko"], ""),
+        (
+            &[
+                "chat",
+                "reply",
+                "--person",
+                "aiko",
+                "--channel-id",
+                channel,
+                "--thread-id",
+                thread,
+                "--content-stdin",
+            ],
+            "On it.",
+        ),
+        (&["chat", "updates", "--person", "aiko"], ""),
+        (
+            &[
+                "chat",
+                "complete",
+                "--person",
+                "aiko",
+                "--status",
+                "done",
+                "--content-stdin",
+            ],
+            "Replied.",
         ),
     ])
 }
