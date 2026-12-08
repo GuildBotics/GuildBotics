@@ -340,6 +340,8 @@ pub(in crate::factory) struct LocalListener {
     activity: Arc<dyn Fn() + Send + Sync>,
     worker: Mutex<Option<Worker>>,
     queue: Arc<Mutex<Vec<ChatEvent>>>,
+    /// How long a stop waits for the worker thread before leaving it behind.
+    stop_grace: Duration,
 }
 impl LocalListener {
     pub(in crate::factory) fn new(root: PathBuf, activity: Arc<dyn Fn() + Send + Sync>) -> Self {
@@ -348,6 +350,7 @@ impl LocalListener {
             activity,
             worker: Mutex::new(None),
             queue: Arc::new(Mutex::new(vec![])),
+            stop_grace: Duration::from_secs(2),
         }
     }
 }
@@ -467,9 +470,9 @@ struct Worker {
     thread: JoinHandle<()>,
     running: Arc<AtomicBool>,
 }
-fn stop_worker(worker: Worker) {
+fn stop_worker(worker: Worker, grace: Duration) {
     worker.running.store(false, Ordering::SeqCst);
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + grace;
     while !worker.thread.is_finished() {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
@@ -484,7 +487,7 @@ impl LocalListener {
         if let Ok(mut handle) = self.worker.lock()
             && let Some(worker) = handle.take()
         {
-            stop_worker(worker);
+            stop_worker(worker, self.stop_grace);
         }
     }
 }
@@ -626,13 +629,18 @@ mod tests {
         (release_tx, exited_rx, running)
     }
     #[tokio::test]
-    async fn a_blocked_worker_stops_within_two_seconds_and_cannot_be_revived() {
+    async fn a_blocked_worker_is_left_behind_at_the_stop_deadline_and_cannot_be_revived() {
         let root = tempfile::tempdir().unwrap();
-        let listener = listener(root.path());
+        // A deadline already past: the stop leaves the blocked worker at once.
+        let mut listener = LocalListener::new(root.path().into(), Arc::new(|| {}));
+        listener.stop_grace = Duration::ZERO;
+        let listener = Arc::new(listener);
         let (release, exited, old_running) = blocked_worker(&listener);
-        let started = std::time::Instant::now();
         listener.stop_sync();
-        assert!(started.elapsed() < Duration::from_millis(2100));
+        assert!(
+            exited.try_recv().is_err(),
+            "the old worker is still blocked"
+        );
         assert!(!listener.connected());
         assert!(!old_running.load(Ordering::SeqCst));
         listener.start().await.unwrap();
