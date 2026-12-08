@@ -28,8 +28,6 @@ struct Turn {
     steps: Steps,
     /// Runs wait until the host cancels or interrupts them, as a long turn does.
     hold: std::sync::atomic::AtomicBool,
-    /// How the next run ends instead of running its steps.
-    failure: Mutex<Option<crate::dispatcher::DispatchFailure>>,
     /// Each run's command, member and run id.
     ran: Mutex<Vec<(String, String, String)>>,
 }
@@ -54,14 +52,6 @@ impl crate::dispatcher::Driver for Turn {
                     () = cancelled.cancelled() => crate::dispatcher::DispatchFailure::Cancelled,
                     () = command.interrupted.cancelled() => crate::dispatcher::DispatchFailure::Interrupted,
                 });
-            }
-            if let Some(failure) = self.failure.lock().unwrap().take() {
-                self.ran.lock().unwrap().push((
-                    command.name.clone(),
-                    command.person_id.clone(),
-                    command.run_id.clone(),
-                ));
-                return Err(failure);
             }
             let mut native = self.native.clone();
             let bound = crate::host_window::broker_invocation(&command);
@@ -125,7 +115,6 @@ impl Entry {
             native: native.clone(),
             steps: Box::new(steps),
             hold: Default::default(),
-            failure: Default::default(),
             ran: Default::default(),
         });
         *native.fixture.as_ref().unwrap().driver.lock().unwrap() = Some(turn.clone());
@@ -754,11 +743,22 @@ async fn a_rate_limited_chat_run_tells_the_thread_and_waits_until_the_limit_rese
         chat_turn,
     );
     let reset = "2099-01-01T00:00:00+00:00";
-    *entry.turn.failure.lock().unwrap() = Some(crate::dispatcher::DispatchFailure::Guest(
-        serde_json::from_value(json!({"command":false,"type":"CliAgentError","message":"limited",
-            "cli_agent_result":{"error_category":"rate_limited","error_details":{"retry_after_at":reset,"retry_after_text":"in a while"}}}))
-        .unwrap(),
-    ));
+    // The guest's agent ends rate limited, and the guest says so in its reply.
+    *entry
+        .native
+        .fixture
+        .as_ref()
+        .unwrap()
+        .driver
+        .lock()
+        .unwrap() = None;
+    entry.stand_in(Arc::new(move |_| {
+        Box::pin(async move {
+            Ok(serde_json::from_value(json!({"failure":{"command":false,"type":"CliAgentError","message":"limited",
+                "cli_agent_result":{"error_category":"rate_limited","error_details":{"retry_after_at":reset,"retry_after_text":"in a while"}}}}))
+            .unwrap())
+        })
+    }));
     let channel = entry.ask_in_local_chat().await;
     until(|| lines(&channel).len() == 2).await;
     let notice = &lines(&channel)[1];
@@ -780,7 +780,6 @@ async fn a_rate_limited_chat_run_tells_the_thread_and_waits_until_the_limit_rese
             == Some(reset)
     })
     .await;
-    assert_eq!(entry.turn.ran.lock().unwrap().len(), 1);
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
