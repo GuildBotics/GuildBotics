@@ -1172,6 +1172,30 @@ async fn slack_identity_errors_keep_their_category_and_credentials_report_each_t
         &service_message("en", &ServiceError::Failed),
     )
     .await;
+    *double.mode.lock().unwrap() = "unsafe_scope".into();
+    let scope = run(
+        &native,
+        &[
+            "chat",
+            "resolve-channel",
+            "--person",
+            "aiko",
+            "--channel-name",
+            "general",
+        ],
+        "",
+    )
+    .await;
+    // Only scope names of Slack's missing_scope answer reach the member.
+    let said = scope["stderr"].as_str().unwrap();
+    assert!(
+        said.contains("channels:read") && said.contains("chat:write"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("xoxb") && !said.contains("example.invalid"),
+        "{said}"
+    );
     // An app token Slack refuses is reported under its own secret name.
     *double.mode.lock().unwrap() = "app_error".into();
     let app = credentials().await;

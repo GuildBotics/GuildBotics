@@ -215,6 +215,13 @@ pub(crate) async fn slack() -> SlackDouble {
             )
             .into_response();
         }
+        if mode == "unsafe_scope" && method == "conversations.list" {
+            let needed = "channels:read,xoxb-leaked https://example.invalid/x";
+            return Json(
+                json!({"ok":false,"error":"missing_scope","needed":needed,"provided":"chat:write"}),
+            )
+            .into_response();
+        }
         if mode == "missing_scope" && method == "users.info" {
             return Json(json!({"ok":false,"error":"missing_scope"})).into_response();
         }
