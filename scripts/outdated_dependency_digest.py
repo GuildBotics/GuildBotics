@@ -187,7 +187,7 @@ def collect(repo_root: Path) -> list[Outdated]:
     ]
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main() -> int:
     """Reconcile the tracking issue with the currently outdated dependencies."""
     parser = tracking_issue.common_parser(__doc__ or "")
     parser.add_argument(
@@ -196,7 +196,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=Path(__file__).resolve().parent.parent,
         help="Repository root holding the lockfiles (default: this checkout).",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args()
     if not args.repo:
         parser.error("--repo is required when $GITHUB_REPOSITORY is unset.")
 

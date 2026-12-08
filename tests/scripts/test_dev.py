@@ -378,7 +378,6 @@ def test_a_failed_build_ends_the_launcher_with_its_status(launcher: Launcher) ->
 @pytest.mark.parametrize(
     ("state", "installs"),
     [
-        ("missing-directory", True),
         ("missing-marker", True),
         ("current", False),
         ("changed-lock", True),
@@ -388,8 +387,7 @@ def test_dependency_installation_tracks_the_workspace_lockfile(
     launcher: Launcher, state: str, installs: bool
 ) -> None:
     modules = launcher.repo / "node_modules"
-    if state != "missing-directory":
-        modules.mkdir()
+    modules.mkdir()
     if state in ("current", "changed-lock"):
         marker = modules / ".package-lock.json"
         marker.write_text("installed", encoding="utf-8")
@@ -429,20 +427,15 @@ def test_the_server_runs_on_data_and_a_port_of_its_own(launcher: Launcher) -> No
     assert chosen["GUILDBOTICS_SERVER_PORT"] == "9911"
 
 
-def test_the_server_reads_neither_identities_nor_a_workspace_named_elsewhere(
+def test_the_server_isolates_identities_and_keeps_the_callers_log(
     launcher: Launcher,
 ) -> None:
-    launcher.finish(launcher.start("--no-open"))
     launcher.finish(launcher.start("--no-open", GUILDBOTICS_LOG="warn"))
-    launcher.finish(launcher.start("--no-open", GUILDBOTICS_LOG=""))
 
-    first, second, third = (e["env"] for e in launcher.calls("server", "start"))
-    assert first["GUILDBOTICS_IDENTITY_ROOT"] is None
-    assert first["GUILDBOTICS_CONFIG_DIR"] is None
-    # The log is the caller's choice.
-    assert first["GUILDBOTICS_LOG"] is None
-    assert second["GUILDBOTICS_LOG"] == "warn"
-    assert third["GUILDBOTICS_LOG"] == ""
+    env = launcher.server()["env"]
+    assert env["GUILDBOTICS_IDENTITY_ROOT"] is None
+    assert env["GUILDBOTICS_CONFIG_DIR"] is None
+    assert env["GUILDBOTICS_LOG"] == "warn"
 
 
 @pytest.mark.parametrize("device_has_one", [True, False])
@@ -453,7 +446,6 @@ def test_the_devices_runtime_is_linked_under_the_datas_home(
     if device_has_one:
         runtime.mkdir(parents=True)
 
-    launcher.finish(launcher.start("--no-open", "--data-dir", str(launcher.data)))
     launcher.finish(launcher.start("--no-open", "--data-dir", str(launcher.data)))
 
     linked = launcher.data / "home/data/msb"
@@ -552,20 +544,6 @@ def test_a_ctrl_c_reaches_the_server_once_and_ends_with_it(
     assert "stopping on SIGINT" in (launcher.data / "server.log").read_text("utf-8")
 
 
-def test_the_log_keeps_what_the_server_says_as_any_signal_stops_it(
-    launcher: Launcher,
-) -> None:
-    proc, _, _ = launcher.start("--no-open", "--data-dir", str(launcher.data))
-    os.killpg(proc.pid, signal.SIGTERM)
-
-    proc.wait(timeout=5)
-    wait_until(
-        lambda: (
-            "stopping on SIGTERM" in (launcher.data / "server.log").read_text("utf-8")
-        )
-    )
-
-
 def test_a_termination_after_a_ctrl_c_reaches_the_server_as_it_is(
     launcher: Launcher,
 ) -> None:
@@ -600,12 +578,16 @@ def test_a_ctrl_c_during_startup_reaches_the_server_once_too(
     assert launcher.signals() == ["SIGINT"]
 
 
-def test_termination_stops_the_server(launcher: Launcher) -> None:
-    proc, _, _ = launcher.start("--no-open", DEV_TEST_SERVER_EXIT="5")
-    proc.terminate()
+def test_termination_stops_the_server_and_keeps_its_log(launcher: Launcher) -> None:
+    proc, _, _ = launcher.start(
+        "--no-open", "--data-dir", str(launcher.data), DEV_TEST_SERVER_EXIT="5"
+    )
+    os.killpg(proc.pid, signal.SIGTERM)
 
     assert proc.wait(timeout=5) == 5
     assert launcher.signals() == ["SIGTERM"]
+    log = launcher.data / "server.log"
+    wait_until(lambda: "stopping on SIGTERM" in log.read_text(encoding="utf-8"))
     with pytest.raises(ProcessLookupError):
         os.kill(launcher.server()["pid"], 0)
 

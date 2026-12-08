@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -39,29 +39,16 @@ def severity_rank(severity: str) -> int:
         return UNKNOWN_SEVERITY_RANK
 
 
-def sort_alerts(alerts: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Order alerts by severity, then package name, then alert number."""
-    return sorted(
-        alerts,
-        key=lambda alert: (
-            severity_rank(alert["security_vulnerability"]["severity"]),
-            alert["dependency"]["package"]["name"].lower(),
-            alert["number"],
-        ),
-    )
-
-
 def _cell(value: str | None) -> str:
     """Render a table cell as inline code, or as an em dash when absent."""
     return f"`{value}`" if value else "—"
 
 
 def render_body(alerts: Sequence[dict[str, Any]], generated_at: datetime) -> str:
-    """Render the tracking issue body for the given open alerts."""
-    ordered = sort_alerts(alerts)
+    """Render the tracking issue body for the ordered open alerts."""
     counts = " / ".join(
         f"{severity} "
-        f"{sum(1 for a in ordered if a['security_vulnerability']['severity'] == severity)}"
+        f"{sum(1 for a in alerts if a['security_vulnerability']['severity'] == severity)}"
         for severity in SEVERITIES
     )
 
@@ -70,13 +57,13 @@ def render_body(alerts: Sequence[dict[str, Any]], generated_at: datetime) -> str
         "このリポジトリでは自動修正 PR (Dependabot security updates) を無効にしているため、",
         "バージョン更新・テスト修正・動作確認をまとめてこの issue で対応します。",
         "",
-        f"**未解決 {len(ordered)} 件** — {counts}",
+        f"**未解決 {len(alerts)} 件** — {counts}",
         "",
         "| Severity | Package | 影響範囲 | 修正版 | Advisory | Manifest |",
         "| --- | --- | --- | --- | --- | --- |",
     ]
 
-    for alert in ordered:
+    for alert in alerts:
         vulnerability = alert["security_vulnerability"]
         package = alert["dependency"]["package"]
         patched = (vulnerability.get("first_patched_version") or {}).get("identifier")
@@ -95,7 +82,7 @@ def render_body(alerts: Sequence[dict[str, Any]], generated_at: datetime) -> str
         )
 
     lines += ["", "<details><summary>Advisory の概要</summary>", ""]
-    for alert in ordered:
+    for alert in alerts:
         advisory = alert["security_advisory"]
         lines.append(f"- **{advisory['ghsa_id']}**: {advisory['summary']}")
     lines += ["", "</details>", ""]
@@ -113,7 +100,7 @@ def render_new_alert_comment(
     alerts: Sequence[dict[str, Any]], new_ids: set[str]
 ) -> str:
     """Render the comment posted when alerts appear that were not reported yet."""
-    added = [a for a in sort_alerts(alerts) if str(a["number"]) in new_ids]
+    added = [alert for alert in alerts if str(alert["number"]) in new_ids]
     lines = [f"新しい脆弱性アラートを {len(added)} 件検出しました。", ""]
     for alert in added:
         vulnerability = alert["security_vulnerability"]
@@ -139,23 +126,29 @@ def fetch_open_alerts(repo: str) -> list[dict[str, Any]]:
     return json.loads(raw)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main() -> int:
     """Reconcile the tracking issue with the current open Dependabot alerts."""
     parser = tracking_issue.common_parser(__doc__ or "")
-    args = parser.parse_args(argv)
+    args = parser.parse_args()
     if not args.repo:
         parser.error("--repo is required when $GITHUB_REPOSITORY is unset.")
 
-    alerts = fetch_open_alerts(args.repo)
-    ordered = sort_alerts(alerts)
+    alerts = sorted(
+        fetch_open_alerts(args.repo),
+        key=lambda alert: (
+            severity_rank(alert["security_vulnerability"]["severity"]),
+            alert["dependency"]["package"]["name"].lower(),
+            alert["number"],
+        ),
+    )
     return tracking_issue.reconcile(
         args.repo,
         prefix=MARKER_PREFIX,
         title=ISSUE_TITLE,
-        body=render_body(ordered, datetime.now(UTC)),
-        item_ids=[str(alert["number"]) for alert in ordered],
+        body=render_body(alerts, datetime.now(UTC)),
+        item_ids=[str(alert["number"]) for alert in alerts],
         close_comment=CLOSE_COMMENT,
-        on_new_items=lambda new_ids: render_new_alert_comment(ordered, new_ids),
+        on_new_items=lambda new_ids: render_new_alert_comment(alerts, new_ids),
         dry_run=args.dry_run,
     )
 
