@@ -37,16 +37,18 @@ fn read_with(workspace: Option<&Path>, inherited: impl Fn(&str) -> Option<String
         .filter_map(|line| line.trim().trim_start_matches("export ").split_once('='))
         .map(|(key, value)| {
             let value = value.trim();
-            let value = if value.starts_with(['\'', '"']) {
-                value[1..]
-                    .split(value.chars().next().unwrap())
-                    .next()
-                    .unwrap_or("")
-                    .to_owned()
-            } else {
-                value.split(" #").next().unwrap_or("").trim().to_owned()
+            let value = match value.as_bytes().first() {
+                Some(quote @ (b'\'' | b'"')) => {
+                    let rest = &value[1..];
+                    rest.split_once(char::from(*quote))
+                        .map_or(rest, |(head, _)| head)
+                }
+                _ => value
+                    .split_once(" #")
+                    .map_or(value, |(head, _)| head)
+                    .trim(),
             };
-            (key.trim().to_owned(), value)
+            (key.trim().to_owned(), value.to_owned())
         })
         .collect::<std::collections::BTreeMap<_, _>>();
     let get = |key: &str| {

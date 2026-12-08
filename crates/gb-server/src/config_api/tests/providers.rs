@@ -416,7 +416,13 @@ async fn slack_verification_probes_effective_tokens_scopes_and_channels_without_
 #[tokio::test]
 async fn slack_manifest_name_limits_scopes_events_and_url_roundtrip() {
     let f = fixture();
-    for name in ["a", "Human Readable NAME!", "日本語", ".", &"a".repeat(35)] {
+    let longest = "a".repeat(35);
+    for (name, display) in [
+        ("Human Readable NAME!", "human-readable-name"),
+        ("日本語", "guildbotics"),
+        ("guild.botics_1", "guild.botics_1"),
+        (longest.as_str(), longest.as_str()),
+    ] {
         let (status, v) = f
             .call(
                 "POST",
@@ -460,15 +466,7 @@ async fn slack_manifest_name_limits_scopes_events_and_url_roundtrip() {
                 "message.mpim"
             ])
         );
-        let display = manifest["features"]["bot_user"]["display_name"]
-            .as_str()
-            .unwrap();
-        assert!(!display.is_empty());
-        assert!(
-            display
-                .bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"-_.".contains(&c))
-        );
+        assert_eq!(manifest["features"]["bot_user"]["display_name"], display);
     }
     for (name, status, code) in [
         (

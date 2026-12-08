@@ -5,28 +5,15 @@ import { fill } from "./test/fill";
 
 import { App } from "./App";
 import {
-  getConfigStatus,
-  getGlobalRecords,
-  getMemoryEvents,
-  getProjectConfig,
-  getRuntimeDebug,
-  getTeam,
-  getTraceDetail,
-  getTraces,
-  troubleshoot,
-  getTranscriptSettings,
-  runScenarioDiagnostics,
-  updateTranscriptSettings,
-  updateRuntimeDebug,
   type DiagnosticCheck,
   type MemoryEvent,
   type ScenarioDiagnosticsResponse,
   type TraceSummary,
+  type TraceDetailResponse,
   type TranscriptSettingsStatus,
 } from "./api/client";
 import i18n from "./i18n";
-import { members } from "./repository/api/endpoints";
-import { fakeApi, json } from "./repository/test/fakeApi";
+import { fakeApi, json } from "./test/http";
 import { makeTraceRecord } from "./test/factories";
 import { configStatus, projectConfig, runtimeStatus } from "./test/factories";
 import { renderWithProviders } from "./test/render";
@@ -34,101 +21,79 @@ import "./i18n";
 
 const t = i18n.getFixedT("en");
 
-// jsdom lacks scrollIntoView, which Mantine's Combobox calls when opening.
-if (!Element.prototype.scrollIntoView) {
-  Element.prototype.scrollIntoView = vi.fn();
+const globalRecords = "GET /-/guildbotics/api/diagnostics/global";
+const memoryEvents = "GET /-/guildbotics/api/diagnostics/memory-events";
+const traces = "GET /-/guildbotics/api/diagnostics/traces";
+const transcripts = "GET /-/guildbotics/api/transcripts/settings";
+const saveTranscripts = "PUT /-/guildbotics/api/transcripts/settings";
+const debugState = "GET /-/guildbotics/api/runtime/debug";
+const saveDebug = "PUT /-/guildbotics/api/runtime/debug";
+const assistant = "POST /-/guildbotics/api/diagnostics/troubleshoot";
+const team = "GET /-/guildbotics/api/team";
+
+let routes: Parameters<typeof fakeApi>[0];
+let http: ReturnType<typeof fakeApi>;
+
+function requests(route: string) {
+  const [method, path] = route.split(" ");
+  return http.calls(method, path);
 }
 
-vi.mock("./setup/SetupPage", () => ({ SetupPage: () => <div>Setup Mock</div> }));
+function searches(route: string) {
+  return requests(route).map(({ search }) => Object.fromEntries(new URLSearchParams(search)));
+}
 
-vi.mock("./repository/api/endpoints", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./repository/api/endpoints")>();
-  return { ...actual, members: { ...actual.members, list: vi.fn() } };
-});
+function traceRoute(id: string) {
+  return traces + "/" + id;
+}
 
-vi.mock("./api/client", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./api/client")>();
-  return {
-    ...actual,
-    getRunFiles: vi.fn(async () => ({ files: [] })),
-    getConfigStatus: vi.fn(),
-    getTeam: vi.fn(),
-    getProjectConfig: vi.fn(),
-    getSchedulerStatus: vi.fn(async () => runtimeStatus()),
-    getCommandOptions: vi.fn(async () => ({ options: [] })),
-    getRoutineCommandOptions: vi.fn(async () => ({ options: [] })),
-    getTranscriptSettings: vi.fn(),
-    getMemoryEvents: vi.fn(),
-    updateTranscriptSettings: vi.fn(),
-    getRuntimeDebug: vi.fn(async () => ({
-      enabled: false,
-      log_level: "INFO",
-      agno_debug: false,
-    })),
-    updateRuntimeDebug: vi.fn(async (body: { enabled: boolean }) => ({
-      enabled: body.enabled,
-      log_level: body.enabled ? "DEBUG" : "INFO",
-      agno_debug: body.enabled,
-    })),
-    verify: vi.fn(),
-    runScenarioDiagnostics: vi.fn(),
-    getTraces: vi.fn(),
-    getTraceDetail: vi.fn(),
-    getGlobalRecords: vi.fn(),
-    troubleshoot: vi.fn(),
-  };
-});
+function traceDetails(details: TraceDetailResponse) {
+  const id = details.summary?.trace_id ?? "trace-1";
+  routes[traceRoute(id)] = json(200, details);
+}
+
+function failure(message: string) {
+  return json(500, { code: "test_error", message });
+}
 
 beforeEach(() => {
-  vi.mocked(members.list).mockResolvedValue({
-    items: [
-      {
-        name: "runner-local",
-        display_name: "Build desktop",
-        kind: "runner",
-        accounts: [],
-        reviewers: [],
-      },
-    ],
-    complete: true,
-  });
-  vi.mocked(getConfigStatus).mockReset().mockResolvedValue(configStatus());
-  vi.mocked(getTeam)
-    .mockReset()
-    .mockResolvedValue({
-      project: { language_code: "en" },
-      members: [
+  routes = {
+    "GET /api/v1/members": json(200, {
+      items: [
         {
-          person_id: "alice",
-          name: "Alice",
-          person_type: "agent",
-          is_active: true,
-        },
-        {
-          person_id: "bob",
-          name: "Bob",
-          person_type: "agent",
-          is_active: false,
-        },
-        {
-          person_id: "hana",
-          name: "Hana",
-          person_type: "human",
-          is_active: false,
+          name: "runner-local",
+          display_name: "Build desktop",
+          kind: "runner",
+          accounts: [],
+          reviewers: [],
         },
       ],
+      next_cursor: null,
+    }),
+    "GET /-/guildbotics/api/config/status": json(200, configStatus()),
+    "GET /-/guildbotics/api/config/project": json(200, projectConfig()),
+    "GET /-/guildbotics/api/scheduler/status": json(200, runtimeStatus()),
+    "GET /-/guildbotics/api/commands/options": json(200, { options: [] }),
+    "GET /-/guildbotics/api/commands/routine-options": json(200, { options: [] }),
+    "GET /-/guildbotics/api/system-alerts": json(200, { alerts: [] }),
+    "POST /-/guildbotics/api/diagnostics/scenario": json(200, scenarioResponse()),
+    [team]: json(200, {
+      project: { language_code: "en" },
+      members: [
+        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true },
+        { person_id: "bob", name: "Bob", person_type: "agent", is_active: false },
+        { person_id: "hana", name: "Hana", person_type: "human", is_active: false },
+      ],
       default_person_id: "alice",
-    });
-  vi.mocked(getProjectConfig).mockReset().mockResolvedValue(projectConfig());
-  vi.mocked(getTranscriptSettings).mockReset().mockResolvedValue(transcriptSettings());
-  vi.mocked(getRuntimeDebug).mockReset().mockResolvedValue({
-    enabled: false,
-    log_level: "INFO",
-    agno_debug: false,
-  });
-  vi.mocked(getMemoryEvents)
-    .mockReset()
-    .mockResolvedValue({
+    }),
+    [transcripts]: json(200, transcriptSettings()),
+    [saveTranscripts]: json(200, transcriptSettings({ detail: "full" })),
+    [debugState]: json(200, { enabled: false, log_level: "INFO", agno_debug: false }),
+    [saveDebug]: ({ body }) => {
+      const { enabled } = body as { enabled: boolean };
+      return json(200, { enabled, log_level: enabled ? "DEBUG" : "INFO", agno_debug: enabled });
+    },
+    [memoryEvents]: json(200, {
       events: [
         memoryEvent({
           title: "Retry note",
@@ -136,34 +101,24 @@ beforeEach(() => {
           body_preview: "Retry after refreshing the token.",
         }),
       ],
-    });
-  vi.mocked(updateTranscriptSettings)
-    .mockReset()
-    .mockResolvedValue(transcriptSettings({ detail: "full" }));
-  vi.mocked(updateRuntimeDebug)
-    .mockReset()
-    .mockImplementation(async (body) => ({
-      enabled: body.enabled,
-      log_level: body.enabled ? "DEBUG" : "INFO",
-      agno_debug: body.enabled,
-    }));
-  vi.mocked(runScenarioDiagnostics).mockReset().mockResolvedValue(scenarioResponse());
-  vi.mocked(getTraces).mockReset().mockResolvedValue({ traces: [] });
-  vi.mocked(getTraceDetail).mockReset().mockResolvedValue({ summary: null, records: [] });
-  vi.mocked(getGlobalRecords).mockReset().mockResolvedValue({ summary: null, records: [] });
-  vi.mocked(troubleshoot)
-    .mockReset()
-    .mockResolvedValue({
+    }),
+    [traces]: json(200, { traces: [] }),
+    [globalRecords]: json(200, { summary: null, records: [] }),
+    [traceRoute("trace-1")]: json(200, { summary: null, records: [] }),
+    [assistant]: json(200, {
       trace_id: "turn-1",
       message: "The GitHub token expired at 00:00:02.",
       trace_ids: ["trace-1"],
-    });
+    }),
+  };
+  http = fakeApi(routes);
 });
 
 describe("Diagnostics settings tab", () => {
   it("updates retention and displays storage usage", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTranscriptSettings).mockResolvedValue(
+    routes[transcripts] = json(
+      200,
       transcriptSettings({
         total_size_bytes: 2048,
         index_size_bytes: 512,
@@ -180,14 +135,14 @@ describe("Diagnostics settings tab", () => {
     await user.clear(retention);
     await fill(user, retention, "14");
     await user.tab();
-    expect(updateTranscriptSettings).not.toHaveBeenCalled();
+    expect(requests(saveTranscripts)).toHaveLength(0);
     const save = screen.getByRole("button", { name: t("diagnostics.transcripts.save") });
     expect(save).toHaveAttribute("data-variant", "filled");
     await user.click(save);
 
-    await waitFor(() => expect(updateTranscriptSettings).toHaveBeenCalled());
-    const calls = vi.mocked(updateTranscriptSettings).mock.calls;
-    expect(calls[calls.length - 1]?.[0]).toEqual({
+    await waitFor(() => expect(requests(saveTranscripts)).not.toHaveLength(0));
+    const calls = requests(saveTranscripts);
+    expect(calls.at(-1)?.body).toEqual({
       detail: "standard",
       retention_days: 14,
     });
@@ -208,9 +163,9 @@ describe("Diagnostics settings tab", () => {
     expect(
       await screen.findByText(t("diagnostics.transcripts.fullDescription")),
     ).toBeInTheDocument();
-    expect(updateTranscriptSettings).not.toHaveBeenCalled();
+    expect(requests(saveTranscripts)).toHaveLength(0);
     await user.click(screen.getByRole("button", { name: t("diagnostics.transcripts.save") }));
-    expect(vi.mocked(updateTranscriptSettings).mock.calls[0]?.[0]).toEqual({
+    expect(requests(saveTranscripts)[0]?.body).toEqual({
       detail: "full",
       retention_days: 30,
     });
@@ -240,13 +195,15 @@ describe("Diagnostics settings tab", () => {
       name: t("diagnostics.runtimeDebug.title"),
     });
     await waitFor(() => expect(setting).toBeEnabled());
-    vi.mocked(getRuntimeDebug).mockResolvedValue({
+    routes[debugState] = json(200, {
       enabled: true,
       log_level: "DEBUG",
       agno_debug: true,
     });
     await user.click(setting);
-    await waitFor(() => expect(updateRuntimeDebug).toHaveBeenCalledWith({ enabled: true }));
+    await waitFor(() =>
+      expect(requests(saveDebug).map(({ body }) => body)).toContainEqual({ enabled: true }),
+    );
     await waitFor(() => expect(setting).toBeChecked());
     expect(
       await screen.findByText(
@@ -275,10 +232,7 @@ describe("Diagnostics memory tab", () => {
         { type: "thread", channel_id: "C456", thread_ts: "123.456" },
         { type: "ticket", url: ticket },
       ];
-      const actual = await vi.importActual<typeof import("./api/client")>("./api/client");
-      vi.mocked(getMemoryEvents).mockImplementation(actual.getMemoryEvents);
-      vi.mocked(getTraceDetail).mockImplementation(actual.getTraceDetail);
-      fakeApi({
+      Object.assign(routes, {
         "GET /-/guildbotics/api/diagnostics/memory-events": json(200, {
           events: [memoryEvent({ title: "Deployment note", source })],
         }),
@@ -393,8 +347,8 @@ describe("Diagnostics memory tab", () => {
     );
 
     await waitFor(() => {
-      const calls = vi.mocked(getMemoryEvents).mock.calls;
-      expect(calls[calls.length - 1]?.[0]).toMatchObject({
+      const calls = searches(memoryEvents);
+      expect(calls.at(-1)).toMatchObject({
         action: "touch",
       });
     });
@@ -403,27 +357,25 @@ describe("Diagnostics memory tab", () => {
     await user.keyboard("{Enter}");
 
     await waitFor(() => {
-      const calls = vi.mocked(getMemoryEvents).mock.calls;
-      expect(calls[calls.length - 1]?.[0]).toMatchObject({
+      const calls = searches(memoryEvents);
+      expect(calls.at(-1)).toMatchObject({
         action: "touch",
-        query: "retry",
+        q: "retry",
       });
     });
 
     await user.click(screen.getByRole("button", { name: t("diagnostics.memory.searchClear") }));
 
     await waitFor(() => {
-      const calls = vi.mocked(getMemoryEvents).mock.calls;
-      expect(calls[calls.length - 1]?.[0]).toMatchObject({
-        action: "touch",
-        query: undefined,
-      });
+      const calls = searches(memoryEvents);
+      expect(calls.at(-1)).toMatchObject({ action: "touch" });
+      expect(calls.at(-1)).not.toHaveProperty("q");
     });
   });
 
   it("sorts memory events by timestamp descending", async () => {
     const user = userEvent.setup();
-    vi.mocked(getMemoryEvents).mockResolvedValue({
+    routes[memoryEvents] = json(200, {
       events: [
         memoryEvent({
           timestamp: "2026-06-21T09:30:00+09:00",
@@ -448,7 +400,7 @@ describe("Diagnostics memory tab", () => {
   });
 
   it("opens a focused memory event from diagnostics query parameters", async () => {
-    vi.mocked(getMemoryEvents).mockResolvedValue({
+    routes[memoryEvents] = json(200, {
       events: [
         memoryEvent({
           timestamp: "2026-01-02T00:00:00Z",
@@ -477,12 +429,12 @@ describe("Diagnostics memory tab", () => {
       "true",
     );
     await waitFor(() => {
-      const calls = vi.mocked(getMemoryEvents).mock.calls;
-      expect(calls[calls.length - 1]?.[0]).toMatchObject({
-        personId: "bob",
+      const calls = searches(memoryEvents);
+      expect(calls.at(-1)).toMatchObject({
+        person_id: "bob",
         action: "touch",
-        docId: "doc-2",
-        traceId: "trace-2",
+        doc_id: "doc-2",
+        trace_id: "trace-2",
       });
     });
     expect(await screen.findByRole("heading", { name: "Focused memory" })).toBeInTheDocument();
@@ -493,17 +445,15 @@ describe("Diagnostics memory tab", () => {
 describe("Diagnostics executions tab", () => {
   it("shows the execution place on the trace cards when recorded", async () => {
     const user = userEvent.setup();
-    const traces = [
+    const summaries = [
       executionSummary("hub", { runner: "hub-runner", status: "running" }),
       executionSummary("remote", { runner: "runner-local" }),
       executionSummary("waiting", { status: "running" }),
     ];
-    vi.mocked(getTraces).mockResolvedValue({ traces });
-    vi.mocked(getTraceDetail).mockImplementation(async (id) => ({
-      trace_id: id,
-      summary: traces.find((trace) => trace.trace_id === id) ?? null,
-      records: [],
-    }));
+    routes[traces] = json(200, { traces: summaries });
+    for (const summary of summaries) {
+      traceDetails({ summary, records: [] });
+    }
 
     renderApp("/diagnostics?tab=executions");
     for (const [id, label] of [
@@ -533,7 +483,7 @@ describe("Diagnostics executions tab", () => {
     ["pull_request", "!44", "https://example.test/pulls/44"],
   ])("shows a %s reference in the list and detail", async (kind, reference, url) => {
     const user = userEvent.setup();
-    vi.mocked(getTraces).mockResolvedValue({
+    routes[traces] = json(200, {
       traces: [
         {
           trace_id: "trace-544",
@@ -557,7 +507,7 @@ describe("Diagnostics executions tab", () => {
         },
       ],
     });
-    vi.mocked(getTraceDetail).mockResolvedValue({
+    traceDetails({
       summary: null,
       records: [],
     });
@@ -582,11 +532,11 @@ describe("Diagnostics executions tab", () => {
       expect(target).toHaveClass("reference-badge");
     }
     expect(screen.getByLabelText(t("diagnostics.executions.search"))).toHaveValue("");
-    expect(vi.mocked(getTraces).mock.calls.at(-1)?.[0]?.attrValue).toBeUndefined();
+    expect(searches(traces).at(-1)?.attr_value).toBeUndefined();
   });
 
   it("shows a fetch failure in the executions list", async () => {
-    vi.mocked(getTraces).mockRejectedValue(new Error("Trace store unavailable"));
+    routes[traces] = failure("Trace store unavailable");
     renderApp();
 
     expect(await screen.findByText(/Trace store unavailable/)).toBeInTheDocument();
@@ -595,7 +545,7 @@ describe("Diagnostics executions tab", () => {
 
   it("lists traces and shows the selected trace timeline", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTraces).mockResolvedValue({
+    routes[traces] = json(200, {
       traces: [
         {
           trace_id: "trace-1",
@@ -615,7 +565,7 @@ describe("Diagnostics executions tab", () => {
         },
       ],
     });
-    vi.mocked(getTraceDetail).mockResolvedValue({
+    traceDetails({
       summary: null,
       records: [
         makeTraceRecord({
@@ -652,7 +602,7 @@ describe("Diagnostics executions tab", () => {
     await user.click(traceButton);
 
     expect(await screen.findByText("working on it")).toBeInTheDocument();
-    expect(vi.mocked(getTraceDetail)).toHaveBeenCalledWith("trace-1");
+    expect(requests(traceRoute("trace-1"))).not.toHaveLength(0);
 
     const executions = within(
       screen.getByRole("tabpanel", { name: t("diagnostics.tabs.executions") }),
@@ -679,14 +629,14 @@ describe("Diagnostics executions tab", () => {
 
     await user.click(screen.getByRole("tab", { name: t("diagnostics.tabs.memory") }));
     await waitFor(() => {
-      const calls = vi.mocked(getMemoryEvents).mock.calls;
-      expect(calls[calls.length - 1]?.[0]).toMatchObject({ traceId: undefined });
+      const calls = searches(memoryEvents);
+      expect(calls.at(-1)).not.toHaveProperty("trace_id");
     });
   });
 
   it("shows the effort level only on records that stated one", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTraces).mockResolvedValue({
+    routes[traces] = json(200, {
       traces: [
         {
           trace_id: "trace-1",
@@ -706,7 +656,7 @@ describe("Diagnostics executions tab", () => {
         },
       ],
     });
-    vi.mocked(getTraceDetail).mockResolvedValue({
+    traceDetails({
       summary: null,
       records: [
         makeTraceRecord({
@@ -755,7 +705,7 @@ describe("Diagnostics executions tab", () => {
 
   it("keeps memory records visible when the transcript has expired", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTraces).mockResolvedValue({
+    routes[traces] = json(200, {
       traces: [
         {
           trace_id: "trace-1",
@@ -775,7 +725,7 @@ describe("Diagnostics executions tab", () => {
         },
       ],
     });
-    vi.mocked(getTraceDetail).mockResolvedValue({
+    traceDetails({
       summary: null,
       transcript_available: false,
       records: [
@@ -804,26 +754,27 @@ describe("Diagnostics executions tab", () => {
       "true",
     );
     await waitFor(() => {
-      const calls = vi.mocked(getMemoryEvents).mock.calls;
-      expect(calls[calls.length - 1]?.[0]).toMatchObject({ traceId: "trace-1" });
+      const calls = searches(memoryEvents);
+      expect(calls.at(-1)).toMatchObject({ trace_id: "trace-1" });
     });
   });
 
   it("opens a combined execution timeline from trace_ids query parameters", async () => {
-    vi.mocked(getTraceDetail).mockImplementation(async (traceId: string) => ({
-      trace_id: traceId,
-      summary: executionSummary(traceId, {
-        runner: traceId === "trace-a" ? "hub-runner" : "runner-local",
-      }),
-      records: [
-        makeTraceRecord({
-          trace_id: traceId,
-          kind: "event",
-          type: traceId === "trace-a" ? "first.record" : "second.record",
-          timestamp: traceId === "trace-a" ? "2026-06-12T00:00:01Z" : "2026-06-12T00:00:03Z",
+    for (const traceId of ["trace-a", "trace-b", "trace-c"]) {
+      traceDetails({
+        summary: executionSummary(traceId, {
+          runner: traceId === "trace-a" ? "hub-runner" : "runner-local",
         }),
-      ],
-    }));
+        records: [
+          makeTraceRecord({
+            trace_id: traceId,
+            kind: "event",
+            type: traceId === "trace-a" ? "first.record" : "second.record",
+            timestamp: traceId === "trace-a" ? "2026-06-12T00:00:01Z" : "2026-06-12T00:00:03Z",
+          }),
+        ],
+      });
+    }
 
     renderApp("/diagnostics?tab=executions&trace_ids=trace-a%2Ctrace-b%2Ctrace-c");
 
@@ -836,15 +787,15 @@ describe("Diagnostics executions tab", () => {
     expect(await screen.findByText("Hub", summaryLabel)).toBeVisible();
     expect(screen.getAllByText("Runner Build desktop", summaryLabel)).toHaveLength(1);
     await waitFor(() => {
-      expect(vi.mocked(getTraceDetail)).toHaveBeenCalledWith("trace-a");
-      expect(vi.mocked(getTraceDetail)).toHaveBeenCalledWith("trace-b");
-      expect(vi.mocked(getTraceDetail)).toHaveBeenCalledWith("trace-c");
+      expect(requests(traceRoute("trace-a"))).not.toHaveLength(0);
+      expect(requests(traceRoute("trace-b"))).not.toHaveLength(0);
+      expect(requests(traceRoute("trace-c"))).not.toHaveLength(0);
     });
   });
 
   it("filters the timeline to logs only", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTraces).mockResolvedValue({
+    routes[traces] = json(200, {
       traces: [
         {
           trace_id: "trace-1",
@@ -864,7 +815,7 @@ describe("Diagnostics executions tab", () => {
         },
       ],
     });
-    vi.mocked(getTraceDetail).mockResolvedValue({
+    traceDetails({
       summary: null,
       records: [
         makeTraceRecord({
@@ -908,14 +859,14 @@ describe("Diagnostics executions tab", () => {
   it("identifies a member who is no longer in the roster", async () => {
     const user = userEvent.setup();
     const formerMember = "previous-agent";
-    vi.mocked(getTraces).mockResolvedValue({
+    routes[traces] = json(200, {
       traces: [executionSummary("trace-1", { person_id: formerMember, title: "Archived run" })],
     });
-    vi.mocked(getTraceDetail).mockResolvedValue({
+    traceDetails({
       summary: null,
       records: [makeTraceRecord({ person_id: formerMember, message: "Archived record" })],
     });
-    vi.mocked(getMemoryEvents).mockResolvedValue({
+    routes[memoryEvents] = json(200, {
       events: [memoryEvent({ person_id: formerMember, title: "Archived note" })],
     });
 
@@ -953,7 +904,7 @@ describe("Diagnostics executions tab", () => {
       value: { writeText },
       configurable: true,
     });
-    vi.mocked(getTraces).mockResolvedValue({
+    routes[traces] = json(200, {
       traces: [
         {
           trace_id: "trace-1",
@@ -973,7 +924,7 @@ describe("Diagnostics executions tab", () => {
         },
       ],
     });
-    vi.mocked(getTraceDetail).mockResolvedValue({
+    traceDetails({
       summary: null,
       records: [
         makeTraceRecord({
@@ -1069,7 +1020,7 @@ describe("Diagnostics executions tab", () => {
 
   it("looks up a ticket number from the unified search field with an exact attribute filter", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTraces).mockResolvedValue({ traces: [] });
+    routes[traces] = json(200, { traces: [] });
 
     renderApp();
     await openTab(user, t("diagnostics.tabs.executions"));
@@ -1080,11 +1031,9 @@ describe("Diagnostics executions tab", () => {
     // The list refetches scoped to the exact target.label attribute (not q).
     await waitFor(() =>
       expect(
-        vi
-          .mocked(getTraces)
-          .mock.calls.some(
-            (call) => call[0]?.attrKey === "target.label" && call[0]?.attrValue === "#42",
-          ),
+        searches(traces).some(
+          (call) => call.attr_key === "target.label" && call.attr_value === "#42",
+        ),
       ).toBe(true),
     );
     const clearTarget = screen.getByRole("button", {
@@ -1092,12 +1041,12 @@ describe("Diagnostics executions tab", () => {
     });
     await user.click(clearTarget);
     expect(field).toHaveValue("");
-    expect(vi.mocked(getTraces).mock.calls.at(-1)?.[0]?.attrValue).toBeUndefined();
+    expect(searches(traces).at(-1)?.attr_value).toBeUndefined();
   });
 
   it("shows source filters as execution launch methods", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTraces).mockResolvedValue({ traces: [] });
+    routes[traces] = json(200, { traces: [] });
 
     renderApp();
     await openTab(user, t("diagnostics.tabs.executions"));
@@ -1127,9 +1076,9 @@ describe("Diagnostics executions tab", () => {
     ).toBeInTheDocument();
   });
 
-  it("filters the trace list by the interactive source", async () => {
+  it("filters the trace list by source and member", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTraces).mockResolvedValue({ traces: [] });
+    routes[traces] = json(200, { traces: [] });
 
     renderApp();
     await openTab(user, t("diagnostics.tabs.executions"));
@@ -1142,15 +1091,24 @@ describe("Diagnostics executions tab", () => {
     );
 
     await waitFor(() =>
-      expect(
-        vi.mocked(getTraces).mock.calls.some((call) => call[0]?.source === "interactive"),
-      ).toBe(true),
+      expect(searches(traces).some((call) => call.source === "interactive")).toBe(true),
+    );
+
+    await user.click(screen.getByRole("combobox", { name: t("diagnostics.executions.person") }));
+    await user.click(await screen.findByRole("option", { name: "Alice" }));
+    await waitFor(() =>
+      expect(searches(traces)).toContainEqual(
+        expect.objectContaining({
+          source: "interactive",
+          person_id: "alice",
+        }),
+      ),
     );
   });
 
   it("clears the unified search input and active filters", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTraces).mockResolvedValue({ traces: [] });
+    routes[traces] = json(200, { traces: [] });
 
     renderApp();
     await openTab(user, t("diagnostics.tabs.executions"));
@@ -1160,12 +1118,12 @@ describe("Diagnostics executions tab", () => {
 
     await waitFor(() =>
       expect(
-        vi.mocked(getTraces).mock.calls.some((call) => {
-          const params = call[0];
+        searches(traces).some((call) => {
+          const params = call;
           return (
-            params?.attrKey === "target.label" &&
-            params.attrValue === "#42" &&
-            params.query === "timeout"
+            params?.attr_key === "target.label" &&
+            params.attr_value === "#42" &&
+            params.q === "timeout"
           );
         }),
       ).toBe(true),
@@ -1176,9 +1134,9 @@ describe("Diagnostics executions tab", () => {
     expect(field).toHaveValue("");
     await waitFor(() =>
       expect(
-        vi.mocked(getTraces).mock.calls.some((call) => {
-          const params = call[0];
-          return !params?.attrKey && !params?.attrValue && !params?.query;
+        searches(traces).some((call) => {
+          const params = call;
+          return !params?.attr_key && !params?.attr_value && !params?.q;
         }),
       ).toBe(true),
     );
@@ -1188,7 +1146,7 @@ describe("Diagnostics executions tab", () => {
     const user = userEvent.setup();
     // A prompt-only trace has empty started_at/updated_at; formatting these must
     // not throw (which previously blanked the whole screen).
-    vi.mocked(getTraces).mockResolvedValue({
+    routes[traces] = json(200, {
       traces: [
         {
           trace_id: "p1",
@@ -1217,8 +1175,8 @@ describe("Diagnostics executions tab", () => {
 
   it("shows unscoped service events and global logs in the Global view", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTraces).mockResolvedValue({ traces: [] });
-    vi.mocked(getGlobalRecords).mockResolvedValue({
+    routes[traces] = json(200, { traces: [] });
+    routes[globalRecords] = json(200, {
       summary: null,
       records: [
         makeTraceRecord({
@@ -1259,7 +1217,7 @@ describe("Diagnostics executions tab", () => {
     expect(
       screen.getByText(t("diagnostics.executions.messages.scheduler_running")),
     ).toBeInTheDocument();
-    expect(vi.mocked(getGlobalRecords)).toHaveBeenCalled();
+    expect(requests(globalRecords)).not.toHaveLength(0);
 
     // Unscoped records are only events and logs, so the trace-only record
     // filters (AI / memory) are not offered in the Global view.
@@ -1282,7 +1240,7 @@ describe("Diagnostics executions tab", () => {
 
   it("keeps a URL-selected execution when the source filter narrows", async () => {
     const user = userEvent.setup();
-    vi.mocked(getTraces).mockResolvedValue({
+    routes[traces] = json(200, {
       traces: [
         {
           trace_id: "trace-1",
@@ -1302,7 +1260,7 @@ describe("Diagnostics executions tab", () => {
         },
       ],
     });
-    vi.mocked(getTraceDetail).mockResolvedValue({
+    traceDetails({
       summary: null,
       records: [makeTraceRecord({ message: "started", timestamp: "2026-06-12T00:00:01Z" })],
     });
@@ -1311,7 +1269,7 @@ describe("Diagnostics executions tab", () => {
     // trace the user explicitly navigated to.
     renderApp("/diagnostics?tab=executions&trace_id=trace-1");
     // The URL alone selects it: no click needed before narrowing the filter.
-    await waitFor(() => expect(vi.mocked(getTraceDetail)).toHaveBeenCalledWith("trace-1"));
+    await waitFor(() => expect(requests(traceRoute("trace-1"))).not.toHaveLength(0));
     await user.click(
       document.querySelector(`input[aria-label="${t("diagnostics.executions.source")}"]`)!,
     );
@@ -1439,8 +1397,8 @@ describe("Diagnostics troubleshooting assistant", () => {
   };
 
   beforeEach(() => {
-    vi.mocked(getTraces).mockResolvedValue({ traces: [failedTrace] });
-    vi.mocked(getTraceDetail).mockResolvedValue({
+    routes[traces] = json(200, { traces: [failedTrace] });
+    traceDetails({
       summary: null,
       records: [
         makeTraceRecord({
@@ -1478,7 +1436,7 @@ describe("Diagnostics troubleshooting assistant", () => {
     );
 
     await waitFor(() =>
-      expect(vi.mocked(troubleshoot)).toHaveBeenCalledWith(
+      expect(requests(assistant).map(({ body }) => body)).toContainEqual(
         expect.objectContaining({
           message: "why did this fail?",
           person: "alice",
@@ -1493,18 +1451,13 @@ describe("Diagnostics troubleshooting assistant", () => {
   });
 
   it("asks about a successful execution with the same visible action as the page header", async () => {
-    vi.mocked(getTraces).mockResolvedValue({
+    routes[traces] = json(200, {
       traces: [{ ...failedTrace, status: "success", error_count: 0 }],
     });
-    const actual = await vi.importActual<typeof import("./api/client")>("./api/client");
-    vi.mocked(troubleshoot).mockImplementation(actual.troubleshoot);
-    const endpoint = "/-/guildbotics/api/diagnostics/troubleshoot";
-    const api = fakeApi({
-      [`POST ${endpoint}`]: json(200, {
-        trace_id: "turn-1",
-        message: "The execution succeeded.",
-        trace_ids: [],
-      }),
+    routes[assistant] = json(200, {
+      trace_id: "turn-1",
+      message: "The execution succeeded.",
+      trace_ids: [],
     });
     const user = userEvent.setup();
     renderApp("/diagnostics?tab=executions&trace_id=trace-1");
@@ -1531,7 +1484,7 @@ describe("Diagnostics troubleshooting assistant", () => {
     );
 
     expect(await within(panel).findByText("The execution succeeded.")).toBeVisible();
-    expect(api.calls("POST", endpoint)).toMatchObject([
+    expect(requests(assistant)).toMatchObject([
       { body: { focus: { view: "trace", trace_id: "trace-1" } } },
     ]);
   });
@@ -1565,7 +1518,7 @@ describe("Diagnostics troubleshooting assistant", () => {
   });
 
   it("switches the member used by the troubleshooting assistant", async () => {
-    vi.mocked(getTeam).mockResolvedValue({
+    routes[team] = json(200, {
       project: { language_code: "en" },
       members: [
         {
@@ -1605,7 +1558,7 @@ describe("Diagnostics troubleshooting assistant", () => {
     );
 
     await waitFor(() =>
-      expect(vi.mocked(troubleshoot)).toHaveBeenCalledWith(
+      expect(requests(assistant).map(({ body }) => body)).toContainEqual(
         expect.objectContaining({ person: "bob" }),
       ),
     );
@@ -1664,10 +1617,10 @@ describe("Diagnostics troubleshooting assistant", () => {
   });
 
   it("switches the shown execution when a citation is clicked", async () => {
-    vi.mocked(getTraces).mockResolvedValue({
+    routes[traces] = json(200, {
       traces: [failedTrace, { ...failedTrace, trace_id: "trace-2", command: "git/push" }],
     });
-    vi.mocked(troubleshoot).mockResolvedValue({
+    routes[assistant] = json(200, {
       trace_id: "turn-1",
       message: "See the earlier push.",
       trace_ids: ["trace-2"],
@@ -1686,7 +1639,7 @@ describe("Diagnostics troubleshooting assistant", () => {
     await user.click(await within(panel).findByRole("link", { name: "git/push" }));
 
     // A citation is only useful if it actually moves the view to that execution.
-    await waitFor(() => expect(vi.mocked(getTraceDetail)).toHaveBeenCalledWith("trace-2"));
+    await waitFor(() => expect(requests(traceRoute("trace-2"))).not.toHaveLength(0));
     // The drawer stays open across the move; only the conversation restarts,
     // because the new execution is a new investigation.
     expect(
@@ -1724,7 +1677,7 @@ describe("Diagnostics troubleshooting assistant", () => {
 
     // An execution holds many records; the question has to say which one.
     await waitFor(() =>
-      expect(vi.mocked(troubleshoot)).toHaveBeenCalledWith(
+      expect(requests(assistant).map(({ body }) => body)).toContainEqual(
         expect.objectContaining({
           focus: expect.objectContaining({
             record_message: "gh: authentication required",
@@ -1736,7 +1689,7 @@ describe("Diagnostics troubleshooting assistant", () => {
   });
 
   it("shows the failure when a turn cannot be answered", async () => {
-    vi.mocked(troubleshoot).mockRejectedValue(new Error("assistant is unavailable"));
+    routes[assistant] = failure("assistant is unavailable");
     const user = userEvent.setup();
     const panel = await openAssistant(user);
 
@@ -1757,10 +1710,10 @@ describe("Diagnostics troubleshooting assistant", () => {
   });
 
   it("leaves a failure behind when the user moves to another execution", async () => {
-    vi.mocked(getTraces).mockResolvedValue({
+    routes[traces] = json(200, {
       traces: [failedTrace, { ...failedTrace, trace_id: "trace-2", command: "git/push" }],
     });
-    vi.mocked(troubleshoot).mockRejectedValue(new Error("assistant is unavailable"));
+    routes[assistant] = failure("assistant is unavailable");
     const user = userEvent.setup();
     const panel = await openAssistant(user);
 

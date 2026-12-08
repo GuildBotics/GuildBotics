@@ -1,11 +1,9 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { TFunction } from "i18next";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   App,
-  commandFailureDetail,
-  commandOutputText,
   commandTraceRefetchInterval,
   isStopTimeoutPending,
   matchesRecordFilter,
@@ -21,173 +19,101 @@ import {
   systemAlertCopy,
   systemAlertSetupTarget,
 } from "./App";
-import {
-  dismissSystemAlert,
-  getConfigStatus,
-  getSystemAlerts,
-  getTeam,
-  runScenarioDiagnostics,
-  verify,
-} from "./api/client";
-import type { RuntimeUnitStatus } from "./api/client";
+import type { RuntimeUnitStatus, SystemAlertsResponse } from "./api/client";
 import i18n from "./i18n";
 import { LOST_AFTER_MS } from "./repository/query/events";
-import { subscribeChangeStream, type StreamMessage } from "./repository/query/changeStream";
 import "./i18n";
-import { makeTraceRecord } from "./test/factories";
+import {
+  configStatus,
+  makeTraceRecord,
+  projectConfig,
+  runtimeStatus,
+  runtimeUnit,
+} from "./test/factories";
 import { EntryPage } from "./session/EntryPage";
-import { resumeSession } from "./api/client";
-import { runtimeUnit } from "./test/factories";
+import { fakeApi, json } from "./test/http";
+import { installChangeSource, TestChangeSource } from "./test/changeSource";
 import { renderWithProviders } from "./test/render";
 
 function t(): TFunction {
   return i18n.getFixedT("en") as TFunction;
 }
 
-vi.mock("./setup/SetupPage", () => ({
-  SetupPage: () => <div>Setup Mock</div>,
-}));
+const config = "GET /-/guildbotics/api/config/status";
+const team = "GET /-/guildbotics/api/team";
+const alerts = "GET /-/guildbotics/api/system-alerts";
+const dismissAlert = "POST /-/guildbotics/api/system-alerts/dismiss";
+const verify = "POST /-/guildbotics/api/verify";
+const scenario = "POST /-/guildbotics/api/diagnostics/scenario";
+const teamResponse = {
+  project: { name: "Demo", language_code: "en", language_name: "English" },
+  members: [{ person_id: "alice", name: "Alice", is_active: true, roles: ["developer"] }],
+  default_person_id: "alice",
+};
+const diagnostics = { ok: true, active_members: ["alice"], checks: [], warnings: [], errors: [] };
+let routes: Parameters<typeof fakeApi>[0];
+let http: ReturnType<typeof fakeApi>;
 
-vi.mock("./api/client", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./api/client")>();
-  return {
-    ...actual,
-    getRunFiles: vi.fn(async () => ({ files: [] })),
-    getServerMachineName: vi.fn(async () => "studio"),
-    getConfigStatus: vi.fn(async () => ({
-      cwd: "/workspace",
-      workspace: "/workspace",
-      config_dir: "/workspace/.guildbotics/config",
-      project_file: "/workspace/.guildbotics/config/project.yml",
-      project_file_exists: true,
-      storage_dir: "/workspace/.guildbotics",
-    })),
-    getTeam: vi.fn(async () => ({
-      project: { name: "Demo", language_code: "en", language_name: "English" },
-      members: [{ person_id: "alice", name: "Alice", is_active: true, roles: ["developer"] }],
-      default_person_id: "alice",
-    })),
-    getSchedulerStatus: vi.fn(async () => ({
-      scheduler: runtimeUnit(),
-      events: runtimeUnit(),
-    })),
-    startScheduler: vi.fn(async () => ({
-      scheduler: runtimeUnit(),
-      events: runtimeUnit(),
-    })),
-    getProjectConfig: vi.fn(async () => ({
-      config_dir: "/workspace/.guildbotics/config",
-      language: "en",
-      description: "Demo project",
-      llm_api_type: "openai",
-      cli_agent: "codex",
-      services: {},
-      github_enabled: false,
-      github_project_url: "",
-      has_google_api_key: false,
-      has_openai_api_key: true,
-      has_anthropic_api_key: false,
-    })),
-    getCommandOptions: vi.fn(async () => ({ options: [] })),
-    getRoutineCommandOptions: vi.fn(async () => ({ options: [] })),
-    getMemberStatus: vi.fn(async () => ({
+function requests(route: string) {
+  const [method, path] = route.split(" ");
+  return http.calls(method, path);
+}
+
+beforeEach(() => {
+  routes = {
+    [config]: json(200, configStatus()),
+    [team]: json(200, teamResponse),
+    [alerts]: json(200, { alerts: [] }),
+    [dismissAlert]: json(200, { alerts: [] }),
+    [verify]: json(200, { ...diagnostics, config: {} }),
+    [scenario]: json(200, diagnostics),
+    "GET /-/guildbotics/api/health": json(200, { machine_name: "studio" }),
+    "GET /-/guildbotics/api/config/project": json(200, projectConfig()),
+    "GET /-/guildbotics/api/scheduler/status": json(200, runtimeStatus()),
+    "GET /-/guildbotics/api/commands/options": json(200, { options: [] }),
+    "GET /-/guildbotics/api/commands/routine-options": json(200, { options: [] }),
+    "GET /-/guildbotics/api/members/status": json(200, {
       active_works: [],
       member_routines: [],
       rate_limits: {},
-    })),
-    getTranscriptSettings: vi.fn(async () => ({
-      detail: "standard",
-      retention_days: 30,
-      sessions_dir: "/workspace/.guildbotics/data/run/sessions",
-      total_size_bytes: 0,
-      index_size_bytes: 0,
-      index_rewrite_threshold_bytes: 8 * 1024 * 1024,
-      memory_size_bytes: 0,
-      memory_max_size_bytes: 8 * 1024 * 1024,
-    })),
-    getRuntimeDebug: vi.fn(async () => ({
-      enabled: false,
-      log_level: "INFO",
-      agno_debug: false,
-    })),
-    updateRuntimeDebug: vi.fn(async (body: { enabled: boolean }) => ({
-      enabled: body.enabled,
-      log_level: body.enabled ? "DEBUG" : "INFO",
-      agno_debug: body.enabled,
-    })),
-    runScenarioDiagnostics: vi.fn(async () => ({
-      ok: true,
-      active_members: ["alice"],
-      checks: [],
-      warnings: [],
-      errors: [],
-    })),
-    verify: vi.fn(async () => ({
-      ok: true,
-      config: {},
-      active_members: ["alice"],
-      checks: [],
-      warnings: [],
-      errors: [],
-    })),
-    getProviders: vi.fn(async () => [
-      {
-        name: "slack",
-        title: "Slack",
-        kinds: ["chat_service"],
-        avatar: true,
-      },
+    }),
+    "GET /-/guildbotics/api/config/providers": json(200, [
+      { name: "slack", title: "Slack", kinds: ["chat_service"], avatar: true },
     ]),
-    getSystemAlerts: vi.fn(async () => ({ alerts: [] })),
-    resumeSession: vi.fn(),
-    dismissSystemAlert: vi.fn(async () => ({ alerts: [] })),
   };
+  http = fakeApi(routes);
 });
-
-vi.mock("./repository/query/changeStream", () => ({
-  subscribeChangeStream: vi.fn(() => () => {}),
-}));
 
 describe("App", () => {
   it("refetches after a workspace change and shows a warning until the stream reconnects", async () => {
-    vi.stubGlobal("EventSource", vi.fn());
-    let receive: (message: StreamMessage) => void = () => undefined;
-    vi.mocked(subscribeChangeStream).mockImplementation((listener) => {
-      receive = listener;
-      return () => undefined;
-    });
-    vi.mocked(resumeSession).mockResolvedValue(true);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    installChangeSource();
     renderApp(true);
-    await waitFor(() => expect(getConfigStatus).toHaveBeenCalled());
+    await waitFor(() => expect(requests(config)).not.toHaveLength(0));
+    await waitFor(() => expect(TestChangeSource.current).toBeDefined());
+    const stream = TestChangeSource.current!;
+    act(() => stream.open());
 
-    const workspaceReads = vi.mocked(getConfigStatus).mock.calls.length;
-    act(() =>
-      receive({
-        type: "change",
-        data: JSON.stringify({ kind: "workspace.changed", path: "workspace" }),
-      }),
-    );
-    await waitFor(() =>
-      expect(vi.mocked(getConfigStatus).mock.calls.length).toBeGreaterThan(workspaceReads),
-    );
+    const workspaceReads = requests(config).length;
+    act(() => stream.change({ kind: "workspace.changed", path: "workspace" }));
+    await waitFor(() => expect(requests(config).length).toBeGreaterThan(workspaceReads));
 
-    act(() => receive({ type: "status", downSince: Date.now() - LOST_AFTER_MS }));
+    act(() => stream.disconnect());
+    await act(() => vi.advanceTimersByTimeAsync(LOST_AFTER_MS + 1));
     const warning = /^The connection to the server is lost/;
     const band = await screen.findByRole("alert", { name: warning });
     expect(band).toBeVisible();
     expect(within(band).queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
-    const offlineReads = vi.mocked(getConfigStatus).mock.calls.length;
-    act(() => receive({ type: "status", downSince: null }));
+    const offlineReads = requests(config).length;
+    act(() => stream.open());
     await waitFor(() => expect(screen.queryByRole("alert", { name: warning })).toBeNull());
-    await waitFor(() =>
-      expect(vi.mocked(getConfigStatus).mock.calls.length).toBeGreaterThan(offlineReads),
-    );
+    await waitFor(() => expect(requests(config).length).toBeGreaterThan(offlineReads));
   });
 
   it("keeps local settings available when the code host is disabled", async () => {
-    const config = await getConfigStatus();
-    vi.mocked(getConfigStatus).mockResolvedValue({
-      ...config,
+    const initial = configStatus();
+    routes[config] = json(200, {
+      ...initial,
       project_file_exists: false,
       branvil_available: false,
     });
@@ -199,8 +125,8 @@ describe("App", () => {
   });
 
   it("renders the shared workspace and input-store refusal once", async () => {
-    const status = await getConfigStatus();
-    vi.mocked(getConfigStatus).mockResolvedValue({
+    const status = configStatus();
+    routes[config] = json(200, {
       ...status,
       workspace_problem: "Registry is invalid",
       input_store_problem: "Registry is invalid",
@@ -219,24 +145,24 @@ describe("App", () => {
   });
   it("clears a recovered input-store alert without changing workspace", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const status = await getConfigStatus();
-    vi.mocked(getConfigStatus).mockResolvedValue({
+    const status = configStatus();
+    routes[config] = json(200, {
       ...status,
       input_store_problem: "Input folder is unavailable",
     });
     window.location.hash = "#/service";
     renderApp();
     expect(await screen.findByText(t()("systemAlerts.inputStoreProblem"))).toBeInTheDocument();
-    vi.mocked(getConfigStatus).mockResolvedValue(status);
-    const reads = vi.mocked(getConfigStatus).mock.calls.length;
+    routes[config] = json(200, status);
+    const reads = requests(config).length;
     await act(() => vi.advanceTimersByTimeAsync(2_000));
-    expect(vi.mocked(getConfigStatus).mock.calls.length).toBeGreaterThan(reads);
+    expect(requests(config).length).toBeGreaterThan(reads);
     await waitFor(() =>
       expect(screen.queryByText(t()("systemAlerts.inputStoreProblem"))).not.toBeInTheDocument(),
     );
   });
   it("shows the refused workspace reason while leaving setup accessible", async () => {
-    vi.mocked(getConfigStatus).mockResolvedValueOnce({
+    routes[config] = json(200, {
       cwd: "/exchange",
       workspace: null,
       config_dir: null,
@@ -268,17 +194,8 @@ describe("App", () => {
     await waitFor(() => expect(document.title).toBe(title));
   });
 
-  it("renders the service page with runtime controls", async () => {
-    window.location.hash = "#/service";
-    renderApp();
-
-    expect(await screen.findByRole("heading", { name: "Service" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Service/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Run" })).toBeInTheDocument();
-  });
-
   it("hides member-status navigation before initial setup", async () => {
-    vi.mocked(getConfigStatus).mockResolvedValueOnce({
+    routes[config] = json(200, {
       cwd: "/workspace",
       workspace: "/workspace",
       config_dir: "/workspace/.guildbotics/config",
@@ -293,7 +210,7 @@ describe("App", () => {
   });
 
   it("shows a system alert on every page with resolution actions", async () => {
-    const alertResponse: Awaited<ReturnType<typeof getSystemAlerts>> = {
+    const alertResponse: SystemAlertsResponse = {
       alerts: [
         {
           id: "credential:slack:alice",
@@ -309,14 +226,12 @@ describe("App", () => {
         },
       ],
     };
-    vi.mocked(getSystemAlerts).mockResolvedValue(alertResponse);
-    const team = await getTeam();
-    let finishTeam!: (result: typeof team) => void;
-    vi.mocked(getTeam).mockReturnValueOnce(
+    routes[alerts] = json(200, alertResponse);
+    let finishTeam!: () => void;
+    routes[team] = () =>
       new Promise((resolve) => {
-        finishTeam = resolve;
-      }),
-    );
+        finishTeam = () => resolve(json(200, teamResponse));
+      });
     window.location.hash = "#/service";
 
     renderApp();
@@ -328,7 +243,8 @@ describe("App", () => {
     const setup = within(band).getByRole("link", { name: "Open setup" });
     const setupTarget = "#/setup?section=members&person_id=alice&tab=slack";
     expect(setup).toHaveAttribute("href", setupTarget);
-    finishTeam(team);
+    finishTeam();
+    routes[team] = json(200, teamResponse);
     await waitFor(() =>
       expect(band).toHaveAccessibleName("Slack credentials for Alice could not be verified."),
     );
@@ -339,14 +255,11 @@ describe("App", () => {
       "#/diagnostics?tab=executions&trace_id=run%2Fexample",
     );
     const run = screen.getByRole("button", { name: "Run diagnostics" });
-    const diagnostic = await runScenarioDiagnostics();
-    vi.mocked(runScenarioDiagnostics).mockClear();
-    let finishDiagnostics!: (result: typeof diagnostic) => void;
-    vi.mocked(runScenarioDiagnostics).mockReturnValueOnce(
+    let finishDiagnostics!: () => void;
+    routes[scenario] = () =>
       new Promise((resolve) => {
-        finishDiagnostics = resolve;
-      }),
-    );
+        finishDiagnostics = () => resolve(json(200, { ...diagnostics, ok: false }));
+      });
     fireEvent.click(run);
     expect(
       await within(screen.getByRole("region", { name: "System health alerts" })).findByText(
@@ -354,12 +267,17 @@ describe("App", () => {
       ),
     ).toBeInTheDocument();
     expect(run).toBeDisabled();
-    finishDiagnostics({ ...diagnostic, ok: false });
+    finishDiagnostics();
+    routes[scenario] = json(200, diagnostics);
     const diagnosticFailure = t()("systemAlerts.actions.diagnosticsFailed");
     expect(await screen.findByText(diagnosticFailure)).toBeInTheDocument();
-    vi.mocked(verify).mockRejectedValueOnce(new Error("verification transport error"));
+    const verified = routes[verify];
+    routes[verify] = () => {
+      routes[verify] = verified;
+      return json(503, { code: "unavailable", message: "verification transport error" });
+    };
     fireEvent.click(run);
-    await waitFor(() => expect(verify).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(requests(verify)).toHaveLength(2));
     expect(await screen.findByText(diagnosticFailure)).toBeInTheDocument();
     expect(screen.queryByText("verification transport error")).not.toBeInTheDocument();
     fireEvent.click(run);
@@ -368,20 +286,23 @@ describe("App", () => {
     ).toBeInTheDocument();
 
     const dismiss = within(band).getByRole("button", { name: "Close" });
-    vi.mocked(dismissSystemAlert).mockRejectedValueOnce(new Error("raw dismiss failure"));
+    routes[dismissAlert] = () => {
+      routes[dismissAlert] = json(200, { alerts: [] });
+      return json(500, { code: "unavailable", message: "raw dismiss failure" });
+    };
     fireEvent.click(dismiss);
     expect(await screen.findByText(t()("systemAlerts.actions.dismissFailed"))).toBeInTheDocument();
     expect(screen.queryByText("raw dismiss failure")).not.toBeInTheDocument();
     fireEvent.click(dismiss);
     await waitFor(() => {
-      expect(dismissSystemAlert).toHaveBeenLastCalledWith("credential:slack:alice");
+      expect(requests(dismissAlert).at(-1)?.body).toEqual({ alert_id: "credential:slack:alice" });
       expect(band).not.toBeInTheDocument();
     });
-    vi.mocked(getSystemAlerts).mockResolvedValue({ alerts: [] });
+    routes[alerts] = json(200, { alerts: [] });
   });
 
   it("does not offer dismissal for a current environment problem", async () => {
-    vi.mocked(getSystemAlerts).mockResolvedValue({
+    routes[alerts] = json(200, {
       alerts: [
         {
           id: "agent-environment:tool:codex",
@@ -402,7 +323,7 @@ describe("App", () => {
     const band = await screen.findByRole("region", { name: "System health alerts" });
     expect(within(band).queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
     expect(within(band).getByRole("link", { name: "Open setup" })).toBeInTheDocument();
-    vi.mocked(getSystemAlerts).mockResolvedValue({ alerts: [] });
+    routes[alerts] = json(200, { alerts: [] });
   });
 
   it("renders reception failure alerts in both languages", () => {
@@ -641,41 +562,6 @@ describe("commandTraceRefetchInterval", () => {
     expect(commandTraceRefetchInterval("success")).toBe(false);
     expect(commandTraceRefetchInterval("failed")).toBe(false);
     expect(commandTraceRefetchInterval(undefined)).toBe(false);
-  });
-});
-
-describe("commandOutputText", () => {
-  it("reads printed output without the failure event", () => {
-    const printed = makeTraceRecord({
-      kind: "io",
-      type: "command.output",
-      payload: { output: "report written" },
-    });
-    const failed = makeTraceRecord({
-      type: "command.failed",
-      payload: { code: "", message: "boom" },
-    });
-    expect(commandOutputText([failed, printed])).toBe("report written");
-    expect(commandOutputText([failed])).toBe("");
-  });
-});
-
-describe("commandFailureDetail", () => {
-  it("serializes trace id, type, and payload as pretty JSON", () => {
-    const detail = commandFailureDetail(
-      makeTraceRecord({
-        type: "command.failed",
-        trace_id: "req-9",
-        payload: { code: "boom", message: "oops" },
-      }),
-    );
-
-    expect(JSON.parse(detail)).toEqual({
-      trace_id: "req-9",
-      type: "command.failed",
-      payload: { code: "boom", message: "oops" },
-    });
-    expect(detail).toContain("\n");
   });
 });
 

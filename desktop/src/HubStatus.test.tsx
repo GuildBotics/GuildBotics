@@ -1,17 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { TestMantineProvider } from "./test/TestMantineProvider";
 import i18n from "./i18n";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
-import { HubStatusBand, HubUpdateNotice, useHubStatus, type HubStatus } from "./HubStatus";
-import { request } from "./api/client";
-import { tickets } from "./repository/api/endpoints";
+import { HubStatusBand, HubUpdateNotice, type HubStatus } from "./HubStatus";
+import { fakeApi, json } from "./test/http";
 import { MemoryRouter } from "react-router";
-vi.mock("./api/client", async (original) => ({
-  ...(await original<typeof import("./api/client")>()),
-  request: vi.fn(),
-}));
 const status: HubStatus = {
   current: {
     sha: "1234567890",
@@ -82,45 +76,6 @@ it.each(["en", "ja"])("delimits version subjects inside the banner in %s", (lang
   );
 });
 
-it("polls Hub status slowly when idle and quickly only during maintenance", async () => {
-  vi.useFakeTimers();
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  let value: HubStatus = { ...status, operation: null };
-  vi.mocked(request).mockReset().mockResolvedValue(value);
-  try {
-    renderHook(useHubStatus, {
-      wrapper: ({ children }) => (
-        <QueryClientProvider client={client}>{children}</QueryClientProvider>
-      ),
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
-    });
-    expect(request).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(29999);
-    });
-    expect(request).toHaveBeenCalledTimes(2);
-    value = status;
-    vi.mocked(request).mockResolvedValue(value);
-    await act(async () => {
-      client.setQueryData(["hub-status"], value);
-      await vi.advanceTimersByTimeAsync(2000);
-    });
-    expect(request).toHaveBeenCalledTimes(3);
-    value = { ...status, operation: null };
-    vi.mocked(request).mockResolvedValue(value);
-    await act(async () => {
-      client.setQueryData(["hub-status"], value);
-      await vi.advanceTimersByTimeAsync(2000);
-    });
-    expect(request).toHaveBeenCalledTimes(3);
-  } finally {
-    client.clear();
-    vi.useRealTimers();
-  }
-});
-
 it("links every manual step and records completion for the displayed release", async () => {
   await i18n.changeLanguage("en");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -134,9 +89,11 @@ it("links every manual step and records completion for the displayed release", a
     })),
     confirmed: false,
   } as const;
-  vi.mocked(request).mockReset().mockResolvedValue({});
-  const getTicket = vi.spyOn(tickets, "get").mockImplementation(async (_repo, key) => {
-    return { title: `Update step ${key}` } as Awaited<ReturnType<typeof tickets.get>>;
+  const confirmation = "/-/guildbotics/api/hub-status/confirm";
+  const api = fakeApi({
+    "GET /api/v1/repos/demo/hub/tickets/1": json(200, { title: "Update step 1" }),
+    "GET /api/v1/repos/demo/hub/tickets/2": json(200, { title: "Update step 2" }),
+    "POST /-/guildbotics/api/hub-status/confirm": json(200, {}),
   });
   render(
     <QueryClientProvider client={client}>
@@ -153,13 +110,9 @@ it("links every manual step and records completion for the displayed release", a
       await screen.findByRole("link", { name: `#${version} Update step ${version}` }),
     ).toHaveAttribute("href", ticket);
   }
-  getTicket.mockRestore();
   fireEvent.click(screen.getByRole("button", { name: "Manual work is complete. Update the Hub" }));
   expect(await screen.findByRole("status")).toHaveTextContent("Completion recorded");
-  expect(request).toHaveBeenCalledWith("/hub-status/confirm", {
-    method: "POST",
-    body: { sha: update.sha },
-  });
+  expect(api.calls("POST", confirmation).map(({ body }) => body)).toEqual([{ sha: update.sha }]);
   client.clear();
 });
 

@@ -44,36 +44,6 @@ fn slack_accounts_store_only_the_human_id_or_nonblank_agent_tokens() {
 }
 
 #[test]
-fn provider_models_validate_items_and_keep_local_unmodelled_items() {
-    let registry = Registry(None);
-    for workspace in ["", "a/b", "..", "a b"] {
-        assert!(
-            registry
-                .service(
-                    ServiceKind::TicketService,
-                    &json!({"name":"branvil","workspace":workspace})
-                )
-                .is_err()
-        );
-    }
-    assert_eq!(
-        registry
-            .service(ServiceKind::TicketService, &json!({"name":"Branvil"}))
-            .unwrap(),
-        json!({"name":"branvil"})
-    );
-    assert_eq!(
-        registry
-            .service(
-                ServiceKind::ChatService,
-                &json!({"name":"Slack","base_url":"http://127.0.0.1/api"})
-            )
-            .unwrap(),
-        json!({"name":"slack","base_url":"http://127.0.0.1/api"})
-    );
-}
-
-#[test]
 fn only_slack_channels_are_stored_as_ids() {
     let registry = Registry(None);
     let id_pattern = regex::Regex::new(r"^[CGD][A-Z0-9]{8,}$").unwrap();

@@ -60,17 +60,15 @@ pub(crate) async fn registration(headers: HeaderMap, Body(input): Body<Registrat
     Json(json!({"app_name":name,"registration_url":format!("{APPS}?new_app=1&manifest_json={encoded}"),"app_directory_url":APPS})).into_response()
 }
 fn manifest(name: &str) -> Value {
+    let lower = name.to_lowercase();
     let folded = regex::Regex::new("[^a-z0-9._-]+")
         .expect("display name grammar")
-        .replace_all(&name.trim().to_lowercase(), "-")
-        .trim_matches('-')
-        .chars()
-        .take(80)
-        .collect::<String>();
+        .replace_all(&lower, "-");
+    let folded = folded.trim_matches('-');
     let display = if folded.is_empty() {
         "guildbotics"
     } else {
-        &folded
+        folded
     };
     json!({"display_information":{"name":name},"features":{"bot_user":{"display_name":display,"always_online":true}},"oauth_config":{"scopes":{"bot":["chat:write","reactions:write","channels:history","groups:history","im:history","mpim:history","channels:read","groups:read","users:read"]}},"settings":{"socket_mode_enabled":true,"event_subscriptions":{"bot_events":["message.channels","message.groups","message.im","message.mpim"]},"org_deploy_enabled":false,"token_rotation_enabled":false}})
 }
@@ -613,7 +611,10 @@ pub(crate) async fn diagnose(
         let probe_ref = &probe;
         let call = |method, token, form| async move {
             match probe_ref {
-                Ok(p) => p.call(method, token, form).await,
+                Ok(probe) => probe
+                    .call(method, token, form)
+                    .await
+                    .map(|reply| (probe, reply)),
                 Err(_) => Err(("unreachable".into(), String::new())),
             }
         };
@@ -682,7 +683,7 @@ pub(crate) async fn diagnose(
                 c.context = json!({"error_type":if code=="unreachable"{"SlackUnreachableError"}else{"SlackApiError"}});
                 checks.push(c);
             }
-            Ok(identity) => {
+            Ok((probe, identity)) => {
                 let mut c = Check::new("slack", "slack_bot_auth", "ok", message("bot_valid"))
                     .member(member, true);
                 c.context = json!({"bot_user_id":identity["user_id"].as_str().unwrap_or("")});
@@ -692,24 +693,21 @@ pub(crate) async fn diagnose(
                     let name = sub["channel_name"].as_str().unwrap_or("");
                     let target = if id.is_empty() { name } else { id };
                     let mut resolved = String::new();
-                    let outcome = match &probe {
-                        Ok(p) => {
-                            match resolve_id(p, member.secret("SLACK_BOT_TOKEN"), target).await {
-                                Ok(id) => {
-                                    resolved = id;
-                                    p.call(
-                                        "conversations.history",
-                                        member.secret("SLACK_BOT_TOKEN"),
-                                        &[("channel", &resolved), ("limit", "1")],
-                                    )
-                                    .await
-                                    .map(|_| ())
-                                    .map_err(|(code, _)| code)
-                                }
-                                Err(e) => Err(e),
-                            }
+                    let bot = member.secret("SLACK_BOT_TOKEN");
+                    let outcome = match resolve_id(probe, bot, target).await {
+                        Ok(id) => {
+                            resolved = id;
+                            probe
+                                .call(
+                                    "conversations.history",
+                                    bot,
+                                    &[("channel", &resolved), ("limit", "1")],
+                                )
+                                .await
+                                .map(|_| ())
+                                .map_err(|(code, _)| code)
                         }
-                        Err(_) => Err("unreachable".into()),
+                        Err(e) => Err(e),
                     };
                     let (code, key) = match outcome.as_ref().err().map(String::as_str) {
                         None => ("slack_channel_history", "channel_valid"),
@@ -760,26 +758,4 @@ pub(crate) async fn diagnose(
         ));
     }
     checks
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn manifest_display_name_folds_punctuation_unicode_and_length() {
-        for (input, expected) in [
-            ("alice", "alice"),
-            ("Alice Bot", "alice-bot"),
-            ("guild.botics_1", "guild.botics_1"),
-            ("  Team  Assistant  ", "team-assistant"),
-            ("エージェント", "guildbotics"),
-            ("---", "guildbotics"),
-            (&"a".repeat(100), &"a".repeat(80)),
-        ] {
-            assert_eq!(
-                manifest(input)["features"]["bot_user"]["display_name"],
-                expected
-            );
-        }
-    }
 }

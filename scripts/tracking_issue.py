@@ -107,7 +107,7 @@ def reconcile(
     body: str,
     item_ids: Sequence[str],
     close_comment: str,
-    on_new_items: Callable[[set[str]], str] | None = None,
+    on_new_items: Callable[[set[str]], str],
     dry_run: bool = False,
 ) -> int:
     """Create, refresh, or close the tracking issue for the reported items.
@@ -184,7 +184,7 @@ def reconcile(
         ["issue", "edit", str(number), "--repo", repo, "--body-file", "-"],
         stdin=full_body,
     )
-    if new_ids and on_new_items is not None:
+    if new_ids:
         gh(
             ["issue", "comment", str(number), "--repo", repo, "--body-file", "-"],
             stdin=on_new_items(new_ids),

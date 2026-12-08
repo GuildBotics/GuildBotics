@@ -4,27 +4,20 @@ import { MemoryRouter } from "react-router";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  buildAgentEnvironment,
-  getAgentEnvironmentStatus,
-  getCliAgentUsage,
-  type CliAgentUsageResponse,
-  type AgentEnvironmentStatusResponse,
-} from "../api/client";
+import { type CliAgentUsageResponse, type AgentEnvironmentStatusResponse } from "../api/client";
 import i18n from "../i18n";
 import "../i18n";
-import { fakeApi, json } from "../repository/test/fakeApi";
+import { fakeApi, json } from "../test/http";
 import { AgentEnvironmentCard } from "./AgentEnvironmentCard";
 import { theme } from "../ui/theme";
 import { TestMantineProvider } from "../test/TestMantineProvider";
 
-vi.mock("../api/client", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../api/client")>()),
-  getAgentEnvironmentStatus: vi.fn(),
-  buildAgentEnvironment: vi.fn(),
-  getCliAgentUsage: vi.fn(),
-  getServerMachineName: vi.fn(async () => "studio"),
-}));
+const environment = "GET /-/guildbotics/api/intelligences/agent-environment";
+const build = "POST /-/guildbotics/api/intelligences/agent-environment/build";
+const usagePath = "/-/guildbotics/api/intelligences/cli-agents/codex/usage";
+const usage = "GET " + usagePath;
+let routes: Parameters<typeof fakeApi>[0];
+let http: ReturnType<typeof fakeApi>;
 
 const t = i18n.getFixedT("en");
 
@@ -122,7 +115,8 @@ function renderCard(focusElement?: string) {
 describe("AgentEnvironmentCard", () => {
   it("shows when a failed snapshot will automatically rebuild", async () => {
     const at = Date.parse("2026-11-17T12:00:00Z");
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(
+    routes[environment] = json(
+      200,
       status({
         snapshot: {
           state: "failed",
@@ -139,9 +133,8 @@ describe("AgentEnvironmentCard", () => {
   });
   beforeEach(async () => {
     await i18n.changeLanguage("en");
-    vi.mocked(getAgentEnvironmentStatus).mockReset();
-    vi.mocked(buildAgentEnvironment).mockReset();
-    vi.mocked(getCliAgentUsage).mockReset();
+    routes = { "GET /-/guildbotics/api/health": json(200, { machine_name: "studio" }) };
+    http = fakeApi(routes);
   });
 
   it.each(["en", "ja"])(
@@ -149,7 +142,7 @@ describe("AgentEnvironmentCard", () => {
     async (language) => {
       await i18n.changeLanguage(language);
       const tr = i18n.getFixedT(language);
-      vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(status());
+      routes[environment] = json(200, status());
 
       renderCard();
 
@@ -178,7 +171,7 @@ describe("AgentEnvironmentCard", () => {
     async (language) => {
       await i18n.changeLanguage(language);
       const tr = i18n.getFixedT(language);
-      vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(status({ resources: null }));
+      routes[environment] = json(200, status({ resources: null }));
 
       renderCard();
 
@@ -213,14 +206,12 @@ describe("AgentEnvironmentCard", () => {
         usage_check: check,
         problem: "Usage retrieval failed.",
       };
-      vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(data);
+      routes[environment] = json(200, data);
       let finish!: (value: CliAgentUsageResponse) => void;
-      vi.mocked(getCliAgentUsage).mockImplementation(
-        () =>
-          new Promise((resolve) => {
-            finish = resolve;
-          }),
-      );
+      routes[usage] = () =>
+        new Promise((resolve) => {
+          finish = (reading) => resolve(json(200, reading));
+        });
       const { client } = renderCard("agent-environment-tool-codex");
       const failed = await screen.findByText(tr("setup.intelligence.environment.usageFailed"));
       expect(failed.closest(".mantine-Badge-root")).toHaveStyle({
@@ -256,11 +247,11 @@ describe("AgentEnvironmentCard", () => {
       await user.click(
         screen.getByRole("button", { name: tr("setup.intelligence.environment.refresh") }),
       );
-      expect(getCliAgentUsage).not.toHaveBeenCalled();
+      expect(http.calls("GET", usagePath)).toHaveLength(0);
       await user.click(
         row.getByRole("button", { name: tr("setup.intelligence.environment.recheck") }),
       );
-      expect(getCliAgentUsage).toHaveBeenCalledWith("codex", true);
+      expect(http.calls("GET", usagePath).map(({ search }) => search)).toEqual(["?refresh=true"]);
       expect(
         row
           .getByText(tr("setup.intelligence.environment.usageChecking"))
@@ -278,7 +269,7 @@ describe("AgentEnvironmentCard", () => {
           },
         ],
       });
-      vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(recovered);
+      routes[environment] = json(200, recovered);
       const invalidate = vi.spyOn(client, "invalidateQueries");
       const reading: CliAgentUsageResponse = {
         usage: null,
@@ -310,8 +301,8 @@ describe("AgentEnvironmentCard", () => {
       },
       problem: "Previous failure",
     };
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(data);
-    vi.mocked(getCliAgentUsage).mockRejectedValue(new Error("offline"));
+    routes[environment] = json(200, data);
+    routes[usage] = json(503, { code: "unavailable", message: "offline" });
     renderCard();
     await userEvent.click(
       await screen.findByRole("button", { name: t("setup.intelligence.environment.recheck") }),
@@ -330,7 +321,7 @@ describe("AgentEnvironmentCard", () => {
       members: [{ person_id: "aiko", name: "Aiko", slot: "default" }],
       authentication_failed: true,
     };
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(data);
+    routes[environment] = json(200, data);
     renderCard();
 
     const failed = await screen.findByText(
@@ -342,7 +333,7 @@ describe("AgentEnvironmentCard", () => {
   });
 
   it("shows the runtime, the snapshot, the resolvers, and each tool's login on this device", async () => {
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(status());
+    routes[environment] = json(200, status());
     renderCard();
 
     expect(
@@ -394,7 +385,7 @@ describe("AgentEnvironmentCard", () => {
       { person_id: "aiko", name: "Aiko", slot: "default" },
       { person_id: "aiko", name: "Aiko", slot: "review" },
     ];
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(data);
+    routes[environment] = json(200, data);
     renderCard();
     expect(
       await screen.findByRole("button", {
@@ -419,7 +410,8 @@ describe("AgentEnvironmentCard", () => {
   });
 
   it("keeps an unrestricted network visible on the status card", async () => {
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(
+    routes[environment] = json(
+      200,
       status({
         network: {
           mode: "unrestricted",
@@ -439,7 +431,7 @@ describe("AgentEnvironmentCard", () => {
   });
 
   it("does not report deny when the declaration could not be read", async () => {
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(status({ network: null }));
+    routes[environment] = json(200, status({ network: null }));
     renderCard();
 
     expect(
@@ -468,7 +460,7 @@ describe("AgentEnvironmentCard", () => {
           login_command: "/Users/me/.guildbotics/bin/guildbotics environment login gemini",
         },
       ];
-      vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(data);
+      routes[environment] = json(200, data);
       renderCard();
       const failed = await screen.findByText(
         tr("setup.intelligence.environment.toolAuthenticationFailed"),
@@ -495,7 +487,7 @@ describe("AgentEnvironmentCard", () => {
         ...data,
         tools: data.tools.map((tool) => ({ ...tool, authentication_failed: false })),
       };
-      vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(recovered);
+      routes[environment] = json(200, recovered);
       await user.click(
         screen.getByRole("button", { name: tr("setup.intelligence.environment.refresh") }),
       );
@@ -522,7 +514,7 @@ describe("AgentEnvironmentCard", () => {
       present: false,
       problem,
     };
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(data);
+    routes[environment] = json(200, data);
     renderCard("agent-environment-image-status");
 
     expect(
@@ -543,7 +535,7 @@ describe("AgentEnvironmentCard", () => {
 
     const loaded = { ...data, problem: "", problem_setting: "" as const };
     loaded.image = { ...data.image, present: true, held: digest, problem: "" };
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(loaded);
+    routes[environment] = json(200, loaded);
     await userEvent.click(
       screen.getByRole("button", { name: t("setup.intelligence.environment.refresh") }),
     );
@@ -567,7 +559,7 @@ describe("AgentEnvironmentCard", () => {
       held,
       warning: "runs on e...",
     };
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(data);
+    routes[environment] = json(200, data);
     renderCard();
 
     expect(
@@ -587,7 +579,7 @@ describe("AgentEnvironmentCard", () => {
       digest: "sha256:" + "c".repeat(64),
       digests: { arm64: "sha256:" + "c".repeat(64) },
     };
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(differs);
+    routes[environment] = json(200, differs);
     await userEvent.click(
       screen.getByRole("button", { name: t("setup.intelligence.environment.refresh") }),
     );
@@ -600,10 +592,12 @@ describe("AgentEnvironmentCard", () => {
   });
 
   it("offers a build for a missing snapshot and shows the build's output while it runs", async () => {
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(
+    routes[environment] = json(
+      200,
       status({ snapshot: { state: "missing", name: "guildbotics-abc", detail: "", output: [] } }),
     );
-    vi.mocked(buildAgentEnvironment).mockResolvedValue(
+    routes[build] = json(
+      200,
       status({
         snapshot: {
           state: "building",
@@ -619,7 +613,9 @@ describe("AgentEnvironmentCard", () => {
       await screen.findByRole("button", { name: t("setup.intelligence.environment.build") }),
     );
 
-    expect(buildAgentEnvironment).toHaveBeenCalledTimes(1);
+    expect(
+      http.calls("POST", "/-/guildbotics/api/intelligences/agent-environment/build"),
+    ).toHaveLength(1);
     expect(
       await screen.findByText(t("setup.intelligence.environment.snapshotStates.building")),
     ).toBeInTheDocument();
@@ -640,9 +636,7 @@ describe("AgentEnvironmentCard", () => {
       await i18n.changeLanguage(language);
       const tr = i18n.getFixedT(language);
       const detail = "Build step 'apt' failed with exit code 100.";
-      const api = await vi.importActual<typeof import("../api/client")>("../api/client");
-      vi.mocked(getAgentEnvironmentStatus).mockImplementation(api.getAgentEnvironmentStatus);
-      fakeApi({
+      Object.assign(routes, {
         "GET /-/guildbotics/api/intelligences/agent-environment": json(
           200,
           status({
@@ -678,9 +672,7 @@ describe("AgentEnvironmentCard", () => {
       detail: "",
       output: ["Starting build"],
     };
-    const api = await vi.importActual<typeof import("../api/client")>("../api/client");
-    vi.mocked(getAgentEnvironmentStatus).mockImplementation(api.getAgentEnvironmentStatus);
-    fakeApi({
+    Object.assign(routes, {
       "GET /-/guildbotics/api/intelligences/agent-environment": [
         json(200, status({ snapshot: { ...snapshot, state: "building" } })),
         json(200, status({ snapshot: { ...snapshot, state: "failed", detail } })),
@@ -705,7 +697,8 @@ describe("AgentEnvironmentCard", () => {
   });
 
   it("explains an unavailable runtime instead of offering a build", async () => {
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(
+    routes[environment] = json(
+      200,
       status({
         runtime: {
           available: false,
@@ -735,7 +728,7 @@ describe("AgentEnvironmentCard", () => {
     const tr = i18n.getFixedT(language);
     const user = userEvent.setup();
     const data = status();
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue({
+    routes[environment] = json(200, {
       ...data,
       dns: { ...data.dns, problem: "Raw DNS issue" },
       tools: [
@@ -748,7 +741,7 @@ describe("AgentEnvironmentCard", () => {
       ],
       snapshot: { ...data.snapshot, state: "missing" },
     });
-    vi.mocked(buildAgentEnvironment).mockRejectedValueOnce(new Error("Raw build issue"));
+    routes[build] = json(500, { code: "build_failed", message: "Raw build issue" });
     renderCard();
 
     for (const [label, value] of [
@@ -781,7 +774,7 @@ describe("AgentEnvironmentCard", () => {
   });
 
   it("brings the row an alert asked for into view once the status is loaded", async () => {
-    vi.mocked(getAgentEnvironmentStatus).mockResolvedValue(status());
+    routes[environment] = json(200, status());
     const scrollIntoView = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoView;
     renderCard("agent-environment-tool-claude");

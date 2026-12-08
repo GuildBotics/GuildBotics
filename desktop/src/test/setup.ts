@@ -55,6 +55,12 @@ if (!Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = () => {};
 }
 
+// CodeMirror reads text ranges to position the cursor and selection decorations.
+if (!Range.prototype.getClientRects) {
+  Range.prototype.getClientRects = () => document.body.getClientRects();
+  Range.prototype.getBoundingClientRect = () => document.body.getBoundingClientRect();
+}
+
 // jsdom has no layout, so an autosizing Textarea measures nothing, yet it runs
 // `getComputedStyle` on every commit and a large form pays for that on each
 // keystroke. Mantine means to render a plain textarea under test, but its build

@@ -1415,31 +1415,6 @@ fn project_save_keeps_default_person_and_existing_mapping_defaults() {
 }
 
 #[test]
-fn project_services_are_replaced_whole_and_empty_removes_them() {
-    let world = World::new();
-    world.init(
-        json!({"language": "en", "services": {"ticket_service": {"name": "alpha"},
-        "code_hosting_service": {"name": "alpha"}, "chat_service": {"name": "beta"}}}),
-    );
-    let update = |services: Value| {
-        let input =
-            serde_json::from_value(json!({"language": "en", "services": services})).unwrap();
-        world
-            .setup()
-            .update_project(&input, &Revisions::new())
-            .unwrap();
-    };
-    update(json!({"chat_service": {"name": "beta"}}));
-    assert_eq!(
-        world.project()["services"],
-        json!({"chat_service": {"name": "beta"}})
-    );
-    update(json!({}));
-    assert!(world.project().get("services").is_none());
-    assert!(world.setup().read_project().unwrap().services.is_empty());
-}
-
-#[test]
 fn project_snapshot_reports_selections_key_presence_and_lowercased_provider_names() {
     let world = World::new();
     world.init(

@@ -237,6 +237,8 @@ def test_agent_socket_is_explicit_and_replaced(tmp_path):
         ["--hub", "hub", "--port"],
         ["--hub", "hub", "--port", "1", "--unknown", "x"],
         ["--hub", "hub", "--port", "1", "--agent-socket", "relative"],
+        ["--hub", "hub", "--port", "1", "--agent-socket", "/agent\nsocket"],
+        ["--hub", "hub", "--port", "1", "--agent-socket", "/agent\tsocket"],
     ],
 )
 def test_rejects_invalid_input_without_changing_service(installer, args):

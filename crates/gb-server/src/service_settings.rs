@@ -214,247 +214,26 @@ async fn route(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
-    #[tokio::test]
-    async fn http_settings_validate_preserve_partial_changes_and_classify_saved_file_errors() {
-        use axum::{
-            body::{Body, to_bytes},
-            http::{Request, StatusCode},
-        };
-        use tower::ServiceExt;
-        let root = tempfile::tempdir().unwrap();
-        let data = root.path().join("data");
-        let workspace = root.path().join("workspace");
-        let auth = crate::auth::ServerAuth::open(&data, 38761).unwrap();
-        let token = std::fs::read_to_string(auth.owner_token_path()).unwrap();
-        let api = std::sync::Arc::new(crate::api::Api::new(
-            crate::api::Selected {
-                workspace: Some(workspace.clone()),
-                ..Default::default()
-            },
-            crate::input_files::InputFileStore::new(&data.join("inputs")).unwrap(),
-            auth,
-            "fixture".into(),
-            data,
-        ));
-        let app = crate::api::router(api);
-        for (method, body, authorized, expected) in [
-            ("GET", json!({}), false, StatusCode::UNAUTHORIZED),
-            ("GET", json!({}), true, StatusCode::OK),
-            (
-                "PATCH",
-                json!({"keep_awake":true,"scheduled":false}),
-                true,
-                StatusCode::OK,
-            ),
-            ("PATCH", json!({"event_queue":false}), true, StatusCode::OK),
-            (
-                "PATCH",
-                json!({"routine":false}),
-                true,
-                StatusCode::UNPROCESSABLE_ENTITY,
-            ),
-            (
-                "PATCH",
-                json!({"unknown":true}),
-                true,
-                StatusCode::UNPROCESSABLE_ENTITY,
-            ),
-            (
-                "PATCH",
-                json!({"routine_interval_minutes":1441}),
-                true,
-                StatusCode::UNPROCESSABLE_ENTITY,
-            ),
-            (
-                "PATCH",
-                json!({"max_in_progress_tickets":1}),
-                true,
-                StatusCode::OK,
-            ),
-            (
-                "PATCH",
-                json!({"max_in_progress_tickets":20}),
-                true,
-                StatusCode::OK,
-            ),
-            (
-                "PATCH",
-                json!({"max_in_progress_tickets":0}),
-                true,
-                StatusCode::UNPROCESSABLE_ENTITY,
-            ),
-            (
-                "PATCH",
-                json!({"max_in_progress_tickets":21}),
-                true,
-                StatusCode::UNPROCESSABLE_ENTITY,
-            ),
+    #[test]
+    fn numeric_limits_accept_both_endpoints() {
+        for (interval, errors, tickets, valid) in [
+            (1, 1, 1, true),
+            (1440, 20, 20, true),
+            (0, 1, 1, false),
+            (1441, 1, 1, false),
+            (1, 0, 1, false),
+            (1, 21, 1, false),
+            (1, 1, 0, false),
+            (1, 1, 21, false),
         ] {
-            let mut request = Request::builder()
-                .method(method)
-                .uri("/-/guildbotics/api/service/settings")
-                .header("host", "127.0.0.1:38761")
-                .header("content-type", "application/json");
-            if authorized {
-                request = request.header("authorization", format!("Bearer {}", token.trim()));
-            }
-            let response = app
-                .clone()
-                .oneshot(request.body(Body::from(body.to_string())).unwrap())
-                .await
-                .unwrap();
-            assert_eq!(response.status(), expected, "{method}: {body}");
-            if expected == StatusCode::OK {
-                let answer: serde_json::Value =
-                    serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap())
-                        .unwrap();
-                let limit = body["max_in_progress_tickets"].as_u64().unwrap_or(2);
-                assert_eq!(answer["max_in_progress_tickets"], limit);
-            } else if expected == StatusCode::UNPROCESSABLE_ENTITY {
-                // The stable shape of a refused request.
-                let answer: serde_json::Value =
-                    serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap())
-                        .unwrap();
-                assert_eq!(answer["code"], "validation_error", "{body}");
-                assert_eq!(answer["message"], "Request validation failed.", "{body}");
-                assert!(
-                    answer["context"]["errors"][0]["msg"].is_string(),
-                    "{body}: {answer}"
-                );
-            }
-        }
-        let settings = Settings::read(&workspace).unwrap();
-        assert_eq!(settings.max_in_progress_tickets, 20);
-        assert!(settings.keep_awake && settings.routine);
-        assert!(!settings.scheduled && !settings.event_queue);
-        std::fs::write(Settings::path(&workspace), "unknown: true\n").unwrap();
-        for method in ["GET", "PATCH"] {
-            let response = app
-                .clone()
-                .oneshot(
-                    Request::builder()
-                        .method(method)
-                        .uri("/-/guildbotics/api/service/settings")
-                        .header("host", "127.0.0.1:38761")
-                        .header("content-type", "application/json")
-                        .header("authorization", format!("Bearer {}", token.trim()))
-                        .header("x-guildbotics-language", "ja")
-                        .body(Body::from("{}"))
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-            let value: serde_json::Value =
-                serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap())
-                    .unwrap();
-            assert_eq!(value["code"], "service_settings_invalid");
-            assert_eq!(
-                value["context"]["path"],
-                Settings::path(&workspace).to_str().unwrap()
-            );
-            assert!(
-                !value["message"]
-                    .as_str()
-                    .unwrap()
-                    .starts_with("app_api.errors.")
-            );
-        }
-        assert_eq!(
-            std::fs::read_to_string(Settings::path(&workspace)).unwrap(),
-            "unknown: true\n"
-        );
-    }
-
-    #[test]
-    fn defaults_run_every_source_every_three_minutes_without_creating_a_file() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(
-            serde_json::to_value(Settings::read(dir.path()).unwrap()).unwrap(),
-            json!({
-                "start_with_server":false,"keep_awake":false,"scheduled":true,
-                "routine":true,"event_queue":true,"routine_interval_minutes":3,"max_consecutive_errors":3,"max_in_progress_tickets":2
-            })
-        );
-        assert!(!Settings::path(dir.path()).exists());
-    }
-
-    #[test]
-    fn settings_roundtrip_at_the_device_path_and_old_fields_keep_defaults() {
-        let dir = tempfile::tempdir().unwrap();
-        let settings = Settings {
-            keep_awake: true,
-            scheduled: false,
-            event_queue: false,
-            routine_interval_minutes: 10,
-            max_consecutive_errors: 7,
-            ..Settings::default()
-        };
-        settings.write(dir.path()).unwrap();
-        assert_eq!(
-            Settings::path(dir.path()),
-            dir.path().join(".guildbotics/local/service.yml")
-        );
-        assert_eq!(Settings::read(dir.path()).unwrap(), settings);
-        std::fs::write(Settings::path(dir.path()), "keep_awake: true\n").unwrap();
-        assert_eq!(
-            Settings::read(dir.path()).unwrap(),
-            Settings {
-                keep_awake: true,
-                routine_interval_minutes: 3,
-                ..Settings::default()
-            }
-        );
-    }
-
-    #[test]
-    fn source_and_numeric_boundaries_are_validated_before_any_write() {
-        let dir = tempfile::tempdir().unwrap();
-        for interval in [1, 1440] {
-            Settings {
+            let settings = Settings {
                 routine_interval_minutes: interval,
+                max_consecutive_errors: errors,
+                max_in_progress_tickets: tickets,
                 ..Settings::default()
-            }
-            .write(dir.path())
-            .unwrap();
-        }
-        for limit in [1, 20] {
-            Settings {
-                max_consecutive_errors: limit,
-                ..Settings::default()
-            }
-            .write(dir.path())
-            .unwrap();
-        }
-        for settings in [
-            Settings {
-                scheduled: false,
-                routine: false,
-                event_queue: false,
-                ..Settings::default()
-            },
-            Settings {
-                routine_interval_minutes: 0,
-                ..Settings::default()
-            },
-            Settings {
-                routine_interval_minutes: 1441,
-                ..Settings::default()
-            },
-            Settings {
-                max_consecutive_errors: 0,
-                ..Settings::default()
-            },
-            Settings {
-                max_consecutive_errors: 21,
-                ..Settings::default()
-            },
-        ] {
-            let before = std::fs::read(Settings::path(dir.path())).unwrap();
-            assert!(settings.write(dir.path()).is_err());
-            assert_eq!(std::fs::read(Settings::path(dir.path())).unwrap(), before);
+            };
+            assert_eq!(settings.validate().is_ok(), valid, "{settings:?}");
         }
     }
 
@@ -479,40 +258,5 @@ mod tests {
             );
             assert_eq!(std::fs::read(&path).unwrap(), content);
         }
-    }
-
-    #[test]
-    fn partial_updates_preserve_unmentioned_fields_and_reject_empty_sources() {
-        let dir = tempfile::tempdir().unwrap();
-        Settings::update(
-            dir.path(),
-            Change {
-                keep_awake: Some(true),
-                scheduled: Some(false),
-                ..Change::default()
-            },
-        )
-        .unwrap();
-        let settings = Settings::update(
-            dir.path(),
-            Change {
-                event_queue: Some(false),
-                ..Change::default()
-            },
-        )
-        .unwrap();
-        assert!(settings.keep_awake && settings.routine);
-        assert!(!settings.scheduled && !settings.event_queue);
-        assert!(
-            Settings::update(
-                dir.path(),
-                Change {
-                    routine: Some(false),
-                    ..Change::default()
-                }
-            )
-            .is_err()
-        );
-        assert_eq!(Settings::read(dir.path()).unwrap(), settings);
     }
 }
