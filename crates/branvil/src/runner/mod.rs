@@ -862,6 +862,35 @@ mod integration {
         }
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn the_runner_passes_the_verified_sha_to_a_job_that_declares_it() {
+            let s = service(
+                r#"
+[[jobs]]
+name = "build"
+image = "alpine"
+commands = ["print-env GB_CI_VERIFIED_SHA"]
+verified_sha = true
+"#,
+            )
+            .await;
+            let runner = Runner::new(
+                Api::new(&s.url, &s.runner_token),
+                s.dir.path().join("runner"),
+            )
+            .idle_wait(TEST_IDLE_WAIT);
+            let fake = Fake::new();
+            let first_sha = s.app.git.branch_tips(&s.bare).await.unwrap()["main"].clone();
+            assert!(runner.once(&fake).await.unwrap());
+            // Recording the next tip also verifies the completed run of its parent.
+            let sha = empty_main(&s, "next main commit").await;
+            assert!(runner.once(&fake).await.unwrap());
+            let attempt = result_of(&s, &sha).await;
+            let (log, _) = s.app.ci.log_tail(&attempt.id, 1 << 20).await.unwrap();
+            let expected = format!("GB_CI_VERIFIED_SHA={first_sha}");
+            assert!(log.lines().any(|line| line == expected), "{log}");
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
         async fn artifact_jobs_execute_each_commit_and_keep_retention_per_execution() {
             let s = service("[[jobs]]\nname = \"build\"\nimage = \"alpine\"\ncommands = [\"write out/report yes\"]\nartifacts = [{name = \"report\", paths = [\"out/\"]}]\n").await;
             let runner = Runner::new(
