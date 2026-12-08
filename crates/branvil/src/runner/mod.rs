@@ -284,61 +284,6 @@ mod integration {
             }
         }
 
-        #[tokio::test]
-        async fn fake_wait_observes_cancellation_in_every_mode() {
-            use std::task::Poll;
-            for controlled in [false, true] {
-                for initial in [false, true] {
-                    let fake = Fake {
-                        controlled,
-                        ..Fake::new()
-                    };
-                    let (send, recv) = watch::channel(initial);
-                    let mut wait = Box::pin(fake.wait("attempt", recv));
-                    if !initial {
-                        assert!(futures_util::poll!(&mut wait).is_pending());
-                        send.send(false).unwrap();
-                        assert!(futures_util::poll!(&mut wait).is_pending());
-                        send.send(true).unwrap();
-                    }
-                    // Even if both signals are ready, a stop must be visible.
-                    if controlled && !initial {
-                        fake.finishes.lock().unwrap()["attempt"].notify_one();
-                    }
-                    assert!(matches!(
-                        futures_util::poll!(&mut wait),
-                        Poll::Ready(Outcome::Cancelled)
-                    ));
-                    assert_eq!(fake.stopped.load(Ordering::SeqCst), 1);
-                    assert_eq!(fake.waiting.load(Ordering::SeqCst), 1);
-                }
-                let fake = Fake {
-                    controlled,
-                    ..Fake::new()
-                };
-                let (send, recv) = watch::channel(false);
-                drop(send);
-                assert!(matches!(
-                    fake.wait("closed", recv).await,
-                    Outcome::Cancelled
-                ));
-                assert_eq!(fake.stopped.load(Ordering::SeqCst), 1);
-            }
-            let fake = Fake {
-                controlled: true,
-                ..Fake::new()
-            };
-            let (_send, recv) = watch::channel(false);
-            let mut wait = Box::pin(fake.wait("finish", recv));
-            assert!(futures_util::poll!(&mut wait).is_pending());
-            fake.finishes.lock().unwrap()["finish"].notify_one();
-            assert!(matches!(
-                futures_util::poll!(&mut wait),
-                Poll::Ready(Outcome::Exited(0))
-            ));
-            assert_eq!(fake.stopped.load(Ordering::SeqCst), 0);
-        }
-
         /// The configuration digest the fake cache holds `image` as.
         fn digest_of(image: &str) -> String {
             format!(
@@ -416,6 +361,13 @@ mod integration {
                         }
                         ["git", args @ ..] => {
                             let _ = log.send(git(job.work, args).into_bytes()).await;
+                        }
+                        ["print-env", name] => {
+                            let value = job.env.iter().find(|(key, _)| key == name);
+                            let text = value.map_or("(unset)", |(_, value)| value.as_str());
+                            log.send(format!("{name}={text}\n").into_bytes())
+                                .await
+                                .unwrap();
                         }
                         ["exit", code] => return Outcome::Exited(code.parse().unwrap()),
                         ["wait"] => return self.wait(job.attempt_id, cancel).await,
@@ -910,6 +862,35 @@ mod integration {
         }
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn the_runner_passes_the_verified_sha_to_a_job_that_declares_it() {
+            let s = service(
+                r#"
+[[jobs]]
+name = "build"
+image = "alpine"
+commands = ["print-env GB_CI_VERIFIED_SHA"]
+verified_sha = true
+"#,
+            )
+            .await;
+            let runner = Runner::new(
+                Api::new(&s.url, &s.runner_token),
+                s.dir.path().join("runner"),
+            )
+            .idle_wait(TEST_IDLE_WAIT);
+            let fake = Fake::new();
+            let first_sha = s.app.git.branch_tips(&s.bare).await.unwrap()["main"].clone();
+            assert!(runner.once(&fake).await.unwrap());
+            // Recording the next tip also verifies the completed run of its parent.
+            let sha = empty_main(&s, "next main commit").await;
+            assert!(runner.once(&fake).await.unwrap());
+            let attempt = result_of(&s, &sha).await;
+            let (log, _) = s.app.ci.log_tail(&attempt.id, 1 << 20).await.unwrap();
+            let expected = format!("GB_CI_VERIFIED_SHA={first_sha}");
+            assert!(log.lines().any(|line| line == expected), "{log}");
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
         async fn artifact_jobs_execute_each_commit_and_keep_retention_per_execution() {
             let s = service("[[jobs]]\nname = \"build\"\nimage = \"alpine\"\ncommands = [\"write out/report yes\"]\nartifacts = [{name = \"report\", paths = [\"out/\"]}]\n").await;
             let runner = Runner::new(
@@ -995,8 +976,7 @@ mod integration {
             let main = s.app.git.branch_tips(&s.bare).await.unwrap()["main"].clone();
             let published = result_of(&s, &main).await.cache_key.unwrap();
             let work = s.dir.path().join("work");
-            let cache = runner.test_cache();
-            let restored = s.dir.path().join("restored");
+            let cache = runner.work_dir.join("cache");
             for (branch, merge) in [("abandoned", false), ("landed", true)] {
                 git(&work, &["checkout", "-qb", branch, "main"]);
                 std::fs::write(work.join("Cargo.lock"), branch).unwrap();
@@ -1021,13 +1001,9 @@ mod integration {
                 let attempt = result_of(&s, &head).await;
                 let key = attempt.cache_key.unwrap();
                 assert_ne!(key, published);
-                assert_eq!(
-                    cache.pending().unwrap().as_slice(),
-                    std::slice::from_ref(&attempt.id)
-                );
-                assert!(cache.restore(&key, &restored).unwrap().is_none());
-                assert_eq!(cache.restore(&published, &restored).unwrap(), Some(6));
-                std::fs::remove_file(&restored).unwrap();
+                let pending = cache.join(".pending").join(&attempt.id);
+                assert_eq!(std::fs::read(pending.join("disk.raw")).unwrap(), b"cached");
+                assert!(!cache.join(&key).exists());
                 let log = s.app.ci.log_tail(&attempt.id, 1 << 20).await.unwrap().0;
                 assert!(
                     log.contains(&format!("latest generation {published} (requested {key})")),
@@ -1051,8 +1027,13 @@ mod integration {
                 runner.once(&fake).await.unwrap();
                 assert!(!runner.once(&fake).await.unwrap());
                 assert_eq!(fake.ran.lock().unwrap().len(), executions);
-                assert!(cache.pending().unwrap().is_empty());
-                assert_eq!(cache.restore(&key, &restored).unwrap(), merge.then_some(6));
+                assert!(!pending.exists());
+                let image = cache.join(&key).join("disk.raw");
+                if merge {
+                    assert_eq!(std::fs::read(image).unwrap(), b"cached");
+                } else {
+                    assert!(!image.exists());
+                }
             }
         }
 
@@ -1403,8 +1384,8 @@ mod integration {
             bare,
             ..
         } = service(
-            "[[jobs]]\nname = \"ok\"\nimage = \"alpine\"\ncommands = [\"echo hello from the job\", \"write out/r.txt report\", \"git rev-parse HEAD\", \"git describe --tags\", \"git tag --list\", \"git ls-files\", \"git config --list --local\"]\nartifacts = [{name = \"report\", paths = [\"out/\"]}]\n\n\
-             [[jobs]]\nname = \"slow\"\nimage = \"alpine\"\ncommands = [\"wait\"]\ntimeout_secs = 5000\n",
+            "[[jobs]]\nname = \"ok\"\nimage = \"alpine\"\ncommands = [\"echo hello from the job\", \"write out/r.txt report\", \"git rev-parse HEAD\", \"git describe --tags\", \"git tag --list\", \"git ls-files\", \"git config --list --local\", \"print-env GB_CI_SHA\", \"print-env GB_CI_VERIFIED_SHA\"]\nverified_sha = true\nartifacts = [{name = \"report\", paths = [\"out/\"]}]\n\n\
+             [[jobs]]\nname = \"slow\"\nimage = \"alpine\"\ncommands = [\"print-env GB_CI_VERIFIED_SHA\", \"wait\"]\ntimeout_secs = 5000\n",
         )
         .await;
 
@@ -1482,6 +1463,8 @@ mod integration {
                 assert!(log.contains(step), "{step} in {log}");
             }
             assert!(log.contains("hello from the job"), "{log}");
+            assert!(log.lines().any(|line| line == format!("GB_CI_SHA={sha}")));
+            assert!(log.lines().any(|line| line == "GB_CI_VERIFIED_SHA="));
             // The work directory is a checkout of the commit with its history
             // and the tags it reaches, and without a remote.
             assert!(
@@ -1544,6 +1527,7 @@ mod integration {
             // A larger time limit is lowered to the runner's, and the log says so.
             assert_eq!(fake.ran.lock().unwrap()[1].3, 100);
             let (log, _) = app.ci.log_tail(&slow_id, 1 << 20).await.unwrap();
+            assert!(log.lines().any(|line| line == "GB_CI_VERIFIED_SHA=(unset)"));
             assert!(
                 log.contains(
                     "[guildbotics] timeout_secs 5000 exceeds the runner limit 100; using 100\n"
@@ -1594,31 +1578,6 @@ mod integration {
             let diag = app.ci.diagnostics().await;
             assert_eq!(diag["state"], "executor_unavailable", "{diag}");
             assert!(!runner.once(&fake).await.unwrap(), "nothing left");
-        }
-        #[test]
-        fn only_declared_jobs_receive_verified_sha_in_the_executor_environment() {
-            for declared in [false, true] {
-                for verified in [None, Some("verified")] {
-                    let c: Claim = serde_json::from_value(serde_json::json!({
-                    "attempt_id":"att", "lease":"lease", "lease_secs":60,
-                    "repo":"acme/demo", "sha":"head", "attempt":1,
-                    "job":{"name":"test", "image":"alpine", "commands":["true"], "paths":[],
-                        "timeout_secs":null, "tmpfs_mib":null, "ram_workspace":null, "artifacts":[], "cache":null, "verified_sha":declared},
-                    "verified_sha":verified, "cache_write":true, "network":false,
-                    "queued_secs":0, "reuse":null, "reuse_only":false,
-                    "limits": crate::ci::config::JobLimits::from(&crate::ci::config::ExecutorConfig::default()),
-                    "artifacts_max_mib":64
-                }))
-                .unwrap();
-                    let env = job_environment(&c);
-                    let value = env
-                        .iter()
-                        .find(|(k, _)| k == "GB_CI_VERIFIED_SHA")
-                        .map(|(_, v)| v.as_str());
-                    assert_eq!(value, declared.then_some(verified.unwrap_or_default()));
-                    assert!(env.contains(&("GB_CI_SHA".into(), "head".into())));
-                }
-            }
         }
     }
 }

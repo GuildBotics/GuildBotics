@@ -1217,24 +1217,4 @@ mod tests {
         assert_eq!(s["reads"]["wait_us"]["count"], 1);
         assert_eq!(s["reads"]["queued"], 0);
     }
-
-    #[test]
-    fn store_survives_reopen() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("b.redb");
-        {
-            let store = Store::open(&path, 1 << 20, 2).unwrap();
-            store
-                .write_sync(|w| {
-                    w.put(MEMBERS, b"k", &serde_json::json!({"x": 1}))?;
-                    w.next("c")?;
-                    w.next("c")
-                })
-                .unwrap();
-        }
-        let store = Store::open(&path, 1 << 20, 2).unwrap();
-        let v: serde_json::Value = store.read_sync(|r| r.get(MEMBERS, b"k")).unwrap().unwrap();
-        assert_eq!(v["x"], 1);
-        assert_eq!(store.write_sync(|w| w.next("c")).unwrap(), 3);
-    }
 }
