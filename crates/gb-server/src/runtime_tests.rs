@@ -670,6 +670,31 @@ async fn a_reply_posted_while_stopped_reaches_the_member_when_it_starts_again() 
         .await;
 }
 
+/// A channel subscribed by its name before it exists is received once it
+/// appears, and the member answers in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_subscribed_by_name_is_received_once_it_appears() {
+    let entry = Entry::new(crate::service_settings::Settings {
+        scheduled: false,
+        routine: false,
+        ..Default::default()
+    });
+    guest(&entry, chat_steps);
+    entry.member(json!({"is_active":true,"message_channels":[{"name":"C1","chat":{"backfill_interval_seconds":1}}]}));
+    let (status, started) = entry.call("POST", "/scheduler/start", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let channel = entry
+        .workspace()
+        .join(".guildbotics/local/services/chat/C1.jsonl");
+    std::fs::create_dir_all(channel.parent().unwrap()).unwrap();
+    let asked = json!({"message_id":"M1","thread_id":"M1","author":"owner","text":"@local-aiko can you look?","occurred_at":chrono::Utc::now().to_rfc3339()});
+    std::fs::write(&channel, format!("{asked}\n")).unwrap();
+    until(|| lines(&channel).iter().any(|l| l["text"] == "On it.")).await;
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
+}
+
 /// A message that does not address the member is settled without a run,
 /// while the member still answers the one that does.
 #[tokio::test(flavor = "multi_thread")]
