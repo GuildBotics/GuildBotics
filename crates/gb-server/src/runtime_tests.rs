@@ -43,6 +43,19 @@ impl Entry {
         std::fs::create_dir_all(root.path().join("home")).unwrap();
         let native = fixture(root.path());
         settings.write(&native.workspace).unwrap();
+        // A run small enough for any machine the tests run on, which the Hub
+        // samples as its own.
+        let path = gb_config::agent_environment::PATH;
+        let template = std::fs::read_to_string(native.package.join("templates").join(path));
+        let declaration = native.workspace.join(".guildbotics/config").join(path);
+        std::fs::create_dir_all(declaration.parent().unwrap()).unwrap();
+        std::fs::write(
+            declaration,
+            template
+                .unwrap()
+                .replace("memory_mib: 4096\n  cpus: 2", "memory_mib: 256\n  cpus: 1"),
+        )
+        .unwrap();
         let host = Arc::new(gb_environment::Host {
             data: native.data.clone(),
             home: root.path().join("home"),
@@ -51,15 +64,19 @@ impl Entry {
         });
         let api = Arc::new(crate::api::Api::for_test_with(
             root.path(),
-            crate::api::Selected {
-                workspace: Some(native.workspace.clone()),
-                service: crate::service_runtime::Controller::new(native.clone(), host),
-                ..Default::default()
-            },
+            crate::api::Selected::default(),
             &native.data,
             8765,
             "fixture",
         ));
+        // As the server does: every member run is placed through the Hub.
+        let mut service = crate::service_runtime::Controller::new(native.clone(), host);
+        service.attach_member_runs(api.auth.member_runs.clone());
+        api.select(crate::api::Selected {
+            workspace: Some(native.workspace.clone()),
+            service,
+            ..Default::default()
+        });
         let token = std::fs::read_to_string(api.auth.owner_token_path())
             .unwrap()
             .trim()
@@ -303,12 +320,19 @@ async fn a_member_file_that_cannot_be_read_fails_the_start_with_its_path() {
     );
     let failed = &events[0]["attributes"]["service_run_id"];
     assert_eq!(&events[1]["attributes"]["service_run_id"], failed);
-    // The failed start released the service: a fixed file starts a new run.
-    std::fs::write(&member, r#"{"is_active":true}"#).unwrap();
+    // A file that reads but schedules no valid time fails the same way.
+    let schedule = |time: &str| json!({"is_active":true,"task_schedules":[{"command":"functions/talk_as hi","schedules":[time]}]});
+    std::fs::write(&member, schedule("at noon").to_string()).unwrap();
+    let (status, answer) = entry.call("POST", "/scheduler/start", json!({})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["code"], "member_config_invalid");
+    assert_eq!(answer["context"]["path"], member.to_str().unwrap());
+    // The failed starts released the service: a fixed file starts a new run.
+    std::fs::write(&member, schedule("0 0 1 1 *").to_string()).unwrap();
     let (status, view) = entry.call("POST", "/scheduler/start", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{view}");
     assert_eq!(view["scheduler"]["running"], true);
-    assert_ne!(&entry.events()[2]["attributes"]["service_run_id"], failed);
+    assert_ne!(&entry.events()[4]["attributes"]["service_run_id"], failed);
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
