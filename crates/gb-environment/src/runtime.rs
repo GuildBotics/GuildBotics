@@ -461,6 +461,8 @@ pub mod double {
     pub struct Guest {
         pub env: Vec<(String, String)>,
         pub stdin: Vec<u8>,
+        /// Asks the guest to save its turn and end, as a stopping server does.
+        pub interrupted: tokio_util::sync::CancellationToken,
     }
     pub type Run = Arc<
         dyn Fn(
@@ -508,6 +510,7 @@ pub async fn run_with_capture<T>(
         let reply = run(double::Guest {
             env: process.env.to_vec(),
             stdin: process.stdin.to_vec(),
+            interrupted: stop.interrupted.clone(),
         })
         .await;
         begin_write_back();

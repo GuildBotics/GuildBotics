@@ -1187,8 +1187,6 @@ pub(crate) mod tests {
     pub(crate) struct Support {
         embedded: branvil::test_support::Background,
         keys: Arc<Keys>,
-        /// The member turn every runtime assembled from this fixture runs.
-        pub(crate) driver: Mutex<Option<Arc<dyn crate::dispatcher::Driver>>>,
     }
     impl std::ops::Deref for Support {
         type Target = branvil::test_support::Background;
@@ -1212,7 +1210,6 @@ pub(crate) mod tests {
                         "test_branvil::hook",
                     ),
                     keys: Arc::new(Keys::default()),
-                    driver: Mutex::new(None),
                 });
                 live.insert(root.into(), Arc::downgrade(&support));
                 support

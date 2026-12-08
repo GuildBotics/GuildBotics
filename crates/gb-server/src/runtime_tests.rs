@@ -1,11 +1,9 @@
 //! Entry contracts of the execution runtime. A test starts the service through
 //! the HTTP API, puts work in the embedded Branvil or the local chat, lets a
-//! member turn answer in place of the AI CLI, and reads what the entries show:
+//! guest stand-in answer in place of the microVM and its AI CLI, and reads
+//! what the entries show:
 //! HTTP answers, run records, Branvil and the chat files.
-use crate::member::{
-    Executor as _,
-    native::{Native, tests::fixture},
-};
+use crate::member::native::{Native, tests::fixture};
 use axum::http::StatusCode;
 use gb_observability::runs::{RunState, RunStore};
 use serde_json::{Value, json};
@@ -18,69 +16,6 @@ use tower::ServiceExt as _;
 
 /// The member commands a run runs, each with its standard input.
 type MemberSteps = Vec<(Vec<String>, String)>;
-/// What the AI CLI does in a run: the member commands it runs, with their input.
-type Steps = Box<dyn Fn(&gb_environment::Command) -> MemberSteps + Send + Sync>;
-
-/// Stands in for the microVM and the AI CLI in it: each run runs the member
-/// commands its steps give, through the member window, and then ends.
-struct Turn {
-    native: Native,
-    steps: Steps,
-    /// Runs wait until the host cancels or interrupts them, as a long turn does.
-    hold: std::sync::atomic::AtomicBool,
-    /// Each run's command, member and run id.
-    ran: Mutex<Vec<(String, String, String)>>,
-}
-impl crate::dispatcher::Driver for Turn {
-    fn execute<'a>(
-        &'a self,
-        _: &'a crate::dispatcher::Dispatcher,
-        command: gb_environment::Command,
-        cancelled: &'a tokio_util::sync::CancellationToken,
-    ) -> crate::service::Pending<
-        'a,
-        Result<gb_wire::CommandReply, crate::dispatcher::DispatchFailure>,
-    > {
-        Box::pin(async move {
-            if self.hold.load(std::sync::atomic::Ordering::SeqCst) {
-                self.ran.lock().unwrap().push((
-                    command.name.clone(),
-                    command.person_id.clone(),
-                    command.run_id.clone(),
-                ));
-                return Err(tokio::select! {
-                    () = cancelled.cancelled() => crate::dispatcher::DispatchFailure::Cancelled,
-                    () = command.interrupted.cancelled() => crate::dispatcher::DispatchFailure::Interrupted,
-                });
-            }
-            let mut native = self.native.clone();
-            let bound = crate::host_window::broker_invocation(&command);
-            native.chat_subject = bound.chat_subject.as_ref().map(|subject| {
-                serde_json::from_value(serde_json::to_value(subject).unwrap()).unwrap()
-            });
-            native.invocation = Some(bound);
-            let output = native.workspace.join("turn-output");
-            for (args, stdin) in (self.steps)(&command) {
-                let args: Vec<&str> = args.iter().map(String::as_str).collect();
-                let answer = native
-                    .execute(
-                        crate::member::native::tests::request(&args, &stdin),
-                        false,
-                        None,
-                        &output,
-                    )
-                    .await;
-                assert_eq!(answer.exit_code, 0, "{args:?}: {}", answer.stderr);
-            }
-            self.ran
-                .lock()
-                .unwrap()
-                .push((command.name, command.person_id, command.run_id));
-            Ok(gb_wire::CommandReply::default())
-        })
-    }
-}
-
 /// The member commands of a run, as the member CLI takes them.
 fn steps(list: &[(&[&str], &str)]) -> MemberSteps {
     list.iter()
@@ -99,25 +34,14 @@ struct Entry {
     machine: Mutex<Option<gb_environment::runtime::double::Installed>>,
     api: Arc<crate::api::Api>,
     native: Native,
-    turn: Arc<Turn>,
     app: axum::Router,
     token: String,
 }
 impl Entry {
-    fn new(
-        settings: crate::service_settings::Settings,
-        steps: impl Fn(&gb_environment::Command) -> MemberSteps + Send + Sync + 'static,
-    ) -> Self {
+    fn new(settings: crate::service_settings::Settings) -> Self {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("home")).unwrap();
         let native = fixture(root.path());
-        let turn = Arc::new(Turn {
-            native: native.clone(),
-            steps: Box::new(steps),
-            hold: Default::default(),
-            ran: Default::default(),
-        });
-        *native.fixture.as_ref().unwrap().driver.lock().unwrap() = Some(turn.clone());
         settings.write(&native.workspace).unwrap();
         let host = Arc::new(gb_environment::Host {
             data: native.data.clone(),
@@ -146,15 +70,14 @@ impl Entry {
             api,
             _root: root,
             native,
-            turn,
             token,
         };
         entry.ready();
         entry
     }
-    /// Makes the machine ready; the member turn, not a microVM, runs commands.
+    /// Makes the machine ready; a run on it needs the test's own stand-in.
     fn ready(&self) {
-        self.stand_in(Arc::new(|_| unreachable!("the member turn runs commands")));
+        self.stand_in(Arc::new(|_| unreachable!("the test runs no member")));
     }
     fn stand_in(&self, run: gb_environment::runtime::double::Run) {
         let mut machine = self.machine.lock().unwrap();
@@ -281,14 +204,11 @@ async fn until(mut done: impl FnMut() -> bool) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_mention_in_a_subscribed_channel_gets_the_members_reply_in_its_thread() {
-    let entry = Entry::new(
-        crate::service_settings::Settings {
-            scheduled: false,
-            routine: false,
-            ..Default::default()
-        },
-        chat_turn,
-    );
+    let entry = Entry::new(crate::service_settings::Settings {
+        scheduled: false,
+        routine: false,
+        ..Default::default()
+    });
     guest(&entry, chat_steps);
     let channel = entry.ask_in_local_chat().await;
     until(|| lines(&channel).iter().any(|line| line["text"] == "On it.")).await;
@@ -324,16 +244,6 @@ async fn a_mention_in_a_subscribed_channel_gets_the_members_reply_in_its_thread(
     );
 }
 
-/// The member turn of a ticket run, as the guest's steps.
-fn ticket_turn(command: &gb_environment::Command) -> MemberSteps {
-    ticket_steps(&json!({"work_identity": command.work_identity}))
-}
-
-/// The member turn of a chat run, as the guest's steps.
-fn chat_turn(command: &gb_environment::Command) -> MemberSteps {
-    chat_steps(&json!({"work_identity": command.work_identity}))
-}
-
 async fn ready_ticket(entry: &Entry, title: &str) -> String {
     entry
         .branvil()
@@ -349,15 +259,12 @@ async fn ready_ticket(entry: &Entry, title: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_owner_change_wakes_the_patrol_before_its_interval_but_the_members_own_writes_do_not() {
-    let entry = Entry::new(
-        crate::service_settings::Settings {
-            scheduled: false,
-            event_queue: false,
-            routine_interval_minutes: 60,
-            ..Default::default()
-        },
-        ticket_turn,
-    );
+    let entry = Entry::new(crate::service_settings::Settings {
+        scheduled: false,
+        event_queue: false,
+        routine_interval_minutes: 60,
+        ..Default::default()
+    });
     guest(&entry, ticket_steps);
     ready_ticket(&entry, "First").await;
     entry.call("POST", "/scheduler/start", json!({})).await;
@@ -374,7 +281,7 @@ async fn an_owner_change_wakes_the_patrol_before_its_interval_but_the_members_ow
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_member_file_that_cannot_be_read_fails_the_start_with_its_path() {
-    let entry = Entry::new(Default::default(), ticket_turn);
+    let entry = Entry::new(Default::default());
     let member = entry
         .workspace()
         .join(".guildbotics/config/team/members/aiko/member.yml");
@@ -442,15 +349,12 @@ async fn a_start_without_a_workspace_fails_with_config_not_found() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unavailable_environment_defers_the_patrol_without_failing_until_it_returns() {
-    let entry = Entry::new(
-        crate::service_settings::Settings {
-            scheduled: false,
-            event_queue: false,
-            max_consecutive_errors: 1,
-            ..Default::default()
-        },
-        ticket_turn,
-    );
+    let entry = Entry::new(crate::service_settings::Settings {
+        scheduled: false,
+        event_queue: false,
+        max_consecutive_errors: 1,
+        ..Default::default()
+    });
     // Without its runtime, the machine refuses to run members.
     entry.machine.lock().unwrap().take();
     ready_ticket(&entry, "Waiting").await;
@@ -464,9 +368,9 @@ async fn an_unavailable_environment_defers_the_patrol_without_failing_until_it_r
     let deferred = cycles().await;
     assert_eq!(deferred["cycle_failure_count"], 0);
     assert_eq!(deferred["running"], true);
-    assert!(entry.turn.ran.lock().unwrap().is_empty());
-    entry.ready();
-    until(|| entry.turn.ran.lock().unwrap().len() == 1).await;
+    assert_eq!(runs(&entry), 0);
+    guest(&entry, ticket_steps);
+    until(|| runs(&entry) == 1).await;
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
@@ -564,14 +468,11 @@ impl Slack {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_slack_mention_over_socket_mode_is_acked_and_gets_the_members_reply() {
-    let entry = Entry::new(
-        crate::service_settings::Settings {
-            scheduled: false,
-            routine: false,
-            ..Default::default()
-        },
-        chat_turn,
-    );
+    let entry = Entry::new(crate::service_settings::Settings {
+        scheduled: false,
+        routine: false,
+        ..Default::default()
+    });
     let ts = format!("{}.000100", chrono::Utc::now().timestamp());
     let asked = json!({"type":"message","channel":"C0GENERAL","user":"U0OWNER","text":"<@U0BOT> can you look?","ts":ts});
     let slack = Slack::start(
@@ -612,7 +513,7 @@ async fn a_slack_mention_over_socket_mode_is_acked_and_gets_the_members_reply() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_before_admission_changes_neither_the_status_nor_the_events() {
-    let entry = Entry::new(Default::default(), ticket_turn);
+    let entry = Entry::new(Default::default());
     let (_, before) = entry.call("GET", "/scheduler/status", Value::Null).await;
     // Another service of this machine holds the service lock.
     let held = gb_base::files::FileLock::try_hold(&entry.native.data.join("run/service.lock"))
@@ -636,14 +537,11 @@ async fn a_start_refused_before_admission_changes_neither_the_status_nor_the_eve
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_slack_app_token_the_api_rejects_shows_as_failed_authentication_in_the_events() {
-    let entry = Entry::new(
-        crate::service_settings::Settings {
-            scheduled: false,
-            routine: false,
-            ..Default::default()
-        },
-        ticket_turn,
-    );
+    let entry = Entry::new(crate::service_settings::Settings {
+        scheduled: false,
+        routine: false,
+        ..Default::default()
+    });
     let slack = Slack::start(
         vec![],
         vec![],
@@ -674,14 +572,21 @@ async fn a_slack_app_token_the_api_rejects_shows_as_failed_authentication_in_the
 /// Starts a patrol whose run holds until the host ends it, and returns the
 /// run's id once the run is under way.
 async fn held_patrol(entry: &Entry) -> String {
-    entry
-        .turn
-        .hold
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+    entry.stand_in(Arc::new(|guest| {
+        Box::pin(async move {
+            // A forced stop ends the microVM; an interrupt ends the turn.
+            guest.interrupted.cancelled().await;
+            Err(gb_environment::Failure::Runtime(
+                gb_environment::Sentence::key("cli.server.member_runner_interrupted"),
+            ))
+        })
+    }));
     ready_ticket(entry, "Long work").await;
     entry.call("POST", "/scheduler/start", json!({})).await;
-    until(|| !entry.turn.ran.lock().unwrap().is_empty()).await;
-    entry.turn.ran.lock().unwrap()[0].2.clone()
+    until(|| runs(entry) == 1).await;
+    RunStore::open(entry.workspace()).records().unwrap()[0]
+        .run_id
+        .clone()
 }
 
 /// How many runs the member has started.
@@ -705,7 +610,7 @@ async fn finished(entry: &Entry, run_id: &str) -> gb_observability::runs::RunRec
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_forced_stop_cancels_the_running_member_run() {
-    let entry = Entry::new(Default::default(), ticket_turn);
+    let entry = Entry::new(Default::default());
     let run_id = held_patrol(&entry).await;
     let (status, stopped) = entry
         .call("POST", "/scheduler/stop", json!({"force":true}))
@@ -717,7 +622,7 @@ async fn a_forced_stop_cancels_the_running_member_run() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_shutdown_that_interrupts_leaves_the_run_for_its_next_run_to_resume() {
-    let entry = Entry::new(Default::default(), ticket_turn);
+    let entry = Entry::new(Default::default());
     let run_id = held_patrol(&entry).await;
     let (status, _) = entry
         .call("POST", "/shutdown", json!({"interrupt":true}))
@@ -734,24 +639,13 @@ async fn a_shutdown_that_interrupts_leaves_the_run_for_its_next_run_to_resume() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rate_limited_chat_run_tells_the_thread_and_waits_until_the_limit_resets() {
-    let entry = Entry::new(
-        crate::service_settings::Settings {
-            scheduled: false,
-            routine: false,
-            ..Default::default()
-        },
-        chat_turn,
-    );
+    let entry = Entry::new(crate::service_settings::Settings {
+        scheduled: false,
+        routine: false,
+        ..Default::default()
+    });
     let reset = "2099-01-01T00:00:00+00:00";
     // The guest's agent ends rate limited, and the guest says so in its reply.
-    *entry
-        .native
-        .fixture
-        .as_ref()
-        .unwrap()
-        .driver
-        .lock()
-        .unwrap() = None;
     entry.stand_in(Arc::new(move |_| {
         Box::pin(async move {
             Ok(serde_json::from_value(json!({"failure":{"command":false,"type":"CliAgentError","message":"limited",
@@ -787,14 +681,11 @@ async fn a_rate_limited_chat_run_tells_the_thread_and_waits_until_the_limit_rese
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_routine_command_runs_as_the_member_and_is_recorded_under_its_slot() {
-    let entry = Entry::new(
-        crate::service_settings::Settings {
-            scheduled: false,
-            event_queue: false,
-            ..Default::default()
-        },
-        |_| vec![],
-    );
+    let entry = Entry::new(crate::service_settings::Settings {
+        scheduled: false,
+        event_queue: false,
+        ..Default::default()
+    });
     std::fs::write(
         entry
             .workspace()
@@ -823,14 +714,6 @@ async fn a_routine_command_runs_as_the_member_and_is_recorded_under_its_slot() {
 /// command it is started with and runs `steps` through the host window, as
 /// the real guest's member CLI does.
 fn guest(entry: &Entry, steps: fn(&Value) -> MemberSteps) {
-    *entry
-        .native
-        .fixture
-        .as_ref()
-        .unwrap()
-        .driver
-        .lock()
-        .unwrap() = None;
     entry.stand_in(Arc::new(move |guest| {
         Box::pin(async move {
             let env: std::collections::BTreeMap<_, _> = guest.env.into_iter().collect();
@@ -927,14 +810,11 @@ fn chat_steps(command: &Value) -> MemberSteps {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_patrol_run_in_the_microvm_reaches_the_member_window_and_records_its_completion() {
-    let entry = Entry::new(
-        crate::service_settings::Settings {
-            scheduled: false,
-            event_queue: false,
-            ..Default::default()
-        },
-        ticket_turn,
-    );
+    let entry = Entry::new(crate::service_settings::Settings {
+        scheduled: false,
+        event_queue: false,
+        ..Default::default()
+    });
     guest(&entry, ticket_steps);
     let ticket = ready_ticket(&entry, "Fix login").await;
     entry.call("POST", "/scheduler/start", json!({})).await;

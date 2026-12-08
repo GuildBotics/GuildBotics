@@ -251,16 +251,9 @@ impl Runtime {
         let device_id = gb_workspace::identity::ensure_device_identity(&native.data)?.device_id;
         let mut broker = native.clone();
         broker.runtime_work = Some(cleanup.clone());
-        let driver: Arc<dyn crate::dispatcher::Driver> = Arc::new(crate::dispatcher::MicroVm);
-        #[cfg(test)]
-        let driver = native
-            .fixture
-            .as_ref()
-            .and_then(|support| support.driver.lock().unwrap().clone())
-            .unwrap_or(driver);
         let dispatcher = Dispatcher {
             keychain: native.keychain.clone(),
-            driver,
+            driver: Arc::new(crate::dispatcher::MicroVm),
             host,
             workspace: native.workspace.clone(),
             member: Some(broker.backend()?),
