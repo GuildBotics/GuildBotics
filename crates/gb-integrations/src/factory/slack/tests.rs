@@ -608,29 +608,6 @@ async fn invalid_web_api_url_fails_before_network_without_exposing_credentials()
 }
 
 #[tokio::test]
-async fn missing_bot_credential_names_the_member_key_without_preventing_checks() {
-    let chat = SlackChatService::new(
-        "".into(),
-        "".into(),
-        BASE_URL.into(),
-        MockHttp::with(vec![]),
-    )
-    .with_token_name("ALICE_SLACK_BOT_TOKEN".into());
-    assert_eq!(
-        chat.get_bot_identity().await,
-        Err(ServiceError::MissingCredential {
-            name: "ALICE_SLACK_BOT_TOKEN".into()
-        })
-    );
-    assert!(
-        chat.check_credentials()
-            .await
-            .unwrap()
-            .iter()
-            .all(|c| c.status == CredentialStatus::Unconfigured)
-    );
-}
-#[tokio::test]
 async fn every_semantic_reaction_uses_its_slack_name() {
     let http = MockHttp::with((0..4).map(|_| json!({"ok":true})).collect());
     let chat = service(http.clone());

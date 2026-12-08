@@ -704,6 +704,49 @@ async fn a_rate_limited_chat_run_tells_the_thread_and_waits_until_the_limit_rese
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_failed_chat_run_is_retried_later_without_telling_the_thread() {
+    let entry = Entry::new(crate::service_settings::Settings {
+        scheduled: false,
+        routine: false,
+        ..Default::default()
+    });
+    entry.stand_in(Arc::new(|_| {
+        Box::pin(async {
+            Ok(serde_json::from_value(
+                json!({"failure":{"command":false,"type":"CommandError","message":"broke"}}),
+            )
+            .unwrap())
+        })
+    }));
+    let channel = entry.ask_in_local_chat().await;
+    let store = crate::chat_state::Store {
+        workspace: entry.workspace().into(),
+        writes: Arc::new(gb_base::shared_writes::SharedWrites::new(
+            entry.native.identity_root.clone(),
+            Some(entry.native.workspace.clone()),
+        )),
+        limit: 500,
+    };
+    let pending = || store.pending("local", "aiko", "C1").unwrap();
+    until(|| {
+        pending()
+            .first()
+            .is_some_and(|p| p.next_attempt_at.is_some())
+    })
+    .await;
+    let retry = pending().remove(0);
+    assert_eq!(retry.last_error_category, "failed");
+    assert_eq!(retry.attempt_count, 1);
+    let due = chrono::DateTime::parse_from_rfc3339(retry.next_attempt_at.as_deref().unwrap());
+    assert!(due.unwrap() > chrono::Utc::now());
+    // Only the question is in the channel: a plain failure posts no notice.
+    assert_eq!(lines(&channel).len(), 1);
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_routine_command_runs_as_the_member_and_is_recorded_under_its_slot() {
     let entry = Entry::new(crate::service_settings::Settings {
         scheduled: false,
@@ -765,6 +808,15 @@ fn guest(entry: &Entry, steps: fn(&Value) -> MemberSteps) {
 
 /// The guest's member steps of a ticket run: comment on the ticket and finish.
 fn ticket_steps(command: &Value) -> MemberSteps {
+    ticket_run(command, "done")
+}
+
+/// A ticket run that comments on the ticket and cannot go on.
+fn blocked_steps(command: &Value) -> MemberSteps {
+    ticket_run(command, "blocked")
+}
+
+fn ticket_run(command: &Value, status: &str) -> MemberSteps {
     let url = command["work_identity"].as_str().unwrap();
     steps(&[
         (
@@ -786,7 +838,7 @@ fn ticket_steps(command: &Value) -> MemberSteps {
                 "--person",
                 "aiko",
                 "--status",
-                "done",
+                status,
                 "--content-stdin",
             ],
             "Done.",
@@ -863,6 +915,59 @@ async fn a_patrol_run_in_the_microvm_reaches_the_member_window_and_records_its_c
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
+}
+
+/// A ticket run that cannot go on tells the owner through the code host's
+/// webhook, with the ticket to look at.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocked_ticket_run_notifies_the_owner_through_the_webhook() {
+    let entry = Entry::new(crate::service_settings::Settings {
+        scheduled: false,
+        event_queue: false,
+        ..Default::default()
+    });
+    let (sender, mut received) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let hook = axum::Router::new().route(
+        "/hook",
+        axum::routing::post(move |axum::Json(notice): axum::Json<Value>| {
+            sender.send(notice).unwrap();
+            async { StatusCode::NO_CONTENT }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/hook", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, hook).await.unwrap() });
+    reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .put(format!(
+            "{}/api/v1/admin/webhook",
+            entry.branvil().data.base_url()
+        ))
+        .bearer_auth(branvil::test_support::OWNER_TOKEN)
+        .json(&json!({ "url": url }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    guest(&entry, blocked_steps);
+    let ticket = ready_ticket(&entry, "Fix login").await;
+    entry.call("POST", "/scheduler/start", json!({})).await;
+    let notice = tokio::time::timeout(Duration::from_secs(60), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let text = notice["text"].as_str().unwrap();
+    assert!(
+        text.contains("Fix login") && text.contains(&ticket),
+        "{text}"
+    );
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":false}))
+        .await;
+    assert!(received.try_recv().is_err(), "one notice per stop");
 }
 
 /// An enrolled runner that takes member runs prepares the member VM from the

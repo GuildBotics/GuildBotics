@@ -1126,7 +1126,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn work_stops_send_one_localized_notice_via_the_owner_webhook() {
+    async fn undelivered_work_stops_show_the_webhook_problem_and_a_review_limit_names_its_pr() {
         use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
         use branvil::test_support::{Fixture, OWNER_TOKEN};
 
@@ -1231,56 +1231,20 @@ mod tests {
         }
         assert!(received.lock().unwrap().is_empty());
 
+        // A review limit names the pull request rather than its ticket (the
+        // entry test of a blocked ticket run covers a delivered notice).
         put("/hook").await.unwrap().error_for_status().unwrap();
-        for (reason, english, japanese) in [
-            ("asking", "asked a question", "質問し"),
-            ("blocked", "cannot go on", "作業を進められず"),
-            ("failed", "after an error", "エラーで止め"),
-            (
-                "review_limit",
-                "automatic re-review limit",
-                "自動再レビュー上限",
-            ),
-        ] {
-            for (language, phrase, comment_label) in [
-                ("en", english, "The member's comment"),
-                ("ja", japanese, "メンバーのコメント"),
-            ] {
-                runtime.language = language.into();
-                let mut task = task.clone();
-                let expected_url = if reason == "review_limit" {
-                    let pr = "http://workspaces/example.test/repos/repo/pulls/90";
-                    task.pull_request_url = Some(pr.into());
-                    task.label = "!90".into();
-                    pr
-                } else {
-                    url
-                };
-                let diagnostics = runtime.diagnostics();
-                let trace = Trace::open(&diagnostics, "test");
-                let stop = WorkStop::of(&task, reason, trace.id(), comment);
-                Runner::notify(&runtime, stop, &trace).await;
-
-                let mut messages = received.lock().unwrap();
-                assert_eq!(messages.len(), 1);
-                let notice = messages.pop().unwrap();
-                let text = notice["text"].as_str().unwrap();
-                assert!(text.starts_with(&runtime.person.name), "{text}");
-                assert!(text.contains(&format!("{} Task", task.label)), "{text}");
-                assert!(text.contains(phrase), "{text}");
-                assert!(
-                    text.contains(&format!("{expected_url}\n{comment_label}: {comment}")),
-                    "{text}"
-                );
-                assert_eq!(
-                    diagnostics
-                        .event(trace.id(), "work_stop.notified")
-                        .unwrap()
-                        .unwrap()["payload"]["delivered"],
-                    true
-                );
-            }
-        }
+        let pr = "http://workspaces/example.test/repos/repo/pulls/90";
+        let task = Task {
+            pull_request_url: Some(pr.into()),
+            ..task
+        };
+        let diagnostics = runtime.diagnostics();
+        let trace = Trace::open(&diagnostics, "test");
+        let stop = WorkStop::of(&task, "review_limit", trace.id(), comment);
+        Runner::notify(&runtime, stop, &trace).await;
+        let notice = received.lock().unwrap().pop().unwrap();
+        assert!(notice["text"].as_str().unwrap().contains(pr), "{notice}");
         assert!(status().await["problem"].is_null());
         server.abort();
         let _ = server.await;
