@@ -1258,6 +1258,65 @@ async fn a_runner_reaches_only_the_run_it_claimed_and_the_ports_it_was_given() {
         .await;
 }
 
+/// A runner's result whose archive names a path outside the run's files is
+/// refused whole: nothing is written outside, and the run fails.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_runners_result_cannot_write_outside_the_runs_files() {
+    use futures_util::SinkExt as _;
+    use tokio_tungstenite::tungstenite::Message;
+    let entry = Entry::hosted(
+        crate::service_settings::Settings {
+            scheduled: false,
+            event_queue: false,
+            ..Default::default()
+        },
+        REMOTE_RUNNERS,
+    );
+    let runner = StandInRunner::enroll(&entry, "fixture-runner").await;
+    ready_ticket(&entry, "Remote work").await;
+    entry.call("POST", "/scheduler/start", json!({})).await;
+    let claim = runner.claim_member_run().await;
+    let (id, lease) = (
+        claim["id"].as_str().unwrap(),
+        claim["lease"].as_str().unwrap(),
+    );
+    let mut stream = runner.connect(id, lease).await;
+    // The archive's one file names a path beside the directory it unpacks to.
+    let outside = format!("escaped-{}", uuid::Uuid::new_v4().simple());
+    let mut header = tar::Header::new_gnu();
+    let name = format!("../{outside}");
+    header.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name.as_bytes());
+    header.set_size(4);
+    header.set_mode(0o644);
+    header.set_entry_type(tar::EntryType::Regular);
+    header.set_cksum();
+    let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::fast(),
+    ));
+    tar.append(&header, &b"evil"[..]).unwrap();
+    let archive = tar.into_inner().unwrap().finish().unwrap();
+    let reply = serde_json::to_value(gb_wire::CommandReply::default()).unwrap();
+    let control = serde_json::to_vec(&json!({"Finish":{"reply":{"Ok":reply}}})).unwrap();
+    let mut packet = (control.len() as u32).to_be_bytes().to_vec();
+    packet.extend_from_slice(&control);
+    packet.extend_from_slice(&archive);
+    for (op, payload) in [(5u8, packet), (6, vec![])] {
+        let mut frame = 0u32.to_be_bytes().to_vec();
+        frame.push(op);
+        frame.extend_from_slice(&payload);
+        stream.send(Message::Binary(frame.into())).await.unwrap();
+    }
+    let record = finished(&entry, id).await;
+    assert_eq!(record.status, RunState::Failed);
+    for directory in [std::env::temp_dir(), entry.workspace().to_path_buf()] {
+        assert!(!directory.join(&outside).exists());
+    }
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":true}))
+        .await;
+}
+
 /// A run whose member may read the Hub machine's files never goes to a
 /// runner on another machine.
 #[tokio::test(flavor = "multi_thread")]
