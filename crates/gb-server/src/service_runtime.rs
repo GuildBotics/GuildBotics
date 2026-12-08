@@ -730,6 +730,21 @@ fn wakes_patrol(notice: &branvil::events::Notice) -> bool {
 mod tests {
     use super::*;
 
+    /// A machine that can run members: with no ready ticket, a patrol ends
+    /// without running one.
+    struct Ready;
+    impl crate::dispatcher::Driver for Ready {
+        fn execute<'a>(
+            &'a self,
+            _: &'a crate::dispatcher::Dispatcher,
+            _: gb_environment::Command,
+            _: &'a CancellationToken,
+        ) -> Pending<'a, Result<gb_wire::CommandReply, crate::dispatcher::DispatchFailure>>
+        {
+            unreachable!("no ticket is ready")
+        }
+    }
+
     #[tokio::test]
     async fn http_counts_current_scoped_tickets_with_the_running_workers_limit() {
         use axum::{
@@ -961,6 +976,7 @@ mod tests {
             max_consecutive_errors: 1,
             ..Default::default()
         };
+        *native.fixture.as_ref().unwrap().driver.lock().unwrap() = Some(Arc::new(Ready));
         let (mut worker, members) = NativeWorker::assemble(
             &native,
             host,
@@ -972,12 +988,12 @@ mod tests {
         .unwrap();
         let state = Arc::get_mut(&mut worker).unwrap();
         state.branvil = Some(fixture.data());
-        // A tick reaching the underlying scheduler fails for a missing member.
-        let person = "unregistered-fixture-member";
-        assert!(!members.iter().any(|member| member == person));
+        // The member's scheduler would patrol; the worker defers before it.
+        let person = "aiko";
+        assert!(members.iter().any(|member| member == person));
         assert_eq!(
             worker.scheduler.cycle(person, &settings).await,
-            Outcome::Failed
+            Outcome::Succeeded
         );
         assert_eq!(worker.cycle(person, &settings).await, Outcome::Deferred);
         let service = crate::service::Service::default();
@@ -1417,19 +1433,6 @@ mod tests {
             package: native.package.clone(),
             identity_root: native.identity_root.clone(),
         });
-        // A machine that can run members lets the patrol finish and beat.
-        struct Ready;
-        impl crate::dispatcher::Driver for Ready {
-            fn execute<'a>(
-                &'a self,
-                _: &'a crate::dispatcher::Dispatcher,
-                _: gb_environment::Command,
-                _: &'a CancellationToken,
-            ) -> Pending<'a, Result<gb_wire::CommandReply, crate::dispatcher::DispatchFailure>>
-            {
-                unreachable!("no ticket is ready")
-            }
-        }
         *native.fixture.as_ref().unwrap().driver.lock().unwrap() = Some(Arc::new(Ready));
         let controller = Controller::new(native.clone(), host.clone());
         let (mut worker, _) = NativeWorker::assemble(

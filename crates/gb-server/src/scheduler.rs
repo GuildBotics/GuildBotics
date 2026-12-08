@@ -110,9 +110,7 @@ impl Scheduler {
 
     pub async fn tick(&self, person: &str, settings: &Settings, now: NaiveDateTime) -> Outcome {
         let started = tokio::time::Instant::now();
-        let Some(member) = self.members.get(person) else {
-            return Outcome::Failed;
-        };
+        let member = &self.members[person];
         // The lock belongs to the member, so another member never waits for it.
         let mut state = member.lock().await;
         state.error_limit = settings.max_consecutive_errors;
