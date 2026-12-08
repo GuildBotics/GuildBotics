@@ -137,7 +137,7 @@ impl Entry {
     }
     /// Makes Slack the chat service, with the member subscribed to its
     /// general channel and holding both of its tokens.
-    fn use_slack(&self, slack: &Slack) {
+    fn use_slack(&self, slack: &crate::config_api::tests::providers::SlackDouble) {
         let config = self.workspace().join(".guildbotics/config/team");
         let mut project: Value =
             serde_json::from_slice(&std::fs::read(config.join("project.yml")).unwrap()).unwrap();
@@ -430,105 +430,6 @@ async fn an_unavailable_environment_defers_the_patrol_without_failing_until_it_r
         .await;
 }
 
-/// Slack's Web API and Socket Mode at one address: each Web API call is
-/// recorded, and the socket sends `envelopes` and records the acks it gets.
-struct Slack {
-    base: String,
-    calls: Arc<Mutex<Vec<(String, Value)>>>,
-    acks: Arc<Mutex<Vec<String>>>,
-    task: tokio::task::JoinHandle<()>,
-}
-impl Drop for Slack {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-impl Slack {
-    /// `open` answers apps.connections.open; by default it opens the socket.
-    async fn start(messages: Vec<Value>, envelopes: Vec<Value>, open: Option<Value>) -> Self {
-        use axum::{
-            extract::{Form, Path as P, State, ws::WebSocketUpgrade},
-            routing::{any, post},
-        };
-        type Shared = (
-            Arc<Mutex<Vec<(String, Value)>>>,
-            Arc<Mutex<Vec<String>>>,
-            Value,
-            Vec<Value>,
-            Vec<Value>,
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let (calls, acks) = (Arc::default(), Arc::default());
-        async fn call(
-            State((calls, _, open, messages, _)): State<Shared>,
-            P(method): P<String>,
-            headers: axum::http::HeaderMap,
-            Form(form): Form<std::collections::BTreeMap<String, String>>,
-        ) -> axum::Json<Value> {
-            calls
-                .lock()
-                .unwrap()
-                .push((method.clone(), serde_json::to_value(&form).unwrap()));
-            // Only the member's own token of each kind is accepted.
-            let token = match method.as_str() {
-                "apps.connections.open" => "Bearer xapp-fixture",
-                _ => "Bearer xoxb-fixture",
-            };
-            if headers.get("authorization").is_none_or(|v| v != token) {
-                return axum::Json(json!({"ok":false,"error":"invalid_auth"}));
-            }
-            axum::Json(match method.as_str() {
-                "auth.test" => json!({"ok":true,"user_id":"U0BOT","user":"Aiko","team":"Acme"}),
-                "apps.connections.open" => open,
-                "conversations.replies" | "conversations.history" => {
-                    json!({"ok":true,"messages":messages,"has_more":false})
-                }
-                "chat.postMessage" => {
-                    json!({"ok":true,"channel":form["channel"],"ts":"1800000000.000200"})
-                }
-                _ => json!({"ok":true}),
-            })
-        }
-        async fn socket(
-            State((_, acks, _, _, envelopes)): State<Shared>,
-            upgrade: WebSocketUpgrade,
-        ) -> axum::response::Response {
-            use axum::extract::ws::Message;
-            upgrade.on_upgrade(move |mut socket| async move {
-                for envelope in envelopes {
-                    socket
-                        .send(Message::Text(envelope.to_string().into()))
-                        .await
-                        .unwrap();
-                }
-                while let Some(Ok(Message::Text(text))) = socket.recv().await {
-                    let ack: Value = serde_json::from_str(&text).unwrap();
-                    acks.lock()
-                        .unwrap()
-                        .push(ack["envelope_id"].as_str().unwrap().to_owned());
-                }
-            })
-        }
-        let app = axum::Router::new()
-            .route("/api/{method}", post(call))
-            .route("/socket", any(socket))
-            .with_state((
-                Arc::clone(&calls),
-                Arc::clone(&acks),
-                open.unwrap_or_else(|| json!({"ok":true,"url":format!("ws://{address}/socket")})),
-                messages,
-                envelopes,
-            ));
-        Self {
-            base: format!("http://{address}/api"),
-            calls,
-            acks,
-            task: tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }),
-        }
-    }
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_slack_mention_over_socket_mode_is_acked_and_gets_the_members_reply() {
     let entry = Entry::new(crate::service_settings::Settings {
@@ -537,16 +438,13 @@ async fn a_slack_mention_over_socket_mode_is_acked_and_gets_the_members_reply() 
         ..Default::default()
     });
     let ts = format!("{}.000100", chrono::Utc::now().timestamp());
-    let asked = json!({"type":"message","channel":"C0GENERAL","user":"U0OWNER","text":"<@U0BOT> can you look?","ts":ts});
-    let slack = Slack::start(
-        vec![asked.clone()],
-        vec![
-            json!({"type":"hello"}),
-            json!({"type":"events_api","envelope_id":"E1","payload":{"event":asked}}),
-        ],
-        None,
-    )
-    .await;
+    let asked = json!({"type":"message","channel":"C0GENERAL","user":"U0OWNER","text":"<@U01234567> can you look?","ts":ts});
+    let slack = crate::config_api::tests::providers::slack().await;
+    *slack.messages.lock().unwrap() = vec![asked.clone()];
+    *slack.envelopes.lock().unwrap() = vec![
+        json!({"type":"hello"}),
+        json!({"type":"events_api","envelope_id":"E1","payload":{"event":asked}}),
+    ];
     entry.use_slack(&slack);
     guest(&entry, chat_steps);
     let (status, started) = entry.call("POST", "/scheduler/start", json!({})).await;
@@ -557,14 +455,23 @@ async fn a_slack_mention_over_socket_mode_is_acked_and_gets_the_members_reply() 
             .lock()
             .unwrap()
             .iter()
-            .any(|(method, _)| method == "chat.postMessage")
+            .any(|(method, _, _)| method == "chat.postMessage")
     })
     .await;
     assert_eq!(*slack.acks.lock().unwrap(), ["E1"]);
     let calls = slack.calls.lock().unwrap().clone();
-    let (_, reply) = calls
+    // Each request carries the member's own token of its kind.
+    for (method, token, _) in &calls {
+        let kind = if method == "apps.connections.open" {
+            "xapp"
+        } else {
+            "xoxb"
+        };
+        assert_eq!(token, &format!("Bearer {kind}-fixture"), "{method}");
+    }
+    let (_, _, reply) = calls
         .iter()
-        .find(|(method, _)| method == "chat.postMessage")
+        .find(|(method, _, _)| method == "chat.postMessage")
         .expect("the member replied through the Web API");
     assert_eq!(reply["channel"], "C0GENERAL");
     assert_eq!(reply["thread_ts"], ts.as_str());
@@ -605,12 +512,8 @@ async fn a_slack_app_token_the_api_rejects_shows_as_failed_authentication_in_the
         routine: false,
         ..Default::default()
     });
-    let slack = Slack::start(
-        vec![],
-        vec![],
-        Some(json!({"ok":false,"error":"invalid_auth"})),
-    )
-    .await;
+    let slack = crate::config_api::tests::providers::slack().await;
+    *slack.mode.lock().unwrap() = "app_error".into();
     entry.use_slack(&slack);
     entry.call("POST", "/scheduler/start", json!({})).await;
     let events =

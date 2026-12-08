@@ -146,12 +146,26 @@ async fn the_code_host_shows_a_members_name_and_picture_as_they_are_saved() {
     running.stop().await.unwrap();
 }
 type Calls = Arc<Mutex<Vec<(String, String, BTreeMap<String, String>)>>>;
+/// Slack's Web API and Socket Mode at one address. Each Web API call is
+/// recorded with its authorization; `mode` makes calls fail; the history
+/// answers `messages`, and the socket sends `envelopes` and records acks.
 pub(crate) struct SlackDouble {
     pub(crate) base: String,
     pub(crate) calls: Calls,
     pub(crate) mode: Arc<Mutex<String>>,
+    pub(crate) messages: Arc<Mutex<Vec<Value>>>,
+    pub(crate) envelopes: Arc<Mutex<Vec<Value>>>,
+    pub(crate) acks: Arc<Mutex<Vec<String>>>,
     task: tokio::task::JoinHandle<()>,
 }
+type SlackState = (
+    Calls,
+    Arc<Mutex<String>>,
+    String,
+    Arc<Mutex<Vec<Value>>>,
+    Arc<Mutex<Vec<Value>>>,
+    Arc<Mutex<Vec<String>>>,
+);
 impl Drop for SlackDouble {
     fn drop(&mut self) {
         self.task.abort();
@@ -160,15 +174,15 @@ impl Drop for SlackDouble {
 pub(crate) async fn slack() -> SlackDouble {
     use axum::{
         Router,
-        extract::{Form, Path as P, State as S},
-        routing::{get, post},
+        extract::{Form, Path as P, State as S, ws::WebSocketUpgrade},
+        routing::{any, get, post},
     };
     let calls: Calls = Arc::default();
     let mode = Arc::new(Mutex::new(String::new()));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     async fn call(
-        S((calls, mode, base)): S<(Calls, Arc<Mutex<String>>, String)>,
+        S((calls, mode, base, messages, _, _)): S<SlackState>,
         P(method): P<String>,
         headers: HeaderMap,
         Form(form): Form<BTreeMap<String, String>>,
@@ -211,11 +225,18 @@ pub(crate) async fn slack() -> SlackDouble {
             "auth.test" => {
                 json!({"ok":true,"user_id":"U01234567","user":"Test bot","team":"Test workspace"})
             }
-            "apps.connections.open" => json!({"ok":true,"url":"wss://example.invalid/socket"}),
+            "apps.connections.open" => {
+                json!({"ok":true,"url":format!("{}/socket", base.replacen("http", "ws", 1))})
+            }
             "conversations.list" => {
                 json!({"ok":true,"channels":[{"id":"C01234567","name":"general"}],"response_metadata":{"next_cursor":""}})
             }
-            "conversations.history" => json!({"ok":true,"messages":[]}),
+            "conversations.history" | "conversations.replies" => {
+                json!({"ok":true,"messages":*messages.lock().unwrap(),"has_more":false})
+            }
+            "chat.postMessage" => {
+                json!({"ok":true,"channel":form["channel"],"ts":"1800000000.000200"})
+            }
             "users.info" => {
                 json!({"ok":true,"user":{"profile":{"image_512":format!("{base}/image")}}})
             }
@@ -223,9 +244,29 @@ pub(crate) async fn slack() -> SlackDouble {
         };
         Json(value).into_response()
     }
+    async fn socket(
+        S((_, _, _, _, envelopes, acks)): S<SlackState>,
+        upgrade: WebSocketUpgrade,
+    ) -> Response {
+        use axum::extract::ws::Message;
+        upgrade.on_upgrade(move |mut socket| async move {
+            let envelopes = envelopes.lock().unwrap().clone();
+            for envelope in envelopes {
+                let sent = socket.send(Message::Text(envelope.to_string().into()));
+                sent.await.unwrap();
+            }
+            while let Some(Ok(Message::Text(text))) = socket.recv().await {
+                let ack: Value = serde_json::from_str(&text).unwrap();
+                let id = ack["envelope_id"].as_str().unwrap().to_owned();
+                acks.lock().unwrap().push(id);
+            }
+        })
+    }
+    let (messages, envelopes, acks) = (Arc::default(), Arc::default(), Arc::default());
     let image_mode = mode.clone();
     let app = Router::new()
         .route("/api/{method}", post(call))
+        .route("/socket", any(socket))
         .route(
             "/image",
             get(move || {
@@ -243,7 +284,14 @@ pub(crate) async fn slack() -> SlackDouble {
                 }
             }),
         )
-        .with_state((calls.clone(), mode.clone(), base.clone()));
+        .with_state((
+            calls.clone(),
+            mode.clone(),
+            base.clone(),
+            Arc::clone(&messages),
+            Arc::clone(&envelopes),
+            Arc::clone(&acks),
+        ));
     let task = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
@@ -251,6 +299,9 @@ pub(crate) async fn slack() -> SlackDouble {
         base: format!("{base}/api"),
         calls,
         mode,
+        messages,
+        envelopes,
+        acks,
         task,
     }
 }
