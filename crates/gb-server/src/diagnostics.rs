@@ -147,7 +147,7 @@ pub(crate) async fn scenario(
             ));
         } else {
             active = members.iter().map(|m| m.person_id.clone()).collect();
-            if members[0].person_type == "human" && query.person_id.is_some() {
+            if members[0].person_type == "human" {
                 let person = &members[0].person_id;
                 checks.push(check(
                     lang,

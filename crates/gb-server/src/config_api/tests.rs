@@ -281,6 +281,93 @@ async fn answer(response: Response) -> (StatusCode, Value) {
     )
 }
 
+#[tokio::test]
+async fn service_settings_load_legacy_records_and_refuse_invalid_limits_without_writing() {
+    let f = fixture();
+    let path = f.workspace().join(".guildbotics/local/service.yml");
+    let defaults = f.get("/service/settings").await;
+    assert_eq!(
+        defaults,
+        json!({
+            "start_with_server": false, "keep_awake": false,
+            "scheduled": true, "routine": true, "event_queue": true,
+            "routine_interval_minutes": 3, "max_consecutive_errors": 3,
+            "max_in_progress_tickets": 2,
+        })
+    );
+    assert!(!path.exists());
+
+    let saved = "keep_awake: true\n";
+    f.write(&path, saved);
+    let mut settings = defaults;
+    settings["keep_awake"] = true.into();
+    assert_eq!(f.get("/service/settings").await, settings);
+    for change in [
+        json!({"max_consecutive_errors": 21}),
+        json!({"max_in_progress_tickets": 21}),
+        json!({"routine_interval_minutes": 1441}),
+    ] {
+        let (status, error) = f.call("PATCH", "/service/settings", change).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(error["code"], "validation_error");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+    }
+}
+
+#[tokio::test]
+async fn service_settings_require_a_selected_workspace() {
+    let f = fixture_with(|_| Selected::default());
+    let (status, error) = f.call("GET", "/service/settings", Value::Null).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["code"], "config_not_found");
+}
+
+#[tokio::test]
+async fn service_settings_merge_changes_and_preserve_the_file_when_refused() {
+    let f = fixture();
+    let path = f.workspace().join(".guildbotics/local/service.yml");
+    let (status, _) = f
+        .call(
+            "PATCH",
+            "/service/settings",
+            json!({"keep_awake": true, "scheduled": false}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, settings) = f
+        .call(
+            "PATCH",
+            "/service/settings",
+            json!({"event_queue": false, "max_in_progress_tickets": 20}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(settings["keep_awake"], true);
+    assert_eq!(settings["scheduled"], false);
+    assert_eq!(settings["routine"], true);
+    assert_eq!(settings["event_queue"], false);
+    assert_eq!(settings["max_in_progress_tickets"], 20);
+    assert_eq!(f.read(&path), settings);
+    assert_eq!(f.get("/service/settings").await, settings);
+    for change in [json!({"routine": false}), json!({"unknown": true})] {
+        let (status, error) = f.call("PATCH", "/service/settings", change).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(error["code"], "validation_error");
+        assert!(error["context"]["errors"][0]["msg"].is_string());
+        assert_eq!(f.read(&path), settings);
+    }
+
+    let broken = "unknown: true\n";
+    f.write(&path, broken);
+    let (status, error) = f
+        .call_in("ja", "PATCH", "/service/settings", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error["code"], "service_settings_invalid");
+    assert_eq!(error["context"]["path"], json!(path));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+}
+
 fn agent(id: &str) -> Value {
     json!({"person_id": id, "person_name": "Test", "person_type": "agent", "is_active": true,
         "roles": ["architect"]})

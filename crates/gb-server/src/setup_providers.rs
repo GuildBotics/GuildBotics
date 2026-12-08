@@ -176,16 +176,13 @@ impl MemberAccount for SlackAccount {
 }
 
 pub(crate) fn message_for(e: branvil::api::AppError, operation: &str, lang: &str) -> String {
-    match refused_for(e, operation).sentence {
-        gb_setup::Sentence::Key(key, params) => {
-            let args: Vec<_> = params
-                .iter()
-                .map(|(k, v)| (k.as_str(), v.as_str()))
-                .collect();
-            crate::i18n::t(lang, &key, &args)
-        }
-        gb_setup::Sentence::Text(text) => text,
-    }
+    let error = branvil::agent::error(e, operation);
+    let params = error.translation_args();
+    let args: Vec<_> = params
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    crate::i18n::t(lang, error.translation_key(), &args)
 }
 /// Branvil's refusal as a setup error with the shared diagnostic key.
 pub(crate) fn refused_for(e: branvil::api::AppError, operation: &str) -> SetupError {

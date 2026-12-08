@@ -329,19 +329,6 @@ impl IntelligenceConfig<'_> {
             json!({"config_dir":view.path("intelligences")?.parent(),"revisions":revisions,"person_id":person,"inherited":person.is_some() && !view.path(&scope)?.exists(),"models":self.definitions(view,person,&models,false)?,"model_mapping":models,"cli_agents":self.definitions(view,person,&cli,true)?,"cli_agent_mapping":cli,"brain_mapping":assignments,"inherited_model_slots":inherited("model_mapping.yml")?,"inherited_cli_slots":inherited("cli_agent_mapping.yml")?,"inherited_brain_features":inherited("brain_mapping.yml")?}),
         )
     }
-    pub fn update(
-        &self,
-        request: &Update,
-        expected: &Revisions,
-    ) -> anyhow::Result<ConfigWriteReceipt<Vec<Value>>> {
-        member(request.person_id.as_deref())?;
-        let scope = scope(request.person_id.as_deref());
-        self.repository.write(
-            expected,
-            |view, writer| self.apply(view, writer, request),
-            |view| view.tree_revisions(&scope),
-        )
-    }
     pub fn update_validated(
         &self,
         request: &mut Update,
