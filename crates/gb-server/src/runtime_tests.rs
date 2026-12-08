@@ -918,7 +918,8 @@ async fn a_patrol_run_in_the_microvm_reaches_the_member_window_and_records_its_c
 }
 
 /// A ticket run that cannot go on tells the owner through the code host's
-/// webhook, with the ticket to look at.
+/// webhook, with the ticket to look at; a webhook that refuses it shows the
+/// owner the problem instead.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_blocked_ticket_run_notifies_the_owner_through_the_webhook() {
     let entry = Entry::new(crate::service_settings::Settings {
@@ -927,41 +928,67 @@ async fn a_blocked_ticket_run_notifies_the_owner_through_the_webhook() {
         ..Default::default()
     });
     let (sender, mut received) = tokio::sync::mpsc::unbounded_channel::<Value>();
-    let hook = axum::Router::new().route(
-        "/hook",
-        axum::routing::post(move |axum::Json(notice): axum::Json<Value>| {
-            sender.send(notice).unwrap();
-            async { StatusCode::NO_CONTENT }
-        }),
-    );
+    let hook = axum::Router::new()
+        .route(
+            "/hook",
+            axum::routing::post(move |axum::Json(notice): axum::Json<Value>| {
+                sender.send(notice).unwrap();
+                async { StatusCode::NO_CONTENT }
+            }),
+        )
+        .route(
+            "/refuse",
+            axum::routing::post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+        );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/hook", listener.local_addr().unwrap());
+    let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, hook).await.unwrap() });
-    reqwest::Client::builder()
-        .no_proxy()
-        .build()
-        .unwrap()
-        .put(format!(
-            "{}/api/v1/admin/webhook",
-            entry.branvil().data.base_url()
-        ))
-        .bearer_auth(branvil::test_support::OWNER_TOKEN)
-        .json(&json!({ "url": url }))
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap();
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let webhook = format!("{}/api/v1/admin/webhook", entry.branvil().data.base_url());
+    let owner = |request: reqwest::RequestBuilder| {
+        request
+            .bearer_auth(branvil::test_support::OWNER_TOKEN)
+            .send()
+    };
+    let point = |path: &str| {
+        owner(
+            http.put(&webhook)
+                .json(&json!({"url": base.clone() + path})),
+        )
+    };
+    point("/refuse").await.unwrap().error_for_status().unwrap();
     guest(&entry, blocked_steps);
-    let ticket = ready_ticket(&entry, "Fix login").await;
+    ready_ticket(&entry, "Fix login").await;
     entry.call("POST", "/scheduler/start", json!({})).await;
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let view: Value = owner(http.get(&webhook))
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if !view["problem"].is_null() {
+                assert_eq!(
+                    view["problem"],
+                    "the webhook answered 503 Service Unavailable"
+                );
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    point("/hook").await.unwrap().error_for_status().unwrap();
+    let ticket = ready_ticket(&entry, "Fix signup").await;
     let notice = tokio::time::timeout(Duration::from_secs(60), received.recv())
         .await
         .unwrap()
         .unwrap();
     let text = notice["text"].as_str().unwrap();
     assert!(
-        text.contains("Fix login") && text.contains(&ticket),
+        text.contains("Fix signup") && text.contains(&ticket),
         "{text}"
     );
     entry

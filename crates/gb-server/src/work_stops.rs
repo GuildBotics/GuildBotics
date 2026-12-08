@@ -196,6 +196,17 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_at_a_pull_request_names_the_pull_request_rather_than_its_ticket() {
+        let task = Task {
+            url: Some("http://example.test/tickets/90".into()),
+            pull_request_url: Some("http://example.test/pulls/90".into()),
+            ..Default::default()
+        };
+        let stop = WorkStop::of(&task, "review_limit", "run", "");
+        assert_eq!(stop.url, "http://example.test/pulls/90");
+    }
+
+    #[test]
     fn only_completed_waits_exclusively_for_active_agents_suppress_a_stop() {
         let roster = vec![
             person("aiko", "agent", true),
