@@ -431,14 +431,15 @@ async fn an_owner_change_wakes_the_patrol_before_its_interval_but_the_members_ow
         },
         ticket_turn,
     );
+    guest(&entry, ticket_steps);
     ready_ticket(&entry, "First").await;
     entry.call("POST", "/scheduler/start", json!({})).await;
-    until(|| entry.turn.ran.lock().unwrap().len() == 1).await;
+    until(|| runs(&entry) == 1).await;
     // The member's comment and completion are its own writes: no second patrol.
     tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(entry.turn.ran.lock().unwrap().len(), 1);
+    assert_eq!(runs(&entry), 1);
     ready_ticket(&entry, "Second").await;
-    until(|| entry.turn.ran.lock().unwrap().len() == 2).await;
+    until(|| runs(&entry) == 2).await;
     entry
         .call("POST", "/scheduler/stop", json!({"force":false}))
         .await;
@@ -747,6 +748,11 @@ async fn held_patrol(entry: &Entry) -> String {
     entry.turn.ran.lock().unwrap()[0].2.clone()
 }
 
+/// How many runs the member has started.
+fn runs(entry: &Entry) -> usize {
+    RunStore::open(entry.workspace()).records().unwrap().len()
+}
+
 async fn finished(entry: &Entry, run_id: &str) -> gb_observability::runs::RunRecord {
     until(|| {
         RunStore::open(entry.workspace())
@@ -901,6 +907,37 @@ fn guest(entry: &Entry, steps: fn(&Value) -> MemberSteps) {
     }));
 }
 
+/// The guest's member steps of a ticket run: comment on the ticket and finish.
+fn ticket_steps(command: &Value) -> MemberSteps {
+    let url = command["work_identity"].as_str().unwrap();
+    steps(&[
+        (
+            &[
+                "ticket",
+                "comment",
+                "--person",
+                "aiko",
+                "--url",
+                url,
+                "--content-stdin",
+            ],
+            "Fixed.",
+        ),
+        (
+            &[
+                "task",
+                "complete",
+                "--person",
+                "aiko",
+                "--status",
+                "done",
+                "--content-stdin",
+            ],
+            "Done.",
+        ),
+    ])
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_patrol_run_in_the_microvm_reaches_the_member_window_and_records_its_completion() {
     let entry = Entry::new(
@@ -911,35 +948,7 @@ async fn a_patrol_run_in_the_microvm_reaches_the_member_window_and_records_its_c
         },
         ticket_turn,
     );
-    guest(&entry, |command| {
-        let url = command["work_identity"].as_str().unwrap();
-        steps(&[
-            (
-                &[
-                    "ticket",
-                    "comment",
-                    "--person",
-                    "aiko",
-                    "--url",
-                    url,
-                    "--content-stdin",
-                ],
-                "Fixed.",
-            ),
-            (
-                &[
-                    "task",
-                    "complete",
-                    "--person",
-                    "aiko",
-                    "--status",
-                    "done",
-                    "--content-stdin",
-                ],
-                "Done.",
-            ),
-        ])
-    });
+    guest(&entry, ticket_steps);
     let ticket = ready_ticket(&entry, "Fix login").await;
     entry.call("POST", "/scheduler/start", json!({})).await;
     until(|| {
