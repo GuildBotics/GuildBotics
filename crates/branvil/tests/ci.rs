@@ -691,7 +691,8 @@ async fn previous_schema_upgrade_preserves_records() {
     let attempts = records(&db, "ci_attempts");
     assert!(!attempts.is_empty());
     for attempt in &attempts {
-        assert_eq!(attempt["artifacts_pruned"], attempt["files_pruned"]);
+        assert!(attempt.get("files_pruned").is_none());
+        assert_eq!(attempt["artifacts_pruned"], attempt["logs_pruned"]);
     }
     let runs = records(&db, "ci_runs");
     let run = runs.iter().find(|r| r["sha"] == head).unwrap();
@@ -4177,16 +4178,16 @@ async fn retention_deletes_artifacts_before_logs_and_keeps_the_latest_releases_f
             }
         }
     });
-    // The configured period keeps the week-old artifact; logs go after 30
-    // days, and the latest release keeps both.
-    set_ci_config(&w.server.data, &[("artifact_retention_days", 9.into())]);
+    // A configured period longer than the logs' keeps every artifact; logs
+    // go after 30 days, except the latest release's.
+    set_ci_config(&w.server.data, &[("artifact_retention_days", 60.into())]);
     w.restart(&[]);
     eventually("the month-old log is deleted", || async {
         job_log(&w, &month.1).await["pruned"] == true
     })
     .await;
     assert_eq!(job_log(&w, &month.1).await["log"], "");
-    assert_eq!(report_of(&w, &month.0).await.status(), 404);
+    assert_eq!(report_of(&w, &month.0).await.status(), 200);
     assert_eq!(report_of(&w, &week.0).await.status(), 200);
     assert_eq!(
         job_log(&w, &released.1).await["log"].as_str(),
@@ -4196,7 +4197,7 @@ async fn retention_deletes_artifacts_before_logs_and_keeps_the_latest_releases_f
     assert_eq!(kept.status(), 200);
     assert_eq!(kept.bytes().await.unwrap().to_vec(), ci_zip());
 
-    // By default artifacts go after 7 days and their logs stay.
+    // By default artifacts go after 7 days, apart from their logs.
     w.server.stop();
     let path = w.server.data.join("config.toml");
     let mut config: toml::Table = std::fs::read_to_string(&path).unwrap().parse().unwrap();
@@ -4210,6 +4211,7 @@ async fn retention_deletes_artifacts_before_logs_and_keeps_the_latest_releases_f
         report_of(&w, &week.0).await.status() == 404
     })
     .await;
+    assert_eq!(report_of(&w, &month.0).await.status(), 404);
     let week_log = job_log(&w, &week.1).await;
     assert_eq!(week_log["log"].as_str(), std::str::from_utf8(CI_LOG).ok());
     assert_eq!(week_log["pruned"], false);

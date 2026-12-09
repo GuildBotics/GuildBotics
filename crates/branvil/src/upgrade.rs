@@ -1,5 +1,6 @@
 //! 57 → 58: CI attempts record their artifacts' deletion apart from their
-//! logs' (`Attempt::artifacts_pruned`); until now both went together.
+//! log's (`Attempt::artifacts_pruned`, `Attempt::logs_pruned`); until now
+//! `files_pruned` recorded both.
 //! Every upgrade also binds the GuildBotics workspaces' execution roots.
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -35,9 +36,9 @@ pub(crate) fn upgrade_with_roots(
                 .as_object_mut()
                 .ok_or_else(|| AppError::internal("invalid CI attempt"))?;
             let pruned = fields
-                .get("files_pruned")
-                .cloned()
+                .remove("files_pruned")
                 .ok_or_else(|| AppError::internal("CI attempt without files_pruned"))?;
+            fields.insert("logs_pruned".into(), pruned.clone());
             fields.insert("artifacts_pruned".into(), pruned);
             w.put(store::CI_ATTEMPTS, &key, &attempt)?;
         }
@@ -133,7 +134,13 @@ mod tests {
                 .read_sync(|r| r.get(store::CI_ATTEMPTS, &store::Key::new().s(id).bytes()))
                 .unwrap()
                 .unwrap();
-            expected["artifacts_pruned"] = expected["files_pruned"].clone();
+            let pruned = expected
+                .as_object_mut()
+                .unwrap()
+                .remove("files_pruned")
+                .unwrap();
+            expected["logs_pruned"] = pruned.clone();
+            expected["artifacts_pruned"] = pruned;
             assert_eq!(upgraded, expected);
         }
         let record: Workspace = db

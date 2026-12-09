@@ -847,7 +847,10 @@ pub fn as_previous_schema(db: &Path) {
         }
     });
     edit_records(db, "ci_attempts", |attempt| {
-        attempt.as_object_mut().unwrap().remove("artifacts_pruned");
+        let fields = attempt.as_object_mut().unwrap();
+        fields.remove("artifacts_pruned");
+        let logs = fields.remove("logs_pruned").unwrap();
+        fields.insert("files_pruned".into(), logs);
     });
 }
 

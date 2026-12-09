@@ -328,9 +328,9 @@ pub struct Attempt {
     /// Exact failing names from the declared JUnit report, when it was read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_tests: Option<BTreeSet<String>>,
-    /// Logs and artifacts were deleted by retention.
-    pub files_pruned: bool,
-    /// Artifacts were deleted by retention, alone or with the logs.
+    /// The log was deleted by retention.
+    pub logs_pruned: bool,
+    /// The artifacts were deleted by retention.
     pub artifacts_pruned: bool,
     /// The run's input digest of the job when it was claimed; none for a
     /// job without paths or an attempt claimed before its run had one.
@@ -957,7 +957,7 @@ fn new_job(
         superseded: false,
         artifacts: Vec::new(),
         failed_tests: None,
-        files_pruned: false,
+        logs_pruned: false,
         artifacts_pruned: false,
         inputs: None,
     })
@@ -3030,7 +3030,7 @@ pub fn prunable(
     for a in r.prefix_all::<Attempt>(store::CI_ATTEMPTS, &[])? {
         if a.status == "completed"
             && a.finished_at.as_deref().is_some_and(|f| {
-                (!a.artifacts_pruned && f < artifacts) || (!a.files_pruned && f < logs)
+                (!a.artifacts_pruned && f < artifacts) || (!a.logs_pruned && f < logs)
             })
             && !kept.contains(&(a.repo.clone(), a.sha.clone()))
             && !skipped.contains(&a.repo)
@@ -3044,12 +3044,12 @@ pub fn prunable(
     Ok(out)
 }
 
-/// Records the artifacts as deleted, and with `logs` the logs too.
-pub fn mark_pruned(w: &Wtx, id: &str, logs: bool) -> AppResult<()> {
+/// Records the artifacts, the log or both as deleted.
+pub fn mark_pruned(w: &Wtx, id: &str, artifacts: bool, logs: bool) -> AppResult<()> {
     if let Some(old) = get_attempt(w, id)? {
         let mut a = old.clone();
-        a.artifacts_pruned = true;
-        a.files_pruned |= logs;
+        a.artifacts_pruned |= artifacts;
+        a.logs_pruned |= logs;
         put_attempt(w, Some(&old), &a)?;
     }
     Ok(())
@@ -4860,6 +4860,15 @@ mod tests {
             .write_sync(|w| {
                 register(w, cached("pending"), 10, T1)?;
                 let pending = attempts_of(w, &source.repo, "pending")?.remove(0);
+                // The attempts as the previous version wrote them.
+                for key in w.prefix_keys(store::CI_ATTEMPTS, &[])? {
+                    let mut a: serde_json::Value = w.get(store::CI_ATTEMPTS, &key)?.unwrap();
+                    let fields = a.as_object_mut().unwrap();
+                    fields.remove("artifacts_pruned");
+                    let logs = fields.remove("logs_pruned").unwrap();
+                    fields.insert("files_pruned".into(), logs);
+                    w.put(store::CI_ATTEMPTS, &key, &a)?;
+                }
                 w.put(
                     store::META,
                     &Key::new().s("schema_version").bytes(),
@@ -5019,7 +5028,7 @@ mod tests {
                 };
                 let done = finish(w, &c.attempt.id, &c.lease, conclusion, None, info, T0)?;
                 if case == "pruned" {
-                    mark_pruned(w, &done.id, false)?;
+                    mark_pruned(w, &done.id, true, false)?;
                 }
                 let found = by_inputs(w)?;
                 assert_eq!(

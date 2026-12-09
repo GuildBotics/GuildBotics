@@ -375,7 +375,7 @@ pub(crate) async fn data_job_log(
         "log": log,
         "log_bytes": size,
         "truncated": size > tail,
-        "pruned": a.files_pruned,
+        "pruned": a.logs_pruned,
     }))
 }
 

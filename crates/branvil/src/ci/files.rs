@@ -33,7 +33,7 @@ impl Ci {
             .read(move |r| queue::attempts_of(r, &id, &sha))
             .await?;
         for a in attempts {
-            if !a.files_pruned
+            if !a.logs_pruned
                 && let Some(skip) = a.path_skip
             {
                 let path = self.log_path(&a.id);
@@ -176,7 +176,7 @@ pub async fn collect_orphans(app: &App) -> AppResult<usize> {
                 .read(move |r| {
                     Ok(queue::get_attempt(r, &i)?.is_some_and(|a| {
                         if is_log {
-                            !a.files_pruned
+                            !a.logs_pruned
                         } else {
                             !a.artifacts_pruned
                         }
@@ -199,7 +199,7 @@ pub async fn collect_orphans(app: &App) -> AppResult<usize> {
 }
 
 /// Deletes the artifacts of attempts finished more than
-/// `ci.artifact_retention_days` ago, and their logs too after
+/// `ci.artifact_retention_days` ago, and their logs after
 /// `ci.retention_days`. The attempt records stay (their checks keep their
 /// conclusions); their log reads come back empty. The attempts of each
 /// repository's latest release keep their files (an artifact job reuses
@@ -245,14 +245,17 @@ pub async fn apply_retention(app: &App) -> AppResult<usize> {
             let Ok(_deletions) = app.file_deletions.try_read() else {
                 return Ok(done);
             };
-            let with_logs = a.finished_at.as_deref().is_some_and(|f| f < logs.as_str());
-            if with_logs {
+            let before = |cutoff: &str| a.finished_at.as_deref().is_some_and(|f| f < cutoff);
+            let (old_artifacts, old_log) = (before(&artifacts), before(&logs));
+            if old_artifacts {
+                let _ = std::fs::remove_dir_all(app.ci.artifact_dir(&a.id));
+            }
+            if old_log {
                 let _ = std::fs::remove_file(app.ci.log_path(&a.id));
             }
-            let _ = std::fs::remove_dir_all(app.ci.artifact_dir(&a.id));
             let id = a.id.clone();
             app.store
-                .write(move |w| queue::mark_pruned(w, &id, with_logs))
+                .write(move |w| queue::mark_pruned(w, &id, old_artifacts, old_log))
                 .await?;
             done += 1;
         }
