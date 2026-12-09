@@ -112,6 +112,15 @@ for (const width of [1440, 1024]) {
       await expect(card.getByRole("alert")).toBeVisible();
       await expect(card.getByLabel("Jev API key", { exact: true })).toBeVisible();
       await capture("failure");
+      if (phase === "after" && width === 1024) {
+        const session = await page.context().newCDPSession(page);
+        for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
+          await session.send("Emulation.setEmulatedVisionDeficiency", { type });
+          await capture(`failure-${type}`);
+        }
+        await session.send("Emulation.setEmulatedVisionDeficiency", { type: "none" });
+        await session.detach();
+      }
     });
   }
 }

@@ -960,10 +960,46 @@ pre {
     flex: 1 1 300px;
   }
 
+  .intelligence-settings {
+    overflow: visible;
+  }
+
+  .form-footer[data-sticky] {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+  }
+
+  .intelligence-field-row > * {
+    flex: 1 1 9rem;
+    min-width: 0;
+  }
+
+  .intelligence-settings-heading {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--color-bg-panel-subtle);
+    padding-block: var(--mantine-spacing-xxs);
+  }
+
   .option-card-grid {
     display: grid;
-    gap: 10px;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: var(--mantine-spacing-sm);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  }
+
+  .option-card-container {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .option-card-extra {
+    position: absolute;
+    inset-block-start: var(--mantine-spacing-sm);
+    inset-inline-end: var(--mantine-spacing-sm);
   }
 
   .option-card {
@@ -979,10 +1015,32 @@ pre {
     display: flex;
     flex-direction: column;
     font: inherit;
-    gap: 4px;
+    align-items: flex-start;
+    gap: var(--mantine-spacing-xxs);
     min-height: 84px;
-    padding: 12px;
+    min-width: 0;
+    padding: var(--mantine-spacing-sm);
+    width: 100%;
     text-align: left;
+    overflow-wrap: anywhere;
+  }
+
+  .option-card[data-extra] {
+    padding-inline-end: calc(2 * var(--mantine-spacing-sm) + var(--mantine-font-size-md));
+  }
+
+  .option-card-with-link {
+    min-width: 0;
+    align-items: stretch;
+  }
+
+  .cli-agent-last-turn {
+    display: grid;
+    gap: var(--mantine-spacing-xxs);
+    border-top: 1px solid var(--color-border-subtle);
+    padding-top: var(--mantine-spacing-xxs);
+    color: var(--color-text-subtle);
+    font-size: var(--mantine-font-size-xs);
   }
 
   .option-card.active {

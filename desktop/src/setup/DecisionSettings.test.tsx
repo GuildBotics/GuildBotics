@@ -34,7 +34,6 @@ function mount(engine: "llm" | "cli" | "jev" | null = "llm") {
             engine={engine ?? undefined}
             apiKey=""
             onApiKeyChange={onApiKeyChange}
-            credentialError={false}
           />
         </MemoryRouter>
       </TestMantineProvider>

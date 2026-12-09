@@ -2,7 +2,6 @@ import { StateBadge } from "../repository/components/common";
 import {
   Box,
   Button,
-  Fieldset,
   Group,
   NumberInput,
   Select,
@@ -15,6 +14,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { EffortFieldSpec, EffortOverlay } from "../api/client";
+import { Heading } from "../ui/Header";
 import { JsonObjectField } from "./JsonObjectField";
 
 /**
@@ -195,7 +195,7 @@ export function ToolSettingsField({
     (left, right) => Number(right.type === "model_id") - Number(left.type === "model_id"),
   );
   return (
-    <Group gap="xs" align="flex-end" grow>
+    <Group gap="sm" align="flex-end" className="intelligence-field-row">
       {ordered.map((field) => (
         <FieldControl
           key={field.key}
@@ -268,9 +268,7 @@ export function EffortSettingsField({
   if (!supported) {
     return (
       <Box>
-        <Text fw={500} size="sm">
-          {t("setup.intelligence.effort.title")}
-        </Text>
+        <Heading order={5}>{t("setup.intelligence.effort.title")}</Heading>
         <Text size="xs" c="dimmed">
           {t("setup.intelligence.effort.unsupported")}
         </Text>
@@ -282,9 +280,7 @@ export function EffortSettingsField({
     return (
       <Box>
         <Group gap="xs" mb={4}>
-          <Text fw={500} size="sm">
-            {t("setup.intelligence.effort.title")}
-          </Text>
+          <Heading order={5}>{t("setup.intelligence.effort.title")}</Heading>
           {isInherited ? <StateBadge>{t("setup.intelligence.effort.inherited")}</StateBadge> : null}
         </Group>
         <Stack gap={2}>
@@ -305,25 +301,18 @@ export function EffortSettingsField({
 
   return (
     <Box>
-      <Text fw={500} size="sm" mb={4}>
+      <Heading order={5} mb="xxs">
         {t("setup.intelligence.effort.title")}
-      </Text>
+      </Heading>
       {fields.length > 0 && !showJson ? (
-        // One bounded group per level. A bare label above a row of inputs put
-        // more space between a level and its own fields than between that level
-        // and the next, so the groups could not be told apart.
-        <Stack gap="sm">
+        <Stack gap="md">
+          <Text size="xs" c="dimmed">
+            {t("setup.intelligence.effort.levelHint")}
+          </Text>
           {EDITABLE_LEVELS.map((level) => (
-            <Fieldset
-              key={level}
-              legend={t(`setup.intelligence.effort.level.${level}`)}
-              radius="sm"
-              p="xs"
-            >
-              <Text size="xs" c="dimmed" mb={6}>
-                {t("setup.intelligence.effort.levelHint")}
-              </Text>
-              <Group gap="xs" align="flex-end" wrap="wrap">
+            <Stack key={level} gap="xxs">
+              <Heading order={5}>{t(`setup.intelligence.effort.level.${level}`)}</Heading>
+              <Group gap="sm" align="flex-end" className="intelligence-field-row">
                 {fields.map((field) => (
                   <FieldControl
                     key={field.key}
@@ -337,7 +326,7 @@ export function EffortSettingsField({
                   />
                 ))}
               </Group>
-            </Fieldset>
+            </Stack>
           ))}
         </Stack>
       ) : (
@@ -348,7 +337,7 @@ export function EffortSettingsField({
           value={effective}
           onChange={(next) => onChange(next as EffortOverlay)}
           onValidityChange={onValidityChange}
-          size="xs"
+          size="sm"
         />
       )}
       {fields.length > 0 ? (

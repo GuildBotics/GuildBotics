@@ -1,10 +1,12 @@
-import { Heading } from "../ui/Header";
+import { Header } from "../ui/Header";
 import { type ReactNode } from "react";
-import { Alert, Card, PasswordInput, Stack, Text } from "@mantine/core";
+import { Card, PasswordInput, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getDecisionOptions } from "../api/client";
 import { InferenceFailureNotice, useInferenceFailures } from "./InferenceFailureNotice";
+import { Refusal } from "../repository/components/common";
+import { InfoCallout } from "../ui/formParts";
 import { MASKED_SECRET_PLACEHOLDER } from "./secretInput";
 
 export function DecisionSettings({
@@ -12,14 +14,12 @@ export function DecisionSettings({
   engine,
   apiKey,
   onApiKeyChange,
-  credentialError,
   children,
 }: {
   personId?: string;
   engine?: "llm" | "cli" | "jev";
   apiKey: string;
   onApiKeyChange: (value: string) => void;
-  credentialError: boolean;
   children?: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -30,18 +30,16 @@ export function DecisionSettings({
   });
   const failures = useInferenceFailures(engine === "jev");
   return (
-    <Card withBorder id="decision-settings">
+    <Card withBorder p="lg" id="decision-settings">
       <Stack gap="sm">
-        <Heading order={5}>{t("decision.title")}</Heading>
+        <Header order={4} title={t("decision.title")} />
         <Text size="sm">{t("decision.assignmentHint")}</Text>
         <Text size="sm">{t(personId ? "decision.member" : "decision.team")}</Text>
-        {!engine && <Alert color="warning">{t("decision.unconfigured")}</Alert>}
+        {!engine && <InfoCallout>{t("decision.unconfigured")}</InfoCallout>}
         {children}
         {engine === "jev" && (
           <>
-            {(options.isError || credentialError) && (
-              <Alert color="danger">{t("decision.failed")}</Alert>
-            )}
+            {options.isError && <Refusal>{t("decision.failed")}</Refusal>}
             {options.data?.credential_present === false && (
               <Text size="sm">{t("decision.keyMissing")}</Text>
             )}

@@ -12,7 +12,7 @@ export const resources = {
           "Enter a new key to register or replace it, then save with the button at the top of this section.",
         jevLatest: "Uses jev-latest (latest official release).",
         assignmentHint:
-          "Select the engine and target below, then save at the top of this section. LLM and CLI use the existing slots.",
+          "Select the engine and target, then save. LLM and CLI use the existing slots.",
         keyMissing: "Jev key not registered.",
         unconfigured:
           "No chat judgment engine is configured. Select and save one; until then, the response agent handles every eligible chat.",
@@ -766,6 +766,7 @@ export const resources = {
           apiKeyLabel: "{{provider}} API key",
           apiKeyButtonLabel: "Configure {{provider}} API key",
           apiKeyMissingTooltip: "Click the key button to configure the API key.",
+          memberApiKeyMissingTooltip: "Set this provider’s API key in team settings.",
           keyPlaceholder: "Saved to the OS secret store after input",
           keyConfiguredDescription:
             "The saved value is hidden. Leave this field empty to keep the current key.",
@@ -934,16 +935,13 @@ export const resources = {
           },
           advanced: "Advanced settings",
           createBeforeAdvanced: "Create the initial settings before editing detailed AI behavior.",
-          loadingAdvanced: "Loading advanced settings...",
+          removeSlot: "Remove slot {{slot}}",
           loadAdvancedError: "Failed to load advanced settings",
           saveAdvancedError: "Failed to save advanced settings",
-          teamAdvancedDescription:
-            "Configure team-wide model, AI CLI tool, and feature assignment defaults.",
           memberOverrideDescription:
             "Override the team model, AI CLI tool, and feature assignment defaults for this member. Slots left unchanged stay inherited from the team.",
           inheritTeamDefaults: "Use team defaults",
           inheritingTitle: "Using team defaults",
-          inheritingBody: "Uses team settings directly instead of individual configurations.",
           brainMapping: "Feature assignments",
           slot: "Slot",
           cliAgent: "AI CLI tool",
@@ -1585,7 +1583,7 @@ export const resources = {
           "キーを登録・変更する場合は新しいキーを入力してください。セクション上部の保存ボタンで保存します。",
         jevLatest: "jev-latest（最新の正式版）を使用します。",
         assignmentHint:
-          "エンジンと割り当て先を選び、このセクション上部の保存ボタンで保存します。LLM／CLI は既存のスロットを使います。",
+          "エンジンと割り当て先を選んで保存します。LLM／CLI は既存のスロットを使います。",
         keyMissing: "Jev のキーは未登録です。",
         unconfigured:
           "チャット判断エンジンが未設定です。選択して保存するまでは、対象のチャットをすべて対応エージェントが処理します。",
@@ -1987,6 +1985,8 @@ export const resources = {
           apiKeyLabel: "{{provider}} APIキー",
           apiKeyButtonLabel: "{{provider}} APIキーを設定",
           apiKeyMissingTooltip: "キーのボタンからAPIキーを設定してください。",
+          memberApiKeyMissingTooltip:
+            "チームの設定で、このプロバイダの API キーを設定してください。",
           keyPlaceholder: "入力後に OS の秘密ストアへ保存",
           keyConfiguredDescription:
             "保存済みの値は表示しません。空欄のままなら現在のキーを維持します。",
@@ -2157,16 +2157,13 @@ export const resources = {
           },
           advanced: "詳細設定",
           createBeforeAdvanced: "詳細なAI挙動を編集するには、先に初期設定を作成してください。",
-          loadingAdvanced: "詳細設定を読み込み中...",
+          removeSlot: "スロット {{slot}} を削除",
           loadAdvancedError: "詳細設定の取得に失敗しました",
           saveAdvancedError: "詳細設定の保存に失敗しました",
-          teamAdvancedDescription:
-            "チーム全体で使うモデル、AI CLIツール、機能ごとの割り当てを設定します。",
           memberOverrideDescription:
             "このメンバー専用に、チームのモデル・AI CLIツール・機能ごとの割り当てを上書きします。変更しなかったスロットはチーム既定を継承します。",
           inheritTeamDefaults: "チーム既定を使う",
           inheritingTitle: "チーム既定を使用中",
-          inheritingBody: "メンバー専用設定は行わず、チーム設定をそのまま使います。",
           brainMapping: "機能ごとの割り当て",
           slot: "スロット",
           cliAgent: "AI CLIツール",
