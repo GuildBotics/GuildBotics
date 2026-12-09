@@ -1,4 +1,6 @@
-//! 56 → 57: repositories can be archived (`Repo::archived`); none is yet.
+//! 57 → 58: CI attempts record their artifacts' deletion apart from their
+//! log's (`Attempt::artifacts_pruned`, `Attempt::logs_pruned`); until now
+//! `files_pruned` recorded both.
 //! Every upgrade also binds the GuildBotics workspaces' execution roots.
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -6,7 +8,7 @@ use crate::config::Layout;
 use crate::error::AppError;
 use crate::store::{self, Rd, Store, Upgraded, Upgrading, Wtx};
 
-pub const FROM: u64 = 56;
+pub const FROM: u64 = 57;
 const _: () = assert!(FROM + 1 == store::SCHEMA_VERSION);
 
 pub fn upgrade(layout: &Layout) -> anyhow::Result<Option<Upgraded>> {
@@ -26,16 +28,21 @@ pub(crate) fn upgrade_with_roots(
     };
     db.finish(|w| {
         execution_roots(w, roots)?;
-        for key in w.prefix_keys(store::REPOS, &[])? {
-            let mut repo: serde_json::Value = w
-                .get(store::REPOS, &key)?
-                .ok_or_else(|| AppError::internal("repository disappeared during upgrade"))?;
-            repo.as_object_mut()
-                .ok_or_else(|| AppError::internal("invalid repository"))?
-                .insert("archived".into(), serde_json::Value::Bool(false));
-            w.put(store::REPOS, &key, &repo)?;
+        for key in w.prefix_keys(store::CI_ATTEMPTS, &[])? {
+            let mut attempt: serde_json::Value = w
+                .get(store::CI_ATTEMPTS, &key)?
+                .ok_or_else(|| AppError::internal("CI attempt disappeared during upgrade"))?;
+            let fields = attempt
+                .as_object_mut()
+                .ok_or_else(|| AppError::internal("invalid CI attempt"))?;
+            let pruned = fields
+                .remove("files_pruned")
+                .ok_or_else(|| AppError::internal("CI attempt without files_pruned"))?;
+            fields.insert("logs_pruned".into(), pruned.clone());
+            fields.insert("artifacts_pruned".into(), pruned);
+            w.put(store::CI_ATTEMPTS, &key, &attempt)?;
         }
-        Ok("marked every repository as not archived".into())
+        Ok("recorded the artifacts of every pruned CI attempt as deleted".into())
     })
     .map(Some)
 }
@@ -88,22 +95,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn upgrade_marks_repositories_not_archived_and_binds_roots() {
-        use crate::model::{Repo, Workspace};
+    fn upgrade_records_pruned_artifacts_and_binds_roots() {
+        use crate::model::Workspace;
         let temporary = tempfile::tempdir().unwrap();
         let layout = Layout::new(temporary.path());
         let db = Store::open(&layout.db(), 1 << 20, 1).unwrap();
-        let repo = serde_json::json!({
-            "id": "repo_1", "path": "acme/demo", "workspace": "ws_1",
-            "default_branch": "main", "protected_branches": [], "required_approvals": 1,
-            "auto_land": false, "hold_while_failing": false, "review_rounds": 3,
-            "ci_network": false, "responder": null, "labels": [], "upstream": null,
-            "revision": 4, "created_at": "2026-01-01T00:00:00Z",
-        });
+        let attempts = [("att_1", true), ("att_2", false)]
+            .map(|(id, pruned)| (id, serde_json::json!({"id": id, "files_pruned": pruned})));
         let workspace = db
             .write_sync(|w| {
                 let workspace = crate::domain::repos::insert_workspace(w, "acme".into(), None)?;
-                w.put(store::REPOS, &Repo::key("repo_1"), &repo)?;
+                for (id, attempt) in &attempts {
+                    w.put(
+                        store::CI_ATTEMPTS,
+                        &store::Key::new().s(id).bytes(),
+                        attempt,
+                    )?;
+                }
                 w.put(
                     store::META,
                     &store::Key::new().s("schema_version").bytes(),
@@ -121,13 +129,20 @@ mod tests {
         assert!(done.copy.is_file());
         assert!(upgrade(&layout).unwrap().is_none());
         let db = Store::open(&layout.db(), 1 << 20, 1).unwrap();
-        let upgraded: serde_json::Value = db
-            .read_sync(|r| r.get(store::REPOS, &Repo::key("repo_1")))
-            .unwrap()
-            .unwrap();
-        let mut expected = repo;
-        expected["archived"] = serde_json::json!(false);
-        assert_eq!(upgraded, expected);
+        for (id, mut expected) in attempts {
+            let upgraded: serde_json::Value = db
+                .read_sync(|r| r.get(store::CI_ATTEMPTS, &store::Key::new().s(id).bytes()))
+                .unwrap()
+                .unwrap();
+            let pruned = expected
+                .as_object_mut()
+                .unwrap()
+                .remove("files_pruned")
+                .unwrap();
+            expected["logs_pruned"] = pruned.clone();
+            expected["artifacts_pruned"] = pruned;
+            assert_eq!(upgraded, expected);
+        }
         let record: Workspace = db
             .read_sync(|r| r.get(store::WORKSPACES, &Workspace::key(&workspace)))
             .unwrap()

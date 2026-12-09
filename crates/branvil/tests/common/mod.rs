@@ -837,7 +837,7 @@ pub fn edit_records(db: &Path, table: &str, mut f: impl FnMut(&mut Value)) {
     txn.commit().unwrap();
 }
 
-pub const PREVIOUS_SCHEMA_VERSION: u64 = 56;
+pub const PREVIOUS_SCHEMA_VERSION: u64 = 57;
 
 /// Makes the database look written by the previous schema version.
 pub fn as_previous_schema(db: &Path) {
@@ -846,8 +846,11 @@ pub fn as_previous_schema(db: &Path) {
             *v = json!(PREVIOUS_SCHEMA_VERSION);
         }
     });
-    edit_records(db, "repos", |repo| {
-        repo.as_object_mut().unwrap().remove("archived");
+    edit_records(db, "ci_attempts", |attempt| {
+        let fields = attempt.as_object_mut().unwrap();
+        fields.remove("artifacts_pruned");
+        let logs = fields.remove("logs_pruned").unwrap();
+        fields.insert("files_pruned".into(), logs);
     });
 }
 

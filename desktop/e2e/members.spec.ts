@@ -90,4 +90,33 @@ test("adds a second member through the UI and persists it to the backend", async
   expect(existsSync(join(ctx.configDir, "team", "members", "local-agent-2", "member.yml"))).toBe(
     true,
   );
+
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const first = memberRow("Local Agent");
+  const second = memberRow("Second Agent");
+  const columns = (row: typeof first) =>
+    row
+      .locator(".setting-row")
+      .evaluate((element) =>
+        Array.from(element.children, (cell) => cell.getBoundingClientRect().left),
+      );
+  expect(await columns(first)).toEqual(await columns(second));
+  const defaultExecutor = await page
+    .getByRole("combobox", { name: "Default executor" })
+    .boundingBox();
+  const firstRow = await first.boundingBox();
+  expect(defaultExecutor!.y).toBeLessThan(firstRow!.y);
+
+  const edit = first.getByRole("button", { name: "Edit", exact: true });
+  await edit.click();
+  await expect(edit).toHaveAttribute("aria-expanded", "true");
+  await expect(first.getByRole("tab", { name: "Basic" })).toBeVisible();
+  await expect(second.getByRole("tab", { name: "Basic" })).toHaveCount(0);
+  await expect(first.getByLabel("Display name")).toHaveValue("Local Agent");
+
+  await first.getByLabel("Relationship with other members").scrollIntoViewIfNeeded();
+  await expect(first.getByRole("button", { name: "Save changes", exact: true })).toBeInViewport();
+  expect(await page.evaluate(() => document.querySelector("main")!.scrollWidth)).toBe(
+    await page.locator("main").evaluate((element) => element.clientWidth),
+  );
 });

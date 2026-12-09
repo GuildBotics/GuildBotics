@@ -515,6 +515,11 @@ export const en = {
   "account.installationId": "Installation ID",
   "account.privateKey": "Private key (PEM)",
   "account.privateKeyFile": "Choose the key file",
+  "account.undoRemove": "Undo removal",
+  "account.removeOnSave": "The account will be removed when you save.",
+  "account.incomplete": "Complete the account credentials before saving.",
+  "account.privateKeyReadError": "Could not read the private key file.",
+  "account.saveError": "Could not save the changes",
   "account.save": "Save account",
   "account.remove": "Remove",
   "account.confirmRemove": "Remove the {{host}} account {{login}}?",
@@ -550,7 +555,6 @@ export const en = {
   "publish.failing": "Last attempt failed (retried): {{reason}}",
 
   "member.tab": "Review and authentication",
-  "member.savedAtOnce": "Each change on this tab is saved as you make it.",
   "member.noAccount":
     "Save the member first to set its reviewers, accounts on code hosts, and tokens.",
   "member.others": "Members outside this workspace",
@@ -570,6 +574,7 @@ export const en = {
 
   "token.title": "Tokens",
   "token.none": "No tokens.",
+  "token.unnamed": "Unnamed token",
   "token.label": "Label",
   "token.issue": "Issue token",
   "token.showOnce": "Copy this token now. It is not shown again.",
@@ -577,6 +582,8 @@ export const en = {
   "token.created": "created",
   "token.lastUsed": "last used",
   "token.revoke": "Revoke",
+  "token.issueError": "Could not issue the token",
+  "token.revokeError": "Could not revoke the token",
   "token.confirmRevoke": "Revoke the token {{label}}?",
 
   "board.filterMode": "Mode",

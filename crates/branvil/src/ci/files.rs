@@ -2,7 +2,7 @@
 //! `<data>/ci/artifacts/<attempt id>/<name>.zip`. redb only records which
 //! artifacts an attempt has; the bytes never enter the database.
 
-use std::path::PathBuf;
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
@@ -10,7 +10,8 @@ use super::Ci;
 use super::queue;
 use crate::app::App;
 use crate::error::{AppError, AppResult};
-use crate::store;
+use crate::model::Repo;
+use crate::store::{self, Rd};
 use crate::util;
 
 /// An attempt id as Branvil makes them (`att_` + ULID), so it is safe as a
@@ -32,7 +33,7 @@ impl Ci {
             .read(move |r| queue::attempts_of(r, &id, &sha))
             .await?;
         for a in attempts {
-            if !a.files_pruned
+            if !a.logs_pruned
                 && let Some(skip) = a.path_skip
             {
                 let path = self.log_path(&a.id);
@@ -165,14 +166,22 @@ pub async fn collect_orphans(app: &App) -> AppResult<usize> {
             } else {
                 name.clone()
             };
-            candidates.push((e.path(), id));
+            candidates.push((e.path(), id, is_log));
         }
     }
-    for (path, id) in candidates {
+    for (path, id, is_log) in candidates {
         let known = if valid_attempt_id(&id) {
             let i = id.clone();
             app.store
-                .read(move |r| Ok(queue::get_attempt(r, &i)?.is_some_and(|a| !a.files_pruned)))
+                .read(move |r| {
+                    Ok(queue::get_attempt(r, &i)?.is_some_and(|a| {
+                        if is_log {
+                            !a.logs_pruned
+                        } else {
+                            !a.artifacts_pruned
+                        }
+                    }))
+                })
                 .await?
         } else {
             false
@@ -189,16 +198,44 @@ pub async fn collect_orphans(app: &App) -> AppResult<usize> {
     Ok(removed)
 }
 
-/// Deletes the logs and artifacts of attempts finished more than
-/// `ci.retention_days` ago. The attempt records stay (their checks keep
-/// their conclusions); their log reads come back empty.
+/// Deletes the artifacts of attempts finished more than
+/// `ci.artifact_retention_days` ago, and their logs after
+/// `ci.retention_days`. The attempt records stay (their checks keep their
+/// conclusions); their log reads come back empty. The attempts of each
+/// repository's latest release and of the commits newer than it, or before a
+/// first release of its newest verified commit, keep their files (an
+/// artifact job reuses results only of its own commit): a Hub
+/// updates to a release with its artifacts however long ago it was
+/// verified. A repository whose releases cannot be read keeps its files
+/// until a later pass.
 pub async fn apply_retention(app: &App) -> AppResult<usize> {
-    let days = app.ci.config().retention_days;
-    let cutoff = queue::earlier(&util::now(), days * 86_400);
+    let config = app.ci.config();
+    let now = util::now();
+    let artifacts = queue::earlier(&now, config.artifact_retention_days * 86_400);
+    let logs = queue::earlier(&now, config.retention_days * 86_400);
+    let (mut kept, mut skipped) = (BTreeSet::new(), BTreeSet::new());
+    for repo in app
+        .store
+        .read(|r| r.prefix_all::<Repo>(store::REPOS, &[]))
+        .await?
+    {
+        match super::release::latest_and_newer(app, &repo).await {
+            Ok(commits) => kept.extend(commits.into_iter().map(|sha| (repo.id.clone(), sha))),
+            Err(e) => {
+                tracing::warn!("CI: retention keeps the files of {}: {e}", repo.path);
+                skipped.insert(repo.id);
+            }
+        }
+    }
+    let (kept, skipped) = (Arc::new(kept), Arc::new(skipped));
     let mut done = 0;
     loop {
-        let c = cutoff.clone();
-        let batch = app.store.read(move |r| queue::prunable(r, &c, 256)).await?;
+        let (a, l) = (artifacts.clone(), logs.clone());
+        let (k, s) = (kept.clone(), skipped.clone());
+        let batch = app
+            .store
+            .read(move |r| queue::prunable(r, &a, &l, &k, &s, 256))
+            .await?;
         if batch.is_empty() {
             return Ok(done);
         }
@@ -207,10 +244,19 @@ pub async fn apply_retention(app: &App) -> AppResult<usize> {
             let Ok(_deletions) = app.file_deletions.try_read() else {
                 return Ok(done);
             };
-            let _ = std::fs::remove_file(app.ci.log_path(&a.id));
-            let _ = std::fs::remove_dir_all(app.ci.artifact_dir(&a.id));
+            let before = |cutoff: &str| a.finished_at.as_deref().is_some_and(|f| f < cutoff);
+            let old_artifacts = a.has_artifacts() && before(&artifacts);
+            let old_log = !a.logs_pruned && before(&logs);
+            if old_artifacts {
+                let _ = std::fs::remove_dir_all(app.ci.artifact_dir(&a.id));
+            }
+            if old_log {
+                let _ = std::fs::remove_file(app.ci.log_path(&a.id));
+            }
             let id = a.id.clone();
-            app.store.write(move |w| queue::mark_pruned(w, &id)).await?;
+            app.store
+                .write(move |w| queue::mark_pruned(w, &id, old_artifacts, old_log))
+                .await?;
             done += 1;
         }
     }
@@ -230,7 +276,7 @@ pub fn artifact_attempt(
             continue;
         }
         let source = queue::result_attempt(r, &a)?;
-        if !source.files_pruned && source.artifacts.iter().any(|x| x.name == name) {
+        if !source.artifacts_pruned && source.artifacts.iter().any(|x| x.name == name) {
             return Ok(Some(source));
         }
     }
