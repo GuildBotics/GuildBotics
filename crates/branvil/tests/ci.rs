@@ -655,6 +655,7 @@ async fn previous_schema_upgrade_preserves_records() {
     );
     as_previous_schema(&db);
     let before = tables(&db);
+    let previous_attempts = records(&db, "ci_attempts");
     assert!(before.contains_key("ticket_moves"));
     assert!(before.contains_key("ci_test_failures"));
     assert!(
@@ -688,12 +689,18 @@ async fn previous_schema_upgrade_preserves_records() {
         assert!(after[&name] == rows, "upgrade changed table {name}");
     }
     assert_eq!(records(&db, "repos")[0]["responder"], "aiko");
-    let attempts = records(&db, "ci_attempts");
-    assert!(!attempts.is_empty());
-    for attempt in &attempts {
-        assert!(attempt.get("files_pruned").is_none());
-        assert_eq!(attempt["artifacts_pruned"], attempt["logs_pruned"]);
-    }
+    // Attempts change only in recording their files' deletion apart.
+    let expected_attempts: Vec<_> = previous_attempts
+        .into_iter()
+        .map(|mut a| {
+            let pruned = a.as_object_mut().unwrap().remove("files_pruned").unwrap();
+            a["logs_pruned"] = pruned.clone();
+            a["artifacts_pruned"] = pruned;
+            a
+        })
+        .collect();
+    assert!(!expected_attempts.is_empty());
+    assert_eq!(records(&db, "ci_attempts"), expected_attempts);
     let runs = records(&db, "ci_runs");
     let run = runs.iter().find(|r| r["sha"] == head).unwrap();
     assert_eq!(run["protected_branches"], json!(["main"]));
@@ -4128,15 +4135,18 @@ async fn job_log(w: &World, id: &str) -> Value {
 async fn retention_deletes_artifacts_before_logs_and_keeps_the_latest_releases_files() {
     let mut w = World::new().await;
     let runner = Runner::new(&w, "runner1").await;
-    let mut attempts = Vec::new();
+    // Each main tip's job writes a log and an artifact; the third tip is
+    // released and the fourth is newer than the release.
+    let mut tips = Vec::new();
     for (branch, file, content) in [
         (
-            "released",
+            "month",
             ".guildbotics-ci.toml",
             artifact_pipeline(&["test"]),
         ),
         ("week", "week.txt", "week".into()),
-        ("month", "month.txt", "month".into()),
+        ("released", "released.txt", "released".into()),
+        ("pending", "pending.txt", "pending".into()),
     ] {
         land(&w, branch, &[(file, &content)], None).await;
         let tip = git_ok(&w.work, &["rev-parse", "HEAD"]);
@@ -4148,23 +4158,22 @@ async fn retention_deletes_artifacts_before_logs_and_keeps_the_latest_releases_f
             assert_eq!(runner.raw(method, &c, path, body).await.0, 200, "{path}");
         }
         assert_eq!(runner.finish(&c, "success").await.0, 200);
-        attempts.push((tip, c["attempt_id"].as_str().unwrap().to_owned()));
+        tips.push((tip.clone(), c["attempt_id"].as_str().unwrap().to_owned()));
         if branch == "released" {
             let verification = format!("{}/verification", w.repo_path());
             eventually("the released commit is verified", || async {
-                w.server.ok(&verification, &w.owner).await["latest_verified"]["sha"]
-                    == attempts[0].0
+                w.server.ok(&verification, &w.owner).await["latest_verified"]["sha"] == tip
             })
             .await;
             let releases = format!("{}/releases", w.repo_path());
             let (status, made) = w
                 .server
-                .post(&releases, &w.owner, json!({"sha": attempts[0].0}))
+                .post(&releases, &w.owner, json!({"sha": tip}))
                 .await;
             assert_eq!(status, 200, "{made}");
         }
     }
-    let [released, week, month] = [0, 1, 2].map(|i| attempts[i].clone());
+    let [month, week, released, pending] = [0, 1, 2, 3].map(|i| tips[i].clone());
     w.server.stop();
     let days_ago = |days| {
         (chrono::Utc::now() - chrono::Duration::days(days))
@@ -4172,14 +4181,16 @@ async fn retention_deletes_artifacts_before_logs_and_keeps_the_latest_releases_f
             .to_string()
     };
     edit_records(&w.server.data.join("branvil.redb"), "ci_attempts", |a| {
-        for ((_, id), days) in [(&released, 31), (&week, 8), (&month, 31)] {
-            if a["id"] == id.as_str() {
-                a["finished_at"] = json!(days_ago(days));
-            }
+        if !a["finished_at"].is_null() {
+            let days = if a["id"] == week.1.as_str() { 8 } else { 31 };
+            a["finished_at"] = json!(days_ago(days));
         }
     });
+    let kept_log = Some(std::str::from_utf8(CI_LOG).unwrap());
+
     // A configured period longer than the logs' keeps every artifact; logs
-    // go after 30 days, except the latest release's.
+    // go after 30 days, except those of the latest release and newer
+    // commits.
     set_ci_config(&w.server.data, &[("artifact_retention_days", 60.into())]);
     w.restart(&[]);
     eventually("the month-old log is deleted", || async {
@@ -4187,15 +4198,12 @@ async fn retention_deletes_artifacts_before_logs_and_keeps_the_latest_releases_f
     })
     .await;
     assert_eq!(job_log(&w, &month.1).await["log"], "");
-    assert_eq!(report_of(&w, &month.0).await.status(), 200);
-    assert_eq!(report_of(&w, &week.0).await.status(), 200);
-    assert_eq!(
-        job_log(&w, &released.1).await["log"].as_str(),
-        std::str::from_utf8(CI_LOG).ok()
-    );
-    let kept = report_of(&w, &released.0).await;
-    assert_eq!(kept.status(), 200);
-    assert_eq!(kept.bytes().await.unwrap().to_vec(), ci_zip());
+    for kept in [&month, &week, &released, &pending] {
+        assert_eq!(report_of(&w, &kept.0).await.status(), 200);
+    }
+    for kept in [&released, &pending] {
+        assert_eq!(job_log(&w, &kept.1).await["log"].as_str(), kept_log);
+    }
 
     // By default artifacts go after 7 days, apart from their logs.
     w.server.stop();
@@ -4207,15 +4215,19 @@ async fn retention_deletes_artifacts_before_logs_and_keeps_the_latest_releases_f
         .remove("artifact_retention_days");
     std::fs::write(&path, toml::to_string(&config).unwrap()).unwrap();
     w.restart(&[]);
-    eventually("the week-old artifact is deleted", || async {
+    eventually("the week- and month-old artifacts are deleted", || async {
         report_of(&w, &week.0).await.status() == 404
+            && report_of(&w, &month.0).await.status() == 404
     })
     .await;
-    assert_eq!(report_of(&w, &month.0).await.status(), 404);
     let week_log = job_log(&w, &week.1).await;
-    assert_eq!(week_log["log"].as_str(), std::str::from_utf8(CI_LOG).ok());
+    assert_eq!(week_log["log"].as_str(), kept_log);
     assert_eq!(week_log["pruned"], false);
-    assert_eq!(report_of(&w, &released.0).await.status(), 200);
+    for kept in [&released, &pending] {
+        let report = report_of(&w, &kept.0).await;
+        assert_eq!(report.status(), 200);
+        assert_eq!(report.bytes().await.unwrap().to_vec(), ci_zip());
+    }
 }
 
 #[tokio::test]

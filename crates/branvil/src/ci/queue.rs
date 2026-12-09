@@ -502,6 +502,11 @@ impl Attempt {
     pub fn key(id: &str) -> Vec<u8> {
         Key::new().s(id).bytes()
     }
+
+    /// It uploaded artifacts that retention has not deleted.
+    pub fn has_artifacts(&self) -> bool {
+        !self.artifacts.is_empty() && !self.artifacts_pruned
+    }
 }
 
 pub fn run_key(repo: &str, sha: &str) -> Vec<u8> {
@@ -581,6 +586,7 @@ pub fn attempt_index(a: &Attempt) -> Vec<IxEntry> {
     if a.status == "completed"
         && a.conclusion.as_deref() == Some("success")
         && a.reused_from.is_none()
+        && !a.logs_pruned
         && !a.artifacts_pruned
         && let Some(digest) = &a.inputs
     {
@@ -1536,7 +1542,9 @@ fn reuse_candidate(a: &Attempt, sources: &[Attempt]) -> Option<Reuse> {
     }
     sources
         .iter()
-        .filter(|source| !source.artifacts_pruned && reusable_shape(a, source))
+        .filter(|source| {
+            !source.logs_pruned && !source.artifacts_pruned && reusable_shape(a, source)
+        })
         .max_by_key(|source| (&source.finished_at, source.seq))
         .map(|source| Reuse {
             attempt_id: source.id.clone(),
@@ -3015,9 +3023,9 @@ pub(super) fn fail_unavailable_attempts(
 }
 
 /// Completed attempts, other than those of the `kept` (repository id,
-/// commit) and of the repositories `skipped`, whose artifacts still exist
-/// and finished before `artifacts`, or whose logs still exist and finished
-/// before `logs`.
+/// commit) and of the repositories `skipped`, with artifacts that still
+/// exist and finished before `artifacts`, or whose logs still exist and
+/// finished before `logs`.
 pub fn prunable(
     r: &impl Rd,
     artifacts: &str,
@@ -3030,7 +3038,7 @@ pub fn prunable(
     for a in r.prefix_all::<Attempt>(store::CI_ATTEMPTS, &[])? {
         if a.status == "completed"
             && a.finished_at.as_deref().is_some_and(|f| {
-                (!a.artifacts_pruned && f < artifacts) || (!a.logs_pruned && f < logs)
+                (a.has_artifacts() && f < artifacts) || (!a.logs_pruned && f < logs)
             })
             && !kept.contains(&(a.repo.clone(), a.sha.clone()))
             && !skipped.contains(&a.repo)
@@ -4926,7 +4934,7 @@ mod tests {
                     }
                     "reused" => changed.reused_from = Some("another".into()),
                     "missing_digest" => changed.image_digest = None,
-                    "pruned" => changed.artifacts_pruned = true,
+                    "pruned" => changed.logs_pruned = true,
                     _ => {}
                 }
                 put_attempt(w, Some(&source), &changed)?;
@@ -5007,7 +5015,13 @@ mod tests {
 
     #[test]
     fn only_actual_kept_successes_with_inputs_are_found_by_them() {
-        for case in ["success", "failure", "no_inputs", "pruned"] {
+        for case in [
+            "success",
+            "failure",
+            "no_inputs",
+            "artifacts_pruned",
+            "log_pruned",
+        ] {
             let (_d, s) = store();
             s.write_sync(|w| {
                 let reg = match case {
@@ -5027,8 +5041,8 @@ mod tests {
                     ..Default::default()
                 };
                 let done = finish(w, &c.attempt.id, &c.lease, conclusion, None, info, T0)?;
-                if case == "pruned" {
-                    mark_pruned(w, &done.id, true, false)?;
+                if let Some(log) = case.strip_suffix("_pruned").map(|what| what == "log") {
+                    mark_pruned(w, &done.id, !log, log)?;
                 }
                 let found = by_inputs(w)?;
                 assert_eq!(

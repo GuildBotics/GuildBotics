@@ -202,10 +202,11 @@ pub async fn collect_orphans(app: &App) -> AppResult<usize> {
 /// `ci.artifact_retention_days` ago, and their logs after
 /// `ci.retention_days`. The attempt records stay (their checks keep their
 /// conclusions); their log reads come back empty. The attempts of each
-/// repository's latest release keep their files (an artifact job reuses
-/// results only of its own commit): a Hub updates to that release with its
-/// artifacts however long ago it was verified. A repository whose latest
-/// release cannot be read keeps its files until a later pass.
+/// repository's latest release and of the commits newer than it keep their
+/// files (an artifact job reuses results only of its own commit): a Hub
+/// updates to a release with its artifacts however long ago it was
+/// verified. A repository whose releases cannot be read keeps its files
+/// until a later pass.
 pub async fn apply_retention(app: &App) -> AppResult<usize> {
     let config = app.ci.config();
     let now = util::now();
@@ -217,11 +218,8 @@ pub async fn apply_retention(app: &App) -> AppResult<usize> {
         .read(|r| r.prefix_all::<Repo>(store::REPOS, &[]))
         .await?
     {
-        match super::release::latest(app, &repo).await {
-            Ok(Some(sha)) => {
-                kept.insert((repo.id, sha));
-            }
-            Ok(None) => {}
+        match super::release::latest_and_newer(app, &repo).await {
+            Ok(commits) => kept.extend(commits.into_iter().map(|sha| (repo.id.clone(), sha))),
             Err(e) => {
                 tracing::warn!("CI: retention keeps the files of {}: {e}", repo.path);
                 skipped.insert(repo.id);
@@ -246,7 +244,8 @@ pub async fn apply_retention(app: &App) -> AppResult<usize> {
                 return Ok(done);
             };
             let before = |cutoff: &str| a.finished_at.as_deref().is_some_and(|f| f < cutoff);
-            let (old_artifacts, old_log) = (before(&artifacts), before(&logs));
+            let old_artifacts = a.has_artifacts() && before(&artifacts);
+            let old_log = !a.logs_pruned && before(&logs);
             if old_artifacts {
                 let _ = std::fs::remove_dir_all(app.ci.artifact_dir(&a.id));
             }
