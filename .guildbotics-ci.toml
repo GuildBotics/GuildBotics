@@ -211,15 +211,22 @@ set -eu
 python3 scripts/ci-measure-tmp.py target/nextest/ci/tmp-usage.json sh -eu <<'RUST_TEST'
 export CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER= CARGO_INCREMENTAL=0
 find crates -exec touch -c {} +
-python3 .cargo/ci-cache.py run cargo nextest run --locked --profile ci --workspace --exclude branvil --exclude loopback-auth
+python3 .cargo/ci-cache.py run cargo nextest run --locked --timings --profile ci --workspace --exclude branvil --exclude loopback-auth
 # Make room in the RAM workspace before building the client-only test binaries.
 cargo clean --workspace --offline --locked
-python3 .cargo/ci-cache.py run cargo nextest run --locked -p guildbotics --no-default-features --test main
+python3 .cargo/ci-cache.py run cargo nextest run --locked --timings -p guildbotics --no-default-features --test main
 cargo clean --workspace --offline --locked
+# Keep each build's timings report as an artifact, outside the cached target.
+mkdir -p .ci/cargo-timings
+mv target/cargo-timings/cargo-timing-*.html .ci/cargo-timings/
+rm -r target/cargo-timings
 python3 .cargo/ci-cache.py prune
 RUST_TEST
 ''']
-artifacts = [{ name = "rust-test-results", paths = ["target/nextest/ci/junit.xml", "target/nextest/ci/tmp-usage.json"], junit = "target/nextest/ci/junit.xml" }]
+artifacts = [
+  { name = "rust-test-results", paths = ["target/nextest/ci/junit.xml", "target/nextest/ci/tmp-usage.json"], junit = "target/nextest/ci/junit.xml" },
+  { name = "cargo-timings", paths = [".ci/cargo-timings/"] },
+]
 timeout_secs = 1800
 cache = { paths = [".ci/cargo-home/registry", "target"], key_files = ["Cargo.lock"] }
 
@@ -245,11 +252,18 @@ commands = ['''
 set -eu
 export CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER= CARGO_INCREMENTAL=0
 find crates -exec touch -c {} +
-python3 .cargo/ci-cache.py run cargo nextest run --locked --profile ci -p branvil -p loopback-auth --features branvil/test-support
+python3 .cargo/ci-cache.py run cargo nextest run --locked --timings --profile ci -p branvil -p loopback-auth --features branvil/test-support
 cargo clean --workspace --offline --locked
+# Keep each build's timings report as an artifact, outside the cached target.
+mkdir -p .ci/cargo-timings
+mv target/cargo-timings/cargo-timing-*.html .ci/cargo-timings/
+rm -r target/cargo-timings
 python3 .cargo/ci-cache.py prune
 ''']
-artifacts = [{ name = "test-results", paths = ["target/nextest/ci/junit.xml"], junit = "target/nextest/ci/junit.xml" }]
+artifacts = [
+  { name = "test-results", paths = ["target/nextest/ci/junit.xml"], junit = "target/nextest/ci/junit.xml" },
+  { name = "cargo-timings", paths = [".ci/cargo-timings/"] },
+]
 timeout_secs = 1800
 cache = { paths = [".ci/cargo-home/registry", "target"], key_files = ["Cargo.lock"] }
 
