@@ -1,4 +1,5 @@
 import { en } from "../i18n/en";
+import type { Member } from "../api/types";
 import { ja } from "../i18n/ja";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -589,7 +590,13 @@ describe("settings", () => {
   });
 
   it("saves default reviewers for a member outside the workspace only when Save is pressed", async () => {
-    const aiko = { name: "aiko", display_name: "Aiko", kind: "agent", accounts: [], reviewers: [] };
+    const aiko: Member = {
+      name: "aiko",
+      display_name: "Aiko",
+      kind: "agent",
+      accounts: [],
+      reviewers: [],
+    };
     const ken = { name: "ken", display_name: "Ken", kind: "agent", accounts: [], reviewers: [] };
     const ci = { name: "ci", display_name: "CI", kind: "runner", accounts: [], reviewers: [] };
     let saved = aiko;
