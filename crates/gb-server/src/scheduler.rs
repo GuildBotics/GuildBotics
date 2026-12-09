@@ -1,5 +1,6 @@
 //! Each member drains one serial queue, preserving deferred schedule slots.
 use crate::{
+    execution::Wakes,
     schedule::ScheduledCommand,
     service::{Outcome, Pending, Worker},
     service_settings::Settings,
@@ -41,28 +42,6 @@ struct Member {
     error_limit: u8,
 }
 
-/// Wake bits are independent of the member lock held during a run.
-#[derive(Default)]
-pub struct Wakes(std::sync::Mutex<BTreeMap<String, bool>>);
-impl Wakes {
-    pub fn all(&self) {
-        self.except(None);
-    }
-    pub fn except(&self, person: Option<&str>) {
-        for (member, pending) in self.0.lock().unwrap().iter_mut() {
-            if Some(member.as_str()) != person {
-                *pending = true;
-            }
-        }
-    }
-    fn take(&self, person: &str) -> bool {
-        self.0
-            .lock()
-            .unwrap()
-            .get_mut(person)
-            .is_some_and(std::mem::take)
-    }
-}
 #[derive(Default)]
 pub struct Scheduler {
     members: BTreeMap<String, Mutex<Member>>,
