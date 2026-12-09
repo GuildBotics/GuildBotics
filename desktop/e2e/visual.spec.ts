@@ -438,3 +438,193 @@ for (const width of [1440, 1024]) {
     });
   }
 }
+
+for (const width of [1440, 1024]) {
+  for (const scheme of ["light", "dark"] as const) {
+    test(`capture the settings sections and their repository reference at ${width}px in ${scheme}`, async ({
+      page,
+    }) => {
+      const directory = process.env.GUILDBOTICS_SCREENSHOT_DIR;
+      test.skip(!phase || !directory, "Set the screenshot phase and output directory");
+      const output = resolve(directory!, phase!);
+      mkdirSync(output, { recursive: true });
+      await page.setViewportSize({ width, height: 1000 });
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await page.route("**/-/guildbotics/api/health", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), machine_name: "Example device" },
+        });
+      });
+      let registry: "normal" | "empty" | "many" | "failed" = "normal";
+      const locations = ["/examples/workspace", "/examples/design"];
+      await page.route("**/-/guildbotics/api/device/workspaces", (route) =>
+        registry === "failed"
+          ? route.fulfill({
+              status: 503,
+              json: { code: "unavailable", message: "The registry could not be read." },
+            })
+          : route.fulfill({
+              json:
+                registry === "empty"
+                  ? []
+                  : registry === "many"
+                    ? [
+                        ...locations,
+                        ...Array.from(
+                          { length: 12 },
+                          (_, index) => `/examples/${index}/${"long-workspace-name-".repeat(12)}`,
+                        ),
+                      ]
+                    : locations,
+            }),
+      );
+      await page.route("**/-/guildbotics/api/config/status", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), workspace: locations[0] },
+        });
+      });
+      await page.route("**/-/guildbotics/api/diagnostics/scenario", (route) =>
+        route.fulfill({
+          json: {
+            ok: false,
+            checks: [
+              {
+                code: "config_load",
+                status: "ok",
+                message: "Configuration loaded",
+                section: "config",
+                target: "",
+                person_id: "",
+                context: {},
+              },
+              {
+                code: "llm_api_key",
+                status: "error",
+                message: "OPENAI_API_KEY is not configured",
+                section: "llm",
+                target: "OPENAI_API_KEY",
+                person_id: "",
+                context: {},
+              },
+            ],
+          },
+        }),
+      );
+      await page.route("**/-/guildbotics/api/config/project", async (route) => {
+        if (route.request().method() === "GET") await route.continue();
+        else
+          await route.fulfill({
+            status: 503,
+            json: { code: "unavailable", message: "The project could not be saved." },
+          });
+      });
+      await page.route("**/-/guildbotics/api/config/providers/branvil/git_config", (route) =>
+        registry === "failed"
+          ? route.fulfill({
+              status: 503,
+              json: {
+                code: "unavailable",
+                message: "Git authentication settings could not be loaded.",
+              },
+            })
+          : route.fulfill({
+              json: {
+                git_config:
+                  '[credential "http://hub.example.test"]\n  helper = "!guildbotics git-credential"',
+              },
+            }),
+      );
+
+      const capture = async (name: string) => {
+        await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        if (phase === "after") {
+          expect(
+            await page.locator(".workspace").evaluate((el) => el.scrollWidth <= el.clientWidth),
+          ).toBe(true);
+        }
+        await page.mouse.move(0, 0);
+        await page.locator(".workspace").evaluate((el) => el.scrollTo(0, 0));
+        await page.screenshot({
+          path: resolve(output, `small-settings-${name}-${width}-${scheme}.png`),
+          fullPage: true,
+          animations: "disabled",
+          caret: "hide",
+          style:
+            '.shell { height: auto; overflow: visible; } .workspace { overflow: visible; } [aria-label="System health alerts"], [aria-label="Warnings"] { display: none !important; }',
+          mask: [
+            page.locator(".secret, .mantine-PasswordInput-input"),
+            page.getByLabel(/Private key|秘密鍵/),
+            page.getByText(/\/(?:tmp|home|Users|Volumes|private|root)\//),
+          ],
+        });
+      };
+      await page.goto("/settings/repositories");
+      await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+      await capture("reference");
+
+      await page.goto("/setup?section=project");
+      await expect(page.getByRole("textbox", { name: "Workspace", exact: true })).toHaveValue(
+        locations[0]!,
+      );
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(page.getByRole("alert").filter({ hasText: "Save failed" })).toBeVisible();
+      await capture("workspace");
+
+      await page.goto("/setup?section=integrations");
+      await expect(page.getByRole("combobox", { name: "Chat", exact: true })).toBeVisible();
+      await capture("integrations");
+
+      await page.goto("/setup?section=verification");
+      await page.getByRole("button", { name: "Validate settings" }).click();
+      await expect(page.getByText("LLM API key is missing", { exact: true })).toBeVisible();
+      await capture("verification");
+      if (phase === "after" && width === 1024) {
+        const session = await page.context().newCDPSession(page);
+        for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
+          await session.send("Emulation.setEmulatedVisionDeficiency", { type });
+          await capture(`verification-${type}`);
+        }
+        await session.send("Emulation.setEmulatedVisionDeficiency", { type: "none" });
+        await session.detach();
+      }
+
+      await page.goto("/setup?section=device");
+      await expect(page.getByText(locations[1]!, { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
+      if (phase === "after") {
+        const path = page.getByText(locations[0]!, { exact: true });
+        expect(await path.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
+      await capture("device");
+      if (phase === "after" && width === 1024) {
+        for (const state of ["empty", "many", "failed"] as const) {
+          registry = state;
+          await page.reload();
+          const label =
+            state === "empty"
+              ? "No workspaces are registered on this device."
+              : state === "many"
+                ? locations[1]!
+                : "The registry could not be read.";
+          await expect(page.getByText(label, { exact: true })).toBeVisible();
+          if (state === "many") {
+            const registry = page.getByRole("list", { name: "Registered workspaces" });
+            const row = registry.getByRole("listitem").last();
+            const action = row.getByRole("button", { name: /^Remove registration for / });
+            const listBounds = (await registry.boundingBox())!;
+            const actionBounds = (await action.boundingBox())!;
+            expect(actionBounds.x + actionBounds.width).toBeLessThanOrEqual(
+              listBounds.x + listBounds.width,
+            );
+          }
+          await capture(`device-${state}`);
+        }
+      }
+    });
+  }
+}

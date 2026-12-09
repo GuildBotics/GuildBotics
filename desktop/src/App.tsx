@@ -236,7 +236,14 @@ export function App() {
         ? labels[page as keyof typeof labels]
         : repositoryLabel,
   );
+  // A selected folder without a Hub workspace is configured on the local setup route.
+  const localSetup =
+    page === "/setup" &&
+    !workspace &&
+    Boolean(config.data?.workspace) &&
+    !config.data?.workspace_name;
   const selectsWorkspace =
+    !localSetup &&
     !workspace &&
     (route.name === "home" ||
       Boolean(repositorySettings) ||
@@ -250,7 +257,7 @@ export function App() {
   const waitingForWorkspace =
     selectsWorkspace &&
     (config.isPending || (hosted && (current.query.isPending || rememberedWorkspaceUnresolved)));
-  const visibleWorkspace = waitingForWorkspace ? null : current.name;
+  const visibleWorkspace = waitingForWorkspace || localSetup ? null : current.name;
   const scope = visibleWorkspace ? workspacePath(visibleWorkspace) : "";
   const runtimeStatus = useQuery({
     queryKey: ["scheduler"],
@@ -388,7 +395,7 @@ export function App() {
         <Navigate replace to={workspaceRedirect + search + hash} />
       ) : page === "/setup" || repositorySettings ? (
         <SetupPage
-          workspace={current.name}
+          workspace={visibleWorkspace}
           repositoriesAvailable={hosted}
           repositorySettings={repositorySettings}
         />

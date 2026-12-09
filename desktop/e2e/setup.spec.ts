@@ -1,5 +1,5 @@
 import { captureRepositoryScreen } from "./repository-screenshot";
-import { readFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect } from "@playwright/test";
@@ -43,7 +43,13 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
     await expect
       .poll(async () => realpathSync.native(await workspace.inputValue()))
       .toBe(realpathSync.native(ctx.workspaceDir));
-    await page.getByLabel("Project description").fill("E2E automation workspace");
+    const description = page.getByLabel("Project description");
+    await description.fill("E2E automation workspace");
+    const next = page.getByRole("button", { name: "Next", exact: true });
+    if (process.env.GUILDBOTICS_SCREENSHOT_PHASE !== "before") {
+      await expect(next).toBeEnabled();
+      expect((await next.boundingBox())!.y).toBeGreaterThan((await description.boundingBox())!.y);
+    }
   });
 
   await test.step("2. Configure the LLM and AI CLI tool", async () => {
@@ -126,6 +132,39 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
   await page.getByRole("button", { name: "Add channel", exact: true }).click();
   await page.getByRole("textbox", { name: "Channel", exact: true }).first().fill("random");
   await page.getByRole("button", { name: "Add channel", exact: true }).click();
+  if (process.env.GUILDBOTICS_SCREENSHOT_DIR) {
+    await page.route("**/-/guildbotics/api/health", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), machine_name: "Example device" },
+      });
+    });
+    await page.route("**/-/guildbotics/api/config/providers/slack/verify-tokens", (route) =>
+      route.fulfill({
+        json: {
+          bot_ok: true,
+          bot_display_name: "example-bot",
+          bot_user_id: "U0123456789",
+          workspace: "Example workspace",
+          bot_source: "input",
+          scopes_ok: true,
+          app_token_ok: false,
+          app_token_source: "input",
+          app_token_error: "invalid_auth",
+          channels: [],
+        },
+      }),
+    );
+    await page.getByRole("button", { name: "Verify app", exact: true }).click();
+    await expect(page.getByText(/rejected by Slack/)).toBeVisible();
+    for (const width of [1440, 1024]) {
+      await page.setViewportSize({ width, height: 1050 });
+      await page.mouse.move(0, 0);
+      await page.locator(".workspace").evaluate((el) => el.scrollTo(0, 0));
+      await captureRepositoryScreen(page, "setup-slack", width);
+    }
+  }
   const saveMember = async () => {
     const saved = page.waitForResponse(
       (response) =>
@@ -209,6 +248,52 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
   expect(modelYaml).toMatch(/"?thinking_budget"?:\s*0/);
   // An integer must not arrive quoted; a provider would reject that.
   expect(modelYaml).not.toContain("'4096'");
+  if (process.env.GUILDBOTICS_SCREENSHOT_PHASE !== "before") {
+    await test.step("Switch and remove registered folders from This machine", async () => {
+      const original = realpathSync.native(ctx.workspaceDir);
+      const alternate = realpathSync.native(mkdtempSync(join(ctx.workspaceDir, "alternate-")));
+      await page.getByRole("link", { name: "Workspace", exact: true }).click();
+      await expect(page).toHaveURL(/\/workspaces\/[^/]+\/setup/);
+      const originalSettings = new URL(page.url()).pathname;
+      const path = page.getByRole("textbox", { name: "Workspace", exact: true });
+      await path.fill(alternate);
+      await path.press("Enter");
+      await expect(page.getByRole("heading", { name: "First setup" })).toBeVisible();
+      expect(new URL(page.url()).pathname).toBe("/setup");
+
+      const created = await ownerApi(ctx, "/config/init", {
+        method: "POST",
+        body: JSON.stringify({
+          config_dir: join(alternate, ".guildbotics", "config"),
+          language: "en",
+          description: "Alternate test workspace",
+          llm_api_type: "openai",
+          cli_agent: "codex",
+        }),
+      });
+      expect(created.ok).toBe(true);
+      const status = await ownerApi(ctx, "/config/status");
+      const alternateName = (await status.json()).workspace_name;
+      expect(alternateName).toMatch(/^alternate-/);
+      await page.goto(`/workspaces/${encodeURIComponent(alternateName)}/setup?section=device`);
+      const list = page.getByRole("list", { name: "Registered workspaces" });
+      const alternateRow = list.getByRole("listitem").filter({ hasText: alternate });
+      await expect(alternateRow.getByText("Selected", { exact: true })).toBeVisible();
+      await expect(
+        alternateRow.getByRole("button", { name: `Remove registration for ${alternate}` }),
+      ).toBeDisabled();
+      await list.getByRole("button", { name: `Select ${original}`, exact: true }).click();
+      await expect(page).toHaveURL(
+        (url) => url.pathname === originalSettings && url.searchParams.get("section") === "device",
+      );
+      const remove = alternateRow.getByRole("button", {
+        name: `Remove registration for ${alternate}`,
+      });
+      await remove.click();
+      await page.getByRole("button", { name: "Confirm removal" }).click();
+      await expect(alternateRow).toHaveCount(0);
+    });
+  }
 });
 
 test("one entry opens both screens, APIs and the consent page", async ({ page, context }) => {

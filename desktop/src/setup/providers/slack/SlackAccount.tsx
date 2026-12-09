@@ -122,7 +122,6 @@ function AccountPanel({
           defaultAppName={context.personId}
         />
       ) : null}
-      {context.chatChannelsField}
       {tokenField(
         "botToken",
         t("setup.members.slackBotToken"),
@@ -141,6 +140,7 @@ function AccountPanel({
         personId={context.savedPersonId}
         channels={context.chatChannels}
       />
+      {context.chatChannelsField}
     </Stack>
   );
 }

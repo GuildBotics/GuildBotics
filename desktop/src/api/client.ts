@@ -1011,6 +1011,10 @@ export async function getConfigStatus(): Promise<ConfigStatus> {
   return request("/config/status");
 }
 
+export async function getSelectedWorkspaceStatus(): Promise<ConfigStatus> {
+  return request("/config/status", { workspace: "selected" });
+}
+
 export async function setWorkspace(body: WorkspaceChangeRequest): Promise<ConfigStatus> {
   return request("/workspace", { method: "POST", body });
 }
@@ -1551,13 +1555,18 @@ export async function importAvatarFromProvider(
 /** A JSON request to an API path (relative to `/-/guildbotics/api`). */
 export async function request<T>(
   path: string,
-  options: { method?: string; body?: unknown } = {},
+  options: { method?: string; body?: unknown; workspace?: "selected" } = {},
 ): Promise<T> {
-  const response = await send(path, {
-    method: options.method ?? "GET",
-    headers: { "Content-Type": "application/json" },
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-  });
+  const response = await send(
+    path,
+    {
+      method: options.method ?? "GET",
+      headers: { "Content-Type": "application/json" },
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    },
+    API_PREFIX,
+    options.workspace,
+  );
   return response.json();
 }
 
@@ -1599,8 +1608,13 @@ async function attempt(
   throw Object.assign(new ApiRequestError(await readError(response)), { status: response.status });
 }
 
-async function send(path: string, outgoing: Outgoing, prefix = API_PREFIX): Promise<Response> {
-  const workspace = workspaceFromPath(window.location.pathname);
+async function send(
+  path: string,
+  outgoing: Outgoing,
+  prefix = API_PREFIX,
+  scope: "route" | "selected" = "route",
+): Promise<Response> {
+  const workspace = scope === "route" ? workspaceFromPath(window.location.pathname) : undefined;
   try {
     return await attempt(prefix, path, outgoing, workspace);
   } catch (error) {

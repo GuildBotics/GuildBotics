@@ -646,6 +646,9 @@ export const resources = {
         configuredTitle: "Settings",
         saveInitial: "Create initial settings",
         saveErrorTitle: "Save failed",
+        teamProblem: "Some team settings could not be loaded. Check the affected members.",
+        workspaceSwitchError:
+          "Could not switch workspaces. Check the workspace path and try again.",
         initialCreated: {
           title: "Initial settings created",
           body: "Settings directory:\n{{configDir}}",
@@ -688,15 +691,19 @@ export const resources = {
           title: "This machine",
           subtitle: "These settings belong to this machine rather than to a workspace.",
           git: {
+            empty: "Git authentication settings are unavailable.",
             title: "Git authentication",
             hint: "To use the Hub as a Git remote, add this credential helper to your global Git configuration. Open it with git config --global --edit.",
             copy: "Copy",
             copied: "Copied",
           },
           registeredWorkspaces: {
+            selectLabel: "Select",
+            select: "Select {{path}}",
             title: "Registered workspaces",
             body: "Registered locations protect each workspace’s .guildbotics directory from agent directory grants, even when another workspace is selected. Remove a location only when you no longer use it. Removing its registration does not delete its files.",
             empty: "No workspaces are registered on this device.",
+            removeAction: "Remove",
             removeLabel: "Remove registration",
             remove: "Remove registration for {{path}}",
             active: "Selected",
@@ -707,6 +714,8 @@ export const resources = {
           },
         },
         verification: {
+          results: "Validation results",
+          hub: "Hub",
           title: "Verification",
           subtitle: "Verify the configuration and connection status of integrations.",
           codeHosting: "Code hosting",
@@ -714,7 +723,7 @@ export const resources = {
         },
         project: {
           title: "Workspace",
-          subtitle: "Manage this workspace’s location, description, and default agent language.",
+          subtitle: "Manage this workspace’s description and agent default language.",
           agentLanguage: "Agent default language",
           agentLanguageDescription:
             "Used for command and role definitions, and for LLM output instructions.",
@@ -723,7 +732,6 @@ export const resources = {
           workspace: "Workspace",
           workspaceDescription:
             "GuildBotics keeps this project's settings and state here (.guildbotics/).",
-          registered: "Choose registered",
         },
         intelligence: {
           tabs: {
@@ -1866,6 +1874,10 @@ export const resources = {
         configuredTitle: "設定",
         saveInitial: "初期設定を作成",
         saveErrorTitle: "保存に失敗しました",
+        teamProblem:
+          "一部のチーム設定を読み込めませんでした。対象のメンバーを次の画面で確認してください。",
+        workspaceSwitchError:
+          "ワークスペースを切り替えられませんでした。パスを確認してもう一度試してください。",
         initialCreated: {
           title: "初期設定を作成しました",
           body: "設定ディレクトリ:\n{{configDir}}",
@@ -1907,15 +1919,19 @@ export const resources = {
           title: "このマシン",
           subtitle: "ワークスペースではなく、このマシン自体に属する設定です。",
           git: {
+            empty: "Git の認証設定を利用できません。",
             title: "Git の認証",
             hint: "Hub を Git のリモートとして使うには、この認証ヘルパーをグローバルな Git 設定に追加してください。git config --global --edit で開けます。",
             copy: "コピー",
             copied: "コピーしました",
           },
           registeredWorkspaces: {
+            selectLabel: "選択",
+            select: "{{path}}を選択",
             title: "登録済みのワークスペース",
             body: "別のワークスペースを選択している間も、ここに登録された場所の.guildboticsをエージェントへの共有から保護します。使わなくなった場所だけ登録を外してください。登録を外してもファイルは削除されません。",
             empty: "この端末に登録されたワークスペースはありません。",
+            removeAction: "登録を外す",
             removeLabel: "登録を外す",
             remove: "{{path}}の登録を外す",
             active: "選択中",
@@ -1926,6 +1942,8 @@ export const resources = {
           },
         },
         verification: {
+          results: "検証結果",
+          hub: "Hub",
           title: "検証",
           subtitle: "設定したプロジェクトや連携サービスの動作状況をチェックします。",
           codeHosting: "コードホスティング",
@@ -1933,7 +1951,7 @@ export const resources = {
         },
         project: {
           title: "ワークスペース",
-          subtitle: "ワークスペースの場所、説明、エージェントの既定言語を管理します。",
+          subtitle: "ワークスペースの説明と、エージェントの既定言語を管理します。",
           agentLanguage: "エージェントの既定言語",
           agentLanguageDescription: "コマンド、ロール定義、LLMへの指示で使う既定言語です。",
           description: "プロジェクトの説明",
@@ -1941,7 +1959,6 @@ export const resources = {
           workspace: "ワークスペース",
           workspaceDescription:
             "このフォルダに GuildBotics の設定と状態（.guildbotics/）を置きます。",
-          registered: "登録済みから選択",
         },
         intelligence: {
           tabs: {
