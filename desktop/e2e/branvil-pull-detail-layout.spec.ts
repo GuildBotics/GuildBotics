@@ -86,7 +86,7 @@ async function fixture(
     author: "dev",
     created_at: at,
     updated_at: at,
-    changed_files: 2,
+    changed_files: 3,
     review_states: [
       {
         member: "ken",
@@ -173,6 +173,15 @@ async function fixture(
       `/repos/${repoPath}/pulls/3/files`,
       pageOf([
         { path: "src/Search.test.tsx", status: "added", additions: 12, deletions: 0, patch: null },
+        {
+          path: "src/Search.tsx",
+          status: "modified",
+          additions: 1,
+          deletions: 1,
+          patch:
+            "@@ -1,2 +1,2 @@\n const query = readQuery();\n-const count = items.length;\n+const count = results.length;",
+          patch_complete: true,
+        },
         { path: "src/OldSearch.tsx", status: "removed", additions: 0, deletions: 8, patch: null },
       ]),
     ],
@@ -391,14 +400,31 @@ for (const colorScheme of ["light", "dark"] as const) {
         )
           await capture("pull");
 
-        if (process.env.GUILDBOTICS_SCREENSHOT_DIR) {
-          await page.getByRole("button", { name: /2 ファイル/ }).click();
-          const files = page.getByRole("dialog", { name: /変更ファイル/ });
-          await expect(files.getByText("追加", { exact: true })).toBeVisible();
-          await expect(files.getByText("削除", { exact: true })).toBeVisible();
-          await capture("files");
-          await files.getByRole("button", { name: "閉じる" }).click();
+        await page.getByRole("button", { name: /3 ファイル/ }).click();
+        const files = page.getByRole("dialog", { name: /変更ファイル/ });
+        await expect(files.getByText("追加", { exact: true })).toBeVisible();
+        await expect(files.getByText("削除", { exact: true })).toBeVisible();
+        await files.getByText("src/Search.tsx", { exact: true }).click();
+        for (const [text, tone] of [
+          ["+const count = results.length;", "--color-success"],
+          ["-const count = items.length;", "--color-danger"],
+        ]) {
+          const line = files.getByText(text, { exact: true });
+          await expect(line).toBeVisible();
+          const { marker, code, toneColor } = await line.evaluate((element, tone) => {
+            const marker = getComputedStyle(element, "::first-letter").color;
+            const code = getComputedStyle(element).color;
+            const probe = element.appendChild(document.createElement("span"));
+            probe.style.color = `var(${tone})`;
+            const toneColor = getComputedStyle(probe).color;
+            probe.remove();
+            return { marker, code, toneColor };
+          }, tone);
+          expect(marker).toBe(toneColor);
+          expect(code).not.toBe(toneColor);
         }
+        if (process.env.GUILDBOTICS_SCREENSHOT_DIR) await capture("files");
+        await files.getByRole("button", { name: "閉じる" }).click();
 
         await expect(journey.getByRole("button", { name: "レビュー可能にする" })).toBeVisible();
         const reviewLink = journey.getByRole("link", { name: "レビューを書く" });

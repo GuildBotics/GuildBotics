@@ -42,6 +42,9 @@ const pairs = [
     4.5,
   ),
   ...against("--color-text-subtle", ["--color-success-bg", "--color-danger-bg"], 4.5),
+  // The diff signs and stale review marks use the base tone on these surfaces.
+  ...against("--color-success", ["--color-success-bg", "--color-bg-base"], 4.5),
+  ...against("--color-danger", ["--color-danger-bg", "--color-bg-base"], 4.5),
   ...against("--color-text-muted", textSurfaces, 4.5),
   ...against("--color-text-main", ["--color-brand-bg-subtle"], 4.5),
   ...tones.flatMap((tone) => against(`--color-${tone}-text`, [`--color-${tone}-bg`], 4.5)),
@@ -85,10 +88,10 @@ const pairs = [
     minimum: 3,
   },
   ...against("--color-brand", [...surfaces, "--color-brand-bg-subtle"], 3),
-  ...against("--color-danger", [...surfaces, "--color-danger-bg"], 3),
+  ...against("--color-danger", ["--color-bg-panel", "--color-bg-panel-subtle"], 3),
   ...against(
     "--color-success",
-    [...surfaces, "--color-bg-sidebar", "--color-brand-bg-subtle", "--color-success-bg"],
+    ["--color-bg-panel", "--color-bg-panel-subtle", "--color-bg-sidebar", "--color-brand-bg-subtle"],
     3,
   ),
   ...against(

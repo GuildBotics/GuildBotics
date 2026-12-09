@@ -15,24 +15,24 @@
   --literal-teal-100: oklch(0.94 0.025 170);
   --literal-teal-200: oklch(0.88 0.045 170);
   --literal-teal-600: oklch(0.58 0.13 170);
-  --literal-teal-700: oklch(0.48 0.12 170);
   --literal-teal-800: oklch(0.38 0.1 170);
   --literal-teal-900: oklch(0.28 0.08 170);
 
   --literal-amber-50: oklch(0.98 0.015 80);
   --literal-amber-100: oklch(0.95 0.03 80);
-  --literal-amber-600: oklch(0.76 0.15 80);
   --literal-amber-700: oklch(0.66 0.15 80);
 
   --literal-red-50: oklch(0.97 0.02 25);
   --literal-red-100: oklch(0.93 0.04 25);
-  --literal-red-600: oklch(0.55 0.22 25);
-  --literal-red-700: oklch(0.45 0.2 25);
 
   --literal-purple-50: oklch(0.97 0.02 290);
   --literal-purple-100: oklch(0.93 0.04 290);
-  --literal-purple-600: oklch(0.55 0.22 290);
-  --literal-purple-700: oklch(0.45 0.2 290);
+
+  /* The dark text and markers share one color for each tone. */
+  --literal-green-400: oklch(0.739 0.20351 150);
+  --literal-amber-400: oklch(0.76 0.16033 75);
+  --literal-red-400: oklch(0.74 0.1582 25);
+  --literal-purple-400: oklch(0.733 0.1487 290);
 
   /* Tier 2: Semantic UI Tokens (light-dark dynamic) */
   --color-bg-base: light-dark(#ffffff, var(--literal-slate-950));
@@ -63,7 +63,7 @@
   --color-text-muted: light-dark(oklch(0.49 0.01 240), oklch(0.73 0.01 240));
 
   /* Brand / Active Tokens */
-  --color-brand: light-dark(var(--literal-teal-700), var(--literal-teal-200));
+  --color-brand: light-dark(#007253, oklch(0.801 0.15857 170));
   --color-brand-text: light-dark(var(--literal-teal-800), #ffffff);
   --color-on-primary: #ffffff;
   --color-tooltip-bg: light-dark(var(--literal-slate-900), var(--literal-slate-100));
@@ -76,34 +76,34 @@
   --color-brand-border-subtle: light-dark(var(--literal-teal-200), var(--literal-teal-800));
 
   /* Semantic Alerts */
-  --color-success: light-dark(oklch(0.57 0.16 150), oklch(0.74 0.14 150));
+  --color-success: light-dark(oklch(0.53 0.1459 150), var(--literal-green-400));
   --color-success-bg: light-dark(oklch(0.97 0.02 150), oklch(0.2 0.06 150));
   --color-success-border: light-dark(oklch(0.85 0.05 150), oklch(0.35 0.08 150));
-  --color-success-text: light-dark(oklch(0.35 0.1 150), oklch(0.85 0.05 150));
+  --color-success-text: light-dark(oklch(0.351 0.09666 150), var(--literal-green-400));
 
-  --color-warning: light-dark(oklch(0.58 0.13 75), var(--literal-amber-600));
+  --color-warning: light-dark(oklch(0.58 0.12235 75), var(--literal-amber-400));
   --color-warning-bg: light-dark(var(--literal-amber-50), oklch(0.22 0.05 80));
   --color-warning-border: light-dark(var(--literal-amber-100), oklch(0.35 0.08 80));
-  --color-warning-text: light-dark(oklch(0.5 0.12 70), var(--literal-amber-100));
+  --color-warning-text: light-dark(oklch(0.5 0.10831 70), var(--literal-amber-400));
 
-  --color-danger: light-dark(var(--literal-red-600), oklch(0.72 0.16 25));
+  --color-danger: light-dark(oklch(0.55 0.22297 25), var(--literal-red-400));
   --color-danger-bg: light-dark(var(--literal-red-50), oklch(0.2 0.06 25));
   --color-danger-border: light-dark(var(--literal-red-100), oklch(0.35 0.08 25));
-  --color-danger-text: light-dark(var(--literal-red-700), var(--literal-red-100));
+  --color-danger-text: light-dark(oklch(0.451 0.18283 25), var(--literal-red-400));
 
-  --color-info: light-dark(var(--literal-purple-600), oklch(0.72 0.16 290));
+  --color-info: light-dark(oklch(0.55 0.26992 290), var(--literal-purple-400));
   --color-info-bg: light-dark(var(--literal-purple-50), oklch(0.2 0.06 290));
   --color-info-border: light-dark(var(--literal-purple-100), oklch(0.35 0.08 290));
-  --color-info-text: light-dark(var(--literal-purple-700), var(--literal-purple-100));
+  --color-info-text: light-dark(oklch(0.45 0.25463 290), var(--literal-purple-400));
 
   /* Kinds in figures: one hue family each, at its own lightness; text on them is dark. */
   --color-series-text: #101218;
-  --color-series-1: oklch(0.73 0.15 150);
-  --color-series-2: oklch(0.79 0.12 350);
-  --color-series-3: oklch(0.88 0.15 85);
-  --color-series-4: oklch(0.66 0.13 255);
-  --color-series-5: oklch(0.72 0.13 300);
-  --color-series-6: oklch(0.78 0.14 50);
+  --color-series-1: oklch(0.88 0.25701 135);
+  --color-series-2: oklch(0.859 0.12631 329.3);
+  --color-series-3: oklch(0.759 0.17515 60);
+  --color-series-4: oklch(0.727 0.14085 264);
+  --color-series-5: oklch(0.65 0.21035 295);
+  --color-series-6: oklch(0.61 0.12501 85);
 
   /* Application specificity */
   color: var(--color-text-main);
@@ -3797,6 +3797,14 @@ pre {
   .patch > .del {
     background: var(--color-danger-bg);
     color: inherit;
+  }
+
+  .patch > .add::first-letter {
+    color: var(--color-success);
+  }
+
+  .patch > .del::first-letter {
+    color: var(--color-danger);
   }
 
   .patch > .hunk {
