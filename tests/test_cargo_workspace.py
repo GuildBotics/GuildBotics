@@ -72,7 +72,7 @@ def test_the_ci_builds_without_the_images_sccache() -> None:
     building = 0
     for job in _load(".guildbotics-ci.toml")["jobs"]:
         for command in job["commands"]:
-            words = shlex.split(command)
+            words = shlex.split(command, comments=True)
             if "cargo" in words or any(w.startswith("CARGO_HOME=") for w in words):
                 building += 1
                 assert "RUSTC_WRAPPER=" in words, (job["name"], command)
@@ -506,7 +506,7 @@ def _tested_crates(job: dict) -> set[str]:
     tested: set[str] = set()
     for command in job["commands"]:
         for line in command.splitlines():
-            words = shlex.split(line)
+            words = shlex.split(line, comments=True)
             starts = [
                 i
                 for i in range(len(words))

@@ -210,16 +210,15 @@ commands = ['''
 set -eu
 python3 scripts/ci-measure-tmp.py target/nextest/ci/tmp-usage.json sh -eu <<'RUST_TEST'
 export CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER= CARGO_INCREMENTAL=0
+# Keep each build's timings report as an artifact outside the cached target,
+# also when a test fails; the job's exit status stays the script's.
+trap 'set +e; mkdir -p .ci/cargo-timings; mv target/cargo-timings/cargo-timing-*.html .ci/cargo-timings/ 2>/dev/null; rm -rf target/cargo-timings' EXIT
 find crates -exec touch -c {} +
 python3 .cargo/ci-cache.py run cargo nextest run --locked --timings --profile ci --workspace --exclude branvil --exclude loopback-auth
 # Make room in the RAM workspace before building the client-only test binaries.
 cargo clean --workspace --offline --locked
 python3 .cargo/ci-cache.py run cargo nextest run --locked --timings -p guildbotics --no-default-features --test main
 cargo clean --workspace --offline --locked
-# Keep each build's timings report as an artifact, outside the cached target.
-mkdir -p .ci/cargo-timings
-mv target/cargo-timings/cargo-timing-*.html .ci/cargo-timings/
-rm -r target/cargo-timings
 python3 .cargo/ci-cache.py prune
 RUST_TEST
 ''']
@@ -251,13 +250,12 @@ image = "guildbotics/agent-environment:dev"
 commands = ['''
 set -eu
 export CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER= CARGO_INCREMENTAL=0
+# Keep each build's timings report as an artifact outside the cached target,
+# also when a test fails; the job's exit status stays the script's.
+trap 'set +e; mkdir -p .ci/cargo-timings; mv target/cargo-timings/cargo-timing-*.html .ci/cargo-timings/ 2>/dev/null; rm -rf target/cargo-timings' EXIT
 find crates -exec touch -c {} +
 python3 .cargo/ci-cache.py run cargo nextest run --locked --timings --profile ci -p branvil -p loopback-auth --features branvil/test-support
 cargo clean --workspace --offline --locked
-# Keep each build's timings report as an artifact, outside the cached target.
-mkdir -p .ci/cargo-timings
-mv target/cargo-timings/cargo-timing-*.html .ci/cargo-timings/
-rm -r target/cargo-timings
 python3 .cargo/ci-cache.py prune
 ''']
 artifacts = [
