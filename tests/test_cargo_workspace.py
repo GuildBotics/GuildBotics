@@ -352,12 +352,13 @@ _SERVER_TEST_ONLY = {"runtime_tests", "test_branvil", "test_chat", "test_logs"}
 
 
 def _without_test_items(source: str) -> str:
-    """Drops each item under a `#[cfg(test)]`-like attribute."""
+    """Drops each item that only tests compile: `#[cfg(test)]` or
+    `#[cfg(all(test, ...))]`. `any(test, ...)` also builds outside tests."""
     kept: list[str] = []
     lines = source.split("\n")
     k = 0
     while k < len(lines):
-        if not re.match(r"\s*#\[cfg\((test|all\(test|any\(test)", lines[k]):
+        if not re.match(r"\s*#\[cfg\((test\)|all\(test\b)", lines[k]):
             kept.append(lines[k])
             k += 1
             continue
@@ -392,6 +393,31 @@ def _first_names(group: str) -> set[str]:
     return names
 
 
+def _crate_rooted(source: str, depth: int) -> str:
+    """Spells each `super::` chain that reaches the crate root as `crate::`.
+    The root is `depth` modules up from the file, plus each inline `mod`
+    block open at the chain."""
+    spans: list[tuple[int, int]] = []
+    braces = 0
+    inline: list[int] = []
+    for token in re.finditer(r"\bmod\s+\w+\s*\{|[{}]|\b(?:super::)+", source):
+        text = token.group()
+        if text.startswith("mod"):
+            braces += 1
+            inline.append(braces)
+        elif text == "{":
+            braces += 1
+        elif text == "}":
+            if inline and inline[-1] == braces:
+                inline.pop()
+            braces -= 1
+        elif text.count("super::") == depth + len(inline):
+            spans.append(token.span())
+    for start, end in reversed(spans):
+        source = f"{source[:start]}crate::{source[end:]}"
+    return source
+
+
 def _server_module_uses() -> dict[str, set[str]]:
     """The top-level gb-server modules each one names, outside its tests."""
     src = ROOT / "crates/gb-server/src"
@@ -408,12 +434,9 @@ def _server_module_uses() -> dict[str, set[str]]:
             relative = path.relative_to(src).as_posix()
             if not path.exists() or re.search(r"(^|_)tests?(\.rs|/)|/tests/", relative):
                 continue
-            # Inside a module file, enough `super::` reaches the crate root.
-            depth = relative.count("/") + (path.name != "mod.rs")
-            source = re.sub(
-                rf"\b(?:super::){{{depth}}}",
-                "crate::",
+            source = _crate_rooted(
                 _without_test_items(path.read_text("utf-8")),
+                relative.count("/") + (path.name != "mod.rs"),
             )
             named.update(re.findall(r"crate::(\w+)", source))
             for start in (m.end() for m in re.finditer(r"crate::\{", source)):
