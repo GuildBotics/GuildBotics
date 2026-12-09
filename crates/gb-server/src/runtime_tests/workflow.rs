@@ -1,7 +1,7 @@
 //! Entry contracts of where a member run is placed and how a ticket workflow
 //! ends: the codes of a run no runner takes, the runner a run records, a
-//! stop while it waits, an asking run that waits only for agents, and the
-//! review limit.
+//! stop while it waits, a runner lost under a run, an asking run that waits
+//! only for agents, and the review limit.
 use super::*;
 use crate::member::native::entry_support;
 
@@ -145,6 +145,54 @@ async fn a_run_records_its_runner_and_a_checkout_left_on_a_quiet_one() {
     let moved = moved().unwrap().attributes;
     assert_eq!(moved["runner"], "hub-runner");
     assert_eq!(moved["runner_lost_checkout"], "true");
+    entry
+        .call("POST", "/scheduler/stop", json!({"force":true}))
+        .await;
+}
+
+/// A run whose runner goes quiet after taking it ends interrupted with the
+/// code that says so, and the ticket hears that its runner was lost.
+#[tokio::test(start_paused = true)]
+async fn a_run_whose_runner_goes_quiet_ends_interrupted_and_tells_the_ticket() {
+    let entry = Entry::hosted(patrol(), REMOTE_RUNNERS).paced();
+    let runner = StandInRunner::enroll(&entry, "fixture-runner").await;
+    let ticket = ready_ticket(&entry, "Remote work").await;
+    entry.call("POST", "/scheduler/start", json!({})).await;
+    // The runner takes the run, then neither opens its stream nor renews
+    // its lease.
+    let id = runner.claim_member_run().await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let status = || {
+        let record = RunStore::open(entry.workspace()).read(&id).unwrap();
+        record.map(|r| r.status)
+    };
+    entry
+        .until(async || {
+            tokio::time::advance(Duration::from_secs(61)).await;
+            status().is_some_and(|s| s != RunState::Running)
+        })
+        .await;
+    assert_eq!(status(), Some(RunState::Interrupted));
+    let ended = trace(&entry, &id).await;
+    let codes = ended.iter().map(|r| r["payload"]["code"].clone());
+    assert!(
+        codes.clone().any(|c| c == "member_runner_interrupted"),
+        "{ended:?}"
+    );
+    let key = ticket.rsplit('/').next().unwrap();
+    let owner = &entry.branvil().owner;
+    let page = owner.page("comments".into(), None, None);
+    let comments = owner.tickets_list_comments("acme/demo", key, page).await;
+    let bodies: Vec<_> = comments
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|c| c.body)
+        .collect();
+    let notice = crate::i18n::t("en", "cli.server.member_runner_interrupted", &[]);
+    assert_eq!(bodies, [notice]);
     entry
         .call("POST", "/scheduler/stop", json!({"force":true}))
         .await;
