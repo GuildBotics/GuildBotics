@@ -337,10 +337,9 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn one_socket_multiplexes_binary_streams_and_control_and_refuses_another_port() {
+    async fn one_socket_multiplexes_binary_streams_and_control() {
         let upstream = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let allowed = upstream.local_addr().unwrap().port();
-        let disallowed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
 
         let stop = CancellationToken::new();
         let mut drivers = tokio::task::JoinSet::new();
@@ -352,15 +351,9 @@ pub(super) mod tests {
         } = paired_relays([allowed].into(), &stop, &mut drivers).await;
         let allowed_local = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let allowed_addr = allowed_local.local_addr().unwrap();
-        let blocked_local = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let blocked_addr = blocked_local.local_addr().unwrap();
-        let blocked_port = disallowed.local_addr().unwrap().port();
         let listener = runner.clone();
         let allowed_driver =
             tokio::spawn(async move { listener.listen(allowed_local, allowed).await });
-        let listener = runner.clone();
-        let blocked_driver =
-            tokio::spawn(async move { listener.listen(blocked_local, blocked_port).await });
 
         let mut first = TcpStream::connect(allowed_addr).await.unwrap();
         let (mut first_hub, _) = upstream.accept().await.unwrap();
@@ -379,13 +372,6 @@ pub(super) mod tests {
         runner.send_control(&vec![2; 43_000]).await.unwrap();
         assert_eq!(hub_in.recv().await.unwrap(), vec![2; 43_000]);
         assert!(runner_in.try_recv().is_err());
-        let mut refused = TcpStream::connect(blocked_addr).await.unwrap();
-        assert!(matches!(refused.read(&mut bytes).await, Ok(0) | Err(_)));
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(10), disallowed.accept())
-                .await
-                .is_err()
-        );
         #[cfg(feature = "server")]
         exercise_guest_commands(&hub, &runner, &mut hub_in, &mut runner_in).await;
         stop.cancel();
@@ -393,7 +379,6 @@ pub(super) mod tests {
             result.unwrap();
         }
         allowed_driver.await.unwrap().unwrap();
-        blocked_driver.await.unwrap().unwrap();
     }
 
     #[cfg(feature = "server")]

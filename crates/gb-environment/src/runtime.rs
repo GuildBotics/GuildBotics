@@ -489,8 +489,8 @@ pub mod double {
         install_at(&super::home(data), run)
     }
     /// Stands `run` in for the microVMs under the runtime home `home`, as a
-    /// runner's: the runtime is ready, holds no disks, and builds a snapshot
-    /// by making its directory.
+    /// runner's: the runtime is ready, holds no disks, builds a snapshot by
+    /// making its directory, and removes one by deleting it.
     pub fn install_at(home: &Path, run: Run) -> Installed {
         INSTALLED.lock().unwrap().insert(home.to_owned(), run);
         Installed(home.to_owned())
@@ -2414,6 +2414,10 @@ pub async fn remove_volume(home: &Path, name: &str) -> Result<(), String> {
 
 /// Delete the runtime's snapshot registration together with its files.
 pub async fn remove_snapshot(path: PathBuf) -> Result<(), String> {
+    #[cfg(feature = "test-support")]
+    if path.ancestors().any(|home| double::get(home).is_some()) {
+        return std::fs::remove_dir_all(&path).map_err(|e| e.to_string());
+    }
     microsandbox::Snapshot::remove(&path.to_string_lossy(), true)
         .await
         .map_err(|e| e.to_string())

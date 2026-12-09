@@ -208,11 +208,7 @@ impl EventListener for SlackListener {
                             http.post(&base, "apps.connections.open", &token, Form::new())
                                 .await?,
                         )?;
-                        let url = text(&payload, "url");
-                        if url.is_empty() {
-                            return Err(SlackFailure::InvalidResult);
-                        }
-                        sockets.connect(url).await
+                        sockets.connect(text(&payload, "url")).await
                     };
                     let opened = tokio::select! { _=stop.changed()=>break, result=tokio::time::timeout(Duration::from_secs(10),connection)=>result.unwrap_or(Err(SlackFailure::Unavailable)) };
                     match opened {

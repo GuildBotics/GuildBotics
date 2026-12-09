@@ -29,13 +29,19 @@ fn positions_use_utc_microseconds_and_opaque_id_tiebreaks() {
 }
 
 #[test]
-fn event_payload_has_exact_guest_shape_and_keeps_status_internal() {
-    for (time, expected) in [
+fn payload_has_the_guest_shape_keeps_the_recorded_offset_and_status_internal() {
+    for (recorded, expected) in [
         ("2026-11-04T00:00:00Z", "2026-11-04T00:00:00+00:00"),
         ("2026-11-04T00:00:00.1Z", "2026-11-04T00:00:00.100000+00:00"),
+        ("2026-11-04T09:00:00+09:00", "2026-11-04T09:00:00+09:00"),
+        (
+            "2026-11-04T09:00:00.1+09:00",
+            "2026-11-04T09:00:00.100000+09:00",
+        ),
+        ("2026-11-03T20:30:00-03:30", "2026-11-03T20:30:00-03:30"),
     ] {
         let event = ChatEvent {
-            message: message(time, "reply", None),
+            message: message(recorded, "reply", None),
             event_id: "event".into(),
             is_thread_reply: true,
             status: WorkflowStatus::from_payload(
@@ -47,26 +53,7 @@ fn event_payload_has_exact_guest_shape_and_keeps_status_internal() {
             event.payload(),
             json!({"event_id":"event", "channel_id":"channel", "message_id":"reply", "thread_id":"root", "occurred_at":expected, "author_id":"", "text":"hello 🦀", "mentions":["someone"], "is_bot_message":true, "is_thread_reply":true})
         );
-    }
-}
-
-#[test]
-fn payload_preserves_recorded_offset_while_position_orders_utc() {
-    for (recorded, expected) in [
-        ("2026-11-04T09:00:00+09:00", "2026-11-04T09:00:00+09:00"),
-        (
-            "2026-11-04T09:00:00.1+09:00",
-            "2026-11-04T09:00:00.100000+09:00",
-        ),
-        ("2026-11-03T20:30:00-03:30", "2026-11-03T20:30:00-03:30"),
-    ] {
-        let event: ChatEvent = serde_json::from_value(json!({
-            "channel_id":"channel", "message_id":"id", "thread_id":"id",
-            "occurred_at":recorded, "author_id":null, "text":"hello", "event_id":"event"
-        }))
-        .unwrap();
-        assert_eq!(event.payload()["occurred_at"], expected);
-        let mut utc = message(recorded, "id", None);
+        let mut utc = message(recorded, "reply", None);
         utc.occurred_at = utc.occurred_at.with_timezone(&Utc).fixed_offset();
         assert_eq!(event.message.position(), utc.position());
         let roundtrip: ChatEvent =

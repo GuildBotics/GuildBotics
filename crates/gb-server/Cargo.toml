@@ -64,6 +64,7 @@ libc = "0.2"
 [dev-dependencies]
 clap = { version = "4.6.7", features = ["derive", "env"] }
 gb-environment = { path = "../gb-environment", default-features = false, features = ["vm", "test-support"] }
+gb-runner = { path = "../gb-runner", features = ["test-support"] }
 syn = { version = "2", features = ["full", "visit"] }
 tokio = { version = "1.53.3", features = ["test-util"] }
 x509-parser = "0.18"

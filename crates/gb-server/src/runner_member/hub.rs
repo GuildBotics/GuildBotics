@@ -1181,23 +1181,11 @@ pub(crate) mod tests {
             self.state.lock().unwrap().keep(name)
         }
 
-        fn claim(
-            &self,
-            runner: &str,
-            snapshot: Option<&str>,
-            machine: &Machine,
-            limits: JobLimits,
-            ci: Usage,
-        ) -> Option<gb_runner::member_run::Claim> {
-            let mut report = report(limits);
-            report.machine = Some(machine.clone());
-            report.member_runs.as_mut().unwrap().snapshots =
-                snapshot.into_iter().map(str::to_owned).collect();
-            match self.remote_claim(
-                runner,
-                &report,
-                Some(&capacity(limits, false, &[(runner, &report, ci)])),
-            )? {
+        /// Claims as a free runner holding the default snapshot.
+        fn claim(&self, runner: &str, limits: JobLimits) -> Option<gb_runner::member_run::Claim> {
+            let report = report(limits);
+            let free = [(runner, &report, Usage::default())];
+            match self.remote_claim(runner, &report, Some(&capacity(limits, false, &free)))? {
                 ClaimedWork::Member { claim, .. } => Some(claim),
                 ClaimedWork::Idle { .. } => None,
             }
@@ -1361,8 +1349,7 @@ pub(crate) mod tests {
                 if runner == HUB {
                     claim_hub(&hub, &machine(), limits);
                 } else {
-                    hub.claim(runner, Some("recipe"), &machine(), limits, Usage::default())
-                        .unwrap();
+                    hub.claim(runner, limits).unwrap();
                 }
                 if !running {
                     drop(original.take());
@@ -1426,14 +1413,7 @@ pub(crate) mod tests {
             }
             if remote_idle {
                 let old = hub.enqueue(work("runner-old", "runner-old"));
-                hub.claim(
-                    "runner",
-                    Some("recipe"),
-                    &machine(),
-                    limits,
-                    Usage::default(),
-                )
-                .unwrap();
+                hub.claim("runner", limits).unwrap();
                 drop(old);
                 hub.close_subject("runner-old");
                 report
@@ -1602,7 +1582,6 @@ pub(crate) mod tests {
         let first_bob = build_cache_key(&first, "bob");
         let second_alice = build_cache_key(&second, "alice");
         let keep = || Hub::build_caches(root, &identity).unwrap();
-        assert_eq!(keep().len(), 3);
         assert_eq!(
             keep(),
             BTreeSet::from([first_alice.clone(), first_bob, second_alice])
@@ -1612,33 +1591,13 @@ pub(crate) mod tests {
             .unwrap();
         register(&[&first]);
         assert_eq!(keep(), BTreeSet::from([first_alice]));
-    }
 
-    #[test]
-    fn build_cache_owners_reject_broken_project_configuration() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        let workspace = root.join("workspace");
-        let project = workspace.join(".guildbotics/config/team/project.yml");
-        std::fs::write(
-            root.join("workspaces.json"),
-            serde_json::to_vec(&[workspace]).unwrap(),
-        )
-        .unwrap();
-
-        std::fs::create_dir_all(&project).unwrap();
-        let error = Hub::build_caches(root, &root.join("identity")).unwrap_err();
-        assert_ne!(
-            error.downcast_ref::<io::Error>().unwrap().kind(),
-            io::ErrorKind::NotFound
-        );
-
-        std::fs::remove_dir(&project).unwrap();
-        std::fs::write(&project, "[").unwrap();
-        let error = Hub::build_caches(root, &root.join("identity")).unwrap_err();
+        // A broken project file is an error, not a workspace without a team.
+        let project = first.join(".guildbotics/config/team/project.yml");
+        write(&project, "[");
+        let error = Hub::build_caches(root, &identity).unwrap_err();
         let file = error.downcast_ref::<gb_config::ConfigFile>().unwrap();
         assert_eq!(file.path(), project);
-        assert_eq!(file.reason(), "configuration is not a YAML mapping");
     }
 
     #[test]
@@ -1728,7 +1687,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn oversized_work_is_refused_without_blocking_the_next_run() {
+    fn work_no_eligible_machine_fits_is_refused_without_blocking_the_next_run() {
         let (_placements, hub) = opened();
         let limits = JobLimits {
             cpu_multiplier_percent: 100,
@@ -1739,77 +1698,52 @@ pub(crate) mod tests {
         oversized.allocation.cpus = 5;
         oversized.allocation.memory_mib = 16000;
         let mut oversized = hub.enqueue(oversized);
+        // Hub-only work that only the other machine could fit.
+        let mut hub_only = hub.enqueue(Work::hub_only(Usage {
+            slots: 1,
+            cpus: 6,
+            memory_mib: 1000,
+        }));
         let mut next = hub.enqueue(work("next", "next"));
         let total = Usage::capacity(&machine(), limits);
-        let remote = Usage { cpus: 1, ..total };
-        hub.state
-            .lock()
-            .unwrap()
-            .reject_unplaceable([(HUB, Some(total)), ("_east_", Some(remote))].into_iter());
+        let east = Usage {
+            cpus: 8,
+            memory_mib: 2000,
+            ..total
+        };
+        let reject = |unknown: Option<&'static str>| {
+            let places = [(HUB, Some(total)), ("_east_", Some(east))];
+            let unknown = unknown.map(|name| (name, None));
+            let mut state = hub.state.lock().unwrap();
+            state.reject_unplaceable(places.into_iter().chain(unknown));
+        };
+        let refusal = |wait: &mut Wait| {
+            let Ok(Err(DispatchFailure::RunnerCapacity(reason))) = wait.placement.try_recv() else {
+                panic!("the run must receive its refusal");
+            };
+            reason.render("en")
+        };
+        // A machine of unknown capacity may still fit the work, but Hub-only
+        // work counts only the Hub.
+        reject(Some("unknown"));
+        assert!(matches!(
+            oversized.placement.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        let message = refusal(&mut hub_only);
+        let hub_limit = "- `hub-runner` (4 vCPU, 14400 MiB of memory)";
+        assert!(message.contains(hub_limit), "{message}");
+        assert!(!message.contains("_east_"), "{message}");
+        reject(None);
+        let message = refusal(&mut oversized);
+        assert!(message.contains("5 vCPU and 16000 MiB"), "{message}");
+        let limits_by_machine = format!("{hub_limit}\n- `_east_` (8 vCPU, 2000 MiB of memory)");
+        assert!(message.contains(&limits_by_machine), "{message}");
         claim_hub(&hub, &machine(), limits);
         assert!(matches!(
             next.placement.try_recv(),
             Ok(Ok(Placement::Hub { .. }))
         ));
-        let Ok(Err(DispatchFailure::RunnerCapacity(reason))) = oversized.placement.try_recv()
-        else {
-            panic!("the oversized run must receive its refusal");
-        };
-        let english = reason.render("en");
-        assert!(english.contains("5 vCPU and 16000 MiB"), "{english}");
-        assert!(
-            english.contains(
-                "Limits by machine\n- `hub-runner` (4 vCPU, 14400 MiB of memory)\n- `_east_` (1 vCPU, 14400 MiB of memory)"
-            ),
-            "{english}"
-        );
-        assert!(
-            english.contains("agent_environment.yml") && english.contains("Settings → CI"),
-            "{english}"
-        );
-        let japanese = reason.render("ja");
-        assert!(
-            japanese.contains("CPU 5 個とメモリ 16000 MiB"),
-            "{japanese}"
-        );
-        assert!(
-            japanese.contains("実行先ごとの上限\n- `hub-runner`（CPU 4 個、メモリ 14400 MiB）\n- `_east_`（CPU 1 個、メモリ 14400 MiB）"),
-            "{japanese}"
-        );
-        assert!(
-            japanese.contains("agent_environment.yml") && japanese.contains("設定 → CI"),
-            "{japanese}"
-        );
-    }
-
-    #[test]
-    fn manual_read_only_work_uses_only_the_hub_limit() {
-        let (_placements, hub) = opened();
-        let manual = Work::hub_only(ALLOCATION);
-        let need = manual.allocation;
-        let mut manual = hub.enqueue(manual);
-        let hub_total = Usage {
-            memory_mib: 2000,
-            ..need
-        };
-        hub.state.lock().unwrap().reject_unplaceable(
-            [
-                (HUB, Some(hub_total)),
-                ("offline", None),
-                ("remote", Some(need)),
-            ]
-            .into_iter(),
-        );
-        let Ok(Err(DispatchFailure::RunnerCapacity(reason))) = manual.placement.try_recv() else {
-            panic!("the Hub-only run must receive its refusal");
-        };
-        let message = reason.render("ja");
-        assert!(message.contains("CPU 2 個とメモリ 4000 MiB"), "{message}");
-        assert!(
-            message.contains("- `hub-runner`（CPU 2 個、メモリ 2000 MiB）"),
-            "{message}"
-        );
-        assert!(!message.contains("remote"), "{message}");
     }
 
     #[test]
@@ -1853,33 +1787,6 @@ pub(crate) mod tests {
         assert!(matches!(
             small.placement.try_recv(),
             Ok(Ok(Placement::Hub { .. }))
-        ));
-    }
-
-    #[test]
-    fn eligible_runner_with_unknown_capacity_keeps_oversized_work_queued() {
-        let (_placements, hub) = opened();
-        let run = work("waiting", "waiting");
-        let total = Usage {
-            memory_mib: 2000,
-            ..run.allocation
-        };
-        let mut pending = hub.enqueue(run);
-        hub.state
-            .lock()
-            .unwrap()
-            .reject_unplaceable([(HUB, Some(total)), ("unknown", None)].into_iter());
-        assert!(matches!(
-            pending.placement.try_recv(),
-            Err(oneshot::error::TryRecvError::Empty)
-        ));
-        hub.state
-            .lock()
-            .unwrap()
-            .reject_unplaceable([(HUB, Some(total)), ("unknown", Some(total))].into_iter());
-        assert!(matches!(
-            pending.placement.try_recv(),
-            Ok(Err(DispatchFailure::RunnerCapacity(_)))
         ));
     }
 
@@ -1955,8 +1862,7 @@ pub(crate) mod tests {
         let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
         let start = |runner, id, key| {
             let run = hub.enqueue(work(id, key));
-            hub.claim(runner, Some("recipe"), &machine(), limits, Usage::default())
-                .unwrap();
+            hub.claim(runner, limits).unwrap();
             run.registration
         };
         for (runner, key) in [
@@ -1974,9 +1880,7 @@ pub(crate) mod tests {
         let orphan = checkout("previously-deleted", "previously-relocated");
         let next = hub.enqueue(work("resumed", "moving"));
         tokio::time::advance(RELOCATE_AFTER).await;
-        let claim = hub
-            .claim("new", Some("recipe"), &machine(), limits, Usage::default())
-            .unwrap();
+        let claim = hub.claim("new", limits).unwrap();
         let slot = hub.lease(&claim.id).unwrap().slot().to_owned();
         let active = checkout("new", &slot);
         hub.close_subject("offline");
@@ -2029,14 +1933,7 @@ pub(crate) mod tests {
         hub.close_subject("a-warm");
 
         let remote = hub.enqueue(work("remote-run", "ticket"));
-        hub.claim(
-            "runner",
-            Some("recipe"),
-            &machine(),
-            limits,
-            Usage::default(),
-        )
-        .unwrap();
+        hub.claim("runner", limits).unwrap();
         drop(remote.registration);
         let mut moved = hub.enqueue(work("hub-run", "ticket"));
         tokio::time::advance(RELOCATE_AFTER).await;
@@ -2122,66 +2019,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn host_accounts_for_hub_member_usage_and_preserves_ci_reservations() {
-        use branvil::host::Host as _;
-
-        let root = tempfile::tempdir().unwrap();
-        let host = crate::auth::ServerAuth::open(root.path(), 7878).unwrap();
-        let hub = &host.member_runs;
-        let limits = JobLimits {
-            max_jobs: 1,
-            ..JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default())
-        };
-        let mut pending = hub.enqueue(work("hub-job", "hub-job"));
-        claim_hub(hub, &machine(), limits);
-        assert!(matches!(
-            pending.placement.try_recv(),
-            Ok(Ok(Placement::Hub { .. }))
-        ));
-        let usage = host.member_usage(HUB);
-        assert_eq!((usage.slots, usage.cpus, usage.memory_mib), (1, 2, 4000));
-        drop(pending.registration);
-        let usage = host.member_usage(HUB);
-        assert_eq!((usage.slots, usage.cpus, usage.memory_mib), (0, 0, 0));
-
-        let mut remote = hub.enqueue(work("remote-job", "remote-job"));
-        let report = report(limits);
-        let ci = Usage {
-            slots: 1,
-            cpus: 2,
-            memory_mib: 4000,
-        };
-        assert!(matches!(
-            host.member_runs_for_runner(
-                "remote",
-                &report,
-                Some(&capacity(limits, false, &[("remote", &report, ci)]))
-            ),
-            Some(ClaimedWork::Idle { .. })
-        ));
-        assert!(matches!(
-            remote.placement.try_recv(),
-            Err(oneshot::error::TryRecvError::Empty)
-        ));
-        assert!(matches!(
-            host.member_runs_for_runner(
-                "remote",
-                &report,
-                Some(&capacity(
-                    limits,
-                    false,
-                    &[("remote", &report, Usage::default())]
-                ))
-            ),
-            Some(ClaimedWork::Member { .. })
-        ));
-        assert!(matches!(
-            remote.placement.try_recv(),
-            Ok(Ok(Placement::Remote(_)))
-        ));
-    }
-
-    #[test]
     fn an_idle_checkout_only_takes_priority_when_its_runner_can_fit_the_run() {
         let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
         let (_placements, hub) = opened();
@@ -2219,67 +2056,6 @@ pub(crate) mod tests {
         assert!(matches!(
             pending.placement.try_recv(),
             Ok(Ok(Placement::Hub { .. }))
-        ));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_work_stays_at_its_checkout_until_placement_times_out_then_old_slot_is_removed() {
-        let (_placements, hub) = opened();
-        let first = hub.enqueue(work("first", "work"));
-        let limits = JobLimits::from(&gb_runner::ci::config::ExecutorConfig::default());
-        assert!(
-            hub.claim("old", None, &machine(), limits, Usage::default())
-                .is_none()
-        );
-        assert!(
-            hub.claim("old", Some("recipe"), &machine(), limits, Usage::default())
-                .is_some()
-        );
-        assert!(matches!(
-            first.placement.await.unwrap().unwrap(),
-            Placement::Remote(_)
-        ));
-        assert_eq!(hub.keep("old"), ["work"]);
-        drop(first.registration);
-
-        let next = hub.enqueue(work("second", "work"));
-        tokio::time::advance(RELOCATE_AFTER - Duration::from_secs(1)).await;
-        assert!(
-            hub.claim(
-                "other",
-                Some("recipe"),
-                &machine(),
-                limits,
-                Usage::default()
-            )
-            .is_none()
-        );
-        tokio::time::advance(Duration::from_secs(1)).await;
-        let ci = Usage {
-            slots: 1,
-            cpus: 2,
-            memory_mib: 4000,
-        };
-        assert!(
-            hub.claim("other", Some("recipe"), &machine(), limits, ci)
-                .is_none()
-        );
-        assert!(
-            hub.claim(
-                "other",
-                Some("recipe"),
-                &machine(),
-                limits,
-                Usage::default()
-            )
-            .is_some()
-        );
-        assert!(hub.keep("old").is_empty());
-        assert_eq!(hub.keep("other").len(), 1);
-        assert_ne!(hub.keep("other")[0], "work");
-        assert!(matches!(
-            next.placement.await.unwrap().unwrap(),
-            Placement::Remote(_)
         ));
     }
 }

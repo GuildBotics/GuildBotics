@@ -499,66 +499,55 @@ impl Drop for LocalListener {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const DAMAGED: [&str; 8] = [
+        "not json",
+        "null",
+        "[1,2]",
+        r#"{"text":"no id","occurred_at":"2026-10-01T00:00:00+00:00"}"#,
+        r#"{"message_id":"x","occurred_at":"yesterday"}"#,
+        r#"{"message_id":null,"occurred_at":"2026-10-01T00:00:00+00:00"}"#,
+        r#"{"reaction":"ack"}"#,
+        r#"{"message_id":"x","occurred_at":"2026-10-01T00:00:00"}"#,
+    ];
     #[tokio::test]
-    async fn frozen_bad_lines_preserve_channel_thread_reaction_and_other_channels() {
+    async fn damaged_lines_leave_the_channel_thread_reaction_and_listener_working() {
         let root = tempfile::tempdir().unwrap();
         let chat = LocalChat::new(root.path().into(), "aiko", "Aiko");
         let listener = listener(root.path());
         listener.start().await.unwrap();
-        for (index, bad) in [
-            "not json",
-            "null",
-            "[1,2]",
-            r#"{"text":"no id","occurred_at":"2026-10-01T00:00:00+00:00"}"#,
-            r#"{"message_id":"x","occurred_at":"yesterday"}"#,
-            r#"{"message_id":null,"occurred_at":"2026-10-01T00:00:00+00:00"}"#,
-            r#"{"reaction":"ack"}"#,
-            r#"{"message_id":"x","occurred_at":"2026-10-01T00:00:00"}"#,
-        ]
-        .iter()
-        .enumerate()
-        {
-            let c = format!("case{index}");
-            fs::create_dir_all(&chat.root).unwrap();
-            let message = |id| {
-                json!({"message_id":id,"thread_id":id,"occurred_at":"2026-10-01T00:00:00Z","text":id}).to_string()
-            };
-            fs::write(
-                chat.path(&c).unwrap(),
-                format!("{}\n{bad}\n{}\n", message("t1"), message("t2")),
-            )
+        let message = |id| {
+            json!({"message_id":id,"thread_id":id,"occurred_at":"2026-10-01T00:00:00Z","text":id})
+                .to_string()
+        };
+        fs::create_dir_all(&chat.root).unwrap();
+        let lines = [
+            vec![message("t1")],
+            DAMAGED.map(String::from).to_vec(),
+            vec![message("t2")],
+        ];
+        fs::write(chat.path("c").unwrap(), lines.concat().join("\n") + "\n").unwrap();
+        let channel = chat
+            .list_channel_events("c", ChannelEventsQuery::default())
+            .await
             .unwrap();
-            let channel = chat
-                .list_channel_events(&c, ChannelEventsQuery::default())
-                .await
-                .unwrap();
-            assert_eq!(
-                channel
-                    .events
-                    .iter()
-                    .map(|e| e.message.message_id.as_str())
-                    .collect::<Vec<_>>(),
-                ["t1", "t2"]
-            );
-            assert_eq!(
-                chat.list_thread_events(&c, "t1", None, 30)
-                    .await
-                    .unwrap()
-                    .events
-                    .len(),
-                1
-            );
-            chat.add_reaction(&c, "t2", SemanticReaction::Ack)
-                .await
-                .unwrap();
-            assert_eq!(
-                chat.messages(&c).unwrap()[1]["reactions"][0]["reaction"],
-                "ack"
-            );
-        }
+        let ids: Vec<_> = channel
+            .events
+            .iter()
+            .map(|e| e.message.message_id.as_str())
+            .collect();
+        assert_eq!(ids, ["t1", "t2"]);
+        let thread = chat.list_thread_events("c", "t1", None, 30).await.unwrap();
+        assert_eq!(thread.events.len(), 1);
+        chat.add_reaction("c", "t2", SemanticReaction::Ack)
+            .await
+            .unwrap();
+        assert_eq!(
+            chat.messages("c").unwrap()[1]["reactions"][0]["reaction"],
+            "ack"
+        );
         let events = tokio::time::timeout(Duration::from_secs(3), async {
             let mut events = vec![];
-            while events.len() < 16 {
+            while events.len() < 2 {
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 events.extend(listener.drain_events());
             }
@@ -566,7 +555,7 @@ mod tests {
         })
         .await
         .unwrap();
-        assert_eq!(events.len(), 16);
+        assert_eq!(events.len(), 2);
         assert!(listener.connected());
         listener.stop().await.unwrap();
         for status in [
@@ -591,16 +580,7 @@ mod tests {
     }
     #[test]
     fn every_frozen_damaged_record_is_skipped_alone() {
-        for bad in [
-            "not json",
-            "null",
-            "[1,2]",
-            r#"{"text":"no id","occurred_at":"2026-10-01T00:00:00+00:00"}"#,
-            r#"{"message_id":"x","occurred_at":"yesterday"}"#,
-            r#"{"message_id":null,"occurred_at":"2026-10-01T00:00:00+00:00"}"#,
-            r#"{"reaction":"ack"}"#,
-            r#"{"message_id":"x","occurred_at":"2026-10-01T00:00:00"}"#,
-        ] {
+        for bad in DAMAGED {
             assert!(record(bad.as_bytes()).is_none(), "{bad}");
         }
     }
