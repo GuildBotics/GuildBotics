@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -21,7 +21,7 @@ function renderSettings(
     [`DELETE ${workspaceRoute}`]: remove,
     "GET /-/guildbotics/api/config/status": json(200, { workspace: active }),
   });
-  renderWithProviders(<DeviceSettings />);
+  renderWithProviders(<DeviceSettings onSelect={() => undefined} />);
   return api;
 }
 
@@ -102,7 +102,7 @@ describe("registered workspaces", () => {
         return json(200, workspaces);
       },
     });
-    renderWithProviders(<DeviceSettings />);
+    renderWithProviders(<DeviceSettings onSelect={() => undefined} />);
     await user.click(
       await screen.findByRole("button", {
         name: t("setup.device.registeredWorkspaces.remove", { path: "/work/one" }),
@@ -128,4 +128,30 @@ it.each([
   const link = screen.getByRole("link", { name: t(`setup.device.${label}`) });
   expect(link).toHaveAttribute("href", `/-/guildbotics/api/clients/${target}/binary`);
   expect(link).toHaveAttribute("download", file);
+});
+
+it("keeps the workspace and Git loading and failure states in their cards", async () => {
+  let complete!: (result: ReturnType<typeof json>) => void;
+  const response = new Promise<ReturnType<typeof json>>((resolve) => {
+    complete = resolve;
+  });
+  fakeApi({
+    [`GET ${workspaceRoute}`]: () => response,
+    "GET /-/guildbotics/api/config/status": json(200, { workspace: null }),
+    "POST /-/guildbotics/api/config/providers/branvil/git_config": () => response,
+  });
+  renderWithProviders(<DeviceSettings gitAvailable onSelect={() => undefined} />);
+  const card = (key: string) =>
+    within(
+      screen
+        .getByRole("heading", { name: t(key), level: 4 })
+        .closest(".mantine-Card-root")! as HTMLElement,
+    );
+  const registry = card("setup.device.registeredWorkspaces.title");
+  const git = card("setup.device.git.title");
+  expect(registry.getByRole("status")).toBeVisible();
+  expect(git.getByRole("status")).toBeVisible();
+  complete(json(500, { code: "test_error", message: "The device did not respond." }));
+  expect(await registry.findByRole("alert")).toBeVisible();
+  expect(await git.findByRole("alert")).toBeVisible();
 });

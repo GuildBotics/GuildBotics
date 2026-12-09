@@ -33,6 +33,7 @@ export const slack = {
         },
         slackTokenVerify: {
           button: "Verify app",
+          requestFailed: "Could not verify the Slack app. Try again.",
           labels: {
             bot: "Bot token",
             botStored: "Saved bot token",
@@ -152,6 +153,7 @@ export const slack = {
         },
         slackTokenVerify: {
           button: "App を検証",
+          requestFailed: "Slack アプリを検証できませんでした。もう一度試してください。",
           labels: {
             bot: "Bot トークン",
             botStored: "保存済みの Bot トークン",

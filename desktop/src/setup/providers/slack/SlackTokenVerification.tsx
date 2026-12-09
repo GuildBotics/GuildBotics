@@ -1,7 +1,10 @@
-import { Button, Group, Stack, Text } from "@mantine/core";
+import { Box, Button, Group, Stack, Text } from "@mantine/core";
 import type { TFunction } from "i18next";
-import { useEffect, useRef, useState } from "react";
+import { Check, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+
+import { Refusal } from "../../../repository/components/common";
 
 import {
   verifySlackTokens,
@@ -49,48 +52,38 @@ export function SlackTokenVerificationPanel({
   const { t } = useTranslation();
   const [result, setResult] = useState<SlackTokenVerifyResponse | null>(null);
   const [verifying, setVerifying] = useState(false);
-  const [error, setError] = useState("");
-  // What the displayed verdict describes, compared during render so an edit
-  // retires it instead of leaving a stale green line behind.
-  const [describedTokens, setDescribedTokens] = useState({ botToken, appToken });
-  // The same values readable from an async closure, which would otherwise see
-  // the tokens as they were when the request started.
-  const currentTokensRef = useRef({ botToken, appToken });
-
+  const [failed, setFailed] = useState(false);
+  // The verdict expires when any of the inputs it describes changes.
+  const inputs = JSON.stringify([botToken, appToken, personId, channels]);
+  const [describedInputs, setDescribedInputs] = useState(inputs);
+  const currentInputs = useRef(inputs);
   useEffect(() => {
-    currentTokensRef.current = { botToken, appToken };
-  }, [botToken, appToken]);
+    currentInputs.current = inputs;
+  }, [inputs]);
 
-  if (describedTokens.botToken !== botToken || describedTokens.appToken !== appToken) {
-    setDescribedTokens({ botToken, appToken });
+  if (describedInputs !== inputs) {
+    setDescribedInputs(inputs);
     setResult(null);
-    setError("");
+    setFailed(false);
   }
 
-  const isCurrent = (requested: { botToken: string; appToken: string }) =>
-    currentTokensRef.current.botToken === requested.botToken &&
-    currentTokensRef.current.appToken === requested.appToken;
-
   const handleVerify = async () => {
-    const requested = { botToken, appToken };
     setVerifying(true);
-    setError("");
+    setFailed(false);
     setResult(null);
     try {
       const verification = await verifySlackTokens({
-        bot_token: requested.botToken,
-        app_token: requested.appToken,
+        bot_token: botToken,
+        app_token: appToken,
         person_id: personId,
         channels,
       });
-      // The tokens were edited while the request was in flight; its verdict no
-      // longer describes what is in the fields.
-      if (isCurrent(requested)) {
+      if (currentInputs.current === inputs) {
         setResult(verification);
       }
-    } catch (verifyError) {
-      if (isCurrent(requested)) {
-        setError(verifyError instanceof Error ? verifyError.message : String(verifyError));
+    } catch {
+      if (currentInputs.current === inputs) {
+        setFailed(true);
       }
     } finally {
       setVerifying(false);
@@ -152,48 +145,43 @@ export function SlackTokenVerificationPanel({
           {t("setup.members.slackTokenVerify.button")}
         </Button>
       </Group>
-      {error ? (
-        <Text c="var(--color-danger-text)" size="xs">
-          {error}
-        </Text>
-      ) : null}
-      {result ? (
-        <Stack gap={2}>
-          <Text
-            c={result.bot_ok ? "var(--color-success-text)" : "var(--color-danger-text)"}
-            size="xs"
-          >
+      {failed && <Refusal>{t("setup.members.slackTokenVerify.requestFailed")}</Refusal>}
+      {result && (
+        <Stack gap="xxs" role="status">
+          <VerificationResult ok={result.bot_ok}>
             {`${getSlackTokenLabel("bot", result.bot_source, t)}: ${botDetail(result)}`}
-          </Text>
-          {hasScopeVerdict(result) ? (
-            <Text
-              c={result.scopes_ok ? "var(--color-success-text)" : "var(--color-danger-text)"}
-              size="xs"
-            >
+          </VerificationResult>
+          {hasScopeVerdict(result) && (
+            <VerificationResult ok={result.scopes_ok}>
               {`${t("setup.members.slackTokenVerify.labels.scopes")}: ${scopeDetail(result)}`}
-            </Text>
-          ) : null}
-          <Text
-            c={result.app_token_ok ? "var(--color-success-text)" : "var(--color-danger-text)"}
-            size="xs"
-          >
+            </VerificationResult>
+          )}
+          <VerificationResult ok={result.app_token_ok}>
             {`${getSlackTokenLabel("appToken", result.app_token_source, t)}: ${
               result.app_token_ok
                 ? t("setup.members.slackTokenVerify.ok.appToken")
                 : getSlackTokenErrorMessage(result.app_token_error, t)
             }`}
-          </Text>
+          </VerificationResult>
           {(result.channels ?? []).map((channel) => (
-            <Text
-              key={channel.channel}
-              c={channel.ok ? "var(--color-success-text)" : "var(--color-danger-text)"}
-              size="xs"
-            >
+            <VerificationResult key={channel.channel} ok={channel.ok}>
               {`#${channel.channel.replace(/^#/, "")}: ${channelDetail(channel)}`}
-            </Text>
+            </VerificationResult>
           ))}
         </Stack>
-      ) : null}
+      )}
     </Stack>
+  );
+}
+
+function VerificationResult({ ok, children }: { ok: boolean; children: ReactNode }) {
+  const Icon = ok ? Check : X;
+  return (
+    <Group gap="xxs" align="flex-start" wrap="nowrap">
+      <Box c={ok ? "var(--color-success-text)" : "var(--color-danger-text)"} aria-hidden>
+        <Icon size={16} />
+      </Box>
+      <Text size="sm">{children}</Text>
+    </Group>
   );
 }

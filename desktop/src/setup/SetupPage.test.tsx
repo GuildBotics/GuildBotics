@@ -641,10 +641,26 @@ describe("SetupPage", () => {
     renderSetupPage("/setup");
     await waitFor(() => expect(screen.getByLabelText("Workspace")).toHaveValue("/workspace"));
 
-    await user.click(screen.getByRole("button", { name: t("setup.project.registered") }));
-    // The open workspace is not offered again.
-    expect(screen.queryByRole("menuitem", { name: "/workspace" })).not.toBeInTheDocument();
-    await user.click(await screen.findByRole("menuitem", { name: "/other-workspace" }));
+    await user.click(
+      screen.getByRole("link", { name: t("setup.device.registeredWorkspaces.title") }),
+    );
+    const list = await screen.findByRole("list", {
+      name: t("setup.device.registeredWorkspaces.title"),
+    });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]).getByText(t("setup.device.registeredWorkspaces.active"))).toBeVisible();
+    const other = within(rows[1]);
+    expect(
+      other.getByRole("button", {
+        name: t("setup.device.registeredWorkspaces.remove", { path: "/other-workspace" }),
+      }),
+    ).toBeEnabled();
+    await user.click(
+      other.getByRole("button", {
+        name: t("setup.device.registeredWorkspaces.select", { path: "/other-workspace" }),
+      }),
+    );
 
     await waitFor(() =>
       expect(writes(paths.selectWorkspace)).toContainEqual({ workspace_dir: "/other-workspace" }),
@@ -1169,6 +1185,24 @@ describe("SetupPage", () => {
     });
   });
 
+  it("keeps a failed save beside the clicked Save button until retry", async () => {
+    const user = userEvent.setup();
+    answerOnce(paths.saveProject, refusal(new Error("Workspace write failed")));
+    renderSetupPage("/setup?section=integrations");
+    const save = await screen.findByRole("button", { name: t("setup.save.action") });
+    const card = within(save.closest(".mantine-Card-root")! as HTMLElement);
+    await user.click(save);
+    const alert = await card.findByRole("alert");
+    expect(alert).toHaveTextContent(t("setup.saveErrorTitle"));
+    expect(alert).toHaveTextContent("Workspace write failed");
+    await user.click(screen.getByRole("link", { name: t("setup.nav.project") }));
+    expect(screen.queryByText(t("setup.saveErrorTitle"))).not.toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: t("setup.nav.integrations") }));
+    await user.click(await screen.findByRole("button", { name: t("setup.save.action") }));
+    expect(await screen.findByText(t("setup.save.saved"))).toHaveAttribute("role", "status");
+    expect(screen.queryByText(t("setup.saveErrorTitle"))).not.toBeInTheDocument();
+  });
+
   it("reloads instead of resending when the save is refused as stale", async () => {
     // Another edit (the member CLI, another browser) arrived while this
     // screen was open. Re-sending the form is exactly the overwrite the
@@ -1219,7 +1253,13 @@ describe("SetupPage", () => {
     await user.click(screen.getByRole("button", { name: t("overview.scenarioDiagnostics.run") }));
 
     await waitFor(() => expect(requests(paths.diagnostics)).toHaveLength(1));
-    expect(await screen.findByText(t("overview.scenarioDiagnostics.ok"))).toBeInTheDocument();
+    const result = await screen.findByText(t("overview.scenarioDiagnostics.ok"));
+    const run = screen.getByRole("button", { name: t("overview.scenarioDiagnostics.run") });
+    expect(run.compareDocumentPosition(result) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      result.compareDocumentPosition(status("setup.verification.tickets")!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("renders warning and error scenario checks in verification section", async () => {
@@ -1253,6 +1293,8 @@ describe("SetupPage", () => {
     });
     await user.click(runBtn);
 
+    const results = await screen.findByRole("list", { name: t("setup.verification.results") });
+    expect(within(results).getAllByRole("listitem")).toHaveLength(3);
     expect((await screen.findAllByText("Slack token is not configured")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("LLM API key is missing").length).toBeGreaterThan(0);
     expect(screen.queryByText(t("overview.scenarioDiagnostics.ok"))).not.toBeInTheDocument();
@@ -2787,6 +2829,13 @@ describe("MembersSection", () => {
     await user.click(
       screen.getByRole("radio", { name: t("setup.members.slackAppsSetupMode.existing") }),
     );
+    const verify = screen.getByRole("button", { name: t("setup.members.slackTokenVerify.button") });
+    const appToken = screen.getByLabelText(t("setup.members.slackAppToken"));
+    const channel = screen.getByLabelText(t("setup.members.chatChannelAdd"));
+    expect(
+      appToken.compareDocumentPosition(verify) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(verify.compareDocumentPosition(channel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await fill(user, screen.getByLabelText(t("setup.members.chatChannelAdd")), "#general");
     await user.click(screen.getByRole("button", { name: t("setup.members.chatChannelAddButton") }));
     await fill(user, screen.getByLabelText(t("setup.members.slackBotToken")), "xoxb-0123456789");

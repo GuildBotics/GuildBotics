@@ -13,7 +13,7 @@ export async function captureRepositoryScreen(page: Page, screen: string, width:
       caret: "hide",
       fullPage: true,
       style:
-        '[aria-label="警告"], [aria-label="システム健全性アラート"] { display: none !important; }',
+        '.shell { height: auto; overflow: visible; } .workspace { overflow: visible; } [aria-label="警告"], [aria-label="システム健全性アラート"], [aria-label="Warnings"], [aria-label="System health alerts"] { display: none !important; }',
       mask: [
         page.locator(".secret, .mantine-PasswordInput-input, input[value^='/']"),
         page.getByLabel(/秘密鍵|Private key/),

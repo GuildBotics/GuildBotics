@@ -3,6 +3,7 @@ import { useT } from "../repository/i18n";
 import {
   ErrorMessage,
   Loading,
+  Notice,
   Person,
   Refusal,
   StateBadge,
@@ -39,7 +40,6 @@ import {
   Card,
   Divider,
   Group,
-  Menu,
   Modal,
   MultiSelect,
   NumberInput,
@@ -74,7 +74,6 @@ import {
   Eraser,
   Folder,
   FolderGit2,
-  History,
   KeyRound,
   Monitor,
   Plug,
@@ -92,7 +91,7 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } fr
 import { z } from "zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 
 import {
   type CommandOption,
@@ -122,7 +121,6 @@ import {
   getCommandOptions,
   getRoutineCommandOptions,
   getConfigStatus,
-  getRegisteredWorkspaces,
   getIntelligenceConfig,
   getLlmProviders,
   type LlmProviderInfo,
@@ -358,6 +356,7 @@ export function SetupPage({
 } = {}) {
   const { t, i18n } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const config = useQuery({ queryKey: ["config"], queryFn: getConfigStatus });
   // A member form is composed in the workspace open when it was: each time the
@@ -494,7 +493,9 @@ export function SetupPage({
   const focusElement = searchParams.get("focus")?.trim() || undefined;
   const focusGrant = searchParams.get("grant")?.trim() || undefined;
   const openAdvanced = searchParams.get("advanced") === "intelligence";
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [saveFeedback, setSaveFeedback] = useState<SaveFeedback & { section: CoreSection }>();
+  const [workspaceSwitchError, setWorkspaceSwitchError] = useState<CoreSection>();
+  const [switchSection, setSwitchSection] = useState<CoreSection>("project");
   const [workspaceSwitching, setWorkspaceSwitching] = useState(false);
   const [pendingWorkspaceSwitch, setPendingWorkspaceSwitch] = useState("");
   const [forceWorkspaceSwitching, setForceWorkspaceSwitching] = useState(false);
@@ -527,7 +528,7 @@ export function SetupPage({
     return result;
   }, [llmProviders.data, form.values, storedProviderKeys]);
   const coreSections: readonly CoreSection[] =
-    hasExistingProject || repository.owner
+    hasExistingProject || (showRepositorySettings && repository.owner)
       ? CORE_SETUP_SECTIONS_CONFIGURED
       : CORE_SETUP_SECTIONS_INITIAL;
   const initialProgress = useMemo(
@@ -541,6 +542,14 @@ export function SetupPage({
     [activeMemberCount, form.values, selectedCliAgentProvisioned, storedProviderKeys],
   );
   const activeSection = coreSections.includes(section) ? section : coreSections[0];
+  const feedback = saveFeedback?.section === activeSection ? saveFeedback : undefined;
+  const switchError = workspaceSwitchError === activeSection;
+  const workspaceScope = workspace ? workspacePath(workspace) : "";
+  useEffect(() => {
+    if (activeSection === "device" && focusElement === "registered-workspaces") {
+      scrollToElement(focusElement);
+    }
+  }, [activeSection, focusElement]);
   const currentCoreSectionIndex = coreSections.indexOf(activeSection);
   const currentCoreSection =
     currentCoreSectionIndex >= 0 ? coreSections[currentCoreSectionIndex] : null;
@@ -585,8 +594,9 @@ export function SetupPage({
    * refusal just told the user.
    */
   const saveNow = async (): Promise<ConfigRevisions | null> => {
+    setSaveFeedback(undefined);
     if (form.validate().hasErrors) {
-      setSaveState("error");
+      setSaveFeedback({ section: activeSection, key: "setup.invalidSave.title" });
       return null;
     }
     const creatingInitialSetup = !hasExistingProject;
@@ -594,18 +604,21 @@ export function SetupPage({
       ? toProjectSetupRequest(form.values, repositoriesAvailable)
       : null;
     let revisionsWritten: ConfigRevisions | null = null;
-    setSaveState("saving");
     try {
       const written = await saveMutation.mutateAsync(form.values);
       if (creatingInitialSetup) {
-        await setWorkspace({ workspace_dir: form.values.workspaceDir });
+        const selected = await setWorkspace({ workspace_dir: form.values.workspaceDir });
+        if (selected.workspace_name) {
+          const scope = workspacePath(selected.workspace_name);
+          void navigate(`${scope}/setup?section=${activeSection}`, { replace: true });
+        }
         await Promise.all([
           queryClient.refetchQueries({ queryKey: ["config"] }),
           queryClient.refetchQueries({ queryKey: ["team"] }),
         ]);
       }
       form.resetDirty(form.values);
-      setSaveState("saved");
+      setSaveFeedback({ section: activeSection, key: "setup.save.saved" });
       revisionsWritten = "revisions" in written ? written.revisions : {};
       if (initialSetupRequest) {
         notifications.show({
@@ -623,30 +636,28 @@ export function SetupPage({
         });
       }
     } catch (error) {
-      setSaveState("error");
+      const key = isStaleConfigSave(error)
+        ? "setup.staleSave.title"
+        : isBusyConfigSave(error)
+          ? "setup.busySave.title"
+          : "setup.saveErrorTitle";
+      setSaveFeedback({
+        section: activeSection,
+        key,
+        detail:
+          key === "setup.saveErrorTitle" && error instanceof ApiRequestError
+            ? error.message
+            : undefined,
+      });
       if (isStaleConfigSave(error)) {
-        // Reload rather than retry: the reply carries the current revisions,
-        // and re-sending this form would be the overwrite that was refused.
+        // Reload the current revisions instead of overwriting the other edit.
         await queryClient.refetchQueries({ queryKey: ["project-config"] });
-        notifications.show({
-          color: "warning",
-          title: t("setup.staleSave.title"),
-          message: t("setup.staleSave.body"),
-        });
-      } else if (isBusyConfigSave(error)) {
-        // The form is still good; it was simply never compared. Keep it as it
-        // is so the same click can be repeated.
-        notifications.show({
-          color: "warning",
-          title: t("setup.busySave.title"),
-          message: t("setup.busySave.body"),
-        });
       }
     }
     return revisionsWritten;
   };
-  const applyWorkspaceSwitch = async (workspace: string, switchId: number) => {
-    await setWorkspace({ workspace_dir: workspace });
+  const applyWorkspaceSwitch = async (path: string, switchId: number) => {
+    const selected = await setWorkspace({ workspace_dir: path });
     if (workspaceSwitchId.current !== switchId) {
       return;
     }
@@ -654,8 +665,19 @@ export function SetupPage({
     // undefined)` bails out instead of clearing, and a query disabled by the
     // new workspace state is never refetched, so stale data would survive and
     // be shown as if it belonged to the workspace just opened.
+    await Promise.all([
+      queryClient.cancelQueries({ queryKey: ["config"] }),
+      queryClient.cancelQueries({ queryKey: ["selected-workspace-config"] }),
+    ]);
+    if (workspaceSwitchId.current !== switchId) return;
+    if (workspace || selected.workspace_name) {
+      const scope = selected.workspace_name ? workspacePath(selected.workspace_name) : "";
+      void navigate(`${scope}/setup?section=${activeSection}`, { replace: true });
+    }
+    queryClient.setQueryData(["selected-workspace-config"], selected);
     queryClient.removeQueries({ queryKey: ["team"] });
     queryClient.removeQueries({ queryKey: ["project-config"] });
+    queryClient.setQueryData(["config"], selected);
     queryClient.invalidateQueries({ queryKey: ["intelligence-config"] });
     queryClient.invalidateQueries({ queryKey: ["command-options"] });
     queryClient.invalidateQueries({ queryKey: ["scheduler"] });
@@ -664,21 +686,25 @@ export function SetupPage({
       queryClient.refetchQueries({ queryKey: ["team"] }),
     ]);
     await queryClient.refetchQueries({ queryKey: ["project-config"] });
-    setSaveState("saved");
+    void queryClient.invalidateQueries({ queryKey: ["registered-workspaces"] });
+    setSaveFeedback(undefined);
   };
   const startWorkspaceSwitch = (workspace: string) => {
     const switchId = workspaceSwitchId.current + 1;
     workspaceSwitchId.current = switchId;
     setWorkspaceSwitching(true);
-    setSaveState("saving");
+    setSwitchSection(activeSection);
+    setWorkspaceSwitchError(undefined);
     void applyWorkspaceSwitch(workspace, switchId)
       .catch((error: unknown) => {
         if (workspaceSwitchId.current === switchId) {
           if (isWorkspaceSwitchBlocked(error)) {
             setPendingWorkspaceSwitch(workspace);
-            setSaveState("idle");
           } else {
-            setSaveState("error");
+            setWorkspaceSwitchError(activeSection);
+            if (activeSection === "project") {
+              form.setFieldValue("workspaceDir", config.data?.workspace ?? "");
+            }
           }
         }
       })
@@ -691,9 +717,7 @@ export function SetupPage({
   const changeWorkspace = (value: string) => {
     form.setFieldValue("workspaceDir", value);
     const workspace = value.trim();
-    if (workspace) {
-      startWorkspaceSwitch(workspace);
-    }
+    if (workspace) startWorkspaceSwitch(workspace);
   };
   const dismissPendingWorkspaceSwitch = () => {
     setPendingWorkspaceSwitch("");
@@ -711,14 +735,14 @@ export function SetupPage({
     workspaceSwitchId.current = switchId;
     setForceWorkspaceSwitching(true);
     setWorkspaceSwitching(true);
-    setSaveState("saving");
+    setWorkspaceSwitchError(undefined);
     try {
       await stopScheduler({ force: true });
       await applyWorkspaceSwitch(workspace, switchId);
       setPendingWorkspaceSwitch("");
     } catch {
       if (workspaceSwitchId.current === switchId) {
-        setSaveState("error");
+        setWorkspaceSwitchError(switchSection);
       }
     } finally {
       if (workspaceSwitchId.current === switchId) {
@@ -730,7 +754,6 @@ export function SetupPage({
 
   return (
     <Stack gap="lg">
-      {teamSummary?.problem ? <Alert color="danger">{teamSummary.problem}</Alert> : null}
       <Header
         title={
           hasExistingProject || repositorySettings ? t("setup.configuredTitle") : t("setup.title")
@@ -740,20 +763,20 @@ export function SetupPage({
         }
       />
 
+      {teamSummary?.problem && (
+        <Refusal>
+          {t("setup.teamProblem")}{" "}
+          <Anchor size="sm" component={Link} to={`${workspaceScope}/setup?section=members`}>
+            {t("setup.nav.members")}
+          </Anchor>
+        </Refusal>
+      )}
+
       {(hasExistingProject || !repositorySettings) && (
         <SetupStatusBanner
           status={visibleStatus}
           hasExistingProject={hasExistingProject}
           initialProgress={initialProgress}
-          onCreateInitial={async () => {
-            await saveNow();
-          }}
-          creating={saveMutation.isPending}
-          canGoBack={canGoBack}
-          canGoNext={canGoNext}
-          currentSectionReady={currentSectionReady}
-          onGoBack={goBackSection}
-          onGoNext={goNextSection}
         />
       )}
 
@@ -778,18 +801,21 @@ export function SetupPage({
             {activeSection === "project" ? (
               <ProjectSection
                 form={form}
-                saveState={saveState}
+                feedback={feedback}
                 persisted={canSaveProject && !workspaceSwitching}
                 saving={saveMutation.isPending}
                 onSave={saveNow}
                 onWorkspaceChange={changeWorkspace}
+                workspaceSwitching={workspaceSwitching}
+                workspaceSwitchError={switchError && !pendingWorkspaceSwitch}
+                registeredWorkspacesUrl={`${workspaceScope}/setup?section=device&focus=registered-workspaces`}
               />
             ) : null}
             {activeSection === "intelligence" ? (
               <IntelligenceSection
                 form={form}
                 openAdvanced={openAdvanced}
-                saveState={saveState}
+                feedback={feedback}
                 persisted={canSaveProject && !workspaceSwitching}
                 saving={saveMutation.isPending}
                 onSave={saveNow}
@@ -816,14 +842,19 @@ export function SetupPage({
             {activeSection === "integrations" ? (
               <IntegrationsSection
                 form={form}
-                saveState={saveState}
+                feedback={feedback}
                 persisted={canSaveProject && !workspaceSwitching}
                 saving={saveMutation.isPending}
                 onSave={saveNow}
               />
             ) : null}
             {activeSection === "device" ? (
-              <DeviceSettings gitAvailable={repositoriesAvailable} />
+              <DeviceSettings
+                gitAvailable={repositoriesAvailable}
+                switching={workspaceSwitching}
+                switchError={switchError && !pendingWorkspaceSwitch}
+                onSelect={startWorkspaceSwitch}
+              />
             ) : null}
             {activeSection === "verification" ? (
               <VerificationSection
@@ -852,15 +883,41 @@ export function SetupPage({
                 codeHost={repository.owner}
               />
             ) : null}
+            {!hasExistingProject && (
+              <Stack gap="xxs" align="flex-end">
+                <Group justify="flex-end">
+                  <Button variant="default" disabled={!canGoBack} onClick={goBackSection}>
+                    {t("setup.status.back")}
+                  </Button>
+                  {initialProgress.ready ? (
+                    <Button
+                      variant="filled"
+                      leftSection={<Save size={16} />}
+                      loading={saveMutation.isPending}
+                      disabled={workspaceSwitching}
+                      onClick={() => void saveNow()}
+                    >
+                      {t("setup.saveInitial")}
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="default"
+                      disabled={!canGoNext || !currentSectionReady}
+                      onClick={goNextSection}
+                    >
+                      {t("setup.status.next")}
+                    </Button>
+                  )}
+                </Group>
+                {feedback && feedback.key !== "setup.save.saved" && (
+                  <SaveResult feedback={feedback} />
+                )}
+              </Stack>
+            )}
           </Stack>
         )}
       </div>
 
-      {saveMutation.error ? (
-        <Alert color="danger" title={t("setup.saveErrorTitle")}>
-          {saveMutation.error.message}
-        </Alert>
-      ) : null}
       <Modal
         centered
         opened={Boolean(pendingWorkspaceSwitch)}
@@ -869,6 +926,7 @@ export function SetupPage({
       >
         <Stack gap="md">
           <Text size="sm">{t("setup.workspaceSwitchBlocked.body")}</Text>
+          {workspaceSwitchError && <Refusal>{t("setup.workspaceSwitchError")}</Refusal>}
           <Group justify="flex-end">
             <Button variant="default" onClick={dismissPendingWorkspaceSwitch}>
               {t("setup.workspaceSwitchBlocked.ok")}
@@ -891,24 +949,10 @@ function SetupStatusBanner({
   status,
   hasExistingProject,
   initialProgress,
-  onCreateInitial,
-  creating,
-  canGoBack,
-  canGoNext,
-  currentSectionReady,
-  onGoBack,
-  onGoNext,
 }: {
   status: SetupStatus;
   hasExistingProject: boolean;
   initialProgress: SetupStatus;
-  onCreateInitial: () => Promise<void>;
-  creating: boolean;
-  canGoBack: boolean;
-  canGoNext: boolean;
-  currentSectionReady: boolean;
-  onGoBack: () => void;
-  onGoNext: () => void;
 }) {
   const { t } = useTranslation();
   if (!hasExistingProject) {
@@ -922,31 +966,6 @@ function SetupStatusBanner({
             </Text>
           </Box>
           <Progress value={initialProgress.percent} w={220} />
-        </Group>
-        <Group justify="flex-end" mt="sm">
-          {initialProgress.ready ? (
-            <Button
-              variant="filled"
-              leftSection={<Save size={16} />}
-              loading={creating}
-              onClick={() => void onCreateInitial()}
-            >
-              {t("setup.saveInitial")}
-            </Button>
-          ) : (
-            <>
-              <Button variant="default" disabled={!canGoBack} onClick={onGoBack}>
-                {t("setup.status.back")}
-              </Button>
-              <Button
-                variant="default"
-                disabled={!canGoNext || !currentSectionReady}
-                onClick={onGoNext}
-              >
-                {t("setup.status.next")}
-              </Button>
-            </>
-          )}
         </Group>
       </Card>
     );
@@ -1075,64 +1094,85 @@ function StatusIcon({ ok }: { ok: boolean }) {
 
 function ProjectSection({
   form,
-  saveState,
+  feedback,
   persisted,
   saving,
   onSave,
   onWorkspaceChange,
+  workspaceSwitching,
+  workspaceSwitchError,
+  registeredWorkspacesUrl,
 }: {
   form: ProjectForm;
-  saveState: "idle" | "saving" | "saved" | "error";
+  feedback?: SaveFeedback;
   persisted: boolean;
   saving: boolean;
   onSave: () => Promise<ConfigRevisions | null>;
   onWorkspaceChange: (value: string) => void;
+  workspaceSwitching: boolean;
+  workspaceSwitchError: boolean;
+  registeredWorkspacesUrl: string;
 }) {
   const { t } = useTranslation();
   return (
-    <Card withBorder radius="md" p="lg">
-      <PanelHeader
-        title={t("setup.project.title")}
-        subtitle={t("setup.project.subtitle")}
-        save={persisted ? { state: saveState, saving, onSave: () => void onSave() } : undefined}
-      />
-      <Stack mt="md">
-        <WorkspacePicker value={form.values.workspaceDir} onChange={onWorkspaceChange} />
-        <Textarea
-          label={<RequiredLabel text={t("setup.project.description")} />}
-          aria-label={t("setup.project.description")}
-          aria-required
-          description={t("setup.project.descriptionHint")}
-          autosize
-          minRows={2}
-          {...form.getInputProps("description")}
+    <>
+      <Card p="lg">
+        <Stack gap="sm">
+          <WorkspacePicker
+            value={form.values.workspaceDir}
+            onChange={onWorkspaceChange}
+            disabled={workspaceSwitching}
+          />
+          {workspaceSwitching && <Loading />}
+          {workspaceSwitchError && <Refusal>{t("setup.workspaceSwitchError")}</Refusal>}
+          <Anchor size="sm" component={Link} to={registeredWorkspacesUrl}>
+            {t("setup.device.registeredWorkspaces.title")}
+          </Anchor>
+        </Stack>
+      </Card>
+      <Card withBorder radius="md" p="lg">
+        <PanelHeader
+          title={t("setup.project.title")}
+          subtitle={t("setup.project.subtitle")}
+          save={persisted ? { feedback, saving, onSave: () => void onSave() } : undefined}
         />
-        <LabeledSegmentedControl
-          label={t("setup.project.agentLanguage")}
-          description={t("setup.project.agentLanguageDescription")}
-          data={[
-            { label: t("app.language.english"), value: "en" },
-            { label: t("app.language.japanese"), value: "ja" },
-          ]}
-          value={form.values.language}
-          onChange={(value) =>
-            form.setFieldValue("language", value as ProjectFormValues["language"])
-          }
-        />
-      </Stack>
-    </Card>
+        <Stack mt="md">
+          <Textarea
+            label={<RequiredLabel text={t("setup.project.description")} />}
+            aria-label={t("setup.project.description")}
+            aria-required
+            description={t("setup.project.descriptionHint")}
+            autosize
+            minRows={2}
+            {...form.getInputProps("description")}
+          />
+          <LabeledSegmentedControl
+            label={t("setup.project.agentLanguage")}
+            description={t("setup.project.agentLanguageDescription")}
+            data={[
+              { label: t("app.language.english"), value: "en" },
+              { label: t("app.language.japanese"), value: "ja" },
+            ]}
+            value={form.values.language}
+            onChange={(value) =>
+              form.setFieldValue("language", value as ProjectFormValues["language"])
+            }
+          />
+        </Stack>
+      </Card>
+    </>
   );
 }
 
 function IntegrationsSection({
   form,
-  saveState,
+  feedback,
   persisted,
   saving,
   onSave,
 }: {
   form: ProjectForm;
-  saveState: "idle" | "saving" | "saved" | "error";
+  feedback?: SaveFeedback;
   persisted: boolean;
   saving: boolean;
   onSave: () => Promise<ConfigRevisions | null>;
@@ -1144,7 +1184,7 @@ function IntegrationsSection({
       <PanelHeader
         title={t("setup.integrations.title")}
         subtitle={t("setup.integrations.subtitle")}
-        save={persisted ? { state: saveState, saving, onSave: () => void onSave() } : undefined}
+        save={persisted ? { feedback, saving, onSave: () => void onSave() } : undefined}
       />
       <Stack mt="md">
         <Select
@@ -1173,7 +1213,7 @@ function IntegrationsSection({
 function IntelligenceSection({
   form,
   openAdvanced,
-  saveState,
+  feedback,
   persisted,
   saving,
   onSave,
@@ -1184,7 +1224,7 @@ function IntelligenceSection({
 }: {
   form: ProjectForm;
   openAdvanced: boolean;
-  saveState: "idle" | "saving" | "saved" | "error";
+  feedback?: SaveFeedback;
   persisted: boolean;
   saving: boolean;
   onSave: () => Promise<ConfigRevisions | null>;
@@ -1206,16 +1246,16 @@ function IntelligenceSection({
   // it, but they are one screen to the user, so one button saves both.
   const saveAdvanced = useRef<AdvancedSave | null>(null);
   const [savingSection, setSavingSection] = useState(false);
-  const [sectionSaveFailed, setSectionSaveFailed] = useState(false);
+  const [sectionSaveError, setSectionSaveError] = useState<string>();
   const [advancedLoadFailed, setAdvancedLoadFailed] = useState(false);
   const saveSection = async () => {
     if (saveAdvanced.current && !saveAdvanced.current.valid) {
-      notifyInvalidAdvancedSave(t);
+      setSectionSaveError("setup.invalidSave.title");
       return;
     }
     const save = saveAdvanced.current?.save;
     setSavingSection(true);
-    setSectionSaveFailed(false);
+    setSectionSaveError(undefined);
     try {
       // The basic settings write two of the files the advanced editor guards,
       // so the advanced save is composed against what this one just left --
@@ -1229,7 +1269,7 @@ function IntelligenceSection({
       }
       await save?.(written);
     } catch {
-      setSectionSaveFailed(true);
+      setSectionSaveError("setup.intelligence.saveAdvancedError");
     } finally {
       setSavingSection(false);
     }
@@ -1249,7 +1289,11 @@ function IntelligenceSection({
           save={
             persisted
               ? {
-                  state: savingSection ? "saving" : sectionSaveFailed ? "idle" : saveState,
+                  feedback: savingSection
+                    ? undefined
+                    : sectionSaveError
+                      ? { key: sectionSaveError }
+                      : feedback,
                   saving: saving || savingSection,
                   onSave: () => void saveSection(),
                 }
@@ -1258,7 +1302,6 @@ function IntelligenceSection({
           badge={t("setup.intelligence.teamDefault")}
         />
         {advancedLoadFailed && <Refusal>{t("setup.intelligence.loadAdvancedError")}</Refusal>}
-        {sectionSaveFailed && <Refusal>{t("setup.intelligence.saveAdvancedError")}</Refusal>}
       </Box>
       <Stack mt="md" gap="md">
         {/* LLM Settings Section */}
@@ -1507,18 +1550,17 @@ function AgentEnvironmentSection({
             save={
               draft
                 ? {
-                    state: mutation.isSuccess ? "saved" : "idle",
+                    feedback: saveProblem
+                      ? { key: saveProblem }
+                      : mutation.isSuccess
+                        ? { key: "setup.save.saved" }
+                        : undefined,
                     saving: mutation.isPending,
                     onSave: () => void save(),
                   }
                 : undefined
             }
           />
-          {saveProblem && (
-            <Box mt="xs">
-              <Refusal>{t(saveProblem)}</Refusal>
-            </Box>
-          )}
         </div>
         <Card
           p="md"
@@ -5168,62 +5210,73 @@ function PanelHeader({
   badge?: string;
   save?: SectionSave;
 }) {
+  const { t } = useTranslation();
   return (
-    <Header
-      order={3}
-      grow
-      title={title}
-      description={subtitle}
-      badge={badge ? <StateBadge>{badge}</StateBadge> : undefined}
-      action={save ? <SectionSaveControl {...save} /> : undefined}
-    />
+    <Stack gap="xxs">
+      <Header
+        order={3}
+        grow
+        title={title}
+        description={subtitle}
+        badge={badge ? <StateBadge>{badge}</StateBadge> : undefined}
+        action={
+          save && (
+            <Button variant="filled" loading={save.saving} onClick={save.onSave} size="xs">
+              {t("setup.save.action")}
+            </Button>
+          )
+        }
+      />
+      {save?.feedback && <SaveResult feedback={save.feedback} />}
+    </Stack>
+  );
+}
+
+type SaveFeedback = { key: string; detail?: string };
+
+function SaveResult({ feedback }: { feedback: SaveFeedback }) {
+  const { t } = useTranslation();
+  if (feedback.key === "setup.save.saved") {
+    return (
+      <Group justify="flex-end">
+        <Notice>{t(feedback.key)}</Notice>
+      </Group>
+    );
+  }
+  const detailKeys: Record<string, string> = {
+    "setup.staleSave.title": "setup.staleSave.body",
+    "setup.busySave.title": "setup.busySave.body",
+    "setup.invalidSave.title": "setup.invalidSave.body",
+  };
+  const detailKey = detailKeys[feedback.key];
+  const detail = detailKey ? t(detailKey) : feedback.detail;
+  return (
+    <Refusal>
+      <span>{t(feedback.key)}</span>
+      {detail && <Text size="sm">{detail}</Text>}
+    </Refusal>
   );
 }
 
 type SectionSave = {
-  state: "idle" | "saving" | "saved" | "error";
+  feedback?: SaveFeedback;
   saving: boolean;
   onSave: () => void;
 };
 
 /**
- * Saving is deliberate here, matching the member editor. Writing on every
- * keystroke gave the user no way to hold a change back, and with another
- * machine editing the same files it also decided, without being asked, that
- * a half-typed value should win over what just arrived.
- */
-function SectionSaveControl({ state, saving, onSave }: SectionSave) {
-  const { t } = useTranslation();
-  return (
-    <Group gap="xs" align="center">
-      {state === "saved" || state === "error" ? (
-        <Badge
-          color={state === "error" ? "danger" : "neutral"}
-          variant="light"
-          leftSection={<Save size={12} />}
-        >
-          {t(`setup.save.${state}`)}
-        </Badge>
-      ) : null}
-      <Button variant="filled" loading={saving} onClick={onSave} size="xs">
-        {t("setup.save.action")}
-      </Button>
-    </Group>
-  );
-}
-
-/**
  * The workspace folder, a path on the server machine. Typing does not switch:
  * the path is taken on Enter or when the field is left, so no partial path
- * is ever opened as a workspace. The registered workspaces are offered too,
- * so a browser on another machine need not type the server's paths.
+ * is ever opened as a workspace.
  */
 function WorkspacePicker({
   value,
   onChange,
+  disabled,
 }: {
   value: string;
   onChange: (value: string) => void;
+  disabled: boolean;
 }) {
   const { t } = useTranslation();
   const serverPathHint = useServerPathHint();
@@ -5234,54 +5287,29 @@ function WorkspacePicker({
     setShown(value);
     setDraft(value);
   }
-  const registered = useQuery({
-    queryKey: ["registered-workspaces"],
-    queryFn: getRegisteredWorkspaces,
-  });
   const take = (next: string) => {
     setDraft(next);
     if (next.trim() !== value.trim()) {
       onChange(next);
     }
   };
-  const workspaces = (registered.data ?? []).filter((path) => path !== value);
   return (
-    <Group align="flex-end" wrap="nowrap">
-      <TextInput
-        label={<RequiredLabel text={t("setup.project.workspace")} />}
-        aria-label={t("setup.project.workspace")}
-        aria-required
-        leftSection={<Folder size={16} />}
-        value={draft}
-        onChange={(event) => setDraft(event.currentTarget.value)}
-        onBlur={(event) => take(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            take(event.currentTarget.value);
-          }
-        }}
-        description={`${serverPathHint} ${t("setup.project.workspaceDescription")}`}
-        flex={1}
-      />
-      <Menu position="bottom-end" disabled={workspaces.length === 0}>
-        <Menu.Target>
-          <Button
-            leftSection={<History size={16} />}
-            variant="default"
-            disabled={workspaces.length === 0}
-          >
-            {t("setup.project.registered")}
-          </Button>
-        </Menu.Target>
-        <Menu.Dropdown>
-          {workspaces.map((path) => (
-            <Menu.Item key={path} onClick={() => take(path)}>
-              {path}
-            </Menu.Item>
-          ))}
-        </Menu.Dropdown>
-      </Menu>
-    </Group>
+    <TextInput
+      label={<RequiredLabel text={t("setup.project.workspace")} />}
+      aria-label={t("setup.project.workspace")}
+      aria-required
+      leftSection={<Folder size={16} />}
+      value={draft}
+      onChange={(event) => setDraft(event.currentTarget.value)}
+      onBlur={(event) => take(event.currentTarget.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          take(event.currentTarget.value);
+        }
+      }}
+      description={`${serverPathHint} ${t("setup.project.workspaceDescription")}`}
+      disabled={disabled}
+    />
   );
 }
 
@@ -6139,20 +6167,8 @@ function ScenarioDiagnosticsSummary({
   const { t } = useTranslation();
   const machine = useServerMachineLabel();
   const sectionLabel = useDiagnosticSectionLabel();
-  if (loading) {
-    return (
-      <Text size="sm" c="dimmed">
-        {t("overview.scenarioDiagnostics.running")}
-      </Text>
-    );
-  }
-  if (error) {
-    return (
-      <Alert color="danger" title={t("overview.scenarioDiagnostics.failed")}>
-        {error.message}
-      </Alert>
-    );
-  }
+  if (loading) return <Loading />;
+  if (error) return <ErrorMessage error={error} title={t("overview.scenarioDiagnostics.failed")} />;
   if (checks.length === 0) {
     return (
       <Text size="sm" c="dimmed">
@@ -6170,32 +6186,40 @@ function ScenarioDiagnosticsSummary({
     );
   }
   return (
-    <Stack gap="xs">
-      {issues.map((check, index) => (
-        <Alert
-          color={diagnosticColor(check.status)}
-          icon={diagnosticIcon(check.status)}
-          key={`${check.code}-${check.target}-${index}`}
-          title={diagnosticTitle(t, check)}
-        >
-          <Text size="xs" c="dimmed" mb={4}>
-            {sectionLabel(check.section)}
-            {check.person_id ? ` / ${check.person_id}` : ""}
-          </Text>
-          <Text size="sm">{diagnosticDescription(t, check, machine)}</Text>
-          {diagnosticDetail(t, check, machine) ? (
-            <Text size="xs" c="dimmed" mt={6}>
-              {diagnosticDetail(t, check, machine)}
-            </Text>
-          ) : null}
-          {check.target ? (
-            <Text size="xs" c="dimmed" mt={4}>
-              {t("overview.scenarioDiagnostics.target")}: {check.target}
-            </Text>
-          ) : null}
-        </Alert>
-      ))}
-    </Stack>
+    <Box className="list" role="list" aria-label={t("setup.verification.results")}>
+      {checks.map((check, index) => {
+        const title = diagnosticTitle(t, check);
+        const description = diagnosticDescription(t, check, machine);
+        const detail = diagnosticDetail(t, check, machine);
+        return (
+          <div className="list-row" role="listitem" key={`${check.code}-${check.target}-${index}`}>
+            <Group align="flex-start" wrap="nowrap" gap="sm">
+              <Box c={`var(--color-${diagnosticColor(check.status)}-text)`} aria-hidden>
+                {diagnosticIcon(check.status)}
+              </Box>
+              <Stack gap="xxs" miw={0} style={{ overflowWrap: "anywhere" }}>
+                <Text size="sm">{title}</Text>
+                {description && description !== title && <Text size="sm">{description}</Text>}
+                <Text size="xs" c="dimmed">
+                  {sectionLabel(check.section)}
+                  {check.person_id && ` / ${check.person_id}`}
+                </Text>
+                {detail && detail !== title && (
+                  <Text size="xs" c="dimmed">
+                    {detail}
+                  </Text>
+                )}
+                {check.target && (
+                  <Text size="xs" c="dimmed">
+                    {t("overview.scenarioDiagnostics.target")}: {check.target}
+                  </Text>
+                )}
+              </Stack>
+            </Group>
+          </div>
+        );
+      })}
+    </Box>
   );
 }
 
@@ -6239,6 +6263,11 @@ function VerificationSection({
             </Button>
           }
         />
+        <ScenarioDiagnosticsSummary
+          checks={diagnosticsMutation.data?.checks ?? []}
+          error={diagnosticsMutation.error}
+          loading={diagnosticsMutation.isPending}
+        />
         <dl className="status-list">
           <dt>{t("overview.config")}</dt>
           <dd>
@@ -6252,23 +6281,18 @@ function VerificationSection({
             const name = projectConfig?.services?.[kind]?.name;
             const provider =
               name === "branvil"
-                ? "Hub"
+                ? t("setup.verification.hub")
                 : (providers.find((option) => option.name === name)?.title ?? name);
             return (
               <Fragment key={kind}>
                 <dt>{serviceLabels[kind]}</dt>
                 <dd>
-                  <StateBadge>{provider ?? t("overview.disabled")}</StateBadge>
+                  <StateBadge tone="neutral">{provider ?? t("overview.disabled")}</StateBadge>
                 </dd>
               </Fragment>
             );
           })}
         </dl>
-        <ScenarioDiagnosticsSummary
-          checks={diagnosticsMutation.data?.checks ?? []}
-          error={diagnosticsMutation.error}
-          loading={diagnosticsMutation.isPending}
-        />
       </Stack>
     </Card>
   );

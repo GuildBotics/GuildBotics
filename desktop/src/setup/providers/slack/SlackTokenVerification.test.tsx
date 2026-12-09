@@ -152,10 +152,14 @@ describe("SlackTokenVerificationPanel", () => {
 
     await user.click(verifyButton());
 
-    expect(await screen.findByText(botLine())).toBeInTheDocument();
-    expect(
-      screen.getByText(appTokenLine({ app_token_ok: false, app_token_error: "invalid_auth" })),
-    ).toBeInTheDocument();
+    const passed = await screen.findByText(botLine());
+    const failed = screen.getByText(
+      appTokenLine({ app_token_ok: false, app_token_error: "invalid_auth" }),
+    );
+    const mark = (line: HTMLElement) => line.parentElement?.querySelector("svg")?.innerHTML;
+    expect(mark(passed)).toBeTruthy();
+    expect(mark(failed)).toBeTruthy();
+    expect(mark(passed)).not.toBe(mark(failed));
   });
 
   it("falls back to the raw code for an unknown Slack error", async () => {
@@ -210,7 +214,10 @@ describe("SlackTokenVerificationPanel", () => {
 
     await user.click(verifyButton());
 
-    expect(await screen.findByText("backend is down")).toBeInTheDocument();
+    const alert = await screen.findByRole("alert");
+    expect(alert.parentElement).toContainElement(verifyButton());
+    expect(alert).toHaveTextContent(t("setup.members.slackTokenVerify.requestFailed"));
+    expect(screen.queryByText("backend is down")).not.toBeInTheDocument();
     expect(screen.queryByText(appTokenLine())).not.toBeInTheDocument();
   });
 
