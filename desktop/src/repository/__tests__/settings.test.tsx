@@ -588,22 +588,24 @@ describe("settings", () => {
     expect(screen.queryByDisplayValue("gh-secret")).not.toBeInTheDocument();
   });
 
-  it("chooses who is asked to review every pull request a member opens, one at a time", async () => {
+  it("saves default reviewers for a member outside the workspace only when Save is pressed", async () => {
     const aiko = { name: "aiko", display_name: "Aiko", kind: "agent", accounts: [], reviewers: [] };
     const ken = { name: "ken", display_name: "Ken", kind: "agent", accounts: [], reviewers: [] };
     const ci = { name: "ci", display_name: "CI", kind: "runner", accounts: [], reviewers: [] };
-    const asked = { ...aiko, reviewers: ["ken"] };
+    let saved = aiko;
+    const reviewerPath = "/api/v1/members/aiko/reviewers/ken";
     const fake = fakeApi({
       ...MEMBERS,
-      "GET /api/v1/members": [
-        page([ME, aiko, ken, ci]),
-        page([ME, asked, ken, ci]),
-        page([ME, aiko, ken, ci]),
-      ],
-      "PUT /api/v1/members/aiko/reviewers/ken": json(200, asked),
-      "DELETE /api/v1/members/aiko/reviewers/ken": json(200, aiko),
+      "GET /api/v1/members": () => page([ME, saved, ken, ci]),
+      ["PUT " + reviewerPath]: () => {
+        saved = { ...aiko, reviewers: ["ken"] };
+        return json(200, saved);
+      },
+      ["DELETE " + reviewerPath]: () => {
+        saved = aiko;
+        return json(200, saved);
+      },
       "GET /api/v1/members/aiko/tokens": page([]),
-      "GET /api/v1/members/ci/tokens": page([]),
     });
     const user = userEvent.setup();
     renderApp(MEMBERS_PATH);
@@ -624,27 +626,32 @@ describe("settings", () => {
     );
     expect(screen.queryByRole("menuitem", { name: /^aiko/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /^ci/i })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("menuitem", { name: /^ken/i }));
-    await waitFor(() =>
-      expect(fake.calls("PUT", "/api/v1/members/aiko/reviewers/ken")).toHaveLength(1),
-    );
-    expect(
-      fake.calls("PUT", "/api/v1/members/aiko/reviewers/ken")[0]?.headers["X-GuildBotics-CSRF"],
-    ).toBe("csrf-123");
-    expect(
-      await within(row).findByRole("button", {
-        name: "Reviewers of Aiko's pull requests: Ken (ken) — click to change",
+    const kenOption = () => screen.getByRole("menuitem", { name: /^ken/i });
+    const save = within(row).getByRole("button", { name: "Save account" });
+    await user.click(kenOption());
+    expect(kenOption()).toHaveAttribute("aria-checked", "true");
+    expect(fake.calls("PUT", reviewerPath)).toHaveLength(0);
+    await user.keyboard("{Escape}");
+    await user.click(save);
+    await waitFor(() => expect(fake.calls("PUT", reviewerPath)).toHaveLength(1));
+    expect(fake.calls("PUT", reviewerPath)[0]?.headers["X-GuildBotics-CSRF"]).toBe("csrf-123");
+    await waitFor(() => expect(save).toBeEnabled());
+
+    await user.click(
+      within(row).getByRole("button", {
+        name: "Reviewers of Aiko's pull requests: Ken — click to change",
       }),
-    ).toBeInTheDocument();
-    expect(await screen.findByRole("menuitem", { name: /^ken/i })).toHaveAttribute(
-      "aria-checked",
-      "true",
     );
-    await user.click(screen.getByRole("menuitem", { name: /^ken/i }));
-    await waitFor(() =>
-      expect(fake.calls("DELETE", "/api/v1/members/aiko/reviewers/ken")).toHaveLength(1),
-    );
-    expect(await within(row).findByText("No one is asked yet.")).toBeInTheDocument();
+    expect(kenOption()).toHaveAttribute("aria-checked", "true");
+    await user.click(kenOption());
+    expect(kenOption()).toHaveAttribute("aria-checked", "false");
+    expect(fake.calls("DELETE", reviewerPath)).toHaveLength(0);
+    await user.keyboard("{Escape}");
+    await user.click(save);
+    await waitFor(() => expect(fake.calls("DELETE", reviewerPath)).toHaveLength(1));
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(within(row).getByText("No one is asked yet.")).toBeInTheDocument();
+    expect(fake.calls("PUT", reviewerPath)).toHaveLength(1);
 
     // A runner is not a member of this list: it is on Settings → CI.
     expect(screen.queryByText("CI (ci)")).not.toBeInTheDocument();
