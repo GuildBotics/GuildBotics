@@ -532,6 +532,29 @@ pub async fn view(
     .await
 }
 
+/// The default branch's latest release and the commits newer than it, the
+/// next release's candidates. Before a first release, only the newest
+/// verified commit, the one the scheduled release would release.
+pub(crate) async fn latest_and_newer(app: &App, repo: &Repo) -> AppResult<Vec<String>> {
+    let repo = repo.clone();
+    let id = repo.id.clone();
+    app.locked(&id, move |app| async move {
+        let id = repo.id.clone();
+        let released = app.store.read(move |r| get(r, &id)).await?.released;
+        let Some(main) = Main::read(&app, &repo, released).await? else {
+            return Ok(Vec::new());
+        };
+        let Some((latest, _)) = main.releases().first().cloned() else {
+            let newest = main.unreleased().iter().find(|sha| main.verified(sha));
+            return Ok(newest.cloned().into_iter().collect());
+        };
+        let mut commits = main.unreleased().to_vec();
+        commits.push(latest.to_owned());
+        Ok(commits)
+    })
+    .await
+}
+
 async fn view_of(
     app: &App,
     repo: &Repo,

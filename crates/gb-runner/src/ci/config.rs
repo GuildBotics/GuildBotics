@@ -37,6 +37,9 @@ pub struct CiConfig {
     pub artifact_max_mib: u64,
     /// Logs and artifacts of attempts finished longer ago are deleted.
     pub retention_days: u64,
+    /// Artifacts of attempts finished longer ago are deleted; their logs
+    /// stay for `retention_days`.
+    pub artifact_retention_days: u64,
     pub executor: ExecutorConfig,
     pub runner_limits: BTreeMap<String, RunnerSettings>,
     pub microsandbox: MicrosandboxConfig,
@@ -53,6 +56,7 @@ impl Default for CiConfig {
             log_max_mib: 16,
             artifact_max_mib: 64,
             retention_days: 30,
+            artifact_retention_days: 7,
             executor: ExecutorConfig::default(),
             runner_limits: BTreeMap::new(),
             microsandbox: MicrosandboxConfig::default(),

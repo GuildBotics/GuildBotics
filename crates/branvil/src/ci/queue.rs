@@ -328,8 +328,10 @@ pub struct Attempt {
     /// Exact failing names from the declared JUnit report, when it was read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_tests: Option<BTreeSet<String>>,
-    /// Logs and artifacts were deleted by retention.
-    pub files_pruned: bool,
+    /// The log was deleted by retention.
+    pub logs_pruned: bool,
+    /// The artifacts were deleted by retention.
+    pub artifacts_pruned: bool,
     /// The run's input digest of the job when it was claimed; none for a
     /// job without paths or an attempt claimed before its run had one.
     pub inputs: Option<String>,
@@ -500,6 +502,11 @@ impl Attempt {
     pub fn key(id: &str) -> Vec<u8> {
         Key::new().s(id).bytes()
     }
+
+    /// It uploaded artifacts that retention has not deleted.
+    pub fn has_artifacts(&self) -> bool {
+        !self.artifacts.is_empty() && !self.artifacts_pruned
+    }
 }
 
 pub fn run_key(repo: &str, sha: &str) -> Vec<u8> {
@@ -579,7 +586,8 @@ pub fn attempt_index(a: &Attempt) -> Vec<IxEntry> {
     if a.status == "completed"
         && a.conclusion.as_deref() == Some("success")
         && a.reused_from.is_none()
-        && !a.files_pruned
+        && !a.logs_pruned
+        && !a.artifacts_pruned
         && let Some(digest) = &a.inputs
     {
         out.push(IxEntry {
@@ -955,7 +963,8 @@ fn new_job(
         superseded: false,
         artifacts: Vec::new(),
         failed_tests: None,
-        files_pruned: false,
+        logs_pruned: false,
+        artifacts_pruned: false,
         inputs: None,
     })
 }
@@ -1533,7 +1542,9 @@ fn reuse_candidate(a: &Attempt, sources: &[Attempt]) -> Option<Reuse> {
     }
     sources
         .iter()
-        .filter(|source| !source.files_pruned && reusable_shape(a, source))
+        .filter(|source| {
+            !source.logs_pruned && !source.artifacts_pruned && reusable_shape(a, source)
+        })
         .max_by_key(|source| (&source.finished_at, source.seq))
         .map(|source| Reuse {
             attempt_id: source.id.clone(),
@@ -3011,13 +3022,26 @@ pub(super) fn fail_unavailable_attempts(
     Ok(changed)
 }
 
-/// Completed attempts finished before `cutoff` whose files still exist.
-pub fn prunable(r: &impl Rd, cutoff: &str, limit: usize) -> AppResult<Vec<Attempt>> {
+/// Completed attempts, other than those of the `kept` (repository id,
+/// commit) and of the repositories `skipped`, with artifacts that still
+/// exist and finished before `artifacts`, or whose logs still exist and
+/// finished before `logs`.
+pub fn prunable(
+    r: &impl Rd,
+    artifacts: &str,
+    logs: &str,
+    kept: &BTreeSet<(String, String)>,
+    skipped: &BTreeSet<String>,
+    limit: usize,
+) -> AppResult<Vec<Attempt>> {
     let mut out = Vec::new();
     for a in r.prefix_all::<Attempt>(store::CI_ATTEMPTS, &[])? {
         if a.status == "completed"
-            && !a.files_pruned
-            && a.finished_at.as_deref().is_some_and(|f| f < cutoff)
+            && a.finished_at.as_deref().is_some_and(|f| {
+                (a.has_artifacts() && f < artifacts) || (!a.logs_pruned && f < logs)
+            })
+            && !kept.contains(&(a.repo.clone(), a.sha.clone()))
+            && !skipped.contains(&a.repo)
         {
             out.push(a);
             if out.len() >= limit {
@@ -3028,10 +3052,12 @@ pub fn prunable(r: &impl Rd, cutoff: &str, limit: usize) -> AppResult<Vec<Attemp
     Ok(out)
 }
 
-pub fn mark_pruned(w: &Wtx, id: &str) -> AppResult<()> {
+/// Records the artifacts, the log or both as deleted.
+pub fn mark_pruned(w: &Wtx, id: &str, artifacts: bool, logs: bool) -> AppResult<()> {
     if let Some(old) = get_attempt(w, id)? {
         let mut a = old.clone();
-        a.files_pruned = true;
+        a.artifacts_pruned |= artifacts;
+        a.logs_pruned |= logs;
         put_attempt(w, Some(&old), &a)?;
     }
     Ok(())
@@ -4842,6 +4868,15 @@ mod tests {
             .write_sync(|w| {
                 register(w, cached("pending"), 10, T1)?;
                 let pending = attempts_of(w, &source.repo, "pending")?.remove(0);
+                // The attempts as the previous version wrote them.
+                for key in w.prefix_keys(store::CI_ATTEMPTS, &[])? {
+                    let mut a: serde_json::Value = w.get(store::CI_ATTEMPTS, &key)?.unwrap();
+                    let fields = a.as_object_mut().unwrap();
+                    fields.remove("artifacts_pruned");
+                    let logs = fields.remove("logs_pruned").unwrap();
+                    fields.insert("files_pruned".into(), logs);
+                    w.put(store::CI_ATTEMPTS, &key, &a)?;
+                }
                 w.put(
                     store::META,
                     &Key::new().s("schema_version").bytes(),
@@ -4899,7 +4934,7 @@ mod tests {
                     }
                     "reused" => changed.reused_from = Some("another".into()),
                     "missing_digest" => changed.image_digest = None,
-                    "pruned" => changed.files_pruned = true,
+                    "pruned" => changed.logs_pruned = true,
                     _ => {}
                 }
                 put_attempt(w, Some(&source), &changed)?;
@@ -4980,7 +5015,13 @@ mod tests {
 
     #[test]
     fn only_actual_kept_successes_with_inputs_are_found_by_them() {
-        for case in ["success", "failure", "no_inputs", "pruned"] {
+        for case in [
+            "success",
+            "failure",
+            "no_inputs",
+            "artifacts_pruned",
+            "log_pruned",
+        ] {
             let (_d, s) = store();
             s.write_sync(|w| {
                 let reg = match case {
@@ -5000,8 +5041,8 @@ mod tests {
                     ..Default::default()
                 };
                 let done = finish(w, &c.attempt.id, &c.lease, conclusion, None, info, T0)?;
-                if case == "pruned" {
-                    mark_pruned(w, &done.id)?;
+                if let Some(log) = case.strip_suffix("_pruned").map(|what| what == "log") {
+                    mark_pruned(w, &done.id, !log, log)?;
                 }
                 let found = by_inputs(w)?;
                 assert_eq!(
@@ -5093,7 +5134,7 @@ mod tests {
             let c = claim(w, "r", 60, T1)?.unwrap();
             assert_eq!(c.reuse.unwrap().attempt_id, source.id);
             let mut pruned = source.clone();
-            pruned.files_pruned = true;
+            pruned.artifacts_pruned = true;
             put_attempt(w, Some(&source), &pruned)?;
             let done = finish(
                 w,

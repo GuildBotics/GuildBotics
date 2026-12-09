@@ -729,7 +729,19 @@ verified_sha = true
                 std::fs::read(s.app.ci.artifact_path(&current.id, "report")).unwrap()
             );
 
-            // Expiring the previous commit's execution cannot expire these artifacts.
+            // Expiring the previous commit's execution cannot expire these
+            // artifacts. Before a first release, retention keeps the newest
+            // verified commit's files: recording the next tip verifies this one.
+            empty_main(&s, "next main commit").await;
+            let verified = format!("refs/branvil/verified/{sha}");
+            assert!(
+                s.app
+                    .git
+                    .all_refs(&s.bare)
+                    .await
+                    .unwrap()
+                    .contains_key(&verified)
+            );
             let id = first.id.clone();
             s.app
                 .store
