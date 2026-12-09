@@ -17,7 +17,9 @@ const colorFunctions = new Set([
 const allowedKeywords = new Set(["transparent", "currentcolor", "inherit"]);
 const mantinePalette =
   /^(dark|gray|red|pink|grape|violet|indigo|blue|cyan|teal|green|lime|yellow|orange)(\.\d+)?$/i;
-const paletteVariable = /^--(?:literal-|mantine-color-)/;
+const mantineColorVariable = /^--mantine-(?:primary-)?color-/;
+const isPaletteVariable = (name) =>
+  name.startsWith("--literal-") || mantineColorVariable.test(name);
 const hexColor = /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i;
 const colorProperty =
   /^(?:c|bg|fill|stroke|caret|outline|background|boxShadow|textShadow|border(?:Top|Right|Bottom|Left|Block|Inline)?|.*color(?:s|(?:hover|focus|active|disabled))?|--.+)$/i;
@@ -31,7 +33,7 @@ function forbiddenColor(value, colorContext) {
       const name = ident.decode(token);
       const keyword = name.toLowerCase();
       found =
-        paletteVariable.test(name) ||
+        isPaletteVariable(name) ||
         (colorContext &&
           !allowedKeywords.has(keyword) &&
           Boolean(lexer.matchType("color", keyword).matched));
@@ -46,6 +48,23 @@ function forbiddenColor(value, colorContext) {
   return found;
 }
 
+const functionNodes = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+]);
+
+function returnsColor(fn) {
+  const binding = fn.parent;
+  const name =
+    binding.type === "VariableDeclarator"
+      ? binding.id.name
+      : ["Property", "MethodDefinition"].includes(binding.type)
+        ? (binding.key.name ?? binding.key.value)
+        : undefined;
+  return colorProperty.test(fn.id?.name) || colorProperty.test(name);
+}
+
 function isColorExpression(node) {
   for (let child = node, parent = node.parent; parent; child = parent, parent = parent.parent) {
     switch (parent.type) {
@@ -55,16 +74,43 @@ function isColorExpression(node) {
       case "TSSatisfiesExpression":
       case "LogicalExpression":
       case "ArrayExpression":
+      case "ObjectExpression":
         break;
       case "ConditionalExpression":
         if (parent.test === child) return false;
         break;
       case "JSXAttribute":
         return colorProperty.test(parent.name.name);
-      case "Property":
-        return child === parent.value && colorProperty.test(parent.key.name ?? parent.key.value);
+      case "MemberExpression":
+        if (child !== parent.object) return false;
+        break;
+      case "Property": {
+        if (child !== parent.value) return false;
+        const name = parent.key.name ?? parent.key.value;
+        if (colorProperty.test(name)) return true;
+        // A record that declares its own color can also have display metadata.
+        if (
+          (name === "label" || name === "title") &&
+          parent.parent.properties.some(
+            (sibling) =>
+              sibling.type === "Property" &&
+              !sibling.computed &&
+              (sibling.key.name ?? sibling.key.value) === "color",
+          )
+        ) {
+          return false;
+        }
+        break;
+      }
       case "VariableDeclarator":
-        return colorProperty.test(parent.id.name);
+        return child === parent.init && colorProperty.test(parent.id.name);
+      case "ArrowFunctionExpression":
+        return child === parent.body && returnsColor(parent);
+      case "ReturnStatement": {
+        let fn = parent.parent;
+        while (fn && !functionNodes.has(fn.type)) fn = fn.parent;
+        return fn ? returnsColor(fn) : false;
+      }
       case "AssignmentExpression":
         return (
           child === parent.right &&
@@ -103,7 +149,7 @@ export const colorTokens = {
               const value = sourceCode.getText(node.value);
               if (
                 !tokenDefinition &&
-                (paletteVariable.test(node.property) || forbiddenColor(value, true))
+                (isPaletteVariable(ident.decode(node.property)) || forbiddenColor(value, true))
               ) {
                 report(node);
               }
@@ -117,7 +163,7 @@ export const colorTokens = {
           const parent = node.parent;
           if (themeFile && parent.type === "Property") {
             // These keys name Mantine's variables. Their values are still checked.
-            if (parent.key === node && value.startsWith("--mantine-color-")) return;
+            if (parent.key === node && mantineColorVariable.test(value)) return;
             if (parent.key.name === "primaryColor" && value === "teal") return;
           }
           const colorContext = isColorExpression(node);

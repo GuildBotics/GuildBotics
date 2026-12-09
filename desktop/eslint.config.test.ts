@@ -66,6 +66,8 @@ describe("semantic color tokens", () => {
     ["src/probe.css", ".example { color: var(--color-text, hsl(210 100% 30%)); }"],
     ["src/probe.css", ".example { color: var(--mantine-color-dark-6); }"],
     ["src/probe.css", ".example { color: var(--literal-slate-200); }"],
+    ["src/probe.css", ".example { outline: 2px solid var(--mantine-primary-color-filled); }"],
+    ["src/probe.css", ".example { color: var(--mantine-primary-color-9); }"],
     ["src/probe.css", ".example { @container (min-width: 30rem) { .child { color: red; } } }"],
     ["src/styles.css", ":root { color: red; }"],
     ["src/styles.css", ".example { --color-local: #abc; }"],
@@ -84,6 +86,33 @@ describe("semantic color tokens", () => {
     ["src/probe.tsx", 'const accent = "gray.6"; export const node = <span color={accent} />;'],
     ["src/probe.tsx", 'export const node = <span color="var(--literal-teal-700)" />;'],
     ["src/probe.tsx", 'export const node = <span fill="var(--mantine-color-gray-1)" />;'],
+    [
+      "src/probe.tsx",
+      'export const node = <span color="var(--mantine-primary-color-light-hover)" />;',
+    ],
+    ["src/probe.ts", 'export const palette = { chipColor: "var(--mantine-primary-color-6)" };'],
+    [
+      "src/probe.ts",
+      'export function cliToolStatusColor(tone: string) { return tone === "neutral" ? "gray" : tone; }',
+    ],
+    ["src/probe.ts", 'export const iconColor = (ok: boolean) => ok ? "green.6" : "danger";'],
+    ["src/probe.ts", 'export const markColors = { done: "green", failed: "danger" } as const;'],
+    [
+      "src/probe.tsx",
+      'const partColors = { title: "gray", border: "neutral" }; export const probe = <span color={partColors.title} />;',
+    ],
+    [
+      "src/probe.ts",
+      'export const markColors = { foreground: { done: "green", failed: "danger" } };',
+    ],
+    [
+      "src/probe.ts",
+      'export function statusColor(key: "ok" | "fail") { return { ok: "gray", fail: "danger" }[key]; }',
+    ],
+    [
+      "src/probe.tsx",
+      'export const probe = (status: "ok" | "fail") => <span color={{ ok: "success", fail: "red" }[status]} />;',
+    ],
     ["src/ui/theme.ts", 'export const vars = { "--mantine-color-gray-0": "#fff" };'],
   ])("rejects %s using %s", async (filePath, code) => {
     const [result] = await eslint.lintText(code, { filePath });
@@ -108,6 +137,26 @@ describe("semantic color tokens", () => {
     [
       "src/probe.tsx",
       'export const node = <span color="warning" style={{ border: "1px solid var(--color-border)", backgroundColor: "transparent" }} />;',
+    ],
+    [
+      "src/ui/theme.ts",
+      'export const vars = { "--mantine-primary-color-filled": "var(--color-primary-fill)" };',
+    ],
+    [
+      "src/probe.ts",
+      'export const markColors = { gray: "neutral", done: "var(--color-success)" }; export const labels = { done: "green" };',
+    ],
+    [
+      "src/probe.ts",
+      'export function statusColor(ok: boolean) { const label = "green"; if (ok && label) return "success"; return "danger"; } export function statusLabel() { return "red"; }',
+    ],
+    [
+      "src/probe.ts",
+      'export const markColors = { done: { label: "Green", title: "green", color: "success" } };',
+    ],
+    [
+      "src/probe.tsx",
+      'export const probe = <span color={{ green: "success", red: "danger" }["red"]} />;',
     ],
     ["src/probe.tsx", 'export const node = <span title="#123" id="red">rainbow</span>;'],
     ["src/probe.ts", 'export const style = { color: `var(--color-${"danger"}-text)` };'],

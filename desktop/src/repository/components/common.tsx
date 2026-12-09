@@ -307,7 +307,7 @@ function MemberAvatarImage({ name, kind, size = 22, avatarUrl, decorative }: Mem
       src={avatarUrl}
       size={size}
       radius="xl"
-      color={kind === "agent" ? "info" : "neutral"}
+      color={kind === "agent" ? "brand" : "neutral"}
       variant="light"
       aria-hidden={decorative || undefined}
       alt={decorative ? "" : shownName(name)}

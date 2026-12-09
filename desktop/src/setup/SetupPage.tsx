@@ -4090,7 +4090,7 @@ function MembersSection({
                         }
                         size="xl"
                         radius="md"
-                        color={isHumanMember ? "neutral" : "info"}
+                        color={isHumanMember ? "neutral" : "brand"}
                       >
                         {personName ? personName.substring(0, 2).toUpperCase() : "MB"}
                       </Avatar>

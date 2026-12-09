@@ -2825,7 +2825,7 @@ pre {
   }
 
   .comment[data-target] {
-    outline: 2px solid var(--mantine-primary-color-filled);
+    outline: 2px solid var(--color-primary-fill);
     outline-offset: 2px;
   }
 

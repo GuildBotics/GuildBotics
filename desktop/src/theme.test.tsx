@@ -1,4 +1,4 @@
-import { ActionIcon, Alert, Badge, Button, CloseButton, Group, rem } from "@mantine/core";
+import { ActionIcon, Alert, Avatar, Badge, Button, CloseButton, Group, rem } from "@mantine/core";
 import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
@@ -68,6 +68,22 @@ describe("app theme", () => {
     expect(style.textTransform).toBe("none");
     expect(style.getPropertyValue("--badge-radius")).toBe("6px");
     expect(badgeColors(style)).toEqual([bg, text, `1px solid ${border}`]);
+  });
+
+  it("gives brand and neutral avatars their respective surface and text tokens", () => {
+    renderThemed(
+      <>
+        <Avatar color="brand">AG</Avatar>
+        <Avatar color="neutral">HM</Avatar>
+      </>,
+    );
+
+    const agent = rootStyle("AG", ".mantine-Avatar-root");
+    expect(agent.getPropertyValue("--avatar-bg")).toBe("var(--color-brand-bg-subtle)");
+    expect(agent.getPropertyValue("--avatar-color")).toBe("var(--color-brand)");
+    const human = rootStyle("HM", ".mantine-Avatar-root");
+    expect(human.getPropertyValue("--avatar-bg")).toBe("var(--color-bg-muted)");
+    expect(human.getPropertyValue("--avatar-color")).toBe("var(--color-text-subtle)");
   });
 
   it("gives an outline badge its tokens whatever its colour", () => {

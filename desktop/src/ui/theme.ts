@@ -189,10 +189,10 @@ export const theme = createTheme({
           "--avatar-bg":
             variant === "transparent"
               ? "transparent"
-              : color === "info"
+              : color === "brand"
                 ? "var(--color-brand-bg-subtle)"
                 : "var(--color-bg-muted)",
-          "--avatar-color": color === "info" ? "var(--color-brand)" : "var(--color-text-subtle)",
+          "--avatar-color": color === "brand" ? "var(--color-brand)" : "var(--color-text-subtle)",
         },
       }),
     }),
