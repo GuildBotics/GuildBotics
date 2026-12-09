@@ -191,6 +191,31 @@ test("scrolls AI settings links below the fixed save heading", async ({ page }) 
   await expectBelowSaveHeader(tool);
 });
 
+test("scrolls member AI settings links below the common Save header", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 750 });
+  await page.goto("/setup?section=members&person_id=local-agent&tab=intelligence");
+  const inherit = page.getByRole("switch", { name: "Use team defaults" });
+  await expect(inherit).toBeVisible();
+  if (await inherit.isChecked()) await inherit.click();
+  const advanced = page.getByRole("button", { name: "Advanced settings", exact: true });
+  if ((await advanced.getAttribute("aria-expanded")) !== "true") await advanced.click();
+
+  const memberEditor = page.locator(".member-editor");
+  const title = "Default LLM provider";
+  await memberEditor.getByRole("link", { name: title, exact: true }).click();
+  const heading = memberEditor.getByRole("heading", { name: title, exact: true });
+  await expect(heading).toBeInViewport();
+  await expect(memberEditor.getByRole("button", { name: "Save changes" })).toBeInViewport();
+  await expect
+    .poll(() =>
+      heading.evaluate((element) => {
+        const header = element.closest(".member-editor")!.querySelector(".setting-editor-header")!;
+        return element.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+      }),
+    )
+    .toBeGreaterThanOrEqual(0);
+});
+
 test("opens each member screen directly and manages CI images with the agent environment", async ({
   page,
 }) => {

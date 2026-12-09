@@ -11,7 +11,7 @@ import {
   TextInput,
 } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as api from "../../api/endpoints";
 import { PROVIDERS, type AccountCredential, type IssuedToken, type Member } from "../../api/types";
 import {
@@ -32,17 +32,95 @@ import { useT } from "../../i18n";
 import { useMemberTokens, usePeople } from "../../query/hooks";
 import { keys } from "../../query/keys";
 
-/** What the code host keeps of a member, each change saved as it is made. */
-export function MemberAccount({ member }: { member: Member }) {
+/** Drafts only the operations explicitly chosen in this edit session. */
+export function useMemberAccountDraft(member?: Member) {
+  const client = useQueryClient();
+  const [reviewerChanges, setReviewerChanges] = useState<Record<string, boolean>>({});
+  const [accountForms, setAccountForms] = useState<Record<string, AccountForm | null>>({});
+  const setAccount = (
+    provider: string,
+    update: (current?: AccountForm | null) => AccountForm | null | undefined,
+  ) =>
+    setAccountForms((forms) => {
+      const form = update(forms[provider]);
+      return form === undefined ? forms : { ...forms, [provider]: form };
+    });
+  const reviewers = [
+    ...(member?.reviewers ?? []).filter((name) => reviewerChanges[name] !== false),
+    ...Object.keys(reviewerChanges).filter(
+      (name) => reviewerChanges[name] && !member?.reviewers.includes(name),
+    ),
+  ];
+
+  return {
+    reviewers,
+    toggleReviewer(name: string, on: boolean) {
+      setReviewerChanges((changes) => {
+        const next = { ...changes };
+        if (on === member?.reviewers.includes(name)) delete next[name];
+        else next[name] = on;
+        return next;
+      });
+    },
+    accountForms,
+    setAccount,
+    incomplete: Object.values(accountForms).some(
+      (form) => form && hasCredentialInput(form) && !credentialOf(form),
+    ),
+    reset() {
+      setReviewerChanges({});
+      setAccountForms({});
+    },
+    async save() {
+      if (!member || (!Object.keys(reviewerChanges).length && !Object.keys(accountForms).length))
+        return;
+      try {
+        for (const [name, on] of Object.entries(reviewerChanges)) {
+          await api.members.setReviewer(member.name, name, on);
+          setReviewerChanges((changes) => {
+            const remaining = { ...changes };
+            delete remaining[name];
+            return remaining;
+          });
+        }
+        for (const [provider, form] of Object.entries(accountForms)) {
+          if (form === null) {
+            await api.members.deleteAccount(member.name, provider);
+          } else {
+            const credential = credentialOf(form);
+            if (!credential) continue;
+            await api.members.setAccount(member.name, provider, credential);
+          }
+          setAccountForms((forms) => {
+            const remaining = { ...forms };
+            delete remaining[provider];
+            return remaining;
+          });
+        }
+      } finally {
+        await client.invalidateQueries({ queryKey: keys.members(), exact: true });
+      }
+    },
+  };
+}
+
+type AccountDraft = ReturnType<typeof useMemberAccountDraft>;
+
+export function MemberAccount({
+  member,
+  draft,
+  saving,
+}: {
+  member: Member;
+  draft: AccountDraft;
+  saving: boolean;
+}) {
   const t = useT();
   return (
     <Stack gap="lg">
-      <Text size="sm" c="var(--color-text-subtle)">
-        {t("member.savedAtOnce")}
-      </Text>
       <div>
         <Header order={4} title={t("member.reviewers")} />
-        <Reviewers member={member} />
+        <Reviewers member={member} draft={draft} disabled={saving} />
       </div>
       <div>
         <Header
@@ -52,7 +130,14 @@ export function MemberAccount({ member }: { member: Member }) {
         />
         <Stack gap="md">
           {PROVIDERS.map((p) => (
-            <AccountRow key={p.name} member={member} provider={p.name} label={p.label} />
+            <AccountRow
+              key={p.name}
+              member={member}
+              provider={p.name}
+              label={p.label}
+              draft={draft}
+              disabled={saving}
+            />
           ))}
         </Stack>
       </div>
@@ -70,8 +155,9 @@ export function AccountBadges({ member }: { member?: Member }) {
     const account = member?.accounts.find((a) => a.provider === p.name);
     return (
       account && (
-        <StateBadge key={p.name}>
-          {p.label} {account.login}
+        <StateBadge key={p.name} title={`${p.label} ${account.login}`}>
+          <span className="member-account-provider">{p.label} </span>
+          {account.login}
         </StateBadge>
       )
     );
@@ -110,7 +196,7 @@ export function OtherAccounts({ members }: { members: Member[] }) {
             </div>
             {editing === m.name && (
               <Card p="md" mt="sm" mb="sm" withBorder>
-                <MemberAccount member={m} />
+                <StandaloneMemberAccount member={m} />
               </Card>
             )}
           </div>
@@ -120,18 +206,36 @@ export function OtherAccounts({ members }: { members: Member[] }) {
   );
 }
 
-/** Who is asked to review every pull request the member opens: one at a time, as on a pull request. */
-function Reviewers({ member }: { member: Member }) {
+function StandaloneMemberAccount({ member }: { member: Member }) {
+  const t = useT();
+  const draft = useMemberAccountDraft(member);
+  const save = useMutation({ mutationFn: draft.save });
+  return (
+    <Stack>
+      <MemberAccount member={member} draft={draft} saving={save.isPending} />
+      <Group justify="flex-end">
+        {save.isError && <ErrorMessage title={t("account.saveError")} error={save.error} />}
+        <Button loading={save.isPending} disabled={draft.incomplete} onClick={() => save.mutate()}>
+          {t("account.save")}
+        </Button>
+      </Group>
+    </Stack>
+  );
+}
+
+function Reviewers({
+  member,
+  draft,
+  disabled,
+}: {
+  member: Member;
+  draft: AccountDraft;
+  disabled: boolean;
+}) {
   const t = useT();
   const people = usePeople();
-  const client = useQueryClient();
-  const toggle = useMutation({
-    mutationFn: ({ name, on }: { name: string; on: boolean }) =>
-      api.members.setReviewer(member.name, name, on),
-    onSettled: () => void client.invalidateQueries({ queryKey: keys.members(), exact: true }),
-  });
   const personLabel = usePersonLabel();
-  const names = member.reviewers.map((name) => personLabel(name, true)).join(", ");
+  const names = draft.reviewers.map((name) => personLabel(name)).join(", ");
   const label = personLabel(member.name);
   return (
     <Stack gap="sm">
@@ -142,15 +246,15 @@ function Reviewers({ member }: { member: Member }) {
         <PeopleToggle
           people={people}
           except={member.name}
-          shown={member.reviewers}
-          on={(name) => member.reviewers.includes(name)}
+          shown={draft.reviewers}
+          on={(name) => draft.reviewers.includes(name)}
           label={t("member.reviewersTrigger", {
             name: label,
             names: names || t("member.reviewersNobody"),
           })}
           help={t("member.reviewersHelp", { name: label })}
-          onToggle={(name, on) => toggle.mutate({ name, on })}
-          disabled={toggle.isPending}
+          onToggle={draft.toggleReviewer}
+          disabled={disabled}
           position="bottom-start"
         />
         {!names && (
@@ -159,7 +263,6 @@ function Reviewers({ member }: { member: Member }) {
           </Text>
         )}
       </Group>
-      {toggle.isError && <ErrorMessage error={toggle.error} />}
     </Stack>
   );
 }
@@ -183,39 +286,46 @@ function credentialOf(f: AccountForm): AccountCredential | null {
   return app.app_id && app.installation_id && app.private_key.trim() ? { app } : null;
 }
 
+function hasCredentialInput(f: AccountForm): boolean {
+  return f.kind === "token"
+    ? Boolean(f.token)
+    : Boolean(f.app_id || f.installation_id || f.private_key);
+}
+
 function AccountRow({
   member,
   provider,
   label,
+  draft,
+  disabled,
 }: {
   member: Member;
   provider: string;
   label: string;
+  draft: AccountDraft;
+  disabled: boolean;
 }) {
   const t = useT();
   const { ask, dialog } = useConfirmation();
-  const client = useQueryClient();
   const account = member.accounts.find((a) => a.provider === provider);
-  // The secrets live only in this form until they are sent; they are never shown again.
-  const empty: AccountForm = {
+  const pending = draft.accountForms[provider];
+  const [fileError, setFileError] = useState(false);
+  const fileRead = useRef(0);
+  useEffect(
+    () => () => {
+      fileRead.current += 1;
+    },
+    [],
+  );
+  // Inputs are retained only for the open edit session and cleared after a successful write.
+  const form = pending ?? {
     kind: account?.kind ?? "token",
     token: "",
     app_id: "",
     installation_id: "",
     private_key: "",
   };
-  const [form, setForm] = useState(empty);
-  const credential = credentialOf(form);
-  const settle = () => void client.invalidateQueries({ queryKey: keys.members() });
-  const set = useMutation({
-    mutationFn: (c: AccountCredential) => api.members.setAccount(member.name, provider, c),
-    onSuccess: () => setForm((f) => ({ ...empty, kind: f.kind })),
-    onSettled: settle,
-  });
-  const remove = useMutation({
-    mutationFn: () => api.members.deleteAccount(member.name, provider),
-    onSettled: settle,
-  });
+  const setForm = (next: AccountForm) => draft.setAccount(provider, () => next);
   const field = (k: keyof AccountForm) => (e: { currentTarget: { value: string } }) =>
     setForm({ ...form, [k]: e.currentTarget.value });
   return (
@@ -234,105 +344,123 @@ function AccountRow({
               size="compact-xs"
               variant="default"
               color="danger"
-              disabled={remove.isPending}
+              disabled={disabled}
               onClick={() =>
-                ask({
-                  label: t("account.remove"),
-                  message: t("account.confirmRemove", { host: label, login: account.login }),
-                  onConfirm: () => remove.mutate(),
-                  danger: true,
-                })
+                pending === null
+                  ? setForm(form)
+                  : ask({
+                      label: t("account.remove"),
+                      message: t("account.confirmRemove", { host: label, login: account.login }),
+                      onConfirm: () => draft.setAccount(provider, () => null),
+                      danger: true,
+                    })
               }
             >
-              {t("account.remove")}
+              {t(pending === null ? "account.undoRemove" : "account.remove")}
             </Button>
           </>
         ) : (
           <StateBadge>{t("account.none")}</StateBadge>
         )}
       </Group>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (credential) set.mutate(credential);
-        }}
-      >
-        <Stack gap="xs">
-          <SegmentedControl
-            aria-label={t("account.form", { host: label })}
-            value={form.kind}
-            onChange={(v) => setForm({ ...form, kind: v as AccountForm["kind"] })}
-            data={(["token", "app"] as const).map((k) => ({
-              value: k,
-              label: t(`account.kind.${k}`, { host: label }),
-            }))}
-            style={{ alignSelf: "flex-start" }}
-          />
-          {form.kind === "token" ? (
-            <PasswordInput
-              label={t(account ? "account.replaceToken" : "account.token", { host: label })}
-              autoComplete="off"
-              placeholder={account?.kind === "token" ? MASKED_SECRET : undefined}
-              value={form.token}
-              onChange={field("token")}
+      {pending === null ? (
+        <Text size="sm" c="dimmed">
+          {t("account.removeOnSave")}
+        </Text>
+      ) : (
+        <fieldset className="member-fields" disabled={disabled}>
+          <Stack gap="xs">
+            <SegmentedControl
+              aria-label={t("account.form", { host: label })}
+              value={form.kind}
+              onChange={(v) => setForm({ ...form, kind: v as AccountForm["kind"] })}
+              data={(["token", "app"] as const).map((k) => ({
+                value: k,
+                label: t(`account.kind.${k}`, { host: label }),
+              }))}
+              style={{ alignSelf: "flex-start" }}
             />
-          ) : (
-            <>
-              <Text size="xs" c="dimmed">
-                {t("account.appHelp", { host: label })}
-              </Text>
-              <Group grow gap="sm">
-                <TextInput
-                  label={t("account.appId")}
-                  autoComplete="off"
-                  value={form.app_id}
-                  onChange={field("app_id")}
-                />
-                <TextInput
-                  label={t("account.installationId")}
-                  autoComplete="off"
-                  value={form.installation_id}
-                  onChange={field("installation_id")}
-                />
-              </Group>
-              <Textarea
-                label={t("account.privateKey")}
+            {form.kind === "token" ? (
+              <PasswordInput
+                label={t(account ? "account.replaceToken" : "account.token", { host: label })}
                 autoComplete="off"
-                spellCheck={false}
-                rows={4}
-                styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
-                placeholder={account?.kind === "app" ? MASKED_SECRET : undefined}
-                value={form.private_key}
-                onChange={field("private_key")}
+                placeholder={account?.kind === "token" ? MASKED_SECRET : undefined}
+                value={form.token}
+                onChange={field("token")}
               />
-              <FileButton
-                accept=".pem,application/x-pem-file"
-                inputProps={{ "aria-label": t("account.privateKeyFile") }}
-                onChange={(f) =>
-                  void f?.text().then((private_key) => setForm((cur) => ({ ...cur, private_key })))
-                }
-              >
-                {(props) => (
-                  <Button
-                    {...props}
-                    size="xs"
-                    variant="default"
-                    style={{ alignSelf: "flex-start" }}
-                  >
-                    {t("account.privateKeyFile")}
-                  </Button>
-                )}
-              </FileButton>
-            </>
-          )}
-          <Group justify="flex-end">
-            <Button type="submit" variant="default" disabled={set.isPending || !credential}>
-              {t("account.save")}
-            </Button>
-          </Group>
-        </Stack>
-      </form>
-      {(set.isError || remove.isError) && <ErrorMessage error={set.error ?? remove.error} />}
+            ) : (
+              <>
+                <Text size="xs" c="dimmed">
+                  {t("account.appHelp", { host: label })}
+                </Text>
+                <Group grow gap="sm">
+                  <TextInput
+                    label={t("account.appId")}
+                    autoComplete="off"
+                    value={form.app_id}
+                    onChange={field("app_id")}
+                  />
+                  <TextInput
+                    label={t("account.installationId")}
+                    autoComplete="off"
+                    value={form.installation_id}
+                    onChange={field("installation_id")}
+                  />
+                </Group>
+                <Textarea
+                  label={t("account.privateKey")}
+                  autoComplete="off"
+                  spellCheck={false}
+                  rows={4}
+                  styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+                  placeholder={account?.kind === "app" ? MASKED_SECRET : undefined}
+                  value={form.private_key}
+                  onChange={field("private_key")}
+                />
+                <FileButton
+                  accept=".pem,application/x-pem-file"
+                  inputProps={{ "aria-label": t("account.privateKeyFile") }}
+                  onChange={(file) => {
+                    if (!file) return;
+                    setFileError(false);
+                    const read = ++fileRead.current;
+                    void file.text().then(
+                      (private_key) => {
+                        if (read !== fileRead.current) return;
+                        draft.setAccount(provider, (pending) => {
+                          if (pending === null) return;
+                          const latest = pending ?? form;
+                          if (latest.kind === "app") return { ...latest, private_key };
+                        });
+                      },
+                      () => {
+                        if (read === fileRead.current) setFileError(true);
+                      },
+                    );
+                  }}
+                >
+                  {(props) => (
+                    <Button
+                      {...props}
+                      size="xs"
+                      variant="default"
+                      style={{ alignSelf: "flex-start" }}
+                    >
+                      {t("account.privateKeyFile")}
+                    </Button>
+                  )}
+                </FileButton>
+                {fileError && <ErrorMessage message={t("account.privateKeyReadError")} />}
+              </>
+            )}
+            {hasCredentialInput(form) && !credentialOf(form) && (
+              <Text size="sm" c="var(--color-danger-text)">
+                {t("account.incomplete")}
+              </Text>
+            )}
+          </Stack>
+        </fieldset>
+      )}
     </Stack>
   );
 }
@@ -374,35 +502,39 @@ export function Tokens({ name }: { name: string }) {
       ) : (
         <Stack gap={6}>
           {tokens.data.items.map((tk) => (
-            <div className="setting-row" key={tk.id}>
-              <Text span size="sm" className="setting-row-name">
-                {tk.label || tk.id}{" "}
-                <Text span size="xs" c="dimmed">
-                  {t("token.created")} <Time value={tk.created_at} /> · {t("token.lastUsed")}{" "}
-                  {tk.last_used_at ? <Time value={tk.last_used_at} /> : "—"}
+            <div key={tk.id}>
+              <div className="setting-row">
+                <Text span size="sm" className="setting-row-name" title={tk.id}>
+                  {tk.label || t("token.unnamed")}{" "}
+                  <Text span size="xs" c="dimmed">
+                    {t("token.created")} <Time value={tk.created_at} /> · {t("token.lastUsed")}{" "}
+                    {tk.last_used_at ? <Time value={tk.last_used_at} /> : "—"}
+                  </Text>
                 </Text>
-              </Text>
-              <Button
-                size="xs"
-                variant="default"
-                color="danger"
-                disabled={revoke.isPending}
-                onClick={() =>
-                  ask({
-                    label: t("token.revoke"),
-                    message: t("token.confirmRevoke", { label: tk.label || tk.id }),
-                    onConfirm: () => revoke.mutate(tk.id),
-                    danger: true,
-                  })
-                }
-              >
-                {t("token.revoke")}
-              </Button>
+                <Button
+                  size="xs"
+                  variant="default"
+                  color="danger"
+                  disabled={revoke.isPending}
+                  onClick={() =>
+                    ask({
+                      label: t("token.revoke"),
+                      message: t("token.confirmRevoke", { label: tk.label || t("token.unnamed") }),
+                      onConfirm: () => revoke.mutate(tk.id),
+                      danger: true,
+                    })
+                  }
+                >
+                  {t("token.revoke")}
+                </Button>
+              </div>
+              {revoke.isError && revoke.variables === tk.id && (
+                <ErrorMessage title={t("token.revokeError")} error={revoke.error} />
+              )}
             </div>
           ))}
         </Stack>
       )}
-      {revoke.isError && <ErrorMessage error={revoke.error} />}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -421,7 +553,7 @@ export function Tokens({ name }: { name: string }) {
           </Button>
         </Group>
       </form>
-      {issue.isError && <ErrorMessage error={issue.error} />}
+      {issue.isError && <ErrorMessage title={t("token.issueError")} error={issue.error} />}
       {issued && (
         <div role="status">
           <InfoCallout title={t("token.showOnce")}>

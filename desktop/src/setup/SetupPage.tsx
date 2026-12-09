@@ -2,7 +2,9 @@ import { href as repositoryHref, type Route } from "../repository/router/routes"
 import { useT } from "../repository/i18n";
 import {
   ErrorMessage,
+  errorText,
   Loading,
+  MemberAvatar,
   Person,
   Refusal,
   StateBadge,
@@ -13,6 +15,7 @@ import {
   AccountBadges,
   MemberAccount,
   OtherAccounts,
+  useMemberAccountDraft,
 } from "../repository/views/settings/MemberAccount";
 import {
   RepositorySettingsPanel,
@@ -27,7 +30,6 @@ import { MASKED_SECRET_PLACEHOLDER } from "./secretInput";
 import { InfoCallout, RequiredLabel } from "../ui/formParts";
 import { ServerMachineBadge, useServerMachineLabel, useServerPathHint } from "../serverMachine";
 import {
-  Avatar,
   FileButton,
   ActionIcon,
   Accordion,
@@ -153,12 +155,7 @@ import {
   type ProviderOption,
   workspacePath,
 } from "../api/client";
-import {
-  cliAgentLabelFromConfig,
-  cliAgentNameFromConfig,
-  useMemberCliAgentLabel,
-  useCliAgentLastTurns,
-} from "../cliAgent";
+import { cliAgentNameFromConfig, useMemberCliAgentLabel, useCliAgentLastTurns } from "../cliAgent";
 import { CliAgentLastTurnDetails } from "./CliAgentLastTurnDetails";
 import { InferenceFailureNotice, useInferenceFailures } from "./InferenceFailureNotice";
 import { PROVIDER_UIS, useServiceProviders } from "./providers";
@@ -222,53 +219,22 @@ function MemberCliAgentBadge({ personId, enabled }: { personId: string; enabled:
     return null;
   }
   return (
-    <Badge variant="light" color="neutral" style={{ flexShrink: 0 }}>
+    <Badge variant="light" color="neutral" title={label}>
       {label}
     </Badge>
   );
 }
 
-/**
- * Whether this member's AI CLI slots can start on this device, resolved the
- * same way a turn is started. Shown only when something blocks a slot: the
- * reasons name the setting (a network mode the tool cannot enforce here, a
- * local path that does not exist), and the tooltip lists them per slot.
- */
-function MemberEnvironmentBadge({ personId, enabled }: { personId: string; enabled: boolean }) {
-  const { t } = useTranslation();
-  const machine = useServerMachineLabel();
-  const status = useQuery({
-    queryKey: ["agent-environment-status"],
-    queryFn: getAgentEnvironmentStatus,
-    enabled,
-  });
-  const slots = status.data?.members.find((m) => m.person_id === personId)?.slots ?? [];
-  const reasons = slots.flatMap((slot) =>
+function memberEnvironmentReasons(
+  status: AgentEnvironmentStatusResponse | undefined,
+  personId: string,
+): string[] {
+  const slots = status?.members.find((member) => member.person_id === personId)?.slots ?? [];
+  return slots.flatMap((slot) =>
     slot.problems.map(({ reason }) => (slots.length > 1 ? `${slot.slot}: ${reason}` : reason)),
   );
-  if (reasons.length === 0) {
-    return null;
-  }
-  return (
-    <Tooltip
-      label={
-        <Stack gap={2}>
-          {reasons.map((reason) => (
-            <Text key={reason} size="xs">
-              {reason}
-            </Text>
-          ))}
-        </Stack>
-      }
-      multiline
-      maw={420}
-    >
-      <Badge color="danger" variant="light" style={{ flexShrink: 0 }}>
-        {t("setup.members.blockedHere", { machine })}
-      </Badge>
-    </Tooltip>
-  );
 }
+
 const SPEAKING_STYLE_OPTIONS = ["friendly", "professional", "energetic"] as const;
 type SpeakingStylePreset = (typeof SPEAKING_STYLE_OPTIONS)[number];
 
@@ -758,7 +724,7 @@ export function SetupPage({
       )}
 
       <div
-        className={`setup-layout${!repositorySettings && activeSection === "environment" ? " setup-layout-environment" : ""}`}
+        className={`setup-layout${!repositorySettings && activeSection === "environment" ? " setup-layout-environment" : ""}${!repositorySettings && activeSection === "members" ? " setup-layout-members" : ""}`}
       >
         <SetupSectionNav
           active={repositorySettings ? null : activeSection}
@@ -2631,7 +2597,13 @@ function IntelligenceEditor({
               const tool = toolsByName[agentDef.name];
 
               return (
-                <Card key={slotKey} withBorder p="lg" id={`${editorId}-${slotKey}`}>
+                <Card
+                  key={slotKey}
+                  withBorder
+                  p="lg"
+                  id={`${editorId}-${slotKey}`}
+                  data-intelligence-anchor
+                >
                   <Stack gap="sm">
                     <Group align="flex-end" gap="xs" wrap="nowrap">
                       <SlotNameInput
@@ -2727,7 +2699,7 @@ function IntelligenceEditor({
           updateDraft((current) => ({ ...current, inherited }));
         }}
       />
-      <Card withBorder p="lg" id={providerCardsId}>
+      <Card withBorder p="lg" id={providerCardsId} data-intelligence-anchor>
         <Stack gap="sm">
           <Heading order={4}>{t("setup.intelligence.defaultProvider")}</Heading>
           <Text size="sm" c="dimmed">
@@ -2751,7 +2723,7 @@ function IntelligenceEditor({
           />
         </Stack>
       </Card>
-      <Card withBorder p="lg" id={cliCardsId}>
+      <Card withBorder p="lg" id={cliCardsId} data-intelligence-anchor>
         <Stack gap="sm">
           <Heading order={4}>{t("setup.intelligence.defaultCliAgent")}</Heading>
           <Text size="sm" c="dimmed">
@@ -2890,7 +2862,7 @@ function MembersSection({
   const [joiningPersonId, setJoiningPersonId] = useState<string | null>(null);
   const memberIntelligenceSaveRef = useRef<AdvancedSave | null>(null);
   const [advancedLoadFailed, setAdvancedLoadFailed] = useState(false);
-  const [advancedSaveFailed, setAdvancedSaveFailed] = useState(false);
+  const { ref: memberHeadingRef, height: memberHeadingHeight } = useElementSize<HTMLDivElement>();
   const emptyAddDefaultsAppliedRef = useRef(false);
   const [routineDefaultDismissed, setRoutineDefaultDismissed] = useState(false);
   const hasPersistedProject = Boolean(config?.project_file_exists);
@@ -2899,62 +2871,46 @@ function MembersSection({
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const isHumanMember = personType === "human";
 
-  // Effective AI CLI tool for the member (member override falls back to the team
-  // default automatically), shown as a badge on the avatar header row.
-  const cliAgentBadgeQuery = useQuery({
-    queryKey: ["intelligence-config", editingPersonId ?? "team"],
-    queryFn: () => getIntelligenceConfig(editingPersonId ?? undefined),
-    enabled: hasPersistedProject && !isHumanMember,
+  const [saveError, setSaveError] = useState<{ title: string; detail?: string } | null>(null);
+  const environmentStatus = useQuery({
+    queryKey: ["agent-environment-status"],
+    queryFn: getAgentEnvironmentStatus,
+    enabled: hasPersistedProject,
   });
-  const cliAgentLabel = useMemo(
-    () => cliAgentLabelFromConfig(cliAgentBadgeQuery.data, cliTools),
-    [cliAgentBadgeQuery.data, cliTools],
-  );
 
-  const getAvatarErrorMessage = (err: unknown, defaultMsg: string): string =>
-    err instanceof Error ? err.message : defaultMsg;
-
-  const handleAvatarUpload = async (file: File | null) => {
-    if (!file || !editingPersonId) return;
+  const changeAvatar = async (
+    operation: () => Promise<{ avatar_timestamp: number }>,
+    errorMessage: string,
+  ) => {
     setImportingAvatar(true);
     setAvatarError(null);
     try {
-      const result = await uploadMemberAvatar(editingPersonId, file);
+      const result = await operation();
       setAvatarTimestamp(result.avatar_timestamp);
-      notifications.show({
-        color: "success",
-        title: t("setup.members.avatar.uploadSuccessTitle", "Success"),
-        message: t("setup.members.avatar.uploadSuccess", "Avatar uploaded successfully."),
-      });
-      // The code host shows the same picture.
       void queryClient.invalidateQueries({ queryKey: hostKeys.members(), exact: true });
       await queryClient.invalidateQueries({ queryKey: ["team"] });
-    } catch (err) {
-      setAvatarError(getAvatarErrorMessage(err, "Failed to upload avatar"));
+    } catch (error) {
+      setAvatarError(error instanceof ApiRequestError ? error.message : errorMessage);
     } finally {
       setImportingAvatar(false);
     }
   };
 
-  const handleImportAvatar = async (provider: ProviderOption) => {
-    if (!editingPersonId) return;
-    setImportingAvatar(true);
-    setAvatarError(null);
-    try {
-      const result = await importAvatarFromProvider(editingPersonId, provider.name);
-      setAvatarTimestamp(result.avatar_timestamp);
-      notifications.show({
-        color: "success",
-        title: t("setup.members.avatar.importSuccessTitle", "Success"),
-        message: t("setup.members.avatar.importSuccess", { provider: provider.title }),
-      });
-      // The code host shows the same picture.
-      void queryClient.invalidateQueries({ queryKey: hostKeys.members(), exact: true });
-      await queryClient.invalidateQueries({ queryKey: ["team"] });
-    } catch (err) {
-      setAvatarError(getAvatarErrorMessage(err, "Failed to import avatar"));
-    } finally {
-      setImportingAvatar(false);
+  const handleAvatarUpload = (file: File | null) => {
+    if (file && editingPersonId) {
+      void changeAvatar(
+        () => uploadMemberAvatar(editingPersonId, file),
+        t("setup.members.avatar.uploadError"),
+      );
+    }
+  };
+
+  const handleImportAvatar = (provider: ProviderOption) => {
+    if (editingPersonId) {
+      void changeAvatar(
+        () => importAvatarFromProvider(editingPersonId, provider.name),
+        t("setup.members.avatar.importError", { provider: provider.title }),
+      );
     }
   };
 
@@ -3033,11 +2989,10 @@ function MembersSection({
         )
         .map((member) => ({
           value: member.person_id,
-          label: `${member.name} (${member.person_id})`,
+          label: member.name || t("setup.members.unnamed"),
         })),
-    [defaultPersonId, members],
+    [defaultPersonId, members, t],
   );
-  const formVisible = mode !== "idle" || displayedMembers.length === 0;
   const formMode = mode === "edit" ? "edit" : "add";
   // The code host's member each team member acts as, as `member::native::public`
   // maps them: an agent by its ID, a human as the owner.
@@ -3052,9 +3007,9 @@ function MembersSection({
   const otherHostMembers = (hostMembers.data?.items ?? []).filter(
     (host) => host.kind !== "runner" && !teamHostMembers.has(host),
   );
-  const editedHostMember = hostMemberOf(
-    members.find((member) => formMode === "edit" && member.person_id === editingPersonId),
-  );
+  const editedMember = members.find((member) => member.person_id === editingPersonId);
+  const editedHostMember = editedMember && hostMemberOf(editedMember);
+  const hostDraft = useMemberAccountDraft(editedHostMember);
   // The member form is reused across members, so the app registration panels
   // would carry one member's edited name and started registration over to the
   // next. They reset their own state whenever this edit-session identity
@@ -3131,6 +3086,7 @@ function MembersSection({
     setPersonType("agent");
     setIsActive(true);
     showTab(initialTab ?? "basic");
+    setOpenedTabs(new Set([initialTab ?? "basic"]));
   };
 
   const fillFormFromMember = (member: MemberConfig) => {
@@ -3340,6 +3296,7 @@ function MembersSection({
   // it, so the form stays on its member until then.
   const memberFormBusy =
     savingMember ||
+    importingAvatar ||
     memberConfigMutation.isPending ||
     joinMemberMutation.isPending ||
     deleteMemberMutation.isPending;
@@ -3477,6 +3434,10 @@ function MembersSection({
       messages: [memberErrors.chatChannels].filter(Boolean),
     },
     { tab: t("setup.members.tabs.patrol"), messages: patrolMessages },
+    {
+      tab: repoT("member.tab"),
+      messages: hostDraft.incomplete ? [repoT("account.incomplete")] : [],
+    },
     ...accountTabs.map((provider) => ({
       tab: provider.title,
       // Empty provider messages still block saving while the panel explains a transient state.
@@ -3639,66 +3600,68 @@ function MembersSection({
   };
 
   const handleSaveMember = async () => {
-    if (!canSubmit || memberChanged || memberLoading) {
-      return;
-    }
-    if (memberIntelligenceSaveRef.current && !memberIntelligenceSaveRef.current.valid) {
-      notifyInvalidAdvancedSave(t);
+    if (!canSubmit || memberChanged || memberLoading || memberFormBusy) return;
+
+    setSaveError(null);
+    if (memberIntelligenceSaveRef.current?.valid === false) {
+      setSaveError({ title: t("setup.invalidSave.title"), detail: t("setup.invalidSave.body") });
       return;
     }
     const saveAdvanced = memberIntelligenceSaveRef.current?.save;
-    setAdvancedSaveFailed(false);
     setSavingMember(true);
     const request = buildMemberRequest();
-    let memberWritten = false;
+    let stage: "member" | "intelligence" | "host" = "member";
     try {
-      if (formMode === "edit" && editingPersonId) {
-        if (!memberRead) return;
+      if (formMode === "edit" && editingPersonId && memberRead) {
         await updateMemberMutation.mutateAsync({
           originalPersonId: editingPersonId,
           body: composedRequest(request, memberRead),
         });
-        memberWritten = true;
-        if (!isHumanMember) {
-          await saveAdvanced?.();
-        }
-        return;
+        stage = "intelligence";
+        if (!isHumanMember) await saveAdvanced?.();
+        stage = "host";
+        await hostDraft.save();
+      } else {
+        await addMemberMutation.mutateAsync(
+          joiningPersonId && memberRead ? composedRequest(request, memberRead) : request,
+        );
       }
-      // An existing member is added as its identity was read, so an edit
-      // made to it meanwhile, here or elsewhere, is not replaced.
-      await addMemberMutation.mutateAsync(
-        joiningPersonId && memberRead ? composedRequest(request, memberRead) : request,
-      );
-      memberWritten = true;
     } catch (error) {
-      if (isStaleConfigSave(error) && editingPersonId) {
-        // Reload the member rather than resend this form: the input it holds
-        // is what would have overwritten the change that arrived.
+      if (stage !== "host" && isStaleConfigSave(error) && editingPersonId) {
         memberConfigMutation.mutate(editingPersonId);
-        notifications.show({
-          color: "warning",
-          title: t("setup.staleSave.title"),
-          message: t("setup.staleSave.body"),
+        setSaveError({ title: t("setup.staleSave.title"), detail: t("setup.staleSave.body") });
+      } else if (stage !== "host" && isBusyConfigSave(error)) {
+        setSaveError({ title: t("setup.busySave.title"), detail: t("setup.busySave.body") });
+      } else if (stage === "intelligence") {
+        setSaveError({ title: t("setup.intelligence.saveAdvancedError") });
+      } else {
+        setSaveError({
+          title: t(formMode === "edit" ? "setup.members.updateError" : "setup.members.addError"),
+          detail:
+            stage === "host"
+              ? errorText(error, repoT)
+              : error instanceof ApiRequestError
+                ? error.message
+                : undefined,
         });
-        return;
       }
-      if (isBusyConfigSave(error)) {
-        notifications.show({
-          color: "warning",
-          title: t("setup.busySave.title"),
-          message: t("setup.busySave.body"),
-        });
-        return;
-      }
-      if (memberWritten) setAdvancedSaveFailed(true);
     } finally {
       setSavingMember(false);
     }
   };
 
-  const startAddMode = () => {
-    setAdvancedSaveFailed(false);
+  const resetMemberOperations = () => {
     memberDiagnosticsMutation.reset();
+    memberConfigMutation.reset();
+    deleteMemberMutation.reset();
+    joinMemberMutation.reset();
+    hostDraft.reset();
+    setAvatarError(null);
+    setSaveError(null);
+  };
+
+  const startAddMode = () => {
+    resetMemberOperations();
     setMode("add");
     setEditingPersonId(null);
     setJoiningPersonId(null);
@@ -3707,172 +3670,158 @@ function MembersSection({
   };
 
   const startEditMode = (memberId: string) => {
-    setAdvancedSaveFailed(false);
-    memberDiagnosticsMutation.reset();
+    resetMemberOperations();
     setJoiningPersonId(null);
-    setAccounts({});
     setMemberRead(null);
+    clearForm();
+    if (memberId === editingPersonId) {
+      setEditingPersonId(null);
+      setMode("idle");
+      return;
+    }
     setEditingPersonId(memberId);
     setMode("edit");
-    showTab(initialTab ?? "basic");
     void queryClient.invalidateQueries({ queryKey: memberConfigKey(memberId) });
   };
 
-  const handleDeleteMember = async () => {
-    if (!editingPersonId || !deleteConfirm) {
-      return;
-    }
-    await deleteMemberMutation.mutateAsync({
-      targetPersonId: editingPersonId,
-      everywhere: deleteConfirm === "identity",
-    });
-    setDeleteConfirm(null);
+  const handleDeleteMember = () => {
+    if (!editingPersonId || !deleteConfirm) return;
+    deleteMemberMutation.mutate(
+      { targetPersonId: editingPersonId, everywhere: deleteConfirm === "identity" },
+      { onSuccess: () => setDeleteConfirm(null) },
+    );
   };
 
-  return (
+  const renderMemberOption = ({ option }: { option: { label: string; value: string } }) => (
+    <Stack gap={0}>
+      <Text size="sm">{option.label}</Text>
+      <Text size="xs" c="dimmed">
+        {option.value}
+      </Text>
+    </Stack>
+  );
+
+  const newMemberButton = (
+    <Button
+      size="xs"
+      variant="default"
+      leftSection={<Plus size={14} />}
+      disabled={memberFormBusy}
+      onClick={startAddMode}
+    >
+      {t("setup.members.newButton")}
+    </Button>
+  );
+  const memberLabel = editedMember?.name || t("setup.members.unnamed");
+  const environmentReasons = editingPersonId
+    ? memberEnvironmentReasons(environmentStatus.data, editingPersonId)
+    : [];
+  const memberEditor = (
     <Card
       withBorder
-      radius="md"
-      p="lg"
-      className={activeTab === "intelligence" ? "intelligence-settings" : undefined}
+      p="md"
+      mt="xs"
+      mb="sm"
+      className="member-editor"
+      style={
+        memberHeadingHeight
+          ? { "--intelligence-heading-height": `${memberHeadingHeight}px` }
+          : undefined
+      }
     >
-      <Modal
-        opened={deleteConfirm !== null}
-        onClose={() => setDeleteConfirm(null)}
-        title={
-          deleteConfirm === "identity"
-            ? t("setup.members.deleteConfirmTitle")
-            : t("setup.members.removeConfirmTitle")
-        }
-        centered
-      >
-        <Stack>
-          <Text size="sm">
-            {t(
-              deleteConfirm === "identity"
-                ? "setup.members.deleteConfirmBody"
-                : "setup.members.removeConfirmBody",
-              { name: personName || editingPersonId || "" },
-            )}
-          </Text>
-          <Group justify="flex-end">
-            <Button variant="default" onClick={() => setDeleteConfirm(null)}>
-              {t("setup.members.cancelButton")}
-            </Button>
-            <Button
-              color="danger"
-              loading={deleteMemberMutation.isPending}
-              onClick={() => void handleDeleteMember()}
-            >
-              {deleteConfirm === "identity"
-                ? t("setup.members.deleteButton")
-                : t("setup.members.removeButton")}
-            </Button>
-          </Group>
-        </Stack>
-      </Modal>
-      <PanelHeader title={t("setup.members.title")} subtitle={t("setup.members.subtitle")} />
-      <Stack mt="md">
-        {!hasActiveMember ? (
-          <InfoCallout title={t("setup.members.requiredTitle")}>
-            {t("setup.members.requiredBody")}
-          </InfoCallout>
-        ) : null}
-        {displayedMembers.length > 0 ? (
-          <Stack gap={6} role="list" aria-label={t("setup.members.title")}>
-            {displayedMembers.map((member) => (
-              <Group key={member.person_id} role="listitem" justify="space-between" gap="xs">
-                <Group gap="xs" align="center">
-                  <Person
-                    name={member.person_id}
-                    displayName={member.name}
-                    avatarUrl={memberAvatarUrl(member.person_id, avatarTimestamp)}
-                    kind={member.person_type === "agent" ? "agent" : undefined}
-                    size={26}
-                  />
-                  <AccountBadges member={hostMemberOf(member)} />
-                  {member.person_type !== "human" ? (
-                    <MemberEnvironmentBadge
-                      personId={member.person_id}
-                      enabled={hasPersistedProject}
-                    />
-                  ) : null}
-                </Group>
-                <Group gap="xs" wrap="nowrap" ml="auto">
-                  <Group w={72} justify="flex-end" gap="xs" wrap="nowrap">
-                    {member.person_id === defaultPersonId ? (
-                      <StateBadge>{t("setup.members.defaultPersonBadge")}</StateBadge>
-                    ) : null}
-                  </Group>
-                  <Group w={160} justify="flex-end" gap="xs" wrap="nowrap">
-                    {member.person_type === "human" ? (
-                      <Badge color="neutral" variant="light" style={{ flexShrink: 0 }}>
-                        {t("setup.members.memberHuman")}
-                      </Badge>
-                    ) : (
-                      <MemberCliAgentBadge
-                        personId={member.person_id}
-                        enabled={hasPersistedProject}
-                      />
-                    )}
-                  </Group>
-                  <Group w={56} justify="flex-end" gap="xs" wrap="nowrap">
-                    {member.person_type !== "human" && (
-                      <StateBadge>
-                        {member.is_active
-                          ? t("setup.members.memberActive")
-                          : t("setup.members.memberInactive")}
-                      </StateBadge>
-                    )}
-                  </Group>
-                  <Button
-                    size="xs"
-                    variant="default"
-                    disabled={memberFormBusy}
-                    onClick={() => startEditMode(member.person_id)}
-                  >
-                    {t("setup.members.editButton")}
-                  </Button>
-                </Group>
-              </Group>
-            ))}
-          </Stack>
-        ) : null}
-        {defaultPersonOptions.length > 1 ? (
-          <Select
-            label={t("setup.members.defaultPersonLabel")}
-            description={t("setup.members.defaultPersonDescription")}
-            placeholder={t("setup.members.defaultPersonPlaceholder")}
-            data={defaultPersonOptions}
-            value={defaultPersonId || null}
-            disabled={defaultPersonMutation.isPending}
-            onChange={(value) => value && defaultPersonMutation.mutate(value)}
-            maw={360}
+      <Stack gap="md">
+        <Stack ref={memberHeadingRef} className="setting-editor-header" gap="xs">
+          <Header
+            order={4}
+            grow
+            lead={
+              formMode === "edit" && (
+                <MemberAvatar
+                  name={editedMember?.name ?? ""}
+                  kind={editedMember?.person_type === "agent" ? "agent" : undefined}
+                  avatarUrl={
+                    editingPersonId ? memberAvatarUrl(editingPersonId, avatarTimestamp) : null
+                  }
+                  size={32}
+                  decorative
+                />
+              )
+            }
+            title={formMode === "edit" ? memberLabel : t("setup.members.addTitle")}
+            action={
+              <Button
+                size="xs"
+                variant="filled"
+                loading={savingMember}
+                disabled={!canSubmit || memberChanged || memberLoading || memberFormBusy}
+                aria-describedby={
+                  [
+                    ...(memberChanged ? [changedSaveHintId] : []),
+                    ...(validationGroups.length > 0 ? [validationSummaryId] : []),
+                  ].join(" ") || undefined
+                }
+                onClick={() => void handleSaveMember()}
+              >
+                {t(formMode === "edit" ? "setup.members.saveButton" : "setup.members.addButton")}
+              </Button>
+            }
           />
-        ) : null}
-        {displayedMembers.length > 0 ? (
-          <Group justify="space-between">
-            {mode === "edit" && editingPersonId ? (
-              <StateBadge>{t("setup.members.editingBadge", { id: editingPersonId })}</StateBadge>
-            ) : (
-              <span />
+          {advancedLoadFailed && <Refusal>{t("setup.intelligence.loadAdvancedError")}</Refusal>}
+          {saveError && (
+            <Alert color="danger" title={saveError.title}>
+              {saveError.detail}
+            </Alert>
+          )}
+          <div className="member-validation">
+            {validationGroups.length > 0 && (
+              <Alert
+                id={validationSummaryId}
+                role="note"
+                color="danger"
+                title={t("setup.members.validationSummary")}
+              >
+                {validationGroups.map((group, index) => (
+                  <Text key={index} size="sm">
+                    {group.tab}: {group.messages.join(" ")}
+                  </Text>
+                ))}
+              </Alert>
             )}
-            <Button variant="default" disabled={memberFormBusy} onClick={startAddMode}>
-              {t("setup.members.newButton")}
-            </Button>
-          </Group>
-        ) : null}
-        {formVisible ? (
+            {memberChanged && (
+              <Text id={changedSaveHintId} size="sm" c="dimmed">
+                {t("setup.members.changedSaveHint")}
+              </Text>
+            )}
+          </div>
+        </Stack>
+        {!memberRead &&
+        formMode === "edit" &&
+        (memberConfigMutation.error || currentMember.error) ? (
+          <ErrorMessage
+            title={t("setup.members.loadError")}
+            error={memberConfigMutation.error ?? currentMember.error}
+          />
+        ) : formMode === "edit" && !memberRead ? (
+          <Loading />
+        ) : (
           <>
-            <Divider />
-            <Header
-              order={4}
-              grow
-              title={t(formMode === "edit" ? "setup.members.editTitle" : "setup.members.addTitle")}
-            />
-            <Text size="sm" c="dimmed">
+            <Text size="xs" c="dimmed">
               {t("setup.members.scopeHint")}
             </Text>
+            {environmentReasons.length > 0 && (
+              <Stack gap="xxs">
+                <Text size="sm" c="var(--color-danger-text)">
+                  {t("setup.members.blockedHere", { machine })}
+                </Text>
+                <Box component="ul" m={0} pl="md">
+                  {environmentReasons.map((reason, index) => (
+                    <Text component="li" size="sm" key={index}>
+                      {reason}
+                    </Text>
+                  ))}
+                </Box>
+              </Stack>
+            )}
             {formMode === "add" && joinableIdentities.length > 0 ? (
               <Select
                 label={t("setup.members.joinLabel")}
@@ -3880,11 +3829,13 @@ function MembersSection({
                 placeholder={t("setup.members.joinPlaceholder")}
                 data={joinableIdentities.map((identity) => ({
                   value: identity.person_id,
-                  label: `${identity.name} (${identity.person_id})`,
+                  label: identity.name || t("setup.members.unnamed"),
                 }))}
+                renderOption={renderMemberOption}
                 value={joiningPersonId}
                 disabled={memberFormBusy}
                 onChange={(value) => (value ? joinMemberMutation.mutate(value) : startAddMode())}
+                error={joinMemberMutation.error ? t("setup.members.loadError") : undefined}
                 clearable
                 maw={360}
               />
@@ -3915,180 +3866,10 @@ function MembersSection({
                 </Stack>
               </Alert>
             ) : null}
-            {/* Only the shown panel is mounted, except the ones whose editors
-                keep unsaved state of their own (AI settings, the providers'
-                accounts with their app registrations, the code host's account with
-                a token shown once), which stay mounted once opened. They are
-                hidden with display:none rather than Mantine's default
-                <Activity>: a hidden Activity runs effect cleanups, and the AI
-                settings editor would withdraw the save it registers with the
-                Save button below. */}
-            <Tabs
-              value={activeTab}
-              onChange={showTab}
-              keepMounted={false}
-              keepMountedMode="display-none"
-            >
-              <Tabs.List>
-                <Tabs.Tab
-                  value="basic"
-                  rightSection={
-                    basicTabHasError ? (
-                      <TabErrorIcon label={t("setup.members.tabHasError")} />
-                    ) : null
-                  }
-                >
-                  {t("setup.members.tabs.basic")}
-                </Tabs.Tab>
-                {!isHumanMember ? (
-                  <Tabs.Tab value="intelligence">{t("setup.members.tabs.intelligence")}</Tabs.Tab>
-                ) : null}
-                {!isHumanMember ? (
-                  <Tabs.Tab
-                    value="patrol"
-                    rightSection={
-                      patrolMessages.length > 0 ? (
-                        <TabErrorIcon label={t("setup.members.tabHasError")} />
-                      ) : null
-                    }
-                  >
-                    {t("setup.members.tabs.patrol")}
-                  </Tabs.Tab>
-                ) : null}
-                {chatChannelsTab ? (
-                  <Tabs.Tab
-                    value="chat"
-                    rightSection={
-                      memberErrors.chatChannels ? (
-                        <TabErrorIcon label={t("setup.members.tabHasError")} />
-                      ) : null
-                    }
-                  >
-                    {t("setup.integrations.chat")}
-                  </Tabs.Tab>
-                ) : null}
-                {accountTabs.map((provider) => (
-                  <Tabs.Tab
-                    key={provider.name}
-                    value={provider.name}
-                    rightSection={
-                      Object.keys(accountErrors[provider.name] ?? {}).length > 0 ||
-                      (provider.name === chatProvider && memberErrors.chatChannels) ? (
-                        <TabErrorIcon label={t("setup.members.tabHasError")} />
-                      ) : null
-                    }
-                  >
-                    {provider.title}
-                  </Tabs.Tab>
-                ))}
-                {codeHost ? <Tabs.Tab value="review">{repoT("member.tab")}</Tabs.Tab> : null}
-                {!isHumanMember ? (
-                  <Tabs.Tab value="diagnostics">{t("setup.members.tabs.diagnostics")}</Tabs.Tab>
-                ) : null}
-              </Tabs.List>
-
-              <Tabs.Panel value="basic" pt="md">
-                <Stack>
-                  <Group align="stretch" gap="md" mb="sm">
-                    <Tooltip
-                      label={t(
-                        "setup.members.avatar.addFirstTooltip",
-                        "You can set the avatar after adding the member.",
-                      )}
-                      disabled={!!editingPersonId}
-                      position="top"
-                      withArrow
-                    >
-                      <Avatar
-                        src={
-                          editingPersonId
-                            ? memberAvatarUrl(editingPersonId, avatarTimestamp)
-                            : undefined
-                        }
-                        size="xl"
-                        radius="md"
-                        color={isHumanMember ? "neutral" : "brand"}
-                      >
-                        {personName ? personName.substring(0, 2).toUpperCase() : "MB"}
-                      </Avatar>
-                    </Tooltip>
-                    <Stack gap="xs" justify="space-between" style={{ flex: 1, minWidth: 0 }}>
-                      <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
-                        <Text size="sm" fw={500}>
-                          {personName || "—"} ({personId || "—"})
-                        </Text>
-                        {personType === "human" ? (
-                          <Badge color="neutral" variant="light" style={{ flexShrink: 0 }}>
-                            {t("setup.members.memberHuman")}
-                          </Badge>
-                        ) : (
-                          cliAgentLabel && (
-                            <Badge variant="light" color="neutral" style={{ flexShrink: 0 }}>
-                              {cliAgentLabel}
-                            </Badge>
-                          )
-                        )}
-                      </Group>
-                      <Stack gap="xs">
-                        <Group gap="xs">
-                          <FileButton
-                            onChange={handleAvatarUpload}
-                            accept="image/*"
-                            disabled={!editingPersonId}
-                          >
-                            {(props) => (
-                              <Button
-                                {...props}
-                                size="xs"
-                                variant="default"
-                                loading={importingAvatar}
-                                disabled={!editingPersonId}
-                              >
-                                {t("setup.members.avatar.upload", "Upload File")}
-                              </Button>
-                            )}
-                          </FileButton>
-
-                          {serviceProviders
-                            .filter(
-                              (provider) => provider.avatar && usedProviders.has(provider.name),
-                            )
-                            .map((provider) => (
-                              <Button
-                                key={provider.name}
-                                size="xs"
-                                variant="default"
-                                onClick={() => void handleImportAvatar(provider)}
-                                loading={importingAvatar}
-                                disabled={!editingPersonId}
-                              >
-                                {t("setup.members.avatar.importFrom", { provider: provider.title })}
-                              </Button>
-                            ))}
-                        </Group>
-                        {avatarError && (
-                          <Text size="xs" c="var(--color-danger-text)">
-                            {avatarError}
-                          </Text>
-                        )}
-                      </Stack>
-                    </Stack>
-                  </Group>
-                  <TextInput
-                    label={<RequiredLabel text={t("setup.members.personId")} />}
-                    aria-label={t("setup.members.personId")}
-                    aria-required
-                    value={personId}
-                    onChange={(event) => setPersonId(event.currentTarget.value)}
-                    // Other workspaces know this identity by its stable ID.
-                    disabled={formMode === "edit" || joiningPersonId !== null}
-                    description={
-                      formMode === "edit" || joiningPersonId !== null
-                        ? t("setup.members.personIdFixed", { machine })
-                        : undefined
-                    }
-                    error={memberErrors.personId}
-                  />
+            <fieldset className="member-fields" disabled={savingMember}>
+              <Group gap="md" align="flex-end">
+                <Box flex={1} miw={180}>
+                  {" "}
                   <TextInput
                     label={<RequiredLabel text={t("setup.members.personName")} />}
                     aria-label={t("setup.members.personName")}
@@ -4097,454 +3878,695 @@ function MembersSection({
                     onChange={(event) => setPersonName(event.currentTarget.value)}
                     error={memberErrors.personName}
                   />
-                  <TextInput
-                    label={t("setup.members.gitEmail")}
-                    value={gitEmail}
-                    onChange={(event) => setGitEmail(event.currentTarget.value)}
-                  />
-                  <Select
-                    label={<RequiredLabel text={t("setup.members.type")} />}
-                    aria-label={t("setup.members.type")}
-                    aria-required
-                    description={t("setup.members.memberTypeHint")}
-                    data={MEMBER_TYPE_OPTIONS.map((option) => ({
-                      value: option,
-                      label: t(`setup.members.memberTypeOptions.${option}`),
-                    }))}
-                    value={personType}
-                    onChange={(value) => {
-                      const nextType = value === "human" ? "human" : "agent";
-                      setPersonType(nextType);
-                      if (nextType === "human") {
-                        setIsActive(false);
-                      }
-                    }}
-                  />
-                  <MultiSelect
-                    label={<RequiredLabel text={t("setup.members.roles")} />}
-                    aria-label={t("setup.members.roles")}
-                    aria-required
-                    placeholder={t("setup.members.rolesPlaceholder")}
-                    data={roleOptions}
-                    value={roles}
-                    onChange={setRoles}
-                    searchable
-                    clearable
-                    nothingFoundMessage={t("setup.members.rolesEmpty")}
-                    error={
-                      rolesQuery.error ? t("setup.members.rolesLoadError") : memberErrors.roles
+                </Box>{" "}
+                <Switch
+                  label={t("setup.members.activeSwitch")}
+                  description={
+                    personType === "human" ? t("setup.members.activeHumanHint") : undefined
+                  }
+                  checked={effectiveIsActive}
+                  disabled={personType === "human"}
+                  onChange={(event) => setIsActive(event.currentTarget.checked)}
+                />
+              </Group>
+            </fieldset>
+            {/* Only the shown panel is mounted, except the ones whose editors
+                keep unsaved state of their own (AI settings, the providers'
+                accounts with their app registrations, the code host's account with
+                a token shown once), which stay mounted once opened. They are
+                hidden with display:none rather than Mantine's default
+                <Activity>: a hidden Activity runs effect cleanups, and the AI
+                settings editor would withdraw the save it registers with the
+                Save button below. */}
+            <fieldset className="member-fields" disabled={savingMember}>
+              <Tabs
+                value={activeTab}
+                onChange={showTab}
+                keepMounted={false}
+                keepMountedMode="display-none"
+              >
+                <Tabs.List>
+                  <Tabs.Tab
+                    value="basic"
+                    rightSection={
+                      basicTabHasError ? (
+                        <TabErrorIcon label={t("setup.members.tabHasError")} />
+                      ) : null
                     }
-                    renderOption={({ option }) => {
-                      const summary = roleSummaries[option.value];
-                      return (
-                        <Stack gap={2}>
-                          <Text size="sm">{option.label}</Text>
-                          {summary ? (
-                            <Text size="xs" c="dimmed">
-                              {summary}
-                            </Text>
-                          ) : null}
-                        </Stack>
-                      );
-                    }}
-                  />
+                  >
+                    {t("setup.members.tabs.basic")}
+                  </Tabs.Tab>
                   {!isHumanMember ? (
-                    <>
-                      <SegmentedControl
-                        fullWidth
-                        data={SPEAKING_STYLE_OPTIONS.map((value) => ({
-                          value,
-                          label: t(`setup.members.speakingStyleOptions.${value}`),
-                        }))}
-                        value={speakingStylePreset}
-                        onChange={(value) => {
-                          const preset = (value as SpeakingStylePreset) ?? "energetic";
-                          setSpeakingStylePreset(preset);
-                          applyPresetFields(preset);
-                        }}
-                      />
-                      <Group justify="flex-end" mt={-4}>
-                        <Button
-                          size="xs"
-                          variant="default"
-                          leftSection={<Eraser size={14} />}
-                          onClick={clearPresetFields}
-                        >
-                          {t("setup.members.clearDefaults")}
-                        </Button>
-                      </Group>
-                      <TagsInput
-                        label={
-                          <DefaultableLabel
-                            text={t("setup.members.characterTraits")}
-                            tooltip={t("setup.members.applyDefaultTooltip")}
-                            onApply={() => setCharacterTraits(activePresetSample.traits)}
-                            required
-                          />
-                        }
-                        aria-required
-                        value={characterTraits}
-                        onChange={setCharacterTraits}
-                        placeholder={activePresetSample.traits.join(", ")}
-                        error={memberErrors.characterTraits}
-                      />
-                      <TagsInput
-                        label={
-                          <DefaultableLabel
-                            text={t("setup.members.characterInterests")}
-                            tooltip={t("setup.members.applyDefaultTooltip")}
-                            onApply={() => setCharacterInterests(activePresetSample.interests)}
-                            required
-                          />
-                        }
-                        aria-required
-                        value={characterInterests}
-                        onChange={setCharacterInterests}
-                        placeholder={activePresetSample.interests.join(", ")}
-                        error={memberErrors.characterInterests}
-                      />
-                      <Textarea
-                        label={
-                          <DefaultableLabel
-                            text={t("setup.members.speakingStyle")}
-                            tooltip={t("setup.members.applyDefaultTooltip")}
-                            onApply={() =>
-                              setSpeakingStyle(
-                                speakingStyleTemplates[speakingStylePreset || "energetic"],
-                              )
-                            }
-                            required
-                          />
-                        }
-                        aria-required
-                        autosize
-                        minRows={3}
-                        value={speakingStyle}
-                        onChange={(event) => setSpeakingStyle(event.currentTarget.value)}
-                        placeholder={speakingStyleTemplates[speakingStylePreset || "energetic"]}
-                        error={memberErrors.speakingStyle}
-                      />
-                      <TextInput
-                        label={
-                          <DefaultableLabel
-                            text={t("setup.members.characterArchetype")}
-                            tooltip={t("setup.members.applyDefaultTooltip")}
-                            onApply={() => setCharacterArchetype(activePresetSample.archetype)}
-                            required
-                          />
-                        }
-                        aria-required
-                        value={characterArchetype}
-                        onChange={(event) => setCharacterArchetype(event.currentTarget.value)}
-                        description={t("setup.members.characterArchetypeHint")}
-                        placeholder={activePresetSample.archetype}
-                        error={memberErrors.characterArchetype}
-                      />
-                      <Textarea
-                        label={
-                          <DefaultableLabel
-                            text={t("setup.members.characterJoinWhen")}
-                            tooltip={t("setup.members.applyDefaultTooltip")}
-                            onApply={() =>
-                              setCharacterJoinWhenText(activePresetSample.joinWhen.join("\n"))
-                            }
-                            required
-                          />
-                        }
-                        aria-required
-                        autosize
-                        minRows={3}
-                        value={characterJoinWhenText}
-                        onChange={(event) => setCharacterJoinWhenText(event.currentTarget.value)}
-                        description={t("setup.members.characterListHint")}
-                        placeholder={activePresetSample.joinWhen.join("\n")}
-                        error={memberErrors.characterJoinWhenText}
-                      />
-                      <Textarea
-                        label={
-                          <DefaultableLabel
-                            text={t("setup.members.characterAvoidWhen")}
-                            tooltip={t("setup.members.applyDefaultTooltip")}
-                            onApply={() =>
-                              setCharacterAvoidWhenText(activePresetSample.avoidWhen.join("\n"))
-                            }
-                            required
-                          />
-                        }
-                        aria-required
-                        autosize
-                        minRows={3}
-                        value={characterAvoidWhenText}
-                        onChange={(event) => setCharacterAvoidWhenText(event.currentTarget.value)}
-                        description={t("setup.members.characterListHint")}
-                        placeholder={activePresetSample.avoidWhen.join("\n")}
-                        error={memberErrors.characterAvoidWhenText}
-                      />
-                      <Textarea
-                        label={
-                          <DefaultableLabel
-                            text={t("setup.members.characterContributionStyle")}
-                            tooltip={t("setup.members.applyDefaultTooltip")}
-                            onApply={() =>
-                              setCharacterContributionText(
-                                activePresetSample.contributionStyle.join("\n"),
-                              )
-                            }
-                            required
-                          />
-                        }
-                        aria-required
-                        autosize
-                        minRows={3}
-                        value={characterContributionText}
-                        onChange={(event) =>
-                          setCharacterContributionText(event.currentTarget.value)
-                        }
-                        description={t("setup.members.characterListHint")}
-                        placeholder={activePresetSample.contributionStyle.join("\n")}
-                        error={memberErrors.characterContributionText}
-                      />
-                      <Textarea
-                        label={t("setup.members.relationships")}
-                        autosize
-                        minRows={2}
-                        value={relationships}
-                        onChange={(event) => setRelationships(event.currentTarget.value)}
-                        placeholder={activePresetSample.relationships}
-                      />
-                    </>
+                    <Tabs.Tab value="intelligence">{t("setup.members.tabs.intelligence")}</Tabs.Tab>
                   ) : null}
-                  <Switch
-                    label={t("setup.members.activeSwitch")}
-                    description={
-                      personType === "human" ? t("setup.members.activeHumanHint") : undefined
-                    }
-                    checked={effectiveIsActive}
-                    disabled={personType === "human"}
-                    onChange={(event) => setIsActive(event.currentTarget.checked)}
-                  />
-                </Stack>
-              </Tabs.Panel>
-
-              {/* A chat whose provider has no account panel of its own keeps the
-                  member's channels here. */}
-              {chatChannelsTab ? (
-                <Tabs.Panel value="chat" pt="md">
-                  {chatChannelsField}
-                </Tabs.Panel>
-              ) : null}
-              {!isHumanMember ? (
-                <Tabs.Panel value="intelligence" pt="md" keepMounted>
-                  {openedTabs.has("intelligence") ? (
-                    formMode === "edit" && editingPersonId ? (
-                      <IntelligenceEditor
-                        key={editingPersonId}
-                        personId={editingPersonId}
-                        savePersonId={personId.trim()}
-                        enabled={Boolean(configDir)}
-                        focusSlot={editingPersonId === initialMemberId ? initialSlot : undefined}
-                        tools={cliTools}
-                        llmProviderAvailability={llmProviderAvailability}
-                        providers={providers}
-                        onRegisterSave={(save) => {
-                          memberIntelligenceSaveRef.current = save;
-                        }}
-                        onLoadFailed={setAdvancedLoadFailed}
-                      />
-                    ) : (
-                      <Text size="sm" c="dimmed">
-                        {t("setup.members.saveBeforeIntelligence")}
-                      </Text>
-                    )
-                  ) : null}
-                </Tabs.Panel>
-              ) : null}
-
-              {!isHumanMember ? (
-                <Tabs.Panel value="patrol" pt="md">
-                  <PatrolSettingsEditor
-                    commandCatalog={commandCatalog}
-                    commandOptionByValue={commandOptionByValue}
-                    routineCommandCatalog={routineCommandCatalog}
-                    commandOptionsLoading={commandOptions.isLoading}
-                    routineCommandOptionsLoading={routineCommandOptions.isLoading}
-                    routineCommandOptionsError={Boolean(routineCommandOptions.error)}
-                    routineOverrideEnabled={routineOverrideEnabled}
-                    routineCommands={routineCommands}
-                    scheduledCommands={scheduledCommands}
-                    onRoutineOverrideChange={(enabled) => {
-                      setRoutineDefaultDismissed(!enabled);
-                      if (enabled) {
-                        seedDefaultRoutineCommands();
-                      } else {
-                        setRoutineOverrideEnabled(enabled);
+                  {!isHumanMember ? (
+                    <Tabs.Tab
+                      value="patrol"
+                      rightSection={
+                        patrolMessages.length > 0 ? (
+                          <TabErrorIcon label={t("setup.members.tabHasError")} />
+                        ) : null
                       }
-                    }}
-                    onRoutineCommandsChange={setRoutineCommands}
-                    onScheduledCommandsChange={setScheduledCommands}
-                  />
-                </Tabs.Panel>
-              ) : null}
+                    >
+                      {t("setup.members.tabs.patrol")}
+                    </Tabs.Tab>
+                  ) : null}
+                  {chatChannelsTab ? (
+                    <Tabs.Tab
+                      value="chat"
+                      rightSection={
+                        memberErrors.chatChannels ? (
+                          <TabErrorIcon label={t("setup.members.tabHasError")} />
+                        ) : null
+                      }
+                    >
+                      {t("setup.integrations.chat")}
+                    </Tabs.Tab>
+                  ) : null}
+                  {accountTabs.map((provider) => (
+                    <Tabs.Tab
+                      key={provider.name}
+                      value={provider.name}
+                      rightSection={
+                        Object.keys(accountErrors[provider.name] ?? {}).length > 0 ||
+                        (provider.name === chatProvider && memberErrors.chatChannels) ? (
+                          <TabErrorIcon label={t("setup.members.tabHasError")} />
+                        ) : null
+                      }
+                    >
+                      {provider.title}
+                    </Tabs.Tab>
+                  ))}
+                  {codeHost ? (
+                    <Tabs.Tab
+                      value="review"
+                      rightSection={
+                        hostDraft.incomplete && (
+                          <TabErrorIcon label={t("setup.members.tabHasError")} />
+                        )
+                      }
+                    >
+                      {repoT("member.tab")}
+                    </Tabs.Tab>
+                  ) : null}
+                  {!isHumanMember ? (
+                    <Tabs.Tab value="diagnostics">{t("setup.members.tabs.diagnostics")}</Tabs.Tab>
+                  ) : null}
+                </Tabs.List>
 
-              {accountTabs.map((provider) => {
-                const ui = PROVIDER_UIS[provider.name].member!;
-                return (
-                  <Tabs.Panel key={provider.name} value={provider.name} pt="md" keepMounted>
-                    {openedTabs.has(provider.name) ? (
-                      <ui.Panel
-                        form={accountForm(provider.name)}
-                        onChange={updateAccount(provider.name)}
-                        errors={accountErrors[provider.name] ?? {}}
-                        context={{
-                          ...memberContext,
-                          chatChannelsField:
-                            provider.name === chatProvider && !isHumanMember
-                              ? chatChannelsField
-                              : null,
-                        }}
-                      />
+                <Tabs.Panel value="basic" pt="md">
+                  <Stack>
+                    <Stack gap="xs">
+                      <Group gap="xs">
+                        <FileButton
+                          onChange={handleAvatarUpload}
+                          accept="image/*"
+                          disabled={!editingPersonId}
+                        >
+                          {(props) => (
+                            <Button
+                              {...props}
+                              size="xs"
+                              variant="default"
+                              loading={importingAvatar}
+                              disabled={!editingPersonId}
+                            >
+                              {t("setup.members.avatar.upload", "Upload File")}
+                            </Button>
+                          )}
+                        </FileButton>
+
+                        {serviceProviders
+                          .filter((provider) => provider.avatar && usedProviders.has(provider.name))
+                          .map((provider) => (
+                            <Button
+                              key={provider.name}
+                              size="xs"
+                              variant="default"
+                              onClick={() => void handleImportAvatar(provider)}
+                              loading={importingAvatar}
+                              disabled={!editingPersonId}
+                            >
+                              {t("setup.members.avatar.importFrom", { provider: provider.title })}
+                            </Button>
+                          ))}
+                      </Group>
+                      {avatarError && (
+                        <Text role="alert" size="sm" c="var(--color-danger-text)">
+                          {avatarError}
+                        </Text>
+                      )}
+                    </Stack>
+                    <TextInput
+                      label={<RequiredLabel text={t("setup.members.personId")} />}
+                      aria-label={t("setup.members.personId")}
+                      aria-required
+                      value={personId}
+                      onChange={(event) => setPersonId(event.currentTarget.value)}
+                      // Other workspaces know this identity by its stable ID.
+                      disabled={formMode === "edit" || joiningPersonId !== null}
+                      description={
+                        formMode === "edit" || joiningPersonId !== null
+                          ? t("setup.members.personIdFixed", { machine })
+                          : undefined
+                      }
+                      error={memberErrors.personId}
+                    />
+                    <TextInput
+                      label={t("setup.members.gitEmail")}
+                      value={gitEmail}
+                      onChange={(event) => setGitEmail(event.currentTarget.value)}
+                    />
+                    <Select
+                      label={<RequiredLabel text={t("setup.members.type")} />}
+                      aria-label={t("setup.members.type")}
+                      aria-required
+                      description={t("setup.members.memberTypeHint")}
+                      data={MEMBER_TYPE_OPTIONS.map((option) => ({
+                        value: option,
+                        label: t(`setup.members.memberTypeOptions.${option}`),
+                      }))}
+                      value={personType}
+                      onChange={(value) => {
+                        const nextType = value === "human" ? "human" : "agent";
+                        setPersonType(nextType);
+                        if (nextType === "human") {
+                          setIsActive(false);
+                        }
+                      }}
+                    />
+                    <MultiSelect
+                      label={<RequiredLabel text={t("setup.members.roles")} />}
+                      aria-label={t("setup.members.roles")}
+                      aria-required
+                      placeholder={t("setup.members.rolesPlaceholder")}
+                      data={roleOptions}
+                      value={roles}
+                      onChange={setRoles}
+                      searchable
+                      clearable
+                      nothingFoundMessage={t("setup.members.rolesEmpty")}
+                      error={
+                        rolesQuery.error ? t("setup.members.rolesLoadError") : memberErrors.roles
+                      }
+                      renderOption={({ option }) => {
+                        const summary = roleSummaries[option.value];
+                        return (
+                          <Stack gap={2}>
+                            <Text size="sm">{option.label}</Text>
+                            {summary ? (
+                              <Text size="xs" c="dimmed">
+                                {summary}
+                              </Text>
+                            ) : null}
+                          </Stack>
+                        );
+                      }}
+                    />
+                    {!isHumanMember ? (
+                      <>
+                        <SegmentedControl
+                          fullWidth
+                          data={SPEAKING_STYLE_OPTIONS.map((value) => ({
+                            value,
+                            label: t(`setup.members.speakingStyleOptions.${value}`),
+                          }))}
+                          value={speakingStylePreset}
+                          onChange={(value) => {
+                            const preset = (value as SpeakingStylePreset) ?? "energetic";
+                            setSpeakingStylePreset(preset);
+                            applyPresetFields(preset);
+                          }}
+                        />
+                        <Group justify="flex-end" mt={-4}>
+                          <Button
+                            size="xs"
+                            variant="default"
+                            leftSection={<Eraser size={14} />}
+                            onClick={clearPresetFields}
+                          >
+                            {t("setup.members.clearDefaults")}
+                          </Button>
+                        </Group>
+                        <TagsInput
+                          label={
+                            <DefaultableLabel
+                              text={t("setup.members.characterTraits")}
+                              tooltip={t("setup.members.applyDefaultTooltip")}
+                              onApply={() => setCharacterTraits(activePresetSample.traits)}
+                              required
+                            />
+                          }
+                          aria-required
+                          value={characterTraits}
+                          onChange={setCharacterTraits}
+                          placeholder={activePresetSample.traits.join(", ")}
+                          error={memberErrors.characterTraits}
+                        />
+                        <TagsInput
+                          label={
+                            <DefaultableLabel
+                              text={t("setup.members.characterInterests")}
+                              tooltip={t("setup.members.applyDefaultTooltip")}
+                              onApply={() => setCharacterInterests(activePresetSample.interests)}
+                              required
+                            />
+                          }
+                          aria-required
+                          value={characterInterests}
+                          onChange={setCharacterInterests}
+                          placeholder={activePresetSample.interests.join(", ")}
+                          error={memberErrors.characterInterests}
+                        />
+                        <Textarea
+                          label={
+                            <DefaultableLabel
+                              text={t("setup.members.speakingStyle")}
+                              tooltip={t("setup.members.applyDefaultTooltip")}
+                              onApply={() =>
+                                setSpeakingStyle(
+                                  speakingStyleTemplates[speakingStylePreset || "energetic"],
+                                )
+                              }
+                              required
+                            />
+                          }
+                          aria-required
+                          autosize
+                          minRows={3}
+                          value={speakingStyle}
+                          onChange={(event) => setSpeakingStyle(event.currentTarget.value)}
+                          placeholder={speakingStyleTemplates[speakingStylePreset || "energetic"]}
+                          error={memberErrors.speakingStyle}
+                        />
+                        <TextInput
+                          label={
+                            <DefaultableLabel
+                              text={t("setup.members.characterArchetype")}
+                              tooltip={t("setup.members.applyDefaultTooltip")}
+                              onApply={() => setCharacterArchetype(activePresetSample.archetype)}
+                              required
+                            />
+                          }
+                          aria-required
+                          value={characterArchetype}
+                          onChange={(event) => setCharacterArchetype(event.currentTarget.value)}
+                          description={t("setup.members.characterArchetypeHint")}
+                          placeholder={activePresetSample.archetype}
+                          error={memberErrors.characterArchetype}
+                        />
+                        <Textarea
+                          label={
+                            <DefaultableLabel
+                              text={t("setup.members.characterJoinWhen")}
+                              tooltip={t("setup.members.applyDefaultTooltip")}
+                              onApply={() =>
+                                setCharacterJoinWhenText(activePresetSample.joinWhen.join("\n"))
+                              }
+                              required
+                            />
+                          }
+                          aria-required
+                          autosize
+                          minRows={3}
+                          value={characterJoinWhenText}
+                          onChange={(event) => setCharacterJoinWhenText(event.currentTarget.value)}
+                          description={t("setup.members.characterListHint")}
+                          placeholder={activePresetSample.joinWhen.join("\n")}
+                          error={memberErrors.characterJoinWhenText}
+                        />
+                        <Textarea
+                          label={
+                            <DefaultableLabel
+                              text={t("setup.members.characterAvoidWhen")}
+                              tooltip={t("setup.members.applyDefaultTooltip")}
+                              onApply={() =>
+                                setCharacterAvoidWhenText(activePresetSample.avoidWhen.join("\n"))
+                              }
+                              required
+                            />
+                          }
+                          aria-required
+                          autosize
+                          minRows={3}
+                          value={characterAvoidWhenText}
+                          onChange={(event) => setCharacterAvoidWhenText(event.currentTarget.value)}
+                          description={t("setup.members.characterListHint")}
+                          placeholder={activePresetSample.avoidWhen.join("\n")}
+                          error={memberErrors.characterAvoidWhenText}
+                        />
+                        <Textarea
+                          label={
+                            <DefaultableLabel
+                              text={t("setup.members.characterContributionStyle")}
+                              tooltip={t("setup.members.applyDefaultTooltip")}
+                              onApply={() =>
+                                setCharacterContributionText(
+                                  activePresetSample.contributionStyle.join("\n"),
+                                )
+                              }
+                              required
+                            />
+                          }
+                          aria-required
+                          autosize
+                          minRows={3}
+                          value={characterContributionText}
+                          onChange={(event) =>
+                            setCharacterContributionText(event.currentTarget.value)
+                          }
+                          description={t("setup.members.characterListHint")}
+                          placeholder={activePresetSample.contributionStyle.join("\n")}
+                          error={memberErrors.characterContributionText}
+                        />
+                        <Textarea
+                          label={t("setup.members.relationships")}
+                          autosize
+                          minRows={2}
+                          value={relationships}
+                          onChange={(event) => setRelationships(event.currentTarget.value)}
+                          placeholder={activePresetSample.relationships}
+                        />
+                      </>
+                    ) : null}
+                  </Stack>
+                </Tabs.Panel>
+
+                {/* A chat whose provider has no account panel of its own keeps the
+                  member's channels here. */}
+                {chatChannelsTab ? (
+                  <Tabs.Panel value="chat" pt="md">
+                    {chatChannelsField}
+                  </Tabs.Panel>
+                ) : null}
+                {!isHumanMember ? (
+                  <Tabs.Panel value="intelligence" pt="md" keepMounted>
+                    {openedTabs.has("intelligence") ? (
+                      formMode === "edit" && editingPersonId ? (
+                        <IntelligenceEditor
+                          key={editingPersonId}
+                          personId={editingPersonId}
+                          savePersonId={personId.trim()}
+                          enabled={Boolean(configDir)}
+                          focusSlot={editingPersonId === initialMemberId ? initialSlot : undefined}
+                          tools={cliTools}
+                          llmProviderAvailability={llmProviderAvailability}
+                          providers={providers}
+                          onRegisterSave={(save) => {
+                            memberIntelligenceSaveRef.current = save;
+                          }}
+                          onLoadFailed={setAdvancedLoadFailed}
+                        />
+                      ) : (
+                        <Text size="sm" c="dimmed">
+                          {t("setup.members.saveBeforeIntelligence")}
+                        </Text>
+                      )
                     ) : null}
                   </Tabs.Panel>
-                );
-              })}
-              {codeHost ? (
-                <Tabs.Panel value="review" pt="md" keepMounted>
-                  {!openedTabs.has("review") ? null : editedHostMember ? (
-                    <MemberAccount key={editedHostMember.name} member={editedHostMember} />
-                  ) : formMode === "edit" && hostMembers.isPending ? (
-                    <Loading />
-                  ) : formMode === "edit" && hostMembers.isError ? (
-                    <ErrorMessage error={hostMembers.error} />
-                  ) : (
-                    <Text size="sm" c="dimmed">
-                      {repoT("member.noAccount")}
-                    </Text>
-                  )}
-                </Tabs.Panel>
-              ) : null}
-              {!isHumanMember ? (
-                <Tabs.Panel value="diagnostics" pt="md">
-                  <MemberDiagnosticsPanel
-                    personId={editingPersonId}
-                    formMode={formMode}
-                    loading={memberDiagnosticsMutation.isPending}
-                    error={memberDiagnosticsMutation.error}
-                    checks={memberDiagnosticsMutation.data?.checks ?? []}
-                    onRun={() => {
-                      if (editingPersonId) {
-                        memberDiagnosticsMutation.mutate(editingPersonId);
-                      }
-                    }}
-                  />
-                </Tabs.Panel>
-              ) : null}
-            </Tabs>
-            {/* The review tab saves each change by itself, so a save button there
-                would look like it saves what is typed above it. */}
-            {activeTab === "review" && editedHostMember ? null : (
-              <Group
-                justify="space-between"
-                className="form-footer"
-                data-sticky={activeTab === "intelligence" ? true : undefined}
-              >
-                <Box>
-                  {formMode === "edit" ? (
-                    <Group gap="xs">
-                      <Button
-                        variant="default"
-                        color="danger"
-                        loading={deleteMemberMutation.isPending && deleteConfirm === "remove"}
-                        disabled={memberFormBusy}
-                        onClick={() => setDeleteConfirm("remove")}
-                      >
-                        {t("setup.members.removeButton")}
-                      </Button>
-                      <Button
-                        color="danger"
-                        variant="default"
-                        loading={deleteMemberMutation.isPending && deleteConfirm === "identity"}
-                        disabled={memberFormBusy}
-                        onClick={() => setDeleteConfirm("identity")}
-                      >
-                        {t("setup.members.deleteButton")}
-                      </Button>
-                    </Group>
-                  ) : null}
-                </Box>
-                <Stack gap="xs" align="flex-end">
-                  {advancedLoadFailed && (
-                    <Refusal>{t("setup.intelligence.loadAdvancedError")}</Refusal>
-                  )}
-                  {advancedSaveFailed && (
-                    <Refusal>{t("setup.intelligence.saveAdvancedError")}</Refusal>
-                  )}
-                  {validationGroups.length > 0 ? (
-                    <Alert
-                      id={validationSummaryId}
-                      role="note"
-                      color="danger"
-                      title={t("setup.members.validationSummary")}
-                    >
-                      {validationGroups.map((group, index) => (
-                        <Text key={index} size="sm">
-                          {group.tab}: {group.messages.join(" ")}
-                        </Text>
-                      ))}
-                    </Alert>
-                  ) : null}
-                  {memberChanged ? (
-                    <Text id={changedSaveHintId} size="sm" c="dimmed">
-                      {t("setup.members.changedSaveHint")}
-                    </Text>
-                  ) : null}
-                  <Button
-                    variant="filled"
-                    loading={
-                      savingMember || addMemberMutation.isPending || updateMemberMutation.isPending
-                    }
-                    disabled={!canSubmit || memberChanged || memberLoading}
-                    aria-describedby={
-                      [
-                        ...(memberChanged ? [changedSaveHintId] : []),
-                        ...(validationGroups.length > 0 ? [validationSummaryId] : []),
-                      ].join(" ") || undefined
-                    }
-                    onClick={() => void handleSaveMember()}
-                  >
-                    {formMode === "edit"
-                      ? t("setup.members.saveButton")
-                      : t("setup.members.addButton")}
-                  </Button>
-                </Stack>
+                ) : null}
+
+                {!isHumanMember ? (
+                  <Tabs.Panel value="patrol" pt="md">
+                    <PatrolSettingsEditor
+                      commandCatalog={commandCatalog}
+                      commandOptionByValue={commandOptionByValue}
+                      routineCommandCatalog={routineCommandCatalog}
+                      commandOptionsLoading={commandOptions.isLoading}
+                      routineCommandOptionsLoading={routineCommandOptions.isLoading}
+                      routineCommandOptionsError={Boolean(routineCommandOptions.error)}
+                      routineOverrideEnabled={routineOverrideEnabled}
+                      routineCommands={routineCommands}
+                      scheduledCommands={scheduledCommands}
+                      onRoutineOverrideChange={(enabled) => {
+                        setRoutineDefaultDismissed(!enabled);
+                        if (enabled) {
+                          seedDefaultRoutineCommands();
+                        } else {
+                          setRoutineOverrideEnabled(enabled);
+                        }
+                      }}
+                      onRoutineCommandsChange={setRoutineCommands}
+                      onScheduledCommandsChange={setScheduledCommands}
+                    />
+                  </Tabs.Panel>
+                ) : null}
+
+                {accountTabs.map((provider) => {
+                  const ui = PROVIDER_UIS[provider.name].member!;
+                  return (
+                    <Tabs.Panel key={provider.name} value={provider.name} pt="md" keepMounted>
+                      {openedTabs.has(provider.name) ? (
+                        <ui.Panel
+                          form={accountForm(provider.name)}
+                          onChange={updateAccount(provider.name)}
+                          errors={accountErrors[provider.name] ?? {}}
+                          context={{
+                            ...memberContext,
+                            chatChannelsField:
+                              provider.name === chatProvider && !isHumanMember
+                                ? chatChannelsField
+                                : null,
+                          }}
+                        />
+                      ) : null}
+                    </Tabs.Panel>
+                  );
+                })}
+                {codeHost ? (
+                  <Tabs.Panel value="review" pt="md" keepMounted>
+                    {!openedTabs.has("review") ? null : editedHostMember ? (
+                      <MemberAccount
+                        key={editedHostMember.name}
+                        member={editedHostMember}
+                        draft={hostDraft}
+                        saving={savingMember}
+                      />
+                    ) : formMode === "edit" && hostMembers.isPending ? (
+                      <Loading />
+                    ) : formMode === "edit" && hostMembers.isError ? (
+                      <ErrorMessage error={hostMembers.error} />
+                    ) : (
+                      <Text size="sm" c="dimmed">
+                        {repoT("member.noAccount")}
+                      </Text>
+                    )}
+                  </Tabs.Panel>
+                ) : null}
+                {!isHumanMember ? (
+                  <Tabs.Panel value="diagnostics" pt="md">
+                    <MemberDiagnosticsPanel
+                      personId={editingPersonId}
+                      formMode={formMode}
+                      loading={memberDiagnosticsMutation.isPending}
+                      error={memberDiagnosticsMutation.error}
+                      checks={memberDiagnosticsMutation.data?.checks ?? []}
+                      onRun={() => {
+                        if (editingPersonId) {
+                          memberDiagnosticsMutation.mutate(editingPersonId);
+                        }
+                      }}
+                    />
+                  </Tabs.Panel>
+                ) : null}
+              </Tabs>
+            </fieldset>
+            {formMode === "edit" && (
+              <Group gap="xs">
+                <Button
+                  variant="default"
+                  color="danger"
+                  disabled={memberFormBusy}
+                  onClick={() => setDeleteConfirm("remove")}
+                >
+                  {t("setup.members.removeButton")}
+                </Button>
+                <Button
+                  variant="default"
+                  color="danger"
+                  disabled={memberFormBusy}
+                  onClick={() => setDeleteConfirm("identity")}
+                >
+                  {t("setup.members.deleteButton")}
+                </Button>
               </Group>
             )}
           </>
+        )}
+      </Stack>
+    </Card>
+  );
+
+  return (
+    <Card withBorder radius="md" p="lg" className="members-settings">
+      <Modal
+        opened={deleteConfirm !== null}
+        onClose={() => {
+          if (!deleteMemberMutation.isPending) {
+            deleteMemberMutation.reset();
+            setDeleteConfirm(null);
+          }
+        }}
+        title={
+          deleteConfirm === "identity"
+            ? t("setup.members.deleteConfirmTitle")
+            : t("setup.members.removeConfirmTitle")
+        }
+        centered
+      >
+        <Stack>
+          <Text size="sm">
+            {t(
+              deleteConfirm === "identity"
+                ? "setup.members.deleteConfirmBody"
+                : "setup.members.removeConfirmBody",
+              { name: personName || t("setup.members.unnamed") },
+            )}
+          </Text>
+          <Group justify="flex-end">
+            <Button
+              variant="default"
+              disabled={deleteMemberMutation.isPending}
+              onClick={() => {
+                deleteMemberMutation.reset();
+                setDeleteConfirm(null);
+              }}
+            >
+              {t("setup.members.cancelButton")}
+            </Button>
+            <Button
+              color="danger"
+              loading={deleteMemberMutation.isPending}
+              onClick={handleDeleteMember}
+            >
+              {deleteConfirm === "identity"
+                ? t("setup.members.deleteButton")
+                : t("setup.members.removeButton")}
+            </Button>
+          </Group>
+          {deleteMemberMutation.error && (
+            <ErrorMessage
+              title={t("setup.members.deleteError")}
+              error={deleteMemberMutation.error}
+            />
+          )}
+        </Stack>
+      </Modal>
+      <Header
+        order={3}
+        grow
+        title={t("setup.members.title")}
+        description={t("setup.members.subtitle")}
+        action={displayedMembers.length > 0 ? newMemberButton : undefined}
+      />
+      <Stack mt="md">
+        {!hasActiveMember && (
+          <InfoCallout title={t("setup.members.requiredTitle")}>
+            {t("setup.members.requiredBody")}
+          </InfoCallout>
+        )}
+        {defaultPersonOptions.length > 1 ? (
+          <Stack gap="xs">
+            <Select
+              label={t("setup.members.defaultPersonLabel")}
+              description={t("setup.members.defaultPersonDescription")}
+              placeholder={t("setup.members.defaultPersonPlaceholder")}
+              data={defaultPersonOptions}
+              renderOption={renderMemberOption}
+              value={defaultPersonId || null}
+              disabled={defaultPersonMutation.isPending}
+              onChange={(value) => value && defaultPersonMutation.mutate(value)}
+              maw={360}
+            />
+            {defaultPersonMutation.error && (
+              <ErrorMessage
+                title={t("setup.members.defaultPersonError")}
+                error={defaultPersonMutation.error}
+              />
+            )}
+          </Stack>
         ) : null}
-        {memberConfigMutation.error || currentMember.error ? (
-          <Alert color="danger" title={t("setup.members.loadError")}>
-            {(memberConfigMutation.error ?? currentMember.error)?.message}
-          </Alert>
-        ) : null}
-        {addMemberMutation.error ? (
-          <Alert color="danger" title={t("setup.members.addError")}>
-            {addMemberMutation.error.message}
-          </Alert>
-        ) : null}
-        {updateMemberMutation.error ? (
-          <Alert color="danger" title={t("setup.members.updateError")}>
-            {updateMemberMutation.error.message}
-          </Alert>
-        ) : null}
-        {deleteMemberMutation.error ? (
-          <Alert color="danger" title={t("setup.members.deleteError")}>
-            {deleteMemberMutation.error.message}
-          </Alert>
-        ) : null}
-        {defaultPersonMutation.error ? (
-          <Alert color="danger" title={t("setup.members.defaultPersonError")}>
-            {defaultPersonMutation.error.message}
-          </Alert>
-        ) : null}
+        {displayedMembers.length > 0 ? (
+          <Stack gap="xxs" role="list" aria-label={t("setup.members.title")}>
+            {displayedMembers.map((member) => {
+              const opened = member.person_id === editingPersonId;
+              const agent = member.person_type !== "human";
+              const blocked =
+                agent &&
+                memberEnvironmentReasons(environmentStatus.data, member.person_id).length > 0;
+              return (
+                <div key={member.person_id} role="listitem">
+                  <div className="setting-row member-setting-row" data-open={opened || undefined}>
+                    <Person
+                      name={member.person_id}
+                      displayName={member.name || t("setup.members.unnamed")}
+                      avatarUrl={memberAvatarUrl(member.person_id, avatarTimestamp)}
+                      kind={agent ? "agent" : undefined}
+                      size={26}
+                    />
+                    <div>
+                      <AccountBadges member={hostMemberOf(member)} />
+                    </div>
+                    <div>
+                      {blocked && (
+                        <Badge
+                          color="danger"
+                          variant="light"
+                          title={t("setup.members.blockedHere", { machine })}
+                        >
+                          {t("setup.members.blockedBadge")}
+                        </Badge>
+                      )}
+                    </div>
+                    <div>
+                      {member.person_id === defaultPersonId && (
+                        <StateBadge>{t("setup.members.defaultPersonBadge")}</StateBadge>
+                      )}
+                    </div>
+                    <div>
+                      {agent ? (
+                        <MemberCliAgentBadge
+                          personId={member.person_id}
+                          enabled={hasPersistedProject}
+                        />
+                      ) : (
+                        <Badge color="neutral" variant="light">
+                          {t("setup.members.memberHuman")}
+                        </Badge>
+                      )}
+                    </div>
+                    <div>
+                      {agent && (
+                        <StateBadge>
+                          {t(
+                            member.is_active
+                              ? "setup.members.memberActive"
+                              : "setup.members.memberInactive",
+                          )}
+                        </StateBadge>
+                      )}
+                    </div>
+                    <Button
+                      size="xs"
+                      variant="default"
+                      disabled={memberFormBusy}
+                      aria-expanded={opened}
+                      onClick={() => startEditMode(member.person_id)}
+                    >
+                      {t("setup.members.editButton")}
+                    </Button>
+                  </div>
+                  {opened && memberEditor}
+                </div>
+              );
+            })}
+          </Stack>
+        ) : (
+          <Text size="sm" c="dimmed">
+            {t("setup.members.empty")}
+          </Text>
+        )}
+        {formMode === "add" && (mode === "add" || displayedMembers.length === 0) && memberEditor}
         {hostMembers.isError ? <ErrorMessage error={hostMembers.error} /> : null}
         {!teamPending && otherHostMembers.length > 0 ? (
           <>
@@ -4671,28 +4693,27 @@ function PatrolSettingsEditor({
         </Text>
       )}
 
-      <Divider />
-      <Group justify="space-between" align="center">
-        <Box>
-          <Heading order={5}>{t("setup.members.patrol.scheduledCommands")}</Heading>
-          <Text size="sm" c="dimmed">
-            {t("setup.members.patrol.scheduledCommandsHint")}
-          </Text>
-        </Box>
-        <Button
-          size="xs"
-          variant="default"
-          leftSection={<Plus size={14} />}
-          onClick={() =>
-            onScheduledCommandsChange([
-              ...scheduledCommands,
-              createScheduledCommandDraft(commandCatalog[0]?.command ?? ""),
-            ])
-          }
-        >
-          {t("setup.members.patrol.addSchedule")}
-        </Button>
-      </Group>
+      <Header
+        order={4}
+        grow
+        title={t("setup.members.patrol.scheduledCommands")}
+        description={t("setup.members.patrol.scheduledCommandsHint")}
+        action={
+          <Button
+            size="xs"
+            variant="default"
+            leftSection={<Plus size={14} />}
+            onClick={() =>
+              onScheduledCommandsChange([
+                ...scheduledCommands,
+                createScheduledCommandDraft(commandCatalog[0]?.command ?? ""),
+              ])
+            }
+          >
+            {t("setup.members.patrol.addSchedule")}
+          </Button>
+        }
+      />
 
       {commandOptionsLoading ? (
         <Text size="sm" c="dimmed">
@@ -5007,9 +5028,6 @@ function MemberDiagnosticsPanel({
     );
   }
 
-  const issues = checks.filter((check) => check.status !== "ok");
-  const errorCount = checks.filter((check) => check.status === "error").length;
-  const warningCount = checks.filter((check) => check.status === "warning").length;
   return (
     <Stack>
       <Group justify="space-between">
@@ -5033,49 +5051,48 @@ function MemberDiagnosticsPanel({
           {t("setup.members.diagnostics.notRun")}
         </Text>
       ) : null}
-      {checks.length > 0 && issues.length === 0 ? (
-        <Text size="sm" role="status">
-          <span>{t("setup.members.diagnostics.ok")}</span>{" "}
-          {t("setup.members.diagnostics.okDescription", { count: checks.length })}
-        </Text>
-      ) : null}
-      {issues.length > 0 ? (
-        <Alert
-          color={errorCount > 0 ? "danger" : "warning"}
-          icon={diagnosticIcon(errorCount > 0 ? "error" : "warning")}
-          title={t("setup.members.diagnostics.issuesTitle")}
-        >
-          {t("setup.members.diagnostics.issuesDescription", {
-            errors: errorCount,
-            warnings: warningCount,
+      {checks.length > 0 && (
+        <Stack component="ul" gap="xs" p={0} m={0}>
+          {checks.map((check, index) => {
+            const title = diagnosticTitle(t, check);
+            const description = diagnosticDescription(t, check, machine);
+            const detail = diagnosticDetail(t, check, machine);
+            return (
+              <Group
+                component="li"
+                align="flex-start"
+                wrap="nowrap"
+                gap="xs"
+                key={`${check.section}-${check.code}-${check.target}-${index}`}
+                c={
+                  check.status === "error"
+                    ? "var(--color-danger-text)"
+                    : check.status === "warning"
+                      ? "var(--color-warning-text)"
+                      : undefined
+                }
+              >
+                <span role="img" aria-label={t(`setup.members.diagnostics.status.${check.status}`)}>
+                  {diagnosticIcon(check.status)}
+                </span>
+                <Stack gap="xxs">
+                  <Text size="sm">{title}</Text>
+                  <Text size="xs" c="dimmed">
+                    {sectionLabel(check.section)}
+                    {check.target ? ` / ${check.target}` : ""}
+                  </Text>
+                  {description && description !== title && <Text size="sm">{description}</Text>}
+                  {detail && (
+                    <Text size="xs" c="dimmed">
+                      {detail}
+                    </Text>
+                  )}
+                </Stack>
+              </Group>
+            );
           })}
-        </Alert>
-      ) : null}
-      {checks.length > 0 ? (
-        <Stack gap="xs">
-          {checks.map((check, index) => (
-            <Alert
-              color={diagnosticColor(check.status)}
-              icon={diagnosticIcon(check.status)}
-              key={`${check.section}-${check.code}-${check.target}-${index}`}
-              title={diagnosticTitle(t, check)}
-            >
-              <Text size="xs" c="dimmed" mb={4}>
-                {sectionLabel(check.section)}
-                {check.target ? ` / ${check.target}` : ""}
-              </Text>
-              {diagnosticDescription(t, check, machine) ? (
-                <Text size="sm">{diagnosticDescription(t, check, machine)}</Text>
-              ) : null}
-              {diagnosticDetail(t, check, machine) ? (
-                <Text size="xs" c="dimmed" mt={6}>
-                  {diagnosticDetail(t, check, machine)}
-                </Text>
-              ) : null}
-            </Alert>
-          ))}
         </Stack>
-      ) : null}
+      )}
     </Stack>
   );
 }
@@ -5346,7 +5363,7 @@ function DefaultableLabel({
 function TabErrorIcon({ label }: { label: string }) {
   return (
     <Tooltip label={label} withArrow>
-      <ThemeIcon color="warning" variant="light" size="sm" radius="xl">
+      <ThemeIcon color="danger" variant="light" size="sm" radius="xl">
         <CircleAlert size={12} />
       </ThemeIcon>
     </Tooltip>

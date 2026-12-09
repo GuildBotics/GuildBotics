@@ -7,6 +7,7 @@ import { makeTraceRecord } from "../src/test/factories";
 
 // Opt-in review evidence, using the same real, isolated backend as the journeys.
 const phase = process.env.GUILDBOTICS_SCREENSHOT_PHASE;
+const selectedScreens = process.env.GUILDBOTICS_SCREENSHOT_SCREENS?.split(",");
 const setupSections = [
   "project",
   "intelligence",
@@ -23,6 +24,7 @@ const screens = {
   memory: "/diagnostics?tab=memory",
   "member-editor": "/setup?section=members&person_id=local-agent",
   "member-patrol": "/setup?section=members&person_id=local-agent&tab=patrol",
+  "member-review": "/setup?section=members&person_id=local-agent&tab=review",
   setup: "/setup",
   "settings-ci": "/settings/repositories/ci",
   "settings-repositories": "/settings/repositories",
@@ -74,6 +76,129 @@ for (const width of [1440, 1024]) {
           },
         });
       });
+      await page.route("**/-/guildbotics/api/team", async (route) => {
+        const response = await route.fetch();
+        const team = await response.json();
+        if (new URL(page.url()).searchParams.get("section") !== "members") {
+          await route.fulfill({ response, json: team });
+          return;
+        }
+        if (new URL(page.url()).searchParams.get("capture") === "empty") {
+          await route.fulfill({ response, json: { ...team, default_person_id: "", members: [] } });
+          return;
+        }
+        const local = team.members[0];
+        await route.fulfill({
+          response,
+          json: {
+            ...team,
+            default_person_id: "local-agent",
+            members: [
+              local,
+              { ...local, person_id: "mika", name: "Mika", is_active: false },
+              {
+                ...local,
+                person_id: "nia",
+                name: "Nia Example",
+                person_type: "human",
+                is_active: false,
+              },
+              { ...local, person_id: "rui", name: "Rui Example", is_active: true },
+              {
+                ...local,
+                person_id: "sana",
+                name: "Sana Example with a Long Display Name",
+                is_active: true,
+              },
+            ],
+          },
+        });
+      });
+      await page.route("**/-/guildbotics/api/intelligences/agent-environment", async (route) => {
+        const response = await route.fetch();
+        const environment = await response.json();
+        if (new URL(page.url()).searchParams.get("section") === "members") {
+          environment.members = [
+            {
+              person_id: "local-agent",
+              slots: [
+                {
+                  slot: "default",
+                  problems: [{ reason: "The configured directory is unavailable." }],
+                },
+              ],
+            },
+          ];
+        }
+        await route.fulfill({ response, json: environment });
+      });
+      await page.route(/\/api\/v1\/members(?:\?|$)/, async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        if (new URL(page.url()).searchParams.get("section") === "members" && body.items) {
+          const local = {
+            name: "local-agent",
+            display_name: "Local Agent",
+            kind: "agent",
+            reviewers: [],
+            accounts: [
+              {
+                provider: "github",
+                login: "example-agent",
+                kind: "token",
+                set_at: "2026-11-26T12:00:00Z",
+              },
+            ],
+          };
+          body.items = [
+            ...body.items.filter((member: { name: string }) => member.name !== local.name),
+            local,
+          ];
+        }
+        await route.fulfill({ response, json: body });
+      });
+      await page.route(/\/api\/v1\/members\/local-agent\/tokens(?:\?|$)/, (route) =>
+        route.fulfill({
+          json: {
+            items: [
+              {
+                id: "sample-token",
+                label: "Integration",
+                created_at: "2026-11-26T12:00:00Z",
+                last_used_at: null,
+              },
+            ],
+            next_cursor: null,
+          },
+        }),
+      );
+      await page.route("**/-/guildbotics/api/config/members/local-agent", async (route) => {
+        if (route.request().method() === "PUT") {
+          await route.fulfill({
+            status: 400,
+            json: { code: "invalid_member", message: "Check the member settings.", context: {} },
+          });
+          return;
+        }
+        const response = await route.fetch();
+        const member = await response.json();
+        await route.fulfill({
+          response,
+          json: {
+            ...member,
+            character: {
+              archetype: "Planner",
+              traits: ["Organized"],
+              interests: ["Project planning"],
+              conversation_preferences: {
+                join_when: ["When a plan needs review"],
+                avoid_when: ["When the team has already decided"],
+                contribution_style: ["Clarify next actions"],
+              },
+            },
+          },
+        });
+      });
       const run = {
         trace_id: "sample-run",
         source: "manual",
@@ -120,6 +245,7 @@ for (const width of [1440, 1024]) {
         }),
       );
       for (const [screen, route] of Object.entries(screens)) {
+        if (selectedScreens && !selectedScreens.includes(screen)) continue;
         await page.goto(route);
         const main = page.locator("main");
         await expect(main).toBeVisible();
@@ -143,6 +269,9 @@ for (const width of [1440, 1024]) {
           await session.send("Emulation.setEmulatedVisionDeficiency", { type: "none" });
           await session.detach();
         }
+        if (screen.startsWith("member-")) {
+          await expect(main.getByRole("tab", { name: "Basic" })).toBeVisible();
+        }
         if (screen === "commands") {
           await expect(page.locator(".cm-content")).toBeVisible();
           await expect(page.getByText("Cannot run this command", { exact: true })).toBeVisible();
@@ -163,21 +292,36 @@ for (const width of [1440, 1024]) {
             caret: "hide",
             style:
               '.shell { height: auto; overflow: visible; } .workspace { overflow: visible; } [aria-label="System health alerts"], [aria-label="Warnings"] { display: none !important; }',
+            maskColor: "#6e7681",
             mask: [
               page.getByRole("textbox", { name: "Workspace", exact: true }),
-              page.locator(
-                ".secret, .mantine-PasswordInput-input, input[value^='/'], .mantine-InputWrapper-description",
-              ),
+              page.locator(".secret, .mantine-PasswordInput-input, input[value^='/']"),
               page.getByLabel(/Private key|秘密鍵/),
               page.getByText(/\/(?:tmp|home|Users|Volumes|private|root)\//),
             ],
           });
         await capture(screen);
-        if (phase === "after" && width === 1024 && screen === "settings-notifications") {
+        if (phase === "after" && screen === "settings-members") {
+          await page.goto(`${route}&capture=empty`);
+          await page.waitForLoadState("networkidle");
+          await expect(main.getByText("No members in this workspace.")).toBeVisible();
+          await capture("settings-members-empty");
+        }
+        if (phase === "after" && screen === "member-editor") {
+          await main.getByRole("button", { name: "Save changes", exact: true }).click();
+          await expect(main.getByText("Failed to update member")).toBeVisible();
+          await expect(main.getByText("Check the member settings.")).toBeVisible();
+          await capture("member-save-failure");
+        }
+        if (
+          phase === "after" &&
+          width === 1024 &&
+          (screen === "settings-notifications" || screen === "member-editor")
+        ) {
           const session = await page.context().newCDPSession(page);
           for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
             await session.send("Emulation.setEmulatedVisionDeficiency", { type });
-            await capture(type);
+            await capture(screen === "member-editor" ? `member-${type}` : type);
           }
           await session.send("Emulation.setEmulatedVisionDeficiency", { type: "none" });
           await session.detach();
@@ -210,6 +354,10 @@ for (const width of [1440, 1024]) {
     }) => {
       const directory = process.env.GUILDBOTICS_SCREENSHOT_DIR;
       test.skip(!phase || !directory, "Set the screenshot phase and output directory");
+      test.skip(
+        Boolean(selectedScreens),
+        "Capture the selected screens in the desktop presentation suite",
+      );
       await page.setViewportSize({ width, height: 1050 });
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
       await page.route("**/-/guildbotics/api/health", async (route) => {
@@ -236,7 +384,7 @@ for (const width of [1440, 1024]) {
           animations: "disabled",
           caret: "hide",
           style:
-            '.shell { height: auto; overflow: visible; } .workspace { overflow: visible; } .intelligence-settings-heading, .form-footer[data-sticky] { position: static; } [aria-label="System health alerts"], [aria-label="Warnings"] { display: none !important; }',
+            '.shell { height: auto; overflow: visible; } .workspace { overflow: visible; } .intelligence-settings-heading, .member-editor .setting-editor-header { position: static; } [aria-label="System health alerts"], [aria-label="Warnings"] { display: none !important; }',
           mask: [
             page.locator(".secret, .mantine-PasswordInput-input, input[value^='/']"),
             page.getByLabel(/Private key|秘密鍵/),

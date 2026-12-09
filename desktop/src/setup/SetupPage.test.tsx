@@ -350,9 +350,7 @@ describe("SetupPage", () => {
     renderSetupPage("/setup?section=members&person_id=alice&tab=slack");
 
     await waitFor(() => expect(requests(paths.member)[0]?.path.split("/").at(-1)).toBe("alice"));
-    expect(
-      await screen.findByText(t("setup.members.editingBadge", { id: "alice" })),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Alice" })).toBeInTheDocument();
     expect(await screen.findByRole("tab", { name: "Slack" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -2058,7 +2056,7 @@ describe("MembersSection", () => {
     );
     const save = screen.getByRole("button", { name: t("setup.members.saveButton") });
     expect(save).toBeDisabled();
-    const summary = within(save.closest(".form-footer") as HTMLElement).getByRole("note");
+    const summary = within(save.closest(".setting-editor-header") as HTMLElement).getByRole("note");
     expect(summary).toHaveTextContent(t("setup.members.tabs.basic"));
     expect(summary).toHaveTextContent(t("setup.validation.memberNameRequired"));
   });
@@ -2074,7 +2072,7 @@ describe("MembersSection", () => {
 
     const save = screen.getByRole("button", { name: t("setup.members.saveButton") });
     expect(save).toBeDisabled();
-    const footer = save.closest(".form-footer") as HTMLElement;
+    const footer = save.closest(".setting-editor-header") as HTMLElement;
     const summary = within(footer).getByRole("note");
     expect(summary).toHaveTextContent("Slack");
     expect(summary).toHaveTextContent(t("setup.validation.slackBotTokenRequired"));
@@ -2093,7 +2091,7 @@ describe("MembersSection", () => {
     expect(save).toBeEnabled();
   });
 
-  it("sets what the code host keeps of a member in the member's own editor", async () => {
+  it("saves the member, reviewers and account together and retries a refused credential", async () => {
     const user = userEvent.setup();
     const alice = {
       name: "alice",
@@ -2108,12 +2106,14 @@ describe("MembersSection", () => {
       "GET /api/v1/session": json(200, SESSION),
       "GET /api/v1/members": items([ME, alice, bob]),
       "GET /api/v1/members/alice/tokens": items([]),
+      "DELETE /api/v1/members/alice/reviewers/owner": json(200, { ...alice, reviewers: [] }),
+      "PUT /api/v1/members/alice/accounts/github": json(200, alice),
     });
     routes[paths.member] = json(200, memberConfigDetail());
     renderSetupPage("/setup?section=members", false, true, "demo");
 
     const members = await screen.findByRole("list", { name: t("setup.members.title") });
-    expect(await within(members).findByText("GitHub alice-bot")).toBeInTheDocument();
+    expect(await within(members).findByText("alice-bot")).toBeInTheDocument();
     const outside = () => screen.queryByRole("list", { name: "Members outside this workspace" });
     expect(outside()).toHaveTextContent("Bob");
 
@@ -2121,21 +2121,44 @@ describe("MembersSection", () => {
     await user.click(screen.getByRole("tab", { name: "Review and authentication" }));
     expect(
       await screen.findByRole("button", {
-        name: "Reviewers of Alice's pull requests: Owner (owner) — click to change",
+        name: "Reviewers of Alice's pull requests: Owner — click to change",
       }),
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Accounts on code hosts" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Tokens" })).toBeInTheDocument();
 
-    // Each change is saved by itself, so nothing looks like it saves the rest.
     const save = { name: t("setup.members.saveButton") };
-    expect(screen.queryByRole("button", save)).not.toBeInTheDocument();
-    // A token typed here outlives a look at another tab.
-    await fill(user, screen.getByLabelText("Replace the GitHub token"), "gh-secret");
+    const reviewerPath = "/api/v1/members/alice/reviewers/owner";
+    const accountPath = "/api/v1/members/alice/accounts/github";
+    await user.click(screen.getByRole("button", { name: /Reviewers of Alice's pull requests/ }));
+    await user.click(screen.getByRole("menuitem", { name: /Owner/ }));
+    await user.keyboard("{Escape}");
+    await fill(user, screen.getByLabelText("Replace the GitHub token"), "example-credential");
+    expect(http.calls("DELETE", reviewerPath)).toHaveLength(0);
+    expect(http.calls("PUT", accountPath)).toHaveLength(0);
     await user.click(screen.getByRole("tab", { name: t("setup.members.tabs.basic") }));
     expect(screen.getByRole("button", save)).toBeEnabled();
     await user.click(screen.getByRole("tab", { name: "Review and authentication" }));
-    expect(screen.getByLabelText("Replace the GitHub token")).toHaveValue("gh-secret");
+    expect(screen.getByLabelText("Replace the GitHub token")).toHaveValue("example-credential");
+
+    answerOnce("PUT " + accountPath, apiError(400, "invalid_account", "Check the credentials."));
+    await user.click(screen.getByRole("button", save));
+    const controls = screen
+      .getByRole("button", save)
+      .closest(".setting-editor-header") as HTMLElement;
+    expect(await within(controls).findByText("Check the credentials.")).toBeVisible();
+    expect(http.calls("DELETE", reviewerPath)).toHaveLength(1);
+    expect(requests(paths.saveMember)).toHaveLength(1);
+    const credential = screen.getByLabelText("Replace the GitHub token");
+    expect(credential).toHaveValue("example-credential");
+
+    await user.click(screen.getByRole("button", save));
+    await waitFor(() => expect(credential).toHaveValue(""));
+    expect(http.calls("PUT", accountPath).map((request) => request.body)).toEqual([
+      { token: "example-credential" },
+      { token: "example-credential" },
+    ]);
+    expect(http.calls("DELETE", reviewerPath)).toHaveLength(1);
 
     // The others stay at hand: an open form has no way back to the list alone.
     expect(outside()).toHaveTextContent("Bob");
@@ -2144,6 +2167,37 @@ describe("MembersSection", () => {
     await user.click(screen.getByRole("button", { name: t("setup.members.newButton") }));
     await user.click(screen.getByRole("tab", { name: "Review and authentication" }));
     expect(screen.getByText(/Save the member first/)).toBeInTheDocument();
+  });
+
+  it("puts the one-time token and an issuance failure beside the issuance button", async () => {
+    const user = userEvent.setup();
+    const tokenPath = "/api/v1/members/alice/tokens";
+    Object.assign(routes, {
+      "GET /api/v1/session": json(200, SESSION),
+      "GET /api/v1/members": json(200, {
+        items: [ME, { ...ME, name: "alice", display_name: "Alice", kind: "agent" }],
+        next_cursor: null,
+      }),
+      ["GET " + tokenPath]: json(200, { items: [], next_cursor: null }),
+      ["POST " + tokenPath]: json(201, { token: "example-token" }),
+    });
+    routes[paths.member] = json(200, memberConfigDetail());
+    answerOnce("POST " + tokenPath, apiError(403, "forbidden", "Issuance refused."));
+    renderSetupPage("/setup?section=members", false, true, "demo");
+
+    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(await screen.findByRole("tab", { name: "Review and authentication" }));
+    const issue = await screen.findByRole("button", { name: "Issue token" });
+    const form = issue.closest("form");
+    await user.click(issue);
+    const failure = await screen.findByText(/Issuance refused/);
+    expect(failure.closest('[role="alert"]')).toBe(form?.nextElementSibling);
+    expect(http.calls("POST", tokenPath)).toHaveLength(1);
+
+    await user.click(issue);
+    const result = (await screen.findByText("example-token")).closest('[role="status"]');
+    expect(result).toBe(form?.nextElementSibling);
+    expect(screen.queryByText(/Issuance refused/)).not.toBeInTheDocument();
   });
 
   it("says that the code host cannot be read, not that a saved member is to be saved", async () => {
@@ -2238,7 +2292,7 @@ describe("MembersSection", () => {
       routes[paths.member] = json(200, memberConfigDetail());
       renderSetupPage("/setup?section=members");
       await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
-      await screen.findByText(t("setup.members.editingBadge", { id: "alice" }));
+      await screen.findByRole("tab", { name: t("setup.members.tabs.basic") });
     }
 
     function pending<T>() {
@@ -2422,7 +2476,9 @@ describe("MembersSection", () => {
       await queryClient.invalidateQueries();
 
       const list = screen.getByRole("list", { name: t("setup.members.title") });
-      expect(await within(list).findByText("Adopted name", { exact: true })).toBeInTheDocument();
+      expect(
+        await within(list).findByText("Adopted name", { selector: ".list-line", exact: true }),
+      ).toBeInTheDocument();
       expect(await screen.findByText(t("setup.members.changedTitle"))).toBeInTheDocument();
       const body = screen.getByText(t("setup.members.changedBody"));
       expect(body).toHaveTextContent(language === "en" ? "all tabs" : "すべてのタブ");
@@ -2434,7 +2490,7 @@ describe("MembersSection", () => {
       expect(save).toBeDisabled();
       expect(save).toHaveAccessibleDescription(t("setup.members.changedSaveHint"));
       expect(
-        within(save.closest(".form-footer") as HTMLElement).getByText(
+        within(save.closest(".setting-editor-header") as HTMLElement).getByText(
           t("setup.members.changedSaveHint"),
         ),
       ).toBeInTheDocument();
@@ -2648,14 +2704,17 @@ describe("MembersSection", () => {
     );
     renderSetupPage("/setup?section=members");
 
-    const badge = await screen.findByText(t("setup.members.blockedHere", { machine: "studio" }));
-    expect(screen.getAllByText(t("setup.members.blockedHere", { machine: "studio" }))).toHaveLength(
-      1,
-    );
-    await userEvent.hover(badge);
-    expect(
-      await screen.findByText("local path '/opt/nowhere' does not exist on this device"),
-    ).toBeInTheDocument();
+    const badge = await screen.findByText(t("setup.members.blockedBadge"));
+    expect(screen.getAllByText(t("setup.members.blockedBadge"))).toHaveLength(1);
+    const reason = "local path '/opt/nowhere' does not exist on this device";
+    expect(screen.queryByText(reason)).not.toBeInTheDocument();
+    const row = badge.closest('[role="listitem"]') as HTMLElement;
+    const edit = within(row).getByRole("button", { name: t("setup.members.editButton") });
+    await userEvent.click(edit);
+    expect(await within(row).findByText(reason)).toBeVisible();
+    expect(edit).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(edit);
+    expect(within(row).queryByText(reason)).not.toBeInTheDocument();
   });
 
   it("sorts members by name and shows the AI CLI tool badge only for agents", async () => {
@@ -2697,8 +2756,8 @@ describe("MembersSection", () => {
 
     expect(await screen.findByText(t("setup.members.defaultPersonBadge"))).toBeInTheDocument();
 
-    await user.click(screen.getByDisplayValue("Alice (alice)"));
-    await user.click(await screen.findByRole("option", { name: "Charlie (charlie)" }));
+    await user.click(screen.getByDisplayValue("Alice"));
+    await user.click(await screen.findByRole("option", { name: /^Charlie/ }));
 
     await waitFor(() =>
       expect(writes(paths.saveDefaultPerson)).toContainEqual({ person_id: "charlie" }),
@@ -2719,7 +2778,7 @@ describe("MembersSection", () => {
 
     // The sole active agent is the default without any configuration.
     expect(await screen.findByText(t("setup.members.defaultPersonBadge"))).toBeInTheDocument();
-    expect(screen.queryByDisplayValue("Alice (alice)")).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Alice")).not.toBeInTheDocument();
   });
 
   it("keeps a deactivated default executor selectable so it can be changed", async () => {
@@ -2734,8 +2793,8 @@ describe("MembersSection", () => {
     const user = userEvent.setup();
     renderSetupPage("/setup?section=members");
 
-    await user.click(await screen.findByDisplayValue("Carol (carol)"));
-    await user.click(await screen.findByRole("option", { name: "Alice (alice)" }));
+    await user.click(await screen.findByDisplayValue("Carol"));
+    await user.click(await screen.findByRole("option", { name: /^Alice/ }));
 
     await waitFor(() =>
       expect(writes(paths.saveDefaultPerson)).toContainEqual({ person_id: "alice" }),
@@ -3040,11 +3099,12 @@ describe("MembersSection", () => {
     renderSetupPage("/setup?section=members");
 
     await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
-    expect(await screen.findByText(t("setup.members.editingBadge", { id: "alice" })));
     await waitFor(() => expect(requests(paths.member)[0]?.path.split("/").at(-1)).toBe("alice"));
 
-    expect(screen.getAllByText("Alice (alice)").length).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: "Upload File" })).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: t("setup.members.title") });
+    const row = within(list).getByRole("listitem");
+    expect(within(row).getByRole("heading", { name: "Alice" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Upload File" })).toBeInTheDocument();
 
     const nameInput = await screen.findByLabelText("Display name");
     await waitFor(() => expect(nameInput).toHaveValue("Alice"));
@@ -3077,7 +3137,7 @@ describe("MembersSection", () => {
 
     await user.click(await screen.findByRole("button", { name: t("setup.members.newButton") }));
     await user.click(await screen.findByRole("combobox", { name: t("setup.members.joinLabel") }));
-    await user.click(await screen.findByRole("option", { name: "Bob (bob)" }));
+    await user.click(await screen.findByRole("option", { name: /^Bob/ }));
     await waitFor(() => expect(screen.getByLabelText("Display name")).toHaveValue("Bob"));
     expect(screen.getByLabelText("Member ID")).toBeDisabled();
     await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
@@ -3116,15 +3176,28 @@ describe("MembersSection", () => {
         apiRoot + "/config/members/alice/avatar/slack",
       ),
     );
-    expect(
-      await screen.findByText(t("setup.members.avatar.importSuccess", { provider: "Slack" })),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("list", { name: t("setup.members.title") }))
+          .getByRole("listitem")
+          .querySelector('img[src$="?t=2"]'),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     const avatarPath = apiRoot + "/config/members/alice/avatar";
     routes["POST " + avatarPath] = json(200, { avatar_timestamp: 3 });
     const image = new File(["small picture"], "avatar.png", { type: "image/png" });
     await user.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, image);
-    expect(await screen.findByText(t("setup.members.avatar.uploadSuccess"))).toBeInTheDocument();
+    await waitFor(() => expect(http.calls("POST", avatarPath)).toHaveLength(1));
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("list", { name: t("setup.members.title") }))
+          .getByRole("listitem")
+          .querySelector('img[src$="?t=3"]'),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     const uploads = http.calls("POST", avatarPath);
     expect(uploads).toHaveLength(1);
     expect((uploads[0].body as FormData).get("file")).toEqual(image);
@@ -3183,7 +3256,7 @@ describe("MembersSection", () => {
     renderSetupPage("/setup?section=members&tab=slack");
 
     await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
-    await screen.findByText(t("setup.members.editingBadge", { id: "alice" }));
+    await screen.findByRole("tab", { name: t("setup.members.tabs.basic") });
 
     expect(
       screen.getByRole("radio", { name: t("setup.members.slackAppsSetupMode.existing") }),
@@ -3231,7 +3304,7 @@ describe("MembersSection", () => {
       name: t("setup.members.editButton"),
     });
     await user.click(aliceEdit);
-    await screen.findByText(t("setup.members.editingBadge", { id: "alice" }));
+    await screen.findByRole("tab", { name: t("setup.members.tabs.basic") });
 
     const appNameField = () =>
       screen.getByRole("textbox", { name: t("setup.members.slackAppRegistration.appName") });
@@ -3242,7 +3315,7 @@ describe("MembersSection", () => {
     await fill(user, appNameField(), "custom-app");
 
     await user.click(bobEdit);
-    await screen.findByText(t("setup.members.editingBadge", { id: "bob" }));
+    await screen.findByRole("tab", { name: t("setup.members.tabs.basic") });
 
     expect(appNameField()).toHaveValue("bob");
   });
@@ -3308,7 +3381,7 @@ describe("MembersSection", () => {
     renderSetupPage("/setup?section=members&tab=slack");
 
     await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
-    await screen.findByText(t("setup.members.editingBadge", { id: "alice" }));
+    await screen.findByRole("tab", { name: t("setup.members.tabs.basic") });
     await screen.findByDisplayValue("general");
     await screen.findByDisplayValue("random");
 
@@ -3641,12 +3714,10 @@ describe("MembersSection", () => {
         "alice",
       ),
     );
-    // The failing check has no localized title/description, so its raw message
-    // appears in both the alert title and body.
-    expect((await screen.findAllByText("Token missing")).length).toBeGreaterThan(0);
-    expect(screen.queryByText(t("setup.members.diagnostics.ok"))).not.toBeInTheDocument();
-    // A top-of-panel issues summary surfaces the failure without scrolling.
-    expect(await screen.findByText(t("setup.members.diagnostics.issuesTitle"))).toBeInTheDocument();
+    const panel = screen.getByRole("tabpanel", { name: t("setup.members.tabs.diagnostics") });
+    const results = await within(panel).findByRole("list");
+    expect(within(results).getByRole("listitem")).toHaveTextContent("Token missing");
+    expect(within(results).queryByRole("alert")).not.toBeInTheDocument();
   });
 });
 
@@ -4966,6 +5037,47 @@ describe("IntelligenceEditor (member override)", () => {
     // backend can reduce it to a member diff.
     expect(body.models?.some((model) => model.parameters?.id === "gpt-6")).toBe(true);
     expect("brain_mapping" in body).toBe(true);
+  });
+
+  it("shows the member AI settings load failure beside the common Save button", async () => {
+    routes[paths.intelligences] = json(500, { message: "Internal load detail" });
+    await openMemberIntelligenceTab(userEvent.setup());
+
+    const error = await screen.findByText(t("setup.intelligence.loadAdvancedError"));
+    expect(error.closest('[role="alert"]')).not.toHaveTextContent("Internal load detail");
+    expect(error.closest(".setting-editor-header")).toContainElement(
+      screen.getByRole("button", { name: t("setup.members.saveButton") }),
+    );
+  });
+
+  it("shows a failed member AI settings save beside Save and keeps the draft for retry", async () => {
+    const user = userEvent.setup();
+    answerOnce(paths.saveIntelligences, refusal(new Error("Internal write detail")));
+    await openMemberIntelligenceAdvanced(user);
+
+    const modelId = (
+      await screen.findAllByLabelText(t("setup.intelligence.effort.modelAlwaysLabel"))
+    )[0];
+    await user.clear(modelId);
+    await fill(user, modelId, "member-retry-model");
+    const save = screen.getByRole("button", { name: t("setup.members.saveButton") });
+    await user.click(save);
+
+    const error = await screen.findByText(t("setup.intelligence.saveAdvancedError"));
+    expect(error.closest('[role="alert"]')).not.toHaveTextContent("Internal write detail");
+    expect(error.closest(".setting-editor-header")).toContainElement(save);
+    expect(modelId).toHaveValue("member-retry-model");
+
+    await user.click(save);
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(2));
+    expect(writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[1].models).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          parameters: expect.objectContaining({ id: "member-retry-model" }),
+        }),
+      ]),
+    );
+    await waitFor(() => expect(error).not.toBeInTheDocument());
   });
 
   it("saves AI settings edited before moving to another tab", async () => {
