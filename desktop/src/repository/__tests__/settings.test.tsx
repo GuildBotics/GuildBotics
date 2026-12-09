@@ -746,6 +746,39 @@ describe("settings", () => {
     });
   });
 
+  it("saves labels after the repository is cleared from a new upstream draft", async () => {
+    const saved = { ...REPO, labels: ["bug", "ui"], revision: 5 };
+    const fake = fakeApi({
+      ...SHELL,
+      "GET /api/v1/repos": [page([REPO]), page([saved])],
+      "PATCH /api/v1/repos/acme/demo": json(200, saved),
+    });
+    const user = userEvent.setup();
+    renderApp("/settings/repositories");
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("tab", { name: "Upstream" }));
+    const repository = screen.getByRole("textbox", { name: "Repository there" });
+    await fill(user, repository, "octo/demo");
+    await choose(user, "Change the reading account", "Pick again");
+    expect(screen.getByRole("tab", { name: "Upstream Unsaved" })).toBeVisible();
+    await user.clear(repository);
+    await fill(user, repository, " ");
+    await user.click(screen.getByRole("tab", { name: "Labels" }));
+    await addPills(user, "Ticket labels", ["ui"]);
+
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeEnabled();
+    expect(screen.getByRole("tab", { name: /^Upstream$/ })).toBeVisible();
+    await user.click(save);
+    expect(await screen.findByText("Saved.")).toBeVisible();
+    expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")).toHaveLength(1);
+    expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")[0]?.body).toEqual({
+      revision: 4,
+      labels: ["bug", "ui"],
+    });
+    expect(fake.calls("PUT", "/api/v1/repos/acme/demo/upstream")).toHaveLength(0);
+  });
+
   it("saves edits across tabs, retries only the upstream after a partial save, and changes the reader", async () => {
     const repo = { ...REPO, labels: [] };
     const changed = {
@@ -890,6 +923,9 @@ describe("settings", () => {
       revision: 6,
     });
     expect(await screen.findByText("(chosen)")).toBeInTheDocument();
+    await user.clear(screen.getByRole("textbox", { name: "Repository there" }));
+    expect(screen.getByRole("tab", { name: "Upstream Unsaved" })).toBeVisible();
+    expect(save).toBeDisabled();
   });
 });
 

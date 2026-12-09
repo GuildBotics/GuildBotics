@@ -231,11 +231,14 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
   const [baseline, setBaseline] = useState(repo);
   const [form, setForm] = useState(() => seed(repo));
   const saved = seed(baseline);
+  const upstreamRepository = form.upstream.repository.trim();
   const dirty = {
     basic: JSON.stringify(form.basic) !== JSON.stringify(saved.basic),
     ci: JSON.stringify(form.ci) !== JSON.stringify(saved.ci),
     labels: JSON.stringify(form.labels) !== JSON.stringify(saved.labels),
-    upstream: JSON.stringify(form.upstream) !== JSON.stringify(saved.upstream),
+    upstream:
+      (baseline.upstream !== null || upstreamRepository !== "") &&
+      JSON.stringify(form.upstream) !== JSON.stringify(saved.upstream),
   };
   const repoDirty = dirty.basic || dirty.ci || dirty.labels;
   const shown = repo.revision >= baseline.revision ? repo : baseline;
@@ -266,7 +269,7 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
       if (dirty.upstream) {
         const applied = await api.repos.setUpstream(repo.path, {
           ...form.upstream,
-          repository: form.upstream.repository.trim(),
+          repository: upstreamRepository,
           revision,
         });
         setBaseline(applied);
@@ -297,7 +300,7 @@ function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) 
     Boolean(form.basic.default_branch.trim()) &&
     form.ci.required_approvals !== "" &&
     form.ci.review_rounds !== "" &&
-    (!dirty.upstream || Boolean(form.upstream.repository.trim()));
+    (!dirty.upstream || Boolean(upstreamRepository));
 
   function edit(change: Partial<typeof form>) {
     save.reset();
