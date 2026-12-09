@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { expect } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
 import { ownerApi, readStackContext, test } from "./stack-context";
 
 test("uses one sidebar and session when changing screens and workspaces", async ({
@@ -112,6 +112,108 @@ test("opens the repository list and editor in the same settings layout", async (
   await project.click();
   await expect(project).toHaveAttribute("aria-current", "page");
   await expect(page).toHaveURL(/\/workspaces\/acme\/setup\?section=project$/);
+});
+
+test("scrolls AI settings links below the fixed save heading", async ({ page }) => {
+  const expectBelowSaveHeader = async (destination: Locator) => {
+    await expect(destination).toBeInViewport();
+    await expect
+      .poll(() =>
+        destination.evaluate((element) => {
+          const header = document.querySelector(".intelligence-settings-heading")!;
+          const clearance =
+            element.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+          return clearance >= 0 && clearance <= 64;
+        }),
+      )
+      .toBe(true);
+  };
+
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/setup?section=intelligence&advanced=intelligence");
+    for (const [title, target] of [
+      ["Default LLM provider", "llm-api-settings"],
+      ["Default AI CLI tool", "default-cli-settings"],
+    ]) {
+      await page.getByRole("link", { name: title, exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`#${target}$`));
+      await expectBelowSaveHeader(page.locator(`#${target}`).getByRole("heading", { name: title }));
+    }
+  }
+
+  // Leave enough scroll range with Advanced settings closed.
+  await page.setViewportSize({ width: 1024, height: 450 });
+  // Observe the programmatic jump at its destination, after any smooth scrolling.
+  await page.addInitScript(() => {
+    const scrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (options) {
+      scrollIntoView.call(this, {
+        ...(typeof options === "object" ? options : {}),
+        behavior: "instant",
+      });
+    };
+  });
+  await page.goto("/setup?section=environment");
+  await page.getByRole("link", { name: "Find Claude Code in LLM / AI CLI tools" }).click();
+  await expect(page).toHaveURL(/focus=intelligence-tool-claude$/);
+  const tool = page
+    .locator("#intelligence-tool-claude")
+    .getByRole("button", { name: "Claude Code" });
+  await expectBelowSaveHeader(tool);
+
+  await page.goto("/setup?section=project");
+  // The tool status and header can be ready while the team configuration is loading.
+  let releaseProject = () => {};
+  const projectReady = new Promise<void>((resolve) => {
+    releaseProject = resolve;
+  });
+  await page.route("**/config/project", async (route) => {
+    await projectReady;
+    await route.continue();
+  });
+  await page.goto("/workspaces/acme/setup?section=intelligence&focus=intelligence-tool-claude");
+  try {
+    await expect(page.getByRole("button", { name: "Claude Code" })).toBeVisible();
+    await expect(page.locator("#intelligence-tool-claude")).toHaveCount(0);
+    await expect
+      .poll(() =>
+        page
+          .locator(".intelligence-settings-heading")
+          .evaluate((header) =>
+            getComputedStyle(header).getPropertyValue("--intelligence-heading-height"),
+          ),
+      )
+      .not.toBe("");
+  } finally {
+    releaseProject();
+  }
+  await expectBelowSaveHeader(tool);
+});
+
+test("scrolls member AI settings links below the common Save header", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 750 });
+  await page.goto("/setup?section=members&person_id=local-agent&tab=intelligence");
+  const inherit = page.getByRole("switch", { name: "Use team defaults" });
+  await expect(inherit).toBeVisible();
+  if (await inherit.isChecked()) await inherit.click();
+  const advanced = page.getByRole("button", { name: "Advanced settings", exact: true });
+  if ((await advanced.getAttribute("aria-expanded")) !== "true") await advanced.click();
+
+  const memberEditor = page.locator(".member-editor");
+  const title = "Default LLM provider";
+  await memberEditor.getByRole("link", { name: title, exact: true }).click();
+  const heading = memberEditor.getByRole("heading", { name: title, exact: true });
+  await expect(heading).toBeInViewport();
+  await expect(memberEditor.getByRole("button", { name: "Save changes" })).toBeInViewport();
+  await expect
+    .poll(() =>
+      heading.evaluate((element) => {
+        const header = element.closest(".member-editor")!.querySelector(".setting-editor-header")!;
+        return element.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+      }),
+    )
+    .toBeGreaterThanOrEqual(0);
 });
 
 test("opens each member screen directly and manages CI images with the agent environment", async ({

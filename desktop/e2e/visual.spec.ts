@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { homedir } from "node:os";
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { test } from "./stack-context";
 import { makeTraceRecord } from "../src/test/factories";
 
@@ -327,6 +327,114 @@ for (const width of [1440, 1024]) {
           await session.detach();
         }
       }
+    });
+  }
+}
+
+async function openIntelligenceForCapture(page: Page, path: string) {
+  await page.goto(path);
+  const inherit = page.getByRole("switch", { name: "Use team defaults" });
+  if (path.includes("section=members")) {
+    await expect(inherit).toBeVisible();
+    if (await inherit.isChecked()) await inherit.click();
+  }
+  const advanced = page.getByRole("button", { name: "Advanced settings", exact: true });
+  if ((await advanced.getAttribute("aria-expanded")) !== "true") await advanced.click();
+  await expect(page.getByRole("heading", { name: "LLM & Models", exact: true })).toBeVisible();
+  const customize = page.getByRole("button", { name: "Customize", exact: true }).first();
+  if (await customize.isVisible()) await customize.click();
+  const previousCliSlot = page.getByRole("button", { name: /^default ➔/ }).first();
+  if (await previousCliSlot.isVisible()) await previousCliSlot.click();
+}
+
+for (const width of [1440, 1024]) {
+  for (const scheme of ["light", "dark"] as const) {
+    test(`capture AI settings and the repository reference at ${width}px in ${scheme}`, async ({
+      page,
+    }) => {
+      const directory = process.env.GUILDBOTICS_SCREENSHOT_DIR;
+      test.skip(!phase || !directory, "Set the screenshot phase and output directory");
+      test.skip(
+        Boolean(selectedScreens),
+        "Capture the selected screens in the desktop presentation suite",
+      );
+      await page.setViewportSize({ width, height: 1050 });
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await page.route("**/-/guildbotics/api/health", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), machine_name: "Example device" },
+        });
+      });
+      const capture = async (name: string) => {
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        if (phase === "after") {
+          expect(
+            await page
+              .locator(".workspace")
+              .evaluate((workspace) => workspace.scrollWidth <= workspace.clientWidth),
+          ).toBe(true);
+        }
+        await page.mouse.move(0, 0);
+        await page.locator(".workspace").evaluate((workspace) => workspace.scrollTo(0, 0));
+        await page.screenshot({
+          path: resolve(directory!, phase!, `ai-settings-${name}-${width}-${scheme}.png`),
+          fullPage: true,
+          animations: "disabled",
+          caret: "hide",
+          style:
+            '.shell { height: auto; overflow: visible; } .workspace { overflow: visible; } .intelligence-settings-heading, .member-editor .setting-editor-header { position: static; } [aria-label="System health alerts"], [aria-label="Warnings"] { display: none !important; }',
+          mask: [
+            page.locator(".secret, .mantine-PasswordInput-input, input[value^='/']"),
+            page.getByLabel(/Private key|秘密鍵/),
+            page.getByText(/\/(?:tmp|home|Users|Volumes|private|root)\//),
+            page.getByText(/GuildBotics server is running on/i),
+          ],
+        });
+      };
+      await openIntelligenceForCapture(page, "/setup?section=intelligence&advanced=intelligence");
+      await capture("team");
+      const memberSettings = "/setup?section=members&person_id=local-agent&tab=intelligence";
+      await openIntelligenceForCapture(page, memberSettings);
+      await capture("member");
+      if (phase === "after" && width === 1024) {
+        const model = "example-model-" + "long-identifier-".repeat(6);
+        await page.route("**/intelligences/cli-agents/last-turns", (route) =>
+          route.fulfill({
+            json: [
+              {
+                person_id: "local-agent",
+                agent: "codex",
+                model,
+                model_specified: true,
+                effort: "high",
+                timestamp: "2026-11-26T12:00:00Z",
+              },
+            ],
+          }),
+        );
+        await openIntelligenceForCapture(page, memberSettings);
+        await expect(page.getByText(model, { exact: false })).toBeVisible();
+        const links = page.locator(".option-card-with-link > a");
+        const rows = await links.evaluateAll((items) => {
+          const linksByRow = new Map<number, number[]>();
+          for (const link of items) {
+            const row = link.parentElement!.getBoundingClientRect().top;
+            const bottom = link.getBoundingClientRect().bottom;
+            linksByRow.set(row, [...(linksByRow.get(row) ?? []), bottom]);
+          }
+          return [...linksByRow.values()];
+        });
+        expect(rows.some((links) => links.length > 1)).toBe(true);
+        for (const bottoms of rows) expect(new Set(bottoms).size).toBe(1);
+        await page.getByRole("button", { name: "Add CLI slot" }).click();
+        await page.getByRole("button", { name: "Add CLI slot" }).click();
+        await capture("member-long");
+      }
+      await page.goto("/settings/repositories");
+      await page.locator("main").getByRole("button", { name: "Edit", exact: true }).first().click();
+      await capture("repository");
     });
   }
 }

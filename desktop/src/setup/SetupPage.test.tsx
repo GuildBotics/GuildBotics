@@ -365,9 +365,12 @@ describe("SetupPage", () => {
       "aria-selected",
       "true",
     );
-    // The requested slot's accordion item is open.
-    const slot = await screen.findByRole("button", { name: /^default/ });
-    expect(slot).toHaveAttribute("aria-expanded", "true");
+    expect(
+      await screen.findByRole("button", { name: t("setup.intelligence.advanced") }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(
+      await screen.findByRole("link", { name: t("setup.intelligence.defaultCliAgent") }),
+    ).toBeVisible();
   });
 
   it("opens the device access settings from an environment alert link", async () => {
@@ -4337,10 +4340,6 @@ describe("IntelligenceEditor (team default)", () => {
     const user = userEvent.setup();
     await openTeamIntelligenceAdvanced(user);
 
-    // Expand accordion for custom_cli to expose inputs
-    const customCliControl = await screen.findByRole("button", { name: /custom_cli/ });
-    await user.click(customCliControl);
-
     const inputs = await screen.findAllByLabelText(t("setup.intelligence.slot"));
     const slotInput = inputs.find((input) => (input as HTMLInputElement).value === "custom_cli");
     expect(slotInput).toBeInTheDocument();
@@ -4361,6 +4360,39 @@ describe("IntelligenceEditor (team default)", () => {
     const body = writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0];
     expect(body.cli_agent_mapping).toHaveProperty("renamed-cli");
     expect(body.cli_agent_mapping).not.toHaveProperty("custom_cli");
+  });
+
+  it("only changes the defaults using the cards and keeps custom slots editable", async () => {
+    const user = userEvent.setup();
+    await openTeamIntelligenceAdvanced(user);
+    expect(
+      screen.queryByRole("combobox", { name: t("setup.intelligence.provider") }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: t("setup.intelligence.cliAgent") }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: t("setup.intelligence.addLlmSlot") }));
+    await user.click(screen.getByRole("button", { name: t("setup.intelligence.addCliSlot") }));
+    expect(
+      screen.getAllByRole("combobox", { name: t("setup.intelligence.provider") }),
+    ).toHaveLength(1);
+    expect(
+      screen.getAllByRole("combobox", { name: t("setup.intelligence.cliAgent") }),
+    ).toHaveLength(1);
+  });
+
+  it("shows a localized advanced-load failure next to Save", async () => {
+    routes[paths.intelligences] = json(500, { message: "Internal detail from the server" });
+    renderSetupPage("/setup?section=intelligence&advanced=intelligence");
+
+    const error = await screen.findByText(t("setup.intelligence.loadAdvancedError"));
+    expect(error.closest('[role="alert"]')).not.toHaveTextContent(
+      "Internal detail from the server",
+    );
+    expect(error.closest(".intelligence-settings-heading")).toContainElement(
+      screen.getByRole("button", { name: t("setup.save.action") }),
+    );
   });
 
   it.each([
@@ -4627,7 +4659,7 @@ describe("IntelligenceEditor (team default)", () => {
     const key = card.getByLabelText(t("decision.key"));
     await fill(user, key, "synthetic-retry-key");
     await saveSection(user);
-    await screen.findByText(t("decision.failed"));
+    await screen.findByText(t("setup.intelligence.saveAdvancedError"));
     expect(key).toHaveValue("synthetic-retry-key");
     expect(requests(paths.saveIntelligences)).toHaveLength(0);
     await saveSection(user);
@@ -4712,11 +4744,17 @@ describe("IntelligenceEditor (team default)", () => {
 
     expect(await screen.findByText(/reasoning_effort = high/)).toBeInTheDocument();
 
-    const providerSelect = await screen.findByRole("combobox", {
-      name: t("setup.intelligence.provider"),
-    });
-    await user.click(providerSelect);
-    await user.click(await screen.findByRole("option", { name: "Anthropic Claude" }));
+    await user.click(
+      screen.getByRole("button", {
+        name: t("setup.intelligence.apiKeyButtonLabel", { provider: "Google Gemini" }),
+      }),
+    );
+    await user.type(
+      screen.getByLabelText(t("setup.intelligence.apiKeyLabel", { provider: "Google Gemini" })),
+      "synthetic-gemini-key",
+    );
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Google Gemini" }));
 
     expect(screen.queryByText(/reasoning_effort = high/)).not.toBeInTheDocument();
   });
@@ -4745,7 +4783,11 @@ describe("IntelligenceEditor (team default)", () => {
     await fill(user, modelId, "broken-model");
     await saveSection(user);
 
-    expect(await screen.findByText("write blew up")).toBeInTheDocument();
+    const error = await screen.findByText(t("setup.intelligence.saveAdvancedError"));
+    expect(error.closest('[role="alert"]')).not.toHaveTextContent("write blew up");
+    expect(error.closest(".intelligence-settings-heading")).toContainElement(
+      screen.getByRole("button", { name: t("setup.save.action") }),
+    );
   });
 });
 
@@ -4997,6 +5039,47 @@ describe("IntelligenceEditor (member override)", () => {
     expect("brain_mapping" in body).toBe(true);
   });
 
+  it("shows the member AI settings load failure beside the common Save button", async () => {
+    routes[paths.intelligences] = json(500, { message: "Internal load detail" });
+    await openMemberIntelligenceTab(userEvent.setup());
+
+    const error = await screen.findByText(t("setup.intelligence.loadAdvancedError"));
+    expect(error.closest('[role="alert"]')).not.toHaveTextContent("Internal load detail");
+    expect(error.closest(".setting-editor-header")).toContainElement(
+      screen.getByRole("button", { name: t("setup.members.saveButton") }),
+    );
+  });
+
+  it("shows a failed member AI settings save beside Save and keeps the draft for retry", async () => {
+    const user = userEvent.setup();
+    answerOnce(paths.saveIntelligences, refusal(new Error("Internal write detail")));
+    await openMemberIntelligenceAdvanced(user);
+
+    const modelId = (
+      await screen.findAllByLabelText(t("setup.intelligence.effort.modelAlwaysLabel"))
+    )[0];
+    await user.clear(modelId);
+    await fill(user, modelId, "member-retry-model");
+    const save = screen.getByRole("button", { name: t("setup.members.saveButton") });
+    await user.click(save);
+
+    const error = await screen.findByText(t("setup.intelligence.saveAdvancedError"));
+    expect(error.closest('[role="alert"]')).not.toHaveTextContent("Internal write detail");
+    expect(error.closest(".setting-editor-header")).toContainElement(save);
+    expect(modelId).toHaveValue("member-retry-model");
+
+    await user.click(save);
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(2));
+    expect(writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[1].models).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          parameters: expect.objectContaining({ id: "member-retry-model" }),
+        }),
+      ]),
+    );
+    await waitFor(() => expect(error).not.toBeInTheDocument());
+  });
+
   it("saves AI settings edited before moving to another tab", async () => {
     const user = userEvent.setup();
     await openMemberIntelligenceAdvanced(user);
@@ -5012,22 +5095,6 @@ describe("IntelligenceEditor (member override)", () => {
     await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
     const body = writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0];
     expect(body.models?.some((model) => model.parameters?.id === "gpt-6")).toBe(true);
-  });
-
-  it("switches a member model slot provider override", async () => {
-    const user = userEvent.setup();
-    await openMemberIntelligenceAdvanced(user);
-
-    // Switch the default model slot's provider to Gemini via the full editor.
-    const providerSelects = await screen.findAllByLabelText(t("setup.intelligence.provider"));
-    await user.click(providerSelects[0]);
-    await user.click(await screen.findByRole("option", { name: "Google Gemini" }));
-
-    await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
-
-    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
-    const body = writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0];
-    expect(body.model_mapping?.default).toBe("models/gemini/default.yml");
   });
 
   it("switches the member default provider via the simple card (no accordion)", async () => {
@@ -5067,9 +5134,21 @@ describe("IntelligenceEditor (member override)", () => {
     await user.click(await screen.findByRole("button", { name: "Claude Code" }));
     await user.click(await screen.findByRole("button", { name: t("setup.intelligence.advanced") }));
 
-    // The default CLI slot still renders, showing the newly picked tool (a
-    // missing agent def would drop the slot entirely -> zero matches).
-    expect((await screen.findAllByText("➔ claude")).length).toBeGreaterThan(0);
+    const loginLinks = await screen.findAllByRole("link", {
+      name: t("setup.intelligence.toolLoginLink", { tool: "Claude Code" }),
+    });
+    expect(loginLinks).toHaveLength(2);
+    for (const link of loginLinks)
+      expect(link).toHaveAttribute(
+        "href",
+        expect.stringContaining("/setup?section=environment&focus=agent-environment-tool-claude"),
+      );
+    expect(
+      screen.queryByRole("combobox", { name: t("setup.intelligence.cliAgent") }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: t("setup.intelligence.defaultProvider") }),
+    ).toBeVisible();
   });
 
   it("saves neither the member nor its advanced settings while an entry is invalid", async () => {

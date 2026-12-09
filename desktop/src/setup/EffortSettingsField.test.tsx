@@ -94,6 +94,9 @@ describe("EffortSettingsField", () => {
     await user.click(
       screen.getByRole("button", { name: t("setup.intelligence.effort.customize") }),
     );
+    expect(screen.getByRole("heading", { name: "low" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "high" })).toBeVisible();
+    expect(screen.getAllByText(t("setup.intelligence.effort.levelHint"))).toHaveLength(1);
     await user.type(screen.getByLabelText("high thinking.budget_tokens"), "8000");
 
     expect(onChange).toHaveBeenLastCalledWith({
