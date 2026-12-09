@@ -17,6 +17,29 @@ pub(crate) fn recover(workspace: &std::path::Path, writes: &SharedWrites) -> any
     })
 }
 
+/// Wake bits are independent of the member lock held during a run.
+#[derive(Default)]
+pub struct Wakes(pub(crate) std::sync::Mutex<std::collections::BTreeMap<String, bool>>);
+impl Wakes {
+    pub fn all(&self) {
+        self.except(None);
+    }
+    pub fn except(&self, person: Option<&str>) {
+        for (member, pending) in self.0.lock().unwrap().iter_mut() {
+            if Some(member.as_str()) != person {
+                *pending = true;
+            }
+        }
+    }
+    pub(crate) fn take(&self, person: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .get_mut(person)
+            .is_some_and(std::mem::take)
+    }
+}
+
 /// One drain generation is shared by API commands and autonomous workers.
 /// Registration and sealing are atomic, so a request cannot enter after a
 /// stopper has observed an empty tracker.
@@ -29,7 +52,7 @@ pub struct Generation {
     /// server to stop (`Coordinator::interrupt`).
     pub interrupted: CancellationToken,
     pub work: TaskTracker,
-    pub wakes: Arc<crate::scheduler::Wakes>,
+    pub wakes: Arc<Wakes>,
     active: std::sync::Mutex<std::collections::BTreeMap<String, serde_json::Value>>,
 }
 impl Default for Generation {

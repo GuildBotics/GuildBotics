@@ -697,7 +697,7 @@ async fn supervise_reception(
 
 pub(crate) async fn listen_branvil(
     events: impl futures_util::Stream<Item = branvil::events::Notice>,
-    wakes: Arc<crate::scheduler::Wakes>,
+    wakes: Arc<crate::execution::Wakes>,
     stop: CancellationToken,
 ) {
     use futures_util::StreamExt;

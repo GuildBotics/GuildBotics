@@ -280,6 +280,168 @@ def test_each_crate_uses_only_the_crates_below_it() -> None:
             assert _uses(name, (table,)) <= allowed, (name, table)
 
 
+# gb-server's top-level modules in layers (AGENTS.md, design boundaries).
+# Records know no operation or screen; operations do not depend on the
+# screens' read side; the API and screens may use anything.
+_SERVER_RECORDS = {
+    "auth_protocol",
+    "branvil_vault",
+    "chat_state",
+    "command_protocol",
+    "diagnostic_logging",
+    "endpoint",
+    "events",
+    "execution",
+    "i18n",
+    "member_protocol",
+    "required_io",
+    "schedule",
+    "work_stops",
+}
+_SERVER_OPERATIONS = {
+    "chat_dispatch",
+    "chat_receiver",
+    "commands",
+    "dispatcher",
+    "host_window",
+    "keep_awake",
+    "member",
+    "native_scheduler",
+    "runner_member",
+    "scheduler",
+    "service",
+    "service_runtime",
+    "ticket_selector",
+    "tool_login",
+    "workflow_runtime",
+}
+_SERVER_SCREEN_READS = {
+    "diagnostics",
+    "member_status",
+    "screens",
+    "ticket_timeline",
+    "ui",
+    "verify",
+}
+_SERVER_API = _SERVER_SCREEN_READS | {
+    "activity",
+    "api",
+    "auth",
+    "chat_reset",
+    "client",
+    "client_release",
+    "command_authoring",
+    "command_catalog",
+    "command_files_api",
+    "config_api",
+    "environment",
+    "git_credentials",
+    "health",
+    "hub_data",
+    "hub_status",
+    "input_files",
+    "intelligences",
+    "provider_api",
+    "run_files",
+    "server",
+    "service_settings",
+    "setup_providers",
+    "workspace",
+}
+_SERVER_TEST_ONLY = {"runtime_tests", "test_branvil", "test_chat", "test_logs"}
+
+
+def _without_test_items(source: str) -> str:
+    """Drops each item under a `#[cfg(test)]`-like attribute."""
+    kept: list[str] = []
+    lines = source.split("\n")
+    k = 0
+    while k < len(lines):
+        if not re.match(r"\s*#\[cfg\((test|all\(test|any\(test)", lines[k]):
+            kept.append(lines[k])
+            k += 1
+            continue
+        k += 1
+        depth = 0
+        opened = False
+        while k < len(lines):
+            line = lines[k]
+            depth += line.count("{") - line.count("}")
+            opened = opened or "{" in line
+            k += 1
+            if (opened and depth <= 0) or (not opened and line.rstrip().endswith(";")):
+                break
+    return "\n".join(kept)
+
+
+def _first_names(group: str) -> set[str]:
+    """The first segment of each path in a `crate::{...}` use group."""
+    names: set[str] = set()
+    depth = 0
+    leading = True
+    for token in re.findall(r"[{},]|\w+", group):
+        if token == "{":
+            depth += 1
+        elif token == "}":
+            depth -= 1
+        elif token == ",":
+            leading = depth == 0
+        elif leading and depth == 0:
+            names.add(token)
+            leading = False
+    return names
+
+
+def _server_module_uses() -> dict[str, set[str]]:
+    """The top-level gb-server modules each one names, outside its tests."""
+    src = ROOT / "crates/gb-server/src"
+    modules = re.findall(
+        r"^(?:pub(?:\([^)]*\))? )?mod (\w+);",
+        (src / "lib.rs").read_text("utf-8"),
+        re.MULTILINE,
+    )
+    uses: dict[str, set[str]] = {}
+    for module in modules:
+        files = [src / f"{module}.rs", *(src / module).rglob("*.rs")]
+        named: set[str] = set()
+        for path in files:
+            relative = path.relative_to(src).as_posix()
+            if not path.exists() or re.search(r"(^|_)tests?(\.rs|/)|/tests/", relative):
+                continue
+            # Inside a module file, enough `super::` reaches the crate root.
+            depth = relative.count("/") + (path.name != "mod.rs")
+            source = re.sub(
+                rf"\b(?:super::){{{depth}}}",
+                "crate::",
+                _without_test_items(path.read_text("utf-8")),
+            )
+            named.update(re.findall(r"crate::(\w+)", source))
+            for start in (m.end() for m in re.finditer(r"crate::\{", source)):
+                depth_at, end = 1, start
+                while depth_at:
+                    depth_at += {"{": 1, "}": -1}.get(source[end], 0)
+                    end += 1
+                named |= _first_names(source[start : end - 1])
+        uses[module] = (named & set(modules)) - {module}
+    return uses
+
+
+def test_gb_server_modules_use_only_their_layer_and_below() -> None:
+    uses = _server_module_uses()
+    layers = (_SERVER_RECORDS, _SERVER_OPERATIONS, _SERVER_API, _SERVER_TEST_ONLY)
+    # Each module, a new one included, sits in exactly one layer.
+    assert sorted(m for layer in layers for m in layer) == sorted(uses)
+    allowed = dict.fromkeys(_SERVER_RECORDS, _SERVER_RECORDS) | {
+        m: set(uses) - _SERVER_SCREEN_READS for m in _SERVER_OPERATIONS
+    }
+    crossing = sorted(
+        (module, used)
+        for module, may_use in allowed.items()
+        for used in uses[module] - may_use
+    )
+    assert crossing == []
+
+
 def test_only_gb_vm_depends_on_the_microvm_sdk() -> None:
     users = set()
     for path in (ROOT / "crates").glob("*/Cargo.toml"):
