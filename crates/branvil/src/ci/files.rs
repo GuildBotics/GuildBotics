@@ -202,8 +202,9 @@ pub async fn collect_orphans(app: &App) -> AppResult<usize> {
 /// `ci.artifact_retention_days` ago, and their logs after
 /// `ci.retention_days`. The attempt records stay (their checks keep their
 /// conclusions); their log reads come back empty. The attempts of each
-/// repository's latest release and of the commits newer than it keep their
-/// files (an artifact job reuses results only of its own commit): a Hub
+/// repository's latest release and of the commits newer than it, or before a
+/// first release of its newest verified commit, keep their files (an
+/// artifact job reuses results only of its own commit): a Hub
 /// updates to a release with its artifacts however long ago it was
 /// verified. A repository whose releases cannot be read keeps its files
 /// until a later pass.

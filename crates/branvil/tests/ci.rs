@@ -4231,6 +4231,62 @@ async fn retention_deletes_artifacts_before_logs_and_keeps_the_latest_releases_f
 }
 
 #[tokio::test]
+async fn retention_before_a_first_release_keeps_the_newest_verified_commits_files() {
+    let mut w = World::new().await;
+    let runner = Runner::new(&w, "runner1").await;
+    let mut tips = Vec::new();
+    for (branch, file, content) in [
+        (
+            "older",
+            ".guildbotics-ci.toml",
+            artifact_pipeline(&["test"]),
+        ),
+        ("newest", "newest.txt", "newest".into()),
+    ] {
+        land(&w, branch, &[(file, &content)], None).await;
+        let tip = git_ok(&w.work, &["rev-parse", "HEAD"]);
+        let c = runner.claim_head(&tip).await;
+        let status = runner
+            .raw(reqwest::Method::PUT, &c, "artifacts/report", ci_zip())
+            .await
+            .0;
+        assert_eq!(status, 200);
+        assert_eq!(runner.finish(&c, "success").await.0, 200);
+        tips.push(tip);
+    }
+    let [older, newest] = [tips[0].clone(), tips[1].clone()];
+    let verification = format!("{}/verification", w.repo_path());
+    eventually("the newest commit is verified", || async {
+        w.server.ok(&verification, &w.owner).await["latest_verified"]["sha"] == newest
+    })
+    .await;
+    w.server.stop();
+    let month_ago = (chrono::Utc::now() - chrono::Duration::days(31))
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
+    edit_records(&w.server.data.join("branvil.redb"), "ci_attempts", |a| {
+        if !a["finished_at"].is_null() {
+            a["finished_at"] = json!(month_ago);
+        }
+    });
+    w.restart(&[]);
+    eventually("the older commit's artifact is deleted", || async {
+        report_of(&w, &older).await.status() == 404
+    })
+    .await;
+    // The first release, made late, still carries its artifact.
+    let releases = format!("{}/releases", w.repo_path());
+    let (status, made) = w
+        .server
+        .post(&releases, &w.owner, json!({"sha": newest}))
+        .await;
+    assert_eq!(status, 200, "{made}");
+    let report = report_of(&w, &newest).await;
+    assert_eq!(report.status(), 200);
+    assert_eq!(report.bytes().await.unwrap().to_vec(), ci_zip());
+}
+
+#[tokio::test]
 async fn a_backup_without_ci_files_restores_the_results_with_their_files_pruned() {
     let r = restored_ci(true, true).await;
     r.assert_left_out_ci_files();
