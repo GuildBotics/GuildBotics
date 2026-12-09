@@ -375,32 +375,43 @@ def _without_test_items(source: str) -> str:
     return "\n".join(kept)
 
 
-def _first_names(group: str) -> set[str]:
-    """The first segment of each path in a `crate::{...}` use group."""
+def _use_paths(tree: str) -> list[list[str]]:
+    """Each path of a `use` tree, its groups expanded and aliases dropped."""
+    tokens = re.findall(r"\w+|[{},*]", tree)
+
+    def paths(i: int, prefix: list[str]) -> tuple[list[list[str]], int]:
+        path = list(prefix)
+        while i < len(tokens) and tokens[i] not in ",}":
+            if tokens[i] == "{":
+                found: list[list[str]] = []
+                i += 1
+                while tokens[i] != "}":
+                    more, i = paths(i, path)
+                    found += more
+                    i += tokens[i] == ","
+                return found, i + 1
+            if tokens[i] == "as":
+                i += 1
+            else:
+                path.append(tokens[i])
+            i += 1
+        return [path], i
+
+    return paths(0, [])[0]
+
+
+def _root_names(source: str, depth: int) -> set[str]:
+    """The crate-root items that the paths of a file name. A path starting
+    with `crate`, `super` or `self` is followed from the module it is in:
+    `depth` modules below the root, plus each inline `mod` block open there."""
     names: set[str] = set()
-    depth = 0
-    leading = True
-    for token in re.findall(r"[{},]|\w+", group):
-        if token == "{":
-            depth += 1
-        elif token == "}":
-            depth -= 1
-        elif token == ",":
-            leading = depth == 0
-        elif leading and depth == 0:
-            names.add(token)
-            leading = False
-    return names
-
-
-def _crate_rooted(source: str, depth: int) -> str:
-    """Spells each `super::` chain that reaches the crate root as `crate::`.
-    The root is `depth` modules up from the file, plus each inline `mod`
-    block open at the chain."""
-    spans: list[tuple[int, int]] = []
     braces = 0
     inline: list[int] = []
-    for token in re.finditer(r"\bmod\s+\w+\s*\{|[{}]|\b(?:super::)+", source):
+    for token in re.finditer(
+        r"(?m:^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?use\s+([^;]*);)|\bmod\s+\w+\s*\{|[{}]"
+        r"|(?:\$crate|\bcrate|\bsuper|\bself)(?:::(?:super|self))*::\w+",
+        source,
+    ):
         text = token.group()
         if text.startswith("mod"):
             braces += 1
@@ -411,11 +422,20 @@ def _crate_rooted(source: str, depth: int) -> str:
             if inline and inline[-1] == braces:
                 inline.pop()
             braces -= 1
-        elif text.count("super::") == depth + len(inline):
-            spans.append(token.span())
-    for start, end in reversed(spans):
-        source = f"{source[:start]}crate::{source[end:]}"
-    return source
+        else:
+            uses = _use_paths(token[1]) if token[1] else [text.split("::")]
+            for path in uses:
+                level = depth + len(inline)
+                for segment in path:
+                    if segment in ("crate", "$crate"):
+                        level = 0
+                    elif segment == "super":
+                        level -= 1
+                    elif segment != "self":
+                        if level == 0:
+                            names.add(segment)
+                        break
+    return names
 
 
 def _server_module_uses() -> dict[str, set[str]]:
@@ -434,17 +454,10 @@ def _server_module_uses() -> dict[str, set[str]]:
             relative = path.relative_to(src).as_posix()
             if not path.exists() or re.search(r"(^|_)tests?(\.rs|/)|/tests/", relative):
                 continue
-            source = _crate_rooted(
+            named |= _root_names(
                 _without_test_items(path.read_text("utf-8")),
                 relative.count("/") + (path.name != "mod.rs"),
             )
-            named.update(re.findall(r"crate::(\w+)", source))
-            for start in (m.end() for m in re.finditer(r"crate::\{", source)):
-                depth_at, end = 1, start
-                while depth_at:
-                    depth_at += {"{": 1, "}": -1}.get(source[end], 0)
-                    end += 1
-                named |= _first_names(source[start : end - 1])
         uses[module] = (named & set(modules)) - {module}
     return uses
 
