@@ -183,7 +183,7 @@ function RelationList({
         </Text>
         {onAdd && adding === null && (
           <ActionIcon
-            color="gray"
+            color="neutral"
             size="sm"
             aria-label={t("ticket.addRelation", { relation: label })}
             onClick={() => setAdding("")}
@@ -218,7 +218,7 @@ function RelationList({
           </Anchor>
           <StateBadge>{t(r.state === "open" ? "ticket.open" : "ticket.closed")}</StateBadge>
           <ActionIcon
-            color="gray"
+            color="neutral"
             size="sm"
             aria-label={t("ticket.removeRelation", { ticket: labelOf(r, ticket), relation: label })}
             disabled={pending}

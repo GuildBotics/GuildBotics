@@ -1,3 +1,4 @@
+import css from "@eslint/css";
 import js from "@eslint/js";
 import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
@@ -5,6 +6,8 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { colorTokens } from "./color-tokens.js";
 
 const desktop = path.dirname(fileURLToPath(import.meta.url));
 const src = path.join(desktop, "src");
@@ -62,10 +65,19 @@ const uiLayer = {
 
 export default tseslint.config(
   {
-    ignores: ["dist", "node_modules", "coverage", "eslint.config.js", "vite.config.ts"],
+    ignores: [
+      "dist",
+      "node_modules",
+      "coverage",
+      "eslint.config.js",
+      "color-tokens.js",
+      "vite.config.ts",
+    ],
   },
-  js.configs.recommended,
-  ...tseslint.configs.recommended,
+  {
+    files: ["**/*.{js,mjs,cjs,ts,tsx}"],
+    extends: [js.configs.recommended, ...tseslint.configs.recommended],
+  },
   {
     files: ["src/**/*.{ts,tsx}"],
     languageOptions: {
@@ -78,6 +90,35 @@ export default tseslint.config(
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
+    },
+  },
+  {
+    files: ["src/**/*.{ts,tsx,css}"],
+    plugins: { "color-tokens": colorTokens },
+    rules: { "color-tokens/use-semantic-color": "error" },
+  },
+  {
+    files: ["src/**/*.css"],
+    plugins: { css },
+    language: "css/css",
+    languageOptions: {
+      // The parser's container grammar drops the flag for nested style rules.
+      customSyntax: {
+        atrule: {
+          container: {
+            parse: {
+              prelude() {
+                return this.createSingleNodeList(
+                  this.Raw(this.consumeUntilLeftCurlyBracketOrSemicolon, true),
+                );
+              },
+              block(isDeclaration, options) {
+                return this.Block(isDeclaration, options);
+              },
+            },
+          },
+        },
+      },
     },
   },
   {

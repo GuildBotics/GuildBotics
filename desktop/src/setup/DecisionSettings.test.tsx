@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { fakeApi, json } from "../test/http";
 import i18n from "../i18n";
+import { theme } from "../ui/theme";
 import { TestMantineProvider } from "../test/TestMantineProvider";
 import { DecisionSettings } from "./DecisionSettings";
 
@@ -26,7 +27,7 @@ function mount(engine: "llm" | "cli" | "jev" | null = "llm") {
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <TestMantineProvider>
+      <TestMantineProvider theme={theme}>
         <MemoryRouter>
           <DecisionSettings
             personId="aiko"
@@ -105,5 +106,17 @@ it.each(["llm", "cli"] as const)("hides Jev credentials for the draft %s engine"
 
 it("explains the conservative fallback when no engine is configured", () => {
   mount(null);
-  expect(screen.getByText(t("decision.unconfigured"))).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent(t("decision.unconfigured"));
+  expect(screen.getByRole("alert")).toHaveStyle({ "--alert-bg": "var(--color-warning-bg)" });
+});
+
+it("shows the danger colors when loading judgment credentials fails", async () => {
+  fakeApi({
+    [`GET ${optionsRoute}`]: json(503, {}),
+    [`GET ${failuresRoute}`]: json(200, { llm: {}, jev: null }),
+  });
+  mount("jev");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(t("decision.failed"));
+  expect(alert).toHaveStyle({ "--alert-bg": "var(--color-danger-bg)" });
 });

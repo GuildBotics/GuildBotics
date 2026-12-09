@@ -84,18 +84,6 @@ describe("app theme", () => {
     ]);
   });
 
-  it("leaves Mantine's colours on other badges but keeps their text as written", () => {
-    renderThemed(
-      <Badge color="gray" variant="light">
-        skill
-      </Badge>,
-    );
-
-    const style = rootStyle("skill", ".mantine-Badge-root");
-    expect(style.textTransform).toBe("none");
-    expect(style.getPropertyValue("--badge-bg")).toBe("var(--mantine-color-gray-light)");
-  });
-
   it("outlines text actions lightly, keeps icon-only actions borderless, and fills the primary action", () => {
     renderThemed(
       <>
@@ -119,7 +107,7 @@ describe("app theme", () => {
 
     const close = rootStyle("Close", ".mantine-Button-root");
     expect(close.getPropertyValue("--button-bd")).toBe(
-      "1px solid var(--mantine-color-default-border)",
+      "1px solid var(--color-control-border-subtle)",
     );
 
     // An icon-only action has no border; its hover background shows it can be pressed.
@@ -138,7 +126,7 @@ describe("app theme", () => {
     // The primary action keeps white text on its fill.
     const save = rootStyle("Save", ".mantine-Button-root");
     expect(save.getPropertyValue("--button-bg")).toBe("var(--color-primary-fill)");
-    expect(save.getPropertyValue("--button-color")).toBe("var(--mantine-color-white)");
+    expect(save.getPropertyValue("--button-color")).toBe("var(--color-on-primary)");
   });
 
   it.each(TONES)("draws a %s alert, its left line, and its icon in its tone", (tone) => {
@@ -162,7 +150,7 @@ describe("app theme", () => {
 
   it("draws other alerts on the panel colours with a neutral line and icon", () => {
     renderThemed(
-      <Alert color="yellow" title="Live" icon={<span>?</span>}>
+      <Alert color="neutral" title="Live" icon={<span>?</span>}>
         Watching
       </Alert>,
     );

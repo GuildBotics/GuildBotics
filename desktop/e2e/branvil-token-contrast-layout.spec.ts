@@ -13,7 +13,7 @@ const textSurfaces = [
   ...surfaces,
   "--color-brand-bg-subtle",
   "--color-info-bg",
-  "--mantine-color-body",
+  "--color-bg-muted",
 ];
 const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
 const toneBackgrounds = new Set(
@@ -33,6 +33,16 @@ const pairs = [
   },
   ...against("--mantine-color-anchor", textSurfaces, 4.5),
   ...against("--color-text-subtle", textSurfaces, 4.5),
+  ...against("--color-brand", ["--color-brand-bg-subtle"], 4.5),
+  ...against("--color-brand-text", ["--color-bg-panel", "--color-brand-bg-subtle"], 4.5),
+  ...against("--color-tooltip-text", ["--color-tooltip-bg"], 4.5),
+  ...against(
+    "--color-text-main",
+    ["--color-success-bg", "--color-danger-bg", "--color-bg-muted"],
+    4.5,
+  ),
+  ...against("--color-text-subtle", ["--color-success-bg", "--color-danger-bg"], 4.5),
+  ...against("--color-text-muted", textSurfaces, 4.5),
   ...against("--color-text-main", ["--color-brand-bg-subtle"], 4.5),
   ...tones.flatMap((tone) => against(`--color-${tone}-text`, [`--color-${tone}-bg`], 4.5)),
   ...["success", "warning", "danger", "info"].flatMap((tone) =>
@@ -65,10 +75,15 @@ const pairs = [
       "--color-brand-bg-subtle",
       "--color-info-bg",
       "--mantine-color-default",
-      "--mantine-color-default-hover",
     ],
     3,
   ),
+  {
+    foreground: "--color-control-border",
+    background: "--mantine-color-default",
+    overlay: "--mantine-color-default-hover",
+    minimum: 3,
+  },
   ...against("--color-brand", [...surfaces, "--color-brand-bg-subtle"], 3),
   ...against("--color-danger", [...surfaces, "--color-danger-bg"], 3),
   ...against(
@@ -95,7 +110,7 @@ for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto("/service");
     await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
-    const inputBackground = scheme === "dark" ? "--mantine-color-dark-6" : "--mantine-color-white";
+    const inputBackground = "--mantine-color-default";
     const ratios = await page.evaluate(
       (pairs) => {
         const probe = document.body.appendChild(document.createElement("span"));

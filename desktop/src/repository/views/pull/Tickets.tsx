@@ -172,7 +172,7 @@ function TicketsEditor({
                   </Text>
                 )}
                 <ActionIcon
-                  color="gray"
+                  color="neutral"
                   disabled={save.isPending}
                   aria-label={t("pull.removeTicket", { ticket: label(tk.url) })}
                   onClick={() =>

@@ -67,7 +67,7 @@ function FileRow({ file, focused }: { file: FileChange; focused: boolean }) {
           size={14}
           style={{
             transform: open ? "rotate(90deg)" : undefined,
-            color: "var(--mantine-color-dimmed)",
+            color: "var(--color-text-muted)",
           }}
         />
         <StateBadge>{t(`files.status.${file.status}`)}</StateBadge>

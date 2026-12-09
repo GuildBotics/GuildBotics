@@ -50,7 +50,7 @@ type Entry =
 function CommitLine({ repo, commit }: { repo: string; commit: PullCommit }) {
   return (
     <div className="timeline-commit">
-      <GitCommitHorizontal size={16} color="var(--mantine-color-dimmed)" />
+      <GitCommitHorizontal size={16} color="var(--color-text-muted)" />
       <CommitAuthor {...commit} />
       <Text span size="sm" lineClamp={1} style={{ flex: 1, minWidth: 0 }}>
         {commit.subject}
@@ -163,10 +163,10 @@ function ThreadView({
           size={14}
           style={{
             transform: open ? "rotate(90deg)" : undefined,
-            color: "var(--mantine-color-dimmed)",
+            color: "var(--color-text-muted)",
           }}
         />
-        <MessageSquare size={14} color="var(--mantine-color-dimmed)" />
+        <MessageSquare size={14} color="var(--color-text-muted)" />
         <Button
           variant="default"
           size="compact-xs"

@@ -39,15 +39,24 @@
   --color-bg-sidebar: light-dark(var(--literal-slate-50), var(--literal-slate-950));
   --color-bg-panel: light-dark(#ffffff, var(--literal-slate-800));
   --color-bg-panel-subtle: light-dark(var(--literal-slate-50), var(--literal-slate-900));
+  --color-bg-muted: light-dark(var(--literal-slate-100), var(--literal-slate-700));
   --color-bg-hover: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.06));
   --color-bg-hover-subtle: light-dark(rgba(0, 0, 0, 0.02), rgba(255, 255, 255, 0.03));
 
   --color-border: light-dark(var(--literal-slate-200), var(--literal-slate-800));
+  --color-control-border-subtle: light-dark(var(--literal-slate-200), var(--literal-slate-700));
   --color-control-border: light-dark(oklch(0.55 0.02 240), oklch(0.7 0.02 240));
   --color-border-subtle: light-dark(var(--literal-slate-100), var(--literal-slate-900));
   /* light-dark() takes colours only; the dark shadow is set by the scheme selector below. */
   --shadow-premium:
     0 1px 2px rgba(0, 0, 0, 0.02), 0 4px 12px rgba(0, 0, 0, 0.03), 0 12px 24px rgba(0, 0, 0, 0.04);
+
+  --color-shadow-near: rgb(0 0 0 / 5%);
+  --color-shadow-far: rgb(0 0 0 / 4%);
+  --color-shadow-tight: rgb(0 0 0 / 10%);
+  --color-sidebar-shadow: light-dark(rgb(0 0 0 / 25%), rgb(0 0 0 / 50%));
+  --color-sidebar-backdrop: light-dark(rgb(0 0 0 / 30%), rgb(0 0 0 / 50%));
+  --color-dialog-backdrop: light-dark(rgb(0 0 0 / 60%), rgb(0 0 0 / 70%));
 
   --color-text-main: light-dark(var(--literal-slate-900), var(--literal-slate-50));
   --color-text-subtle: light-dark(var(--literal-slate-700), var(--literal-slate-300));
@@ -55,6 +64,10 @@
 
   /* Brand / Active Tokens */
   --color-brand: light-dark(var(--literal-teal-700), var(--literal-teal-200));
+  --color-brand-text: light-dark(var(--literal-teal-800), #ffffff);
+  --color-on-primary: #ffffff;
+  --color-tooltip-bg: light-dark(var(--literal-slate-900), var(--literal-slate-100));
+  --color-tooltip-text: light-dark(var(--literal-slate-50), var(--literal-slate-900));
   --color-link: var(--color-brand);
   /* The primary button's fill: as bright as white text at 4.5:1 allows, in the brand's hue. */
   --color-primary-fill: oklch(0.553 0.116 165);
@@ -209,7 +222,7 @@ body {
 
 @media (max-width: 900px) {
   .sidebar.overlay {
-    box-shadow: 4px 0 16px rgba(0, 0, 0, 0.25);
+    box-shadow: 4px 0 16px var(--color-sidebar-shadow);
     inset: 0 auto 0 0;
     position: absolute;
     width: 260px;
@@ -217,7 +230,7 @@ body {
   }
 
   .sidebar-backdrop {
-    background: rgba(0, 0, 0, 0.3);
+    background: var(--color-sidebar-backdrop);
     inset: 0;
     position: absolute;
     z-index: 199;
@@ -489,14 +502,14 @@ body {
 }
 
 .markdown [data-diagram-error] {
-  color: var(--mantine-color-red-text);
+  color: var(--color-danger-text);
   font-family: var(--mantine-font-family-monospace);
   font-size: var(--mantine-font-size-xs);
   white-space: pre-wrap;
 }
 
 .markdown a {
-  color: var(--mantine-color-anchor);
+  color: var(--color-link);
 }
 
 /* An attached screenshot shrinks to the column instead of widening the page. */
@@ -662,7 +675,7 @@ a.reference-badge:hover .mantine-Badge-label {
 }
 
 .list :where(a:not(.list-row)) {
-  color: var(--mantine-color-anchor);
+  color: var(--color-link);
   text-decoration: none;
 }
 
@@ -1324,11 +1337,11 @@ pre {
   }
 
   .command-source-diff-line-addition {
-    background: color-mix(in srgb, var(--mantine-color-green-6) 14%, transparent);
+    background: var(--color-success-bg);
   }
 
   .command-source-diff-line-deletion {
-    background: color-mix(in srgb, var(--mantine-color-red-6) 14%, transparent);
+    background: var(--color-danger-bg);
   }
 
   .command-source-diff-number,
@@ -1348,11 +1361,11 @@ pre {
   }
 
   .command-source-diff-line-addition .command-source-diff-marker {
-    color: var(--mantine-color-green-7);
+    color: var(--color-success);
   }
 
   .command-source-diff-line-deletion .command-source-diff-marker {
-    color: var(--mantine-color-red-7);
+    color: var(--color-danger);
   }
 
   .command-source-diff-line code {
@@ -1503,7 +1516,54 @@ pre {
   }
 
   .command-editor-surface .cm-editor {
+    background: var(--color-bg-panel);
+    color: var(--color-text-main);
     height: 100%;
+  }
+
+  .command-editor-surface .cm-editor.cm-focused {
+    outline-color: var(--color-brand);
+    outline-offset: -1px;
+  }
+
+  .command-editor-surface .cm-content {
+    caret-color: var(--color-text-main);
+  }
+
+  .command-editor-surface :is(.cm-cursor, .cm-dropCursor) {
+    border-color: var(--color-text-main);
+  }
+
+  .command-editor-surface .cm-gutters,
+  .command-editor-surface .cm-panels,
+  .command-editor-surface .cm-tooltip {
+    background: var(--color-bg-panel-subtle);
+    border-color: var(--color-control-border-subtle);
+    color: var(--color-text-main);
+  }
+
+  .command-editor-surface :is(.cm-activeLine, .cm-activeLineGutter) {
+    background: var(--color-bg-hover);
+  }
+
+  .command-editor-surface .cm-editor > .cm-scroller > .cm-selectionLayer .cm-selectionBackground,
+  .command-editor-surface :is(.cm-selectionMatch, .cm-searchMatch, .cm-matchingBracket) {
+    background: color-mix(in srgb, var(--color-brand) 16%, transparent);
+  }
+
+  .command-editor-surface :is(.cm-searchMatch-selected, .cm-nonmatchingBracket) {
+    background: var(--color-warning-bg);
+    outline: 1px solid var(--color-warning);
+  }
+
+  .command-editor-surface .cm-foldPlaceholder {
+    background: var(--color-bg-muted);
+    border-color: var(--color-control-border-subtle);
+    color: var(--color-text-main);
+  }
+
+  .command-editor-surface .cm-specialChar {
+    color: var(--color-danger-text);
   }
 
   .command-editor-surface .cm-scroller {
@@ -2638,7 +2698,7 @@ pre {
 :where(:root[data-screen="repository"]) {
   /* Branvil-specific layout; shared tokens and components come from @guildbotics/ui. */ /* Plain links read as Mantine's anchors; navigation links set their own look. */
   a {
-    color: var(--mantine-color-anchor);
+    color: var(--color-link);
     text-decoration: none;
   }
 
@@ -2667,13 +2727,13 @@ pre {
 
   /* ---- page header ---- */
   .page-crumb {
-    color: var(--mantine-color-dimmed);
+    color: var(--color-text-muted);
     font-size: var(--mantine-font-size-sm);
     margin-bottom: 2px;
   }
 
   .page-key {
-    color: var(--mantine-color-dimmed);
+    color: var(--color-text-muted);
     font-weight: 400;
     margin-right: 6px;
   }
@@ -2710,7 +2770,7 @@ pre {
   }
 
   .editable-title .pencil {
-    color: var(--mantine-color-dimmed);
+    color: var(--color-text-muted);
     margin-left: 10px;
     opacity: 0;
     vertical-align: middle;
@@ -3109,7 +3169,7 @@ pre {
   .card-control {
     align-items: center;
     background: transparent;
-    border: 1px solid var(--mantine-color-default-border);
+    border: 1px solid var(--color-control-border-subtle);
     border-radius: 6px;
     color: var(--color-text-subtle);
     cursor: pointer;
@@ -3431,7 +3491,7 @@ pre {
     border: 1px solid var(--color-brand);
     border-radius: 6px;
     box-shadow: var(--shadow-premium);
-    color: light-dark(var(--literal-teal-800), #ffffff);
+    color: var(--color-brand-text);
     font-size: var(--mantine-font-size-xs);
     padding: 2px 8px;
     pointer-events: none;
@@ -3501,7 +3561,7 @@ pre {
   .pickup-tag {
     background: var(--color-brand-bg-subtle);
     border-color: var(--color-brand-border-subtle);
-    color: light-dark(var(--literal-teal-800), #ffffff);
+    color: var(--color-brand-text);
     gap: 4px;
   }
 
@@ -3825,7 +3885,7 @@ pre {
   }
 
   .avatar-none {
-    border: 1px dashed var(--mantine-color-default-border);
+    border: 1px dashed var(--color-control-border-subtle);
   }
 
   dl {
@@ -3871,7 +3931,7 @@ pre {
     font-size: var(--mantine-font-size-xs);
     text-align: center;
     overflow-wrap: anywhere;
-    color: var(--mantine-color-dimmed);
+    color: var(--color-text-muted);
   }
 
   /* A panel whose caret points at the conditions stop (--stop-center across the journey). */
@@ -3955,7 +4015,7 @@ pre {
     left: calc(50% + 16px);
     right: calc(-50% + 16px);
     height: 2px;
-    background: var(--mantine-color-default-border);
+    background: var(--color-control-border-subtle);
   }
 
   .journey-stop[data-state="done"]::after {
@@ -3970,7 +4030,7 @@ pre {
     height: 28px;
     border-radius: 50%;
     border: 2px solid var(--color-control-border);
-    background: var(--mantine-color-body);
+    background: var(--color-bg-panel);
   }
 
   .journey-stop[data-state="done"] .journey-dot {
@@ -3980,7 +4040,7 @@ pre {
   }
 
   .journey-stop[data-state="now"] {
-    color: var(--mantine-color-text);
+    color: var(--color-text-main);
   }
 
   .journey-stop[data-state="now"] .journey-dot {

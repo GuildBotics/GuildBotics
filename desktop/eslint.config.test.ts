@@ -55,3 +55,64 @@ describe("ui layer imports", () => {
     ).toBe(0);
   });
 });
+
+const colorRule = "color-tokens/use-semantic-color";
+
+describe("semantic color tokens", () => {
+  it.each([
+    ["src/probe.css", ".example { color: #123; }"],
+    ["src/probe.css", ".example { box-shadow: 0 1px 2px rgb(1 2 3 / 60%); }"],
+    ["src/probe.css", ".example { background: linear-gradient(rebeccapurple, transparent); }"],
+    ["src/probe.css", ".example { color: var(--color-text, hsl(210 100% 30%)); }"],
+    ["src/probe.css", ".example { color: var(--mantine-color-dark-6); }"],
+    ["src/probe.css", ".example { color: var(--literal-slate-200); }"],
+    ["src/probe.css", ".example { @container (min-width: 30rem) { .child { color: red; } } }"],
+    ["src/styles.css", ":root { color: red; }"],
+    ["src/styles.css", ".example { --color-local: #abc; }"],
+    ["src/probe.css", ":root { --color-local: #abc; }"],
+    ["src/probe.ts", 'export const style = { border: "1px solid #11223344" };'],
+    ["src/probe.ts", 'export const style = { boxShadow: "0 1px azure" };'],
+    ["src/probe.ts", 'export const style = { backgroundColor: "oklch(0.5 0.1 180)" };'],
+    ["src/probe.ts", 'export const style = { color: "var(--mantine-color-blue-7)" };'],
+    ["src/probe.ts", 'export const style = { color: "var(--literal-teal-700)" };'],
+    [
+      "src/probe.tsx",
+      'export const probe = (active: boolean) => <span color={active ? "red.6" : "warning"} />;',
+    ],
+    ["src/probe.tsx", 'export const node = <span style={{ color: "cornflowerblue" }} />;'],
+    ["src/probe.tsx", 'export const node = <span color="#123" />;'],
+    ["src/probe.tsx", 'const accent = "gray.6"; export const node = <span color={accent} />;'],
+    ["src/probe.tsx", 'export const node = <span color="var(--literal-teal-700)" />;'],
+    ["src/probe.tsx", 'export const node = <span fill="var(--mantine-color-gray-1)" />;'],
+    ["src/ui/theme.ts", 'export const vars = { "--mantine-color-gray-0": "#fff" };'],
+  ])("rejects %s using %s", async (filePath, code) => {
+    const [result] = await eslint.lintText(code, { filePath });
+    expect(result.messages.map(({ ruleId }) => ruleId)).toEqual([colorRule]);
+  });
+
+  it.each([
+    [
+      "src/probe.css",
+      "#abc { background: color-mix(in srgb, var(--color-brand), transparent); color: inherit; }",
+    ],
+    ["src/probe.css", ".item { fill: currentColor; stroke: none; background-image: url(#abc); }"],
+    ["src/styles.css", ":root { --literal-gray: #aaa; --color-muted: var(--literal-gray); }"],
+    [
+      "src/styles.css",
+      ':root[data-mantine-color-scheme="dark"] { --shadow-premium: 0 1px rgb(0 0 0 / 20%); }',
+    ],
+    [
+      "src/ui/theme.ts",
+      'export const vars = { "--mantine-color-gray-0": "var(--color-bg-panel)" };',
+    ],
+    [
+      "src/probe.tsx",
+      'export const node = <span color="warning" style={{ border: "1px solid var(--color-border)", backgroundColor: "transparent" }} />;',
+    ],
+    ["src/probe.tsx", 'export const node = <span title="#123" id="red">rainbow</span>;'],
+    ["src/probe.ts", 'export const style = { color: `var(--color-${"danger"}-text)` };'],
+  ])("allows %s using %s", async (filePath, code) => {
+    const [result] = await eslint.lintText(code, { filePath });
+    expect(result.messages).toEqual([]);
+  });
+});

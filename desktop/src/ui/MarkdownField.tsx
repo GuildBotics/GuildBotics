@@ -159,7 +159,7 @@ export function MarkdownField({
               {...p}
               size="compact-xs"
               variant="default"
-              color="gray"
+              color="neutral"
               leftSection={<ImagePlus size={14} />}
             >
               {t("attach.choose")}

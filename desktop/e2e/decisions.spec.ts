@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readStackContext, test } from "./stack-context";
 import { expect } from "@playwright/test";
@@ -68,3 +68,50 @@ test("uses the common brain assignment for chat judgment and restores it after r
     "••••••••••••",
   );
 });
+
+for (const width of [1440, 1024]) {
+  for (const scheme of ["light", "dark"] as const) {
+    test(`captures judgment notices at ${width}px in ${scheme}`, async ({ page }) => {
+      const phase = process.env.GUILDBOTICS_SCREENSHOT_PHASE;
+      const directory = process.env.GUILDBOTICS_SCREENSHOT_DIR;
+      test.skip(!phase || !directory, "Set the screenshot phase and output directory");
+      const dest = join(directory!, phase!);
+      mkdirSync(dest, { recursive: true });
+      const ctx = readStackContext("configured");
+      writeFileSync(
+        join(ctx.configDir, "intelligences", "brain_mapping.yml"),
+        "default:\n  kind: model\n  model: default\n",
+      );
+      await page.setViewportSize({ width, height: 1050 });
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await page.route("**/intelligences/decisions/options", (route) =>
+        route.fulfill({ status: 503, json: { code: "unavailable", message: "Example" } }),
+      );
+      await page.goto("/setup?section=intelligence&advanced=intelligence");
+      const card = page.locator("#decision-settings");
+      await expect(card.getByRole("alert")).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+      await card.scrollIntoViewIfNeeded();
+      const capture = (name: string) =>
+        page.screenshot({
+          path: join(dest, `judgment-${name}-${width}-${scheme}.png`),
+          animations: "disabled",
+          caret: "hide",
+          style:
+            '[aria-label="System health alerts"], [aria-label="Warnings"] { display: none !important; }',
+          mask: [
+            page.locator(".secret, .mantine-PasswordInput-input, input[value^='/']"),
+            page.getByLabel(/Private key|秘密鍵/),
+            page.getByText(/\/(?:tmp|home|Users|Volumes|private|root)\//),
+            page.getByText(/GuildBotics server is running on/i),
+          ],
+        });
+      await capture("warning");
+      await card.getByRole("combobox").first().click();
+      await page.getByRole("option", { name: "Jev", exact: true }).click();
+      await expect(card.getByRole("alert")).toBeVisible();
+      await expect(card.getByLabel("Jev API key", { exact: true })).toBeVisible();
+      await capture("failure");
+    });
+  }
+}
