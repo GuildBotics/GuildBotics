@@ -329,6 +329,57 @@ body {
   white-space: nowrap;
 }
 
+.setting-row.member-setting-row {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1.8fr) minmax(0, 1.5fr) 4.5rem
+    3.75rem minmax(4rem, 1fr) 4.25rem auto;
+  gap: var(--mantine-spacing-xxs);
+  padding-inline: var(--mantine-spacing-xs);
+  border-radius: var(--mantine-radius-sm);
+}
+
+@media (901px <= width <= 1120px) {
+  .setup-layout.setup-layout-members {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .setup-layout-members .setup-nav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .member-setting-row .member-account-provider {
+    display: none;
+  }
+}
+
+.member-setting-row[data-open] {
+  background: var(--color-bg-hover);
+}
+
+.member-setting-row .mantine-Badge-root {
+  max-width: 100%;
+}
+
+.members-settings.mantine-Card-root,
+.member-editor.mantine-Card-root {
+  overflow: visible;
+}
+
+.member-fields {
+  border: 0;
+  margin: 0;
+  min-inline-size: 0;
+  padding: 0;
+}
+
+.member-validation:empty {
+  display: none;
+}
+
 .ci-runner-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;

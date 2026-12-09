@@ -516,6 +516,11 @@ export const ja: Record<MessageKey, string> = {
   "account.installationId": "インストール ID",
   "account.privateKey": "秘密鍵（PEM）",
   "account.privateKeyFile": "鍵ファイルを選ぶ",
+  "account.undoRemove": "削除を取り消す",
+  "account.removeOnSave": "保存するとアカウントが削除されます。",
+  "account.incomplete": "認証情報をすべて入力してから保存してください。",
+  "account.privateKeyReadError": "秘密鍵ファイルを読み取れませんでした。",
+  "account.saveError": "変更を保存できませんでした",
   "account.save": "アカウントを保存",
   "account.remove": "削除",
   "account.confirmRemove": "{{host}} のアカウント {{login}} を削除しますか？",
@@ -552,7 +557,6 @@ export const ja: Record<MessageKey, string> = {
   "publish.failing": "直近の試行に失敗（再試行します）：{{reason}}",
 
   "member.tab": "レビュー担当・認証",
-  "member.savedAtOnce": "このタブの変更は、操作ごとにすぐ保存されます。",
   "member.noAccount":
     "メンバーを保存すると、レビュアー・コードホストのアカウント・トークンを設定できます。",
   "member.others": "このワークスペースにいないメンバー",
@@ -572,6 +576,7 @@ export const ja: Record<MessageKey, string> = {
 
   "token.title": "トークン",
   "token.none": "トークンはありません。",
+  "token.unnamed": "名前のないトークン",
   "token.label": "ラベル",
   "token.issue": "トークンを発行",
   "token.showOnce": "このトークンを今コピーしてください。再表示はできません。",
@@ -579,6 +584,8 @@ export const ja: Record<MessageKey, string> = {
   "token.created": "作成",
   "token.lastUsed": "最終使用",
   "token.revoke": "失効",
+  "token.issueError": "トークンを発行できませんでした",
+  "token.revokeError": "トークンを失効できませんでした",
   "token.confirmRevoke": "トークン {{label}} を失効させますか？",
 
   "board.filterMode": "進め方",

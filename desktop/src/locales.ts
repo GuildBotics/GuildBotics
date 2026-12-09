@@ -1005,11 +1005,9 @@ export const resources = {
           avatar: {
             upload: "Upload File",
             addFirstTooltip: "You can set the avatar after adding the member.",
-            uploadSuccessTitle: "Success",
-            uploadSuccess: "Avatar uploaded successfully.",
-            importSuccessTitle: "Success",
+            uploadError: "Could not upload the avatar.",
             importFrom: "Import from {{provider}}",
-            importSuccess: "Avatar imported from {{provider}}.",
+            importError: "Could not import the avatar from {{provider}}.",
           },
           title: "Members",
           subtitle: "Manage members, their patrol, reviewers, and accounts.",
@@ -1019,6 +1017,7 @@ export const resources = {
           memberActive: "Active",
           memberInactive: "Inactive",
           blockedHere: "Cannot start on {{machine}}",
+          blockedBadge: "Blocked",
           memberHuman: "Human",
           defaultPersonBadge: "Default",
           defaultPersonLabel: "Default executor",
@@ -1026,7 +1025,8 @@ export const resources = {
           defaultPersonPlaceholder: "Select a member",
           defaultPersonError: "Failed to save the default executor",
           addTitle: "Add member",
-          editTitle: "Edit member",
+          unnamed: "Unnamed member",
+          empty: "No members in this workspace.",
           type: "Member type",
           memberTypeHint: "Choose whether this member is an AI agent or a human teammate.",
           memberTypeOptions: {
@@ -1117,7 +1117,6 @@ export const resources = {
           deleteConfirmTitle: "Delete member?",
           deleteConfirmBody:
             "This deletes {{name}} itself: it leaves this workspace, and its name, accounts, credentials in the OS secret store, and the tokens GuildBotics issued it with the services are deleted for every workspace. Another workspace that still has the member cannot use it until the member is removed there too. This action cannot be undone.",
-          editingBadge: "Editing: {{id}}",
           changedTitle: "This member's settings have changed",
           changedBody:
             "The saved settings changed while this form was open. Your entries are still here. Reload the latest settings to replace these entries before saving. This replaces entries in all tabs, including AI settings and the accounts with integrated services.",
@@ -1179,11 +1178,11 @@ export const resources = {
             run: "Validate this member",
             notRun: "Run diagnostics after saving changes.",
             failed: "Diagnostics failed",
-            ok: "Member settings validated",
-            okDescription: "{{count}} checks passed.",
-            issuesTitle: "Issues found",
-            issuesDescription:
-              "{{errors}} error(s) and {{warnings}} warning(s) found. See the details below.",
+            status: {
+              ok: "Passed",
+              warning: "Warning",
+              error: "Failed",
+            },
             saveFirstTitle: "Save this member first",
             saveFirstBody:
               "Diagnostics run against saved settings. Add or save this member before validating it.",
@@ -2227,11 +2226,9 @@ export const resources = {
           avatar: {
             upload: "ファイルをアップロード",
             addFirstTooltip: "メンバーを追加後に設定ができます",
-            uploadSuccessTitle: "成功",
-            uploadSuccess: "アバターをアップロードしました。",
-            importSuccessTitle: "成功",
+            uploadError: "アバターをアップロードできませんでした。",
             importFrom: "{{provider}} から取り込む",
-            importSuccess: "{{provider}} からアバターを取り込みました。",
+            importError: "{{provider}} からアバターを取り込めませんでした。",
           },
           title: "メンバー",
           subtitle: "メンバーと、巡回・レビュー担当・認証を管理します。",
@@ -2241,6 +2238,7 @@ export const resources = {
           memberActive: "有効",
           memberInactive: "無効",
           blockedHere: "{{machine}} では起動不可",
+          blockedBadge: "起動不可",
           memberHuman: "人間",
           defaultPersonBadge: "既定",
           defaultPersonLabel: "既定の実行者",
@@ -2248,7 +2246,8 @@ export const resources = {
           defaultPersonPlaceholder: "メンバーを選択",
           defaultPersonError: "既定の実行者を保存できませんでした",
           addTitle: "メンバーを追加",
-          editTitle: "メンバーを編集",
+          unnamed: "表示名未設定",
+          empty: "このワークスペースにはメンバーがいません。",
           type: "メンバー種別",
           memberTypeHint: "このメンバーが AI エージェントか人間のチームメイトかを選びます。",
           memberTypeOptions: {
@@ -2338,7 +2337,6 @@ export const resources = {
           deleteConfirmTitle: "メンバーを削除しますか？",
           deleteConfirmBody:
             "{{name}} そのものを削除します。このワークスペースから外し、名前・アカウント・OS 秘密ストア内の認証情報・各サービスで GuildBotics が発行したトークンを、すべてのワークスペースから削除します。ほかのワークスペースにこのメンバーが残っている場合、そこからも外すまでそのワークスペースでは使えません。この操作は元に戻せません。",
-          editingBadge: "編集中: {{id}}",
           changedTitle: "このメンバーの設定が変更されました",
           changedBody:
             "このフォームを開いた後に、保存された設定が変更されました。入力はそのまま残っています。保存する前に、最新の設定を再読込して入力を置き換えてください。AI 設定や連携先のアカウントなど、すべてのタブの入力が置き換わります。",
@@ -2402,11 +2400,11 @@ export const resources = {
             run: "このメンバーを検証",
             notRun: "変更を保存した後に検証を実行してください。",
             failed: "検証に失敗しました",
-            ok: "メンバー設定を検証しました",
-            okDescription: "{{count}}件のチェックに問題はありません。",
-            issuesTitle: "問題が見つかりました",
-            issuesDescription:
-              "エラー {{errors}} 件、警告 {{warnings}} 件が見つかりました。詳細は下記を確認してください。",
+            status: {
+              ok: "成功",
+              warning: "警告",
+              error: "失敗",
+            },
             saveFirstTitle: "先にメンバーを保存してください",
             saveFirstBody:
               "検証は保存済みの設定を対象に実行します。メンバーを追加または保存してから検証してください。",
