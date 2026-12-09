@@ -377,7 +377,7 @@ impl Ci {
             details_url: Some(self.job_url(&a.repo_path, &a.id)),
             details: a.display_details(),
             ci_disabled_runners: a.ci_disabled_runners.clone(),
-            artifact_names: if source.files_pruned {
+            artifact_names: if source.artifacts_pruned {
                 Vec::new()
             } else {
                 source.artifacts.iter().map(|x| x.name.clone()).collect()

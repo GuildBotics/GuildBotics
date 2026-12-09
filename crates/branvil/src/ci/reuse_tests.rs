@@ -107,7 +107,7 @@ fn any_purpose_supplies_a_source_but_only_actual_kept_successes_of_the_same_job(
             let first = run(w, source, "success", T0)?;
             let mut changed = first.clone();
             if case == "pruned" {
-                changed.files_pruned = true;
+                changed.artifacts_pruned = true;
             }
             put_attempt(w, Some(&first), &changed)?;
             let mut source_id = first.id.clone();
@@ -116,7 +116,7 @@ fn any_purpose_supplies_a_source_but_only_actual_kept_successes_of_the_same_job(
                 let c = offer(w, head("h2", "other", "d1"), T1)?;
                 let done = reuse(w, &c, &first.id, T1)?;
                 let mut gone = first.clone();
-                gone.files_pruned = true;
+                gone.artifacts_pruned = true;
                 put_attempt(w, Some(&changed), &gone)?;
                 source_id = done.id;
             }

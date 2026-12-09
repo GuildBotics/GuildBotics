@@ -675,7 +675,7 @@ async fn previous_schema_upgrade_preserves_records() {
     assert!(!upgraded["ix_ci_pull"].is_empty());
     let unchanged = |mut snapshot: Tables| {
         snapshot.remove("meta");
-        snapshot.remove("repos");
+        snapshot.remove("ci_attempts");
         snapshot
     };
     let after = unchanged(upgraded.clone());
@@ -688,7 +688,11 @@ async fn previous_schema_upgrade_preserves_records() {
         assert!(after[&name] == rows, "upgrade changed table {name}");
     }
     assert_eq!(records(&db, "repos")[0]["responder"], "aiko");
-    assert_eq!(records(&db, "repos")[0]["archived"], false);
+    let attempts = records(&db, "ci_attempts");
+    assert!(!attempts.is_empty());
+    for attempt in &attempts {
+        assert_eq!(attempt["artifacts_pruned"], attempt["files_pruned"]);
+    }
     let runs = records(&db, "ci_runs");
     let run = runs.iter().find(|r| r["sha"] == head).unwrap();
     assert_eq!(run["protected_branches"], json!(["main"]));
@@ -4096,6 +4100,120 @@ async fn ci_records_logs_and_artifacts_survive_a_backup_and_restore() {
     let artifact = r.artifact().await;
     assert_eq!(artifact.status(), 200);
     assert_eq!(artifact.bytes().await.unwrap().to_vec(), ci_zip());
+}
+
+/// The `report` artifact of `sha`, as a member downloads it.
+async fn report_of(w: &World, sha: &str) -> reqwest::Response {
+    w.server
+        .http
+        .get(format!(
+            "{}/api/v1{}/commits/{sha}/artifacts/report",
+            w.server.url,
+            w.repo_path()
+        ))
+        .bearer_auth(&w.ken)
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn job_log(w: &World, id: &str) -> Value {
+    w.server
+        .ok(&format!("{}/jobs/{id}/log", w.repo_path()), &w.ken)
+        .await
+}
+
+#[tokio::test]
+async fn retention_deletes_artifacts_before_logs_and_keeps_the_latest_releases_files() {
+    let mut w = World::new().await;
+    let runner = Runner::new(&w, "runner1").await;
+    let mut attempts = Vec::new();
+    for (branch, file, content) in [
+        (
+            "released",
+            ".guildbotics-ci.toml",
+            artifact_pipeline(&["test"]),
+        ),
+        ("week", "week.txt", "week".into()),
+        ("month", "month.txt", "month".into()),
+    ] {
+        land(&w, branch, &[(file, &content)], None).await;
+        let tip = git_ok(&w.work, &["rev-parse", "HEAD"]);
+        let c = runner.claim_head(&tip).await;
+        for (method, path, body) in [
+            (reqwest::Method::POST, "log", CI_LOG.to_vec()),
+            (reqwest::Method::PUT, "artifacts/report", ci_zip()),
+        ] {
+            assert_eq!(runner.raw(method, &c, path, body).await.0, 200, "{path}");
+        }
+        assert_eq!(runner.finish(&c, "success").await.0, 200);
+        attempts.push((tip, c["attempt_id"].as_str().unwrap().to_owned()));
+        if branch == "released" {
+            let verification = format!("{}/verification", w.repo_path());
+            eventually("the released commit is verified", || async {
+                w.server.ok(&verification, &w.owner).await["latest_verified"]["sha"]
+                    == attempts[0].0
+            })
+            .await;
+            let releases = format!("{}/releases", w.repo_path());
+            let (status, made) = w
+                .server
+                .post(&releases, &w.owner, json!({"sha": attempts[0].0}))
+                .await;
+            assert_eq!(status, 200, "{made}");
+        }
+    }
+    let [released, week, month] = [0, 1, 2].map(|i| attempts[i].clone());
+    w.server.stop();
+    let days_ago = |days| {
+        (chrono::Utc::now() - chrono::Duration::days(days))
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string()
+    };
+    edit_records(&w.server.data.join("branvil.redb"), "ci_attempts", |a| {
+        for ((_, id), days) in [(&released, 31), (&week, 8), (&month, 31)] {
+            if a["id"] == id.as_str() {
+                a["finished_at"] = json!(days_ago(days));
+            }
+        }
+    });
+    // The configured period keeps the week-old artifact; logs go after 30
+    // days, and the latest release keeps both.
+    set_ci_config(&w.server.data, &[("artifact_retention_days", 9.into())]);
+    w.restart(&[]);
+    eventually("the month-old log is deleted", || async {
+        job_log(&w, &month.1).await["pruned"] == true
+    })
+    .await;
+    assert_eq!(job_log(&w, &month.1).await["log"], "");
+    assert_eq!(report_of(&w, &month.0).await.status(), 404);
+    assert_eq!(report_of(&w, &week.0).await.status(), 200);
+    assert_eq!(
+        job_log(&w, &released.1).await["log"].as_str(),
+        std::str::from_utf8(CI_LOG).ok()
+    );
+    let kept = report_of(&w, &released.0).await;
+    assert_eq!(kept.status(), 200);
+    assert_eq!(kept.bytes().await.unwrap().to_vec(), ci_zip());
+
+    // By default artifacts go after 7 days and their logs stay.
+    w.server.stop();
+    let path = w.server.data.join("config.toml");
+    let mut config: toml::Table = std::fs::read_to_string(&path).unwrap().parse().unwrap();
+    config["ci"]
+        .as_table_mut()
+        .unwrap()
+        .remove("artifact_retention_days");
+    std::fs::write(&path, toml::to_string(&config).unwrap()).unwrap();
+    w.restart(&[]);
+    eventually("the week-old artifact is deleted", || async {
+        report_of(&w, &week.0).await.status() == 404
+    })
+    .await;
+    let week_log = job_log(&w, &week.1).await;
+    assert_eq!(week_log["log"].as_str(), std::str::from_utf8(CI_LOG).ok());
+    assert_eq!(week_log["pruned"], false);
+    assert_eq!(report_of(&w, &released.0).await.status(), 200);
 }
 
 #[tokio::test]

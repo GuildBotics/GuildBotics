@@ -71,7 +71,7 @@ pub(super) async fn read_attempt(app: &App, attempt: &Attempt) -> Option<BTreeSe
             .as_ref()
             .map(|report| (&artifact.name, report))
     })?;
-    if attempt.files_pruned || !attempt.artifacts.iter().any(|a| &a.name == artifact) {
+    if attempt.artifacts_pruned || !attempt.artifacts.iter().any(|a| &a.name == artifact) {
         return None;
     }
     let archive = app.ci.artifact_path(&attempt.id, artifact);

@@ -147,7 +147,7 @@ pub(crate) async fn view(app: &Shared, a: &Attempt) -> AppResult<AttemptView> {
         created_at: a.created_at.clone(),
         started_at: a.started_at.clone(),
         finished_at: a.finished_at.clone(),
-        artifact_names: if source.attempt.files_pruned {
+        artifact_names: if source.attempt.artifacts_pruned {
             Vec::new()
         } else {
             source

@@ -130,7 +130,7 @@ fn prune_ci_files(db: &Path) -> AppResult<Vec<(String, u64)>> {
         let attempts: Vec<crate::ci::queue::Attempt> = w.prefix_all(store::CI_ATTEMPTS, &[])?;
         for a in attempts {
             if a.started_at.is_some() && !a.files_pruned {
-                crate::ci::queue::mark_pruned(w, &a.id)?;
+                crate::ci::queue::mark_pruned(w, &a.id, true)?;
             }
         }
         Ok(())
