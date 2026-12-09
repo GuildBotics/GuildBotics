@@ -7238,4 +7238,4 @@ mod entry_memory;
 mod entry_records;
 #[cfg(test)]
 #[path = "entry_support.rs"]
-mod entry_support;
+pub(crate) mod entry_support;

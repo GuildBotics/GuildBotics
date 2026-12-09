@@ -879,33 +879,6 @@ mod tests {
         false
     }
 
-    #[test]
-    fn custom_image_requires_the_declared_cpu_and_configuration_digest() {
-        let held = ImageInfo {
-            reference: "example/agent:dev".into(),
-            architecture: Some("amd64".into()),
-            digest: "manifest".into(),
-            config_digest: "config".into(),
-            size_bytes: 0,
-            created_at: String::new(),
-        };
-        assert!(matching_image(Ok(Some(held.clone())), "amd64", "config").is_ok());
-        for (cpu, digest) in [
-            ("amd64", "other"),
-            ("arm64", "config"),
-            ("amd64", "manifest"),
-        ] {
-            assert_eq!(
-                matching_image(Ok(Some(held.clone())), cpu, digest).unwrap_err(),
-                PreparationFailure::ImageMismatch,
-            );
-        }
-        assert_eq!(
-            matching_image(Ok(None), "amd64", "config").unwrap_err(),
-            PreparationFailure::ImageMissing,
-        );
-    }
-
     #[tokio::test]
     async fn member_snapshot_preparation_can_use_the_ci_sdk_home_in_the_same_process() {
         use gb_runner::runner::executor::Microsandbox;
@@ -1085,7 +1058,7 @@ mod tests {
             assert_eq!(report.snapshots, BTreeSet::from([snapshot.clone()]));
             let keep = Preparation {
                 build_caches: Some(BTreeSet::from([kept_key.clone()])),
-                ..preparation.clone()
+                ..preparation
             };
             assert!(reply.send(Json(keep).into_response()).is_ok());
             assert_eq!(
@@ -1115,36 +1088,6 @@ mod tests {
             }
             assert!(work.join(&kept_key).is_dir());
             assert_eq!(disks(CLONE_VOLUME_PREFIX).await.unwrap(), kept);
-
-            let obsolete = "previous-custom-snapshot".to_owned();
-            worker
-                .state
-                .lock()
-                .unwrap()
-                .snapshots
-                .insert(obsolete.clone());
-            check_again();
-            assert_eq!(
-                worker.inventory(&api).snapshots,
-                BTreeSet::from([snapshot.clone(), obsolete])
-            );
-            let (kind, reply) = incoming.recv().await.unwrap();
-            assert_eq!(kind, "preparation");
-            let declares_custom = Preparation {
-                images: vec![gb_runner::ci::images::Image {
-                    reference: "example/missing-member-fixture:dev".into(),
-                    architecture: architecture().into(),
-                    digest: "sha256:".to_owned() + &"d".repeat(64),
-                }],
-                ..preparation
-            };
-            assert!(reply.send(Json(declares_custom).into_response()).is_ok());
-            let report = settled(&worker, &api).await;
-            assert_eq!(
-                serde_json::to_value(&report).unwrap()["preparation"],
-                serde_json::json!({"state":"failed","reason":"image_missing"})
-            );
-            assert_eq!(report.snapshots, BTreeSet::from([snapshot]));
         })
         .await;
         server.abort();

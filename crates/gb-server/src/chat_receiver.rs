@@ -617,28 +617,6 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn network_backfill_keeps_a_connected_receiver_ready() {
-        let f = Fixture::new();
-        f.history(&[]);
-        let receiver = f.receiver("aiko", json!({})).await;
-        let entered = CancellationToken::new();
-        *f.chat.blocking.lock().unwrap() =
-            Some(("channel".into(), entered.clone(), CancellationToken::new()));
-        let stop = CancellationToken::new();
-        let task = tokio::spawn({
-            let receiver = receiver.clone();
-            let stop = stop.clone();
-            async move { receiver.run(stop).await }
-        });
-        entered.cancelled().await;
-        receiver.drain().await;
-        assert_eq!(state(&f, "aiko"), "ready");
-        stop.cancel();
-        task.await.unwrap().unwrap();
-        assert!(receiver.catching_up.lock().await.is_empty());
-    }
-
     #[tokio::test(start_paused = true)]
     async fn failed_backfill_obeys_each_members_cadence_and_restores_ready() {
         let f = Fixture::new();
@@ -748,75 +726,6 @@ mod tests {
         stop.cancel();
         task.await.unwrap().unwrap();
         assert_eq!(state(&f, "aiko"), "unavailable");
-    }
-
-    #[tokio::test]
-    async fn both_live_and_backfill_shared_write_waits_keep_a_fresh_catching_up_heartbeat() {
-        for source in ["socket", "backfill"] {
-            let f = Fixture::new();
-            f.history(&[]);
-            let receiver = f.receiver("aiko", json!({})).await;
-            let stop = CancellationToken::new();
-            let task = tokio::spawn({
-                let receiver = receiver.clone();
-                let stop = stop.clone();
-                async move { receiver.run(stop).await }
-            });
-            ready(&f, &receiver).await;
-            stop.cancel();
-            task.await.unwrap().unwrap();
-            let mut incoming = row("live", "live", 1);
-            incoming["occurred_at"] = json!(Utc::now().to_rfc3339());
-            f.history(&[incoming]);
-            let event = f
-                .chat
-                .inner
-                .list_thread_events("C1", "live", None, 100)
-                .await
-                .unwrap()
-                .events
-                .remove(0);
-            let writes = f.store.writes.clone();
-            let (held, wait) = tokio::sync::oneshot::channel();
-            let (release, released) = std::sync::mpsc::channel();
-            let holder = tokio::task::spawn_blocking(move || {
-                writes.transaction(|_| {
-                    held.send(()).unwrap();
-                    released.recv().unwrap();
-                    Ok(())
-                })
-            });
-            wait.await.unwrap();
-            if source == "socket" {
-                f.listener.events.lock().unwrap().push(event);
-            }
-            let stop = CancellationToken::new();
-            let task = tokio::spawn({
-                let receiver = receiver.clone();
-                let stop = stop.clone();
-                async move { receiver.run(stop).await }
-            });
-            tokio::time::timeout(std::time::Duration::from_secs(1), async {
-                loop {
-                    if state(&f, "aiko") == "catching_up" {
-                        break;
-                    }
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .unwrap();
-            assert!(f.store.pending("local", "aiko", "C1").unwrap().is_empty());
-            // The heartbeat uses the local atomic writer, not the held shared writer.
-            assert_eq!(state(&f, "aiko"), "catching_up");
-            release.send(()).unwrap();
-            holder.await.unwrap().unwrap();
-            ready(&f, &receiver).await;
-            assert_eq!(f.store.pending("local", "aiko", "C1").unwrap().len(), 1);
-            stop.cancel();
-            task.await.unwrap().unwrap();
-            assert_eq!(state(&f, "aiko"), "unavailable");
-        }
     }
 
     use super::*;

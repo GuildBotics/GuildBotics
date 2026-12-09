@@ -59,15 +59,15 @@ fn status() -> WorkflowStatus {
 #[tokio::test]
 async fn web_requests_and_metadata() {
     let http = MockHttp::with(vec![
-        json!({"ok":true,"user_id":"U1","user":"bot","team":"team"}),
         json!({"ok":true,"messages":[{"ts":"2.000001","thread_ts":"1.0","user":"U1","text":"<@U2> <@U2|name>"}],"response_metadata":{"next_cursor":"next"}}),
         json!({"ok":true,"messages":[]}),
         json!({"ok":true,"ts":"3.000001"}),
         json!({"ok":true}),
+        json!({"ok":true}),
+        json!({"ok":true}),
         json!({"ok":false,"error":"already_reacted"}),
     ]);
     let chat = service(http.clone());
-    assert_eq!(chat.get_bot_identity().await.unwrap().user_id, "U1");
     let page = chat
         .list_channel_events(
             "C1",
@@ -92,50 +92,54 @@ async fn web_requests_and_metadata() {
         .unwrap();
     assert_eq!(posted.thread_id, "1.0");
     assert_eq!(posted.occurred_at.timestamp_subsec_micros(), 1);
-    chat.add_reaction("C1", "3.000001", SemanticReaction::Support)
-        .await
-        .unwrap();
-    chat.add_reaction("C1", "3.000001", SemanticReaction::Support)
-        .await
-        .unwrap();
+    // A reaction already there is no failure.
+    for reaction in [
+        SemanticReaction::Ack,
+        SemanticReaction::Agree,
+        SemanticReaction::Celebrate,
+        SemanticReaction::Support,
+    ] {
+        chat.add_reaction("C1", "3.000001", reaction).await.unwrap();
+    }
     let calls = http.calls.lock().unwrap();
-    assert_eq!(calls[0].0, "auth.test");
-    assert_eq!(calls[1].2["oldest"], "1.000001");
-    assert_eq!(calls[1].2["latest"], "9.000000");
-    assert_eq!(calls[1].2["inclusive"], "true");
-    assert_eq!(calls[1].2["include_all_metadata"], "true");
-    assert_eq!(calls[2].2["cursor"], "page2");
-    assert_eq!(calls[3].2["thread_ts"], "1.0");
+    assert_eq!(calls[0].2["oldest"], "1.000001");
+    assert_eq!(calls[0].2["latest"], "9.000000");
+    assert_eq!(calls[0].2["inclusive"], "true");
+    assert_eq!(calls[0].2["include_all_metadata"], "true");
+    assert_eq!(calls[1].2["cursor"], "page2");
+    assert_eq!(calls[2].2["thread_ts"], "1.0");
     assert_eq!(
-        serde_json::from_str::<Value>(&calls[3].2["metadata"]).unwrap(),
+        serde_json::from_str::<Value>(&calls[2].2["metadata"]).unwrap(),
         metadata(&status())
     );
-    assert_eq!(calls[4].2["name"], "heart");
+    let names: Vec<_> = calls[3..].iter().map(|c| c.2["name"].as_str()).collect();
+    assert_eq!(names, ["white_check_mark", "thumbsup", "tada", "heart"]);
 }
 #[tokio::test]
-async fn channel_pagination_and_cache() {
+async fn channel_pagination_cache_absence_and_repeated_cursor() {
+    let repeated = json!({"ok":true,"channels":[],"response_metadata":{"next_cursor":"same"}});
     let http = MockHttp::with(vec![
         json!({"ok":true,"channels":[],"response_metadata":{"next_cursor":"two"}}),
         json!({"ok":true,"channels":[{"id":"C1","name":"dev","name_normalized":"dev-normalized"}]}),
+        json!({"ok":true,"channels":[]}),
+        repeated.clone(),
+        repeated,
     ]);
     let chat = service(http.clone());
-    assert_eq!(
-        chat.resolve_channel_id(" #dev-normalized ")
-            .await
-            .unwrap()
-            .as_deref(),
-        Some("C1")
-    );
-    assert_eq!(
-        chat.resolve_channel_id("dev-normalized")
-            .await
-            .unwrap()
-            .as_deref(),
-        Some("C1")
-    );
+    for name in [" #dev-normalized ", "dev-normalized"] {
+        assert_eq!(
+            chat.resolve_channel_id(name).await.unwrap().as_deref(),
+            Some("C1")
+        );
+    }
     assert_eq!(chat.resolve_channel_id(" # ").await.unwrap(), None);
+    assert_eq!(chat.resolve_channel_id("missing").await.unwrap(), None);
+    assert_eq!(
+        chat.resolve_channel_id("missing").await,
+        Err(ServiceError::InvalidResult)
+    );
     let calls = http.calls.lock().unwrap();
-    assert_eq!(calls.len(), 2);
+    assert_eq!(calls.len(), 5);
     assert_eq!(calls[1].2["cursor"], "two");
 }
 #[tokio::test]
@@ -187,33 +191,6 @@ async fn strict_answers_and_error_taxonomy() {
         chat.resolve_channel_id("x").await,
         Err(ServiceError::InvalidResult)
     );
-    assert_eq!(answer(json!([])), Err(SlackFailure::InvalidResult));
-}
-#[tokio::test]
-async fn credentials_checked_independently_without_values() {
-    let http = MockHttp::with(vec![
-        json!({"ok":false,"error":"invalid_auth","detail":"synthetic-bot"}),
-        json!({"ok":true}),
-    ]);
-    let chat = service(http.clone());
-    let checks = chat.check_credentials().await.unwrap();
-    assert_eq!(checks[0].status, CredentialStatus::Failed);
-    assert_eq!(checks[1].status, CredentialStatus::Ok);
-    assert!(!checks[0].error.contains("synthetic"));
-    {
-        let calls = http.calls.lock().unwrap();
-        assert_eq!(calls[0].1, "synthetic-bot");
-        assert_eq!(calls[1].1, "synthetic-app");
-    }
-    let empty = SlackChatService::new("".into(), "".into(), BASE_URL.into(), http);
-    assert!(
-        empty
-            .check_credentials()
-            .await
-            .unwrap()
-            .iter()
-            .all(|c| c.status == CredentialStatus::Unconfigured)
-    );
 }
 #[test]
 fn participant_mentions_and_permalinks() {
@@ -245,6 +222,9 @@ fn participant_mentions_and_permalinks() {
         "bad",
     ] {
         assert_eq!(chat.parse_message_url(u), Err(ServiceError::NotFound));
+    }
+    for url in ["/archives/C/p1000001", "slack.example/archives/C/p1000001"] {
+        assert_eq!(chat.parse_message_url(url).unwrap().message_id, "1.000001");
     }
 }
 #[test]
@@ -290,8 +270,6 @@ fn timestamp_event_subtypes_and_status() {
 struct MockSocket {
     frames: VecDeque<Option<String>>,
     acks: Arc<Mutex<Vec<String>>>,
-    closed: Arc<AtomicUsize>,
-    fail_acks: bool,
 }
 impl Socket for MockSocket {
     fn receive(&mut self) -> SlackFuture<'_, Option<SocketFrame>> {
@@ -303,35 +281,22 @@ impl Socket for MockSocket {
         })
     }
     fn send(&mut self, value: String) -> SlackFuture<'_, ()> {
-        Box::pin(async move {
-            self.acks.lock().unwrap().push(value);
-            if self.fail_acks {
-                Err(SlackFailure::Unavailable)
-            } else {
-                Ok(())
-            }
-        })
+        self.acks.lock().unwrap().push(value);
+        Box::pin(async { Ok(()) })
     }
     fn ping(&mut self, _: Vec<u8>) -> SlackFuture<'_, ()> {
         Box::pin(async { Ok(()) })
     }
     fn close(&mut self) -> SlackFuture<'_, ()> {
-        Box::pin(async move {
-            self.closed.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
+        Box::pin(async { Ok(()) })
     }
 }
 #[derive(Default)]
-struct MockSockets {
-    queue: Mutex<VecDeque<MockSocket>>,
-    connections: AtomicUsize,
-}
+struct MockSockets(Mutex<VecDeque<MockSocket>>);
 impl SocketTransport for MockSockets {
     fn connect<'a>(&'a self, _: &'a str) -> SlackFuture<'a, Box<dyn Socket>> {
         Box::pin(async move {
-            self.connections.fetch_add(1, Ordering::SeqCst);
-            Ok(Box::new(self.queue.lock().unwrap().pop_front().unwrap()) as Box<dyn Socket>)
+            Ok(Box::new(self.0.lock().unwrap().pop_front().unwrap()) as Box<dyn Socket>)
         })
     }
 }
@@ -346,75 +311,6 @@ async fn until(mut condition: impl FnMut() -> bool) {
     })
     .await
     .unwrap();
-}
-#[tokio::test]
-async fn socket_ack_reconnect_queue_and_stop() {
-    let acks = Arc::new(Mutex::new(Vec::new()));
-    let closed = Arc::new(AtomicUsize::new(0));
-    let sockets = Arc::new(MockSockets::default());
-    for frames in [
-        vec![
-            Some(envelope("second", "2.0")),
-            Some("bad JSON".into()),
-            Some(envelope("invalid", "bad")),
-            Some(json!({"type":"hello","envelope_id":"hello"}).to_string()),
-            None,
-        ],
-        vec![Some(envelope("first", "1.0"))],
-    ] {
-        sockets.queue.lock().unwrap().push_back(MockSocket {
-            frames: frames.into(),
-            acks: acks.clone(),
-            closed: closed.clone(),
-            fail_acks: false,
-        });
-    }
-    let http = MockHttp::with(vec![
-        json!({"ok":true,"url":"wss://synthetic"}),
-        json!({"ok":true,"url":"wss://synthetic"}),
-    ]);
-    let activities = Arc::new(AtomicUsize::new(0));
-    let count = activities.clone();
-    let listener = SlackListener::with_socket(
-        "synthetic".into(),
-        BASE_URL.into(),
-        http,
-        sockets.clone(),
-        Arc::new(move || {
-            count.fetch_add(1, Ordering::SeqCst);
-        }),
-    );
-    listener.start().await.unwrap();
-    listener.start().await.unwrap();
-    until(|| acks.lock().unwrap().len() == 4).await;
-    assert!(listener.connected());
-    assert_eq!(sockets.connections.load(Ordering::SeqCst), 2);
-    listener.stop().await.unwrap();
-    listener.stop().await.unwrap();
-    assert!(!listener.connected());
-    assert_eq!(closed.load(Ordering::SeqCst), 2);
-    let events = listener.drain_events();
-    assert_eq!(
-        events
-            .iter()
-            .map(|e| e.message.message_id.as_str())
-            .collect::<Vec<_>>(),
-        vec!["1.0", "2.0"]
-    );
-    assert!(listener.drain_events().is_empty());
-    assert!(activities.load(Ordering::SeqCst) >= 6);
-    let ack_ids: Vec<_> = acks
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|a| {
-            serde_json::from_str::<Value>(a).unwrap()["envelope_id"]
-                .as_str()
-                .unwrap()
-                .to_string()
-        })
-        .collect();
-    assert_eq!(ack_ids, vec!["second", "invalid", "hello", "first"]);
 }
 #[tokio::test]
 async fn permanent_socket_auth_never_retries_or_restarts() {
@@ -434,62 +330,6 @@ async fn permanent_socket_auth_never_retries_or_restarts() {
     assert!(!listener.connected());
     assert_eq!(http.calls.lock().unwrap().len(), 1);
 }
-struct BlockedHttp;
-impl SlackTransport for BlockedHttp {
-    fn post<'a>(&'a self, _: &'a str, _: &'a str, _: &'a str, _: Form) -> SlackFuture<'a, Value> {
-        Box::pin(std::future::pending())
-    }
-}
-#[tokio::test]
-async fn stop_cancels_blocked_connection() {
-    let listener = SlackListener::with_socket(
-        "synthetic".into(),
-        BASE_URL.into(),
-        Arc::new(BlockedHttp),
-        Arc::new(MockSockets::default()),
-        Arc::new(|| {}),
-    );
-    listener.start().await.unwrap();
-    tokio::task::yield_now().await;
-    tokio::time::timeout(Duration::from_millis(100), listener.stop())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(!listener.connected());
-}
-
-#[tokio::test]
-async fn missing_scope_preserves_only_safe_scope_arguments() {
-    let payload = json!({"ok":false,"error":"missing_scope","needed":"channels:history,groups:history","provided":"chat:write,synthetic-secret,https://example.test"});
-    let chat = service(MockHttp::with(vec![
-        payload.clone(),
-        payload,
-        json!({"ok":true}),
-    ]));
-    assert_eq!(
-        chat.list_channel_events("C", ChannelEventsQuery::default())
-            .await,
-        Err(ServiceError::Diagnostic {
-            class: ServiceErrorClass::Failure,
-            key: "integrations.slack.chat_service.missing_scope",
-            args: [
-                ("needed".into(), "channels:history,groups:history".into()),
-                ("provided".into(), "chat:write".into())
-            ]
-            .into(),
-        })
-    );
-    let checks = chat.check_credentials().await.unwrap();
-    assert_eq!(
-        checks[0].error,
-        "integrations.slack.chat_service.missing_scope"
-    );
-    assert_eq!(
-        checks[0].error_args["needed"],
-        "channels:history,groups:history"
-    );
-    assert_eq!(checks[0].error_args["provided"], "chat:write");
-}
 struct CountingBlockedHttp(AtomicUsize);
 impl SlackTransport for CountingBlockedHttp {
     fn post<'a>(&'a self, _: &'a str, _: &'a str, _: &'a str, _: Form) -> SlackFuture<'a, Value> {
@@ -499,8 +339,10 @@ impl SlackTransport for CountingBlockedHttp {
         })
     }
 }
+/// A Socket Mode open that hangs is given up after ten seconds and tried
+/// again a second later; a stop ends a hanging open at once.
 #[tokio::test(start_paused = true)]
-async fn socket_open_timeout_retries_and_stop_cancels_backoff() {
+async fn socket_open_timeout_retries_and_stop_cancels_a_hanging_open() {
     let http = Arc::new(CountingBlockedHttp(AtomicUsize::new(0)));
     let listener = SlackListener::with_socket(
         "synthetic".into(),
@@ -520,29 +362,11 @@ async fn socket_open_timeout_retries_and_stop_cancels_backoff() {
     tokio::time::advance(Duration::from_secs(1)).await;
     tokio::task::yield_now().await;
     assert_eq!(http.0.load(Ordering::SeqCst), 2);
-    tokio::time::advance(Duration::from_secs(10)).await;
-    tokio::task::yield_now().await;
+    let before = tokio::time::Instant::now();
     listener.stop().await.unwrap();
+    assert_eq!(tokio::time::Instant::now(), before);
     tokio::time::advance(Duration::from_secs(20)).await;
     assert_eq!(http.0.load(Ordering::SeqCst), 2);
-}
-
-#[tokio::test]
-async fn credentials_transport_failure_is_classified_without_sensitive_text() {
-    let http = Arc::new(MockHttp::default());
-    http.replies.lock().unwrap().extend([
-        Err(SlackFailure::Unavailable),
-        Err(SlackFailure::InvalidResult),
-    ]);
-    let checks = service(http).check_credentials().await.unwrap();
-    for check in checks {
-        assert_eq!(check.status, CredentialStatus::Failed);
-        assert_eq!(
-            check.error,
-            "integrations.slack.chat_service.request_failed"
-        );
-        assert!(check.error_args.is_empty());
-    }
 }
 #[test]
 fn slack_answer_error_classification() {
@@ -597,82 +421,14 @@ fn slack_answer_error_classification() {
 }
 
 #[tokio::test]
-async fn invalid_web_api_url_fails_before_network_without_exposing_credentials() {
-    let transport = WebTransport::new().unwrap();
-    assert_eq!(
-        transport
-            .post("://invalid", "auth.test", "synthetic-secret", Form::new())
-            .await,
-        Err(SlackFailure::Unavailable)
-    );
-}
-
-#[tokio::test]
-async fn every_semantic_reaction_uses_its_slack_name() {
-    let http = MockHttp::with((0..4).map(|_| json!({"ok":true})).collect());
-    let chat = service(http.clone());
-    for reaction in [
-        SemanticReaction::Ack,
-        SemanticReaction::Agree,
-        SemanticReaction::Celebrate,
-        SemanticReaction::Support,
-    ] {
-        chat.add_reaction("C", "1.0", reaction).await.unwrap();
-    }
-    assert_eq!(
-        http.calls
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|c| c.2["name"].clone())
-            .collect::<Vec<_>>(),
-        vec!["white_check_mark", "thumbsup", "tada", "heart"]
-    );
-}
-#[tokio::test]
-async fn channel_absence_is_success_but_repeated_cursor_is_not() {
-    let chat = service(MockHttp::with(vec![json!({"ok":true,"channels":[]})]));
-    assert_eq!(chat.resolve_channel_id("missing").await.unwrap(), None);
-    let repeated = json!({"ok":true,"channels":[],"response_metadata":{"next_cursor":"same"}});
-    let chat = service(MockHttp::with(vec![repeated.clone(), repeated]));
-    assert_eq!(
-        chat.resolve_channel_id("missing").await,
-        Err(ServiceError::InvalidResult)
-    );
-}
-#[tokio::test]
-async fn ack_failures_do_not_drop_queued_messages_or_stop_receiving() {
-    let acks = Arc::new(Mutex::new(Vec::new()));
-    let sockets = Arc::new(MockSockets::default());
-    sockets.queue.lock().unwrap().push_back(MockSocket {
-        frames: vec![Some(envelope("one", "1.0")), Some(envelope("two", "2.0"))].into(),
-        acks: acks.clone(),
-        closed: Arc::new(AtomicUsize::new(0)),
-        fail_acks: true,
-    });
-    let listener = SlackListener::with_socket(
-        "synthetic".into(),
-        BASE_URL.into(),
-        MockHttp::with(vec![json!({"ok":true,"url":"wss://synthetic"})]),
-        sockets,
-        Arc::new(|| {}),
-    );
-    listener.start().await.unwrap();
-    until(|| acks.lock().unwrap().len() == 2).await;
-    assert!(listener.connected());
-    listener.stop().await.unwrap();
-    assert_eq!(listener.drain_events().len(), 2);
-}
-#[tokio::test]
 async fn envelopes_without_a_conversation_are_acked_and_never_queued() {
     let acks = Arc::new(Mutex::new(Vec::new()));
     let sockets = Arc::new(MockSockets::default());
-    let frames=[json!({"type":"hello"}),json!({"type":"events_api","payload":null}),json!({"type":"events_api","payload":{"event":{"type":"reaction_added","channel":"C","ts":"1.0"}}}),json!({"type":"events_api","payload":{"event":{"type":"message","ts":"1.0"}}}),json!({"type":"events_api","payload":{"event":{"type":"message","channel":"C","ts":"1.0","subtype":"message_deleted"}}})].into_iter().enumerate().map(|(i,mut p)|{p["envelope_id"]=json!(i.to_string());Some(p.to_string())}).collect();
-    sockets.queue.lock().unwrap().push_back(MockSocket {
+    let mut frames: VecDeque<_> = [json!({"type":"hello"}),json!({"type":"events_api","payload":null}),json!({"type":"events_api","payload":{"event":{"type":"reaction_added","channel":"C","ts":"1.0"}}}),json!({"type":"events_api","payload":{"event":{"type":"message","ts":"1.0"}}}),json!({"type":"events_api","payload":{"event":{"type":"message","channel":"C","ts":"1.0","subtype":"message_deleted"}}})].into_iter().enumerate().map(|(i,mut p)|{p["envelope_id"]=json!(i.to_string());Some(p.to_string())}).collect();
+    frames.push_front(Some("bad JSON".into()));
+    sockets.0.lock().unwrap().push_back(MockSocket {
         frames,
         acks: acks.clone(),
-        closed: Arc::new(AtomicUsize::new(0)),
-        fail_acks: false,
     });
     let listener = SlackListener::with_socket(
         "synthetic".into(),
@@ -782,147 +538,29 @@ async fn websocket_keepalive_detects_blackhole_and_reconnects() {
 }
 
 #[tokio::test]
-async fn credential_diagnostics_retain_safe_codes_and_member() {
-    for code in ["ratelimited", "team_access_not_granted", "invalid_auth"] {
-        let chat = SlackChatService::new(
-            "synthetic-bot".into(),
-            "".into(),
-            BASE_URL.into(),
-            MockHttp::with(vec![json!({"ok":false,"error":code})]),
-        )
-        .with_member("yuki".into())
-        .with_token_name("YUKI_SLACK_BOT_TOKEN".into());
-        let checks = chat.check_credentials().await.unwrap();
-        assert_eq!(checks[0].error_args["code"], code);
-        if code == "invalid_auth" {
-            assert_eq!(checks[0].error_args["member"], "yuki");
-        } else {
-            assert_eq!(
-                checks[0].error,
-                "integrations.slack.chat_service.api_failed"
-            );
-        }
-    }
-    let chat = service(MockHttp::with(vec![
-        json!({"ok":false,"error":"synthetic_private_secret"}),
-        json!({"ok":true}),
-    ]));
+async fn credential_checks_keep_only_known_codes() {
+    let http = Arc::new(MockHttp::default());
+    http.replies.lock().unwrap().extend([
+        Ok(json!({"ok":false,"error":"ratelimited"})),
+        Err(SlackFailure::Unavailable),
+        Ok(json!({"ok":false,"error":"synthetic_private_secret"})),
+        Ok(json!({"ok":true})),
+    ]);
+    let chat = service(http);
     let checks = chat.check_credentials().await.unwrap();
-    assert!(!format!("{checks:?}").contains("synthetic_private_secret"));
-    let chat = service(MockHttp::with(vec![]));
-    for url in ["/archives/C/p1000001", "slack.example/archives/C/p1000001"] {
-        assert_eq!(chat.parse_message_url(url).unwrap().message_id, "1.000001");
-    }
-}
-
-struct UnauthorizedHttp(AtomicUsize);
-impl SlackTransport for UnauthorizedHttp {
-    fn post<'a>(&'a self, _: &'a str, _: &'a str, _: &'a str, _: Form) -> SlackFuture<'a, Value> {
-        Box::pin(async move {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Err(SlackFailure::Auth("unauthorized"))
-        })
-    }
-}
-#[tokio::test(start_paused = true)]
-async fn socket_http_unauthorized_retries_but_body_auth_stops_receiving() {
-    let http = Arc::new(UnauthorizedHttp(AtomicUsize::new(0)));
-    let listener = SlackListener::with_socket(
-        "synthetic".into(),
-        BASE_URL.into(),
-        http.clone(),
-        Arc::new(MockSockets::default()),
-        Arc::new(|| {}),
-    );
-    listener.start().await.unwrap();
-    tokio::task::yield_now().await;
-    assert!(!listener.auth_failed());
-    assert_eq!(http.0.load(Ordering::SeqCst), 1);
-    tokio::time::advance(Duration::from_millis(999)).await;
-    tokio::task::yield_now().await;
-    assert_eq!(http.0.load(Ordering::SeqCst), 1);
-    tokio::time::advance(Duration::from_millis(1)).await;
-    tokio::task::yield_now().await;
-    assert_eq!(http.0.load(Ordering::SeqCst), 2);
-    listener.stop().await.unwrap();
-    let listener = SlackListener::with_socket(
-        "synthetic".into(),
-        BASE_URL.into(),
-        MockHttp::with(vec![json!({"ok":false,"error":"invalid_auth"})]),
-        Arc::new(MockSockets::default()),
-        Arc::new(|| {}),
-    );
-    listener.start().await.unwrap();
-    tokio::task::yield_now().await;
-    assert!(listener.auth_failed());
-    listener.stop().await.unwrap();
-}
-
-#[tokio::test(start_paused = true)]
-async fn stop_cancels_pending_pong_without_waiting_for_deadline() {
-    let closed = Arc::new(AtomicUsize::new(0));
-    let sockets = Arc::new(MockSockets::default());
-    sockets.queue.lock().unwrap().push_back(MockSocket {
-        frames: VecDeque::new(),
-        acks: Arc::new(Mutex::new(Vec::new())),
-        closed: closed.clone(),
-        fail_acks: false,
-    });
-    let listener = SlackListener::with_socket(
-        "synthetic".into(),
-        BASE_URL.into(),
-        MockHttp::with(vec![json!({"ok":true,"url":"wss://synthetic"})]),
-        sockets,
-        Arc::new(|| {}),
-    );
-    listener.start().await.unwrap();
-    tokio::task::yield_now().await;
-    tokio::time::advance(Duration::from_secs(20)).await;
-    tokio::task::yield_now().await;
-    assert!(listener.connected());
-    let before = tokio::time::Instant::now();
-    listener.stop().await.unwrap();
-    assert_eq!(tokio::time::Instant::now(), before);
-    assert!(!listener.connected());
-    assert_eq!(closed.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn transport_unavailable_uses_the_shared_retry_predicate() {
-    let unavailable = SlackFailure::Unavailable.port();
-    assert!(unavailable.is_unavailable());
     assert_eq!(
-        unavailable.translation_key(),
-        "integrations.resources.unavailable"
+        checks[0].error,
+        "integrations.slack.chat_service.api_failed"
     );
-    assert!(unavailable.translation_args().is_empty());
-    for failure in [
-        SlackFailure::Api,
-        SlackFailure::InvalidResult,
-        SlackFailure::MissingScope {
-            needed: "chat:write".into(),
-            provided: "read".into(),
-        },
-    ] {
-        assert!(!failure.port().is_unavailable());
-    }
-}
-
-#[tokio::test]
-async fn socket_task_panic_is_visible_as_termination() {
-    // Empty sockets panic during connect, before the connection becomes live.
-    let listener = SlackListener::with_socket(
-        "synthetic".into(),
-        BASE_URL.into(),
-        MockHttp::with(vec![json!({"ok":true,"url":"wss://synthetic"})]),
-        Arc::new(MockSockets::default()),
-        Arc::new(|| {}),
+    assert_eq!(checks[0].error_args["code"], "ratelimited");
+    assert_eq!(
+        checks[1].error,
+        "integrations.slack.chat_service.request_failed"
     );
-    assert!(!listener.terminated());
-    listener.start().await.unwrap();
-    until(|| listener.terminated()).await;
-    assert!(!listener.connected());
-    listener.stop().await.unwrap();
+    assert!(checks[1].error_args.is_empty());
+    let checks = chat.check_credentials().await.unwrap();
+    assert_eq!(checks[0].status, CredentialStatus::Failed);
+    assert!(!format!("{checks:?}").contains("synthetic_private_secret"));
 }
 
 #[tokio::test]

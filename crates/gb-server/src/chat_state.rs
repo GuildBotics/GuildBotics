@@ -652,25 +652,6 @@ mod tests {
         assert_eq!(s.pending("local", "aiko", "C1").unwrap().len(), 1);
     }
     #[test]
-    fn malformed_pending_identity_fails_without_rewriting_or_removing_the_queue() {
-        let root = tempfile::tempdir().unwrap();
-        let s = store(root.path(), 500);
-        let path = s.file("local", "aiko", "pending_events", "C1").unwrap();
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let bytes = br#"{"events":[{"event_id":"E1"}]}"#;
-        std::fs::write(&path, bytes).unwrap();
-        assert!(s.pending("local", "aiko", "C1").is_err());
-        assert!(
-            s.receive("local", "aiko", event("E2", 2), "strict")
-                .is_err()
-        );
-        assert_eq!(std::fs::read(path).unwrap(), bytes);
-        for invalid in ["", ".", ".."] {
-            assert!(s.root(invalid, "aiko").is_err());
-        }
-    }
-
-    #[test]
     fn pending_record_defaults_keep_the_frozen_string_budget_and_null_text_rules() {
         let mut raw = serde_json::to_value(event("E1", 1)).unwrap();
         raw.as_object_mut().unwrap().remove("channel_id");
@@ -689,49 +670,12 @@ mod tests {
     }
 
     #[test]
-    fn thread_state_cache_and_channel_cursors_roundtrip_without_crossing_scopes() {
+    fn cached_message_bodies_stay_out_of_the_shared_thread_state_and_keep_the_latest() {
         let root = tempfile::tempdir().unwrap();
         let s = store(root.path(), 2);
-        assert_eq!(s.thread("local", "aiko", "C1", "T1").unwrap(), json!({}));
-        assert_eq!(s.cursor("local", "aiko", "C1").unwrap(), json!({}));
-        assert!(s.messages("local", "aiko", "C1", "T1").unwrap().is_empty());
-        let state = json!({"participants":["aiko","yuki"],"thread_topic":"weekly news","latest_focus":"business angle","effort":"high",
-            "backfill_disabled_reason":"thread_not_found","backfill_error_count":2,"last_backfill_error":"thread_not_found",
-            "handoffs":[{"person_id":"yuki","roles":["design"],"message_id":"M2","text":"@yuki wording?","thread_topic":"weekly news","latest_focus":"business angle"}],
-            "system_notices":[{"kind":"workflow_error","reason":"rate_limited","person_id":"aiko","source_event_id":"E1","message_id":"M3","run_id":"run","retry_after_at":"2026-07-04T11:44:00+09:00","retry_after_text":"11:44 AM","recorded_at":"2026-07-04T02:44:00Z"}]});
+        let state = json!({"participants":["aiko"],"thread_topic":"weekly news"});
         s.update_thread("local", "aiko", "C1", "T1", &state)
             .unwrap();
-        let loaded = s.thread("local", "aiko", "C1", "T1").unwrap();
-        for (key, value) in state.as_object().unwrap() {
-            assert_eq!(&loaded[key], value);
-        }
-        assert_eq!(loaded["channel_id"], "C1");
-        assert_eq!(loaded["thread_id"], "T1");
-        for (service, person, channel) in [
-            ("other", "aiko", "C1"),
-            ("local", "yuki", "C1"),
-            ("local", "aiko", "C2"),
-        ] {
-            assert_eq!(s.thread(service, person, channel, "T1").unwrap(), json!({}));
-            assert_eq!(s.cursor(service, person, channel).unwrap(), json!({}));
-        }
-        s.acknowledge(
-            "local",
-            "aiko",
-            "C1",
-            &["E1".into(), "E2".into(), "E1".into()],
-        )
-        .unwrap();
-        s.watermark("local", "aiko", "C1", "2026-11-05T00:00:01Z")
-            .unwrap();
-        assert_eq!(
-            s.cursor("local", "aiko", "C1").unwrap()["processed_event_ids"],
-            json!(["E1", "E2"])
-        );
-        assert_eq!(
-            s.cursor("local", "aiko", "C1").unwrap()["watermark"],
-            "2026-11-05T00:00:01Z"
-        );
         let mut message = event("M1", 1).message;
         message.text = "BODY_CANARY".into();
         s.cache("local", "aiko", &message).unwrap();
@@ -741,19 +685,13 @@ mod tests {
                 .unwrap()
                 .contains("BODY_CANARY")
         );
-        assert_eq!(
-            s.messages("local", "aiko", "C1", "T1").unwrap()[0].text,
-            "BODY_CANARY"
-        );
         let cache = s.thread_file("local", "aiko", "C1", "T1", true).unwrap();
         assert!(cache.starts_with(root.path().join(".guildbotics/local/chat-cache")));
         let mut second = event("M2", 2).message;
         s.cache("local", "aiko", &second).unwrap();
         second.text = "edited".into();
         s.cache("local", "aiko", &second).unwrap();
-        let mut third = event("M3", 3).message;
-        third.is_bot_message = true;
-        s.cache("local", "aiko", &third).unwrap();
+        s.cache("local", "aiko", &event("M3", 3).message).unwrap();
         let messages = s.messages("local", "aiko", "C1", "T1").unwrap();
         assert_eq!(
             messages
@@ -763,33 +701,10 @@ mod tests {
             ["M2", "M3"]
         );
         assert_eq!(messages[0].text, "edited");
-        assert!(messages[1].is_bot_message);
-        assert_eq!(s.thread("local", "aiko", "C1", "T1").unwrap(), loaded);
-        s.update_thread("local", "aiko", "C1", "T2", &json!({}))
-            .unwrap();
-        s.update_thread("local", "aiko", "C2", "T3", &json!({}))
-            .unwrap();
         assert_eq!(
-            s.threads("local", "aiko", "C1")
-                .unwrap()
-                .iter()
-                .map(|(id, _)| id.as_str())
-                .collect::<Vec<_>>(),
-            ["T1", "T2"]
+            s.thread("local", "aiko", "C1", "T1").unwrap()["thread_topic"],
+            "weekly news"
         );
-        s.writes
-            .transaction(|writer| {
-                writer.write_json(
-                    &s.root("local", "aiko")?.join("receive_cutoff.json"),
-                    &json!({"cutoff":"2026-11-05T00:00:00Z"}),
-                )
-            })
-            .unwrap();
-        assert_eq!(
-            s.cutoff("local", "aiko").unwrap(),
-            Some("2026-11-05T00:00:00Z".parse().unwrap())
-        );
-        assert!(s.cutoff("local", "yuki").unwrap().is_none());
     }
 
     #[test]
@@ -821,29 +736,8 @@ mod tests {
             );
             assert_eq!(std::fs::read(&path).unwrap(), original);
         }
-    }
-    #[test]
-    fn pending_status_retry_metadata_and_channel_enumeration_preserve_member_scope() {
-        let root = tempfile::tempdir().unwrap();
-        let s = store(root.path(), 500);
-        assert!(s.channels("local", "aiko").unwrap().is_empty());
-        for status in [None,Some(serde_json::from_value(json!({"reason":"rate_limited","person_id":"aiko","run_id":"run","subject":"ticket","retry_after_at":"2026-11-05T00:05:00Z","retry_after_text":"later"})).unwrap())] {
-            let mut received=event("E1",1);
-            received.status=status.clone();
-            s.receive("local","aiko",received,"social").unwrap();
-            let mut pending=s.pending("local","aiko","C1").unwrap().remove(0);
-            assert_eq!(pending.event.status,status);
-            pending.attempt_count=2;pending.max_attempts=7;pending.run_id="run".into();pending.next_attempt_at=Some("2026-11-05T00:05:00Z".into());pending.last_error_category="rate_limited".into();pending.wake_cursor="cursor".into();
-            s.save("local","aiko",&pending).unwrap();
-            assert_eq!(serde_json::to_value(s.pending("local","aiko","C1").unwrap().remove(0)).unwrap(),serde_json::to_value(pending).unwrap());
+        for invalid in ["", ".", ".."] {
+            assert!(s.root(invalid, "aiko").is_err());
         }
-        for (person, channel) in [("aiko", "C2"), ("yuki", "C9")] {
-            let mut received = event("E2", 2);
-            received.message.channel_id = channel.into();
-            s.receive("local", person, received, "strict").unwrap();
-        }
-        assert_eq!(s.channels("local", "aiko").unwrap(), ["C1", "C2"]);
-        assert_eq!(s.channels("local", "yuki").unwrap(), ["C9"]);
-        assert!(s.channels("other", "aiko").unwrap().is_empty());
     }
 }

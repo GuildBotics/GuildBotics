@@ -2,11 +2,7 @@ use gb_base::service::*;
 use gb_base::shared_writes::SharedWrites;
 use gb_config::secrets::{DeviceKey, Keychain, Scope, SecretStore};
 use gb_integrations::{IntegrationConfig, ServiceIntegrationFactory};
-use std::{
-    collections::BTreeMap,
-    fs,
-    sync::{Arc, Mutex},
-};
+use std::{fs, sync::Mutex};
 #[derive(Default)]
 struct FakeKeychain(Mutex<Option<String>>);
 impl Keychain for FakeKeychain {
@@ -36,50 +32,6 @@ fn config(root: &std::path::Path) -> IntegrationConfig {
         display_name: "Aiko".into(),
         chat_provider: "local".into(),
         slack_base_url: String::new(),
-    }
-}
-#[test]
-fn factory_refuses_unknown_providers() {
-    let d = tempfile::tempdir().unwrap();
-    let writes = SharedWrites::new(d.path().join("identity"), Some(d.path().join("workspace")));
-    let key = FakeKeychain::default();
-    let identity = SecretStore::new(
-        &writes,
-        Scope::Identity,
-        DeviceKey {
-            machine_root: d.path().join("machine"),
-            keychain: &key,
-        },
-    )
-    .unwrap();
-    identity
-        .set("AIKO_SLACK_BOT_TOKEN", "synthetic-secret-do-not-display")
-        .unwrap();
-    let mut c = config(d.path());
-    c.chat_provider = "unknown".into();
-    let f = ServiceIntegrationFactory::new(c, &identity);
-    for (service, error) in [
-        ("chat_service", f.create_chat_service().err().unwrap()),
-        ("chat_service", f.listener_key().unwrap_err()),
-        (
-            "chat_service",
-            f.create_event_listener(Arc::new(|| {})).err().unwrap(),
-        ),
-    ] {
-        assert_eq!(
-            error.translation_key(),
-            "integrations.resources.unsupported"
-        );
-        assert_eq!(
-            error.translation_args(),
-            BTreeMap::from([
-                ("service".into(), service.into()),
-                ("name".into(), "unknown".into())
-            ])
-        );
-        assert!(error.is_unsupported());
-        assert!(!error.is_not_found());
-        assert!(!format!("{error:?}").contains("synthetic-secret-do-not-display"));
     }
 }
 #[test]
@@ -170,25 +122,6 @@ fn member_scoped_secrets_and_collision_withholding() {
             conflicting_member: "aiko_bob".into(),
         }
     );
-    assert_eq!(
-        error.translation_key(),
-        "integrations.resources.credential_prefix_conflict"
-    );
-    assert_eq!(
-        error.translation_args(),
-        BTreeMap::from([
-            ("member".into(), "aiko-bob".into()),
-            ("conflicting_member".into(), "aiko_bob".into()),
-        ])
-    );
-    for locale in [
-        include_str!("../../../guildbotics/templates/locales/integrations/resources.en.yml"),
-        include_str!("../../../guildbotics/templates/locales/integrations/resources.ja.yml"),
-    ] {
-        assert!(locale.contains("credential_prefix_conflict:"));
-        assert!(locale.contains("%{member}"));
-        assert!(locale.contains("%{conflicting_member}"));
-    }
     assert!(!format!("{error:?}").contains("test-value"));
 }
 

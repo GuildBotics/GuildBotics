@@ -169,6 +169,35 @@ pub fn runner_home() -> PathBuf {
         .join("runner")
 }
 
+/// A stand-in for the image cache of a runtime home in other crates' tests:
+/// inspecting it finds only the images it holds, without the SDK.
+#[cfg(feature = "test-support")]
+pub mod double {
+    use super::ImageInfo;
+    use std::{
+        collections::BTreeMap,
+        path::{Path, PathBuf},
+        sync::{LazyLock, Mutex},
+    };
+    static HELD: LazyLock<Mutex<BTreeMap<PathBuf, Vec<ImageInfo>>>> =
+        LazyLock::new(Default::default);
+    /// Removes the stand-in when dropped.
+    pub struct Held(PathBuf);
+    impl Drop for Held {
+        fn drop(&mut self) {
+            HELD.lock().unwrap().remove(&self.0);
+        }
+    }
+    /// Stands `images` in for the image cache under the runtime home `home`.
+    pub fn hold(home: &Path, images: Vec<ImageInfo>) -> Held {
+        HELD.lock().unwrap().insert(home.to_owned(), images);
+        Held(home.to_owned())
+    }
+    pub(super) fn held(home: &Path) -> Option<Vec<ImageInfo>> {
+        HELD.lock().unwrap().get(home).cloned()
+    }
+}
+
 pub struct Microsandbox {
     home: PathBuf,
     snapshots: Option<PathBuf>,
@@ -212,6 +241,10 @@ impl Microsandbox {
 
     /// The cached image `reference`, or `None` when the cache has none.
     pub async fn inspect(&self, reference: &str) -> Result<Option<ImageInfo>, String> {
+        #[cfg(feature = "test-support")]
+        if let Some(held) = double::held(&self.home) {
+            return Ok(held.into_iter().find(|image| image.reference == reference));
+        }
         self.sdk_inspect(reference).await
     }
 

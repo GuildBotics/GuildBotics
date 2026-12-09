@@ -148,7 +148,8 @@ async fn the_code_host_shows_a_members_name_and_picture_as_they_are_saved() {
 type Calls = Arc<Mutex<Vec<(String, String, BTreeMap<String, String>)>>>;
 /// Slack's Web API and Socket Mode at one address. Each Web API call is
 /// recorded with its authorization; `mode` makes calls fail; the history
-/// answers `messages`, and the socket sends `envelopes` and records acks.
+/// answers `messages`, and the socket sends `envelopes` (in binary frames
+/// when `unsteady`) and records acks.
 pub(crate) struct SlackDouble {
     pub(crate) base: String,
     pub(crate) calls: Calls,
@@ -199,6 +200,24 @@ pub(crate) async fn slack() -> SlackDouble {
         let mode = mode.lock().unwrap().clone();
         if mode == "http_error" {
             return StatusCode::BAD_GATEWAY.into_response();
+        }
+        if mode == "unsteady" {
+            // Slack refuses the first socket open over HTTP and answers the
+            // second without its address; the first channel listing fails.
+            let nth = calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|c| c.0 == method)
+                .count();
+            match (method.as_str(), nth) {
+                ("apps.connections.open", 1) => return StatusCode::UNAUTHORIZED.into_response(),
+                ("apps.connections.open", 2) => return Json(json!({"ok":true})).into_response(),
+                ("conversations.list", 1) => {
+                    return Json(json!({"ok":false,"error":"internal_error"})).into_response();
+                }
+                _ => {}
+            }
         }
         if (mode == "auth_error" || mode == "both_errors") && method == "auth.test" {
             return Json(json!({"ok":false,"error":"invalid_auth"})).into_response();
@@ -252,15 +271,21 @@ pub(crate) async fn slack() -> SlackDouble {
         Json(value).into_response()
     }
     async fn socket(
-        S((_, _, _, _, envelopes, acks)): S<SlackState>,
+        S((_, mode, _, _, envelopes, acks)): S<SlackState>,
         upgrade: WebSocketUpgrade,
     ) -> Response {
         use axum::extract::ws::Message;
         upgrade.on_upgrade(move |mut socket| async move {
             let envelopes = envelopes.lock().unwrap().clone();
+            let binary = *mode.lock().unwrap() == "unsteady";
             for envelope in envelopes {
-                let sent = socket.send(Message::Text(envelope.to_string().into()));
-                sent.await.unwrap();
+                let text = envelope.to_string();
+                let frame = if binary {
+                    Message::Binary(text.into_bytes().into())
+                } else {
+                    Message::Text(text.into())
+                };
+                socket.send(frame).await.unwrap();
             }
             // As Slack does, the socket answers the client's pings and
             // stays open.

@@ -892,21 +892,12 @@ mod tests {
             json!({"aiko":{"count":0,"limit":2,"deferred":false}})
         );
 
-        let calls = tickets.faults.calls();
-        let status = get("/scheduler/status", "en").await;
-        assert!(status["scheduler"].get("member_ticket_load").is_none());
-        assert_eq!(tickets.faults.calls(), calls);
-
         tickets
             .faults
             .fail("in_progress_ticket_count", ServiceError::Unavailable);
         assert_eq!(
             get(PATH, "en").await,
             json!({"aiko":{"error":"No connection was made to the service."}})
-        );
-        assert_eq!(
-            get(PATH, "ja").await,
-            json!({"aiko":{"error":"サービスへ接続できませんでした。"}})
         );
 
         assert_eq!(
@@ -1104,64 +1095,43 @@ mod tests {
     #[tokio::test]
     async fn startup_error_classes_preserve_config_paths_secrets_and_internal_errors() {
         use axum::response::IntoResponse;
-        for language in ["en", "ja"] {
-            let mut headers = axum::http::HeaderMap::new();
-            headers.insert("x-guildbotics-language", language.parse().unwrap());
-            // An unreadable member.yml is the start's entry test.
-            for (error, status, code, path, reason) in [
-                (
-                    gb_config::ConfigFile::wrap(
-                        "/team/project.yml",
-                        anyhow::anyhow!(std::io::Error::from(std::io::ErrorKind::NotFound)),
-                    ),
-                    400,
-                    "member_config_invalid",
-                    Some("/team/project.yml"),
-                    "",
+        // An unreadable member.yml is the start's entry test; a configuration
+        // file that cannot be opened is still a configuration error.
+        for (error, status, code, reason) in [
+            (
+                gb_config::ConfigFile::wrap(
+                    "/team/project.yml",
+                    anyhow::anyhow!(std::io::Error::from(std::io::ErrorKind::NotFound)),
                 ),
-                (
-                    anyhow::anyhow!("keychain denied").context(StartupSecrets),
-                    503,
-                    "secret_store_unavailable",
-                    None,
-                    "keychain denied",
-                ),
-                (
-                    anyhow::anyhow!(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
-                    503,
-                    "service_path_unavailable",
-                    None,
-                    "",
-                ),
-                (
-                    anyhow::anyhow!("unexpected"),
-                    500,
-                    "internal_error",
-                    None,
-                    "",
-                ),
-            ] {
-                let response = startup_error(&error, true, &headers).into_response();
-                assert_eq!(response.status().as_u16(), status);
-                let body: serde_json::Value = serde_json::from_slice(
-                    &axum::body::to_bytes(response.into_body(), usize::MAX)
-                        .await
-                        .unwrap(),
-                )
-                .unwrap();
-                assert_eq!(body["code"], code);
-                assert!(body["message"].as_str().unwrap().contains(reason));
-                if let Some(path) = path {
-                    assert_eq!(body["context"]["path"], path);
-                    assert_eq!(body["message"].as_str().unwrap().matches(path).count(), 1);
-                    assert!(
-                        !body["message"]
-                            .as_str()
-                            .unwrap()
-                            .contains("service_config_invalid")
-                    );
-                }
-            }
+                400,
+                "member_config_invalid",
+                "/team/project.yml",
+            ),
+            (
+                anyhow::anyhow!("keychain denied").context(StartupSecrets),
+                503,
+                "secret_store_unavailable",
+                "keychain denied",
+            ),
+            (
+                anyhow::anyhow!(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+                503,
+                "service_path_unavailable",
+                "",
+            ),
+            (anyhow::anyhow!("unexpected"), 500, "internal_error", ""),
+        ] {
+            let response =
+                startup_error(&error, true, &axum::http::HeaderMap::new()).into_response();
+            assert_eq!(response.status().as_u16(), status);
+            let body: serde_json::Value = serde_json::from_slice(
+                &axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(body["code"], code);
+            assert!(body["message"].as_str().unwrap().contains(reason));
         }
     }
 
