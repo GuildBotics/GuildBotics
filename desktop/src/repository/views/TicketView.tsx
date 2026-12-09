@@ -524,7 +524,7 @@ function UpstreamIssueField({
             </Text>
           )}
           <ActionIcon
-            color="gray"
+            color="neutral"
             size="sm"
             aria-label={t("ticket.editUpstreamIssue")}
             onClick={() => setEditing(ticket.upstream_issue ?? "")}

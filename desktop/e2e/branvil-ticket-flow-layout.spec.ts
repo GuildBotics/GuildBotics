@@ -328,6 +328,24 @@ for (const width of [1440, 1024]) {
     await expect(closed.getByText("絞り込み対象外")).toHaveCount(0);
   });
 
+  test(`captures the card filter menu and new-ticket form at ${width}px`, async ({ page }) => {
+    test.skip(!process.env.GUILDBOTICS_SCREENSHOT_DIR, "Set the screenshot output directory");
+    await page.setViewportSize({ width, height: 1100 });
+    await fixture(page, { withFilters: true });
+    await page.goto(flowPage + "?assignee=demo-agent&assignee=sample-agent");
+    const toolbar = page.getByRole("search");
+    await toolbar.getByRole("combobox", { name: "進め方" }).click();
+    await expect(page.getByRole("option", { name: "対話のみ", exact: true })).toBeVisible();
+    await screenshot(page, "flow-menu", width);
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "チケットを追加", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByText("UI", { exact: true }).click();
+    await screenshot(page, "flow-new-ticket", width);
+  });
+
   test(`identifies selected assignees and filters by ticket mode at ${width}px`, async ({
     page,
   }) => {

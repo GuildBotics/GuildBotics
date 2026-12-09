@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   cliAgentNameFromConfig,
-  cliToolStatusColor,
   cliToolStatusKey,
+  cliToolStatusTone,
   usageRefetchMs,
 } from "./cliAgent";
 import type {
@@ -65,9 +65,9 @@ describe("cliAgentNameFromConfig", () => {
 });
 
 it.each([
-  [false, false, false, "toolNotProvisioned", "gray"],
+  [false, false, false, "toolNotProvisioned", "neutral"],
   [true, false, false, "toolCredentialsMissing", "warning"],
-  [true, true, false, "toolCredentialsSaved", "gray"],
+  [true, true, false, "toolCredentialsSaved", "neutral"],
   [true, true, true, "toolAuthenticationFailed", "danger"],
 ])(
   "uses one presentation for tool state %s/%s/%s",
@@ -86,6 +86,6 @@ it.each([
       problem: "",
     };
     expect(cliToolStatusKey(tool)).toBe(key);
-    expect(cliToolStatusColor(tool)).toBe(color);
+    expect(cliToolStatusTone(tool)).toBe(color);
   },
 );

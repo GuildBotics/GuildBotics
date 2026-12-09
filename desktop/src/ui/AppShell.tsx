@@ -78,7 +78,7 @@ export function AppShell({
             <ActionIcon
               ref={toggle}
               className="sidebar-toggle"
-              color="gray"
+              color="neutral"
               size="lg"
               aria-label={label}
               aria-expanded={open}

@@ -21,7 +21,7 @@ export const CheckSlot = ({ on }: { on: boolean }) =>
 
 function NoOne({ size }: { size: number }) {
   return (
-    <Avatar size={size} radius="xl" className="avatar-none" variant="transparent" color="gray">
+    <Avatar size={size} radius="xl" className="avatar-none" variant="transparent" color="neutral">
       <UserPlus size={Math.round(size / 2)} />
     </Avatar>
   );

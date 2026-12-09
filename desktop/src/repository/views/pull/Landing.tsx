@@ -226,7 +226,7 @@ function PublicTextEditor({
         >
           {preview.login ? (
             <Group gap={6}>
-              <Users size={14} color="var(--mantine-color-dimmed)" />
+              <Users size={14} color="var(--color-text-muted)" />
               <Text size="xs" c="dimmed">
                 {t("publish.postedAs", { host, login: preview.login })}
               </Text>

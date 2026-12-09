@@ -5,7 +5,7 @@ import type { PropsWithChildren, ReactNode } from "react";
 import { HashRouter, MemoryRouter } from "react-router";
 import { TestMantineProvider } from "./TestMantineProvider";
 
-const theme = createTheme({ primaryColor: "dark", defaultRadius: "md" });
+const theme = createTheme({ defaultRadius: "md" });
 
 type Options = {
   router?: "hash" | "memory";

@@ -1,19 +1,17 @@
 import { markdown } from "@codemirror/lang-markdown";
 import { python } from "@codemirror/lang-python";
 import { yaml } from "@codemirror/lang-yaml";
-import { StreamLanguage } from "@codemirror/language";
+import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
-import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorView, keymap } from "@codemirror/view";
-import { useComputedColorScheme } from "@mantine/core";
+import { tags } from "@lezer/highlight";
 import { basicSetup } from "codemirror";
 import { useEffect, useRef } from "react";
 
 import type { CommandFileFormat } from "../api/client";
 
 const languageCompartment = new Compartment();
-const themeCompartment = new Compartment();
 const readOnlyCompartment = new Compartment();
 
 function languageExtension(format: CommandFileFormat): Extension {
@@ -29,9 +27,21 @@ function languageExtension(format: CommandFileFormat): Extension {
   }
 }
 
-function themeExtension(dark: boolean): Extension {
-  return dark ? oneDark : [];
-}
+const commandHighlighting = syntaxHighlighting(
+  HighlightStyle.define([
+    { tag: tags.comment, color: "var(--color-text-muted)" },
+    { tag: [tags.keyword, tags.bool, tags.null], color: "var(--color-info-text)" },
+    { tag: [tags.string, tags.regexp], color: "var(--color-success-text)" },
+    { tag: [tags.number, tags.operator], color: "var(--color-warning-text)" },
+    { tag: tags.propertyName, color: "var(--color-link)" },
+    { tag: tags.heading, color: "var(--color-info-text)" },
+    { tag: tags.invalid, color: "var(--color-danger-text)" },
+    { tag: tags.strong, fontWeight: "bold" },
+    { tag: tags.emphasis, fontStyle: "italic" },
+    { tag: tags.strikethrough, textDecoration: "line-through" },
+    { tag: tags.link, textDecoration: "underline" },
+  ]),
+);
 
 export type CommandEditorProps = {
   value: string;
@@ -48,8 +58,6 @@ export function CommandEditor({
   onChange,
   onSave,
 }: CommandEditorProps) {
-  const colorScheme = useComputedColorScheme("light");
-  const dark = colorScheme === "dark";
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
 
@@ -90,7 +98,7 @@ export function CommandEditor({
           saveKeymap,
           updateListener,
           languageCompartment.of(languageExtension(format)),
-          themeCompartment.of(themeExtension(dark)),
+          commandHighlighting,
           readOnlyCompartment.of(EditorState.readOnly.of(disabled)),
         ],
       }),
@@ -100,7 +108,7 @@ export function CommandEditor({
       view.destroy();
       viewRef.current = null;
     };
-    // Editor instance is created once; content/format/theme are synced below.
+    // Editor instance is created once; content/format are synced below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -120,12 +128,6 @@ export function CommandEditor({
       effects: languageCompartment.reconfigure(languageExtension(format)),
     });
   }, [format]);
-
-  useEffect(() => {
-    viewRef.current?.dispatch({
-      effects: themeCompartment.reconfigure(themeExtension(dark)),
-    });
-  }, [dark]);
 
   useEffect(() => {
     viewRef.current?.dispatch({

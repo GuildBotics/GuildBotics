@@ -21,7 +21,7 @@ import {
 } from "../repository/views/SettingsView";
 import { WorkspaceLink } from "../ui/workspaceLinks";
 import { Header, Heading } from "../ui/Header";
-import { cliToolStatusColor, cliToolStatusKey, cliToolStatusTone } from "../cliAgent";
+import { cliToolStatusKey, cliToolStatusTone } from "../cliAgent";
 import { DecisionSettings } from "./DecisionSettings";
 import { MASKED_SECRET_PLACEHOLDER } from "./secretInput";
 import { InfoCallout, RequiredLabel } from "../ui/formParts";
@@ -2758,7 +2758,7 @@ function IntelligenceEditor({
                             </Group>
                             <Group gap="xs" wrap="nowrap">
                               {tool ? (
-                                <Badge color={cliToolStatusColor(tool)} variant="light">
+                                <Badge color={cliToolStatusTone(tool)} variant="light">
                                   {t(`setup.intelligence.environment.${cliToolStatusKey(tool)}`, {
                                     machine,
                                   })}
@@ -4090,6 +4090,7 @@ function MembersSection({
                         }
                         size="xl"
                         radius="md"
+                        color={isHumanMember ? "neutral" : "brand"}
                       >
                         {personName ? personName.substring(0, 2).toUpperCase() : "MB"}
                       </Avatar>

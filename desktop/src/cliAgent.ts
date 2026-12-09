@@ -149,8 +149,3 @@ export function cliToolStatusTone(tool: EnvironmentToolStatus): Tone {
   };
   return colors[cliToolStatusKey(tool)];
 }
-
-export function cliToolStatusColor(tool: EnvironmentToolStatus): string {
-  const tone = cliToolStatusTone(tool);
-  return tone === "neutral" ? "gray" : tone;
-}

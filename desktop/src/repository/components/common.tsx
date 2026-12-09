@@ -190,7 +190,12 @@ export function CopyButton({ value, label }: { value: string; label?: string }) 
     <MantineCopy value={value} timeout={2000}>
       {({ copied, copy }) => (
         <Tooltip label={copied ? t("common.copied") : (label ?? t("common.copy"))} withArrow>
-          <ActionIcon color="gray" size="sm" onClick={copy} aria-label={label ?? t("common.copy")}>
+          <ActionIcon
+            color="neutral"
+            size="sm"
+            onClick={copy}
+            aria-label={label ?? t("common.copy")}
+          >
             {copied ? <Check size={14} /> : <Copy size={14} />}
           </ActionIcon>
         </Tooltip>
@@ -302,7 +307,7 @@ function MemberAvatarImage({ name, kind, size = 22, avatarUrl, decorative }: Mem
       src={avatarUrl}
       size={size}
       radius="xl"
-      color={kind === "agent" ? "teal" : "gray"}
+      color={kind === "agent" ? "brand" : "neutral"}
       variant="light"
       aria-hidden={decorative || undefined}
       alt={decorative ? "" : shownName(name)}
@@ -497,7 +502,7 @@ export function Reactions({
       <Menu position="bottom-start" withinPortal transitionProps={{ duration: 0 }}>
         <Menu.Target>
           <Tooltip label={t("reaction.add")} withArrow>
-            <ActionIcon color="gray" size="sm" aria-label={t("reaction.add")}>
+            <ActionIcon color="neutral" size="sm" aria-label={t("reaction.add")}>
               <SmilePlus size={14} />
             </ActionIcon>
           </Tooltip>

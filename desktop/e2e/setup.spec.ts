@@ -1,3 +1,4 @@
+import { captureRepositoryScreen } from "./repository-screenshot";
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
@@ -7,6 +8,23 @@ import { ownerApi, readStackContext, test } from "./stack-context";
 
 // Follow First setup starting at the browser entry from `guildbotics open`. The fixture starts the real Rust backend with
 // an empty workspace and uses test credentials without contacting providers.
+
+for (const width of [1440, 1024]) {
+  test(`captures the first setup warnings at ${width}px`, async ({ page }) => {
+    test.skip(!process.env.GUILDBOTICS_SCREENSHOT_DIR, "Set the screenshot output directory");
+    await page.setViewportSize({ width, height: 1050 });
+    await page.route("**/-/guildbotics/api/health", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), machine_name: "Example device" },
+      });
+    });
+    await page.goto("/");
+    await expect(page.locator(".setup-nav-item .mantine-ThemeIcon-root").first()).toBeVisible();
+    await captureRepositoryScreen(page, "setup-warnings", width);
+  });
+}
 
 test("follows the first setup, saves the workspace, and opens Service", async ({ page }) => {
   const ctx = readStackContext("setup");

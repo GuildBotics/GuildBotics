@@ -1,11 +1,22 @@
 import {
   ActionIcon,
   Alert,
+  Avatar,
   Badge,
   Button,
   Card,
+  Chip,
+  Code,
+  Combobox,
   Input,
+  Menu,
+  Notification,
+  Overlay,
+  Pill,
+  Tabs,
   Text,
+  ThemeIcon,
+  Tooltip,
   createTheme,
   defaultVariantColorsResolver,
   rem,
@@ -59,13 +70,53 @@ const BADGE_COLORS: Record<string, ReturnType<typeof badgeColors>> = {
 
 const OUTLINE_BADGE = badgeColors("transparent", "var(--color-text-muted)", "var(--color-border)");
 
+// Mantine shares some palette steps across components. The components below
+// override those steps locally when their purposes call for different tokens.
 const mantineColors = {
+  "--mantine-color-body": "var(--color-bg-panel)",
+  "--mantine-color-text": "var(--color-text-main)",
+  "--mantine-color-default": "var(--color-bg-panel)",
+  "--mantine-color-default-color": "var(--color-text-main)",
+  "--mantine-color-default-hover": "var(--color-bg-hover)",
+  "--mantine-color-default-border": "var(--color-control-border-subtle)",
+  "--mantine-color-disabled": "var(--color-bg-muted)",
+  "--mantine-color-disabled-color": "var(--color-text-muted)",
+  "--mantine-color-disabled-border": "var(--color-control-border-subtle)",
+  "--mantine-color-white": "var(--color-on-primary)",
+  "--mantine-color-black": "var(--color-text-main)",
+  "--mantine-color-gray-0": "var(--color-bg-panel-subtle)",
+  "--mantine-color-gray-1": "var(--color-bg-panel-subtle)",
+  "--mantine-color-gray-2": "var(--color-control-border-subtle)",
+  "--mantine-color-gray-3": "var(--color-border)",
+  "--mantine-color-gray-4": "var(--color-control-border-subtle)",
+  "--mantine-color-gray-5": "var(--color-text-muted)",
+  "--mantine-color-gray-6": "var(--color-text-subtle)",
+  "--mantine-color-gray-7": "var(--color-text-subtle)",
+  "--mantine-color-gray-8": "var(--color-text-main)",
+  "--mantine-color-gray-9": "var(--color-text-main)",
+  "--mantine-color-dark-0": "var(--color-text-main)",
+  "--mantine-color-dark-1": "var(--color-text-subtle)",
+  "--mantine-color-dark-2": "var(--color-text-muted)",
+  "--mantine-color-dark-3": "var(--color-text-muted)",
+  "--mantine-color-dark-4": "var(--color-control-border-subtle)",
+  "--mantine-color-dark-5": "var(--color-bg-panel)",
+  "--mantine-color-dark-6": "var(--color-bg-panel)",
+  "--mantine-color-dark-7": "var(--color-bg-panel)",
+  "--mantine-color-dark-8": "var(--color-bg-panel-subtle)",
+  "--mantine-color-dark-9": "var(--color-bg-base)",
+  "--mantine-color-blue-filled": "var(--color-brand)",
   "--mantine-color-dimmed": "var(--color-text-muted)",
   "--mantine-color-placeholder": "var(--color-text-muted)",
   "--mantine-color-anchor": "var(--color-link)",
   "--mantine-color-teal-filled": "var(--color-primary-fill)",
   "--mantine-color-teal-filled-hover": "var(--color-primary-fill-hover)",
-  "--mantine-color-teal-light-color": "var(--color-link)",
+  "--mantine-color-teal-6": "var(--color-brand)",
+  "--mantine-color-teal-8": "var(--color-primary-fill)",
+  "--mantine-color-teal-light": "var(--color-brand-bg-subtle)",
+  "--mantine-color-teal-light-hover": "var(--color-bg-hover)",
+  "--mantine-color-teal-light-color": "var(--color-brand)",
+  "--mantine-color-teal-text": "var(--color-brand)",
+  "--mantine-color-teal-outline": "var(--color-brand)",
   "--mantine-color-error": "var(--color-danger-text)",
   "--mantine-color-success": "var(--color-success-text)",
 };
@@ -76,10 +127,26 @@ export const cssVariablesResolver: CSSVariablesResolver = () => ({
   dark: mantineColors,
 });
 
+const nearShadow = `0 ${rem(1)} ${rem(3)} var(--color-shadow-near)`;
+function elevatedShadow(offset: number, blur: number, falloff: number, spread: number) {
+  return [
+    nearShadow,
+    `0 ${rem(offset)} ${rem(blur)} ${rem(-spread)} var(--color-shadow-near)`,
+    `0 ${rem(falloff)} ${rem(falloff)} ${rem(-spread)} var(--color-shadow-far)`,
+  ].join(", ");
+}
+
 export const theme = createTheme({
   primaryColor: "teal",
   defaultRadius: "md",
   spacing: { xxs: rem(6) },
+  shadows: {
+    xs: `${nearShadow}, 0 ${rem(1)} ${rem(2)} var(--color-shadow-tight)`,
+    sm: elevatedShadow(10, 15, 7, 5),
+    md: elevatedShadow(20, 25, 10, 5),
+    lg: elevatedShadow(28, 23, 12, 7),
+    xl: elevatedShadow(36, 28, 17, 7),
+  },
   headings: {
     sizes: {
       h3: { fontSize: "var(--mantine-font-size-md)" },
@@ -93,9 +160,9 @@ export const theme = createTheme({
     if (input.variant === "default") {
       const color = danger ? "var(--color-danger-text)" : "var(--color-text-main)";
       return {
-        background: "transparent",
+        background: "var(--color-bg-panel)",
         color,
-        border: `1px solid ${danger ? color : "var(--mantine-color-default-border)"}`,
+        border: `1px solid ${danger ? color : "var(--color-control-border-subtle)"}`,
         hover: danger ? "var(--color-danger-bg)" : "var(--color-bg-hover)",
         hoverColor: color,
       };
@@ -113,70 +180,86 @@ export const theme = createTheme({
     }
     return defaultVariantColorsResolver(input);
   },
-  colors: {
-    neutral: [
-      "#f8fafc",
-      "#f1f5f9",
-      "#e2e8f0",
-      "#cbd5e1",
-      "#94a3b8",
-      "#64748b",
-      "#475569",
-      "#334155",
-      "#1e293b",
-      "#0f172a",
-    ],
-    success: [
-      "#ecfdf5",
-      "#d1fae5",
-      "#a7f3d0",
-      "#6ee7b7",
-      "#34d399",
-      "#10b981",
-      "#059669",
-      "#047857",
-      "#065f46",
-      "#022c22",
-    ],
-    warning: [
-      "#fffbeb",
-      "#fef3c7",
-      "#fde68a",
-      "#fcd34d",
-      "#fbbf24",
-      "#f59e0b",
-      "#d97706",
-      "#b45309",
-      "#78350f",
-      "#451a03",
-    ],
-    danger: [
-      "#fef2f2",
-      "#fee2e2",
-      "#fecaca",
-      "#fca5a5",
-      "#f87171",
-      "#ef4444",
-      "#dc2626",
-      "#b91c1c",
-      "#991b1b",
-      "#7f1d1d",
-    ],
-    info: [
-      "#f5f3ff",
-      "#ede9fe",
-      "#ddd6fe",
-      "#c4b5fd",
-      "#a78bfa",
-      "#8b5cf6",
-      "#7c3aed",
-      "#6d28d9",
-      "#5b21b6",
-      "#4c1d95",
-    ],
-  },
   components: {
     ...comboboxThemeComponents,
+    Avatar: Avatar.extend({
+      defaultProps: { color: "neutral" },
+      vars: (_theme, { color, variant }) => ({
+        root: {
+          "--avatar-bg":
+            variant === "transparent"
+              ? "transparent"
+              : color === "brand"
+                ? "var(--color-brand-bg-subtle)"
+                : "var(--color-bg-muted)",
+          "--avatar-color": color === "brand" ? "var(--color-brand)" : "var(--color-text-subtle)",
+        },
+      }),
+    }),
+    ThemeIcon: ThemeIcon.extend({
+      vars: (_theme, { color }) => ({
+        root:
+          color === "warning"
+            ? {
+                "--ti-bg": "var(--color-warning-bg)",
+                "--ti-color": "var(--color-warning)",
+                "--ti-bd": "1px solid var(--color-warning-border)",
+              }
+            : {},
+      }),
+    }),
+    Chip: Chip.extend({
+      styles: {
+        root: {
+          "--mantine-color-gray-3": "var(--color-control-border-subtle)",
+          "--mantine-color-gray-0": "var(--color-bg-hover)",
+          "--mantine-color-dark-5": "var(--color-bg-hover)",
+        },
+      },
+    }),
+    Code: Code.extend({ defaultProps: { color: "var(--color-bg-panel-subtle)" } }),
+    Combobox: Combobox.extend({
+      styles: {
+        option: {
+          "--mantine-color-gray-0": "var(--color-bg-hover)",
+          "--mantine-color-dark-7": "var(--color-bg-hover)",
+        },
+      },
+    }),
+    Menu: Menu.extend({ styles: { item: { "--menu-item-hover": "var(--color-bg-hover)" } } }),
+    Notification: Notification.extend({
+      vars: (_theme, { color }) => {
+        const tone = toneOf(color);
+        return { root: { "--notification-color": tone ? `var(--color-${tone})` : undefined } };
+      },
+    }),
+    Overlay: Overlay.extend({
+      vars: () => ({ root: { "--overlay-bg": "var(--color-dialog-backdrop)" } }),
+    }),
+    Pill: Pill.extend({
+      styles: {
+        root: {
+          "--mantine-color-gray-1": "var(--color-bg-muted)",
+          "--mantine-color-dark-7": "var(--color-bg-muted)",
+        },
+      },
+    }),
+    Tabs: Tabs.extend({
+      styles: {
+        root: {
+          "--tab-border-color": "var(--color-border)",
+          "--tab-hover-color": "var(--color-bg-hover)",
+        },
+      },
+    }),
+    Tooltip: Tooltip.extend({
+      styles: {
+        tooltip: {
+          "--tooltip-bg": "var(--color-tooltip-bg)",
+          "--tooltip-color": "var(--color-tooltip-text)",
+        },
+      },
+    }),
     Text: Text.extend({ defaultProps: { size: "sm" } }),
     InputWrapper: Input.Wrapper.extend({
       styles: {
@@ -248,8 +331,8 @@ export const theme = createTheme({
             ? {
                 "--button-bg": "var(--color-primary-fill)",
                 "--button-hover": "var(--color-primary-fill-hover)",
-                "--button-color": "var(--mantine-color-white)",
-                "--button-hover-color": "var(--mantine-color-white)",
+                "--button-color": "var(--color-on-primary)",
+                "--button-hover-color": "var(--color-on-primary)",
               }
             : {},
       }),

@@ -35,7 +35,7 @@ describe("svgImage", () => {
         '<g class="legend"><rect fill="gray"/><text>Missing</text></g>' +
         '<g class="legend"><rect fill="gray"/><text>First</text></g>' +
         '<g class="legend"><rect fill="gray"/><text>Second</text></g></svg>',
-      { values: [0, 5, 5], text: "#ffffff", fontSize: "12px" },
+      { values: [0, 5, 5], text: "currentColor", fontSize: "12px" },
     );
     const image = decode(src);
     expect([...image.querySelectorAll(".slice")].map((label) => label.textContent)).toEqual([

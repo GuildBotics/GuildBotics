@@ -35,12 +35,12 @@ export function DecisionSettings({
         <Heading order={5}>{t("decision.title")}</Heading>
         <Text size="sm">{t("decision.assignmentHint")}</Text>
         <Text size="sm">{t(personId ? "decision.member" : "decision.team")}</Text>
-        {!engine && <Alert color="yellow">{t("decision.unconfigured")}</Alert>}
+        {!engine && <Alert color="warning">{t("decision.unconfigured")}</Alert>}
         {children}
         {engine === "jev" && (
           <>
             {(options.isError || credentialError) && (
-              <Alert color="red">{t("decision.failed")}</Alert>
+              <Alert color="danger">{t("decision.failed")}</Alert>
             )}
             {options.data?.credential_present === false && (
               <Text size="sm">{t("decision.keyMissing")}</Text>
