@@ -58,6 +58,7 @@ import {
   ThemeIcon,
   Tooltip,
 } from "@mantine/core";
+import { useElementSize } from "@mantine/hooks";
 import { useForm, type UseFormReturnType } from "@mantine/form";
 import { notifications } from "@mantine/notifications";
 import { schemaResolver } from "@mantine/form";
@@ -1193,10 +1194,14 @@ function IntelligenceSection({
   providers: LlmProviderInfo[];
 }) {
   const { t } = useTranslation();
-  const hasFocusedTool = tools.some((tool) => cliToolSettingId(tool.name) === focusElement);
+  const { ref: headingRef, height: headingHeight } = useElementSize<HTMLDivElement>();
+  const focusedToolReady =
+    persisted &&
+    headingHeight > 0 &&
+    tools.some((tool) => cliToolSettingId(tool.name) === focusElement);
   useEffect(() => {
-    if (focusElement && hasFocusedTool) scrollToElement(focusElement);
-  }, [focusElement, hasFocusedTool]);
+    if (focusElement && focusedToolReady) scrollToElement(focusElement);
+  }, [focusElement, focusedToolReady]);
   // The advanced editor writes different files from the basic settings above
   // it, but they are one screen to the user, so one button saves both.
   const saveAdvanced = useRef<AdvancedSave | null>(null);
@@ -1231,8 +1236,13 @@ function IntelligenceSection({
   };
 
   return (
-    <Card withBorder p="lg" className="intelligence-settings">
-      <Box className="intelligence-settings-heading">
+    <Card
+      withBorder
+      p="lg"
+      className="intelligence-settings"
+      style={headingHeight ? { "--intelligence-heading-height": `${headingHeight}px` } : undefined}
+    >
+      <Box ref={headingRef} className="intelligence-settings-heading">
         <PanelHeader
           title={t("setup.intelligence.title")}
           subtitle={t("setup.intelligence.subtitle")}

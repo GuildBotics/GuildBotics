@@ -254,6 +254,7 @@ body {
 }
 
 .workspace {
+  --workspace-top-padding: 42px;
   --workspace-bottom-padding: 24px;
   background: var(--color-bg-base);
   display: flex;
@@ -263,7 +264,7 @@ body {
   min-height: 0;
   min-width: 0;
   overflow-y: auto;
-  padding: 42px 24px var(--workspace-bottom-padding);
+  padding: var(--workspace-top-padding) 24px var(--workspace-bottom-padding);
 }
 
 .workspace > * {
@@ -981,6 +982,13 @@ pre {
     z-index: 2;
     background: var(--color-bg-panel-subtle);
     padding-block: var(--mantine-spacing-xxs);
+  }
+
+  .intelligence-settings :is(#llm-api-settings, #default-cli-settings, [id^="intelligence-tool-"]) {
+    scroll-margin-block-start: calc(
+      var(--workspace-top-padding) + var(--intelligence-heading-height, 8rem) +
+        var(--mantine-spacing-sm)
+    );
   }
 
   .option-card-grid {
