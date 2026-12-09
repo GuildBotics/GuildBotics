@@ -156,11 +156,13 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
   await page.getByRole("link", { name: "LLM / AI CLI tools", exact: true }).click();
   await page.getByRole("button", { name: "Advanced settings", exact: true }).click();
 
-  // Switch the slot to a provider whose effort setting is an integer, so the
-  // typed control has a number to carry all the way to YAML. The name is the
-  // slot's own label in full: a substring would also accept the next control
-  // whose label happens to contain it.
-  await page.getByRole("combobox", { name: "LLM provider", exact: true }).click();
+  // Only the top cards change the default provider. Check the dropdown in
+  // an added slot, which can use a different provider from the default.
+  await expect(page.getByRole("combobox", { name: "LLM provider", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Add LLM slot", exact: true }).click();
+  const provider = page.getByRole("combobox", { name: "LLM provider", exact: true });
+  const slot = page.locator(".mantine-Card-root").filter({ has: provider }).last();
+  await provider.click();
   const providerOption = page.getByRole("option", { name: "Google Gemini", exact: true });
   // The page is still settling while the provider and CLI-tool cards land, and
   // Mantine hides an open dropdown for good the moment floating-ui calls the
@@ -175,9 +177,9 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
   await page.waitForTimeout(200);
   await expect(providerOption).toBeVisible();
   await providerOption.click();
-  await page.getByRole("button", { name: "Customize" }).first().click();
-  await page.getByLabel("high thinking_budget").fill("4096");
-  await page.getByLabel("low thinking_budget").fill("0");
+  await slot.getByRole("button", { name: "Customize" }).click();
+  await slot.getByLabel("high thinking_budget").fill("4096");
+  await slot.getByLabel("low thinking_budget").fill("0");
 
   // Saving is deliberate: one button writes the basic settings and the advanced
   // editor, and the advanced half is composed against what the basic half just
@@ -193,7 +195,7 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
     "intelligences",
     "models",
     "gemini",
-    "default.yml",
+    "new_llm_slot.yml",
   );
   const readModelFile = () => {
     try {

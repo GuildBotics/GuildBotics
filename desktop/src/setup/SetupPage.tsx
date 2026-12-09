@@ -44,7 +44,6 @@ import {
   MultiSelect,
   NumberInput,
   PasswordInput,
-  Paper,
   Popover,
   Progress,
   Select,
@@ -59,6 +58,7 @@ import {
   ThemeIcon,
   Tooltip,
 } from "@mantine/core";
+import { useElementSize } from "@mantine/hooks";
 import { useForm, type UseFormReturnType } from "@mantine/form";
 import { notifications } from "@mantine/notifications";
 import { schemaResolver } from "@mantine/form";
@@ -75,6 +75,7 @@ import {
   Folder,
   FolderGit2,
   History,
+  KeyRound,
   Monitor,
   Plug,
   Plus,
@@ -1193,20 +1194,26 @@ function IntelligenceSection({
   providers: LlmProviderInfo[];
 }) {
   const { t } = useTranslation();
-  const hasFocusedTool = tools.some((tool) => cliToolSettingId(tool.name) === focusElement);
+  const { ref: headingRef, height: headingHeight } = useElementSize<HTMLDivElement>();
+  const focusedToolReady =
+    persisted &&
+    headingHeight > 0 &&
+    tools.some((tool) => cliToolSettingId(tool.name) === focusElement);
   useEffect(() => {
-    if (focusElement && hasFocusedTool) scrollToElement(focusElement);
-  }, [focusElement, hasFocusedTool]);
+    if (focusElement && focusedToolReady) scrollToElement(focusElement);
+  }, [focusElement, focusedToolReady]);
   // The advanced editor writes different files from the basic settings above
   // it, but they are one screen to the user, so one button saves both.
   const saveAdvanced = useRef<AdvancedSave | null>(null);
   const [savingSection, setSavingSection] = useState(false);
   const [sectionSaveFailed, setSectionSaveFailed] = useState(false);
+  const [advancedLoadFailed, setAdvancedLoadFailed] = useState(false);
   const saveSection = async () => {
     if (saveAdvanced.current && !saveAdvanced.current.valid) {
       notifyInvalidAdvancedSave(t);
       return;
     }
+    const save = saveAdvanced.current?.save;
     setSavingSection(true);
     setSectionSaveFailed(false);
     try {
@@ -1220,37 +1227,44 @@ function IntelligenceSection({
         // the user just saw says happened.
         return;
       }
-      await saveAdvanced.current?.save?.(written);
+      await save?.(written);
     } catch {
       setSectionSaveFailed(true);
-      // Both halves report their own failure: the basic settings through the
-      // section's save state, the advanced editor through its own alert.
     } finally {
       setSavingSection(false);
     }
   };
 
   return (
-    <Card withBorder radius="md" p="lg">
-      <PanelHeader
-        title={t("setup.intelligence.title")}
-        subtitle={t("setup.intelligence.subtitle")}
-        save={
-          persisted
-            ? {
-                state: savingSection ? "saving" : sectionSaveFailed ? "error" : saveState,
-                saving: saving || savingSection,
-                onSave: () => void saveSection(),
-              }
-            : undefined
-        }
-        badge={t("setup.intelligence.teamDefault")}
-      />
+    <Card
+      withBorder
+      p="lg"
+      className="intelligence-settings"
+      style={headingHeight ? { "--intelligence-heading-height": `${headingHeight}px` } : undefined}
+    >
+      <Box ref={headingRef} className="intelligence-settings-heading">
+        <PanelHeader
+          title={t("setup.intelligence.title")}
+          subtitle={t("setup.intelligence.subtitle")}
+          save={
+            persisted
+              ? {
+                  state: savingSection ? "saving" : sectionSaveFailed ? "idle" : saveState,
+                  saving: saving || savingSection,
+                  onSave: () => void saveSection(),
+                }
+              : undefined
+          }
+          badge={t("setup.intelligence.teamDefault")}
+        />
+        {advancedLoadFailed && <Refusal>{t("setup.intelligence.loadAdvancedError")}</Refusal>}
+        {sectionSaveFailed && <Refusal>{t("setup.intelligence.saveAdvancedError")}</Refusal>}
+      </Box>
       <Stack mt="md" gap="md">
         {/* LLM Settings Section */}
-        <Card withBorder radius="sm" p="md" id="llm-api-settings">
-          <Stack gap="xs">
-            <Heading order={5}>{t("setup.intelligence.defaultProvider")}</Heading>
+        <Card withBorder p="lg" id="llm-api-settings">
+          <Stack gap="sm">
+            <Heading order={4}>{t("setup.intelligence.defaultProvider")}</Heading>
             <Text size="sm" c="dimmed">
               {t("setup.intelligence.providerDescription")}
             </Text>
@@ -1259,9 +1273,9 @@ function IntelligenceSection({
               form.values,
               storedProviderKeys,
             ) ? null : (
-              <Alert color="warning" title={t("setup.intelligence.apiKeyRequiredTitle")}>
+              <InfoCallout title={t("setup.intelligence.apiKeyRequiredTitle")}>
                 {t("setup.intelligence.apiKeyRequiredBody")}
-              </Alert>
+              </InfoCallout>
             )}
             <DefaultProviderCards
               providers={providers}
@@ -1279,9 +1293,9 @@ function IntelligenceSection({
                       aria-label={t("setup.intelligence.apiKeyButtonLabel", {
                         provider: option.label,
                       })}
-                      fz="xs"
+                      variant="subtle"
                     >
-                      🔑
+                      <KeyRound size={16} />
                     </ActionIcon>
                   </Popover.Target>
                   <Popover.Dropdown p="md" w={340}>
@@ -1313,9 +1327,9 @@ function IntelligenceSection({
         </Card>
 
         {/* CLI Settings Section */}
-        <Card withBorder radius="sm" p="md">
-          <Stack gap="xs">
-            <Heading order={5}>{t("setup.intelligence.defaultCliAgent")}</Heading>
+        <Card withBorder p="lg" id="default-cli-settings">
+          <Stack gap="sm">
+            <Heading order={4}>{t("setup.intelligence.defaultCliAgent")}</Heading>
             <Text size="sm" c="dimmed">
               {t("setup.intelligence.cliHint")}
             </Text>
@@ -1349,8 +1363,7 @@ function IntelligenceSection({
                   providers={providers}
                   teamLlmApiType={form.values.llmApiType}
                   teamCliAgent={form.values.cliAgent}
-                  onTeamLlmApiTypeChange={(val) => form.setFieldValue("llmApiType", val)}
-                  onTeamCliAgentChange={(val) => form.setFieldValue("cliAgent", val)}
+                  onLoadFailed={setAdvancedLoadFailed}
                 />
               </Accordion.Panel>
             </Accordion.Item>
@@ -1743,15 +1756,16 @@ function OptionCard({
   const detailId = useId();
   const Element = onSelect ? "button" : "div";
   const card = (
-    <div style={{ position: "relative", display: "block", width: "100%" }}>
+    <div className="option-card-container">
       <Element
         type={onSelect ? "button" : undefined}
         role={onSelect ? undefined : "group"}
         aria-label={label}
+        aria-pressed={onSelect ? active : undefined}
         aria-describedby={`${statusId}${detail ? ` ${detailId}` : ""}`}
         disabled={onSelect ? !enabled : undefined}
         className={`option-card ${active ? "active" : ""}`}
-        style={{ paddingRight: extra ? "40px" : undefined, width: "100%", textAlign: "left" }}
+        data-extra={extra ? true : undefined}
         onClick={enabled ? onSelect : undefined}
       >
         <span className="title" style={{ userSelect: "none" }}>
@@ -1773,14 +1787,7 @@ function OptionCard({
         </span>
         {detail ? <span id={detailId}>{detail}</span> : null}
       </Element>
-      {extra ? (
-        <div
-          style={{ position: "absolute", top: "10px", right: "10px" }}
-          onClick={(event) => event.stopPropagation()}
-        >
-          {extra}
-        </div>
-      ) : null}
+      {extra ? <div className="option-card-extra">{extra}</div> : null}
     </div>
   );
   return (
@@ -1803,7 +1810,7 @@ function DefaultProviderCards({
   providers: LlmProviderInfo[];
   isActive: (provider: string) => boolean;
   isAvailable: (provider: string) => boolean;
-  onSelect: (provider: string) => void;
+  onSelect?: (provider: string) => void;
   renderExtra?: (option: LlmProviderInfo) => ReactNode;
 }) {
   const { t } = useTranslation();
@@ -1818,20 +1825,38 @@ function DefaultProviderCards({
             label={option.label}
             active={isActive(option.provider)}
             enabled={available}
-            statusTone={available ? "neutral" : "danger"}
+            statusTone={available ? "neutral" : "warning"}
             statusText={
               available
                 ? t("setup.intelligence.apiKeyConfigured")
                 : t("setup.intelligence.apiKeyMissing")
             }
-            disabledTooltip={t("setup.intelligence.apiKeyMissingTooltip")}
-            onSelect={() => onSelect(option.provider)}
+            disabledTooltip={t(
+              renderExtra
+                ? "setup.intelligence.apiKeyMissingTooltip"
+                : "setup.intelligence.memberApiKeyMissingTooltip",
+            )}
+            onSelect={onSelect ? () => onSelect(option.provider) : undefined}
             extra={renderExtra?.(option)}
             detail={<InferenceFailureNotice failure={failures.data?.llm[option.provider]} />}
           />
         );
       })}
     </div>
+  );
+}
+
+function ToolLoginLink({ name, label }: { name: string; label: string }) {
+  const { t } = useTranslation();
+  return (
+    <Anchor
+      component={WorkspaceLink}
+      to={`/setup?section=environment&focus=${encodeURIComponent(agentToolLoginId(name))}`}
+      size="sm"
+      aria-label={t("setup.intelligence.toolLoginLink", { tool: label })}
+    >
+      {t("setup.intelligence.openEnvironment")}
+    </Anchor>
   );
 }
 
@@ -1852,10 +1877,22 @@ function DefaultCliAgentCards({
   const { t } = useTranslation();
   const machine = useServerMachineLabel();
   const turns = useCliAgentLastTurns(Boolean(personId));
+  if (tools.length === 0) {
+    return (
+      <Text size="sm" c="dimmed">
+        {t("setup.intelligence.environment.noTools")}
+      </Text>
+    );
+  }
   return (
     <div className="option-card-grid">
       {tools.map((tool) => (
-        <div key={tool.name} id={linkToLogin ? cliToolSettingId(tool.name) : undefined}>
+        <Stack
+          key={tool.name}
+          gap="xxs"
+          className="option-card-with-link"
+          id={linkToLogin && !personId ? cliToolSettingId(tool.name) : undefined}
+        >
           <OptionCard
             label={tool.label}
             active={isActive(tool)}
@@ -1874,17 +1911,8 @@ function DefaultCliAgentCards({
               ) : null
             }
           />
-          {linkToLogin && (
-            <Anchor
-              component={WorkspaceLink}
-              to={`/setup?section=environment&focus=${encodeURIComponent(agentToolLoginId(tool.name))}`}
-              size="sm"
-              aria-label={t("setup.intelligence.toolLoginLink", { tool: tool.label })}
-            >
-              {t("setup.intelligence.openEnvironment")}
-            </Anchor>
-          )}
-        </div>
+          {linkToLogin && <ToolLoginLink name={tool.name} label={tool.label} />}
+        </Stack>
       ))}
     </div>
   );
@@ -1902,8 +1930,7 @@ function IntelligenceEditor({
   onRegisterSave,
   teamLlmApiType,
   teamCliAgent,
-  onTeamLlmApiTypeChange,
-  onTeamCliAgentChange,
+  onLoadFailed,
 }: {
   personId?: string;
   savePersonId?: string;
@@ -1919,15 +1946,12 @@ function IntelligenceEditor({
   onRegisterSave?: (advanced: AdvancedSave | null) => void;
   teamLlmApiType?: string;
   teamCliAgent?: string;
-  onTeamLlmApiTypeChange?: (val: string) => void;
-  onTeamCliAgentChange?: (val: string) => void;
+  onLoadFailed: (failed: boolean) => void;
 }) {
   const { t } = useTranslation();
   const machine = useServerMachineLabel();
   const queryClient = useQueryClient();
   const providerDefaults = useMemo(() => providerDefaultsMap(providers), [providers]);
-  const isLlmProvider = (provider: string) =>
-    providers.some((entry) => entry.provider === provider);
   const query = useQuery({
     queryKey: ["intelligence-config", personId ?? "team"],
     queryFn: () => getIntelligenceConfig(personId),
@@ -1978,12 +2002,43 @@ function IntelligenceEditor({
     : "";
   const draftKey = `${personId ?? "team"}:${querySerializedPayload}`;
   const activeDraftState = draftState?.key === draftKey ? draftState : null;
-  const draft = activeDraftState?.config ?? query.data ?? null;
+  const applyTeamDefaults = (config: IntelligenceConfig) => {
+    const withProvider =
+      teamLlmApiType && providerFromModelPath(config.model_mapping.default) !== teamLlmApiType
+        ? withSlotModel(
+            config,
+            "default",
+            providerDefaultModel(teamLlmApiType, "default", providerDefaults),
+          )
+        : config;
+    if (!teamCliAgent || cliAgentNameFromConfig(config) === teamCliAgent) return withProvider;
+    const path = tools.find((tool) => tool.name === teamCliAgent)?.config_reference;
+    return path ? withSlotCliAgent(withProvider, "default", path, teamCliAgent) : withProvider;
+  };
+  const config = activeDraftState?.config ?? query.data;
+  const draft = config ? applyTeamDefaults(config) : null;
   const teamConfig = useQuery({
     queryKey: ["intelligence-config", "team"],
     queryFn: () => getIntelligenceConfig(),
     enabled: enabled && Boolean(personId) && Boolean(draft?.inherited),
   });
+  const loadFailed =
+    enabled && (query.isError || (Boolean(draft?.inherited) && teamConfig.isError));
+  useEffect(() => {
+    onLoadFailed(loadFailed);
+    return () => onLoadFailed(false);
+  }, [loadFailed, onLoadFailed]);
+
+  const editorId = useId();
+  const providerCardsId = personId ? `${editorId}-provider` : "llm-api-settings";
+  const cliCardsId = personId ? `${editorId}-cli` : "default-cli-settings";
+  const focusedSlotId = focusSlot ? `${editorId}-${focusSlot}` : undefined;
+  const hasFocusedSlot = Boolean(
+    focusSlot && draft && !draft.inherited && draft.cli_agent_mapping[focusSlot],
+  );
+  useEffect(() => {
+    if (focusedSlotId && hasFocusedSlot) scrollToElement(focusedSlotId);
+  }, [focusedSlotId, hasFocusedSlot]);
   // A focused slot lives inside the advanced settings too.
   const openAdvancedPanel = openAdvanced || Boolean(focusSlot);
   const payload = draft ? toIntelligenceUpdatePayload(draft, savePersonId) : null;
@@ -1992,13 +2047,10 @@ function IntelligenceEditor({
   const dirty = Boolean(serializedPayload && savedSerialized !== serializedPayload);
   const decisionEngine = draft?.brain_mapping.find((item) => item.name === "chat_decision")?.engine;
   const pendingJevKey = decisionEngine === "jev" ? jevKey.trim() : "";
-  const canSave = Boolean(payload && (dirty || pendingJevKey) && !hasJsonError);
-
-  const saveDraft = useCallback(
-    async (written?: ConfigRevisions) => {
-      if (!payload || !serializedPayload || hasJsonError) {
-        return;
-      }
+  useEffect(() => {
+    if (!enabled || !onRegisterSave) return;
+    const save = async (written?: ConfigRevisions) => {
+      if (!payload) return;
       if (dirty)
         await mutation.mutateAsync({
           ...payload,
@@ -2010,19 +2062,25 @@ function IntelligenceEditor({
         current?.key === draftKey ? { ...current, savedSerialized: serializedPayload } : current,
       );
       if (pendingJevKey) await credential.mutateAsync(pendingJevKey);
-    },
-    [
-      draftKey,
-      hasJsonError,
-      mutation,
-      payload,
-      query.data,
-      serializedPayload,
-      dirty,
-      pendingJevKey,
-      credential,
-    ],
-  );
+    };
+    onRegisterSave({
+      save: payload && (dirty || pendingJevKey) && !hasJsonError ? save : null,
+      valid: !hasJsonError,
+    });
+    return () => onRegisterSave(null);
+  }, [
+    enabled,
+    onRegisterSave,
+    draftKey,
+    hasJsonError,
+    mutation,
+    payload,
+    query.data,
+    serializedPayload,
+    dirty,
+    pendingJevKey,
+    credential,
+  ]);
 
   const updateDraft = (recipe: (current: IntelligenceConfig) => IntelligenceConfig) => {
     setDraftState((current) => {
@@ -2032,119 +2090,12 @@ function IntelligenceEditor({
       }
       return {
         key: draftKey,
-        config: recipe(currentConfig),
+        config: recipe(applyTeamDefaults(currentConfig)),
         savedSerialized:
           current?.key === draftKey ? current.savedSerialized : querySerializedPayload,
       };
     });
   };
-
-  useEffect(() => {
-    if (!enabled || !onRegisterSave) {
-      return;
-    }
-    onRegisterSave({ save: canSave ? saveDraft : null, valid: !hasJsonError });
-    return () => onRegisterSave(null);
-  }, [canSave, enabled, hasJsonError, onRegisterSave, saveDraft]);
-
-  // Sync basic settings (props) -> advanced settings (draftState)
-  useEffect(() => {
-    if (personId || !teamLlmApiType || !draft) return;
-
-    // Only realign when the provider actually differs, otherwise we would reset
-    // the default slot's model on every mount. The guards above keep this from
-    // cascading, so reconciling the draft here is intentional.
-    if (providerFromModelPath(draft.model_mapping.default) === teamLlmApiType) return;
-
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- guarded prop→draft sync
-    updateDraft((current) =>
-      withSlotModel(
-        current,
-        "default",
-        providerDefaultModel(teamLlmApiType, "default", providerDefaults),
-      ),
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reacts to the basic setting only; a draft dep would clobber advanced edits before the draft->prop sync runs
-  }, [teamLlmApiType, personId]);
-
-  useEffect(() => {
-    if (personId || !teamCliAgent || !draft) return;
-
-    const currentPath = draft.cli_agent_mapping.default;
-    const matchedAgent = draft.cli_agents.find((a) => a.name === teamCliAgent);
-    const matchedTool = tools.find((tool) => tool.name === teamCliAgent);
-    const expectedPath = matchedAgent?.path ?? matchedTool?.config_reference ?? teamCliAgent;
-
-    if (currentPath !== expectedPath) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- guarded prop→draft sync
-      updateDraft((current) => {
-        const nextCliAgents = [...current.cli_agents];
-        const exists = nextCliAgents.some((a) => a.path === expectedPath);
-        if (!exists) {
-          nextCliAgents.push({
-            path: expectedPath,
-            name: teamCliAgent,
-            effort: {},
-          });
-        }
-        return {
-          ...current,
-          cli_agent_mapping: {
-            ...current.cli_agent_mapping,
-            default: expectedPath,
-          },
-          cli_agents: nextCliAgents,
-        };
-      });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reacts to the basic setting only; a draft dep would clobber advanced edits before the draft->prop sync runs
-  }, [teamCliAgent, personId, tools]);
-
-  // Sync advanced settings (draftState) -> basic settings (props callback)
-  const prevDefaultModelPathRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (personId || !draft || !onTeamLlmApiTypeChange) return;
-
-    const currentPath = draft.model_mapping.default;
-    if (prevDefaultModelPathRef.current === null) {
-      prevDefaultModelPathRef.current = currentPath;
-      return;
-    }
-    if (prevDefaultModelPathRef.current !== currentPath) {
-      prevDefaultModelPathRef.current = currentPath;
-
-      const provider = providerFromModelPath(currentPath);
-      if (isLlmProvider(provider) && provider !== teamLlmApiType) {
-        onTeamLlmApiTypeChange(provider);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reacts to the default slot path only; the ref guard makes broader deps pure re-run noise
-  }, [draft?.model_mapping?.default, teamLlmApiType, onTeamLlmApiTypeChange, personId]);
-
-  const prevDefaultCliPathRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (personId || !draft || !onTeamCliAgentChange) return;
-
-    const currentPath = draft.cli_agent_mapping.default;
-    if (prevDefaultCliPathRef.current === null) {
-      prevDefaultCliPathRef.current = currentPath;
-      return;
-    }
-    if (prevDefaultCliPathRef.current !== currentPath) {
-      prevDefaultCliPathRef.current = currentPath;
-
-      const matchedAgent = draft.cli_agents.find((agent) => agent.path === currentPath);
-      const matchedTool = tools.find((tool) => tool.config_reference === currentPath);
-      const agentName =
-        matchedTool?.name ??
-        matchedAgent?.name ??
-        currentPath.replace("-cli.yml", "").replace(".yml", "");
-      if (agentName && agentName !== teamCliAgent) {
-        onTeamCliAgentChange(agentName);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reacts to the default slot path only; the ref guard makes broader deps pure re-run noise
-  }, [draft?.cli_agent_mapping?.default, teamCliAgent, onTeamCliAgentChange, personId, tools]);
 
   if (!enabled) {
     return (
@@ -2153,20 +2104,7 @@ function IntelligenceEditor({
       </Text>
     );
   }
-  if (query.isLoading || !draft) {
-    return (
-      <Text size="sm" c="dimmed">
-        {t("setup.intelligence.loadingAdvanced")}
-      </Text>
-    );
-  }
-  if (query.error) {
-    return (
-      <Alert color="danger" title={t("setup.intelligence.loadAdvancedError")}>
-        {query.error.message}
-      </Alert>
-    );
-  }
+  if (!draft) return loadFailed ? null : <Loading />;
 
   const modelSlots = Object.keys(draft.model_mapping);
   const cliSlots = Object.keys(draft.cli_agent_mapping);
@@ -2466,14 +2404,15 @@ function IntelligenceEditor({
     }));
 
     return (
-      <Group key={index} align="flex-end" gap="xs" wrap="nowrap">
+      <Group key={index} align="flex-end" gap="xxs">
         {name !== "chat_decision" && (
           <TextInput
             label={t("setup.intelligence.feature")}
             value={name}
             disabled={isBrainFeatureLocked(name)}
             onChange={(e) => handleRenameBrain(index, e.currentTarget.value)}
-            flex={2}
+            flex="2 1 5.75rem"
+            miw={0}
           />
         )}
         <Select
@@ -2490,10 +2429,11 @@ function IntelligenceEditor({
               engine: (value as BrainAssignment["engine"]) ?? "llm",
             })
           }
-          flex={1}
+          flex="1 1 5.75rem"
+          miw={0}
         />
         {assignment?.engine === "jev" ? (
-          <Text size="sm" flex={1.5}>
+          <Text size="sm" flex="1.5 1 6rem">
             {t("decision.jevLatest")}
           </Text>
         ) : (
@@ -2503,7 +2443,8 @@ function IntelligenceEditor({
             value={assignment?.target ?? null}
             disabled={!assignment}
             onChange={(value) => handleUpdateBrain(name, { target: value ?? "default" })}
-            flex={1.5}
+            flex="1.5 1 6rem"
+            miw={0}
           />
         )}
         {assignment && !isBrainFeatureLocked(name) ? (
@@ -2523,7 +2464,6 @@ function IntelligenceEditor({
       engine={decisionEngine}
       apiKey={jevKey}
       onApiKeyChange={setJevKey}
-      credentialError={credential.isError}
     >
       {!draft.inherited &&
         renderBrainAssignment(
@@ -2533,357 +2473,326 @@ function IntelligenceEditor({
     </DecisionSettings>
   );
 
-  const memberCliCards = (
-    <Card withBorder radius="sm" p="md">
-      <Stack gap="xs">
-        <Heading order={5}>{t("setup.intelligence.defaultCliAgent")}</Heading>
-        <Text size="sm" c="dimmed">
-          {t("setup.intelligence.cliHint")}
-        </Text>
-        <DefaultCliAgentCards
-          tools={tools}
-          isActive={(tool) =>
-            cliAgentNameFromConfig(draft.inherited ? teamConfig.data : draft) === tool.name
-          }
-          personId={personId}
-          // Register the definition along with the slot so it remains visible
-          // in the advanced editor. Inherited cards only display run evidence.
-          onSelect={
-            draft.inherited
-              ? undefined
-              : (agent) => handleUpdateCliSlotAgentPath("default", agent.config_reference)
-          }
-        />
-      </Stack>
-    </Card>
-  );
+  const effective = draft.inherited ? teamConfig.data : draft;
 
-  // Team and member scopes share one advanced editor. A member only adds the
-  // "inherit team defaults" toggle on top; when inheriting is off they get the
-  // exact same full editor (feature assignments, model slots, CLI slots, native
-  // policy) as the team, so member-scoped slots like a translation model are
-  // always visible and editable rather than silently missing.
+  const advancedBody = draft.inherited ? (
+    <>
+      <Text size="sm" c="dimmed">
+        {t("setup.intelligence.inheritingTitle")}
+      </Text>
+      {decisionSettings}
+    </>
+  ) : (
+    <Stack gap="lg">
+      {/* Section 1: Brain Assignment */}
+      <Card withBorder p="lg">
+        <Stack gap="sm">
+          <Header
+            order={4}
+            title={t("setup.intelligence.brainMapping")}
+            action={
+              <Button
+                size="compact-xs"
+                variant="default"
+                leftSection={<Plus size={14} />}
+                onClick={handleAddBrain}
+              >
+                {t("setup.intelligence.addBrain")}
+              </Button>
+            }
+          />
+
+          {draft.brain_mapping.map((assignment, index) =>
+            assignment.name === "chat_decision"
+              ? null
+              : renderBrainAssignment(assignment.name, index),
+          )}
+        </Stack>
+      </Card>
+
+      {/* Section 2: LLM Slots Definitions */}
+      <Card withBorder p="lg">
+        <Stack gap="md">
+          <Header
+            order={4}
+            title={t("setup.intelligence.tabs.models")}
+            action={
+              <Button
+                size="compact-xs"
+                variant="default"
+                leftSection={<Plus size={14} />}
+                onClick={handleAddLlmSlot}
+              >
+                {t("setup.intelligence.addLlmSlot")}
+              </Button>
+            }
+          />
+
+          <Stack gap="sm">
+            {modelSlots.map((slotKey) => {
+              const path = draft.model_mapping[slotKey];
+              const modelDef = draft.models.find((m) => m.path === path);
+              if (!modelDef) return null;
+
+              return (
+                <Card key={slotKey} withBorder p="lg">
+                  <Stack gap="sm">
+                    <Group align="flex-end" gap="xs" wrap="nowrap">
+                      <SlotNameInput
+                        key={slotKey}
+                        label={t("setup.intelligence.slot")}
+                        value={slotKey}
+                        readOnly={isModelSlotLocked(slotKey)}
+                        onRename={handleRenameLlmSlot}
+                        flex={1}
+                      />
+                      {slotKey === "default" ? (
+                        <Box flex={1} pb="xxs">
+                          <Anchor href={`#${providerCardsId}`} size="sm">
+                            {t("setup.intelligence.defaultProvider")}
+                          </Anchor>
+                        </Box>
+                      ) : (
+                        <Select
+                          label={t("setup.intelligence.provider")}
+                          data={providers.map((provider) => ({
+                            value: provider.provider,
+                            label: provider.label,
+                          }))}
+                          value={modelDef.provider}
+                          onChange={(val) =>
+                            handleUpdateLlmSlotProvider(slotKey, val ?? DEFAULT_LLM_PROVIDER)
+                          }
+                          flex={1}
+                        />
+                      )}
+                      {!isModelSlotLocked(slotKey) ? (
+                        <ActionIcon
+                          color="danger"
+                          aria-label={t("setup.intelligence.removeSlot", { slot: slotKey })}
+                          onClick={() => handleDeleteLlmSlot(slotKey)}
+                          mb="xs"
+                        >
+                          <Trash2 size={16} />
+                        </ActionIcon>
+                      ) : (
+                        <Box w={28} />
+                      )}
+                    </Group>
+                    <ToolSettingsField
+                      value={modelDef.parameters ?? {}}
+                      fields={modelDef.effort_fields ?? []}
+                      onChange={(parameters) => handleUpdateLlmSlotParameters(slotKey, parameters)}
+                    />
+                    {/* Switching provider replaces the overlay and reseeds its editor. */}
+                    <EffortSettingsField
+                      key={`model-effort:${modelDef.path}`}
+                      onValidityChange={(valid) =>
+                        setJsonValidity(`model-effort:${modelDef.path}`, valid)
+                      }
+                      value={modelDef.effort ?? {}}
+                      inherited={modelDef.inherited_effort ?? {}}
+                      fields={modelDef.effort_fields ?? []}
+                      onChange={(effort) =>
+                        handleUpdateLlmSlotEffort(slotKey, effort as ModelDefinition["effort"])
+                      }
+                    />
+                  </Stack>
+                </Card>
+              );
+            })}
+          </Stack>
+        </Stack>
+      </Card>
+
+      {/* Section 3: CLI Slots Definitions */}
+      <Card withBorder p="lg">
+        <Stack gap="md">
+          <Header
+            order={4}
+            title={t("setup.intelligence.tabs.cli")}
+            action={
+              <Button
+                size="compact-xs"
+                variant="default"
+                leftSection={<Plus size={14} />}
+                onClick={handleAddCliSlot}
+              >
+                {t("setup.intelligence.addCliSlot")}
+              </Button>
+            }
+          />
+
+          <Stack gap="sm">
+            {cliSlots.map((slotKey) => {
+              const path = draft.cli_agent_mapping[slotKey];
+              const agentDef = draft.cli_agents.find((agent) => agent.path === path);
+              if (!agentDef) return null;
+              const tool = toolsByName[agentDef.name];
+
+              return (
+                <Card key={slotKey} withBorder p="lg" id={`${editorId}-${slotKey}`}>
+                  <Stack gap="sm">
+                    <Group align="flex-end" gap="xs" wrap="nowrap">
+                      <SlotNameInput
+                        label={t("setup.intelligence.slot")}
+                        value={slotKey}
+                        readOnly={isCliSlotLocked(slotKey)}
+                        onRename={handleRenameCliSlot}
+                        flex={1}
+                      />
+                      {slotKey === "default" ? (
+                        <Box flex={1} pb="xxs">
+                          <Anchor href={`#${cliCardsId}`} size="sm">
+                            {t("setup.intelligence.defaultCliAgent")}
+                          </Anchor>
+                        </Box>
+                      ) : (
+                        <Select
+                          label={t("setup.intelligence.cliAgent")}
+                          data={cliFileOptions}
+                          value={cliToolDefaultPath(path)}
+                          onChange={(val) => handleUpdateCliSlotAgentPath(slotKey, val ?? path)}
+                          flex={1}
+                        />
+                      )}
+                      {!isCliSlotLocked(slotKey) ? (
+                        <ActionIcon
+                          color="danger"
+                          aria-label={t("setup.intelligence.removeSlot", { slot: slotKey })}
+                          onClick={() => handleDeleteCliSlot(slotKey)}
+                          mb="xs"
+                        >
+                          <Trash2 size={16} />
+                        </ActionIcon>
+                      ) : (
+                        <Box w={28} />
+                      )}
+                    </Group>
+                    <Group gap="sm">
+                      {slotKey === "default" && (
+                        <Text size="sm">{tool?.label ?? agentDef.name}</Text>
+                      )}
+                      {tool && (
+                        <StateBadge tone={cliToolStatusTone(tool)}>
+                          {t(`setup.intelligence.environment.${cliToolStatusKey(tool)}`, {
+                            machine,
+                          })}
+                        </StateBadge>
+                      )}
+                      <ToolLoginLink name={agentDef.name} label={tool?.label ?? agentDef.name} />
+                    </Group>
+                    <ToolSettingsField
+                      value={agentDef.parameters ?? {}}
+                      fields={agentDef.effort_fields ?? []}
+                      onChange={(parameters) =>
+                        handleUpdateCliAgentDef(agentDef.path, { parameters })
+                      }
+                    />
+                    <EffortSettingsField
+                      key={`cli-effort:${agentDef.path}`}
+                      onValidityChange={(valid) =>
+                        setJsonValidity(`cli-effort:${agentDef.path}`, valid)
+                      }
+                      value={agentDef.effort ?? {}}
+                      inherited={agentDef.inherited_effort ?? {}}
+                      fields={agentDef.effort_fields ?? []}
+                      supported={agentDef.effort_supported ?? true}
+                      onChange={(effort) =>
+                        handleUpdateCliAgentDef(agentDef.path, {
+                          effort: effort as CliAgentDefinition["effort"],
+                        })
+                      }
+                    />
+                  </Stack>
+                </Card>
+              );
+            })}
+          </Stack>
+        </Stack>
+      </Card>
+
+      {decisionSettings}
+    </Stack>
+  );
+  if (!personId) return advancedBody;
+
   return (
     <Stack gap="md">
-      <Group justify="space-between">
-        <Text size="sm" c="dimmed">
-          {personId
-            ? t("setup.intelligence.memberOverrideDescription")
-            : t("setup.intelligence.teamAdvancedDescription")}
-        </Text>
-      </Group>
-      {personId ? (
-        <Switch
-          label={t("setup.intelligence.inheritTeamDefaults")}
-          checked={draft.inherited}
-          onChange={(event) => {
-            const inherited = event.currentTarget.checked;
-            updateDraft((current) => ({ ...current, inherited }));
-          }}
-        />
-      ) : null}
-      {(() => {
-        if (draft.inherited) {
-          return (
-            <>
-              <InfoCallout title={t("setup.intelligence.inheritingTitle")}>
-                {t("setup.intelligence.inheritingBody")}
-              </InfoCallout>
-              {personId ? memberCliCards : null}
-              {decisionSettings}
-            </>
-          );
-        }
-        // The full editor (feature assignments, model/CLI slots, native policy)
-        // is identical for both scopes. The team renders it directly; a member
-        // gets the same friendly default-provider/CLI cards as the team on top,
-        // with this editor tucked into a "詳細設定" accordion below.
-        const advancedBody = (
-          <Stack gap="lg">
-            {/* Section 1: Brain Assignment */}
-            <Card withBorder radius="sm" p="md">
-              <Stack gap="sm">
-                <Group justify="space-between">
-                  <Heading order={5}>{t("setup.intelligence.brainMapping")}</Heading>
-                  <Button
-                    size="xs"
-                    variant="default"
-                    leftSection={<Plus size={14} />}
-                    onClick={handleAddBrain}
-                  >
-                    {t("setup.intelligence.addBrain")}
-                  </Button>
-                </Group>
-
-                {draft.brain_mapping.map((assignment, index) =>
-                  assignment.name === "chat_decision"
-                    ? null
-                    : renderBrainAssignment(assignment.name, index),
-                )}
-              </Stack>
-            </Card>
-
-            {/* Section 2: LLM Slots Definitions */}
-            <Card withBorder radius="sm" p="md">
-              <Stack gap="md">
-                <Group justify="space-between">
-                  <Heading order={5}>{t("setup.intelligence.tabs.models")}</Heading>
-                  <Button
-                    size="xs"
-                    variant="default"
-                    leftSection={<Plus size={14} />}
-                    onClick={handleAddLlmSlot}
-                  >
-                    {t("setup.intelligence.addLlmSlot")}
-                  </Button>
-                </Group>
-
-                <Stack gap="sm">
-                  {modelSlots.map((slotKey) => {
-                    const path = draft.model_mapping[slotKey];
-                    const modelDef = draft.models.find((m) => m.path === path);
-                    if (!modelDef) return null;
-
-                    return (
-                      // One bounded box per slot: without it the rows of two
-                      // slots run together, and the AI CLI tool card (whose
-                      // slots are accordion items) already reads as grouped.
-                      <Paper key={slotKey} withBorder radius="sm" p="sm">
-                        <Stack gap="xs">
-                          <Group align="flex-end" gap="xs" wrap="nowrap">
-                            <SlotNameInput
-                              key={slotKey}
-                              label={t("setup.intelligence.slot")}
-                              value={slotKey}
-                              readOnly={isModelSlotLocked(slotKey)}
-                              onRename={handleRenameLlmSlot}
-                              flex={1}
-                            />
-                            <Select
-                              label={t("setup.intelligence.provider")}
-                              data={providers.map((provider) => ({
-                                value: provider.provider,
-                                label: provider.label,
-                              }))}
-                              value={modelDef.provider}
-                              onChange={(val) =>
-                                handleUpdateLlmSlotProvider(slotKey, val ?? DEFAULT_LLM_PROVIDER)
-                              }
-                              flex={1}
-                            />
-                            {!isModelSlotLocked(slotKey) ? (
-                              <ActionIcon
-                                color="danger"
-                                onClick={() => handleDeleteLlmSlot(slotKey)}
-                                mb="xs"
-                              >
-                                <Trash2 size={16} />
-                              </ActionIcon>
-                            ) : (
-                              <Box w={28} />
-                            )}
-                          </Group>
-                          <Group align="flex-end" gap="xs" wrap="nowrap">
-                            <Box flex={1}>
-                              <ToolSettingsField
-                                value={modelDef.parameters ?? {}}
-                                fields={modelDef.effort_fields ?? []}
-                                onChange={(parameters) =>
-                                  handleUpdateLlmSlotParameters(slotKey, parameters)
-                                }
-                              />
-                            </Box>
-                            {/* Keeps this row's columns aligned with the one above,
-                              which reserves the same width for the delete icon. */}
-                            <Box w={28} />
-                          </Group>
-                          {/* Keyed on the path so switching provider reseeds the
-                            editor: the draft's overlay is replaced with the new
-                            provider's defaults, and stale state must not linger. */}
-                          <EffortSettingsField
-                            key={`model-effort:${modelDef.path}`}
-                            onValidityChange={(valid) =>
-                              setJsonValidity(`model-effort:${modelDef.path}`, valid)
-                            }
-                            value={modelDef.effort ?? {}}
-                            inherited={modelDef.inherited_effort ?? {}}
-                            fields={modelDef.effort_fields ?? []}
-                            onChange={(effort) =>
-                              handleUpdateLlmSlotEffort(
-                                slotKey,
-                                effort as ModelDefinition["effort"],
-                              )
-                            }
-                          />
-                        </Stack>
-                      </Paper>
-                    );
-                  })}
-                </Stack>
-              </Stack>
-            </Card>
-
-            {/* Section 3: CLI Slots Definitions */}
-            <Card withBorder radius="sm" p="md">
-              <Stack gap="md">
-                <Group justify="space-between">
-                  <Heading order={5}>{t("setup.intelligence.tabs.cli")}</Heading>
-                  <Button
-                    size="xs"
-                    variant="default"
-                    leftSection={<Plus size={14} />}
-                    onClick={handleAddCliSlot}
-                  >
-                    {t("setup.intelligence.addCliSlot")}
-                  </Button>
-                </Group>
-
-                <Accordion variant="separated" defaultValue={focusSlot}>
-                  {cliSlots.map((slotKey) => {
-                    const path = draft.cli_agent_mapping[slotKey];
-                    const agentDef = draft.cli_agents.find((a) => a.path === path);
-                    if (!agentDef) return null;
-
-                    const tool = toolsByName[agentDef.name];
-
-                    return (
-                      <Accordion.Item key={slotKey} value={slotKey}>
-                        <Accordion.Control>
-                          <Group justify="space-between" pr="md" align="center" wrap="nowrap">
-                            <Group gap="xs" align="center">
-                              <Text size="sm">{slotKey}</Text>
-                              <Text size="xs" c="dimmed">
-                                ➔ {agentDef.name}
-                              </Text>
-                            </Group>
-                            <Group gap="xs" wrap="nowrap">
-                              {tool ? (
-                                <Badge color={cliToolStatusTone(tool)} variant="light">
-                                  {t(`setup.intelligence.environment.${cliToolStatusKey(tool)}`, {
-                                    machine,
-                                  })}
-                                </Badge>
-                              ) : null}
-                              {!isCliSlotLocked(slotKey) ? (
-                                <ActionIcon
-                                  color="danger"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleDeleteCliSlot(slotKey);
-                                  }}
-                                  size="sm"
-                                >
-                                  <Trash2 size={14} />
-                                </ActionIcon>
-                              ) : null}
-                            </Group>
-                          </Group>
-                        </Accordion.Control>
-                        <Accordion.Panel>
-                          <Stack gap="sm" pt="xs">
-                            <Group gap="xs" grow>
-                              <SlotNameInput
-                                key={slotKey}
-                                label={t("setup.intelligence.slot")}
-                                value={slotKey}
-                                readOnly={isCliSlotLocked(slotKey)}
-                                onRename={handleRenameCliSlot}
-                              />
-                              <Select
-                                label={t("setup.intelligence.cliAgent")}
-                                data={cliFileOptions}
-                                // The picker lists tools, so a slot with its
-                                // own definition selects its tool's entry.
-                                value={cliToolDefaultPath(path)}
-                                onChange={(val) =>
-                                  handleUpdateCliSlotAgentPath(slotKey, val ?? path)
-                                }
-                              />
-                            </Group>
-                            <ToolSettingsField
-                              value={agentDef.parameters ?? {}}
-                              fields={agentDef.effort_fields ?? []}
-                              onChange={(parameters) =>
-                                handleUpdateCliAgentDef(agentDef.path, { parameters })
-                              }
-                            />
-                            <EffortSettingsField
-                              key={`cli-effort:${agentDef.path}`}
-                              onValidityChange={(valid) =>
-                                setJsonValidity(`cli-effort:${agentDef.path}`, valid)
-                              }
-                              value={agentDef.effort ?? {}}
-                              inherited={agentDef.inherited_effort ?? {}}
-                              fields={agentDef.effort_fields ?? []}
-                              supported={agentDef.effort_supported ?? true}
-                              onChange={(effort) =>
-                                handleUpdateCliAgentDef(agentDef.path, {
-                                  effort: effort as CliAgentDefinition["effort"],
-                                })
-                              }
-                            />
-                          </Stack>
-                        </Accordion.Panel>
-                      </Accordion.Item>
-                    );
-                  })}
-                </Accordion>
-              </Stack>
-            </Card>
-
-            {decisionSettings}
-          </Stack>
-        );
-        if (!personId) {
-          return advancedBody;
-        }
-        return (
-          <Stack gap="md">
-            <Card withBorder radius="sm" p="md">
-              <Stack gap="xs">
-                <Heading order={5}>{t("setup.intelligence.defaultProvider")}</Heading>
-                <Text size="sm" c="dimmed">
-                  {t("setup.intelligence.providerDescription")}
+      <Switch
+        label={t("setup.intelligence.inheritTeamDefaults")}
+        checked={draft.inherited}
+        onChange={(event) => {
+          const inherited = event.currentTarget.checked;
+          updateDraft((current) => ({ ...current, inherited }));
+        }}
+      />
+      <Card withBorder p="lg" id={providerCardsId}>
+        <Stack gap="sm">
+          <Heading order={4}>{t("setup.intelligence.defaultProvider")}</Heading>
+          <Text size="sm" c="dimmed">
+            {t("setup.intelligence.providerDescription")}
+          </Text>
+          <DefaultProviderCards
+            providers={providers}
+            isActive={(provider) =>
+              providerFromModelPath(effective?.model_mapping.default) === provider
+            }
+            isAvailable={(provider) => Boolean(llmProviderAvailability?.[provider])}
+            onSelect={
+              draft.inherited
+                ? undefined
+                : (provider) => {
+                    if (provider !== providerFromModelPath(draft.model_mapping.default)) {
+                      handleUpdateLlmSlotProvider("default", provider);
+                    }
+                  }
+            }
+          />
+        </Stack>
+      </Card>
+      <Card withBorder p="lg" id={cliCardsId}>
+        <Stack gap="sm">
+          <Heading order={4}>{t("setup.intelligence.defaultCliAgent")}</Heading>
+          <Text size="sm" c="dimmed">
+            {t("setup.intelligence.cliHint")}
+          </Text>
+          <DefaultCliAgentCards
+            tools={tools}
+            isActive={(tool) => cliAgentNameFromConfig(effective) === tool.name}
+            personId={personId}
+            linkToLogin
+            onSelect={
+              draft.inherited
+                ? undefined
+                : (tool) => {
+                    if (cliAgentNameFromConfig(draft) !== tool.name) {
+                      handleUpdateCliSlotAgentPath("default", tool.config_reference);
+                    }
+                  }
+            }
+          />
+        </Stack>
+      </Card>
+      <Accordion
+        key={draft.inherited ? "inherited" : "overridden"}
+        variant="contained"
+        defaultValue={openAdvancedPanel || draft.inherited ? "advanced-intelligence" : null}
+      >
+        <Accordion.Item value="advanced-intelligence">
+          <Accordion.Control>{t("setup.intelligence.advanced")}</Accordion.Control>
+          <Accordion.Panel>
+            <Stack gap="lg">
+              {!draft.inherited && (
+                <Text size="xs" c="dimmed">
+                  {t("setup.intelligence.memberOverrideDescription")}
                 </Text>
-                <DefaultProviderCards
-                  providers={providers}
-                  isActive={(provider) =>
-                    providerFromModelPath(draft.model_mapping.default) === provider
-                  }
-                  isAvailable={(provider) => Boolean(llmProviderAvailability?.[provider])}
-                  onSelect={(provider) =>
-                    updateDraft((current) =>
-                      withSlotModel(
-                        current,
-                        "default",
-                        providerDefaultModel(provider, "default", providerDefaults),
-                      ),
-                    )
-                  }
-                />
-              </Stack>
-            </Card>
-            {memberCliCards}
-            <Accordion
-              variant="contained"
-              // Remounted when an alert link asks to open it, so it opens
-              // again even if the user had closed it since the last link.
-              key={openAdvancedPanel ? "open" : "closed"}
-              defaultValue={openAdvancedPanel ? "advanced-intelligence" : null}
-            >
-              <Accordion.Item value="advanced-intelligence">
-                <Accordion.Control>{t("setup.intelligence.advanced")}</Accordion.Control>
-                <Accordion.Panel>{advancedBody}</Accordion.Panel>
-              </Accordion.Item>
-            </Accordion>
-          </Stack>
-        );
-      })()}
-      {mutation.error ? (
-        <Alert color="danger" title={t("setup.intelligence.saveAdvancedError")}>
-          {mutation.error.message}
-        </Alert>
-      ) : null}
+              )}
+              {advancedBody}
+            </Stack>
+          </Accordion.Panel>
+        </Accordion.Item>
+      </Accordion>
     </Stack>
   );
 }
@@ -2980,6 +2889,8 @@ function MembersSection({
   // so the save is compared against it rather than creating a new one.
   const [joiningPersonId, setJoiningPersonId] = useState<string | null>(null);
   const memberIntelligenceSaveRef = useRef<AdvancedSave | null>(null);
+  const [advancedLoadFailed, setAdvancedLoadFailed] = useState(false);
+  const [advancedSaveFailed, setAdvancedSaveFailed] = useState(false);
   const emptyAddDefaultsAppliedRef = useRef(false);
   const [routineDefaultDismissed, setRoutineDefaultDismissed] = useState(false);
   const hasPersistedProject = Boolean(config?.project_file_exists);
@@ -3735,6 +3646,8 @@ function MembersSection({
       notifyInvalidAdvancedSave(t);
       return;
     }
+    const saveAdvanced = memberIntelligenceSaveRef.current?.save;
+    setAdvancedSaveFailed(false);
     setSavingMember(true);
     const request = buildMemberRequest();
     let memberWritten = false;
@@ -3747,7 +3660,7 @@ function MembersSection({
         });
         memberWritten = true;
         if (!isHumanMember) {
-          await memberIntelligenceSaveRef.current?.save?.();
+          await saveAdvanced?.();
         }
         return;
       }
@@ -3777,16 +3690,14 @@ function MembersSection({
         });
         return;
       }
-      // The member write's own alert reports its failure.
-      if (memberWritten) {
-        throw error;
-      }
+      if (memberWritten) setAdvancedSaveFailed(true);
     } finally {
       setSavingMember(false);
     }
   };
 
   const startAddMode = () => {
+    setAdvancedSaveFailed(false);
     memberDiagnosticsMutation.reset();
     setMode("add");
     setEditingPersonId(null);
@@ -3796,6 +3707,7 @@ function MembersSection({
   };
 
   const startEditMode = (memberId: string) => {
+    setAdvancedSaveFailed(false);
     memberDiagnosticsMutation.reset();
     setJoiningPersonId(null);
     setAccounts({});
@@ -3818,7 +3730,12 @@ function MembersSection({
   };
 
   return (
-    <Card withBorder radius="md" p="lg">
+    <Card
+      withBorder
+      radius="md"
+      p="lg"
+      className={activeTab === "intelligence" ? "intelligence-settings" : undefined}
+    >
       <Modal
         opened={deleteConfirm !== null}
         onClose={() => setDeleteConfirm(null)}
@@ -4432,6 +4349,7 @@ function MembersSection({
                         onRegisterSave={(save) => {
                           memberIntelligenceSaveRef.current = save;
                         }}
+                        onLoadFailed={setAdvancedLoadFailed}
                       />
                     ) : (
                       <Text size="sm" c="dimmed">
@@ -4524,7 +4442,11 @@ function MembersSection({
             {/* The review tab saves each change by itself, so a save button there
                 would look like it saves what is typed above it. */}
             {activeTab === "review" && editedHostMember ? null : (
-              <Group justify="space-between" className="form-footer">
+              <Group
+                justify="space-between"
+                className="form-footer"
+                data-sticky={activeTab === "intelligence" ? true : undefined}
+              >
                 <Box>
                   {formMode === "edit" ? (
                     <Group gap="xs">
@@ -4550,6 +4472,12 @@ function MembersSection({
                   ) : null}
                 </Box>
                 <Stack gap="xs" align="flex-end">
+                  {advancedLoadFailed && (
+                    <Refusal>{t("setup.intelligence.loadAdvancedError")}</Refusal>
+                  )}
+                  {advancedSaveFailed && (
+                    <Refusal>{t("setup.intelligence.saveAdvancedError")}</Refusal>
+                  )}
                   {validationGroups.length > 0 ? (
                     <Alert
                       id={validationSummaryId}
