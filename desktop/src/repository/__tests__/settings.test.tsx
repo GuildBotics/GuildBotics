@@ -76,7 +76,7 @@ describe("settings", () => {
         "GET /api/v1/members": page([
           ME,
           { name: "aiko", kind: "agent", accounts: [], reviewers: [] },
-          { name: "ken", kind: "agent", accounts: [], reviewers: [] },
+          { name: "ken", display_name: "Ken", kind: "agent", accounts: [], reviewers: [] },
           { name: "runner", display_name: "runner", kind: "runner", accounts: [], reviewers: [] },
         ]),
         "PATCH /api/v1/repos/acme/demo": (req) => {
@@ -100,22 +100,22 @@ describe("settings", () => {
         { name: "Default responder" },
         { timeout: 5000 },
       );
-      await waitFor(() => expect(selector).toHaveValue(chosen ? "ken" : "Automatic"));
+      await waitFor(() => expect(selector).toHaveValue(chosen ? "Ken" : "Automatic"));
       await user.click(screen.getByRole("combobox", { name: "Default responder" }));
-      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
-        "Automatic",
-        "aiko",
-        "ken",
-      ]);
-      await user.click(screen.getByRole("option", { name: /^ken$/ }));
-      await user.click(screen.getAllByRole("button", { name: "Save" })[0]!);
+      expect(screen.getAllByRole("option")).toHaveLength(3);
+      expect(
+        screen.getByRole("option", { name: "Ken" }).querySelector(".person-avatar"),
+      ).toBeVisible();
+      const next = chosen ? "aiko" : "Ken";
+      await user.click(screen.getByRole("option", { name: next }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
       await waitFor(() => expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")).toHaveLength(1));
       expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")[0]?.body).toMatchObject({
         revision: 4,
-        responder: "ken",
+        responder: chosen ? "aiko" : "ken",
       });
       await waitFor(() =>
-        expect(screen.getByRole("combobox", { name: "Default responder" })).toHaveValue("ken"),
+        expect(screen.getByRole("combobox", { name: "Default responder" })).toHaveValue(next),
       );
       await choose(user, "Default responder", "Automatic");
       await user.click(screen.getAllByRole("button", { name: "Save" })[0]!);
@@ -149,7 +149,7 @@ describe("settings", () => {
       expect(
         within(list)
           .getAllByRole("listitem")
-          .map((li) => within(li).getByText(/\//, { selector: "strong" }).textContent),
+          .map((li) => within(li).getByText(/\//).textContent),
       ).toEqual(["acme/demo"]);
     },
   );
@@ -323,8 +323,6 @@ describe("settings", () => {
     await waitFor(() => expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")).toHaveLength(1));
     expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")[0]?.body).toEqual({
       revision: 4,
-      default_branch: "main",
-      protected_branches: ["main"],
       required_approvals: 2,
       auto_land: false,
       hold_while_failing: false,
@@ -394,7 +392,7 @@ describe("settings", () => {
       });
       expect(hold).not.toBeChecked();
       await user.click(hold);
-      await user.click(within(ci).getByRole("button", { name: words["common.save"] }));
+      await user.click(screen.getByRole("button", { name: words["common.save"] }));
       await waitFor(() =>
         expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")[0]?.body).toMatchObject({
           revision: 4,
@@ -442,7 +440,7 @@ describe("settings", () => {
           name: /^Hold regular PRs while base verification is failing/,
         }),
       );
-      await user.click(within(ci).getByRole("button", { name: "Save" }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
       await waitFor(() => expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")).toHaveLength(1));
       expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")[0]?.body).toMatchObject({
         revision: 4,
@@ -473,13 +471,15 @@ describe("settings", () => {
     const form = screen.getByRole("form", { name: "Webhook URL" });
     expect(within(form).getByLabelText("Webhook URL")).not.toHaveAttribute("placeholder");
     await fill(user, within(form).getByLabelText("Webhook URL"), secret);
-    await user.click(within(form).getByRole("button", { name: "Save" }));
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toHaveAttribute("form", form.id);
+    expect(form).not.toContainElement(save);
+    await user.click(save);
     await waitFor(() => expect(fake.calls("PUT", "/api/v1/admin/webhook")).toHaveLength(1));
     expect(fake.calls("PUT", "/api/v1/admin/webhook")[0]?.body).toEqual({ url: secret });
     expect(await screen.findByText("Set (hooks.example.test)")).toBeInTheDocument();
-    expect(
-      screen.getByText("The last send failed: the webhook answered 500 Internal Server Error"),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/The last notification could not be sent/)).toBeInTheDocument();
+    expect(screen.queryByText(/500 Internal Server Error/)).not.toBeInTheDocument();
     // The URL is gone from the page once saved; the field shows that one is saved.
     expect(within(form).getByLabelText("Webhook URL")).toHaveValue("");
     expect(within(form).getByLabelText("Webhook URL")).toHaveAttribute(
@@ -505,8 +505,7 @@ describe("settings", () => {
     await user.click(screen.getByRole("tab", { name: "CI" }));
     const approvals = screen.getByRole("textbox", { name: "Required approvals" });
     await user.clear(approvals);
-    const ci = screen.getByRole("tabpanel", { name: "CI" });
-    const save = within(ci).getByRole("button", { name: "Save" });
+    const save = screen.getByRole("button", { name: "Save" });
     expect(save).toBeDisabled();
     await user.click(save);
     expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")).toHaveLength(0);
@@ -542,7 +541,7 @@ describe("settings", () => {
       const rounds = within(ci).getByRole("textbox", { name: words["settings.reviewRounds"] });
       expect(rounds).toHaveValue("3");
       await user.clear(rounds);
-      const save = within(ci).getByRole("button", { name: words["common.save"] });
+      const save = screen.getByRole("button", { name: words["common.save"] });
       // An empty limit cannot be saved.
       expect(save).toBeDisabled();
       await user.type(rounds, "5");
@@ -747,16 +746,56 @@ describe("settings", () => {
     });
   });
 
-  it("sets a repository's upstream, shows what following found and who reads it, and says when nobody can read it", async () => {
+  it("saves labels after the repository is cleared from a new upstream draft", async () => {
+    const saved = { ...REPO, labels: ["bug", "ui"], revision: 5 };
+    const fake = fakeApi({
+      ...SHELL,
+      "GET /api/v1/repos": [page([REPO]), page([saved])],
+      "PATCH /api/v1/repos/acme/demo": json(200, saved),
+    });
+    const user = userEvent.setup();
+    renderApp("/settings/repositories");
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("tab", { name: "Upstream" }));
+    const repository = screen.getByRole("textbox", { name: "Repository there" });
+    await fill(user, repository, "octo/demo");
+    await choose(user, "Change the reading account", "Pick again");
+    expect(screen.getByRole("tab", { name: "Upstream Unsaved" })).toBeVisible();
+    await user.clear(repository);
+    await fill(user, repository, " ");
+    await user.click(screen.getByRole("tab", { name: "Labels" }));
+    await addPills(user, "Ticket labels", ["ui"]);
+
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeEnabled();
+    expect(screen.getByRole("tab", { name: /^Upstream$/ })).toBeVisible();
+    await user.click(save);
+    expect(await screen.findByText("Saved.")).toBeVisible();
+    expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")).toHaveLength(1);
+    expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")[0]?.body).toEqual({
+      revision: 4,
+      labels: ["bug", "ui"],
+    });
+    expect(fake.calls("PUT", "/api/v1/repos/acme/demo/upstream")).toHaveLength(0);
+  });
+
+  it("saves edits across tabs, retries only the upstream after a partial save, and changes the reader", async () => {
     const repo = { ...REPO, labels: [] };
-    const following = {
+    const changed = {
       ...repo,
+      protected_branches: ["main", "release"],
+      ci_network: true,
+      labels: ["ui"],
+      revision: 5,
+    };
+    const following = {
+      ...changed,
       upstream: {
         provider: "github",
         host: "GitHub",
         repository: "octo/demo",
         url: "https://github.com/octo/demo",
-        reader: { member: "aiko", chosen: false },
+        reader: { member: "reader", chosen: false },
         following: {
           tip: "a".repeat(40),
           checked_at: "2026-10-16T00:00:00Z",
@@ -765,19 +804,24 @@ describe("settings", () => {
           stopped: null,
         },
       },
-      revision: 5,
+      revision: 6,
     };
     const account = { provider: "github", login: "x", set_at: "2026-10-16T00:00:00Z" };
     const kenReads = {
       ...following,
       upstream: { ...following.upstream, reader: { member: "ken", chosen: true } },
-      revision: 6,
+      revision: 7,
     };
+    let current: object = repo;
     const fake = fakeApi({
       ...SHELL,
-      "GET /api/v1/repos": [page([repo]), page([following]), page([following]), page([kenReads])],
+      "GET /api/v1/repos": () => page([current]),
+      "PATCH /api/v1/repos/acme/demo": () => {
+        current = changed;
+        return json(200, current);
+      },
       "GET /api/v1/members": page([
-        { name: "aiko", display_name: "Aiko", kind: "agent", accounts: [account] },
+        { name: "reader", display_name: "River", kind: "agent", accounts: [account] },
         { name: "ken", display_name: "Ken", kind: "agent", accounts: [account] },
         { name: "mia", display_name: "Mia", kind: "agent", accounts: [], reviewers: [] },
       ]),
@@ -786,8 +830,14 @@ describe("settings", () => {
           status: 409,
           body: { error: { code: "no_account", message: "No member has an account." } },
         },
-        json(200, following),
-        json(200, kenReads),
+        () => {
+          current = following;
+          return json(200, current);
+        },
+        () => {
+          current = kenReads;
+          return json(200, current);
+        },
       ],
     });
     const user = userEvent.setup();
@@ -795,22 +845,47 @@ describe("settings", () => {
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     await user.click(screen.getByRole("tab", { name: "Upstream" }));
     expect(screen.getByText("No upstream: pull requests are merged here.")).toBeInTheDocument();
-    const form = screen.getByRole("form", { name: "Set upstream" });
-    await fill(user, within(form).getByRole("textbox", { name: "Repository there" }), "octo/demo");
-    await user.click(within(form).getByRole("button", { name: "Set upstream" }));
+    await fill(user, screen.getByRole("textbox", { name: "Repository there" }), "octo/demo");
+    await user.click(screen.getByRole("tab", { name: "Basics" }));
+    await addPills(user, "Protected branches", ["release"]);
+    await user.click(screen.getByRole("tab", { name: "CI" }));
+    await user.click(screen.getByRole("switch", { name: /^Network for jobs/ }));
+    await user.click(screen.getByRole("tab", { name: "Labels" }));
+    await addPills(user, "Ticket labels", ["ui"]);
+    const save = screen.getByRole("button", { name: "Save" });
+    for (const tab of ["Basics", "CI", "Labels", "Upstream"]) {
+      expect(screen.getByRole("tab", { name: `${tab} Unsaved` })).toBeVisible();
+    }
+    expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")).toHaveLength(0);
+    expect(fake.calls("PUT", "/api/v1/repos/acme/demo/upstream")).toHaveLength(0);
+    await user.click(save);
     expect(
       await screen.findByText(
         "Set a member's GitHub account under Members first (an agent's bot account is enough): it reads the upstream.",
       ),
     ).toBeInTheDocument();
-    await user.click(within(form).getByRole("button", { name: "Set upstream" }));
+    expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")[0]?.body).toMatchObject({
+      revision: 4,
+      protected_branches: ["main", "release"],
+      ci_network: true,
+      labels: ["ui"],
+    });
+    expect(fake.calls("PUT", "/api/v1/repos/acme/demo/upstream")[0]?.body).toMatchObject({
+      revision: 5,
+    });
+    expect(screen.getByRole("tab", { name: "Upstream Unsaved" })).toBeVisible();
+    expect(screen.getAllByText("Unsaved")).toHaveLength(1);
+    await user.click(save);
     await waitFor(() =>
       expect(fake.calls("PUT", "/api/v1/repos/acme/demo/upstream")).toHaveLength(2),
     );
     expect(fake.calls("PUT", "/api/v1/repos/acme/demo/upstream")[1]?.body).toEqual({
       provider: "github",
       repository: "octo/demo",
+      revision: 5,
     });
+    expect(fake.calls("PATCH", "/api/v1/repos/acme/demo")).toHaveLength(1);
+    await user.click(screen.getByRole("tab", { name: "Upstream" }));
     expect(await screen.findByRole("link", { name: "GitHub octo/demo" })).toHaveAttribute(
       "href",
       "https://github.com/octo/demo",
@@ -825,17 +900,19 @@ describe("settings", () => {
     await user.click(screen.getByRole("tab", { name: "Upstream" }));
 
     // Who reads it, and changing it explicitly (only members with an account are offered).
-    const reader = screen.getByText("(picked)").closest("dd")!;
-    expect(within(reader).getByText("Aiko", { exact: true })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Change" })).toBeDisabled();
+    const currentReader = screen.getByText("(picked)");
+    expect(currentReader).toBeVisible();
+    expect(within(currentReader.parentElement!).getByText("River", { exact: true })).toBeVisible();
+    expect(save).toBeDisabled();
     await user.click(screen.getByRole("combobox", { name: "Change the reading account" }));
-    expect((await screen.findAllByRole("option")).map((o) => o.textContent)).toEqual([
-      "Aiko",
-      "Ken",
-      "Pick again",
-    ]);
+    expect(await screen.findAllByRole("option")).toHaveLength(3);
+    expect(screen.getByRole("option", { name: "Pick again" })).toBeVisible();
+    expect(
+      screen.getByRole("option", { name: "Ken" }).querySelector(".person-avatar"),
+    ).toBeVisible();
+    expect(screen.queryByRole("option", { name: "Mia" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("option", { name: "Ken" }));
-    await user.click(screen.getByRole("button", { name: "Change" }));
+    await user.click(save);
     await waitFor(() =>
       expect(fake.calls("PUT", "/api/v1/repos/acme/demo/upstream")).toHaveLength(3),
     );
@@ -843,8 +920,12 @@ describe("settings", () => {
       provider: "github",
       repository: "octo/demo",
       reader: "ken",
+      revision: 6,
     });
     expect(await screen.findByText("(chosen)")).toBeInTheDocument();
+    await user.clear(screen.getByRole("textbox", { name: "Repository there" }));
+    expect(screen.getByRole("tab", { name: "Upstream Unsaved" })).toBeVisible();
+    expect(save).toBeDisabled();
   });
 });
 

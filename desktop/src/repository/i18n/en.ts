@@ -470,6 +470,11 @@ export const en = {
   "settings.repositories": "Repositories",
   "settings.conflict": "Someone else changed this since the form was filled; nothing was saved.",
   "settings.changedElsewhere": "A newer version exists.",
+  "settings.unsaved": "Unsaved",
+  "settings.unsavedTab": "{{tab}} Unsaved",
+  "settings.saveRepositoryScope": "Save applies to changes in all four tabs.",
+  "settings.repositorySaveConflict":
+    "Repository settings have changed. Load the latest settings before saving again.",
   "settings.loadLatest": "Load the latest values",
 
   "upstream.title": "Upstream",
@@ -478,11 +483,16 @@ export const en = {
   "upstream.none": "No upstream: pull requests are merged here.",
   "upstream.provider": "Host",
   "upstream.repository": "Repository there",
-  "upstream.set": "Set upstream",
-  "upstream.state": "Following",
   "upstream.following": "{{branch}} follows",
   "upstream.failing": "Last check failed",
   "upstream.stopped": "Stopped",
+  "upstream.stoppedReason":
+    "This server’s {{branch}} branch has commits that {{host}} does not. It was left unchanged.",
+  "upstream.saveFailed":
+    "Could not save the upstream. Check the repository and reading account, then try again.",
+  "upstream.checkFailed":
+    "Could not check the upstream. Check the repository and reading account, then try again.",
+  "upstream.removeFailed": "Could not remove the upstream. Refresh the settings and try again.",
   "upstream.checked": "checked",
   "upstream.checkNow": "Check now",
   "upstream.remove": "Remove upstream",
@@ -495,7 +505,6 @@ export const en = {
   "upstream.noReader": "nobody: no member has an account there",
   "upstream.readerChange": "Change the reading account",
   "upstream.readerPickAgain": "Pick again",
-  "upstream.readerApply": "Change",
   "upstream.defaultBranchFollows": "It follows the upstream's default branch.",
   "account.title": "Accounts on code hosts",
   "account.explainAgent":
@@ -774,10 +783,14 @@ export const en = {
     "When a PR in a repository that lands automatically becomes ready to merge on the host, this webhook is notified once per PR. The message links to both pull requests (a Slack Incoming Webhook accepts it). Creating a repair ticket after main verification fails sends one notice with the failed jobs, range, ticket URL and assignee. The same webhook receives notices when member work stops for a person, the automatic re-review limit is reached, or a Hub update stops. The webhook URL is kept like a credential and is never shown again.",
   "notifications.url": "Webhook URL",
   "notifications.urlHelp": "An http or https URL; saving replaces the one set.",
+  "notifications.problem":
+    "The last notification could not be sent. Check the webhook URL and whether its destination is available.",
+  "notifications.unavailable": "The webhook settings could not be read.",
+  "notifications.saveFailed": "Could not save the webhook. Check its URL and try again.",
+  "notifications.removeFailed": "Could not remove the webhook. Try again.",
   "notifications.set": "Set ({{host}})",
   "notifications.unset": "Not set",
   "notifications.remove": "Remove",
-  "notifications.problem": "The last send failed: {{reason}}",
   "settings.responder": "Default responder",
   "settings.responderAuto": "Automatic",
   "settings.responderHelp":

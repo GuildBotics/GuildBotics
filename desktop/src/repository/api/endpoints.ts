@@ -139,9 +139,10 @@ export const repos = {
   /** `reader`: a member names it, `null` picks again, absent keeps it. */
   setUpstream: (
     repo: string,
-    body: { provider: string; repository: string; reader?: string | null },
+    body: { provider: string; repository: string; reader?: string | null; revision: number },
   ) => request<Repository>("PUT", `/repos/${enc(repo)}/upstream`, { body }),
-  deleteUpstream: (repo: string) => request<Repository>("DELETE", `/repos/${enc(repo)}/upstream`),
+  deleteUpstream: (repo: string, revision: number) =>
+    request<Repository>("DELETE", `/repos/${enc(repo)}/upstream`, { query: { revision } }),
   /** Polls the upstream now and answers with what it found. */
   refreshUpstream: (repo: string) =>
     request<Repository>("POST", `/repos/${enc(repo)}/upstream/refresh`),

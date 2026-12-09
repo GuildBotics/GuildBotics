@@ -43,10 +43,21 @@ fn no_reader() -> AppError {
 pub struct UpstreamInput {
     pub provider: String,
     pub repository: String,
+    pub revision: Option<u64>,
     /// The member whose account reads it; `null` picks one; absent keeps the
     /// current reader (or picks one for a new upstream).
     #[serde(default, deserialize_with = "crate::domain::double_option")]
     pub reader: Option<Option<String>>,
+}
+
+fn check_revision(repo: &Repo, revision: Option<u64>) -> AppResult<()> {
+    if revision.is_some_and(|revision| repo.revision != revision) {
+        return Err(AppError::conflict_code(
+            "repo_settings_changed",
+            "Repository settings changed since they were loaded.",
+        ));
+    }
+    Ok(())
 }
 
 /// Sets the repository's upstream after checking that Branvil can follow it:
@@ -66,6 +77,7 @@ pub async fn set(
     // Before the reader's account, which cannot help an archived one; read
     // again under the setting lock below.
     crate::domain::writable(&repo)?;
+    check_revision(&repo, input.revision)?;
     let provider = host.name().to_string();
     let kept = repo
         .upstream
@@ -117,6 +129,7 @@ pub async fn set(
                 .store
                 .read(move |r| crate::domain::writable_by_id(r, &id))
                 .await?;
+            check_revision(&repo, input.revision)?;
             let host = app.upstream.hosts.get(&setting.provider)?;
             let reader = As {
                 member: &reader_member.name,
@@ -131,7 +144,9 @@ pub async fn set(
             match follow_once(at, reader).await {
                 Ok(_) => {}
                 Err(super::Stop::Failed(why)) => return Err(AppError::unavailable(why)),
-                Err(super::Stop::Stopped(_, why)) => return Err(AppError::conflict(why)),
+                Err(super::Stop::Stopped(_, why)) => {
+                    return Err(AppError::conflict_code("upstream_diverged", why));
+                }
             }
             let (id, s) = (repo.id.clone(), setting.clone());
             let updated = app
@@ -162,7 +177,12 @@ pub async fn set(
     repo_view(app, &updated).await
 }
 
-pub async fn delete(app: &App, caller: &Caller, path: &str) -> AppResult<RepoView> {
+pub async fn delete(
+    app: &App,
+    caller: &Caller,
+    path: &str,
+    revision: Option<u64>,
+) -> AppResult<RepoView> {
     caller.require_owner()?;
     let repo = repos::visible(app, caller, path).await?;
     // One operation (`App::finish`), so that a closed request cannot let the
@@ -175,6 +195,7 @@ pub async fn delete(app: &App, caller: &Caller, path: &str) -> AppResult<RepoVie
                 .store
                 .write(move |w| {
                     let mut r = crate::domain::writable_by_id(w, &id)?;
+                    check_revision(&r, revision)?;
                     if r.upstream.take().is_some() {
                         r.revision += 1;
                         w.put(store::REPOS, &Repo::key(&r.id), &r)?;
