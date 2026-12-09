@@ -328,6 +328,57 @@ async fn a_repository_follows_its_upstream_and_its_default_branch_changes_only_t
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn upstream_edits_refuse_an_outdated_repository_revision() {
+    let (w, _gh) = followed().await;
+    let s = &w.server;
+    let upstream = format!("{}/upstream", w.repo_path());
+    let original = s.ok(&w.repo_path(), &w.owner).await;
+    let revision = original["revision"].as_u64().unwrap();
+    let (status, changed) = s
+        .patch(
+            &w.repo_path(),
+            &w.owner,
+            json!({"revision": revision, "labels": ["ui"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+
+    assert_api_error(
+        s.put(
+            &upstream,
+            &w.owner,
+            json!({
+                "provider": "github", "repository": GH, "reader": "aiko", "revision": revision
+            }),
+        )
+        .await,
+        409,
+        "repo_settings_changed",
+        "replace upstream from a stale form",
+    );
+    assert_api_error(
+        s.delete(&format!("{upstream}?revision={revision}"), &w.owner)
+            .await,
+        409,
+        "repo_settings_changed",
+        "remove upstream from a stale form",
+    );
+    let after = s.ok(&w.repo_path(), &w.owner).await;
+    assert_eq!(after["revision"], changed["revision"]);
+    assert_eq!(after["upstream"]["reader"], original["upstream"]["reader"]);
+
+    let (status, after) = s
+        .delete(
+            &format!("{upstream}?revision={}", changed["revision"]),
+            &w.owner,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert!(after["upstream"].is_null());
+    assert_eq!(after["labels"], json!(["ui"]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn publication_blocks_a_previously_resolved_hub_url_after_ticket_deletion() {
     let (w, gh) = followed().await;
     with_aiko_account(&w).await;

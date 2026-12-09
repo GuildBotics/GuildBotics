@@ -1,7 +1,7 @@
 //! Routes of the upstream, merged into the API router by `http::router`.
 
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Response};
 
 use super::ops;
@@ -33,8 +33,18 @@ async fn upstream_put(
     Ok(ok(ops::set(&app, &c, &repo, input).await?))
 }
 
-async fn upstream_delete(State(app): State<Shared>, c: Caller, P(repo): P<String>) -> R {
-    Ok(ok(ops::delete(&app, &c, &repo).await?))
+#[derive(serde::Deserialize)]
+struct UpstreamDelete {
+    revision: Option<u64>,
+}
+
+async fn upstream_delete(
+    State(app): State<Shared>,
+    c: Caller,
+    P(repo): P<String>,
+    Query(query): Query<UpstreamDelete>,
+) -> R {
+    Ok(ok(ops::delete(&app, &c, &repo, query.revision).await?))
 }
 
 async fn refresh(State(app): State<Shared>, c: Caller, P(repo): P<String>) -> R {

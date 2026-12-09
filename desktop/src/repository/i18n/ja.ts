@@ -471,6 +471,11 @@ export const ja: Record<MessageKey, string> = {
   "settings.repositories": "リポジトリ",
   "settings.conflict": "フォームを開いた後に他の人が変更したため、保存していません。",
   "settings.changedElsewhere": "新しい版があります。",
+  "settings.unsaved": "未保存",
+  "settings.unsavedTab": "{{tab}} 未保存",
+  "settings.saveRepositoryScope": "4 つのタブの変更をまとめて保存します。",
+  "settings.repositorySaveConflict":
+    "リポジトリの設定が更新されました。最新の設定を読み込んでから保存してください。",
   "settings.loadLatest": "最新の値を読み込む",
 
   "upstream.title": "上流",
@@ -479,11 +484,16 @@ export const ja: Record<MessageKey, string> = {
   "upstream.none": "上流はありません。PR はここでマージします。",
   "upstream.provider": "ホスト",
   "upstream.repository": "上流のリポジトリ",
-  "upstream.set": "上流を設定",
-  "upstream.state": "追従",
   "upstream.following": "{{branch}} を追従中",
   "upstream.failing": "直近の確認に失敗",
   "upstream.stopped": "停止中",
+  "upstream.stoppedReason":
+    "このサーバーの {{branch}} ブランチには {{host}} にないコミットがあるため、ブランチを変更しませんでした。",
+  "upstream.saveFailed":
+    "上流を保存できませんでした。リポジトリと読み取りアカウントを確かめてから、もう一度試してください。",
+  "upstream.checkFailed":
+    "上流を確認できませんでした。リポジトリと読み取りアカウントを確かめてから、もう一度確認してください。",
+  "upstream.removeFailed": "上流を外せませんでした。設定を読み直してから、もう一度試してください。",
   "upstream.checked": "確認",
   "upstream.checkNow": "今すぐ確認",
   "upstream.remove": "上流を外す",
@@ -496,7 +506,6 @@ export const ja: Record<MessageKey, string> = {
   "upstream.noReader": "なし（アカウントを持つメンバーがいません）",
   "upstream.readerChange": "読み取りアカウントを変更",
   "upstream.readerPickAgain": "自動で選び直す",
-  "upstream.readerApply": "変更",
   "upstream.defaultBranchFollows": "上流の既定ブランチに追従しています。",
   "account.title": "コードホストのアカウント",
   "account.explainAgent":
@@ -776,10 +785,15 @@ export const ja: Record<MessageKey, string> = {
   "notifications.url": "Webhook の URL",
   "notifications.urlHelp":
     "http または https の URL です。保存すると設定済みのものを置き換えます。",
+  "notifications.problem":
+    "直近の通知を送信できませんでした。Webhook の URL と通知先の稼働状況を確認してください。",
+  "notifications.unavailable": "Webhook の設定を読み取れませんでした。",
+  "notifications.saveFailed":
+    "Webhook を保存できませんでした。URL を確かめてから、もう一度試してください。",
+  "notifications.removeFailed": "Webhook を外せませんでした。もう一度試してください。",
   "notifications.set": "設定済み（{{host}}）",
   "notifications.unset": "未設定",
   "notifications.remove": "削除",
-  "notifications.problem": "直近の送信に失敗しました：{{reason}}",
   "settings.responder": "既定の担当者",
   "settings.responderAuto": "自動",
   "settings.responderHelp":

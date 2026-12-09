@@ -1,230 +1,194 @@
 import { Anchor, Button, Group, Select, Stack, Text, TextInput } from "@mantine/core";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { isApiError } from "../../../api/client";
+import { useMutation } from "@tanstack/react-query";
 import * as api from "../../api/endpoints";
 import { PROVIDERS, type Repository } from "../../api/types";
-import {
-  ErrorMessage,
-  Person,
-  Refusal,
-  Sha,
-  StateBadge,
-  Time,
-  shownName,
-  type Tone,
-} from "../../components/common";
+import { ErrorMessage, Person, Refusal, Sha, StateBadge, Time } from "../../components/common";
 import { useConfirmation } from "../../components/Confirmation";
 import { useT } from "../../i18n";
 import { useMembers } from "../../query/hooks";
-import { keys } from "../../query/keys";
+import { MemberSelect } from "./MemberSelect";
 
 const PICK_AGAIN = "\u0000pick";
 
-/** The upstream badge's tone: stopped, failing, or following. */
-export function upstreamTone(repo: Repository): Tone {
-  const f = repo.upstream?.following;
-  if (f?.stopped) return "danger";
-  if (f?.error) return "warning";
-  return "neutral";
+export type UpstreamForm = {
+  provider: string;
+  repository: string;
+  /** Absent keeps the reader; null asks the service to pick one again. */
+  reader?: string | null;
+};
+
+export function seedUpstream(repo: Repository): UpstreamForm {
+  return {
+    provider: repo.upstream?.provider ?? PROVIDERS[0].name,
+    repository: repo.upstream?.repository ?? "",
+  };
 }
 
-/**
- * The repository's upstream: the host repository its default branch follows
- * and its pull requests are published to, what the last check found, and whose
- * account reads it.
- */
-export function UpstreamTab({ repo }: { repo: Repository }) {
+/** The target and reader are part of the repository draft. Refresh and removal act on the saved upstream. */
+export function UpstreamTab({
+  repo,
+  form,
+  onChange,
+  onRemove,
+  removeError,
+  removeDisabled,
+  onRefresh,
+}: {
+  repo: Repository;
+  form: UpstreamForm;
+  onChange: (form: UpstreamForm) => void;
+  onRemove: () => void;
+  removeError: Error | null;
+  removeDisabled: boolean;
+  onRefresh: () => void;
+}) {
   const t = useT();
   const { ask, dialog } = useConfirmation();
-  const client = useQueryClient();
   const up = repo.upstream;
-  const [form, setForm] = useState({
-    provider: up?.provider ?? PROVIDERS[0].name,
-    repository: up?.repository ?? "",
-  });
-  const settle = () => {
-    void client.invalidateQueries({ queryKey: keys.repos() });
-    void client.invalidateQueries({ queryKey: keys.repo(repo.path) });
-  };
-  const save = useMutation({
-    mutationFn: () =>
-      api.repos.setUpstream(repo.path, {
-        provider: form.provider,
-        repository: form.repository.trim(),
-      }),
-    onSettled: settle,
-  });
-  const remove = useMutation({
-    mutationFn: () => api.repos.deleteUpstream(repo.path),
-    onSettled: settle,
-  });
-  // null is no change; PICK_AGAIN asks the service to pick a reader again.
-  const [readerChoice, setReaderChoice] = useState<string | null>(null);
-  const changeReader = useMutation({
-    mutationFn: () =>
-      api.repos.setUpstream(repo.path, {
-        provider: up?.provider ?? "",
-        repository: up?.repository ?? "",
-        reader: readerChoice === PICK_AGAIN ? null : readerChoice,
-      }),
-    onSuccess: () => setReaderChoice(null),
-    onSettled: settle,
-  });
+  const following = up?.following;
   const members = useMembers();
-  const withAccount = (members.data?.items ?? []).filter(
-    (m) => up && m.accounts.some((a) => a.provider === up.provider),
-  );
   const check = useMutation({
     mutationFn: () => api.repos.refreshUpstream(repo.path),
-    onSettled: settle,
+    onSettled: onRefresh,
   });
-  const hostLabel = PROVIDERS.find((p) => p.name === form.provider)?.label ?? form.provider;
-  const failure = save.error ?? remove.error ?? check.error ?? changeReader.error;
 
   return (
     <Stack gap="md">
       {dialog}
-      <Text size="sm" c="var(--color-text-subtle)">
+      <Text size="sm" c="dimmed">
         {t("upstream.explain")}
       </Text>
-      {up ? (
-        <dl>
-          <dt>{t("upstream.title")}</dt>
-          <dd>
-            <Anchor href={up.url} target="_blank" rel="noopener noreferrer" size="sm">
-              {up.host} {up.repository}
-            </Anchor>
-          </dd>
-          <dt>{t("upstream.state")}</dt>
-          <dd>
-            <Group gap="xs">
-              <StateBadge tone={upstreamTone(repo)}>
-                {up.following.stopped
-                  ? t("upstream.stopped")
-                  : up.following.error
-                    ? t("upstream.failing")
-                    : t("upstream.following", { branch: repo.default_branch })}
-              </StateBadge>
-              {up.following.tip && <Sha repo={repo.path} value={up.following.tip} />}
-              <Text span size="xs" c="dimmed">
-                {t("upstream.checked")}{" "}
-                {up.following.checked_at ? <Time value={up.following.checked_at} /> : "—"}
-              </Text>
-            </Group>
-            {(up.following.stopped ?? up.following.error) && (
-              <Text size="sm" c="var(--color-danger-text)" mt={4}>
-                {up.following.stopped ?? up.following.error}
-              </Text>
+      <Group align="flex-start" gap="sm">
+        <Select
+          label={t("upstream.provider")}
+          w={140}
+          value={form.provider}
+          allowDeselect={false}
+          onChange={(provider) => provider && onChange({ provider, repository: form.repository })}
+          data={PROVIDERS.map((p) => ({ value: p.name, label: p.label }))}
+        />
+        <TextInput
+          label={t("upstream.repository")}
+          style={{ flex: "1 1 12rem" }}
+          value={form.repository}
+          onChange={(e) => onChange({ ...form, repository: e.currentTarget.value })}
+          placeholder="owner/name"
+        />
+      </Group>
+      {(up || form.repository.trim()) && (
+        <Stack gap="xxs">
+          <MemberSelect
+            label={t("upstream.readerChange")}
+            placeholder={t("upstream.readerChoose")}
+            members={(members.data?.items ?? []).filter((member) =>
+              member.accounts.some((account) => account.provider === form.provider),
             )}
-          </dd>
-          <dt>{t("upstream.reader")}</dt>
-          <dd>
-            {up.reader.member ? (
-              <Group gap="xs">
+            choice={{ value: PICK_AGAIN, label: t("upstream.readerPickAgain") }}
+            value={form.reader === null ? PICK_AGAIN : (form.reader ?? null)}
+            onChange={(value) => {
+              const reader = value === PICK_AGAIN ? null : (value ?? undefined);
+              onChange({
+                ...form,
+                reader:
+                  up?.reader.chosen && reader === up.reader.member && form.provider === up.provider
+                    ? undefined
+                    : reader,
+              });
+            }}
+          />
+          {up &&
+            (up.reader.member ? (
+              <Group gap="xxs">
+                <Text size="xs" c="dimmed">
+                  {t("upstream.reader")}
+                </Text>
                 <Person name={up.reader.member} />
-                <Text span size="sm" c="dimmed">
+                <Text size="xs" c="dimmed">
                   ({t(up.reader.chosen ? "upstream.readerChosen" : "upstream.readerPicked")})
                 </Text>
               </Group>
             ) : (
-              <Text span size="sm" c="var(--color-danger-text)">
+              <Text size="sm" c="var(--color-danger-text)">
                 {t("upstream.noReader")}
               </Text>
+            ))}
+        </Stack>
+      )}
+      {up && following ? (
+        <>
+          <Stack gap="xxs">
+            <Group gap="sm" align="center">
+              <Anchor
+                href={up.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                size="sm"
+                style={{ overflowWrap: "anywhere" }}
+              >
+                {up.host} {up.repository}
+              </Anchor>
+              <StateBadge
+                tone={following.stopped ? "danger" : following.error ? "warning" : "neutral"}
+              >
+                {following.stopped
+                  ? t("upstream.stopped")
+                  : following.error
+                    ? t("upstream.failing")
+                    : t("upstream.following", { branch: repo.default_branch })}
+              </StateBadge>
+              {following.tip && <Sha repo={repo.path} value={following.tip} />}
+              <Text span size="xs" c="dimmed">
+                {t("upstream.checked")}{" "}
+                {following.checked_at ? <Time value={following.checked_at} /> : "—"}
+              </Text>
+            </Group>
+            <Group>
+              <Button
+                type="button"
+                size="xs"
+                variant="default"
+                onClick={() => check.mutate()}
+                loading={check.isPending}
+              >
+                {t("upstream.checkNow")}
+              </Button>
+            </Group>
+            {check.isError ? (
+              <ErrorMessage message={t("upstream.checkFailed")} />
+            ) : following.stopped ? (
+              <Refusal>
+                {t("upstream.stoppedReason", { branch: repo.default_branch, host: up.host })}
+              </Refusal>
+            ) : (
+              following.error && <Refusal>{t("upstream.checkFailed")}</Refusal>
             )}
-          </dd>
-        </dl>
+          </Stack>
+          <Stack gap="xxs" align="flex-start">
+            <Button
+              type="button"
+              size="xs"
+              variant="default"
+              color="danger"
+              onClick={() =>
+                ask({
+                  label: t("upstream.remove"),
+                  message: t("upstream.confirmRemove", { repository: up.repository }),
+                  onConfirm: onRemove,
+                  danger: true,
+                })
+              }
+              disabled={removeDisabled}
+            >
+              {t("upstream.remove")}
+            </Button>
+            {removeError && <ErrorMessage message={t("upstream.removeFailed")} />}
+          </Stack>
+        </>
       ) : (
         <Text size="sm" c="dimmed">
           {t("upstream.none")}
         </Text>
       )}
-      {up && (
-        <Group align="flex-end" gap="sm">
-          <Select
-            label={t("upstream.readerChange")}
-            placeholder={t("upstream.readerChoose")}
-            style={{ flex: 1 }}
-            value={readerChoice}
-            onChange={setReaderChoice}
-            data={[
-              ...withAccount.map((m) => ({
-                value: m.name,
-                label: shownName(m.name, m.display_name),
-              })),
-              { group: " ", items: [{ value: PICK_AGAIN, label: t("upstream.readerPickAgain") }] },
-            ]}
-          />
-          <Button
-            variant="default"
-            disabled={!readerChoice || changeReader.isPending}
-            onClick={() => changeReader.mutate()}
-          >
-            {t("upstream.readerApply")}
-          </Button>
-        </Group>
-      )}
-      <form
-        aria-label={t("upstream.set")}
-        onSubmit={(e) => {
-          e.preventDefault();
-          save.mutate();
-        }}
-      >
-        <Group align="flex-end" gap="sm">
-          <Select
-            label={t("upstream.provider")}
-            w={140}
-            value={form.provider}
-            allowDeselect={false}
-            onChange={(v) => v && setForm({ ...form, provider: v })}
-            data={PROVIDERS.map((p) => ({ value: p.name, label: p.label }))}
-          />
-          <TextInput
-            label={t("upstream.repository")}
-            style={{ flex: 1 }}
-            value={form.repository}
-            onChange={(e) => setForm({ ...form, repository: e.currentTarget.value })}
-            placeholder="owner/name"
-            required
-          />
-          <Button
-            type="submit"
-            variant="default"
-            disabled={save.isPending || !form.repository.trim()}
-          >
-            {t("upstream.set")}
-          </Button>
-        </Group>
-      </form>
-      {up && (
-        <Group gap="sm" pt="md" style={{ borderTop: "1px solid var(--color-border)" }}>
-          <Button variant="default" onClick={() => check.mutate()} disabled={check.isPending}>
-            {t("upstream.checkNow")}
-          </Button>
-          <Button
-            variant="default"
-            color="danger"
-            onClick={() =>
-              ask({
-                label: t("upstream.remove"),
-                message: t("upstream.confirmRemove", { repository: up.repository }),
-                onConfirm: () => remove.mutate(),
-                danger: true,
-              })
-            }
-            disabled={remove.isPending}
-          >
-            {t("upstream.remove")}
-          </Button>
-        </Group>
-      )}
-      {failure &&
-        (isApiError(failure, "no_account") ? (
-          <Refusal>{t("upstream.noAccount", { host: hostLabel })}</Refusal>
-        ) : (
-          <ErrorMessage error={failure} />
-        ))}
     </Stack>
   );
 }

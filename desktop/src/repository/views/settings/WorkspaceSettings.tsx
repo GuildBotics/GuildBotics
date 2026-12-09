@@ -1,11 +1,11 @@
 import {
-  Badge,
+  ActionIcon,
+  Box,
   Button,
   Card,
   Group,
   Modal,
   NumberInput,
-  Select,
   Stack,
   Switch,
   Tabs,
@@ -14,11 +14,11 @@ import {
   TextInput,
 } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { FolderGit2, Plus } from "lucide-react";
-import { useState } from "react";
+import { ChevronDown, ChevronRight, FolderGit2, Plus } from "lucide-react";
+import { useId, useState } from "react";
 import { isApiError } from "../../../api/client";
 import * as api from "../../api/endpoints";
-import type { Repository } from "../../api/types";
+import { PROVIDERS, type Repository } from "../../api/types";
 import {
   CopyButton,
   ErrorMessage,
@@ -32,7 +32,8 @@ import { Header } from "../../../ui/Header";
 import { useT } from "../../i18n";
 import { useMembers, useRepos } from "../../query/hooks";
 import { keys } from "../../query/keys";
-import { UpstreamTab } from "./UpstreamTab";
+import { MemberSelect } from "./MemberSelect";
+import { UpstreamTab, seedUpstream, type UpstreamForm } from "./UpstreamTab";
 
 /** The shown workspace: its board's repositories, each with its editor; `open` names one whose editor starts open on its CI tab. */
 export function WorkspaceSettings({
@@ -48,55 +49,51 @@ export function WorkspaceSettings({
   const [editing, setEditing] = useState<string | null>(open);
   const items = (repos.data?.items ?? []).filter((r) => r.path.startsWith(`${workspace}/`));
   return (
-    <Card p="lg">
-      <Header
-        order={3}
-        description={t("settings.repositoriesWorkspace", { workspace })}
-        title={
-          <Group gap="xs">
-            {t("settings.repositories")}
-            <Badge color="neutral" variant="light" size="sm">
-              {items.length}
-            </Badge>
-          </Group>
-        }
-        action={
-          <Button
-            size="xs"
-            variant="default"
-            leftSection={<Plus size={14} />}
-            onClick={() => setAdding(true)}
-          >
-            {t("repo.create")}
-          </Button>
-        }
-      />
+    <Card p="lg" style={{ overflow: "visible" }}>
+      <Box mb="sm">
+        <Header
+          order={3}
+          description={t("settings.repositoriesWorkspace", { workspace })}
+          grow
+          title={t("settings.repositories")}
+          badge={<StateBadge>{items.length}</StateBadge>}
+          action={
+            <Button
+              size="xs"
+              variant="default"
+              leftSection={<Plus size={14} />}
+              onClick={() => setAdding(true)}
+            >
+              {t("repo.create")}
+            </Button>
+          }
+        />
+      </Box>
       {repos.isPending ? (
         <Loading />
       ) : repos.isError ? (
         <ErrorMessage error={repos.error} />
       ) : items.length === 0 ? (
-        <Text size="sm" c="dimmed">
-          {t("settings.noRepos")}
-        </Text>
+        <div className="empty-row">{t("settings.noRepos")}</div>
       ) : (
         <Stack gap={6} role="list" aria-label={t("settings.repositories")}>
           {items.map((r) => (
             <div key={r.path} role="listitem">
               <div className="setting-row">
-                <FolderGit2 size={18} color="var(--color-text-subtle)" />
-                <strong className="setting-row-name" style={{ overflowWrap: "anywhere" }}>
-                  {r.path}
-                </strong>
-                {r.archived && <StateBadge>{t("settings.archived")}</StateBadge>}
-                <Button
-                  size="xs"
-                  variant="default"
+                <ActionIcon
+                  variant="subtle"
                   onClick={() => setEditing(editing === r.path ? null : r.path)}
                   aria-expanded={editing === r.path}
+                  aria-label={t("common.edit")}
+                  title={t("common.edit")}
                 >
-                  {t("common.edit")}
-                </Button>
+                  {editing === r.path ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                </ActionIcon>
+                <FolderGit2 size={18} color="var(--color-text-subtle)" />
+                <Text size="sm" className="setting-row-name setting-row-summary" title={r.path}>
+                  {r.path}
+                </Text>
+                {r.archived && <StateBadge>{t("settings.archived")}</StateBadge>}
               </div>
               {editing === r.path && (
                 // Remounted on (un)archiving, so the form starts from the new revision.
@@ -160,8 +157,8 @@ function NewRepoModal({
         <Stack gap="md">
           <TextInput
             label={t("settings.repoName")}
-            leftSection={<Text size="sm" c="dimmed">{`${workspace}/`}</Text>}
-            leftSectionWidth={workspace.length * 8 + 24}
+            description={t("settings.repositoriesWorkspace", { workspace })}
+            styles={{ description: { overflowWrap: "anywhere" } }}
             value={form.name}
             onChange={(e) => setForm({ ...form, name: e.currentTarget.value })}
             placeholder="demo"
@@ -200,57 +197,22 @@ function NewRepoModal({
   );
 }
 
-type RepoForm = {
-  revision: number;
-  default_branch: string;
-  protected_branches: string[];
-  /** `""` while the field is empty, which cannot be saved. */
-  required_approvals: string | number;
-  auto_land: boolean;
-  hold_while_failing: boolean;
-  /** `""` while the field is empty, which cannot be saved. */
-  review_rounds: string | number;
-  ci_network: boolean;
-  responder: string | null;
-  labels: string[];
-};
-
-const seed = (r: Repository): RepoForm => ({
-  revision: r.revision,
-  default_branch: r.default_branch,
-  protected_branches: r.protected_branches,
-  required_approvals: r.required_approvals,
-  auto_land: r.auto_land,
-  hold_while_failing: r.hold_while_failing,
-  review_rounds: r.review_rounds,
-  ci_network: r.ci_network,
-  responder: r.responder.chosen ? r.responder.member : null,
-  labels: r.labels,
+const seed = (repo: Repository) => ({
+  basic: { default_branch: repo.default_branch, protected_branches: repo.protected_branches },
+  ci: {
+    required_approvals: repo.required_approvals as string | number,
+    auto_land: repo.auto_land,
+    hold_while_failing: repo.hold_while_failing,
+    review_rounds: repo.review_rounds as string | number,
+    ci_network: repo.ci_network,
+    responder: repo.responder.chosen ? repo.responder.member : null,
+  },
+  labels: repo.labels,
+  upstream: seedUpstream(repo),
 });
 
-/** A repository's editor: its basics, its upstream, its CI, and its ticket labels, as tabs. */
+/** A repository's four tabs share one draft and one Save. */
 function RepoEditor({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) {
-  const members = useMembers();
-  const t = useT();
-  const client = useQueryClient();
-  // The form keeps the revision it was filled from, so a stale save is refused (409).
-  const [form, setForm] = useState<RepoForm>(() => seed(repo));
-  const save = useMutation({
-    mutationFn: () =>
-      api.repos.update(repo.path, {
-        ...form,
-        default_branch: form.default_branch.trim(),
-        required_approvals: Number(form.required_approvals),
-        review_rounds: Number(form.review_rounds),
-      }),
-    onSuccess: (r) => setForm(seed(r)),
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.repos() });
-      void client.invalidateQueries({ queryKey: keys.repo(repo.path) });
-      void client.invalidateQueries({ queryKey: keys.ci() });
-    },
-  });
-  const stale = form.revision !== repo.revision;
   if (repo.archived) {
     return (
       <Card p="md" mt="sm" mb="sm" withBorder>
@@ -258,156 +220,308 @@ function RepoEditor({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) {
       </Card>
     );
   }
-  const footer = (
-    <Stack gap="xs" mt="md">
-      {save.isError &&
-        (isApiError(save.error, "conflict") ? (
-          <Refusal>{t("settings.conflict")}</Refusal>
-        ) : (
-          <ErrorMessage error={save.error} />
-        ))}
-      {stale && (
-        <Group gap="xs">
-          <Text size="sm">{t("settings.changedElsewhere")}</Text>
-          <Button size="compact-sm" variant="default" onClick={() => setForm(seed(repo))}>
-            {t("settings.loadLatest")}
-          </Button>
-        </Group>
-      )}
-      {save.isSuccess && !stale && <Notice>{t("settings.saved")}</Notice>}
-      <Group>
-        <Button
-          variant="filled"
-          onClick={() => save.mutate()}
-          disabled={save.isPending || form.required_approvals === "" || form.review_rounds === ""}
-        >
-          {t("common.save")}
-        </Button>
-      </Group>
-    </Stack>
-  );
+  return <EditableRepo repo={repo} tab={tab} />;
+}
+
+function EditableRepo({ repo, tab }: { repo: Repository; tab: "basic" | "ci" }) {
+  const members = useMembers();
+  const t = useT();
+  const client = useQueryClient();
+  const formId = useId();
+  const [baseline, setBaseline] = useState(repo);
+  const [form, setForm] = useState(() => seed(repo));
+  const saved = seed(baseline);
+  const dirty = {
+    basic: JSON.stringify(form.basic) !== JSON.stringify(saved.basic),
+    ci: JSON.stringify(form.ci) !== JSON.stringify(saved.ci),
+    labels: JSON.stringify(form.labels) !== JSON.stringify(saved.labels),
+    upstream: JSON.stringify(form.upstream) !== JSON.stringify(saved.upstream),
+  };
+  const repoDirty = dirty.basic || dirty.ci || dirty.labels;
+  const shown = repo.revision >= baseline.revision ? repo : baseline;
+  const stale = shown.revision !== baseline.revision;
+  function refreshSettings() {
+    void client.invalidateQueries({ queryKey: keys.repos() });
+    void client.invalidateQueries({ queryKey: keys.repo(repo.path) });
+  }
+  const save = useMutation({
+    mutationFn: async () => {
+      let revision = baseline.revision;
+      if (repoDirty) {
+        const applied = await api.repos.update(repo.path, {
+          revision,
+          ...(dirty.basic && { ...form.basic, default_branch: form.basic.default_branch.trim() }),
+          ...(dirty.ci && {
+            ...form.ci,
+            required_approvals: Number(form.ci.required_approvals),
+            review_rounds: Number(form.ci.review_rounds),
+          }),
+          ...(dirty.labels && { labels: form.labels }),
+        });
+        revision = applied.revision;
+        setBaseline(applied);
+        // Preserve the upstream draft if its separate write fails.
+        setForm({ ...seed(applied), upstream: form.upstream });
+      }
+      if (dirty.upstream) {
+        const applied = await api.repos.setUpstream(repo.path, {
+          ...form.upstream,
+          repository: form.upstream.repository.trim(),
+          revision,
+        });
+        setBaseline(applied);
+        setForm(seed(applied));
+      }
+    },
+    onSettled: () => {
+      refreshSettings();
+      void client.invalidateQueries({ queryKey: keys.ci() });
+    },
+  });
+  const remove = useMutation({
+    mutationFn: () => api.repos.deleteUpstream(repo.path, baseline.revision),
+    onSuccess: (applied) => {
+      setBaseline(applied);
+      setForm((current) => ({ ...current, upstream: seedUpstream(applied) }));
+    },
+    onSettled: refreshSettings,
+  });
+  const host =
+    PROVIDERS.find((provider) => provider.name === form.upstream.provider)?.label ??
+    form.upstream.provider;
+  const pending = save.isPending || remove.isPending;
+  const canSave =
+    !pending &&
+    !stale &&
+    (repoDirty || dirty.upstream) &&
+    Boolean(form.basic.default_branch.trim()) &&
+    form.ci.required_approvals !== "" &&
+    form.ci.review_rounds !== "" &&
+    (!dirty.upstream || Boolean(form.upstream.repository.trim()));
+
+  function edit(change: Partial<typeof form>) {
+    save.reset();
+    setForm({ ...form, ...change });
+  }
+  function updateUpstream(upstream: UpstreamForm) {
+    edit({ upstream });
+  }
+  function tabLabel(value: keyof typeof dirty, title: string) {
+    return (
+      <Tabs.Tab
+        value={value}
+        aria-label={dirty[value] ? t("settings.unsavedTab", { tab: title }) : undefined}
+        rightSection={
+          dirty[value] && <StateBadge tone="warning">{t("settings.unsaved")}</StateBadge>
+        }
+      >
+        {title}
+      </Tabs.Tab>
+    );
+  }
+
   return (
-    <Card p="md" mt="sm" mb="sm" withBorder>
-      <Tabs defaultValue={tab}>
-        <Tabs.List>
-          <Tabs.Tab value="basic">{t("settings.tabBasic")}</Tabs.Tab>
-          <Tabs.Tab value="upstream">{t("upstream.title")}</Tabs.Tab>
-          <Tabs.Tab value="ci">{t("settings.tabCi")}</Tabs.Tab>
-          <Tabs.Tab value="labels">{t("ticket.labels")}</Tabs.Tab>
-        </Tabs.List>
-        <Tabs.Panel value="basic" pt="md">
-          <Stack gap="md">
-            <Stack gap={4}>
-              <Text size="sm" fw={500}>
-                {t("repo.cloneUrl")}
-              </Text>
-              <Group gap="xs" wrap="nowrap">
-                <code>{repo.clone_url}</code>
-                <CopyButton value={repo.clone_url} label={t("repo.copyCloneUrl")} />
-              </Group>
-            </Stack>
-            <TextInput
-              label={t("repo.defaultBranch")}
-              description={repo.upstream ? t("upstream.defaultBranchFollows") : undefined}
-              value={form.default_branch}
-              readOnly={repo.upstream !== null}
-              onChange={(e) => setForm({ ...form, default_branch: e.currentTarget.value })}
-            />
-            <TagsInput
-              label={t("repo.protectedBranches")}
-              description={t("settings.protectedHelp")}
-              value={form.protected_branches}
-              onChange={(v) => setForm({ ...form, protected_branches: v })}
-              placeholder={t("settings.addBranch")}
-              clearable
-            />
-          </Stack>
-          {footer}
-          <Stack gap={0} mt="xl">
-            <Header order={4} title={t("settings.archive")} />
-            <ArchiveControl repo={repo} />
-          </Stack>
-        </Tabs.Panel>
-        <Tabs.Panel value="upstream" pt="md">
-          <UpstreamTab repo={repo} />
-        </Tabs.Panel>
-        <Tabs.Panel value="ci" pt="md">
-          <Stack gap="md">
-            <Select
-              label={t("settings.responder")}
-              description={t("settings.responderHelp")}
-              data={[
-                { value: "", label: t("settings.responderAuto") },
-                ...(members.data?.items ?? [])
-                  .filter((m) => m.kind === "agent")
-                  .map((m) => ({ value: m.name, label: m.name })),
-              ]}
-              value={form.responder ?? ""}
-              onChange={(value) => setForm({ ...form, responder: value || null })}
-              allowDeselect={false}
-            />
-            <Switch
-              label={t("settings.ciNetwork")}
-              description={t("settings.ciNetworkHelp")}
-              checked={form.ci_network}
-              onChange={(e) => setForm({ ...form, ci_network: e.currentTarget.checked })}
-            />
-            <NumberInput
-              label={t("repo.requiredApprovals")}
-              description={t(
-                repo.upstream ? "settings.approvalsHelpUpstream" : "settings.approvalsHelp",
-              )}
-              value={form.required_approvals}
-              onChange={(v) => setForm({ ...form, required_approvals: v })}
-              min={0}
-              allowNegative={false}
-              allowDecimal={false}
-            />
-            <Switch
-              label={t("settings.autoLand")}
-              description={
-                repo.upstream
-                  ? t("settings.autoLandHelpUpstream", { host: repo.upstream.host })
-                  : t("settings.autoLandHelp")
-              }
-              checked={form.auto_land}
-              onChange={(e) => setForm({ ...form, auto_land: e.currentTarget.checked })}
-            />
-            <Switch
-              label={t("settings.holdWhileFailing")}
-              description={
-                repo.upstream
-                  ? t("settings.holdWhileFailingHelpUpstream", { host: repo.upstream.host })
-                  : t("settings.holdWhileFailingHelp")
-              }
-              checked={form.hold_while_failing}
-              onChange={(e) => setForm({ ...form, hold_while_failing: e.currentTarget.checked })}
-            />
-            <NumberInput
-              label={t("settings.reviewRounds")}
-              description={t("settings.reviewRoundsHelp")}
-              value={form.review_rounds}
-              onChange={(v) => setForm({ ...form, review_rounds: v })}
-              min={1}
-              max={20}
-              allowNegative={false}
-              allowDecimal={false}
-            />
-          </Stack>
-          {footer}
-        </Tabs.Panel>
-        <Tabs.Panel value="labels" pt="md">
-          <TagsInput
-            label={t("repo.labels")}
-            description={t("settings.labelsHelp")}
-            value={form.labels}
-            onChange={(v) => setForm({ ...form, labels: v })}
-            placeholder={t("settings.addLabel")}
-            clearable
-          />
-          {footer}
-        </Tabs.Panel>
-      </Tabs>
+    <Card
+      p="md"
+      mt="sm"
+      mb="sm"
+      withBorder
+      component="section"
+      aria-label={repo.path}
+      style={{ overflow: "visible" }}
+    >
+      <Stack className="setting-editor-header" gap="xxs">
+        <Header
+          order={4}
+          grow
+          title={repo.path}
+          description={t("settings.saveRepositoryScope")}
+          action={
+            <Button
+              variant="filled"
+              size="xs"
+              type="submit"
+              form={formId}
+              loading={save.isPending}
+              disabled={!canSave}
+            >
+              {t("common.save")}
+            </Button>
+          }
+        />
+        {save.isError &&
+          (isApiError(save.error, "repo_settings_changed") || isApiError(save.error, "conflict") ? (
+            <Refusal>{t("settings.repositorySaveConflict")}</Refusal>
+          ) : isApiError(save.error, "no_account") ? (
+            <Refusal>{t("upstream.noAccount", { host })}</Refusal>
+          ) : isApiError(save.error, "upstream_diverged") ? (
+            <Refusal>
+              {t("upstream.stoppedReason", { branch: form.basic.default_branch, host })}
+            </Refusal>
+          ) : dirty.upstream && !repoDirty ? (
+            <ErrorMessage message={t("upstream.saveFailed")} />
+          ) : (
+            <ErrorMessage error={save.error} />
+          ))}
+        {stale && (
+          <Group gap="xxs">
+            <Text size="sm">{t("settings.changedElsewhere")}</Text>
+            <Button
+              size="compact-sm"
+              variant="default"
+              disabled={pending}
+              onClick={() => {
+                save.reset();
+                remove.reset();
+                setBaseline(shown);
+                setForm(seed(shown));
+              }}
+            >
+              {t("settings.loadLatest")}
+            </Button>
+          </Group>
+        )}
+        {save.isSuccess && !stale && <Notice>{t("settings.saved")}</Notice>}
+      </Stack>
+      <form
+        id={formId}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (canSave) save.mutate();
+        }}
+      >
+        <Box component="fieldset" disabled={pending} p={0} m={0} bd={0} miw={0}>
+          <Tabs defaultValue={tab}>
+            <Tabs.List>
+              {tabLabel("basic", t("settings.tabBasic"))}
+              {tabLabel("upstream", t("upstream.title"))}
+              {tabLabel("ci", t("settings.tabCi"))}
+              {tabLabel("labels", t("ticket.labels"))}
+            </Tabs.List>
+            <Tabs.Panel value="basic" pt="md">
+              <Stack gap="md">
+                <Stack gap={4}>
+                  <Text size="sm">{t("repo.cloneUrl")}</Text>
+                  <Group gap="xs" wrap="nowrap">
+                    <code style={{ overflowWrap: "anywhere", minWidth: 0 }}>{repo.clone_url}</code>
+                    <CopyButton value={repo.clone_url} label={t("repo.copyCloneUrl")} />
+                  </Group>
+                </Stack>
+                <TextInput
+                  label={t("repo.defaultBranch")}
+                  description={shown.upstream ? t("upstream.defaultBranchFollows") : undefined}
+                  value={form.basic.default_branch}
+                  readOnly={shown.upstream !== null}
+                  onChange={(e) =>
+                    edit({ basic: { ...form.basic, default_branch: e.currentTarget.value } })
+                  }
+                />
+                <TagsInput
+                  label={t("repo.protectedBranches")}
+                  description={t("settings.protectedHelp")}
+                  value={form.basic.protected_branches}
+                  onChange={(v) => edit({ basic: { ...form.basic, protected_branches: v } })}
+                  placeholder={t("settings.addBranch")}
+                  clearable
+                />
+              </Stack>
+              <Stack gap={0} mt="xl">
+                <Header order={4} title={t("settings.archive")} />
+                <ArchiveControl repo={shown} />
+              </Stack>
+            </Tabs.Panel>
+            <Tabs.Panel value="upstream" pt="md">
+              <UpstreamTab
+                key={shown.upstream?.url}
+                repo={shown}
+                form={form.upstream}
+                onChange={updateUpstream}
+                onRemove={() => {
+                  save.reset();
+                  remove.mutate();
+                }}
+                removeError={remove.error}
+                removeDisabled={pending || stale}
+                onRefresh={refreshSettings}
+              />
+            </Tabs.Panel>
+            <Tabs.Panel value="ci" pt="md">
+              <Stack gap="md">
+                <MemberSelect
+                  label={t("settings.responder")}
+                  description={t("settings.responderHelp")}
+                  members={(members.data?.items ?? []).filter((member) => member.kind === "agent")}
+                  choice={{ value: "", label: t("settings.responderAuto") }}
+                  value={form.ci.responder ?? ""}
+                  onChange={(value) => edit({ ci: { ...form.ci, responder: value || null } })}
+                  allowDeselect={false}
+                />
+                <Switch
+                  label={t("settings.ciNetwork")}
+                  description={t("settings.ciNetworkHelp")}
+                  checked={form.ci.ci_network}
+                  onChange={(e) =>
+                    edit({ ci: { ...form.ci, ci_network: e.currentTarget.checked } })
+                  }
+                />
+                <NumberInput
+                  label={t("repo.requiredApprovals")}
+                  description={t(
+                    shown.upstream ? "settings.approvalsHelpUpstream" : "settings.approvalsHelp",
+                  )}
+                  value={form.ci.required_approvals}
+                  onChange={(v) => edit({ ci: { ...form.ci, required_approvals: v } })}
+                  min={0}
+                  allowNegative={false}
+                  allowDecimal={false}
+                />
+                <Switch
+                  label={t("settings.autoLand")}
+                  description={
+                    shown.upstream
+                      ? t("settings.autoLandHelpUpstream", { host: shown.upstream.host })
+                      : t("settings.autoLandHelp")
+                  }
+                  checked={form.ci.auto_land}
+                  onChange={(e) => edit({ ci: { ...form.ci, auto_land: e.currentTarget.checked } })}
+                />
+                <Switch
+                  label={t("settings.holdWhileFailing")}
+                  description={
+                    shown.upstream
+                      ? t("settings.holdWhileFailingHelpUpstream", { host: shown.upstream.host })
+                      : t("settings.holdWhileFailingHelp")
+                  }
+                  checked={form.ci.hold_while_failing}
+                  onChange={(e) =>
+                    edit({ ci: { ...form.ci, hold_while_failing: e.currentTarget.checked } })
+                  }
+                />
+                <NumberInput
+                  label={t("settings.reviewRounds")}
+                  description={t("settings.reviewRoundsHelp")}
+                  value={form.ci.review_rounds}
+                  onChange={(v) => edit({ ci: { ...form.ci, review_rounds: v } })}
+                  min={1}
+                  max={20}
+                  allowNegative={false}
+                  allowDecimal={false}
+                />
+              </Stack>
+            </Tabs.Panel>
+            <Tabs.Panel value="labels" pt="md">
+              <TagsInput
+                label={t("repo.labels")}
+                description={t("settings.labelsHelp")}
+                value={form.labels}
+                onChange={(v) => edit({ labels: v })}
+                placeholder={t("settings.addLabel")}
+                clearable
+              />
+            </Tabs.Panel>
+          </Tabs>
+        </Box>
+      </form>
     </Card>
   );
 }
@@ -443,8 +557,10 @@ function ArchiveControl({ repo }: { repo: Repository }) {
       </Text>
       <Group>
         <Button
+          type="button"
           size="xs"
           variant="default"
+          color={repo.archived ? undefined : "danger"}
           loading={change.isPending}
           onClick={() =>
             repo.archived ? change.mutate({ revision: repo.revision, archived: false }) : archive()
