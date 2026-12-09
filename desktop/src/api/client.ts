@@ -311,7 +311,6 @@ export type CliAgentUsage = {
       id: string;
       reset_type: "codex_rate_limits" | "unknown";
       title: string | null;
-      description: string | null;
       expires_at: string | null;
     }[];
   } | null;

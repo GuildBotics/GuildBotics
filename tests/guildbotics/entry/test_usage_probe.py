@@ -121,6 +121,7 @@ def test_codex_usage_is_read_from_the_app_server(vm: LoginVm) -> None:
                     "status": "available",
                     "expiresAt": 2_000_000_000,
                     "title": " Plan credit ",
+                    "description": "Sample",
                 }
             ],
         },
@@ -163,7 +164,6 @@ def test_codex_usage_is_read_from_the_app_server(vm: LoginVm) -> None:
                     "id": "credit-1",
                     "reset_type": "codex_rate_limits",
                     "title": "Plan credit",
-                    "description": None,
                     "expires_at": "2033-05-18T03:33:20+00:00",
                 }
             ],

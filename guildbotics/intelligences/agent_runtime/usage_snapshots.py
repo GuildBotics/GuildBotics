@@ -40,7 +40,6 @@ class RateLimitResetCredit:
     id: str
     reset_type: Literal["codex_rate_limits", "unknown"]
     title: str | None
-    description: str | None
     expires_at: str | None
 
 
@@ -142,16 +141,12 @@ def _parse_reset_credit(raw: Any) -> RateLimitResetCredit | None:
         except OverflowError, OSError, ValueError:
             return None
     title = raw.get("title")
-    description = raw.get("description")
     return RateLimitResetCredit(
         id=credit_id,
         reset_type="codex_rate_limits"
         if raw.get("resetType") == "codexRateLimits"
         else "unknown",
         title=(title.strip() or None) if isinstance(title, str) else None,
-        description=(description.strip() or None)
-        if isinstance(description, str)
-        else None,
         expires_at=expires_at,
     )
 

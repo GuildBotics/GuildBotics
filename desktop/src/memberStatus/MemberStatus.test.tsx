@@ -220,6 +220,8 @@ describe("member status", () => {
     await userEvent.keyboard("{Enter}");
     const details = document.getElementById(member.getAttribute("aria-controls")!)!;
     expect(within(details).getByText(longModel, { exact: false })).toBeVisible();
+    // The row above already names the member.
+    expect(within(details).queryByText("aiko")).toBeNull();
     expect(within(details).getByRole("link", { name: "!7 Working on usage" })).toBeVisible();
     expect(within(assigned).getByRole("link", { name: "2 more tickets" })).toHaveAttribute(
       "href",
@@ -295,21 +297,18 @@ describe("member status", () => {
             id: "first",
             reset_type: "codex_rate_limits",
             title: "Plan credit",
-            description: "Granted with the plan",
             expires_at: "2026-12-02T13:00:00Z",
           },
           {
             id: "second",
             reset_type: "codex_rate_limits",
             title: null,
-            description: null,
             expires_at: "2027-01-10T13:00:00Z",
           },
           {
             id: "third",
             reset_type: "unknown",
             title: null,
-            description: null,
             expires_at: null,
           },
         ],
@@ -329,16 +328,13 @@ describe("member status", () => {
     const items = screen.getAllByRole("listitem");
     const [early, later, noExpiry] = items;
     expect(items).toHaveLength(3);
-    expect(early).toHaveTextContent("Plan creditGranted with the planExpires");
+    expect(early).toHaveTextContent(/^Expires .+ · Plan credit$/);
     expect(early.querySelector("time")).toHaveAttribute("datetime", "2026-12-02T13:00:00Z");
-    expect(later).toHaveTextContent("Codex usage limit resetExpires");
+    expect(later).toHaveTextContent(/^Expires .+ · Codex usage limit reset$/);
     expect(later.querySelector("time")).toHaveAttribute("datetime", "2027-01-10T13:00:00Z");
-    expect(noExpiry).toHaveTextContent("Usage limit resetNo expiration");
+    expect(noExpiry).toHaveTextContent("No expiration · Usage limit reset");
     expect(screen.getByText("1 more")).toBeVisible();
     expect(early.className).toBe(later.className);
-    expect(early.querySelector("time")?.parentElement?.className).toBe(
-      later.querySelector("time")?.parentElement?.className,
-    );
     expect(screen.queryByRole("button", { name: /reset|redeem/i })).toBeNull();
   });
 
