@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
+import { captureRepositoryScreen } from "./repository-screenshot";
 import { test } from "./stack-context";
 
 const repository = "acme/demo";
@@ -12,7 +13,7 @@ const pageOf = (items: unknown[]) => ({ items, next_cursor: null });
 
 async function fixture(
   page: Page,
-  { withFilters = false, dense = false, withContext = false } = {},
+  { withFilters = false, dense = false, withContext = false, withLinks = false } = {},
 ) {
   const origin = new URL(page.url()).origin;
   const ticket = {
@@ -20,7 +21,9 @@ async function fixture(
     repository,
     key: "1",
     title: "検索結果の件数と絞り込みをリストの上に表示する",
-    body: "結果を絞り込んだときも、一致した項目の件数を確認できるようにします。",
+    body: withLinks
+      ? "結果を絞り込んだときの表示を、[画面の仕様](https://example.com/spec)にまとめました。"
+      : "結果を絞り込んだときも、一致した項目の件数を確認できるようにします。",
     state: "open",
     state_reason: null,
     author: "demo-owner",
@@ -159,8 +162,26 @@ async function fixture(
     ],
     ["/admin/diagnostics", {}],
     [`/repos/${repository}`, { ...repo, labels }],
-    [`/repos/${repository}/tickets/1`, { ...ticket, children: relations, labels }],
-    [`/repos/${repository}/tickets/1/comments`, pageOf([])],
+    [
+      `/repos/${repository}/tickets/1`,
+      { ...ticket, children: relations, labels, blocked_by: withLinks ? [second] : [] },
+    ],
+    [
+      `/repos/${repository}/tickets/1/comments`,
+      pageOf(
+        withLinks
+          ? [
+              {
+                id: "cmt_example",
+                author: "demo-agent",
+                body: `更新した[確認結果](https://example.com/results)です。関連するチケットは <a href="${repoPage}/tickets/2" data-branvil-kind="ticket" data-branvil-state="open">#2</a> と <a href="${repoPage}/tickets/4" data-branvil-kind="ticket" data-branvil-state="closed">#4</a> です。`,
+                created_at: at,
+                reactions: [],
+              },
+            ]
+          : [],
+      ),
+    ],
     [`/repos/${repository}/tickets/1/pulls`, pageOf(linkedPulls)],
     [
       `/repos/${repository}/pulls/3`,
@@ -261,6 +282,55 @@ async function screenshot(page: Page, name: string, width: number, ready?: () =>
 }
 
 for (const width of [1440, 1024]) {
+  test(`distinguishes text links from ticket references at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1100 });
+    await fixture(page, { withLinks: true });
+    await page.goto(repoPage + "/tickets/1");
+
+    const bodyLink = page.getByRole("link", { name: "画面の仕様" });
+    const comment = page.locator("#cmt_example");
+    const commentLink = comment.getByRole("link", { name: "確認結果" });
+    const timestamp = comment.locator('a[href$="#cmt_example"]');
+    const openReference = comment.getByRole("link", { name: /^#2,/ });
+    const closedReference = comment.getByRole("link", { name: /^#4,/ });
+    const relation = page.getByRole("link", { name: /#2 該当する項目がないとき/ });
+    const row = page.getByRole("link", { name: /!3 検索結果の件数を表示する/ });
+    await expect(row).toBeVisible();
+    await expect(closedReference).toBeVisible();
+
+    const phase = process.env.GUILDBOTICS_SCREENSHOT_PHASE;
+    if (phase) await captureRepositoryScreen(page, `ticket-links-${phase}`, width);
+
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+      await page.mouse.move(0, 0);
+      await expect(commentLink).toHaveCSS("text-decoration-line", "underline");
+      await expect(bodyLink).toHaveCSS("text-decoration-line", "underline");
+      await expect(timestamp).toHaveCSS("text-decoration-line", "underline");
+      await expect(relation).toHaveCSS("text-decoration-line", "underline");
+      await expect(row).toHaveCSS("text-decoration-line", "none");
+      const rowBackground = await row.evaluate((link) => getComputedStyle(link).backgroundColor);
+      await row.hover();
+      await expect(row).toHaveCSS("text-decoration-line", "none");
+      await expect(row).not.toHaveCSS("background-color", rowBackground);
+
+      const icons = [];
+      for (const reference of [openReference, closedReference]) {
+        const icon = await reference.evaluate(
+          (link) => getComputedStyle(link, "::before").maskImage,
+        );
+        expect(icon).not.toBe("none");
+        icons.push(icon);
+        await expect(reference).toHaveCSS("text-decoration-line", "none");
+        await reference.hover();
+        await expect(reference).toHaveCSS("text-decoration-line", "underline");
+      }
+      expect(new Set(icons).size).toBe(2);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    }
+  });
+
   test(`distinguishes task-flow context at ${width}px`, async ({ page }) => {
     const before = process.env.GUILDBOTICS_SCREENSHOT_PHASE === "before";
     await page.setViewportSize({ width, height: 1100 });

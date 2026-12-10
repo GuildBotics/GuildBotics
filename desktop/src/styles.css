@@ -726,12 +726,8 @@ a.reference-badge:hover .mantine-Badge-label {
   background: var(--color-bg-hover);
 }
 
-.list :where(a:not(.list-row)) {
+:where(:root[data-screen="repository"], .list) a {
   color: var(--color-link);
-  text-decoration: none;
-}
-
-.list :where(a:not(.list-row)):hover {
   text-decoration: underline;
 }
 
@@ -2803,22 +2799,6 @@ pre {
 
 /* Repository screen layouts */
 :where(:root[data-screen="repository"]) {
-  /* Branvil-specific layout; shared tokens and components come from @guildbotics/ui. */ /* Plain links read as Mantine's anchors; navigation links set their own look. */
-  a {
-    color: var(--color-link);
-    text-decoration: none;
-  }
-
-  a:hover {
-    text-decoration: underline;
-  }
-
-  .nav-item:hover,
-  .list-row:hover,
-  .card .key:hover {
-    text-decoration: none;
-  }
-
   /* A page that fills the height instead of scrolling (the board). */
   .workspace-fill {
     display: flex;
@@ -2991,7 +2971,8 @@ pre {
   }
 
   /* The service supplies the kind and state; SVG masks are GUI-owned icons. */
-  .markdown a[data-branvil-kind] {
+  .markdown a[data-branvil-kind]:not(:hover) {
+    text-decoration: none;
   }
 
   .markdown a[data-branvil-kind]::before {
