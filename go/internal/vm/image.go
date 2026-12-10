@@ -321,8 +321,9 @@ func (r *Runtime) LoadImage(ctx context.Context, path string, tags []string) ([]
 }
 
 // loadHeld loads as LoadImage does, under imageLock, which the caller
-// holds, and registers each reference it loads under the references it is
-// yet to be held under.
+// holds, and registers each reference the first image loads under the
+// references it is yet to be held under: extra tags go on the first image
+// only.
 func (r *Runtime) loadHeld(ctx context.Context, path string, tags []string) ([]LoadedImage, error) {
 	loadFailed := func(err error) error { return failure("load_failed", err, "path", path) }
 	handles, err := msb.Image.Load(ctx, path, tags...)
@@ -336,8 +337,15 @@ func (r *Runtime) loadHeld(ctx context.Context, path string, tags []string) ([]L
 	if err != nil {
 		return nil, loadFailed(err)
 	}
+	manifests := map[string]string{}
+	for _, image := range held {
+		manifests[image.Reference()] = image.ManifestDigest()
+	}
 	var extra []string
 	for _, handle := range handles {
+		if manifests[handle.Reference()] != manifests[handles[0].Reference()] {
+			continue
+		}
 		more, err := unregistered(ctx, handle.Reference(), held)
 		if err != nil {
 			return nil, loadFailed(err)
