@@ -17,3 +17,5 @@ en:
   services_stopped: "The services stopped."
   teardown_timeout: "The server did not terminate after cancelling its work."
   hub_operation_failed: "Hub operation failed: %{reason}"
+  invalid_port: "%{variable} must name a TCP port, not %{value}."
+  auth_records_unreadable: "The server's credential records in %{path} cannot be read: %{reason}. Restore the file, or delete it: the server then starts with a new owner token, and every session and app token ends."

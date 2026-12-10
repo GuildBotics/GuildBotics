@@ -1,0 +1,254 @@
+package base
+
+import (
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+)
+
+// Names of the host's own files are checked as the Python version checks
+// them (guildbotics/utils/safe_paths.py): spelled without "..", and reached
+// without following a link at any component. Paths come in absolute, or
+// starting at ~: the entry resolves a relative one against its working
+// directory before passing it down.
+
+// PathProblemKind is why a host path is not used.
+type PathProblemKind int
+
+const (
+	// PathInvalid is not a plain absolute name: it climbs with "..", holds
+	// a NUL, or is relative.
+	PathInvalid PathProblemKind = iota + 1
+	// PathLink has a component that is a link.
+	PathLink
+	// PathMissing does not exist, where it has to.
+	PathMissing
+	// PathUnavailable has a component that cannot be inspected, or is not a
+	// directory.
+	PathUnavailable
+)
+
+// PathProblem is why the host path Path is not used.
+type PathProblem struct {
+	Kind PathProblemKind
+	Path string
+	Err  error // what made it unavailable
+}
+
+func (p *PathProblem) Error() string {
+	switch p.Kind {
+	case PathInvalid:
+		return p.Path + " is not a valid path"
+	case PathLink:
+		return p.Path + " passes through a link"
+	case PathMissing:
+		return p.Path + " does not exist"
+	}
+	return p.Path + " cannot be inspected: " + p.Err.Error()
+}
+
+func (p *PathProblem) Unwrap() error { return p.Err }
+
+func unavailable(path string, err error) *PathProblem {
+	return &PathProblem{Kind: PathUnavailable, Path: path, Err: err}
+}
+
+// errRelative refuses a relative path where only the entry knows the
+// working directory it is relative to.
+var errRelative = errors.New("not an absolute path")
+
+// errNotRegular refuses what is not a regular file.
+var errNotRegular = errors.New("expected a regular file")
+
+func isSeparator(c rune) bool { return os.IsPathSeparator(uint8(c)) && c < 0x80 }
+
+// components are the names of path after its volume and root.
+func components(path string) []string {
+	return strings.FieldsFunc(path[len(filepath.VolumeName(path)):], isSeparator)
+}
+
+// ExpandHome expands a leading ~ to home; a path without one, or an empty
+// home, leaves the path as it is.
+func ExpandHome(path, home string) string {
+	if home == "" {
+		return path
+	}
+	if path == "~" {
+		return home
+	}
+	if len(path) > 1 && path[0] == '~' && isSeparator(rune(path[1])) {
+		// Not filepath.Join: it would resolve a "..", which callers refuse.
+		return strings.TrimRightFunc(home, isSeparator) + string(filepath.Separator) + path[2:]
+	}
+	return path
+}
+
+// NormalizePath expands ~ to home and spells the name plainly, without
+// touching the file system. The links the OS itself puts at the top (/tmp,
+// /var, /etc on macOS) are spelled as what they name.
+func NormalizePath(path, home string) (string, error) {
+	expanded := ExpandHome(path, home)
+	if strings.IndexByte(expanded, 0) >= 0 || !filepath.IsAbs(expanded) {
+		return "", &PathProblem{Kind: PathInvalid, Path: expanded}
+	}
+	for _, name := range components(expanded) {
+		if name == ".." {
+			return "", &PathProblem{Kind: PathInvalid, Path: expanded}
+		}
+	}
+	plain := filepath.Clean(expanded)
+	if runtime.GOOS == "darwin" {
+		for _, alias := range []string{"/tmp", "/var", "/etc"} {
+			if plain == alias || strings.HasPrefix(plain, alias+"/") {
+				return "/private" + plain, nil
+			}
+		}
+	}
+	return plain, nil
+}
+
+// rootOf is the volume and root a normalized path starts at.
+func rootOf(path string) string {
+	return filepath.VolumeName(path) + string(filepath.Separator)
+}
+
+// HostDirectory is the normalized name of a directory whose every
+// component opens as a directory without following a link. With missing,
+// the name may end in components that do not exist yet.
+func HostDirectory(path string, missing bool) (string, error) {
+	path, err := NormalizePath(path, "")
+	if err != nil {
+		return "", err
+	}
+	checked := rootOf(path)
+	for i, name := range append([]string{""}, components(path)...) {
+		if i > 0 {
+			checked = filepath.Join(checked, name)
+		}
+		info, err := os.Lstat(checked)
+		switch {
+		case errors.Is(err, fs.ErrNotExist) && missing:
+			return path, nil
+		case errors.Is(err, fs.ErrNotExist):
+			return "", &PathProblem{Kind: PathMissing, Path: path}
+		case err != nil:
+			return "", unavailable(path, err)
+		case info.Mode()&fs.ModeSymlink != 0:
+			return "", &PathProblem{Kind: PathLink, Path: path}
+		case !info.IsDir():
+			return "", unavailable(path, syscall.ENOTDIR)
+		}
+		// Opening it refuses one its owner cannot read, as the Python
+		// version does.
+		if err := probeDirectory(checked); err != nil {
+			return "", unavailable(path, err)
+		}
+	}
+	return path, nil
+}
+
+// Dir is an open directory, reached without following links, under which
+// names are opened without following a link at their last component either.
+type Dir struct {
+	file *os.File
+	path string
+}
+
+// Path is the name the directory was reached by.
+func (d *Dir) Path() string { return d.path }
+
+// File is the open directory, to lock or read.
+func (d *Dir) File() *os.File { return d.file }
+
+// Close closes the directory.
+func (d *Dir) Close() error { return d.file.Close() }
+
+// child is the name of an entry of d, which must be a single plain name.
+func (d *Dir) child(op, name string) (string, error) {
+	path := filepath.Join(d.path, name)
+	if name == "" || name == "." || name == ".." || strings.ContainsFunc(name, isSeparator) ||
+		strings.IndexByte(name, 0) >= 0 {
+		return "", &fs.PathError{Op: op, Path: path, Err: fs.ErrInvalid}
+	}
+	return path, nil
+}
+
+// OpenHostDirectory reaches, or with create makes, a directory through held
+// parents, opening none of its components through a link.
+func OpenHostDirectory(path string, create bool) (*Dir, error) {
+	path, err := NormalizePath(path, "")
+	if err != nil {
+		return nil, err
+	}
+	dir, err := openRoot(rootOf(path))
+	if err != nil {
+		return nil, unavailable(path, err)
+	}
+	for _, name := range components(path) {
+		if create {
+			if err := dir.Mkdir(name, 0o777); err != nil && !errors.Is(err, fs.ErrExist) {
+				_ = dir.Close()
+				return nil, unavailable(path, err)
+			}
+		}
+		next, err := dir.OpenDir(name)
+		_ = dir.Close()
+		if err != nil {
+			return nil, unavailable(path, err)
+		}
+		dir = next
+	}
+	return dir, nil
+}
+
+// ReadHostFileIfPresent reads a regular host file without following a link
+// at its name or any parent; false when it or a parent does not exist.
+func ReadHostFileIfPresent(path string) ([]byte, bool, error) {
+	path, err := NormalizePath(path, "")
+	if err != nil {
+		return nil, false, err
+	}
+	parent, name := filepath.Dir(path), filepath.Base(path)
+	if parent == path {
+		return nil, false, &PathProblem{Kind: PathInvalid, Path: path}
+	}
+	dir, err := OpenHostDirectory(parent, false)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer dir.Close()
+	mode, err := dir.Lstat(name)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, false, nil
+	case err != nil:
+		return nil, false, unavailable(path, err)
+	case mode&fs.ModeSymlink != 0:
+		return nil, false, &PathProblem{Kind: PathLink, Path: path}
+	case !mode.IsRegular():
+		return nil, false, unavailable(path, errNotRegular)
+	}
+	file, err := dir.OpenFile(name, os.O_RDONLY|readFlags, 0)
+	if err != nil {
+		return nil, false, unavailable(path, err)
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err != nil {
+		return nil, false, unavailable(path, err)
+	} else if !info.Mode().IsRegular() {
+		return nil, false, unavailable(path, errNotRegular)
+	}
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return nil, false, unavailable(path, err)
+	}
+	return data, true, nil
+}

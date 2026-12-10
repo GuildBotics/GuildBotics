@@ -1,0 +1,141 @@
+package vm
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"guildbotics/go/internal/base"
+
+	msb "github.com/superradcompany/microsandbox/sdk/go"
+)
+
+// staleAfter is the age past which what a microVM leaves is taken for a
+// leftover of one that no process removed.
+const staleAfter = 10 * time.Minute
+
+// ownName is whether name is one Start gives a microVM: the prefix and
+// twelve hex digits.
+func ownName(name string) bool {
+	id, ok := strings.CutPrefix(name, "guildbotics-")
+	return ok && len(id) == 12 && strings.Trim(id, "0123456789abcdefABCDEF") == ""
+}
+
+// ownDisk is whether name is one of a microVM's named disks.
+func ownDisk(name string) bool {
+	at := strings.LastIndexByte(name, '-')
+	if at < 0 {
+		return false
+	}
+	_, err := strconv.ParseUint(name[at+1:], 10, 32)
+	return err == nil && ownName(name[:at])
+}
+
+// removeStaleClones removes from dir the clones of the snapshot's disk that
+// microVMs not live left, older than staleAfter.
+func removeStaleClones(dir string, live func(name string) bool, now time.Time, log *slog.Logger) {
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Warn("the clones of the snapshot's disk could not be listed", "error", err)
+	}
+	for _, entry := range entries {
+		name, ok := strings.CutSuffix(entry.Name(), ".raw")
+		if !ok || !ownName(name) || live(name) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() || now.Sub(info.ModTime()) < staleAfter {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Warn("a leftover clone could not be removed", "path", entry.Name(), "error", err)
+		}
+	}
+}
+
+// storedVolume is a named volume as the runtime lists it.
+type storedVolume struct {
+	name    string
+	disk    bool
+	created time.Time
+}
+
+// volumeStore lists and removes the runtime's named volumes.
+type volumeStore struct {
+	list   func(context.Context) ([]storedVolume, error)
+	remove func(ctx context.Context, name string) error
+}
+
+// sdkVolumes are the volumes of the runtime the SDK is bound to.
+var sdkVolumes = volumeStore{
+	list: func(ctx context.Context) ([]storedVolume, error) {
+		handles, err := msb.ListVolumes(ctx)
+		volumes := make([]storedVolume, 0, len(handles))
+		for _, h := range handles {
+			volumes = append(volumes, storedVolume{h.Name(), h.Kind() == msb.VolumeKindDisk, h.CreatedAt()})
+		}
+		return volumes, err
+	},
+	remove: msb.RemoveVolume,
+}
+
+// removeStaleDisks removes the microVMs' disks older than staleAfter, which
+// no process removed, then the name locks of microVMs' disks that are gone.
+func removeStaleDisks(ctx context.Context, store volumeStore, volumes string, now time.Time, log *slog.Logger) {
+	stored, err := store.list(ctx)
+	if err != nil {
+		log.Warn("the runtime's volumes could not be listed", "error", err)
+	}
+	for _, volume := range stored {
+		if !volume.disk || !ownDisk(volume.name) || volume.created.IsZero() || now.Sub(volume.created) < staleAfter {
+			continue
+		}
+		if err := store.remove(ctx, volume.name); err != nil && !gone(err) {
+			log.Warn("a leftover disk could not be removed", "volume", volume.name, "error", err)
+		}
+	}
+	locks, err := os.ReadDir(filepath.Join(volumes, ".locks"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Warn("the volumes' name locks could not be listed", "error", err)
+	}
+	for _, lock := range locks {
+		name, ok := strings.CutSuffix(lock.Name(), ".lock")
+		if !ok || !ownDisk(name) {
+			continue
+		}
+		if err := removeVolumeLock(volumes, name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Warn("a volume's name lock could not be removed", "volume", name, "error", err)
+		}
+	}
+}
+
+// removeVolumeLock removes the runtime's name lock of the volume name,
+// which is never used again: only while holding it, so no one creates the
+// volume meanwhile, and only when no storage of the volume remains.
+func removeVolumeLock(volumes, name string) error {
+	path := filepath.Join(volumes, ".locks", name+".lock")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	held, err := base.TryLockWholeFile(file, false)
+	if held == nil {
+		file.Close()
+		return err
+	}
+	defer held.Release()
+	if _, err := os.Lstat(filepath.Join(volumes, name)); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return os.Remove(path)
+}

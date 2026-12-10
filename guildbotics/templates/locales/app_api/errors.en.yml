@@ -90,3 +90,6 @@ en:
   command_input_file_invalid: "The selected upload is unavailable or invalid. Upload the file again."
   command_run_file_missing: "This file is unavailable. Wait for the run to finish; files expire after seven days and downloads accept regular files up to 64 MB."
   command_run_file_too_large: "The file exceeds the 64 MB download limit."
+  run_field_unsupported: "This server does not accept %{field} in a command run. Run the command without it."
+  command_writes_unsupported: "Command '%{command}' can change files, and this server runs only commands that change nothing."
+  host_call_unsupported: "This server does not answer a command's calls to the host."

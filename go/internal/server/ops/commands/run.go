@@ -1,0 +1,404 @@
+// Package commands runs a command a person asks for: which member runs it,
+// which file it is and what it may do, where it works, and its run in an
+// isolated environment of its own, as gb-server's commands.rs does.
+package commands
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/host"
+	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/records"
+	"guildbotics/go/internal/vm"
+	"guildbotics/go/internal/wire"
+)
+
+// Runner runs commands in isolated environments.
+type Runner struct {
+	// Guest is what a command's guest entry runs in; it is asked for on
+	// every run, so it may open the microVM runtime on the first.
+	Guest func(ctx context.Context) (environment.Guest, error)
+	// Drain, when set, waits for the microVMs still booting or running once
+	// the server's work has ended.
+	Drain func(ctx context.Context)
+	// Package is the Python package: the bundled templates, and the code the
+	// guest runs.
+	Package string
+	// Home is the person's home directory, which ~ in a working directory
+	// names.
+	Home string
+	// HostLocale is the host's UI language as gettext names it ("" when it
+	// names none) and its IANA time zone, which every run is told afresh.
+	HostLocale func(ctx context.Context) (language, timeZone string)
+}
+
+// Setting is where the server runs a command: the machine's data, the
+// members' identities, the selected workspace, and this run of the server.
+type Setting struct {
+	Data, IdentityRoot, Workspace, InstanceID string
+	Log                                       *slog.Logger
+}
+
+// Refusal is how a run is answered when it does not succeed: its status
+// and code, and its message, which is Reason when set, else the sentence of
+// Key (app_api.errors.<Code> when empty) with Params.
+type Refusal struct {
+	Status  int
+	Code    string
+	Key     string
+	Params  []string
+	Reason  string
+	Context map[string]any
+}
+
+// Ran is what a run that succeeded answers.
+type Ran struct {
+	TraceID string
+	Output  string
+}
+
+// Started is a run whose member, file and working directory are settled,
+// ready to run.
+type Started struct {
+	runner   *Runner
+	setting  Setting
+	language string
+	roots    roots
+	team     team
+	command  environment.Command
+	trace    observability.Trace
+}
+
+func refused(status int, code string) *Refusal { return &Refusal{Status: status, Code: code} }
+
+// commandError is a run that failed as a command, said in reason.
+func commandError(reason string, context map[string]any) *Refusal {
+	return &Refusal{Status: 400, Code: "command_error", Reason: reason, Context: context}
+}
+
+// Defect is a failure the caller is not told the words of: they are
+// logged, and the caller is told only its type.
+func Defect(log *slog.Logger, what error, errorType string) *Refusal {
+	log.Error("cannot run the command", "error", what.Error())
+	return &Refusal{Status: 500, Code: "internal_error", Reason: "An unexpected app API error occurred.",
+		Context: map[string]any{"error_type": errorType}}
+}
+
+// Start settles what request runs in the setting, for a caller who reads
+// language: the request's own checks, the workspace, the member, the
+// command's file and access, and its working directory.
+func (r *Runner) Start(s Setting, request protocol.RunRequest, language string) (*Started, *Refusal) {
+	if request.Cwd != nil && request.ClientCwd != nil || request.Command == "" ||
+		request.Upload != nil && (request.ClientCwd == nil || request.Preflight) ||
+		(request.ExpectedCommandFileID != nil) != (request.ExpectedCommandFileRevision != nil) {
+		return nil, refused(422, "validation_error")
+	}
+	if field := laterField(request); field != "" {
+		return nil, &Refusal{Status: 422, Code: "validation_error", Key: "app_api.errors.run_field_unsupported", Params: []string{"field", field}}
+	}
+	if request.ExpectedWorkspace != nil {
+		identity, found, err := records.ReadWorkspaceIdentity(s.Workspace)
+		if s.Workspace == "" || err != nil || !found || identity.WorkspaceID != *request.ExpectedWorkspace {
+			return nil, refused(409, "command_workspace_changed")
+		}
+	}
+	if s.Workspace == "" {
+		return nil, &Refusal{Status: 400, Code: "config_not_found", Context: map[string]any{"path": ""}}
+	}
+	config := filepath.Join(s.Workspace, ".guildbotics", "config")
+	project := filepath.Join(config, "team", "project.yml")
+	if info, err := os.Stat(project); err != nil || !info.Mode().IsRegular() {
+		return nil, &Refusal{Status: 400, Code: "config_not_found", Context: map[string]any{"path": project}}
+	}
+	t, err := loadTeam(config, s.IdentityRoot)
+	if err != nil {
+		// A broken file is the person's to fix.
+		if file, ok := errors.AsType[*configError](err); ok {
+			return nil, &Refusal{Status: 400, Code: "member_config_invalid", Reason: file.Error(), Context: map[string]any{"path": file.Path}}
+		}
+		return nil, Defect(s.Log, err, "ValueError")
+	}
+	person, refusal := t.person(request.Person)
+	if refusal != nil {
+		return nil, refusal
+	}
+	if person.PersonType == "human" {
+		return nil, &Refusal{Status: 400, Code: "human_subject", Reason: base.T(language, "cli.member.human_subject")}
+	}
+	roots := roots{config: config, templates: filepath.Join(r.Package, "templates")}
+	path, unresolved := roots.resolve(request.Command, t.Language, person.PersonID)
+	// Where the run works is settled once its member and file are known.
+	cwd := filepath.Join(s.Data, "run", "empty")
+	if request.Cwd != nil {
+		if cwd, refusal = workingDirectory(*request.Cwd, r.Home, language); refusal != nil {
+			return nil, refusal
+		}
+	}
+	if unresolved != nil {
+		return nil, commandError(unresolved.Error(), nil)
+	}
+	access, err := access(path)
+	if err != nil {
+		return nil, commandError(err.Error(), nil)
+	}
+	// A run that writes works in a copy of its directory, and takes the
+	// one place of such runs: this server does not run those yet.
+	if !access.ReadOnly {
+		return nil, commandError(base.T(language, "app_api.errors.command_writes_unsupported", "command", request.Command), nil)
+	}
+	traceID := observability.NewTraceID()
+	attributes, err := json.Marshal(struct {
+		Entry    string `json:"run.entry"`
+		Instance string `json:"server.instance_id"`
+	}{"command", s.InstanceID})
+	if err != nil {
+		return nil, Defect(s.Log, err, "RuntimeError")
+	}
+	return &Started{
+		runner: r, setting: s, language: language, roots: roots, team: t,
+		command: environment.Command{
+			Workspace: s.Workspace, ConfigDir: config, Name: request.Command, Path: path,
+			Args: request.Args, Cwd: cwd, Pipe: request.Message, Access: access,
+			PersonID: person.PersonID, RunID: traceID, TraceID: traceID,
+			WorkKind: "manual", WorkIdentity: traceID,
+			LogLevel: "INFO", MemoryMiB: 4096, CPUs: 2,
+		},
+		trace: observability.Trace{Workspace: s.Workspace, ID: traceID, Source: "manual", Attributes: attributes, Log: s.Log},
+	}, nil
+}
+
+// Run runs the command until it ends or ctx is cancelled, its start and
+// end recorded in its trace.
+func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
+	c := s.command
+	var answer *Refusal
+	var output string
+	s.trace.RunCommand(c.Name, c.PersonID, func() *observability.Failed {
+		reply, err := s.run(ctx)
+		traced := map[string]any{"trace_id": c.TraceID}
+		switch {
+		case ctx.Err() != nil:
+			answer = &Refusal{Status: 503, Code: "command_cancelled", Context: traced}
+			return &observability.Failed{ErrorType: "CancelledError", Code: "cancelled"}
+		case err != nil:
+			message, told := "", false
+			if failure, ok := errors.AsType[*vm.Failure](err); ok && !failure.Runtime {
+				message, told = failure.Text(s.language), true
+			} else if failure, ok := errors.AsType[commandFailure](err); ok {
+				message, told = failure.Error(), true
+			}
+			if told {
+				answer = commandError(message, traced)
+				return &observability.Failed{ErrorType: "CommandError", Message: &message}
+			}
+			// The runtime's own failure, or another, is a defect.
+			answer = Defect(s.setting.Log, err, "AgentRuntimeError")
+			return &observability.Failed{ErrorType: "AgentRuntimeError"}
+		}
+		s.trace.Output(c.Name, c.PersonID, reply.TextOutput)
+		if reply.Failure != nil {
+			failed, told := failedInEnvironment(*reply.Failure)
+			if told {
+				answer = commandError(reply.Failure.Message, traced)
+			} else {
+				answer = Defect(s.setting.Log, fmt.Errorf("%s: %s", reply.Failure.Type, reply.Failure.Message), failed.ErrorType)
+			}
+			return failed
+		}
+		output = reply.TextOutput
+		return nil
+	})
+	if answer != nil {
+		return Ran{}, answer
+	}
+	return Ran{TraceID: c.TraceID, Output: output}, nil
+}
+
+// commandFailure is a failure to prepare the command's run that the person
+// who ran it is told, such as a file of the configuration it cannot read.
+type commandFailure struct{ error }
+
+// run runs the command in its guest, through a host window that refuses
+// every call: no command this server runs makes one yet.
+func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
+	c := s.command
+	resolved, err := resolvedGuest(s.roots, s.setting, s.team, c.PersonID, c.Name, c.Path, s.runner.Package)
+	if err != nil {
+		return wire.CommandReplyJson{}, commandFailure{err}
+	}
+	c.Resolved = resolved
+	guest, err := s.runner.Guest(ctx)
+	if err != nil {
+		return wire.CommandReplyJson{}, err
+	}
+	unsupported := base.T(s.language, "app_api.errors.host_call_unsupported")
+	window, err := host.OpenWindow(func(context.Context, string, jsontext.Value) (any, *host.CallError) {
+		return nil, host.Refused(unsupported)
+	})
+	if err != nil {
+		return wire.CommandReplyJson{}, err
+	}
+	defer window.Close()
+	c.Window = window.Guest()
+	c.Language, c.TimeZone = s.runner.HostLocale(ctx)
+	c.Stop = vm.Stop{Cancelled: ctx.Done()}
+	return environment.Run(ctx, guest, environment.Host{Data: s.setting.Data, Package: s.runner.Package, IdentityRoot: s.setting.IdentityRoot}, c)
+}
+
+// failedInEnvironment is a command's failure as the guest entry said: its
+// own failure or an AI CLI tool's, which the caller is told, or another
+// error of its code, which it is not. The tool's failure counts only as the
+// tool reported it in full.
+func failedInEnvironment(failure wire.CommandReplyJsonFailure) (*observability.Failed, bool) {
+	var tool *wire.CliAgentExecutionResultJson
+	if failure.CliAgentResult != nil {
+		if data, err := json.Marshal(failure.CliAgentResult); err == nil {
+			var result wire.CliAgentExecutionResultJson
+			if wire.Read(data, &result) == nil {
+				tool = &result
+			}
+		}
+	}
+	failed := &observability.Failed{ErrorType: failure.Type}
+	if failure.Command {
+		failed.ErrorType = "CommandError"
+	}
+	if tool != nil && tool.ErrorCategory == "authentication" {
+		failed.Code = "cli_agent_authentication"
+	}
+	told := failure.Command || tool != nil && failure.Type == "CliAgentExecutionError"
+	if told {
+		failed.Message = &failure.Message
+	}
+	return failed, told
+}
+
+// workingDirectory is cwd with ~ as home, which must then be absolute,
+// spelled plainly.
+func workingDirectory(cwd, home, language string) (string, *Refusal) {
+	expanded := base.ExpandHome(cwd, home)
+	if !filepath.IsAbs(expanded) {
+		return "", &Refusal{Status: 400, Code: "command_cwd_not_absolute",
+			Key: "app_api.errors.command_cwd_not_absolute", Params: []string{"cwd", cwd}}
+	}
+	normalized, err := base.NormalizePath(expanded, "")
+	if err != nil {
+		return "", commandError(err.Error(), nil)
+	}
+	return normalized, nil
+}
+
+// laterField is the first member of request that asks for what this server
+// does not do yet, or "".
+func laterField(request protocol.RunRequest) string {
+	for _, field := range []struct {
+		name string
+		set  bool
+	}{
+		{"preflight", request.Preflight},
+		{"remotes", len(request.Remotes) > 0},
+		{"client_cwd", request.ClientCwd != nil},
+		{"upload", request.Upload != nil},
+		{"input_ids", len(request.InputIDs) > 0},
+		{"request_id", request.RequestID != nil},
+		{"expected_command_file_id", request.ExpectedCommandFileID != nil},
+		{"expected_command_file_revision", request.ExpectedCommandFileRevision != nil},
+	} {
+		if field.set {
+			return field.name
+		}
+	}
+	return ""
+}
+
+// resolvedGuest is what the guest is told of its member and the run's
+// command, as the host resolves it: as much as a command that neither
+// infers nor runs other commands needs.
+func resolvedGuest(r roots, s Setting, t team, person, name, path, pkg string) (wire.ResolvedGuestJson, error) {
+	identity, err := yamlMapping(filepath.Join(s.IdentityRoot, ".guildbotics", "config", "team", "members", person, "identity.yml"))
+	if err != nil {
+		return wire.ResolvedGuestJson{}, err
+	}
+	participation, err := yamlMapping(filepath.Join(r.config, "team", "members", person, "member.yml"))
+	if err != nil {
+		return wire.ResolvedGuestJson{}, err
+	}
+	member := maps.Clone(identity)
+	for key, value := range participation {
+		if key != "profile" {
+			member[key] = value
+			continue
+		}
+		profile, _ := member["profile"].(map[string]any)
+		profile = maps.Clone(profile)
+		if profile == nil {
+			profile = map[string]any{}
+		}
+		added, _ := value.(map[string]any)
+		maps.Copy(profile, added)
+		member["profile"] = profile
+	}
+	roles, err := memberRoles(r, t.Language, member)
+	if err != nil {
+		return wire.ResolvedGuestJson{}, err
+	}
+	member["roles"] = roles
+	guestPath, err := commandPath(pkg, path)
+	if err != nil {
+		return wire.ResolvedGuestJson{}, err
+	}
+	resolved := wire.ResolvedGuestJson{
+		Language: t.Language, Brains: map[string]wire.ResolvedBrain{},
+		Commands:      map[string]string{name: guestPath},
+		ClonePaths:    map[string]string{person: filepath.Join(s.Workspace, ".guildbotics", "local", "clones", person)},
+		InferenceKeys: map[string]string{}, InferenceUrls: map[string]string{},
+	}
+	if resolved.Member, err = rawMembers[wire.ResolvedGuestJsonMember](member); err != nil {
+		return wire.ResolvedGuestJson{}, err
+	}
+	if resolved.Project, err = rawMembers[wire.ResolvedGuestJsonProject](t.Project); err != nil {
+		return wire.ResolvedGuestJson{}, err
+	}
+	return resolved, nil
+}
+
+// commandPath is where a command file is in the microVM: the package's at
+// its code root, any other at its own path.
+func commandPath(pkg, path string) (string, error) {
+	pkg, err := base.NormalizePath(pkg, "")
+	if err != nil {
+		return "", err
+	}
+	if path, err = base.NormalizePath(path, ""); err != nil {
+		return "", err
+	}
+	if rel, ok := strings.CutPrefix(path, pkg+string(filepath.Separator)); ok {
+		return environment.CodeRoot + "/" + filepath.ToSlash(rel), nil
+	}
+	return environment.GuestPath(path)
+}
+
+// rawMembers is a YAML mapping as JSON members.
+func rawMembers[M ~map[string]V, V ~[]byte](mapping map[string]any) (M, error) {
+	raw := make(M, len(mapping))
+	for key, value := range mapping {
+		data, err := json.Marshal(value, json.Deterministic(true))
+		if err != nil {
+			return nil, err
+		}
+		raw[key] = data
+	}
+	return raw, nil
+}

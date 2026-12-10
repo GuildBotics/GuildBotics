@@ -37,6 +37,22 @@ func TestARoleRunsWithOnlyTheGivenEnvironment(t *testing.T) {
 	}
 }
 
+// A re-run binary never runs the tests again, so a role that cannot run
+// fails once instead of starting the test that started it, without end.
+func TestAnUnknownRoleFailsOnceWithoutRunningTheTests(t *testing.T) {
+	t.Parallel()
+	cmd := Command(t, "no-such-role", NewEnv(t), "-test.run=TestAnUnknownRoleFailsOnceWithoutRunningTheTests")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if code := err.(interface{ ExitCode() int }).ExitCode(); code != 2 || len(out) != 0 {
+		t.Fatalf("exit code %d, stdout %q: %v", code, out, err)
+	}
+	if want := "basetest: no role \"no-such-role\"\n"; stderr.String() != want {
+		t.Errorf("stderr %q, want %q", stderr.String(), want)
+	}
+}
+
 // A handler on in-memory connections runs on the bubble's clock: a
 // ten-minute answer arrives without waiting, and a client timeout ends a
 // request that is never answered.

@@ -1,0 +1,170 @@
+package api
+
+import (
+	"net/http"
+	"slices"
+
+	"guildbotics/go/internal/loopbackauth"
+)
+
+// Prefix is where the API's routes are.
+const Prefix = "/-/guildbotics/api"
+
+// route is a registered route of the API: its classification, whether a
+// stopping server refuses it, and its body limit.
+type route struct {
+	loopbackauth.Route
+	// stopping: the route starts work the server waits for when it stops
+	// (a run, the service, an environment build, a usage probe, another
+	// selection), so a stopping server refuses it while every other route
+	// still answers.
+	stopping bool
+	// limit is the most its body may hold; 0 is defaultBodyLimit.
+	limit int64
+}
+
+// routes is the API's one table, which registers and lists its routes.
+func (a *API) routes() []route {
+	return []route{
+		{Route: loopbackauth.Route{Method: "GET", Path: "/health", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.health)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/shutdown", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.shutdown)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/apps/authorizations", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.authorizeApp)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/session", Auth: loopbackauth.Session, Handler: http.HandlerFunc(a.session)}},
+		// A client asks before trusting the port enough to send its token.
+		{Route: loopbackauth.Route{Method: "POST", Path: "/local-api/proof", Auth: loopbackauth.Public, Handler: http.HandlerFunc(a.proof)}},
+		// The entry code is the credential; a browser holds nothing else yet.
+		{Route: loopbackauth.Route{Method: "POST", Path: "/session", Auth: loopbackauth.Public, Handler: http.HandlerFunc(a.startSession)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/apps/token", Auth: loopbackauth.Public, Handler: http.HandlerFunc(a.appToken)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/session/links", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.entryLink)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/commands/run", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.runCommand)},
+			stopping: true, limit: 32 << 20},
+	}
+}
+
+// reserved is the namespace of GuildBotics' own paths, which nothing else
+// answers, the code host included.
+var reserved = loopbackauth.Route{Path: "/-/guildbotics/{path...}", Auth: loopbackauth.Public,
+	Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })}
+
+// Handler serves the API, the screens and the embedded code host.
+func (a *API) Handler() http.Handler {
+	mux := http.NewServeMux()
+	for _, r := range a.routes() {
+		loopbackauth.Handle(mux, Prefix, []loopbackauth.Route{r.Route}, a.admit(r))
+	}
+	loopbackauth.Handle(mux, "", append(uiRoutes(a.ui), reserved), routed)
+	if a.codeHost {
+		// Everything else is the code host's, which classifies its own.
+		mux.Handle("/", routed(loopbackauth.Route{}, http.HandlerFunc(a.serveCodeHost)))
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rw := &writer{ResponseWriter: w}
+		// Refused before anything runs for it, except the code host's
+		// hooks, which carry their own secret.
+		if !a.codeHost || !slices.Contains(a.hookPaths, r.URL.EscapedPath()) {
+			if err := loopbackauth.CheckRequest(a.auth.BaseURL(), r); err != nil {
+				rw.routed = true
+				code := "origin_mismatch"
+				if err == loopbackauth.Misdirected {
+					code = "misdirected"
+				}
+				fail(rw, r, err.(loopbackauth.Refusal).Status(), code, nil)
+				return
+			}
+		}
+		mux.ServeHTTP(rw, r)
+		if !rw.wrote {
+			rw.WriteHeader(http.StatusOK)
+		}
+	})
+}
+
+func (a *API) serveCodeHost(w http.ResponseWriter, r *http.Request) {
+	handler := a.codeHostHandler.Load()
+	if handler == nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	(*handler).ServeHTTP(w, r)
+}
+
+// admit authenticates a request for r as its classification says, refuses
+// new work while the server stops, and limits the body.
+func (a *API) admit(r route) func(loopbackauth.Route, http.Handler) http.Handler {
+	return func(lr loopbackauth.Route, next http.Handler) http.Handler {
+		return routed(lr, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			switch lr.Auth {
+			case loopbackauth.Session:
+				if denied := a.auth.AuthenticateSession(req.Method, req.Header); denied != 0 {
+					deny(w, req, denied)
+					return
+				}
+			case loopbackauth.OwnerSession, loopbackauth.OwnerOrConsent:
+				if denied := a.auth.Authenticate(req.Method, req.Header, lr.Auth == loopbackauth.OwnerOrConsent); denied != 0 {
+					deny(w, req, denied)
+					return
+				}
+			}
+			if r.stopping && a.Shutdown.Stopping() {
+				fail(w, req, http.StatusServiceUnavailable, "server_stopping", nil)
+				return
+			}
+			limit := r.limit
+			if limit == 0 {
+				limit = defaultBodyLimit
+			}
+			req.Body = http.MaxBytesReader(w, req.Body, limit)
+			next.ServeHTTP(w, req)
+		}))
+	}
+}
+
+// routed marks the request as answered by a registered route. A path of
+// GuildBotics' own spelled with escapes the mux decoded names none of its
+// routes, as an undecoded router reads it; the code host reads its own.
+func routed(route loopbackauth.Route, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rw, ok := w.(*writer); ok {
+			rw.routed = true
+		}
+		if route.Path != "" && r.URL.RawPath != "" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// writer gives every response the security headers, and answers 404 for
+// whatever the mux would answer by itself: a path no route has, a method
+// the path's routes do not take, or a path the mux would redirect to its
+// clean form.
+type writer struct {
+	http.ResponseWriter
+	routed, wrote, muted bool
+}
+
+func (w *writer) WriteHeader(status int) {
+	if w.wrote {
+		return
+	}
+	w.wrote = true
+	if !w.routed {
+		clear(w.Header())
+		status, w.muted = http.StatusNotFound, true
+	}
+	loopbackauth.Secure(w.Header(), loopbackauth.CSP)
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *writer) Write(b []byte) (int, error) {
+	if !w.wrote {
+		w.WriteHeader(http.StatusOK)
+	}
+	if w.muted {
+		return len(b), nil
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *writer) Unwrap() http.ResponseWriter { return w.ResponseWriter }

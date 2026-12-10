@@ -1,0 +1,148 @@
+// Package hubcli ports the commands only the Hub build has, and hands every
+// other command line to cli.
+package hubcli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sync"
+	"syscall"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/cli"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/host"
+	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server"
+	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/vm"
+)
+
+// Run runs the command line args and returns the exit code.
+func Run(args []string, stdout, stderr io.Writer) int {
+	if len(args) >= 2 && args[0] == "server" && args[1] == "start" {
+		return serverStart(args[2:], stderr)
+	}
+	return cli.Run(args, stdout)
+}
+
+// Language is the language the process's environment names: the first of
+// the gettext variables that names one.
+func Language(env base.LookupEnv) string {
+	if tag, ok := posixTag(env); ok {
+		return base.Language(tag)
+	}
+	return "en"
+}
+
+// serverStart runs the server until a signal stops it: the first SIGINT
+// once its work ends, and SIGTERM, which a service manager sends, or a
+// second SIGINT cancelling that work.
+func serverStart(args []string, stderr io.Writer) int {
+	for _, arg := range args {
+		// --services starts the service even when its settings do not;
+		// the service is not ported yet.
+		if arg != "--services" {
+			return 2
+		}
+	}
+	language := Language(os.LookupEnv)
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	opts, err := ServerOptions(language)
+	var s *server.Server
+	if err == nil {
+		s, err = server.Start(opts)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	go func() {
+		stopping, cancelling := false, false
+		for received := range signals {
+			cancel := received == syscall.SIGTERM || stopping
+			if cancel && !cancelling {
+				fmt.Fprintln(stderr, base.T(language, "runtime.service_lock.cancelling"))
+			} else if !cancel {
+				fmt.Fprintln(stderr, base.T(language, "runtime.service_lock.stopping_after_work"))
+			}
+			stopping, cancelling = true, cancel || cancelling
+			s.Stop(cancel)
+		}
+	}()
+	held, err := s.Serve()
+	defer held.Release()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
+}
+
+// ServerOptions are the server's options as the process's environment
+// names them, with the sentences in language and no keychain: the OS
+// keychain is not ported yet.
+func ServerOptions(language string) (server.Options, error) {
+	port, err := protocol.ParsePort(os.Getenv(protocol.PortEnv), language)
+	if err != nil {
+		return server.Options{}, err
+	}
+	data, err := base.DataDir(os.LookupEnv)
+	if err != nil {
+		return server.Options{}, err
+	}
+	identity, err := base.IdentityRoot(os.LookupEnv)
+	if err != nil {
+		return server.Options{}, err
+	}
+	// A build from the repository serves its screens' build.
+	ui := ""
+	if root := base.SourceRoot(); root != "" {
+		ui = filepath.Join(root, "desktop", "dist")
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	return server.Options{
+		Data: data, IdentityRoot: identity, Port: port, Language: language,
+		WorkspaceRoot: os.Getenv("GUILDBOTICS_WORKSPACE_ROOT"), ConfigDir: os.Getenv("GUILDBOTICS_CONFIG_DIR"),
+		UI: ui, Announce: server.AnnounceOnStdout,
+		Commands: microVMs(filepath.Join(data, "msb"), logger, &commands.Runner{
+			Package: base.PythonPackage(), Home: base.UserHomeEnv(), HostLocale: hostLocale,
+		}),
+		Logger: logger,
+	}, nil
+}
+
+// microVMs gives runner's runs the microVM runtime under home, opened on
+// the first run that needs it, and again on the next while it cannot be
+// opened: a server on a machine without the runtime serves everything else,
+// and each run says why it cannot start. The runner drains what it opened.
+func microVMs(home string, log *slog.Logger, runner *commands.Runner) *commands.Runner {
+	var mu sync.Mutex
+	var opened *vm.Runtime
+	runner.Guest = func(ctx context.Context) (environment.Guest, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if opened == nil {
+			runtime, err := vm.Open(ctx, home, host.RuntimeFiles())
+			if err != nil {
+				return nil, err
+			}
+			opened = runtime
+		}
+		return environment.MicroVM{Runtime: opened, Log: log}, nil
+	}
+	runner.Drain = func(ctx context.Context) {
+		mu.Lock()
+		defer mu.Unlock()
+		if opened != nil {
+			opened.Drain(ctx)
+		}
+	}
+	return runner
+}

@@ -1,0 +1,119 @@
+package vm
+
+import (
+	"context"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"guildbotics/go/internal/base"
+
+	msb "github.com/superradcompany/microsandbox/sdk/go"
+)
+
+// Runtime is the microVM runtime this process runs its microVMs with.
+type Runtime struct {
+	home    string
+	tracked tracked
+}
+
+// opened is the runtime home of this process: the SDK finds it through
+// MSB_HOME, which it reads at its first call.
+var opened struct {
+	sync.Mutex
+	home string
+}
+
+// Open binds this process to the runtime under home, placing it there from
+// files ("msb" and "libkrunfw") unless it is placed at this SDK's version,
+// and removes what microVMs no process removed left there. Nil files place
+// nothing. A process has one runtime home.
+func Open(ctx context.Context, home string, files fs.FS) (*Runtime, error) {
+	opened.Lock()
+	defer opened.Unlock()
+	if opened.home == "" {
+		if err := os.Setenv("MSB_HOME", home); err != nil {
+			return nil, runtimeFailure("not_placed", err, "home", home)
+		}
+		opened.home = home
+	} else if opened.home != home {
+		panic("vm: the runtime is at " + opened.home + ", not " + home)
+	}
+	config := msb.RuntimeConfig{Home: home}
+	if err := place(ctx, config, files); err != nil {
+		return nil, err
+	}
+	resolved, err := msb.ResolveRuntime(config)
+	if err != nil {
+		return nil, runtimeFailure("not_installed", nil)
+	}
+	if !strings.HasPrefix(resolved.MSBPath, home+string(filepath.Separator)) {
+		return nil, runtimeFailure("not_placed", failure("runtime_elsewhere", nil, "path", resolved.MSBPath), "home", home)
+	}
+	info, err := msb.DefaultBackendInfo()
+	if err == nil && info.Kind != msb.BackendLocal {
+		err = failure("backend_not_local", nil, "kind", string(info.Kind))
+	}
+	if err != nil {
+		return nil, runtimeFailure("not_placed", err, "home", home)
+	}
+	r := &Runtime{home: home}
+	removeStaleDisks(ctx, sdkVolumes, r.volumes(), time.Now(), slog.Default())
+	return r, nil
+}
+
+// place installs files under config.Home unless its version file names this
+// SDK's version, and writes that file once they are placed.
+func place(ctx context.Context, config msb.RuntimeConfig, files fs.FS) error {
+	version := filepath.Join(config.Home, "version")
+	placed, _, err := base.ReadIfPresent(version)
+	if err != nil {
+		return runtimeFailure("not_placed", err, "home", config.Home)
+	}
+	if files == nil || string(placed) == msb.SDKVersion() && msb.IsRuntimeInstalled(config) {
+		return nil
+	}
+	notPlaced := func(err error) error { return runtimeFailure("not_placed", err, "home", config.Home) }
+	if err := os.MkdirAll(config.Home, 0o700); err != nil {
+		return notPlaced(err)
+	}
+	staged, err := os.MkdirTemp(config.Home, ".staged-")
+	if err != nil {
+		return notPlaced(err)
+	}
+	defer os.RemoveAll(staged)
+	for name, as := range map[string]string{"msb": "msb", "libkrunfw": libkrunfw()} {
+		data, err := fs.ReadFile(files, name)
+		if err == nil {
+			err = os.WriteFile(filepath.Join(staged, as), data, 0o755)
+		}
+		if err != nil {
+			return notPlaced(err)
+		}
+	}
+	if _, err := msb.InstallRuntime(ctx, config, msb.InstallOptions{
+		Source: msb.InstallSourceDirectory, SourcePath: staged, Version: msb.SDKVersion(), Force: true,
+	}); err != nil {
+		return notPlaced(err)
+	}
+	if err := base.AtomicWrite(version, []byte(msb.SDKVersion())); err != nil {
+		return notPlaced(err)
+	}
+	return nil
+}
+
+// libkrunfw is the firmware library's name the SDK installs from a directory.
+func libkrunfw() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "libkrunfw.5.dylib"
+	case "windows":
+		return "libkrunfw.dll"
+	}
+	return "libkrunfw.so.5.6.1"
+}
