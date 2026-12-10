@@ -49,3 +49,19 @@ func unlockFile(file *os.File, firstByte bool) error {
 	}
 	return windows.UnlockFileEx(windows.Handle(file.Fd()), 0, low, high, new(windows.Overlapped))
 }
+
+// openDeletable opens path to read, sharing deletion as Rust's File::open
+// does, so this process may remove the file while it holds it open.
+func openDeletable(path string) (*os.File, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	return os.NewFile(uintptr(handle), path), nil
+}

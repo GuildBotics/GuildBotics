@@ -47,3 +47,6 @@ func lockShared(file *os.File) error {
 func unlockFile(file *os.File, _ bool) error {
 	return unix.Flock(int(file.Fd()), unix.LOCK_UN)
 }
+
+// openDeletable opens path to read: an open file never stops its removal.
+func openDeletable(path string) (*os.File, error) { return os.Open(path) }
