@@ -208,7 +208,7 @@ func TestAFailureInTheEnvironmentIsNamedAndAnsweredAsTheHostRebuildsIt(t *testin
 		c.failure.Message = "boom"
 		failed, told := failedInEnvironment(c.failure)
 		// Only a failure the caller is told carries its message.
-		if failed.ErrorType != c.errorType || failed.Code != c.code || told != c.told || (failed.Message != nil) != c.told {
+		if failed.errorType != c.errorType || failed.code != c.code || told != c.told || (failed.message != nil) != c.told {
 			t.Errorf("%+v: %+v %v", c.failure, failed, told)
 		}
 	}

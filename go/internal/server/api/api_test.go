@@ -392,7 +392,7 @@ func TestHealthNamesTheServerItsWorkspaceAndThisMachine(t *testing.T) {
 	}
 	body := first.JSON(t)
 	if body["status"] != "ok" || body["version"] != base.BuildVersion() || body["service_instance_id"] != "instance" ||
-		body["workspace"] != f.Workspace() || body["machine_name"] == "" {
+		body["workspace"] != f.Workspace() || body["machine_name"] != servertest.MachineName {
 		t.Errorf("health %s", first.Body)
 	}
 	identity, err := os.ReadFile(filepath.Join(f.Workspace(), ".guildbotics", "state", "workspace.json"))
