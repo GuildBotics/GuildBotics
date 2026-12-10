@@ -87,6 +87,10 @@ func TestWindowsUsesPythonTargetAndRawUTF8InBothDirections(t *testing.T) {
 	}
 	if credentials.stored != nil {
 		t.Fatal("Delete kept the credential")
+	} // A service of the Git credential helper keeps its slash in the target.
+	git := windowsItem{"GuildBotics/branvil-git-test", "kestrel", credentials}
+	if err := git.Set("synthetic"); err != nil || credentials.stored.TargetName != "GuildBotics/branvil-git-test/utf8/kestrel" {
+		t.Fatalf("Set = %v, target %q", err, credentials.stored.TargetName)
 	}
 }
 
