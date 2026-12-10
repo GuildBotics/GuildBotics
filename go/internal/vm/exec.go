@@ -83,18 +83,9 @@ type input interface {
 // with.
 func execute(ctx context.Context, s session, in input, stdin []byte, stop Stop,
 	execFailed func(error) error, log *slog.Logger) (Ended, error) {
-	writing, stopWriting := context.WithCancel(ctx)
-	written := make(chan struct{})
-	go func() {
-		defer close(written)
-		// A process that exits before reading its input refuses the rest.
-		if _, err := in.WriteCtx(writing, stdin); err == nil {
-			_ = in.Close()
-		}
-	}()
+	fed := feed(ctx, in, stdin)
 	defer func() {
-		stopWriting()
-		<-written
+		fed()
 		_ = s.Close()
 	}()
 	interrupt := func() {

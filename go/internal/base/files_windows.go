@@ -3,6 +3,7 @@ package base
 import (
 	"errors"
 	"os"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -64,4 +65,10 @@ func openDeletable(path string) (*os.File, error) {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
 	return os.NewFile(uintptr(handle), path), nil
+}
+
+// Touch sets the open file's modification time to t.
+func Touch(file *os.File, t time.Time) error {
+	ft := windows.NsecToFiletime(t.UnixNano())
+	return windows.SetFileTime(windows.Handle(file.Fd()), nil, nil, &ft)
 }

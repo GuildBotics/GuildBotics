@@ -1,0 +1,182 @@
+package vm
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/vm/vmtest"
+
+	msb "github.com/superradcompany/microsandbox/sdk/go"
+)
+
+// The runtime store is driven by a test binary run again per runtime home,
+// the one its process is bound to, without booting a microVM.
+func TestMain(m *testing.M) {
+	roles := map[string]func() int{
+		"doctor":        func() int { return vmtest.Checked(doctor) },
+		"not-a-dir":     func() int { return vmtest.Checked(notADirectory) },
+		"place-capture": func() int { return vmtest.Checked(placeCaptures) },
+		"missing-image": func() int { return vmtest.Checked(missingImage) },
+		"pull":          func() int { return vmtest.Checked(pullImages) },
+	}
+	maps.Copy(roles, realDeviceRoles)
+	basetest.Main(m, roles)
+}
+
+func missingImage(ctx context.Context, c *vmtest.Checks, home, root string) {
+	r, err := Open(ctx, home, vmtest.Bundle)
+	c.Expect(err == nil, "placing: %v", err)
+	dir := filepath.Join(root, "snapshots")
+	c.Expect(os.MkdirAll(dir, 0o700) == nil, "no directory")
+	const missing = "local/missing-stack-fixture:1"
+	_, err = r.BuildSnapshot(ctx, Build{
+		Dir: dir, Image: missing, MemoryMiB: 512, CPUs: 1, Log: discard(),
+		Name: func(string) string { return "unused" }, Output: func(string) {},
+	})
+	name, _ := key(err)
+	c.Expect(name == "build_start_failed" && strings.Contains(err.Error(), missing), "%v", err)
+}
+
+func TestASnapshotBuildCanReportAMissingLocalImageOnAWorker(t *testing.T) {
+	t.Parallel()
+	vmtest.InRole(t, "missing-image")
+}
+
+// key is the locale key of err, which a person reads, and its home.
+func key(err error) (string, string) {
+	failure, ok := errors.AsType[*Failure](err)
+	if !ok {
+		return fmt.Sprint(err), ""
+	}
+	home := ""
+	if i := slices.Index(failure.Params, "home"); i >= 0 {
+		home = failure.Params[i+1]
+	}
+	return strings.TrimPrefix(failure.Key, runtimeKeys), home
+}
+
+func doctor(ctx context.Context, c *vmtest.Checks, home, _ string) {
+	_, err := Open(ctx, home, fstest.MapFS{})
+	name, at := key(err)
+	c.Expect(name == "not_placed" && at == home, "a missing vmtest.Bundle: %v", err)
+	_, err = Open(ctx, home, vmtest.Bundle)
+	c.Expect(err == nil, "placing: %v", err)
+	_, err = Open(ctx, home, nil)
+	c.Expect(err == nil, "placed: %v", err)
+	firmware := filepath.Join(home, "lib", libkrunfw())
+	c.Expect(os.Remove(firmware) == nil, "no firmware at %s", firmware)
+	_, err = Open(ctx, home, vmtest.Bundle)
+	_, missing := os.Stat(firmware)
+	c.Expect(err == nil && missing == nil, "repairing: %v %v", err, missing)
+	version := filepath.Join(home, "version")
+	c.Expect(os.WriteFile(version, []byte("old-version"), 0o600) == nil, "no version file")
+	_, err = Open(ctx, home, vmtest.Bundle)
+	placed, _ := os.ReadFile(version)
+	c.Expect(err == nil && string(placed) == msb.SDKVersion(), "replacing an old version: %v %s", err, placed)
+}
+
+func notADirectory(ctx context.Context, c *vmtest.Checks, _, root string) {
+	home := filepath.Join(root, "not-a-directory")
+	c.Expect(os.WriteFile(home, []byte("file"), 0o600) == nil, "no file")
+	_, err := Open(ctx, home, vmtest.Bundle)
+	name, at := key(err)
+	c.Expect(name == "not_placed" && at == home, "a file as the home: %v", err)
+}
+
+func TestDoctorPlacesThePinnedBundleAndRepairsMissingFiles(t *testing.T) {
+	t.Parallel()
+	vmtest.InRole(t, "doctor")
+}
+
+func TestRuntimeInstallationErrorsNameTheTarget(t *testing.T) {
+	t.Parallel()
+	vmtest.InRole(t, "not-a-dir")
+}
+
+// loaded is the manifest digest of the image the archive at path loads.
+func loaded(ctx context.Context, r *Runtime, path string) (string, error) {
+	images, err := r.LoadImage(ctx, path, nil)
+	if err != nil {
+		return "", err
+	}
+	return vmtest.Manifest(ctx, images[0].Reference)
+}
+
+// captured is what a capture into dir leaves: the snapshot in a group
+// directory of the runtime's, under the capture directory, indexed there.
+func captured(ctx context.Context, dir, manifest string) (string, error) {
+	group := filepath.Join(dir, captureDir, "guildbotics-build-fixture")
+	artifact := filepath.Join(group, "snap_fixture")
+	err := vmtest.Snapshot(artifact, manifest)
+	if err == nil {
+		err = os.WriteFile(filepath.Join(group, "group.json"), []byte(`{"schema":"microsandbox.snapshot-group/1","head":null}`), 0o600)
+	}
+	if err == nil {
+		err = os.WriteFile(filepath.Join(group, ".group.lock"), nil, 0o600)
+	}
+	if err == nil {
+		err = vmtest.Reindex(ctx, filepath.Dir(group))
+	}
+	return artifact, err
+}
+
+func placeCaptures(ctx context.Context, c *vmtest.Checks, home, root string) {
+	r := &Runtime{home: home}
+	dir := filepath.Join(root, "workspace", "snapshots")
+	const name = "guildbotics-bbbbbbbbbbbbbbbb"
+	first, err := vmtest.ImageArchive(filepath.Join(root, "v1.tar"), vmtest.SweepTag, "one\n")
+	c.Expect(err == nil, "%v", err)
+	manifests := make([]string, 2)
+	for i, archive := range []string{"v1.tar", "v2.tar"} {
+		if i > 0 {
+			_, err = vmtest.ImageArchive(filepath.Join(root, archive), vmtest.SweepTag, "two\n")
+			c.Expect(err == nil, "%v", err)
+		}
+		manifests[i], err = loaded(ctx, r, filepath.Join(root, archive))
+		c.Expect(err == nil, "loading %s: %v", archive, err)
+	}
+	if len(*c) > 0 {
+		return
+	}
+	for i, manifest := range manifests {
+		artifact, err := captured(ctx, dir, manifest)
+		indexed, _ := vmtest.Rows(ctx)
+		c.Expect(err == nil && len(indexed) == 1+i, "capture %d: %v %v", i, indexed, err)
+		path, err := placeSnapshot(ctx, discard(), dir, name, artifact)
+		c.Expect(err == nil && path == filepath.Join(dir, name), "placing %d: %s %v", i, path, err)
+		_, err = os.Lstat(filepath.Join(dir, captureDir))
+		c.Expect(errors.Is(err, fs.ErrNotExist), "capture %d stays: %v", i, err)
+		// The index names the snapshot, and no longer the capture.
+		canonical, _ := base.Canonicalize(path)
+		indexed, err = vmtest.Rows(ctx)
+		c.Expect(err == nil && slices.Equal(indexed, []string{canonical}), "placed %d: %v %v", i, indexed, err)
+		image, err := r.SnapshotImage(ctx, path)
+		c.Expect(err == nil && image == manifest, "placed %d on %s %v", i, image, err)
+		// An image only the snapshot names stays while it is there.
+		err = r.SweepImages(ctx, []string{dir})
+		c.Expect(err == nil && vmtest.Layer(home, first) == (i == 0), "sweep %d: %v", i, err)
+		if i == 0 {
+			// One the runtime cannot read is replaced all the same.
+			c.Expect(os.Remove(filepath.Join(path, "snapshot.json")) == nil, "no descriptor")
+		}
+	}
+	c.Expect(r.RemoveSnapshot(ctx, filepath.Join(dir, name)) == nil, "removing")
+	indexed, err := vmtest.Rows(ctx)
+	c.Expect(err == nil && len(indexed) == 0, "rows left: %v %v", indexed, err)
+}
+
+func TestACaptureBecomesTheRecipesSnapshotAndReplacesTheOneThere(t *testing.T) {
+	t.Parallel()
+	vmtest.InRole(t, "place-capture")
+}

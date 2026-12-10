@@ -8,8 +8,10 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"syscall"
 
@@ -20,6 +22,7 @@ import (
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server"
 	"guildbotics/go/internal/server/ops/commands"
+	opsenvironment "guildbotics/go/internal/server/ops/environment"
 	"guildbotics/go/internal/vm"
 	"guildbotics/go/internal/workspace"
 )
@@ -35,7 +38,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 // Language is the language the process's environment names: the first of
 // the gettext variables that names one.
 func Language(env base.LookupEnv) string {
-	if tag, ok := posixTag(env); ok {
+	if tag, ok := environment.PosixTag(env); ok {
 		return base.Language(tag)
 	}
 	return "en"
@@ -108,43 +111,86 @@ func ServerOptions(language string) (server.Options, error) {
 		ui = filepath.Join(root, "desktop", "dist")
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	runtime := &microVMs{home: filepath.Join(data, "msb")}
+	home := base.UserHomeEnv()
 	return server.Options{
 		Data: data, IdentityRoot: identity, Port: port, Language: language,
 		WorkspaceRoot: os.Getenv(workspace.RootEnv), ConfigDir: os.Getenv(workspace.ConfigDirEnv),
 		MachineName: workspace.MachineName(os.LookupEnv),
 		UI:          ui, Announce: server.AnnounceOnStdout,
-		Commands: microVMs(filepath.Join(data, "msb"), logger, &commands.Runner{
-			Package: base.PythonPackage(), Home: base.UserHomeEnv(), HostLocale: hostLocale,
+		Commands: runtime.runs(logger, &commands.Runner{
+			Package: base.PythonPackage(), Home: home, HostLocale: hostLocale,
+			Inherited: os.LookupEnv, Resolvers: deviceResolvers, LocalAppData: os.Getenv("LOCALAPPDATA"),
 		}),
+		Environment: &opsenvironment.Service{
+			Data: data, IdentityRoot: identity, Home: home, Package: base.PythonPackage(),
+			Runtime: runtime.open, Resolvers: deviceResolvers, Log: logger,
+		},
 		Logger: logger,
 	}, nil
 }
 
-// microVMs gives runner's runs the microVM runtime under home, opened on
-// the first run that needs it, and again on the next while it cannot be
-// opened: a server on a machine without the runtime serves everything else,
-// and each run says why it cannot start. The runner drains what it opened.
-func microVMs(home string, log *slog.Logger, runner *commands.Runner) *commands.Runner {
-	var mu sync.Mutex
-	var opened *vm.Runtime
-	runner.Guest = func(ctx context.Context) (environment.Guest, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if opened == nil {
-			runtime, err := vm.Open(ctx, home, host.RuntimeFiles())
-			if err != nil {
-				return nil, err
-			}
-			opened = runtime
+// microVMs is the microVM runtime under home, opened when first needed,
+// and again when next needed while it cannot be opened: a server on a
+// machine without the runtime serves everything else, and its preflight
+// says why no command starts here.
+type microVMs struct {
+	home   string
+	mu     sync.Mutex
+	opened *vm.Runtime
+}
+
+func (m *microVMs) open(ctx context.Context) (*vm.Runtime, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.opened == nil {
+		runtime, err := vm.Open(ctx, m.home, host.RuntimeFiles())
+		if err != nil {
+			return nil, err
 		}
-		return environment.MicroVM{Runtime: opened, Log: log}, nil
+		m.opened = runtime
+	}
+	return m.opened, nil
+}
+
+// runs gives runner's runs the runtime, which the runner drains.
+func (m *microVMs) runs(log *slog.Logger, runner *commands.Runner) *commands.Runner {
+	runner.Guest = func(ctx context.Context) (environment.Guest, error) {
+		runtime, err := m.open(ctx)
+		if err != nil {
+			return environment.MicroVM{Unavailable: err}, nil
+		}
+		return environment.MicroVM{Runtime: runtime, Log: log}, nil
 	}
 	runner.Drain = func(ctx context.Context) {
-		mu.Lock()
-		defer mu.Unlock()
+		// The screens read the runtime while it drains.
+		m.mu.Lock()
+		opened := m.opened
+		m.mu.Unlock()
 		if opened != nil {
 			opened.Drain(ctx)
 		}
 	}
 	return runner
+}
+
+// hostLocale is the host's UI language as gettext names it ("" when the
+// operating system names none) and its IANA time zone, read afresh for each
+// command's guest.
+func hostLocale(ctx context.Context) (string, string) {
+	return environment.UILanguage(ctx, os.LookupEnv), environment.TimeZone(os.LookupEnv, environment.OSTimeZone)
+}
+
+// deviceResolvers are the device's IPv4 nameservers; on Windows,
+// powershell lists them.
+func deviceResolvers() []string {
+	powershell := ""
+	if runtime.GOOS == "windows" {
+		path, err := exec.LookPath("powershell.exe")
+		if err != nil {
+			return nil
+		}
+		powershell = path
+	}
+	return environment.DeviceResolvers(context.Background(), powershell)
 }

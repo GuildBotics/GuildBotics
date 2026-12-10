@@ -1,4 +1,5 @@
-"""The real Rust client export and guest reconstruction share one data contract."""
+"""The real client export, Rust and Go, and guest reconstruction share one
+data contract."""
 
 import base64
 import json
@@ -34,13 +35,42 @@ def git(root, *args, input=None):
     ).stdout
 
 
+# The same roles built from Rust (until #653 removes it) and from Go.
+HELPERS = {
+    "rust": {
+        "worktree-transfer": (
+            "target/debug/examples/worktree-transfer",
+            "cargo build -p gb-environment --example worktree-transfer",
+        ),
+        "worktree-list": (
+            "target/debug/examples/worktree-list",
+            "cargo build -p gb-base --example worktree-list",
+        ),
+    },
+    "go": {
+        role: (
+            f"target/go/{role}",
+            f"go build -o target/go/{role} ./go/cmd/{role}",
+        )
+        for role in ("worktree-transfer", "worktree-list")
+    },
+}
+
+
+@pytest.fixture(scope="module", params=sorted(HELPERS))
+def helpers(request):
+    def helper(role):
+        path, build = HELPERS[request.param][role]
+        executable = Path(path).resolve()
+        assert executable.is_file(), f"Run `{build}` before running this contract test"
+        return executable
+
+    return helper
+
+
 @pytest.fixture(scope="module")
-def exporter():
-    executable = Path("target/debug/examples/worktree-transfer").resolve()
-    assert executable.is_file(), (
-        "Build gb-environment --example worktree-transfer before running this contract test"
-    )
-    return executable
+def exporter(helpers):
+    return helpers("worktree-transfer")
 
 
 @pytest.mark.parametrize("linked", [False, True])
@@ -343,7 +373,7 @@ def test_a_blob_shared_by_more_files_than_open_files_allow_is_restored(
     assert all((destination / str(i)).read_bytes() == b"" for i in range(300))
 
 
-def test_host_manifest_drives_guest_copy_and_change_detection(tmp_path):
+def test_host_manifest_drives_guest_copy_and_change_detection(tmp_path, helpers):
     source = tmp_path / "host"
     source.mkdir()
     git(source, "init", "-q")
@@ -354,8 +384,7 @@ def test_host_manifest_drives_guest_copy_and_change_detection(tmp_path):
     (source / "build/ignored").write_text("ignored")
     (source / "empty").mkdir()
 
-    selector = Path("target/debug/examples/worktree-list").resolve()
-    manifest = json.loads(subprocess.check_output([selector, source]))
+    manifest = json.loads(subprocess.check_output([helpers("worktree-list"), source]))
     destination = tmp_path / "guest"
     copied = {file["path"]: file for file in copy_tree(source, destination, manifest)}
     assert set(copied) == {".gitignore", "tracked"}

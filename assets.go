@@ -13,4 +13,5 @@ import "embed"
 //go:embed guildbotics/templates/environment/cli_provision.json
 //go:embed hub-update.json
 //go:embed crates/gb-server/src/client/runner-loop.ps1 crates/gb-server/src/client/runner-service.ps1
+//go:embed crates/gb-environment/src/language_aliases.json
 var Assets embed.FS

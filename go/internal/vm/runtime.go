@@ -2,6 +2,7 @@ package vm
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -63,6 +64,7 @@ func Open(ctx context.Context, home string, files fs.FS) (*Runtime, error) {
 		return nil, runtimeFailure("not_placed", err, "home", home)
 	}
 	r := &Runtime{home: home}
+	removeExecLogs(home, slog.Default())
 	removeStaleDisks(ctx, sdkVolumes, r.volumes(), time.Now(), slog.Default())
 	return r, nil
 }
@@ -87,6 +89,18 @@ func place(ctx context.Context, config msb.RuntimeConfig, files fs.FS) error {
 		return notPlaced(err)
 	}
 	defer os.RemoveAll(staged)
+	if !msb.IsRuntimeInstalled(config) {
+		// The runtime places its files only where neither of them is.
+		msbName := "msb"
+		if runtime.GOOS == "windows" {
+			msbName += ".exe"
+		}
+		for _, path := range []string{filepath.Join(config.Home, "bin", msbName), filepath.Join(config.Home, "lib", libkrunfw())} {
+			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return notPlaced(err)
+			}
+		}
+	}
 	for name, as := range map[string]string{"msb": "msb", "libkrunfw": libkrunfw()} {
 		data, err := fs.ReadFile(files, name)
 		if err == nil {
@@ -117,3 +131,6 @@ func libkrunfw() string {
 	}
 	return "libkrunfw.so.5.6.1"
 }
+
+// Version is the version of the runtime this build places.
+func Version() string { return msb.SDKVersion() }
