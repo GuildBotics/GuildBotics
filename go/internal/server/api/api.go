@@ -1,0 +1,233 @@
+// Package api is the server's HTTP API under /-/guildbotics/api, its
+// screens, and the slot of the code host embedded on the same listener.
+// Every request passes the Host and Origin checks first, every response gets
+// the security headers, and every route is classified by the credential it
+// admits.
+package api
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/server/ops/auth"
+	"guildbotics/go/internal/server/ops/commands"
+)
+
+// Options are what the API serves.
+type Options struct {
+	Auth *auth.Auth
+	// Data is the machine's own records: <machine root>/data.
+	Data string
+	// IdentityRoot is the root of the members' identities, which every
+	// workspace shares.
+	IdentityRoot string
+	// UI is the build of the screens (desktop/dist), or "" when this build
+	// has none.
+	UI string
+	// InstanceID names this run of the server, so a screen sees a restart.
+	InstanceID string
+	// Keychain holds the machine's key to its secret stores.
+	Keychain config.Keychain
+	// Workspace is the workspace selected at the start, or "".
+	Workspace string
+	// CodeHost says a code host is embedded on the listener: its routes
+	// answer once AttachCodeHost is called, and its HookPaths, which its
+	// Git hooks call with their own secret, skip the Host and Origin
+	// checks.
+	CodeHost  bool
+	HookPaths []string
+	// Commands runs the commands the API is asked to run.
+	Commands *commands.Runner
+	Logger   *slog.Logger
+	Now      func() time.Time
+}
+
+// Selected is the workspace the server opened, if any, replaced whole when
+// another is selected.
+type Selected struct {
+	Workspace string
+}
+
+// API is what every request of the server shares.
+type API struct {
+	auth                   *auth.Auth
+	data, identityRoot, ui string
+	instanceID             string
+	keychain               config.Keychain
+	codeHost               bool
+	hookPaths              []string
+	commands               *commands.Runner
+	log                    *slog.Logger
+	now                    func() time.Time
+	selection              atomic.Pointer[Selected]
+	codeHostHandler        atomic.Pointer[http.Handler]
+	switching              sync.RWMutex
+	Shutdown               *Shutdown
+	Work                   *Work
+}
+
+// New is the API of opts.
+func New(opts Options) *API {
+	a := &API{
+		auth:         opts.Auth,
+		data:         opts.Data,
+		identityRoot: opts.IdentityRoot,
+		ui:           opts.UI,
+		instanceID:   opts.InstanceID,
+		keychain:     opts.Keychain,
+		codeHost:     opts.CodeHost,
+		hookPaths:    opts.HookPaths,
+		commands:     opts.Commands,
+		log:          opts.Logger,
+		now:          opts.Now,
+		Shutdown:     newShutdown(),
+		Work:         newWork(),
+	}
+	if a.log == nil {
+		a.log = slog.New(slog.DiscardHandler)
+	}
+	if a.now == nil {
+		a.now = time.Now
+	}
+	a.selection.Store(&Selected{Workspace: opts.Workspace})
+	return a
+}
+
+// Selected is the workspace selected now.
+func (a *API) Selected() Selected { return *a.selection.Load() }
+
+// Keychain is the machine's keychain.
+func (a *API) Keychain() config.Keychain { return a.keychain }
+
+// Admit admits work for the selected workspace (a command, a member run,
+// the service's start), which no switch of the workspace may overtake until
+// release. False while a switch is under way.
+func (a *API) Admit() (release func(), ok bool) {
+	if !a.switching.TryRLock() {
+		return nil, false
+	}
+	return a.switching.RUnlock, true
+}
+
+// Switch waits for the work admitted, then admits none until release: the
+// selection changes only meanwhile.
+func (a *API) Switch() (release func()) {
+	a.switching.Lock()
+	return a.switching.Unlock
+}
+
+// AttachCodeHost opens the embedded code host's routes, which answer 503
+// until then.
+func (a *API) AttachCodeHost(handler http.Handler) { a.codeHostHandler.Store(&handler) }
+
+// Shutdown is how far the server's stop has gone: asked to stop, then
+// perhaps asked to cancel the work running rather than wait for it.
+type Shutdown struct {
+	stop, cancel         chan struct{}
+	stopOnce, cancelOnce sync.Once
+}
+
+func newShutdown() *Shutdown {
+	return &Shutdown{stop: make(chan struct{}), cancel: make(chan struct{})}
+}
+
+// Request asks the server to stop, waiting for its work or, with force,
+// cancelling it.
+func (s *Shutdown) Request(force bool) {
+	if force {
+		s.cancelOnce.Do(func() { close(s.cancel) })
+	}
+	s.stopOnce.Do(func() { close(s.stop) })
+}
+
+// Stopping is whether the server is stopping: it then refuses what would
+// start more work for it to wait for.
+func (s *Shutdown) Stopping() bool {
+	select {
+	case <-s.stop:
+		return true
+	default:
+		return false
+	}
+}
+
+// Stopped is closed once a stop is asked for.
+func (s *Shutdown) Stopped() <-chan struct{} { return s.stop }
+
+// Cancelled is closed once a stop that cancels the work is asked for.
+func (s *Shutdown) Cancelled() <-chan struct{} { return s.cancel }
+
+// Work is the work the server started, which outlives the request that
+// started it and which a stop waits for, or cancels.
+type Work struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	mu      sync.Mutex
+	running int
+	closed  bool
+	idle    chan struct{}
+}
+
+func newWork() *Work {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Work{ctx: ctx, cancel: cancel, idle: make(chan struct{})}
+}
+
+// Go runs f as the server's work, unless the work is closed; its context
+// ends when the work is cancelled.
+func (w *Work) Go(f func(ctx context.Context)) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return false
+	}
+	w.running++
+	go func() {
+		defer w.done()
+		f(w.ctx)
+	}()
+	return true
+}
+
+func (w *Work) done() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.running--
+	w.settle()
+}
+
+// settle closes idle once nothing more is awaited; the caller holds mu.
+func (w *Work) settle() {
+	if w.closed && w.running == 0 {
+		select {
+		case <-w.idle:
+		default:
+			close(w.idle)
+		}
+	}
+}
+
+// Close lets Wait return once the work running ends.
+func (w *Work) Close() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.closed = true
+	w.settle()
+}
+
+// Wait waits for the work, once closed.
+func (w *Work) Wait() { <-w.idle }
+
+// Cancel cancels the work.
+func (w *Work) Cancel() { w.cancel() }
+
+// Cancelled is closed once the work is cancelled.
+func (w *Work) Cancelled() <-chan struct{} { return w.ctx.Done() }
+
+// Auth is the server's credentials.
+func (a *API) Auth() *auth.Auth { return a.auth }

@@ -1,0 +1,288 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/api"
+	"guildbotics/go/internal/server/ops/auth"
+	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/records"
+)
+
+// embeddedCloseTimeout bounds the wait for the connections a code host
+// keeps open (its event streams, a Git client) once it is closing.
+const embeddedCloseTimeout = 5 * time.Second
+
+// Options are what a server starts from, as its entry reads them.
+type Options struct {
+	// Data is the machine's own records: <machine root>/data.
+	Data string
+	// IdentityRoot is the root of the members' identities.
+	IdentityRoot string
+	// Port is the loopback port the server listens on.
+	Port int
+	// Language is the sentences' language on the console.
+	Language string
+	// WorkspaceRoot and ConfigDir name the workspace to open, if any;
+	// otherwise the one last selected on this machine opens.
+	WorkspaceRoot, ConfigDir string
+	// UI is the build of the screens (desktop/dist), or "".
+	UI string
+	// Keychain holds the machine's key to its secret stores.
+	Keychain config.Keychain
+	// Announce tells the launcher the server listens on the port, once
+	// the owner token is kept. AnnounceOnStdout tells the launcher that
+	// started the process.
+	Announce func(port int) error
+	// CodeHost embeds a code host on the listener.
+	CodeHost *CodeHost
+	// Commands runs the commands the API is asked to run.
+	Commands *commands.Runner
+	Logger   *slog.Logger
+	Now      func() time.Time
+}
+
+// CodeHost is a code host the server embeds on its listener.
+type CodeHost struct {
+	// HookPaths are called by the code host's Git hooks with their own
+	// secret, so they skip the Host and Origin checks.
+	HookPaths []string
+	// Prepare readies the code host; its routes answer 503 meanwhile, and
+	// no switch of the workspace happens.
+	Prepare func(ctx context.Context) (Embedded, error)
+}
+
+// Embedded is a code host ready on the listener.
+type Embedded interface {
+	http.Handler
+	// Drain waits for the CI jobs it gave out, until ctx ends.
+	Drain(ctx context.Context) error
+	// CloseEvents ends its event streams, so the listener can close.
+	CloseEvents()
+	// Close closes what it holds, once the listener is closed.
+	Close()
+}
+
+// Server holds the machine's lock and listens on its port.
+type Server struct {
+	opts     Options
+	lock     *base.FileLock
+	listener net.Listener
+	api      *api.API
+}
+
+// Held is the machine's lock, which the process keeps until everything it
+// runs has stopped: whoever stops the server waits for it.
+type Held struct{ lock *base.FileLock }
+
+// Release releases the lock, the last thing the server does.
+func (h *Held) Release() { h.lock.Release() }
+
+// Start holds the machine's lock before binding or touching any records,
+// binds the loopback port, keeps the owner token, and says that it listens.
+func Start(opts Options) (*Server, error) {
+	if opts.Logger == nil {
+		opts.Logger = slog.New(slog.DiscardHandler)
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	lock, err := protocol.HoldLock(opts.Data, opts.Port, opts.Language)
+	if err != nil {
+		return nil, err
+	}
+	s, err := start(opts, lock)
+	if err != nil {
+		lock.Release()
+		return nil, err
+	}
+	return s, nil
+}
+
+func start(opts Options, lock *base.FileLock) (*Server, error) {
+	// Only the process that holds the port touches the credentials of the
+	// server on it, so a failed bind leaves a running server's sessions
+	// alone.
+	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(opts.Port)))
+	if err != nil {
+		return nil, err
+	}
+	credentials, err := auth.Open(opts.Data, opts.Port, opts.Now)
+	if unreadable, ok := errors.AsType[*auth.UnreadableRecordsError](err); ok {
+		err = errors.New(unreadable.Sentence(opts.Language))
+	}
+	// Before the notice: the launcher reads the owner token once told.
+	if err == nil && opts.Announce != nil {
+		err = opts.Announce(opts.Port)
+	}
+	if err != nil {
+		_ = listener.Close()
+		return nil, err
+	}
+	// A workspace that cannot be opened leaves the server running for the
+	// screens to choose another.
+	workspace, err := records.RestoreWorkspace(opts.Data, opts.WorkspaceRoot, opts.ConfigDir)
+	if err != nil {
+		opts.Logger.Error("cannot open the workspace", "error", err)
+	}
+	options := api.Options{
+		Auth:         credentials,
+		Data:         opts.Data,
+		IdentityRoot: opts.IdentityRoot,
+		UI:           opts.UI,
+		InstanceID:   instanceID(),
+		Keychain:     opts.Keychain,
+		Workspace:    workspace,
+		Commands:     opts.Commands,
+		Logger:       opts.Logger,
+		Now:          opts.Now,
+	}
+	if opts.CodeHost != nil {
+		options.CodeHost, options.HookPaths = true, opts.CodeHost.HookPaths
+	}
+	return &Server{opts, lock, listener, api.New(options)}, nil
+}
+
+func instanceID() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// BaseURL is the server's own URL.
+func (s *Server) BaseURL() string { return "http://" + s.listener.Addr().String() }
+
+// Stop asks the server to stop, waiting for its work or, with force,
+// cancelling it, as POST /shutdown does.
+func (s *Server) Stop(force bool) { s.api.Shutdown.Request(force) }
+
+// Serve serves until a stop is asked for, then waits for the work it
+// started, and hands back the machine's lock with how serving ended. The
+// screens and the CLI stay available while the server drains: the API
+// refuses only what would start more work for it to wait for.
+func (s *Server) Serve() (*Held, error) {
+	shutdown, work := s.api.Shutdown, s.api.Work
+	// Every request reaches the API's guard: net/http would answer OPTIONS *
+	// itself, without the Host check and the security headers.
+	network := &http.Server{
+		Handler: s.api.Handler(), DisableGeneralOptionsHandler: true,
+		ErrorLog: slog.NewLogLogger(s.opts.Logger.Handler(), slog.LevelWarn),
+	}
+	served := make(chan error, 1)
+	go func() { served <- network.Serve(s.listener) }()
+	startup, abortStartup := s.prepare()
+	cancelled := make(chan struct{})
+	go func() {
+		select {
+		case <-shutdown.Cancelled():
+			work.Cancel()
+		case <-cancelled:
+		}
+	}()
+	var embedded Embedded
+	var failure error
+	select {
+	case <-shutdown.Stopped():
+	case result := <-startup:
+		embedded, failure = result.embedded, result.err
+		startup = nil
+		if failure == nil {
+			select {
+			case <-shutdown.Stopped():
+			case err := <-served:
+				failure = err
+			}
+		}
+	case err := <-served:
+		failure = err
+	}
+	shutdown.Request(false)
+	if startup != nil {
+		// A preparation that finished keeps its code host for the drain.
+		abortStartup()
+		if result := <-startup; result.err == nil {
+			embedded = result.embedded
+		}
+	}
+	work.Close()
+	work.Wait()
+	if s.opts.Commands != nil && s.opts.Commands.Drain != nil {
+		s.opts.Commands.Drain(context.Background())
+	}
+	// CI keeps giving out jobs until GuildBotics' own work finishes; a
+	// forced stop, even one asked for meanwhile, skips the wait.
+	if embedded != nil {
+		draining, drained := context.WithCancel(context.Background())
+		go func() {
+			select {
+			case <-shutdown.Cancelled():
+				drained()
+			case <-draining.Done():
+			}
+		}()
+		select {
+		case <-shutdown.Cancelled():
+		default:
+			if err := embedded.Drain(draining); err != nil && draining.Err() == nil {
+				failure = err
+			}
+		}
+		drained()
+		embedded.CloseEvents()
+		closing, closed := context.WithTimeout(context.Background(), embeddedCloseTimeout)
+		if network.Shutdown(closing) != nil {
+			_ = network.Close()
+		}
+		closed()
+		embedded.Close()
+	} else {
+		_ = network.Shutdown(context.Background())
+	}
+	close(cancelled)
+	if errors.Is(failure, http.ErrServerClosed) {
+		failure = nil
+	}
+	return &Held{s.lock}, failure
+}
+
+type prepared struct {
+	embedded Embedded
+	err      error
+}
+
+// prepare readies the embedded code host, if any, holding off every switch
+// of the workspace meanwhile; abort cancels a preparation not yet finished.
+func (s *Server) prepare() (<-chan prepared, func()) {
+	result := make(chan prepared, 1)
+	if s.opts.CodeHost == nil {
+		return nil, func() {}
+	}
+	release := s.api.Switch()
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		defer release()
+		embedded, err := s.opts.CodeHost.Prepare(ctx)
+		if err == nil && ctx.Err() != nil {
+			embedded.CloseEvents()
+			embedded.Close()
+			embedded, err = nil, ctx.Err()
+		}
+		if err == nil {
+			s.api.AttachCodeHost(embedded)
+			s.opts.Logger.Info("Code host ready on the shared listener")
+		}
+		result <- prepared{embedded, err}
+	}()
+	return result, cancel
+}

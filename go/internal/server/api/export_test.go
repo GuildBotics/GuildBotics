@@ -1,0 +1,24 @@
+package api
+
+import "guildbotics/go/internal/loopbackauth"
+
+// Routes are the API's registered routes and whether a stopping server
+// refuses each.
+func (a *API) Routes() (routes []loopbackauth.Route, stopping []bool) {
+	for _, r := range a.routes() {
+		routes, stopping = append(routes, r.Route), append(stopping, r.stopping)
+	}
+	return routes, stopping
+}
+
+// MainPaths are the screens' paths.
+var MainPaths = mainPaths
+
+// SameOriginPath is whether a path names this server.
+var SameOriginPath = sameOriginPath
+
+// NamesBelow is whether an asset's path is only names below the assets.
+var NamesBelow = namesBelow
+
+// Refuse answers an error.
+var Refuse = refuse

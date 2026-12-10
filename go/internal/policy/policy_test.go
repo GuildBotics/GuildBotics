@@ -28,7 +28,7 @@ const (
 // import besides its own. A nil entry is "all but" the layers in except.
 var layers = map[string][]string{
 	"base":          {},
-	"loopbackauth":  {},
+	"loopbackauth":  {"base"},
 	"wire":          {},
 	"vm":            {"base"},
 	"workspace":     {"base"},

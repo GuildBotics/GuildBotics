@@ -329,13 +329,20 @@ export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacher
 unformatted="$(gofmt -l go assets.go)"
 if [ -n "$unformatted" ]; then echo "gofmt -w these files: $unformatted" >&2; exit 1; fi
 go mod tidy -diff
+go generate ./go/internal/wire
+git diff --exit-code -- go/internal/wire
+untracked="$(git status --porcelain -- go/internal/wire)"
+if [ -n "$untracked" ]; then echo "commit the generated files: $untracked" >&2; exit 1; fi
 # Built for this machine before GOOS selects the target it checks.
 staticcheck="$(go tool -n staticcheck)"
-for target in linux:x86_64-linux-gnu-gcc windows:x86_64-w64-mingw32-gcc; do
-    export GOOS="${target%%:*}" GOARCH=amd64 CGO_ENABLED=1 CC="${target#*:}"
-    go vet ./go/... .
-    "$staticcheck" ./go/... .
-done
+export GOARCH=amd64 CGO_ENABLED=1
+GOOS=linux CC=x86_64-linux-gnu-gcc go vet ./go/... .
+GOOS=linux CC=x86_64-linux-gnu-gcc "$staticcheck" ./go/... .
+# Windows builds only the client, so only its packages are checked there.
+export GOOS=windows CC=x86_64-w64-mingw32-gcc
+client="$(go list -deps -f '{{with .Module}}{{if eq .Path "guildbotics"}}{{$.ImportPath}}{{end}}{{end}}' ./go/cmd/guildbotics-client)"
+go vet $client
+"$staticcheck" $client
 ''']
 timeout_secs = 900
 cache = { paths = [".ci/go"], key_files = ["go.sum"] }

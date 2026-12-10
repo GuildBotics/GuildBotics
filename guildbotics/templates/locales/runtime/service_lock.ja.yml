@@ -17,3 +17,5 @@ ja:
   services_stopped: "サービスを停止しました。"
   teardown_timeout: "実行中の作業をキャンセルしたあともサーバーが終了しませんでした。"
   hub_operation_failed: "Hub の操作に失敗しました: %{reason}"
+  invalid_port: "%{variable} には TCP のポート番号を指定してください（%{value} は使えません）。"
+  auth_records_unreadable: "サーバーの認証の記録 %{path} を読めません: %{reason}。ファイルを戻すか、削除してください。削除すると、サーバーは新しいオーナーのトークンで起動し、すべてのセッションとアプリのトークンが無効になります。"

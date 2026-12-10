@@ -1,0 +1,157 @@
+package vm
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+
+	msb "github.com/superradcompany/microsandbox/sdk/go"
+)
+
+// Boot is a microVM to start from the snapshot in Snapshot, a directory of
+// microsandbox snapshots, with what it is given.
+type Boot struct {
+	Snapshot  string
+	MemoryMiB uint32
+	CPUs      uint8
+	Mounts    []Mount
+	Network   Network
+	// Log takes what the microVM's processes log.
+	Log *slog.Logger
+}
+
+// Machine is a running microVM. Close removes it and its disks.
+type Machine struct {
+	sandbox *msb.Sandbox
+	name    string
+	clone   string
+	log     *slog.Logger
+	runtime *Runtime
+	// stop removes the microVM and its disks.
+	stop    func()
+	closing sync.Once
+}
+
+// stopTimeout is how long a microVM, or a killed process in it, is given to stop.
+const stopTimeout = 5 * time.Second
+
+// Start boots a microVM on a clone of the snapshot's disk, which no other
+// microVM writes, with its network, mounts and resources set from the start.
+// The boot outlives ctx: a microVM that boots after ctx is done is removed.
+func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
+	failed := func(err error) error {
+		return runtimeFailure("start_failed", err,
+			"memory_mib", strconv.FormatUint(uint64(b.MemoryMiB), 10), "cpus", strconv.Itoa(int(b.CPUs)))
+	}
+	root, err := readRoot(b.Snapshot)
+	if err != nil {
+		return nil, failed(err)
+	}
+	image, err := msb.Image.Get(ctx, root.image)
+	if err != nil {
+		return nil, failed(err)
+	}
+	if image.ManifestDigest() != root.digest {
+		return nil, failed(failure("snapshot_image", nil,
+			"reference", root.image, "held", image.ManifestDigest(), "digest", root.digest))
+	}
+	m := r.machine("guildbotics-"+randomHex(6), b.Log)
+	m.stop = m.remove
+	clones := filepath.Join(filepath.Dir(b.Snapshot), "clones")
+	removeStaleClones(clones, r.live, time.Now(), m.log)
+	m.clone = filepath.Join(clones, m.name+".raw")
+	if err = os.MkdirAll(clones, 0o700); err == nil {
+		err = cloneFile(root.disk, m.clone)
+	}
+	if err == nil {
+		// Its age is the clone's own, which the sweep goes by.
+		now := time.Now()
+		err = os.Chtimes(m.clone, now, now)
+	}
+	if err != nil {
+		m.Close()
+		return nil, failed(failure("clone_failed", err, "path", root.disk))
+	}
+	return r.boot(ctx, m, func(ctx context.Context) error {
+		sandbox, err := msb.CreateSandbox(ctx, m.name,
+			msb.WithImage(root.image), msb.WithPullPolicy(msb.PullPolicyNever),
+			msb.WithRootDisk(msb.RootDisk.Disk(m.clone, msb.RootDiskImageOptions{Format: "raw", Fstype: root.fstype})),
+			msb.WithMemory(b.MemoryMiB), msb.WithCPUs(b.CPUs), msb.WithEphemeral(true), msb.WithWorkdir("/"),
+			msb.WithNetwork(b.Network.config()), msb.WithMounts(mounts(m.name, b.Mounts)))
+		if err != nil {
+			return failed(err)
+		}
+		m.sandbox = sandbox
+		// The policy and the resolvers are IPv4: no tool may wait on IPv6.
+		ipv4, err := m.sandbox.Exec(ctx, "sh", []string{"-ec", "echo 1 > /proc/sys/net/ipv6/conf/all/disable_ipv6"})
+		if err == nil && !ipv4.Success() {
+			err = failure("exit_code", nil, "code", strconv.Itoa(ipv4.ExitCode()))
+		}
+		if err != nil {
+			return failure("ipv4_only_failed", err)
+		}
+		return nil
+	})
+}
+
+// Close stops the microVM and removes it with its disks, once.
+func (m *Machine) Close() {
+	m.closing.Do(func() {
+		m.stop()
+		m.runtime.forget(m.name)
+	})
+}
+
+// remove stops the microVM, killing it if it has not stopped in time, and
+// removes it, its /tmp disk and its clone of the snapshot's disk. Each step
+// runs whatever the one before did; what fails is logged.
+func (m *Machine) remove() {
+	ctx := context.Background()
+	disk := tmpDisk(m.name)
+	steps := []func() error{
+		func() error { return os.Remove(m.clone) },
+		func() error { return msb.RemoveVolume(ctx, disk) },
+		func() error { return removeVolumeLock(m.runtime.volumes(), disk) },
+	}
+	if m.sandbox != nil {
+		steps = append([]func() error{
+			func() error {
+				if m.sandbox.StopWithTimeout(ctx, stopTimeout) != nil {
+					return m.sandbox.Kill(ctx)
+				}
+				return nil
+			},
+			func() error { return m.sandbox.Destroy(ctx) },
+			m.sandbox.Close,
+		}, steps...)
+	}
+	for _, step := range steps {
+		func() {
+			defer func() {
+				if p := recover(); p != nil {
+					m.log.Error("microVM cleanup panicked", "vm", m.name, "panic", p)
+				}
+			}()
+			if err := step(); err != nil && !gone(err) {
+				m.log.Warn("microVM cleanup failed", "vm", m.name, "error", err)
+			}
+		}()
+	}
+}
+
+// gone is a failure to remove what is not there.
+func gone(err error) bool {
+	return os.IsNotExist(err) || msb.IsKind(err, msb.ErrSandboxNotFound) || msb.IsKind(err, msb.ErrVolumeNotFound)
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}

@@ -1,0 +1,281 @@
+package api_test
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/envtest"
+	"guildbotics/go/internal/loopbackauth"
+	"guildbotics/go/internal/server/api"
+	"guildbotics/go/internal/server/records"
+	"guildbotics/go/internal/server/servertest"
+	"guildbotics/go/internal/vm"
+	"guildbotics/go/internal/wire"
+)
+
+const (
+	member  = "fixture-member"
+	probe   = "functions/get_os_ui_language"
+	runPath = api.Prefix + "/commands/run"
+)
+
+// runFixture is a server whose workspace has a team of one member, a
+// built snapshot, and guest as its microVM; and the workspace's ID.
+func runFixture(t *testing.T, guest envtest.Guest) (*servertest.Fixture, string) {
+	t.Helper()
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	f := servertest.New(t, servertest.Options{Guest: guest, Package: pkg})
+	workspace, identity := f.Workspace(), filepath.Join(f.Root, "identity")
+	recipe := must(environment.LoadRecipe(filepath.Join(pkg, "templates")))
+	files := map[string]string{
+		filepath.Join(workspace, ".guildbotics", "config", "team", "project.yml"):                    "name: Fixture\nlanguage: ja-JP\n",
+		filepath.Join(workspace, ".guildbotics", "config", "team", "members", member, "member.yml"):  "is_active: yes\nprofile:\n  focus: tests\n  roles:\n    fixture_role: {summary: Checks}\n",
+		filepath.Join(identity, ".guildbotics", "config", "team", "members", member, "identity.yml"): "person_id: " + member + "\nname: Fixture Member\nperson_type: agent\nprofile:\n  tone: calm\n",
+	}
+	for path, text := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(workspace), recipe.Name("")), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	id := must(records.EnsureWorkspaceIdentity(identity, workspace, time.Unix(1_800_000_000, 0)))
+	return f, id.WorkspaceID
+}
+
+// traceTypes are the types of the records of the trace id, in order.
+func traceTypes(t *testing.T, f *servertest.Fixture, id string) []string {
+	t.Helper()
+	text, err := os.ReadFile(filepath.Join(f.Workspace(), ".guildbotics", "local", "run", "sessions", id+".jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var types []string
+	for line := range strings.Lines(string(text)) {
+		var record struct {
+			Type     string `json:"type"`
+			PersonID string `json:"person_id"`
+			Command  string `json:"command"`
+			Source   string `json:"source"`
+			Attrs    struct {
+				Entry string `json:"run.entry"`
+			} `json:"attributes"`
+		}
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		if record.PersonID != member || record.Command != probe || record.Source != "manual" || record.Attrs.Entry != "command" {
+			t.Errorf("record %s", line)
+		}
+		types = append(types, record.Type)
+	}
+	return types
+}
+
+// The owner runs a built-in command from the browser session the entry
+// link opened: its member's environment is given the request, the facts and
+// the member it runs as, and the run answers the command's output, with its
+// start and end in the run's trace.
+func TestAnOwnerRunsACommandInItsOwnEnvironmentAndReadsItsOutput(t *testing.T) {
+	t.Parallel()
+	var given environment.Entry
+	var resolved map[string]any
+	f, workspaceID := runFixture(t, func(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+		given = entry
+		// The resolved guest is there while the run lasts.
+		for _, mount := range entry.Boot.Mounts {
+			if mount.Guest == "/run/guildbotics/resolved" {
+				if err := json.Unmarshal(must(os.ReadFile(filepath.Join(mount.Host, "resolved.json"))), &resolved); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		return wire.CommandReplyJson{TextOutput: "ja_JP"}, nil
+	})
+	cookie, csrf := sessionOf(t, f)
+	response := f.Do(t, f.Request(t, "POST", runPath, map[string]any{
+		"command": probe, "args": []string{"--plain"}, "message": "piped", "expected_workspace": workspaceID,
+	}, "Cookie", cookie, loopbackauth.CSRFHeader, csrf))
+	body := response.JSON(t)
+	traceID, _ := body["trace_id"].(string)
+	if response.Status != http.StatusOK || body["output"] != "ja_JP" || len(traceID) != 32 || body["worktree_changes"] != nil || len(body) != 3 {
+		t.Fatalf("%d %s", response.Status, response.Body)
+	}
+	request := must(envtest.Request(given))
+	cwd := must(base.NormalizePath(filepath.Join(f.Data(), "run", "empty"), ""))
+	if request.Name != probe || request.Path != environment.CodeRoot+"/templates/commands/functions/get_os_ui_language.py" ||
+		request.Cwd != cwd || !slices.Equal(request.Args, []string{"--plain"}) || request.Pipe != "piped" {
+		t.Errorf("request %+v", request)
+	}
+	facts := must(envtest.Facts(given))
+	if facts.PersonID != member || facts.RunID != traceID || facts.TraceID != traceID || facts.WorkKind != "manual" ||
+		facts.WorkIdentity != traceID || !facts.Access.ReadOnly {
+		t.Errorf("facts %+v", facts)
+	}
+	env := given.Process.Env
+	if env["LANGUAGE"] != servertest.HostLanguage || env["TZ"] != servertest.HostTimeZone || env["LOG_LEVEL"] != "INFO" ||
+		!strings.HasPrefix(env["GUILDBOTICS_HOST_URL"], "http://") || env["GUILDBOTICS_HOST_TOKEN"] == "" {
+		t.Errorf("env %v", env)
+	}
+	got := must(json.Marshal(map[string]any{
+		"language": resolved["language"], "member": resolved["member"], "commands": resolved["commands"],
+	}, json.Deterministic(true)))
+	want := `{"commands":{"functions/get_os_ui_language":"` + environment.CodeRoot + `/templates/commands/functions/get_os_ui_language.py"},` +
+		`"language":"ja","member":{"is_active":true,"name":"Fixture Member","person_id":"fixture-member","person_type":"agent",` +
+		`"profile":{"focus":"tests","roles":{"fixture_role":{"summary":"Checks"}},"tone":"calm"},` +
+		`"roles":{"fixture_role":{"description":"","id":"fixture_role","summary":"Checks"}}}}`
+	if string(got) != want {
+		t.Errorf("resolved %s", got)
+	}
+	if types := traceTypes(t, f, traceID); !slices.Equal(types, []string{"command.started", "command.output", "command.finished"}) {
+		t.Errorf("trace %v", types)
+	}
+}
+
+// A run that ends without succeeding answers how: a command's own failure
+// in its words, a defect without them, a cancelled run as cancelled; each
+// with the end its trace records.
+func TestARunThatFailsAnswersHowItEnded(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		reply  func(ctx context.Context) (wire.CommandReplyJson, error)
+		status int
+		body   string
+		ended  string
+	}{
+		// What a failed command said is recorded too.
+		{"command", func(context.Context) (wire.CommandReplyJson, error) {
+			return wire.CommandReplyJson{TextOutput: "said", Failure: &wire.CommandReplyJsonFailure{Command: true, Type: "ValueError", Message: "No language."}}, nil
+		}, http.StatusBadRequest, `{"code":"command_error","context":{"trace_id":"ID"},"message":"No language."}`, "CommandError"},
+		{"runtime", func(context.Context) (wire.CommandReplyJson, error) {
+			return wire.CommandReplyJson{}, &vm.Failure{Key: "intelligences.agent_environment.runtime.start_failed",
+				Params: []string{"memory_mib", "4096", "cpus", "2"}, Cause: errors.New("secret details"), Runtime: true}
+		}, http.StatusInternalServerError, `{"code":"internal_error","context":{"error_type":"AgentRuntimeError"},"message":"An unexpected app API error occurred."}`, "AgentRuntimeError"},
+		{"defect", func(context.Context) (wire.CommandReplyJson, error) {
+			return wire.CommandReplyJson{}, errors.New("secret details")
+		}, http.StatusInternalServerError, `{"code":"internal_error","context":{"error_type":"AgentRuntimeError"},"message":"An unexpected app API error occurred."}`, "AgentRuntimeError"},
+		{"environment", func(context.Context) (wire.CommandReplyJson, error) {
+			return wire.CommandReplyJson{}, &vm.Failure{Key: "app_api.errors.command_cancelled"}
+		}, http.StatusBadRequest, `{"code":"command_error","context":{"trace_id":"ID"},"message":"` + base.T("ja", "app_api.errors.command_cancelled") + `"}`, "CommandError"},
+		// A file of the configuration the guest is told of is the person's
+		// to fix, named.
+		{"configuration", nil, http.StatusBadRequest,
+			`{"code":"command_error","context":{"trace_id":"ID"},"message":"CONFIG/roles/default.ja.yml: Invalid configuration YAML"}`, "CommandError"},
+		{"cancelled", func(ctx context.Context) (wire.CommandReplyJson, error) {
+			<-ctx.Done()
+			return wire.CommandReplyJson{}, ctx.Err()
+		}, http.StatusServiceUnavailable, `{"code":"command_cancelled","context":{"trace_id":"ID"},"message":"` + base.T("ja", "app_api.errors.command_cancelled") + `"}`, "CancelledError"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var f *servertest.Fixture
+			f, _ = runFixture(t, func(ctx context.Context, _ environment.Entry) (wire.CommandReplyJson, error) {
+				if c.name == "cancelled" {
+					f.API.Work.Cancel()
+				}
+				return c.reply(ctx)
+			})
+			config := filepath.Join(f.Workspace(), ".guildbotics", "config")
+			if c.reply == nil {
+				if err := os.MkdirAll(filepath.Join(config, "roles"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(config, "roles", "default.ja.yml"), []byte("["), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			response := f.Call(t, "POST", runPath, map[string]any{"command": probe}, "x-guildbotics-language", "ja")
+			sessions, err := os.ReadDir(filepath.Join(f.Workspace(), ".guildbotics", "local", "run", "sessions"))
+			if err != nil || len(sessions) != 1 {
+				t.Fatalf("%d %s: %d traces, %v", response.Status, response.Body, len(sessions), err)
+			}
+			id := strings.TrimSuffix(sessions[0].Name(), ".jsonl")
+			if response.Status != c.status || string(response.Body) != strings.NewReplacer("ID", id, "CONFIG", config).Replace(c.body) {
+				t.Errorf("%d %s", response.Status, response.Body)
+			}
+			text := string(must(os.ReadFile(filepath.Join(f.Workspace(), ".guildbotics", "local", "run", "sessions", sessions[0].Name()))))
+			want := []string{"command.started", "command.failed"}
+			if c.name == "command" {
+				want = []string{"command.started", "command.output", "command.failed"}
+			}
+			if types := traceTypes(t, f, id); !slices.Equal(types, want) ||
+				!strings.Contains(text, `"error_type":"`+c.ended+`"`) || strings.Contains(text, "secret details") {
+				t.Errorf("trace %s", text)
+			}
+		})
+	}
+}
+
+// A run is refused before it starts: without credentials, for another
+// workspace than the one selected, while the workspace switches, while the
+// server stops, for what the client may not set, and for what this server
+// does not run.
+func TestARunIsRefusedBeforeItStarts(t *testing.T) {
+	t.Parallel()
+	f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+		t.Error("a refused run started")
+		return wire.CommandReplyJson{}, nil
+	})
+	expect := func(name string, response servertest.Response, status int, code string) {
+		t.Helper()
+		if response.Status != status || response.JSON(t)["code"] != code {
+			t.Errorf("%s: %d %s", name, response.Status, response.Body)
+		}
+	}
+	run := map[string]any{"command": probe}
+	expect("no credentials", f.Do(t, f.Request(t, "POST", runPath, run)), http.StatusUnauthorized, "unauthorized")
+	expect("another workspace", f.Call(t, "POST", runPath, map[string]any{"command": probe, "expected_workspace": "another"}),
+		http.StatusConflict, "command_workspace_changed")
+	expect("set by the server", f.Call(t, "POST", runPath, map[string]any{"command": probe, "remote_copy": true}),
+		http.StatusUnprocessableEntity, "validation_error")
+	expect("no command", f.Call(t, "POST", runPath, map[string]any{"command": ""}), http.StatusUnprocessableEntity, "validation_error")
+	later := f.Call(t, "POST", runPath, map[string]any{"command": probe, "request_id": "r"})
+	expect("a receipt", later, http.StatusUnprocessableEntity, "validation_error")
+	if !strings.Contains(later.JSON(t)["message"].(string), "request_id") {
+		t.Errorf("a receipt: %s", later.Body)
+	}
+	// Where it works is settled before its file is.
+	expect("a relative directory", f.Call(t, "POST", runPath, map[string]any{"command": "functions/missing", "cwd": "work"}),
+		http.StatusBadRequest, "command_cwd_not_absolute")
+	expect("an unknown command", f.Call(t, "POST", runPath, map[string]any{"command": "functions/missing"}), http.StatusBadRequest, "command_error")
+	expect("a command that writes", f.Call(t, "POST", runPath, map[string]any{"command": "ask"}),
+		http.StatusBadRequest, "command_error")
+	// A member's broken file is the person's to fix, named.
+	participation := filepath.Join(f.Workspace(), ".guildbotics", "config", "team", "members", member, "member.yml")
+	kept := must(os.ReadFile(participation))
+	if err := os.WriteFile(participation, []byte("is_active: maybe\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	broken := f.Call(t, "POST", runPath, run)
+	expect("a broken member file", broken, http.StatusBadRequest, "member_config_invalid")
+	if body := broken.JSON(t); body["context"].(map[string]any)["path"] != participation ||
+		body["message"] != participation+": is_active must be true or false" {
+		t.Errorf("a broken member file: %s", broken.Body)
+	}
+	if err := os.WriteFile(participation, kept, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release := f.API.Switch()
+	expect("switching", f.Call(t, "POST", runPath, run), http.StatusConflict, "command_workspace_changing")
+	release()
+	// Once the server closed its work, a run admitted before starts none.
+	f.API.Work.Close()
+	expect("closed", f.Call(t, "POST", runPath, run), http.StatusServiceUnavailable, "server_stopping")
+	f.API.Shutdown.Request(false)
+	expect("stopping", f.Call(t, "POST", runPath, run), http.StatusServiceUnavailable, "server_stopping")
+}

@@ -89,3 +89,6 @@ ja:
   command_input_file_invalid: "指定したアップロードが存在しないか無効です。ファイルを再アップロードしてください。"
   command_run_file_missing: "ファイルを取得できません。実行終了後7日間、64 MBまでの通常ファイルをダウンロードできます。"
   command_run_file_too_large: "ファイルがダウンロード上限の64 MBを超えています。"
+  run_field_unsupported: "このサーバーは、コマンドの実行で %{field} を受け付けません。指定せずに実行してください。"
+  command_writes_unsupported: "コマンド '%{command}' はファイルを変更できるため、このサーバーでは実行できません。実行できるのは何も変更しないコマンドだけです。"
+  host_call_unsupported: "このサーバーは、コマンドからホストへの呼び出しに応答しません。"

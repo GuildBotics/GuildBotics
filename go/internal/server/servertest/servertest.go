@@ -1,0 +1,231 @@
+// Package servertest is the server's API on in-memory connections, over
+// temporary directories, for the tests of the server's entries.
+package servertest
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/server/api"
+	"guildbotics/go/internal/server/ops/auth"
+	"guildbotics/go/internal/server/ops/commands"
+)
+
+// Port is the fixture's port, which its requests name.
+const Port = 8765
+
+// Origin is the fixture server's own origin.
+const Origin = "http://127.0.0.1:8765"
+
+// Keys is what the test's keychain does when read.
+type Keys int
+
+const (
+	// Fixed holds the fixture's key.
+	Fixed Keys = iota
+	// Locked fails as a locked keychain does.
+	Locked
+	// Untouchable fails the test that reads it.
+	Untouchable
+)
+
+// TestKeychain is the machine's keychain as the test needs it at the moment.
+type TestKeychain struct {
+	t    testing.TB
+	mu   sync.Mutex
+	keys Keys
+}
+
+// Set makes the keychain do keys from now on.
+func (k *TestKeychain) Set(keys Keys) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.keys = keys
+}
+
+func (k *TestKeychain) Read() (string, bool, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	switch k.keys {
+	case Fixed:
+		return "ExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExM=", true, nil
+	case Locked:
+		return "", false, errors.New("the keychain is locked")
+	}
+	k.t.Error("the keychain must not be read")
+	return "", false, errors.New("the keychain must not be read")
+}
+
+func (k *TestKeychain) Create(string) error {
+	k.t.Error("the fixture's key exists")
+	return errors.New("the fixture's key exists")
+}
+
+// Options change the fixture's server.
+type Options struct {
+	// NoWorkspace selects no workspace.
+	NoWorkspace bool
+	// UI is the build of the screens, "" for none.
+	UI string
+	// CodeHost embeds a code host whose Git hooks call HookPaths.
+	CodeHost  bool
+	HookPaths []string
+	// Now is the server's clock; time.Now by default.
+	Now func() time.Time
+	// Guest stands in for the microVM commands run in, such as an
+	// envtest.Guest; without one, a run fails as a microVM that cannot
+	// start. Package is the Python package the runs use.
+	Guest   environment.Guest
+	Package string
+}
+
+// HostLanguage and HostTimeZone are what the fixture's host tells a
+// command's guest of its UI language and time zone.
+const (
+	HostLanguage = "ja_JP"
+	HostTimeZone = "Asia/Tokyo"
+)
+
+// Fixture is a server's API over a temporary root holding workspace/,
+// home/, identity/ and machine/data/.
+type Fixture struct {
+	Root  string
+	API   *api.API
+	Auth  *auth.Auth
+	Keys  *TestKeychain
+	Token string
+	// Client reaches the server whatever the URL.
+	Client *http.Client
+}
+
+// New is a fixture whose server selected the workspace.
+func New(t *testing.T, opts Options) *Fixture {
+	t.Helper()
+	root, err := base.NormalizePath(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"workspace", "home", "identity", "machine/data"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
+	f := &Fixture{Root: root, Keys: &TestKeychain{t: t}}
+	data := f.Data()
+	if f.Auth, err = auth.Open(data, Port, now); err != nil {
+		t.Fatal(err)
+	}
+	workspace := f.Workspace()
+	if opts.NoWorkspace {
+		workspace = ""
+	}
+	f.API = api.New(api.Options{
+		Auth: f.Auth, Data: data, IdentityRoot: filepath.Join(root, "identity"), UI: opts.UI,
+		InstanceID: "instance", Keychain: f.Keys, Workspace: workspace,
+		CodeHost: opts.CodeHost, HookPaths: opts.HookPaths, Now: now,
+		Commands: &commands.Runner{
+			Guest: func(context.Context) (environment.Guest, error) {
+				if opts.Guest == nil {
+					return nil, errors.New("this test runs no guest")
+				}
+				return opts.Guest, nil
+			},
+			Package: opts.Package, Home: filepath.Join(root, "home"),
+			HostLocale: func(context.Context) (string, string) { return HostLanguage, HostTimeZone },
+		},
+	})
+	token, err := os.ReadFile(f.Auth.OwnerTokenPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Token = strings.TrimSpace(string(token))
+	f.Client = basetest.ServeInMemory(t, f.API.Handler())
+	return f
+}
+
+// Workspace is the fixture's workspace.
+func (f *Fixture) Workspace() string { return filepath.Join(f.Root, "workspace") }
+
+// Data is the machine's own records.
+func (f *Fixture) Data() string { return filepath.Join(f.Root, "machine", "data") }
+
+// Request is a request to the server for path, with body as JSON unless it
+// is a string, and the headers given in pairs.
+func (f *Fixture) Request(t *testing.T, method, path string, body any, headers ...string) *http.Request {
+	t.Helper()
+	var reader io.Reader
+	switch b := body.(type) {
+	case nil:
+	case string:
+		reader = strings.NewReader(b)
+	default:
+		text, err := json.Marshal(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader = bytes.NewReader(text)
+	}
+	request, err := http.NewRequestWithContext(t.Context(), method, Origin+path, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i+1 < len(headers); i += 2 {
+		request.Header.Set(headers[i], headers[i+1])
+	}
+	return request
+}
+
+// Response is what the server answered.
+type Response struct {
+	Status int
+	Header http.Header
+	Body   []byte
+}
+
+// JSON is the body read as JSON.
+func (r Response) JSON(t *testing.T) map[string]any {
+	t.Helper()
+	var value map[string]any
+	if err := json.Unmarshal(r.Body, &value); err != nil {
+		t.Fatalf("%d %q: %v", r.Status, r.Body, err)
+	}
+	return value
+}
+
+// Do sends request.
+func (f *Fixture) Do(t *testing.T, request *http.Request) Response {
+	t.Helper()
+	response, err := f.Client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Response{response.StatusCode, response.Header, body}
+}
+
+// Call sends a request as the owner, with the owner token.
+func (f *Fixture) Call(t *testing.T, method, path string, body any, headers ...string) Response {
+	t.Helper()
+	return f.Do(t, f.Request(t, method, path, body, append([]string{"Authorization", "Bearer " + f.Token}, headers...)...))
+}

@@ -1,0 +1,100 @@
+// Command browser-test-server is the real server with an ephemeral
+// credential vault, for the browser and blackbox tests: no test secret
+// reaches the operating system's keychain.
+package main
+
+import (
+	"bufio"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"sync"
+
+	"guildbotics/go/internal/hubcli"
+	"guildbotics/go/internal/server"
+)
+
+// vault is a keychain that lives as long as the process.
+type vault struct {
+	mu  sync.Mutex
+	key string
+}
+
+func (v *vault) Read() (string, bool, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.key, v.key != "", nil
+}
+
+func (v *vault) Create(key string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.key != "" {
+		return errors.New("test vault already initialized")
+	}
+	v.key = key
+	return nil
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	if len(os.Args) > 1 {
+		return errors.New("unsupported test launcher command")
+	}
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	opts, err := hubcli.ServerOptions(hubcli.Language(os.LookupEnv))
+	if err != nil {
+		return err
+	}
+	opts.Keychain = &vault{}
+	s, err := server.Start(opts)
+	if err != nil {
+		return err
+	}
+	go func() {
+		<-interrupts
+		s.Stop(false)
+	}()
+	if _, ok := os.LookupEnv("GUILDBOTICS_BLACKBOX_CONTROL"); ok {
+		go controls()
+	}
+	held, err := s.Serve()
+	held.Release()
+	return err
+}
+
+// controls are this process's own protocol on stdin, never the product
+// router's: a JSON request a line, each acknowledged on stdout, which is
+// stderr once the server listens. Its actions (a CI check, a merge) need
+// the embedded code host, which is not ported yet.
+func controls() {
+	actions := map[string]func(request map[string]any) error{}
+	lines := bufio.NewScanner(os.Stdin)
+	for lines.Scan() {
+		var request map[string]any
+		if err := json.Unmarshal(lines.Bytes(), &request); err != nil {
+			fmt.Fprintln(os.Stderr, "test controls:", err)
+			return
+		}
+		name, _ := request["action"].(string)
+		action, ok := actions[name]
+		if !ok {
+			fmt.Fprintln(os.Stderr, "test controls: unknown test control", name)
+			return
+		}
+		if err := action(request); err != nil {
+			fmt.Fprintln(os.Stderr, "test controls:", err)
+			return
+		}
+		fmt.Fprintln(os.Stdout, "BLACKBOX_CONTROL_OK")
+	}
+}

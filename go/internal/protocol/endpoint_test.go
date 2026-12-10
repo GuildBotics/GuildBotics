@@ -1,0 +1,91 @@
+package protocol
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestPortSettingsAllowOnlyDecimalTCPPorts(t *testing.T) {
+	t.Parallel()
+	for raw, want := range map[string]int{"": DefaultPort, "  ": DefaultPort, " 008765 ": 8765, "65535": 65535} {
+		if port, err := ParsePort(raw, "en"); err != nil || port != want {
+			t.Errorf("%q: %d, %v", raw, port, err)
+		}
+	}
+	for _, raw := range []string{"0", "-1", "+42", "65536", "localhost", "42.5", "１２"} {
+		if _, err := ParsePort(raw, "en"); err == nil || !strings.Contains(err.Error(), PortEnv) {
+			t.Errorf("%q: %v", raw, err)
+		}
+	}
+}
+
+// read is the lock file's record after its first byte.
+func read(t *testing.T, data string) string {
+	t.Helper()
+	text, err := os.ReadFile(filepath.Join(data, LockFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(text[1:])
+}
+
+func TestTheLockNamesItsHolderAndRefusesASecondOne(t *testing.T) {
+	t.Parallel()
+	data := t.TempDir()
+	if running, err := Running(data, "en"); running != nil || err != nil {
+		t.Fatalf("before any lock: %v, %v", running, err)
+	}
+	held, err := HoldLock(data, 8765, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := strconv.Itoa(os.Getpid())
+	if got := read(t, data); got != `{"pid":`+pid+`,"port":8765}`+"\n" {
+		t.Errorf("record %q", got)
+	}
+	if running, err := Running(data, "en"); err != nil || *running != (RunningServer{os.Getpid(), 8765}) {
+		t.Errorf("running %v, %v", running, err)
+	}
+	if _, err := HoldLock(data, 8766, "en"); err == nil || err.Error() != "Another GuildBotics server is already running." {
+		t.Errorf("a second holder: %v", err)
+	}
+	held.Release()
+	// A record on an unlocked file names no running server.
+	if running, err := Running(data, "en"); running != nil || err != nil {
+		t.Errorf("after release: %v, %v", running, err)
+	}
+	held, err = HoldLock(data, 8766, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+	if got := read(t, data); got != `{"pid":`+pid+`,"port":8766}`+"\n" {
+		t.Errorf("record %q", got)
+	}
+}
+
+func TestAHeldLockWithAnInvalidRecordIsAnError(t *testing.T) {
+	t.Parallel()
+	for _, record := range []string{"", " not json", ` {"pid":0,"port":8765}`, ` {"pid":1,"port":0}`, ` {"pid":1,"port":65536}`} {
+		data := t.TempDir()
+		held, err := HoldLock(data, 8765, "en")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writeRecord(held.File(), []byte(record)); err != nil {
+			t.Fatal(err)
+		}
+		for language, want := range map[string]string{
+			"en": "The server lock is held, but its record is invalid.",
+			"ja": "サーバーのロックは保持されていますが、その記録が不正です。",
+		} {
+			if running, err := Running(data, language); running != nil || err == nil || err.Error() != want {
+				t.Errorf("%q in %s: %v, %v", record, language, running, err)
+			}
+		}
+		held.Release()
+	}
+}

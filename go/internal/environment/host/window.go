@@ -1,0 +1,139 @@
+package host
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"net"
+	"net/http"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"guildbotics/go/internal/environment"
+)
+
+// Calls answer a guest's host calls: the result, or why not.
+type Calls func(ctx context.Context, call string, args jsontext.Value) (any, *CallError)
+
+// CallError is a host call's failure as the guest is told of it. A refused
+// call is one the command may not make.
+type CallError struct {
+	Category string
+	Message  string
+}
+
+// Refused is a call the command may not make.
+func Refused(message string) *CallError { return &CallError{Category: "refused", Message: message} }
+
+// Window is the HTTP window on the host a command's guest calls it through,
+// with the command's token.
+type Window struct {
+	server *http.Server
+	token  string
+	port   uint16
+}
+
+// callLimit is the most a call's arguments may hold.
+const callLimit = 8 << 20
+
+// guestHosts are the names the guest reaches the window by.
+var guestHosts = []string{"127.0.0.1", "localhost", "[::1]", "host.microsandbox.internal"}
+
+// OpenWindow opens a window on a loopback port of its own, answering with
+// calls one call at a time.
+func OpenWindow(calls Calls) (*Window, error) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	w := &Window{token: rand.Text(), port: uint16(listener.Addr().(*net.TCPAddr).Port)}
+	var serial sync.Mutex
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /host/{call}", func(rw http.ResponseWriter, r *http.Request) {
+		if !w.admitted(r) {
+			rw.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var args jsontext.Value
+		if err := json.UnmarshalRead(http.MaxBytesReader(rw, r.Body, callLimit), &args); err != nil {
+			status := http.StatusBadRequest
+			if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+				status = http.StatusRequestEntityTooLarge
+			}
+			rw.WriteHeader(status)
+			return
+		}
+		if args.Kind() != '{' {
+			reply(rw, nil, Refused("A call takes a JSON object."))
+			return
+		}
+		serial.Lock()
+		defer serial.Unlock()
+		// A call the guest gives up on still ends, as the command does.
+		result, failed := calls(context.WithoutCancel(r.Context()), r.PathValue("call"), args)
+		reply(rw, result, failed)
+	})
+	w.server = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = w.server.Serve(listener) }()
+	return w, nil
+}
+
+// admitted is a request with the command's token, sent to a name the guest
+// reaches the window by.
+func (w *Window) admitted(r *http.Request) bool {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+		if host == "::1" {
+			host = "[::1]"
+		}
+	}
+	presented := []byte(r.Header.Get("Authorization"))
+	return slices.Contains(guestHosts, host) &&
+		subtle.ConstantTimeCompare(presented, []byte("Bearer "+w.token)) == 1
+}
+
+func reply(rw http.ResponseWriter, result any, failed *CallError) {
+	rw.Header().Set("Content-Type", "application/json")
+	if failed == nil {
+		_ = json.MarshalWrite(rw, struct {
+			Result any `json:"result"`
+		}{result})
+		return
+	}
+	status := http.StatusUnprocessableEntity
+	if failed.Category == "refused" {
+		status = http.StatusForbidden
+	}
+	rw.WriteHeader(status)
+	type detail struct {
+		Category string   `json:"category"`
+		Message  string   `json:"message"`
+		Details  struct{} `json:"details"`
+	}
+	_ = json.MarshalWrite(rw, struct {
+		Error detail `json:"error"`
+	}{detail{Category: failed.Category, Message: failed.Message}})
+}
+
+// Guest is the window as the command's guest is given it.
+func (w *Window) Guest() environment.Window {
+	return environment.Window{
+		URL:   "http://host.microsandbox.internal:" + strconv.Itoa(int(w.port)) + "/host",
+		Token: w.token, Port: w.port,
+	}
+}
+
+// Close closes the window, waiting for the calls it is answering.
+func (w *Window) Close() error {
+	err := w.server.Shutdown(context.Background())
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}

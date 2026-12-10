@@ -128,7 +128,7 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: |
-          packages=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./go/cmd/guildbotics-client) || exit 1
+          packages=$(go list -deps -f '{{with .Module}}{{if eq .Path "guildbotics"}}{{$.ImportPath}}{{end}}{{end}}' ./go/cmd/guildbotics-client) || exit 1
           go test -count=1 $packages
 
   client-windows:
