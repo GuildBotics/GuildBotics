@@ -16,6 +16,8 @@
 #     repository-owned .cargo/before-cargo.sh before running the real cargo
 #   - the x86_64-pc-windows-gnu Rust target and mingw-w64 C compiler and
 #     linker, for cross-building the Windows client on Linux
+#   - Go, at the version of go.mod, for the Go port's checks; its cgo
+#     cross-builds use the same C compilers
 #   - sccache, through which rustc runs (RUSTC_WRAPPER), keeping compilation
 #     results by their inputs up to SCCACHE_CACHE_SIZE. A member's writable
 #     command binds the workspace's
@@ -53,6 +55,10 @@ ARG PYTHON_VERSION=3.15
 # The channel of rust-toolchain.toml: the jobs cannot install another one.
 ARG RUST_VERSION=1.96.0
 ARG NEXTEST_VERSION=0.9.148
+# The `go` line of go.mod, and the release archives' published SHA-256.
+ARG GO_VERSION=1.27.5
+ARG GO_SHA256_ARM64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+ARG GO_SHA256_AMD64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 # The release's musl archives, verified against their published SHA-256.
 ARG SCCACHE_VERSION=0.19.0
 ARG SCCACHE_SHA256_AARCH64=3e47fc4a71b1ddd1b4294a0de9d34498922fdf41e3cd0bda5df3954e3d6deb9d
@@ -122,6 +128,22 @@ RUN rustup target add --toolchain "${RUST_VERSION}" x86_64-pc-windows-gnu \
         rustup target add --toolchain "${RUST_VERSION}" x86_64-unknown-linux-gnu \
         && x86_64-linux-gnu-gcc --version; \
     fi
+
+# Go, under /opt and on PATH through /usr/local/bin. GOTOOLCHAIN=local keeps
+# the `go` command from fetching another toolchain for the module.
+ENV GOTOOLCHAIN=local
+RUN arch="$(dpkg --print-architecture)" \
+    && case "${arch}" in \
+        arm64) sha256="${GO_SHA256_ARM64}" ;; \
+        amd64) sha256="${GO_SHA256_AMD64}" ;; \
+        *) echo "no Go checksum for ${arch}" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-${arch}.tar.gz" \
+    && echo "${sha256}  /tmp/go.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/go.tar.gz -C /opt \
+    && rm /tmp/go.tar.gz \
+    && ln -s /opt/go/bin/go /opt/go/bin/gofmt /usr/local/bin/ \
+    && go version
 
 # cargo-nextest, which runs each test in a process of its own, for the CI's
 # Rust test jobs. On PATH rather than under CARGO_HOME: the jobs point

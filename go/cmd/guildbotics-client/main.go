@@ -1,0 +1,12 @@
+// Command guildbotics-client is the CLI of Windows and Linux clients, built as guildbotics[.exe].
+package main
+
+import (
+	"os"
+
+	"guildbotics/go/internal/cli"
+)
+
+func main() {
+	os.Exit(cli.Run(os.Args[1:], os.Stdout))
+}

@@ -81,7 +81,7 @@ commands = ['''
 set -eu
 export UV_CACHE_DIR=/work/.ci/uv UV_LOCKED=1
 uv sync --only-group repo-policy
-uv run --no-sync python -m pytest --noconftest -m repo_policy tests/test_retired_names.py tests/test_cargo_workspace.py tests/test_npm_workspace.py tests/guildbotics/test_layer_boundaries.py tests/guildbotics/test_no_compat_code.py tests/scripts/test_check_schema_raise.py::test_repository_itself
+uv run --no-sync python -m pytest --noconftest -m repo_policy tests/test_retired_names.py tests/test_cargo_workspace.py tests/test_npm_workspace.py tests/guildbotics/test_layer_boundaries.py tests/guildbotics/test_no_compat_code.py tests/scripts/test_check_schema_raise.py::test_repository_itself tests/scripts/test_go_port_table.py tests/test_go_module.py
 ''']
 timeout_secs = 300
 cache = { paths = [".ci/uv"], key_files = ["uv.lock"] }
@@ -304,6 +304,70 @@ image = "guildbotics/agent-environment:dev"
 commands = ["npm_config_cache=/work/.ci/npm npx --yes jscpd@5.0.14 --config jscpd.rust.json"]
 timeout_secs = 300
 cache = { paths = [".ci/npm"], key_files = ["jscpd.rust.json"] }
+
+# The Go port (#623) checks its module like the Rust jobs check the Cargo
+# workspace: go-check runs the static checks for each client and Hub target
+# (macOS's in .github/workflows/ci.yml), go-test runs every package's tests
+# with the race detector. Test results are never reused (-count=1): Go cannot
+# see the child processes and files outside the module that tests read. The
+# module and build caches are content-addressed, so a restored cache needs no
+# touching; Go trims build entries it has not used for five days.
+[[jobs]]
+name = "go-check"
+required = true
+paths = [
+  "go/**", "go.mod", "go.sum", "assets.go",
+  # assets.go embeds them.
+  "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
+  "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",
+  "hub-update.json", "crates/gb-server/src/client/*.ps1",
+]
+image = "guildbotics/agent-environment:dev"
+commands = ['''
+set -eu
+export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
+unformatted="$(gofmt -l go assets.go)"
+if [ -n "$unformatted" ]; then echo "gofmt -w these files: $unformatted" >&2; exit 1; fi
+go mod tidy -diff
+# Built for this machine before GOOS selects the target it checks.
+staticcheck="$(go tool -n staticcheck)"
+for target in linux:x86_64-linux-gnu-gcc windows:x86_64-w64-mingw32-gcc; do
+    export GOOS="${target%%:*}" GOARCH=amd64 CGO_ENABLED=1 CC="${target#*:}"
+    go vet ./go/... .
+    "$staticcheck" ./go/... .
+done
+''']
+timeout_secs = 900
+cache = { paths = [".ci/go"], key_files = ["go.sum"] }
+
+[[jobs]]
+name = "go-test"
+required = true
+paths = [
+  "go/**", "go.mod", "go.sum", "assets.go",
+  # assets.go embeds them.
+  "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
+  "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",
+  "hub-update.json", "crates/gb-server/src/client/*.ps1",
+]
+image = "guildbotics/agent-environment:dev"
+commands = ['''
+set -eu
+export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
+go test -race -count=1 ./go/... .
+''']
+timeout_secs = 1800
+cache = { paths = [".ci/go"], key_files = ["go.sum"] }
+
+# Duplicated Go code, by the same jscpd and limits as rust-duplicates.
+[[jobs]]
+name = "go-duplicates"
+required = true
+paths = ["go/**/*.go", "assets.go", "jscpd.go.json"]
+image = "guildbotics/agent-environment:dev"
+commands = ["npm_config_cache=/work/.ci/npm npx --yes jscpd@5.0.14 --config jscpd.go.json"]
+timeout_secs = 300
+cache = { paths = [".ci/npm"], key_files = ["jscpd.go.json"] }
 
 [[jobs]]
 name = "client-windows"

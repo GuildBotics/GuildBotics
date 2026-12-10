@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Build a Go command of this checkout with its version and source tree.
+#
+# Usage: scripts/go-build.sh [--embed-runtime] -o OUTPUT PACKAGE [GO BUILD ARGUMENT...]
+#        scripts/go-build.sh --version
+#
+# The version is 0.1.0+<commit>, with .dev when tracked files differ from
+# HEAD (untracked files do not count); without Git it is the commit in
+# .build-commit, which `git archive` trees carry. The link sets it and the
+# source tree's path in guildbotics/go/internal/base. Go's own VCS stamping is
+# off, as it counts untracked files as changes.
+#
+# --embed-runtime copies the microVM runtime the Hub embeds -- msb and
+# libkrunfw from MSB_HOME (default: ~/.microsandbox) -- into the untracked
+# go/internal/environment/host/runtime/ and builds with the embed_runtime tag.
+# Without it, a build needs neither file.
+set -euo pipefail
+root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+
+usage() {
+    sed -n '4,5s/^# //p' "${BASH_SOURCE[0]}" >&2
+    exit 2
+}
+
+version() {
+    local commit dirty=""
+    if commit="$(git -C "$root" rev-parse HEAD 2>/dev/null)"; then
+        git -C "$root" diff --quiet HEAD || dirty=.dev
+    else
+        commit="$(tr -d '[:space:]' < "$root/.build-commit")"
+    fi
+    if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "go-build.sh: not a commit: $commit" >&2
+        exit 1
+    fi
+    echo "0.1.0+${commit}${dirty}"
+}
+
+if [[ "${1:-}" == --version && $# -eq 1 ]]; then
+    version
+    exit 0
+fi
+embed=false
+if [[ "${1:-}" == --embed-runtime ]]; then
+    embed=true
+    shift
+fi
+[[ "${1:-}" == -o && $# -ge 3 ]] || usage
+output="$2"
+package="$3"
+shift 3
+
+tags=()
+if "$embed"; then
+    home="${MSB_HOME:-$HOME/.microsandbox}"
+    case "$(go env GOOS)" in
+        darwin) lib=libkrunfw.5.dylib ;;
+        linux) lib=libkrunfw.so.5.6.1 ;;
+        *) echo "go-build.sh: the Hub runs on macOS or Linux" >&2; exit 1 ;;
+    esac
+    runtime="$root/go/internal/environment/host/runtime"
+    mkdir -p "$runtime"
+    cp "$home/bin/msb" "$runtime/msb"
+    cp "$home/lib/$lib" "$runtime/libkrunfw"
+    tags=(-tags embed_runtime)
+fi
+
+base=guildbotics/go/internal/base
+cd "$root"
+exec go build -buildvcs=false ${tags[@]+"${tags[@]}"} \
+    -ldflags "-s -w -X $base.buildVersion=$(version) -X $base.sourceRoot=$root" \
+    -o "$output" "$@" "$package"
