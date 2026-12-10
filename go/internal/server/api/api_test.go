@@ -31,7 +31,8 @@ func owned(auth loopbackauth.RouteAuth) bool {
 }
 
 // sessionOf opens a browser session through the entry link the owner asks
-// for: its Cookie header and its CSRF value.
+// for: its Cookie header and its CSRF value. The cookie is this server's,
+// out of reach of page scripts and of other sites.
 func sessionOf(t *testing.T, f *servertest.Fixture) (cookie, csrf string) {
 	t.Helper()
 	link := f.Call(t, "POST", api.Prefix+"/session/links", nil)
@@ -43,7 +44,13 @@ func sessionOf(t *testing.T, f *servertest.Fixture) (cookie, csrf string) {
 	if started.Status != http.StatusOK {
 		t.Fatalf("session: %d %s", started.Status, started.Body)
 	}
-	cookie, _, _ = strings.Cut(started.Header.Get("Set-Cookie"), ";")
+	cookie, attributes, _ := strings.Cut(started.Header.Get("Set-Cookie"), ";")
+	set := strings.Split(strings.ReplaceAll(attributes, " ", ""), ";")
+	if !strings.HasPrefix(cookie, f.Auth.CookieName()+"=") || !slices.Contains(set, "HttpOnly") ||
+		!slices.Contains(set, "SameSite=Strict") || !slices.Contains(set, "Path=/") {
+		name, _, _ := strings.Cut(cookie, "=")
+		t.Fatalf("session cookie %q with %q", name, attributes)
+	}
 	return cookie, started.JSON(t)["csrf"].(string)
 }
 

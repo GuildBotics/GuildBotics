@@ -15,6 +15,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/envtest"
+	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/records"
 	"guildbotics/go/internal/server/servertest"
@@ -85,9 +86,10 @@ func traceTypes(t *testing.T, f *servertest.Fixture, id string) []string {
 	return types
 }
 
-// The owner runs a built-in command: its member's environment is given
-// the request, the facts and the member it runs as, and the run answers
-// the command's output, with its start and end in the run's trace.
+// The owner runs a built-in command from the browser session the entry
+// link opened: its member's environment is given the request, the facts and
+// the member it runs as, and the run answers the command's output, with its
+// start and end in the run's trace.
 func TestAnOwnerRunsACommandInItsOwnEnvironmentAndReadsItsOutput(t *testing.T) {
 	t.Parallel()
 	var given environment.Entry
@@ -104,9 +106,10 @@ func TestAnOwnerRunsACommandInItsOwnEnvironmentAndReadsItsOutput(t *testing.T) {
 		}
 		return wire.CommandReplyJson{TextOutput: "ja_JP"}, nil
 	})
-	response := f.Call(t, "POST", runPath, map[string]any{
+	cookie, csrf := sessionOf(t, f)
+	response := f.Do(t, f.Request(t, "POST", runPath, map[string]any{
 		"command": probe, "args": []string{"--plain"}, "message": "piped", "expected_workspace": workspaceID,
-	})
+	}, "Cookie", cookie, loopbackauth.CSRFHeader, csrf))
 	body := response.JSON(t)
 	traceID, _ := body["trace_id"].(string)
 	if response.Status != http.StatusOK || body["output"] != "ja_JP" || len(traceID) != 32 || body["worktree_changes"] != nil || len(body) != 3 {
