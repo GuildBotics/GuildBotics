@@ -10,12 +10,16 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"golang.org/x/text/cases"
+	textlanguage "golang.org/x/text/language"
+
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/observability"
@@ -75,8 +79,7 @@ type Started struct {
 	runner   *Runner
 	setting  Setting
 	language string
-	roots    roots
-	team     team
+	roots    config.CommandRoots
 	command  environment.Command
 	trace    observability.Trace
 }
@@ -117,28 +120,28 @@ func (r *Runner) Start(s Setting, request protocol.RunRequest, language string) 
 	if s.Workspace == "" {
 		return nil, &Refusal{Status: 400, Code: "config_not_found", Context: map[string]any{"path": ""}}
 	}
-	config := filepath.Join(s.Workspace, ".guildbotics", "config")
-	project := filepath.Join(config, "team", "project.yml")
+	configDir := filepath.Join(s.Workspace, ".guildbotics", "config")
+	project := filepath.Join(configDir, "team", "project.yml")
 	if info, err := os.Stat(project); err != nil || !info.Mode().IsRegular() {
 		return nil, &Refusal{Status: 400, Code: "config_not_found", Context: map[string]any{"path": project}}
 	}
-	t, err := loadTeam(config, s.IdentityRoot)
+	team, err := config.LoadTeam(configDir, s.IdentityRoot)
 	if err != nil {
 		// A broken file is the person's to fix.
-		if file, ok := errors.AsType[*configError](err); ok {
+		if file, ok := errors.AsType[*config.FileError](err); ok {
 			return nil, &Refusal{Status: 400, Code: "member_config_invalid", Reason: file.Error(), Context: map[string]any{"path": file.Path}}
 		}
 		return nil, Defect(s.Log, err, "ValueError")
 	}
-	person, refusal := t.person(request.Person)
+	person, refusal := selectPerson(team, request.Person)
 	if refusal != nil {
 		return nil, refusal
 	}
 	if person.PersonType == "human" {
 		return nil, &Refusal{Status: 400, Code: "human_subject", Reason: base.T(language, "cli.member.human_subject")}
 	}
-	roots := roots{config: config, templates: filepath.Join(r.Package, "templates")}
-	path, unresolved := roots.resolve(request.Command, t.Language, person.PersonID)
+	roots := config.CommandRoots{Config: configDir, Templates: filepath.Join(r.Package, "templates")}
+	path, unresolved := roots.Resolve(request.Command, team.Language, person.PersonID)
 	// Where the run works is settled once its member and file are known.
 	cwd := filepath.Join(s.Data, "run", "empty")
 	if request.Cwd != nil {
@@ -149,7 +152,7 @@ func (r *Runner) Start(s Setting, request protocol.RunRequest, language string) 
 	if unresolved != nil {
 		return nil, commandError(unresolved.Error(), nil)
 	}
-	access, err := access(path)
+	access, err := config.CommandAccess(path)
 	if err != nil {
 		return nil, commandError(err.Error(), nil)
 	}
@@ -167,9 +170,9 @@ func (r *Runner) Start(s Setting, request protocol.RunRequest, language string) 
 		return nil, Defect(s.Log, err, "RuntimeError")
 	}
 	return &Started{
-		runner: r, setting: s, language: language, roots: roots, team: t,
+		runner: r, setting: s, language: language, roots: roots,
 		command: environment.Command{
-			Workspace: s.Workspace, ConfigDir: config, Name: request.Command, Path: path,
+			Workspace: s.Workspace, ConfigDir: configDir, Name: request.Command, Path: path,
 			Args: request.Args, Cwd: cwd, Pipe: request.Message, Access: access,
 			PersonID: person.PersonID, RunID: traceID, TraceID: traceID,
 			WorkKind: "manual", WorkIdentity: traceID,
@@ -234,7 +237,7 @@ type commandFailure struct{ error }
 // every call: no command this server runs makes one yet.
 func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	c := s.command
-	resolved, err := resolvedGuest(s.roots, s.setting, s.team, c.PersonID, c.Name, c.Path, s.runner.Package)
+	resolved, err := resolvedGuest(s.roots, s.setting, c.PersonID, s.runner.Package)
 	if err != nil {
 		return wire.CommandReplyJson{}, commandFailure{err}
 	}
@@ -323,53 +326,18 @@ func laterField(request protocol.RunRequest) string {
 	return ""
 }
 
-// resolvedGuest is what the guest is told of its member and the run's
-// command, as the host resolves it: as much as a command that neither
-// infers nor runs other commands needs.
-func resolvedGuest(r roots, s Setting, t team, person, name, path, pkg string) (wire.ResolvedGuestJson, error) {
-	identity, err := yamlMapping(filepath.Join(s.IdentityRoot, ".guildbotics", "config", "team", "members", person, "identity.yml"))
+// resolvedGuest is what the guest is told of its member and the
+// commands it may run, as the host resolves them, each command at its path
+// in the microVM.
+func resolvedGuest(r config.CommandRoots, s Setting, person, pkg string) (wire.ResolvedGuestJson, error) {
+	resolved, err := config.ResolveGuest(r, s.Workspace, s.IdentityRoot, person)
 	if err != nil {
 		return wire.ResolvedGuestJson{}, err
 	}
-	participation, err := yamlMapping(filepath.Join(r.config, "team", "members", person, "member.yml"))
-	if err != nil {
-		return wire.ResolvedGuestJson{}, err
-	}
-	member := maps.Clone(identity)
-	for key, value := range participation {
-		if key != "profile" {
-			member[key] = value
-			continue
+	for name, path := range resolved.Commands {
+		if resolved.Commands[name], err = commandPath(pkg, path); err != nil {
+			return wire.ResolvedGuestJson{}, err
 		}
-		profile, _ := member["profile"].(map[string]any)
-		profile = maps.Clone(profile)
-		if profile == nil {
-			profile = map[string]any{}
-		}
-		added, _ := value.(map[string]any)
-		maps.Copy(profile, added)
-		member["profile"] = profile
-	}
-	roles, err := memberRoles(r, t.Language, member)
-	if err != nil {
-		return wire.ResolvedGuestJson{}, err
-	}
-	member["roles"] = roles
-	guestPath, err := commandPath(pkg, path)
-	if err != nil {
-		return wire.ResolvedGuestJson{}, err
-	}
-	resolved := wire.ResolvedGuestJson{
-		Language: t.Language, Brains: map[string]wire.ResolvedBrain{},
-		Commands:      map[string]string{name: guestPath},
-		ClonePaths:    map[string]string{person: filepath.Join(s.Workspace, ".guildbotics", "local", "clones", person)},
-		InferenceKeys: map[string]string{}, InferenceUrls: map[string]string{},
-	}
-	if resolved.Member, err = rawMembers[wire.ResolvedGuestJsonMember](member); err != nil {
-		return wire.ResolvedGuestJson{}, err
-	}
-	if resolved.Project, err = rawMembers[wire.ResolvedGuestJsonProject](t.Project); err != nil {
-		return wire.ResolvedGuestJson{}, err
 	}
 	return resolved, nil
 }
@@ -390,15 +358,41 @@ func commandPath(pkg, path string) (string, error) {
 	return environment.GuestPath(path)
 }
 
-// rawMembers is a YAML mapping as JSON members.
-func rawMembers[M ~map[string]V, V ~[]byte](mapping map[string]any) (M, error) {
-	raw := make(M, len(mapping))
-	for key, value := range mapping {
-		data, err := json.Marshal(value, json.Deterministic(true))
-		if err != nil {
-			return nil, err
+// selectPerson is the member a run executes as: the one named, or the
+// team's default.
+func selectPerson(team config.Team, named *string) (config.Member, *Refusal) {
+	var available []string
+	for _, m := range team.Members {
+		if m.Name != "" && lower(m.Name) != lower(m.PersonID) {
+			available = append(available, m.PersonID+" ("+m.Name+")")
+		} else {
+			available = append(available, m.PersonID)
 		}
-		raw[key] = data
 	}
-	return raw, nil
+	slices.Sort(available)
+	listed := "none"
+	if len(available) > 0 {
+		listed = strings.Join(available, ", ")
+	}
+	if available == nil {
+		available = []string{}
+	}
+	identifier := team.DefaultPersonID()
+	if named != nil {
+		identifier = *named
+	}
+	if identifier == "" {
+		return config.Member{}, &Refusal{Status: 400, Code: "person_selection_required", Params: []string{"available", listed},
+			Context: map[string]any{"available": available}}
+	}
+	m, ok := team.Find(identifier)
+	if !ok {
+		return config.Member{}, &Refusal{Status: 400, Code: "person_not_found", Key: "app_api.errors.person_not_found.with_available",
+			Params: []string{"person", identifier, "available", listed}, Context: map[string]any{"identifier": identifier, "available": available}}
+	}
+	return m, nil
 }
+
+// lower is text in lowercase, as Rust's to_lowercase has it. Each call
+// makes its own Caser: one shared between requests races.
+func lower(s string) string { return cases.Lower(textlanguage.Und).String(s) }

@@ -131,8 +131,15 @@ func TestAnOwnerRunsACommandInItsOwnEnvironmentAndReadsItsOutput(t *testing.T) {
 		!strings.HasPrefix(env["GUILDBOTICS_HOST_URL"], "http://") || env["GUILDBOTICS_HOST_TOKEN"] == "" {
 		t.Errorf("env %v", env)
 	}
+	// Every command the member may run is at its path in the microVM.
+	commands, _ := resolved["commands"].(map[string]any)
+	for name, path := range commands {
+		if path, _ := path.(string); !strings.HasPrefix(path, environment.CodeRoot+"/templates/commands/") {
+			t.Errorf("command %s at %s", name, path)
+		}
+	}
 	got := must(json.Marshal(map[string]any{
-		"language": resolved["language"], "member": resolved["member"], "commands": resolved["commands"],
+		"language": resolved["language"], "member": resolved["member"], "commands": map[string]any{probe: commands[probe]},
 	}, json.Deterministic(true)))
 	want := `{"commands":{"functions/get_os_ui_language":"` + environment.CodeRoot + `/templates/commands/functions/get_os_ui_language.py"},` +
 		`"language":"ja","member":{"is_active":true,"name":"Fixture Member","person_id":"fixture-member","person_type":"agent",` +

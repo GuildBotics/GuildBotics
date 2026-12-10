@@ -2,6 +2,7 @@
   "path": ["go", "assets.go"],
   "format": ["go"],
   "gitignore": true,
+  "ignore": ["**/*_gen.go"],
   "threshold": 0,
   "minLines": 20,
   "minTokens": 120,
