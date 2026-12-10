@@ -1,0 +1,529 @@
+package integrations
+
+import (
+	"context"
+	"errors"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptrace"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"guildbotics/go/internal/base"
+)
+
+// Slack's Web API and Socket Mode. The factory resolves the credentials.
+
+const slackBaseURL = "https://slack.com/api"
+
+// slackAPI calls the Web API at base. The calls follow the transport's
+// proxy; the socket never does.
+type slackAPI struct {
+	base   string
+	web    *http.Client
+	socket *http.Client
+}
+
+func newSlackAPI(base string, transport http.RoundTripper) slackAPI {
+	socket := transport
+	if proxied, ok := transport.(*http.Transport); ok {
+		direct := proxied.Clone()
+		direct.Proxy = nil
+		socket = direct
+	}
+	return slackAPI{base, &http.Client{Transport: transport, Timeout: 10 * time.Second}, &http.Client{Transport: socket}}
+}
+
+type slackErrorKind int
+
+const (
+	slackUnavailable slackErrorKind = iota
+	slackInvalidResult
+	slackFailed
+	// slackCoded is a failure with a known code that may be shown.
+	slackCoded
+	slackAuth
+	slackThreadMissing
+	slackAlreadyReacted
+	slackMissingScope
+	slackMissingCredential
+)
+
+// slackError is how a call failed. It holds only a classification and the
+// values safe to show, never a URL, a response body or a token.
+type slackError struct {
+	kind             slackErrorKind
+	code             string
+	needed, provided string
+}
+
+func (e *slackError) Error() string { return "slack: " + e.code }
+
+// port is the failure as the chat's operations report it.
+func (e *slackError) port() error {
+	switch e.kind {
+	case slackUnavailable:
+		return base.ErrServiceUnavailable
+	case slackInvalidResult:
+		return base.ErrServiceInvalidResult
+	case slackThreadMissing:
+		return base.ErrServiceNotFound
+	case slackMissingCredential:
+		return base.MissingCredentialError(e.code)
+	case slackMissingScope:
+		return base.ServiceDiagnostic(base.ServiceFailure, "integrations.slack.chat_service.missing_scope",
+			map[string]string{"needed": e.needed, "provided": e.provided})
+	}
+	return base.ErrServiceFailed
+}
+
+// credentialError is the locale key and arguments of a failed credential
+// check of the member's token named tokenName.
+func (e *slackError) credentialError(member, tokenName string) (string, map[string]string) {
+	switch e.kind {
+	case slackAuth:
+		return "integrations.slack.chat_service.authentication_failed",
+			map[string]string{"member": member, "code": e.code, "name": tokenName}
+	case slackCoded:
+		return "integrations.slack.chat_service.api_failed", map[string]string{"code": e.code}
+	case slackMissingScope:
+		return "integrations.slack.chat_service.missing_scope", map[string]string{"needed": e.needed, "provided": e.provided}
+	}
+	return "integrations.slack.chat_service.request_failed", nil
+}
+
+func portError(err error) error {
+	if failure, ok := errors.AsType[*slackError](err); ok {
+		return failure.port()
+	}
+	return err
+}
+
+// form is a Web API call's fields.
+type form map[string]string
+
+// post calls method with token and returns its answer, which says it is ok.
+// A call that never got a connection did not reach Slack.
+func (a slackAPI) post(ctx context.Context, method, token string, fields form) (map[string]any, error) {
+	var connected atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }})
+	pairs := make([][2]string, 0, len(fields))
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		pairs = append(pairs, [2]string{name, fields[name]})
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, a.base+"/"+method,
+		strings.NewReader(base.FormURLEncode(pairs)))
+	if err != nil {
+		return nil, &slackError{kind: slackUnavailable}
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response, err := a.web.Do(request)
+	if err != nil {
+		if !connected.Load() {
+			return nil, &slackError{kind: slackUnavailable}
+		}
+		return nil, &slackError{kind: slackFailed}
+	}
+	defer func() { _ = response.Body.Close() }()
+	switch {
+	case response.StatusCode == http.StatusUnauthorized:
+		return nil, &slackError{kind: slackAuth, code: "unauthorized"}
+	case response.StatusCode < 200 || response.StatusCode > 299:
+		return nil, &slackError{kind: slackFailed}
+	}
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		return nil, &slackError{kind: slackInvalidResult}
+	}
+	payload, err := base.ParseJSON(body)
+	if err != nil {
+		return nil, &slackError{kind: slackInvalidResult}
+	}
+	return answer(payload)
+}
+
+// answer is the payload when it says it is ok (the JSON true only), and
+// otherwise its error code, kept only when it is one of the known codes.
+func answer(payload any) (map[string]any, error) {
+	object, ok := payload.(map[string]any)
+	if !ok {
+		return nil, &slackError{kind: slackInvalidResult}
+	}
+	if object["ok"] == true {
+		return object, nil
+	}
+	switch code := text(object, "error"); code {
+	case "invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive", "no_permission",
+		"not_allowed_token_type":
+		return nil, &slackError{kind: slackAuth, code: code}
+	case "thread_not_found":
+		return nil, &slackError{kind: slackThreadMissing}
+	case "already_reacted":
+		return nil, &slackError{kind: slackAlreadyReacted}
+	case "missing_scope":
+		return nil, &slackError{kind: slackMissingScope,
+			needed: safeScopes(text(object, "needed")), provided: safeScopes(text(object, "provided"))}
+	case "ratelimited", "team_access_not_granted":
+		return nil, &slackError{kind: slackCoded, code: code}
+	}
+	return nil, &slackError{kind: slackFailed}
+}
+
+var scopePart = regexp.MustCompile(`^[a-z_]+$`)
+
+// safeScopes keeps the OAuth scopes of value, whose grammar leaves out
+// tokens, URLs, controls and any other text.
+func safeScopes(value string) string {
+	if len(value) > 2048 {
+		return ""
+	}
+	var scopes []string
+	for i, scope := range strings.Split(value, ",") {
+		if i == 32 {
+			break
+		}
+		scope = strings.TrimSpace(scope)
+		parts := strings.Split(scope, ":")
+		if scope == "identify" || len(scope) <= 64 && len(parts) > 1 &&
+			!slices.ContainsFunc(parts, func(part string) bool { return !scopePart.MatchString(part) }) {
+			scopes = append(scopes, scope)
+		}
+	}
+	return strings.Join(scopes, ",")
+}
+
+// text is the string member key of v, or "".
+func text(v any, key string) string {
+	object, _ := v.(map[string]any)
+	s, _ := object[key].(string)
+	return s
+}
+
+type slackChat struct {
+	api       slackAPI
+	member    string
+	token     string
+	tokenName string
+	appToken  string
+
+	mu       sync.Mutex
+	channels map[string]string
+}
+
+func (s *slackChat) post(ctx context.Context, method string, fields form) (map[string]any, error) {
+	if s.token == "" {
+		return nil, &slackError{kind: slackMissingCredential, code: s.tokenName}
+	}
+	return s.api.post(ctx, method, s.token, fields)
+}
+
+// named is the non-empty string member key of payload.
+func named(payload map[string]any, key string) (string, error) {
+	if value := text(payload, key); value != "" {
+		return value, nil
+	}
+	return "", base.ErrServiceInvalidResult
+}
+
+// listing is payload's list key, every item an object, and the cursor of
+// the next page.
+func listing(payload map[string]any, key string) ([]map[string]any, string, error) {
+	list, ok := payload[key].([]any)
+	if !ok {
+		return nil, "", base.ErrServiceInvalidResult
+	}
+	items := make([]map[string]any, len(list))
+	for i, item := range list {
+		if items[i], ok = item.(map[string]any); !ok {
+			return nil, "", base.ErrServiceInvalidResult
+		}
+	}
+	metadata, present := payload["response_metadata"]
+	if _, isObject := metadata.(map[string]any); present && !isObject {
+		return nil, "", base.ErrServiceInvalidResult
+	}
+	return items, text(metadata, "next_cursor"), nil
+}
+
+// page is a history's events: one message that is not an object or has a
+// bad timestamp makes the whole page invalid.
+func page(channel string, payload map[string]any) (ChatEventPage, error) {
+	messages, cursor, err := listing(payload, "messages")
+	if err != nil {
+		return ChatEventPage{}, err
+	}
+	events := []ChatEvent{}
+	for _, raw := range messages {
+		event, ok, err := slackEvent(channel, raw)
+		if err != nil {
+			return ChatEventPage{}, err
+		}
+		if ok {
+			events = append(events, event)
+		}
+	}
+	return ChatEventPage{events, cursor}, nil
+}
+
+func (s *slackChat) BotIdentity(ctx context.Context) (ChatIdentity, error) {
+	payload, err := s.post(ctx, "auth.test", form{})
+	if err != nil {
+		return ChatIdentity{}, portError(err)
+	}
+	user, err := named(payload, "user_id")
+	if err != nil {
+		return ChatIdentity{}, err
+	}
+	return ChatIdentity{user, text(payload, "user"), text(payload, "team")}, nil
+}
+
+// CheckCredentials tries the bot token with auth.test and the app token by
+// opening a socket address. A failure keeps only the codes known safe.
+func (s *slackChat) CheckCredentials(ctx context.Context) ([]CredentialCheck, error) {
+	appTokenName := "SLACK_APP_TOKEN"
+	if prefix, found := strings.CutSuffix(s.tokenName, "BOT_TOKEN"); found {
+		appTokenName = prefix + "APP_TOKEN"
+	}
+	var checks []CredentialCheck
+	for _, credential := range []struct{ name, token, method, tokenName string }{
+		{"bot_token", s.token, "auth.test", s.tokenName},
+		{"app_token", s.appToken, "apps.connections.open", appTokenName},
+	} {
+		check := CredentialCheck{Name: credential.name, Status: CredentialUnconfigured}
+		if credential.token != "" {
+			check.Status = CredentialOK
+			payload, err := s.api.post(ctx, credential.method, credential.token, form{})
+			if _, missing := named(payload, "user_id"); err == nil && credential.name == "bot_token" && missing != nil {
+				err = &slackError{kind: slackInvalidResult}
+			}
+			if failure, failed := errors.AsType[*slackError](err); failed {
+				check.Status = CredentialFailed
+				check.Error, check.ErrorArgs = failure.credentialError(s.member, credential.tokenName)
+			}
+		}
+		checks = append(checks, check)
+	}
+	return checks, nil
+}
+
+func (s *slackChat) SelfUserID(account base.ActorName) string {
+	return strings.TrimSpace(string(account))
+}
+
+// ParseMessageURL reads a permalink, .../archives/<channel>/p<digits>, or a
+// path of one, whose last six digits are the timestamp's microseconds.
+func (s *slackChat) ParseMessageURL(link string) (ChatMessageRef, error) {
+	parsed, err := base.ParseURL(link)
+	if err != nil {
+		origin, _ := base.ParseURL("https://slack.invalid/")
+		if parsed, err = origin.Join(link); err != nil {
+			return ChatMessageRef{}, base.ErrServiceNotFound
+		}
+	}
+	parts := strings.Split(strings.Trim(parsed.Path(), "/"), "/")
+	if len(parts) < 3 || parts[len(parts)-3] != "archives" {
+		return ChatMessageRef{}, base.ErrServiceNotFound
+	}
+	digits := strings.TrimPrefix(parts[len(parts)-1], "p")
+	if len(digits) <= 6 || strings.Trim(digits, "0123456789") != "" {
+		return ChatMessageRef{}, base.ErrServiceNotFound
+	}
+	ts := digits[:len(digits)-6] + "." + digits[len(digits)-6:]
+	return ChatMessageRef{parts[len(parts)-2], ts, queryValue(parsed, "thread_ts", ts)}, nil
+}
+
+// queryValue is the first non-empty value of name in u's query, or
+// fallback.
+func queryValue(u *base.URL, name, fallback string) string {
+	for _, pair := range u.QueryPairs() {
+		if pair[0] == name && pair[1] != "" {
+			return pair[1]
+		}
+	}
+	return fallback
+}
+
+func (s *slackChat) MentionedUserIDs(text string) []string { return slackMentions(text) }
+
+func (s *slackChat) ListChannelEvents(ctx context.Context, channel string, query ChannelEventsQuery) (ChatEventPage, error) {
+	fields := form{"channel": channel, "limit": strconv.Itoa(query.Limit), "include_all_metadata": "true",
+		"inclusive": "true"}
+	if query.Cursor != "" {
+		fields["cursor"] = query.Cursor
+	}
+	if !query.Since.IsZero() {
+		fields["oldest"] = slackTS(query.Since)
+	}
+	if !query.Until.IsZero() {
+		fields["latest"] = slackTS(query.Until)
+	}
+	payload, err := s.post(ctx, "conversations.history", fields)
+	if err != nil {
+		return ChatEventPage{}, portError(err)
+	}
+	return page(channel, payload)
+}
+
+func (s *slackChat) ListThreadEvents(ctx context.Context, channel, thread, cursor string, limit int) (ChatEventPage, error) {
+	fields := form{"channel": channel, "ts": thread, "limit": strconv.Itoa(limit), "include_all_metadata": "true"}
+	if cursor != "" {
+		fields["cursor"] = cursor
+	}
+	payload, err := s.post(ctx, "conversations.replies", fields)
+	if err != nil {
+		return ChatEventPage{}, portError(err)
+	}
+	return page(channel, payload)
+}
+
+// ResolveChannelID matches name, without spaces around it or a leading "#",
+// against each channel's name and normalized name, and caches what it
+// finds. A cursor that comes back again is an invalid answer.
+func (s *slackChat) ResolveChannelID(ctx context.Context, name string) (string, bool, error) {
+	name = strings.TrimLeft(strings.TrimSpace(name), "#")
+	if name == "" {
+		return "", false, nil
+	}
+	s.mu.Lock()
+	id, cached := s.channels[name]
+	s.mu.Unlock()
+	if cached {
+		return id, true, nil
+	}
+	seen := map[string]bool{}
+	for cursor := ""; ; {
+		fields := form{"limit": "1000", "exclude_archived": "true", "types": "public_channel,private_channel"}
+		if cursor != "" {
+			fields["cursor"] = cursor
+		}
+		payload, err := s.post(ctx, "conversations.list", fields)
+		if err != nil {
+			return "", false, portError(err)
+		}
+		channels, next, err := listing(payload, "channels")
+		if err != nil {
+			return "", false, err
+		}
+		for _, channel := range channels {
+			if id := text(channel, "id"); id != "" && (text(channel, "name") == name || text(channel, "name_normalized") == name) {
+				s.mu.Lock()
+				s.channels[name] = id
+				s.mu.Unlock()
+				return id, true, nil
+			}
+		}
+		if next == "" {
+			return "", false, nil
+		}
+		if seen[next] {
+			return "", false, base.ErrServiceInvalidResult
+		}
+		seen[next], cursor = true, next
+	}
+}
+
+func (s *slackChat) PostMessage(ctx context.Context, channel, body, thread string, status *base.WorkflowStatus) (ChatPostResult, error) {
+	fields := form{"channel": channel, "text": body}
+	if thread != "" {
+		fields["thread_ts"] = thread
+	}
+	if status != nil {
+		fields["metadata"] = string(slackMetadata(*status))
+	}
+	payload, err := s.post(ctx, "chat.postMessage", fields)
+	if err != nil {
+		return ChatPostResult{}, portError(err)
+	}
+	ts, err := named(payload, "ts")
+	if err != nil {
+		return ChatPostResult{}, err
+	}
+	occurredAt, err := slackTime(ts)
+	if err != nil {
+		return ChatPostResult{}, err
+	}
+	if thread == "" {
+		thread = ts
+	}
+	return ChatPostResult{channel, ts, thread, occurredAt}, nil
+}
+
+var slackReactions = map[base.SemanticReaction]string{
+	base.ReactionAck:       "white_check_mark",
+	base.ReactionAgree:     "thumbsup",
+	base.ReactionCelebrate: "tada",
+	base.ReactionSupport:   "heart",
+}
+
+func (s *slackChat) AddReaction(ctx context.Context, channel, message string, reaction base.SemanticReaction) error {
+	_, err := s.post(ctx, "reactions.add", form{"channel": channel, "timestamp": message, "name": slackReactions[reaction]})
+	if failure, ok := errors.AsType[*slackError](err); ok && failure.kind == slackAlreadyReacted {
+		return nil
+	}
+	return portError(err)
+}
+
+func (s *slackChat) NormalizeParticipantText(text string, labels map[string]string) string {
+	return slackMention.ReplaceAllStringFunc(text, func(mention string) string {
+		if label, ok := labels[slackMention.FindStringSubmatch(mention)[1]]; ok {
+			return "@" + label
+		}
+		return "@participant"
+	})
+}
+
+var (
+	participantLabel = regexp.MustCompile(`@([A-Za-z0-9_-]+)`)
+	// ephemeralLabel names a participant only for one conversation.
+	ephemeralLabel = regexp.MustCompile(`(?i)^(?:user|agent)_\p{Nd}+$`)
+)
+
+// RenderParticipantText writes each @label as a mention of the user it
+// labels, ignoring ASCII case; among users with the same label, the last
+// by ID wins. A label that is ephemeral for anyone is written without its
+// "@", and an unknown one as it is.
+func (s *slackChat) RenderParticipantText(text string, labels map[string]string) string {
+	ids := slices.Sorted(maps.Keys(labels))
+	return participantLabel.ReplaceAllStringFunc(text, func(match string) string {
+		label := match[1:]
+		for _, value := range labels {
+			if asciiEqualFold(value, label) && ephemeralLabel.MatchString(value) {
+				return label
+			}
+		}
+		for _, id := range slices.Backward(ids) {
+			if value := labels[id]; id != "" && value != "" && asciiEqualFold(value, label) {
+				return "<@" + id + ">"
+			}
+		}
+		return match
+	})
+}
+
+// asciiEqualFold compares as Rust's eq_ignore_ascii_case: only ASCII
+// letters fold.
+func asciiEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		if lowerASCII(a[i]) != lowerASCII(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func lowerASCII(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
+}
