@@ -115,6 +115,13 @@ for (const width of [1440, 1024]) {
       await history.evaluate((list) => list.clientWidth),
     );
     const inherited = candidates.getByRole("row").filter({ hasText: covered.title });
+    const commitLink = inherited.getByRole("link", { name: new RegExp(covered.sha.slice(0, 8)) });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", colorScheme);
+      await expect(commitLink).toHaveCSS("text-decoration-line", "underline");
+    }
+    await page.emulateMedia({ colorScheme: "light" });
     const timing = inherited.getByText("bbbbbbbb 以降のリリースに含まれます");
     await expect(inherited.getByText("bbbbbbbb で失敗")).toBeVisible();
     expect(

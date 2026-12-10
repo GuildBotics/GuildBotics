@@ -1,6 +1,7 @@
 import {
   ActionIcon,
   Alert,
+  Anchor,
   Avatar,
   Badge,
   Button,
@@ -182,6 +183,7 @@ export const theme = createTheme({
   },
   components: {
     ...comboboxThemeComponents,
+    Anchor: Anchor.extend({ defaultProps: { underline: "always" } }),
     Avatar: Avatar.extend({
       defaultProps: { color: "neutral" },
       vars: (_theme, { color, variant }) => ({

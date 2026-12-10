@@ -396,7 +396,7 @@ export function TicketView({
                   const title = [prefix, p.label, p.title].filter(Boolean).join(" ");
                   const closes = p.closes ? t("ticket.closesThis") : undefined;
                   return (
-                    <Anchor key={p.url} component={ServiceLink} url={p.url} className="list-row">
+                    <ServiceLink key={p.url} url={p.url} className="list-row">
                       <Group gap="xxs" wrap="nowrap" miw={0}>
                         <Text size="sm" truncate flex={1} miw={0} title={title}>
                           {title}
@@ -408,7 +408,7 @@ export function TicketView({
                           </Box>
                         </Group>
                       </Group>
-                    </Anchor>
+                    </ServiceLink>
                   );
                 })}
               </div>

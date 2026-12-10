@@ -67,15 +67,15 @@ export function ServiceLink({
   url,
   children,
   className,
-}: {
+  ...rest
+}: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href"> & {
   url: string;
   children: ReactNode;
-  className?: string;
 }) {
   const path = inAppPath(url);
   if (path !== null) {
     return (
-      <Link to={path} className={className}>
+      <Link to={path} className={className} {...rest}>
         {children}
       </Link>
     );
@@ -83,7 +83,7 @@ export function ServiceLink({
   // Foreign references are stored as given; only http(s) becomes a link.
   if (!/^https?:\/\//i.test(url)) return <span className={className}>{children}</span>;
   return (
-    <a href={url} className={className} target="_blank" rel="noopener noreferrer">
+    <a {...rest} href={url} className={className} target="_blank" rel="noopener noreferrer">
       {children}
     </a>
   );
