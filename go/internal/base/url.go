@@ -178,6 +178,16 @@ func (u *URL) AppendQueryPair(name, value string) {
 	u.query += urlFormEncode(name) + "=" + urlFormEncode(value)
 }
 
+// FormURLEncode writes pairs, in order, as an
+// application/x-www-form-urlencoded body.
+func FormURLEncode(pairs [][2]string) string {
+	encoded := make([]string, len(pairs))
+	for i, pair := range pairs {
+		encoded[i] = urlFormEncode(pair[0]) + "=" + urlFormEncode(pair[1])
+	}
+	return strings.Join(encoded, "&")
+}
+
 // ClearCredentials removes the user name and password.
 func (u *URL) ClearCredentials() {
 	u.username, u.password = "", ""
