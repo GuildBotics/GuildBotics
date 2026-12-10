@@ -119,7 +119,7 @@ func Registered(data string) ([]string, error) {
 		return nil, registryError(path, err)
 	}
 	var named []string
-	if err := json.Unmarshal(text, &named); err != nil {
+	if err := base.DecodeJSON(text, &named); err != nil {
 		return nil, registryError(path, err)
 	}
 	locations := make([]string, 0, len(named))

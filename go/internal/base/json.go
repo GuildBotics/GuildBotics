@@ -331,7 +331,9 @@ func (Maybe[T]) optionalMember() {}
 // DecodeJSON is json/v2's Unmarshal that, as serde does, also refuses an
 // input missing a member, or holding null for it, where the Go field has no
 // way to say so: a field that is not a pointer, an interface, a
-// jsontext.Value or a Maybe, and is not tagged omitzero or omitempty.
+// jsontext.Value or a Maybe, and is not tagged omitzero or omitempty. It
+// refuses null as the value, an item or a map's value too where the Go type
+// cannot hold it, which json/v2 reads as the zero value.
 func DecodeJSON(data []byte, v any, opts ...json.Options) error {
 	if err := json.Unmarshal(data, v, opts...); err != nil {
 		return err
@@ -340,7 +342,7 @@ func DecodeJSON(data []byte, v any, opts ...json.Options) error {
 	if err != nil {
 		return err
 	}
-	return checkRequired(reflect.TypeOf(v), tree, "")
+	return checkRequired(reflect.TypeOf(v).Elem(), tree, "")
 }
 
 var (
@@ -349,6 +351,13 @@ var (
 	unmarshalerFrom = reflect.TypeFor[json.UnmarshalerFrom]()
 	unmarshaler     = reflect.TypeFor[json.Unmarshaler]()
 )
+
+// nullable types hold a null: pointers, interfaces, jsontext.Value, Maybe,
+// and the types that read their own JSON, which decide for themselves.
+func nullable(t reflect.Type) bool {
+	return t.Kind() == reflect.Pointer || t.Kind() == reflect.Interface || t == jsonValueType ||
+		t.Implements(optionalType) || selfDecoding(t)
+}
 
 // selfDecoding types read their own JSON, so their insides are theirs.
 func selfDecoding(t reflect.Type) bool {
@@ -359,6 +368,9 @@ func selfDecoding(t reflect.Type) bool {
 
 // checkRequired checks the JSON value read into a t, at the member path at.
 func checkRequired(t reflect.Type, value any, at string) error {
+	if value == nil && !nullable(t) {
+		return fmt.Errorf("invalid type: null, expected a value at `%s`", at)
+	}
 	for t.Kind() == reflect.Pointer {
 		if value == nil {
 			return nil
@@ -420,13 +432,12 @@ func checkFields(t reflect.Type, members map[string]any, at string) error {
 		value, present := members[name]
 		optional := field.Type.Kind() == reflect.Pointer || field.Type.Implements(optionalType) ||
 			hasOption(options, "omitzero") || hasOption(options, "omitempty")
-		nullable := optional || field.Type.Kind() == reflect.Interface || field.Type == jsonValueType
 		switch {
 		case !present && !optional:
 			return fmt.Errorf("missing field `%s`", path)
-		case present && value == nil && !nullable:
+		case present && value == nil && !optional && field.Type.Kind() != reflect.Interface && field.Type != jsonValueType:
 			return fmt.Errorf("invalid type: null, expected a value for field `%s`", path)
-		case present:
+		case present && value != nil:
 			if err := checkRequired(field.Type, value, path); err != nil {
 				return err
 			}

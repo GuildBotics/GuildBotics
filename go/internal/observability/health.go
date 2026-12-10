@@ -142,13 +142,17 @@ func sortedNames[V any](m map[string]V) []string {
 // Serialization by the caller covers load, fold, dismiss and save together.
 func ListSystemAlerts(store Diagnostics, runtime any, conditions []map[string]any, dismiss string) any {
 	path := filepath.Join(filepath.Dir(store.index), "system-alerts.json")
+	// A state read is one even when it reads as null, which is then of
+	// another version.
 	var state any
+	read := false
 	if data, err := os.ReadFile(path); err == nil {
-		state, _ = base.ParseJSON(data)
+		state, err = base.ParseJSON(data)
+		read = err == nil
 	}
 	this := SystemAlerts{alerts: map[string]map[string]any{}, dismissed: map[string]bool{}}
 	var cursor any
-	if state != nil {
+	if read {
 		alerts, _ := asArray(get(state, "alerts"))
 		for _, alert := range alerts {
 			if object, ok := alert.(map[string]any); ok {
@@ -255,7 +259,7 @@ func ListSystemAlerts(store Diagnostics, runtime any, conditions []map[string]an
 		delete(visible, dismiss)
 	}
 	saved := map[string]any{"version": uint64(3), "cursor": next, "alerts": this.values(), "dismissed": this.dismissedList()}
-	if state == nil || !equal(state, saved) {
+	if !read || !equal(state, saved) {
 		_ = base.AtomicWrite(path, []byte(compact(saved)))
 	}
 	alerts := make([]map[string]any, 0, len(visible))

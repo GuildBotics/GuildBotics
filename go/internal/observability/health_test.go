@@ -665,6 +665,20 @@ func TestHashStateMigratesWithoutReplayingOldEvents(t *testing.T) {
 	}
 }
 
+// A saved state that reads as null is a state of another version, as the
+// Rust version reads it: the records before it are not replayed.
+func TestANullStateIsNotTakenForNoStateAndReplaysNothing(t *testing.T) {
+	f := newHealthFixture(t)
+	f.record(healthEvent(t, "command.failed"))
+	if err := os.WriteFile(f.statePath(), []byte("null"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	wantAlertCount(t, f.list(), 0)
+	if s := f.state(); !eqU64(s["version"], 3) {
+		t.Fatalf("the state is not rewritten: %s", compact(s))
+	}
+}
+
 // A listener refused for a member opens the member's credential alert of
 // the chat.
 func TestAListenerRefusedForAMemberOpensItsCredentialAlert(t *testing.T) {

@@ -150,12 +150,35 @@ func TestDecodingRefusesAMissingOrNullRequiredMember(t *testing.T) {
 		{`{"kind":"k","id":1,"items":[]}`, "missing field `extra`"},
 		{`{"kind":"k","id":1,"extra":1,"items":[{}]}`, "missing field `items[0].name`"},
 		{`{` + complete + `,"children":{"c":{}}}`, "missing field `children.c.name`"},
+		// json/v2 reads a null it cannot hold as the zero value; serde
+		// refuses it, as the value, an item or a map's value alike.
+		{`null`, "null, expected a value"},
+		{`{` + complete + `,"tags":["x",null]}`, "null, expected a value at `tags[1]`"},
+		{`{"kind":"k","id":1,"extra":1,"items":[null]}`, "null, expected a value at `items[0]`"},
 	} {
 		var got record
 		err := DecodeJSON([]byte(c.in), &got)
 		if c.problem == "" && err != nil || c.problem != "" && (err == nil || !strings.Contains(err.Error(), c.problem)) {
 			t.Errorf("DecodeJSON(%s) = %v, want %q", c.in, err, c.problem)
 		}
+	}
+	// Types that hold a null still take one, as the value or an item.
+	for _, c := range []struct {
+		in string
+		v  any
+	}{
+		{`null`, new(*inner)},
+		{`null`, new(any)},
+		{`[null]`, new([]*inner)},
+		{`{"a":null}`, new(map[string]any)},
+	} {
+		if err := DecodeJSON([]byte(c.in), c.v); err != nil {
+			t.Errorf("DecodeJSON(%s) into %T: %v", c.in, c.v, err)
+		}
+	}
+	var names map[string]string
+	if err := DecodeJSON([]byte(`{"a":null}`), &names); err == nil {
+		t.Error("a null string in a map is read")
 	}
 }
 
