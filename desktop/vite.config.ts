@@ -1,4 +1,5 @@
 import type { ClientRequest } from "node:http";
+import { availableParallelism } from "node:os";
 
 import react from "@vitejs/plugin-react";
 import type { HttpProxy } from "vite";
@@ -39,8 +40,9 @@ export default defineConfig({
     },
   },
   test: {
-    // Bound memory and CPU use in the development VM and shared CI image.
-    maxWorkers: 2,
+    // desktop-quality has a dedicated 4-vCPU VM. Use fewer workers when the
+    // environment exposes fewer CPUs, as in smaller development VMs.
+    maxWorkers: Math.min(4, availableParallelism()),
     environment: "jsdom",
     reporters: ["default", "./test-timing.ts"],
     globals: true,
