@@ -3,11 +3,13 @@ package vm
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"guildbotics/go/internal/base"
 
+	"github.com/google/go-containerregistry/pkg/name"
 	msb "github.com/superradcompany/microsandbox/sdk/go"
 )
 
@@ -111,6 +113,50 @@ func (r *Runtime) HeldImageDigest(ctx context.Context, reference, defaultImage, 
 	return "", err
 }
 
+// unregistered are the references the image the runtime holds as
+// reference is yet to be held under: its manifest pinned by digest, which
+// keeps it removable once the tag moves on, and the other spellings of the
+// tag, which the runtime keeps apart but boots alike.
+func unregistered(ctx context.Context, reference string) ([]string, error) {
+	if digestReference(reference) {
+		return nil, nil
+	}
+	tag, err := name.ParseReference(reference)
+	if err != nil {
+		return nil, err
+	}
+	detail, err := msb.Image.Inspect(ctx, reference)
+	if err != nil {
+		return nil, err
+	}
+	manifest := detail.ManifestDigest()
+	repository := reference
+	if at := strings.LastIndexByte(reference, ':'); at > strings.LastIndexByte(reference, '/') {
+		repository = reference[:at]
+	}
+	held, err := msb.Image.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	holds := map[string]string{}
+	for _, image := range held {
+		holds[image.Reference()] = image.ManifestDigest()
+	}
+	var extra []string
+	if pin := repository + "@" + manifest; holds[pin] != manifest {
+		extra = append(extra, pin)
+	}
+	for alias, at := range holds {
+		if alias == reference || digestReference(alias) || at == manifest {
+			continue
+		}
+		if spelled, err := name.ParseReference(alias); err == nil && spelled.Name() == tag.Name() {
+			extra = append(extra, alias)
+		}
+	}
+	return extra, nil
+}
+
 // LoadedImage is an image an archive loaded: its reference and the digest
 // of its configuration.
 type LoadedImage struct {
@@ -134,6 +180,15 @@ func (r *Runtime) LoadImage(ctx context.Context, path string, tags []string) ([]
 	}
 	if len(handles) == 0 {
 		return nil, failure("nothing_loaded", nil, "path", path)
+	}
+	extra, err := unregistered(ctx, handles[0].Reference())
+	if err != nil {
+		return nil, failure("load_failed", err, "path", path)
+	}
+	if len(extra) > 0 {
+		if handles, err = msb.Image.Load(ctx, path, append(slices.Clip(tags), extra...)...); err != nil {
+			return nil, failure("load_failed", err, "path", path)
+		}
 	}
 	loaded := make([]LoadedImage, 0, len(handles))
 	for _, handle := range handles {

@@ -21,6 +21,7 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/vm/vmtest"
 
 	msb "github.com/superradcompany/microsandbox/sdk/go"
 )
@@ -29,10 +30,10 @@ import (
 // the owner attends, one at a time, each in a test binary bound to the
 // runtime home it uses.
 var realDeviceRoles = map[string]func() int{
-	"real-device-ci-store":    func() int { return checked(sharedImageStore) },
-	"real-device-large-stdin": func() int { return checked(largeStdin) },
-	"real-device-copy-disk":   func() int { return checked(copyDisk) },
-	"real-device-owner-exit":  func() int { return checked(ownerExit) },
+	"real-device-ci-store":    func() int { return vmtest.Checked(sharedImageStore) },
+	"real-device-large-stdin": func() int { return vmtest.Checked(largeStdin) },
+	"real-device-copy-disk":   func() int { return vmtest.Checked(copyDisk) },
+	"real-device-owner-exit":  func() int { return vmtest.Checked(ownerExit) },
 	"real-device-owner":       holdSyntheticLogin,
 }
 
@@ -117,19 +118,19 @@ func TestRealDeviceIsolatedCommandUsesTheCIImageStore(t *testing.T) {
 // sharedImageStore captures a snapshot in dir, twice, from a microVM on an
 // image the CI image store holds, sweeps the images, and runs a command
 // on the snapshot.
-func sharedImageStore(ctx context.Context, c *checks, home, dir string) {
+func sharedImageStore(ctx context.Context, c *vmtest.Checks, home, dir string) {
 	r, err := Open(ctx, home, nil)
-	if c.expect(err == nil, "opening: %v", err); err != nil {
+	if c.Expect(err == nil, "opening: %v", err); err != nil {
 		return
 	}
 	const image = "docker.io/library/alpine:3.22"
 	held, err := msb.Image.Get(ctx, image)
-	if c.expect(err == nil, "the image is not held: %v", err); err != nil {
+	if c.Expect(err == nil, "the image is not held: %v", err); err != nil {
 		return
 	}
 	manifest := held.ManifestDigest()
 	lock, err := base.TryLock(filepath.Join(dir, SnapshotBuildLock))
-	if c.expect(lock != nil, "the build lock: %v", err); lock == nil {
+	if c.Expect(lock != nil, "the build lock: %v", err); lock == nil {
 		return
 	}
 	// A build captures this way, also in place of an earlier snapshot.
@@ -140,13 +141,13 @@ func sharedImageStore(ctx context.Context, c *checks, home, dir string) {
 			Dir: dir, Image: image, MemoryMiB: 512, CPUs: 1, Log: deviceLog(),
 			Name: func(string) string { return name }, Output: func(string) {},
 		})
-		c.expect(err == nil && built == path, "capture %d: %s %v", i, built, err)
+		c.Expect(err == nil && built == path, "capture %d: %s %v", i, built, err)
 	}
 	lock.Release()
 	err = r.SweepImages(ctx, []string{dir})
-	c.expect(err == nil, "sweeping: %v", err)
+	c.Expect(err == nil, "sweeping: %v", err)
 	held, err = msb.Image.Get(ctx, image)
-	c.expect(err == nil && held.ManifestDigest() == manifest, "the image went with the sweep: %v", err)
+	c.Expect(err == nil && held.ManifestDigest() == manifest, "the image went with the sweep: %v", err)
 	var reply struct {
 		Result string `json:"result"`
 	}
@@ -161,8 +162,8 @@ func sharedImageStore(ctx context.Context, c *checks, home, dir string) {
 			err = json.Unmarshal(ended.Reply, &reply)
 		}
 	}
-	c.expect(r.RemoveSnapshot(ctx, path) == nil, "removing the snapshot")
-	c.expect(err == nil && reply.Result == "shared image", "the command: %q %v", reply.Result, err)
+	c.Expect(r.RemoveSnapshot(ctx, path) == nil, "removing the snapshot")
+	c.Expect(err == nil && reply.Result == "shared image", "the command: %q %v", reply.Result, err)
 }
 
 func TestRealDeviceLargeStdinReachesAllGuestProcessEntries(t *testing.T) {
@@ -173,13 +174,13 @@ func TestRealDeviceLargeStdinReachesAllGuestProcessEntries(t *testing.T) {
 
 // largeStdin gives more than 5 MiB of input to a process through each way
 // a process runs in a microVM.
-func largeStdin(ctx context.Context, c *checks, home, snapshot string) {
+func largeStdin(ctx context.Context, c *vmtest.Checks, home, snapshot string) {
 	r, err := Open(ctx, home, nil)
-	if c.expect(err == nil, "opening: %v", err); err != nil {
+	if c.Expect(err == nil, "opening: %v", err); err != nil {
 		return
 	}
 	m, err := r.Start(ctx, Boot{Snapshot: snapshot, MemoryMiB: 4096, CPUs: 2, Log: deviceLog()})
-	if c.expect(err == nil, "starting: %v", err); err != nil {
+	if c.Expect(err == nil, "starting: %v", err); err != nil {
 		return
 	}
 	defer m.Close()
@@ -196,21 +197,21 @@ func largeStdin(ctx context.Context, c *checks, home, snapshot string) {
 	for _, input := range [][]byte{nil, data} {
 		for range 100 {
 			if _, err := m.Capture(probe, []string{"true"}, input, nil, 1024); err != nil {
-				c.expect(false, "a process that reads no input: %v", err)
+				c.Expect(false, "a process that reads no input: %v", err)
 				return
 			}
 		}
 	}
 	p := Process{Argv: argv, Cwd: "/", Stdin: data}
 	ended, err := m.Exec(probe, p, Stop{})
-	c.expect(err == nil && ended.Code == 0 && string(ended.Reply) == expected, "exec: %d %q %v", ended.Code, ended.Reply, err)
+	c.Expect(err == nil && ended.Code == 0 && string(ended.Reply) == expected, "exec: %d %q %v", ended.Code, ended.Reply, err)
 	output, err := m.Capture(probe, argv, data, nil, 1024)
-	c.expect(err == nil && string(output) == expected, "capture: %q %v", output, err)
+	c.Expect(err == nil && string(output) == expected, "capture: %q %v", output, err)
 	ended, err = m.private(probe, p, Dialogue{Output: func([]byte) {}})
-	c.expect(err == nil && ended.Code == 0 && string(ended.Reply) == expected, "private: %d %q %v", ended.Code, ended.Reply, err)
+	c.Expect(err == nil && ended.Code == 0 && string(ended.Reply) == expected, "private: %d %q %v", ended.Code, ended.Reply, err)
 	guest, err := m.RunGuest(probe, GuestProcess{Argv: argv, Cwd: "/", Stdin: data, Limit: 1024},
 		nil, time.Now().Add(30*time.Second), nil)
-	c.expect(err == nil && guest.Code == 0 && string(guest.Stdout) == expected, "guest process: %d %q %v", guest.Code, guest.Stdout, err)
+	c.Expect(err == nil && guest.Code == 0 && string(guest.Stdout) == expected, "guest process: %d %q %v", guest.Code, guest.Stdout, err)
 }
 
 func TestRealDeviceCopyDiskExceeds64MiBAndIsRemovedWithTheVM(t *testing.T) {
@@ -240,16 +241,16 @@ assert (copy / 'build-output').stat().st_size == 65 * 1024 * 1024
 print('copy disk verified')
 `
 
-func copyDisk(ctx context.Context, c *checks, home, snapshot string) {
+func copyDisk(ctx context.Context, c *vmtest.Checks, home, snapshot string) {
 	r, err := Open(ctx, home, nil)
-	if c.expect(err == nil, "opening: %v", err); err != nil {
+	if c.Expect(err == nil, "opening: %v", err); err != nil {
 		return
 	}
 	// As the environment plans a client's writable copy and a read-only
 	// command's empty directory.
 	mounts := []Mount{{Guest: "/work-copy", QuotaMiB: 16 * 1024}, {Guest: "/work-empty", Readonly: true}}
 	m, err := r.Start(ctx, Boot{Snapshot: snapshot, MemoryMiB: 4096, CPUs: 2, Mounts: mounts, Log: deviceLog()})
-	if c.expect(err == nil, "starting: %v", err); err != nil {
+	if c.Expect(err == nil, "starting: %v", err); err != nil {
 		return
 	}
 	probe, cancel := context.WithTimeout(ctx, 120*time.Second)
@@ -257,10 +258,10 @@ func copyDisk(ctx context.Context, c *checks, home, snapshot string) {
 	ended, err := m.private(probe, Process{Argv: []string{"python3", "-c", copyDiskProbe}, Cwd: "/work-copy"},
 		Dialogue{Output: func([]byte) {}})
 	m.Close()
-	c.expect(err == nil && ended.Code == 0 && string(ended.Reply) == "copy disk verified\n",
+	c.Expect(err == nil && ended.Code == 0 && string(ended.Reply) == "copy disk verified\n",
 		"the copy disk probe: %d %q %v", ended.Code, ended.Reply, err)
 	left, err := r.VolumeKeys(ctx, m.name+"-")
-	c.expect(err == nil && len(left) == 0, "disks left with the VM: %v %v", left, err)
+	c.Expect(err == nil && len(left) == 0, "disks left with the VM: %v %v", left, err)
 }
 
 func TestRealDeviceOwnerExitStopsTheVM(t *testing.T) {
@@ -272,9 +273,9 @@ func TestRealDeviceOwnerExitStopsTheVM(t *testing.T) {
 // ownerExit kills an owner process while its microVM holds a synthetic
 // login in memory, after checking no form of it is on the runtime's disks,
 // and expects the microVM to go with it.
-func ownerExit(ctx context.Context, c *checks, home, snapshot string) {
+func ownerExit(ctx context.Context, c *vmtest.Checks, home, snapshot string) {
 	executable, err := os.Executable()
-	if c.expect(err == nil, "%v", err); err != nil {
+	if c.Expect(err == nil, "%v", err); err != nil {
 		return
 	}
 	owner := exec.Command(executable, snapshot)
@@ -285,7 +286,7 @@ func ownerExit(ctx context.Context, c *checks, home, snapshot string) {
 	if err == nil {
 		err = owner.Start()
 	}
-	if c.expect(err == nil, "starting the owner: %v", err); err != nil {
+	if c.Expect(err == nil, "starting the owner: %v", err); err != nil {
 		return
 	}
 	holding := make(chan string, 1)
@@ -307,17 +308,17 @@ func ownerExit(ctx context.Context, c *checks, home, snapshot string) {
 	if name == "" {
 		_ = owner.Process.Kill()
 		_ = owner.Wait()
-		c.expect(false, "the owner exited or did not start a VM before the synthetic login was in memory")
+		c.Expect(false, "the owner exited or did not start a VM before the synthetic login was in memory")
 		return
 	}
-	c.expect(strings.HasPrefix(name, "guildbotics-"), "the owner's VM is %s", name)
+	c.Expect(strings.HasPrefix(name, "guildbotics-"), "the owner's VM is %s", name)
 	clones := filepath.Join(filepath.Dir(snapshot), "clones")
 	scanned := privateDisk(home, clones, diskCanary, []string{syntheticLogin})
-	c.expect(owner.Process.Kill() == nil, "killing the owner")
+	c.Expect(owner.Process.Kill() == nil, "killing the owner")
 	waited := owner.Wait()
 	status, _ := owner.ProcessState.Sys().(syscall.WaitStatus)
 	r, err := Open(ctx, home, nil)
-	c.expect(err == nil, "opening: %v", err)
+	c.Expect(err == nil, "opening: %v", err)
 	ended := false
 	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		_, err := msb.GetSandbox(ctx, name)
@@ -326,7 +327,7 @@ func ownerExit(ctx context.Context, c *checks, home, snapshot string) {
 			break
 		}
 		if err != nil {
-			c.expect(false, "cannot inspect the owner probe's VM: %v", err)
+			c.Expect(false, "cannot inspect the owner probe's VM: %v", err)
 			break
 		}
 	}
@@ -343,9 +344,9 @@ func ownerExit(ctx context.Context, c *checks, home, snapshot string) {
 		_ = r.RemoveVolume(ctx, tmpDisk(name))
 	}
 	_ = os.Remove(filepath.Join(clones, name+".raw"))
-	c.expect(status.Signaled() && status.Signal() == syscall.SIGKILL, "the owner exited before it was killed: %v", waited)
-	c.expect(ended, "the VM outlived the killed owner")
-	c.expect(scanned == nil, "%v", scanned)
+	c.Expect(status.Signaled() && status.Signal() == syscall.SIGKILL, "the owner exited before it was killed: %v", waited)
+	c.Expect(ended, "the VM outlived the killed owner")
+	c.Expect(scanned == nil, "%v", scanned)
 }
 
 // holdSyntheticLogin starts a microVM that holds a synthetic login in
