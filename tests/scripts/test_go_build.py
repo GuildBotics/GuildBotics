@@ -1,0 +1,183 @@
+"""The Go build script, scripts/go-build.sh: the version it gives a build and
+what it hands `go build`.
+
+The script runs from a copy in a disposable Git repository (or a `git archive`
+tree without one) with an isolated Git configuration; the build tests put a
+fake `go` first on PATH that records its arguments.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).parents[2]
+FAKE_GO = """#!/bin/sh
+if [ "$1" = env ]; then echo darwin; exit 0; fi
+printf '%s\\n' "$@" > "$GO_ARGS"
+"""
+
+
+def environment(home: Path, **extra: str) -> dict[str, str]:
+    return {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(home),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        **extra,
+    }
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    tree = tmp_path / "repo"
+    (tree / "scripts").mkdir(parents=True)
+    shutil.copy(ROOT / "scripts/go-build.sh", tree / "scripts/go-build.sh")
+    (tree / "source").write_text("one")
+    env = environment(tmp_path)
+    for args in (
+        ["init", "-q"],
+        ["add", "."],
+        [
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit",
+            "-qm",
+            "fixture",
+        ],
+    ):
+        subprocess.run(["git", "-C", str(tree), *args], env=env, check=True)
+    return tree
+
+
+def git(tree: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(tree), *args],
+        env=environment(tree.parent),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def build(tree: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(tree / "scripts/go-build.sh"), *args],
+        env=environment(tree.parent, **env),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_only_tracked_changes_make_a_development_version(repo: Path) -> None:
+    commit = git(repo, "rev-parse", "HEAD")
+    assert build(repo, "--version").stdout == f"0.1.0+{commit}\n"
+
+    (repo / ".ci").mkdir()
+    (repo / ".ci/cache").write_text("cache")
+    assert build(repo, "--version").stdout == f"0.1.0+{commit}\n"
+
+    (repo / "source").write_text("two")
+    assert build(repo, "--version").stdout == f"0.1.0+{commit}.dev\n"
+    git(repo, "add", "source")
+    assert build(repo, "--version").stdout == f"0.1.0+{commit}.dev\n"
+
+
+def test_an_archive_without_git_takes_its_build_commit(
+    repo: Path, tmp_path: Path
+) -> None:
+    commit = git(repo, "rev-parse", "HEAD")
+    archive = tmp_path / "archive"
+    shutil.copytree(repo, archive, ignore=shutil.ignore_patterns(".git"))
+    (archive / ".build-commit").write_text(commit + "\n")
+    assert build(archive, "--version").stdout == f"0.1.0+{commit}\n"
+
+    (archive / ".build-commit").write_text("not a commit\n")
+    result = build(archive, "--version")
+    assert (result.returncode, result.stderr) == (
+        1,
+        "go-build.sh: not a commit: notacommit\n",
+    )
+
+
+def fake_go(tmp_path: Path) -> Path:
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "go").write_text(FAKE_GO)
+    (tools / "go").chmod(0o755)
+    return tools
+
+
+def test_a_build_links_the_version_and_the_source_tree(
+    repo: Path, tmp_path: Path
+) -> None:
+    tools = fake_go(tmp_path)
+    args = tmp_path / "args"
+    result = build(
+        repo,
+        "-o",
+        "out/guildbotics",
+        "./go/cmd/guildbotics",
+        "-race",
+        PATH=f"{tools}:/usr/bin:/bin",
+        GO_ARGS=str(args),
+    )
+    assert result.returncode == 0, result.stderr
+    version = f"0.1.0+{git(repo, 'rev-parse', 'HEAD')}"
+    base = "guildbotics/go/internal/base"
+    assert args.read_text().splitlines() == [
+        "build",
+        "-buildvcs=false",
+        "-ldflags",
+        f"-s -w -X {base}.buildVersion={version} -X {base}.sourceRoot={repo}",
+        "-o",
+        "out/guildbotics",
+        "-race",
+        "./go/cmd/guildbotics",
+    ]
+    assert not (repo / "go").exists()
+
+
+def test_the_hub_build_embeds_the_runtime_of_msb_home(
+    repo: Path, tmp_path: Path
+) -> None:
+    tools = fake_go(tmp_path)
+    args = tmp_path / "args"
+    msb_home = tmp_path / "msb"
+    (msb_home / "bin").mkdir(parents=True)
+    (msb_home / "lib").mkdir()
+    (msb_home / "bin/msb").write_text("msb")
+    (msb_home / "lib/libkrunfw.5.dylib").write_text("krun")
+    result = build(
+        repo,
+        "--embed-runtime",
+        "-o",
+        "guildbotics",
+        "./go/cmd/guildbotics",
+        PATH=f"{tools}:/usr/bin:/bin",
+        GO_ARGS=str(args),
+        MSB_HOME=str(msb_home),
+    )
+    assert result.returncode == 0, result.stderr
+    runtime = repo / "go/internal/environment/host/runtime"
+    assert (runtime / "msb").read_text() == "msb"
+    assert (runtime / "libkrunfw").read_text() == "krun"
+    assert args.read_text().splitlines()[1:4] == [
+        "-buildvcs=false",
+        "-tags",
+        "embed_runtime",
+    ]
+
+
+def test_usage_errors_say_how_to_call_it(repo: Path) -> None:
+    result = build(repo, "-o", "guildbotics")
+    assert (result.returncode, result.stdout) == (2, "")
+    assert result.stderr.startswith(
+        "Usage: scripts/go-build.sh [--embed-runtime] -o OUTPUT"
+    )

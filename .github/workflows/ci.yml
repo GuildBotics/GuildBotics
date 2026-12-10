@@ -1,7 +1,8 @@
 name: CI
 
 # Branvil's CI (.guildbotics-ci.toml) runs every check it can on Linux. This
-# workflow runs macOS Clippy and the Windows GNU client contracts.
+# workflow runs macOS Clippy and the Windows GNU client contracts, and for the
+# Go port the macOS static checks and the Windows client packages' tests.
 
 on:
   push:
@@ -51,6 +52,84 @@ jobs:
       - name: Clippy
         if: steps.changes.outputs.rust == 'true'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  go-macos:
+    # The darwin half of go-check in .guildbotics-ci.toml. The job runs for
+    # every change, so its check always reports.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Detect changes
+        id: changes
+        env:
+          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+        run: |
+          changed="$(git -c core.quotePath=false diff --name-only --no-renames "$BASE" HEAD)"
+          go=false
+          while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/ci.yml | *.go | go.mod | go.sum) go=true ;;
+            esac
+          done <<<"$changed"
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v7
+        if: steps.changes.outputs.go == 'true'
+        with:
+          go-version-file: go.mod
+      - name: Go static checks
+        if: steps.changes.outputs.go == 'true'
+        run: |
+          go vet ./go/... .
+          go tool staticcheck ./go/... .
+
+  go-windows:
+    # The packages the Go client is built from, tested on Windows with the
+    # same MinGW cgo as its cross-build; go-test runs every package on Linux.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Detect changes
+        id: changes
+        env:
+          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+        run: |
+          changed="$(git -c core.quotePath=false diff --name-only --no-renames "$BASE" HEAD)"
+          go=false
+          while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/ci.yml | *.go | go.mod | go.sum) go=true ;;
+            esac
+          done <<<"$changed"
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v7
+        if: steps.changes.outputs.go == 'true'
+        with:
+          go-version-file: go.mod
+      - uses: msys2/setup-msys2@v2
+        if: steps.changes.outputs.go == 'true'
+        with:
+          msystem: MINGW64
+          path-type: inherit
+          install: mingw-w64-x86_64-gcc
+      - name: Windows client packages
+        shell: msys2 {0}
+        if: steps.changes.outputs.go == 'true'
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          packages=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./go/cmd/guildbotics-client) || exit 1
+          go test -count=1 $packages
 
   client-windows:
     # Branvil's client-windows job builds the distributed release binary; this
