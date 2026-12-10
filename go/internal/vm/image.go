@@ -1,15 +1,24 @@
 package vm
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
+	"encoding/json/v2"
+	"io"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
 
 	"guildbotics/go/internal/base"
 
+	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
 	msb "github.com/superradcompany/microsandbox/sdk/go"
 )
 
@@ -117,7 +126,7 @@ func (r *Runtime) HeldImageDigest(ctx context.Context, reference, defaultImage, 
 // reference is yet to be held under: its manifest pinned by digest, which
 // keeps it removable once the tag moves on, and the other spellings of the
 // tag, which the runtime keeps apart but boots alike.
-func unregistered(ctx context.Context, reference string) ([]string, error) {
+func unregistered(ctx context.Context, reference string, held []*msb.ImageHandle) ([]string, error) {
 	if digestReference(reference) {
 		return nil, nil
 	}
@@ -133,10 +142,6 @@ func unregistered(ctx context.Context, reference string) ([]string, error) {
 	repository := reference
 	if at := strings.LastIndexByte(reference, ':'); at > strings.LastIndexByte(reference, '/') {
 		repository = reference[:at]
-	}
-	held, err := msb.Image.List(ctx)
-	if err != nil {
-		return nil, err
 	}
 	holds := map[string]string{}
 	for _, image := range held {
@@ -157,6 +162,144 @@ func unregistered(ctx context.Context, reference string) ([]string, error) {
 	return extra, nil
 }
 
+// PullImage fetches reference from its registry anonymously, for Linux on
+// this device's CPU, and loads it as LoadImage does, so the runtime also
+// holds it by its digest and the tag's other spellings.
+func (r *Runtime) PullImage(ctx context.Context, reference string) error {
+	lock, err := r.holdImages(ctx)
+	if err != nil {
+		return failure("pull_failed", err, "reference", reference)
+	}
+	defer lock.Release()
+	return r.pullHeld(ctx, reference)
+}
+
+// pullHeld pulls reference as PullImage does, under imageLock, which the
+// caller holds. The image goes through an OCI layout, which keeps the
+// registry's manifest, named by the reference.
+func (r *Runtime) pullHeld(ctx context.Context, reference string) error {
+	pulled := func(err error) error { return failure("pull_failed", err, "reference", reference) }
+	ref, err := name.ParseReference(reference)
+	if err != nil {
+		return pulled(err)
+	}
+	image, err := remote.Image(ref, remote.WithContext(ctx), remote.WithAuth(authn.Anonymous),
+		remote.WithPlatform(v1.Platform{OS: "linux", Architecture: runtime.GOARCH}))
+	if err != nil {
+		return pulled(err)
+	}
+	// Under imageLock, what is here is what a stopped pull left.
+	dir := filepath.Join(r.home, "pull")
+	if err := os.RemoveAll(dir); err != nil {
+		return pulled(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return pulled(err)
+	}
+	defer os.RemoveAll(dir)
+	archive := filepath.Join(dir, "image.tar")
+	if err := writeLayout(archive, reference, image); err != nil {
+		return pulled(err)
+	}
+	if _, err := r.loadHeld(ctx, archive, nil); err != nil {
+		return pulled(err)
+	}
+	return nil
+}
+
+// writeLayout writes at path an OCI layout archive of image, its index
+// naming it reference.
+func writeLayout(path, reference string, image v1.Image) (err error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closed := file.Close(); err == nil {
+			err = closed
+		}
+	}()
+	w := tar.NewWriter(file)
+	add := func(name string, size int64, content io.Reader) error {
+		if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: size, Typeflag: tar.TypeReg}); err != nil {
+			return err
+		}
+		_, err := io.Copy(w, content)
+		return err
+	}
+	blob := func(digest v1.Hash, size int64, content io.Reader) error {
+		return add("blobs/"+digest.Algorithm+"/"+digest.Hex, size, content)
+	}
+	manifest, err := image.RawManifest()
+	if err != nil {
+		return err
+	}
+	digest, err := image.Digest()
+	if err != nil {
+		return err
+	}
+	mediaType, err := image.MediaType()
+	if err != nil {
+		return err
+	}
+	config, err := image.RawConfigFile()
+	if err != nil {
+		return err
+	}
+	configName, err := image.ConfigName()
+	if err != nil {
+		return err
+	}
+	index, err := json.Marshal(map[string]any{"schemaVersion": 2, "manifests": []any{map[string]any{
+		"mediaType": mediaType, "digest": digest.String(), "size": len(manifest),
+		"annotations": map[string]string{"org.opencontainers.image.ref.name": reference},
+	}}})
+	if err != nil {
+		return err
+	}
+	layout := []byte(`{"imageLayoutVersion":"1.0.0"}`)
+	if err := add("oci-layout", int64(len(layout)), bytes.NewReader(layout)); err != nil {
+		return err
+	}
+	if err := add("index.json", int64(len(index)), bytes.NewReader(index)); err != nil {
+		return err
+	}
+	if err := blob(digest, int64(len(manifest)), bytes.NewReader(manifest)); err != nil {
+		return err
+	}
+	if err := blob(configName, int64(len(config)), bytes.NewReader(config)); err != nil {
+		return err
+	}
+	layers, err := image.Layers()
+	if err != nil {
+		return err
+	}
+	for _, layer := range layers {
+		if err := writeLayer(layer, blob); err != nil {
+			return err
+		}
+	}
+	return w.Close()
+}
+
+// writeLayer adds layer's compressed blob, as the manifest names it.
+func writeLayer(layer v1.Layer, blob func(v1.Hash, int64, io.Reader) error) error {
+	digest, err := layer.Digest()
+	if err != nil {
+		return err
+	}
+	size, err := layer.Size()
+	if err != nil {
+		return err
+	}
+	content, err := layer.Compressed()
+	if err != nil {
+		return err
+	}
+	defer content.Close()
+	return blob(digest, size, content)
+}
+
 // LoadedImage is an image an archive loaded: its reference and the digest
 // of its configuration.
 type LoadedImage struct {
@@ -174,27 +317,43 @@ func (r *Runtime) LoadImage(ctx context.Context, path string, tags []string) ([]
 		return nil, failure("load_failed", err, "path", path)
 	}
 	defer lock.Release()
+	return r.loadHeld(ctx, path, tags)
+}
+
+// loadHeld loads as LoadImage does, under imageLock, which the caller
+// holds, and registers each reference it loads under the references it is
+// yet to be held under.
+func (r *Runtime) loadHeld(ctx context.Context, path string, tags []string) ([]LoadedImage, error) {
+	loadFailed := func(err error) error { return failure("load_failed", err, "path", path) }
 	handles, err := msb.Image.Load(ctx, path, tags...)
 	if err != nil {
-		return nil, failure("load_failed", err, "path", path)
+		return nil, loadFailed(err)
 	}
 	if len(handles) == 0 {
 		return nil, failure("nothing_loaded", nil, "path", path)
 	}
-	extra, err := unregistered(ctx, handles[0].Reference())
+	held, err := msb.Image.List(ctx)
 	if err != nil {
-		return nil, failure("load_failed", err, "path", path)
+		return nil, loadFailed(err)
+	}
+	var extra []string
+	for _, handle := range handles {
+		more, err := unregistered(ctx, handle.Reference(), held)
+		if err != nil {
+			return nil, loadFailed(err)
+		}
+		extra = append(extra, more...)
 	}
 	if len(extra) > 0 {
-		if handles, err = msb.Image.Load(ctx, path, append(slices.Clip(tags), extra...)...); err != nil {
-			return nil, failure("load_failed", err, "path", path)
+		if _, err := msb.Image.Load(ctx, path, append(slices.Clip(tags), extra...)...); err != nil {
+			return nil, loadFailed(err)
 		}
 	}
 	loaded := make([]LoadedImage, 0, len(handles))
 	for _, handle := range handles {
 		detail, err := msb.Image.Inspect(ctx, handle.Reference())
 		if err != nil {
-			return nil, failure("load_failed", err, "path", path)
+			return nil, loadFailed(err)
 		}
 		if detail.Config == nil || detail.Config.Digest == "" {
 			return nil, failure("no_config_digest", nil, "reference", handle.Reference())

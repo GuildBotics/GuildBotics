@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -140,26 +139,22 @@ func TestACancelledLateBuildBootAndItsCleanupCannotRemoveAReplacement(t *testing
 	}
 }
 
-func TestBuildsAreAnonymousAndLocalImagesNeverPullWithExactResourcesAndDNS(t *testing.T) {
+func TestBuildsBootOnlyHeldImagesWithExactResourcesAndDNS(t *testing.T) {
 	t.Parallel()
-	for _, pull := range []bool{true, false} {
-		var config msb.SandboxConfig
-		for _, option := range buildOptions(Build{
-			Image: "local/image:1", Pull: pull, MemoryMiB: 512, CPUs: 2, Nameservers: []string{"1.1.1.1:53"},
-		}) {
-			option(&config)
-		}
-		policy := map[bool]msb.PullPolicy{true: msb.PullPolicyIfMissing, false: msb.PullPolicyNever}[pull]
-		if !config.Replace || !reflect.ValueOf(config).FieldByName("registryAnonymous").Bool() ||
-			config.RegistryAuth != nil || config.PullPolicy != policy || config.Image != "local/image:1" ||
-			config.MemoryMiB != 512 || config.CPUs != 2 || config.Workdir != "/" {
-			t.Errorf("pull %t: %+v", pull, config)
-		}
-		if config.Network == nil || config.Network.DNS == nil ||
-			!slices.Equal(config.Network.DNS.Nameservers, []string{"1.1.1.1:53"}) ||
-			config.Network.DefaultEgress != msb.PolicyActionAllow {
-			t.Errorf("pull %t: %+v", pull, config.Network)
-		}
+	var config msb.SandboxConfig
+	for _, option := range buildOptions(Build{
+		Image: "local/image:1", Pull: true, MemoryMiB: 512, CPUs: 2, Nameservers: []string{"1.1.1.1:53"},
+	}) {
+		option(&config)
+	}
+	if !config.Replace || config.RegistryAuth != nil || config.PullPolicy != msb.PullPolicyNever || config.Image != "local/image:1" ||
+		config.MemoryMiB != 512 || config.CPUs != 2 || config.Workdir != "/" {
+		t.Errorf("%+v", config)
+	}
+	if config.Network == nil || config.Network.DNS == nil ||
+		!slices.Equal(config.Network.DNS.Nameservers, []string{"1.1.1.1:53"}) ||
+		config.Network.DefaultEgress != msb.PolicyActionAllow {
+		t.Errorf("%+v", config.Network)
 	}
 }
 

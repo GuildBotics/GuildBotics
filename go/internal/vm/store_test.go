@@ -28,6 +28,7 @@ func TestMain(m *testing.M) {
 		"not-a-dir":     func() int { return vmtest.Checked(notADirectory) },
 		"place-capture": func() int { return vmtest.Checked(placeCaptures) },
 		"missing-image": func() int { return vmtest.Checked(missingImage) },
+		"pull":          func() int { return vmtest.Checked(pullImages) },
 	}
 	maps.Copy(roles, realDeviceRoles)
 	basetest.Main(m, roles)

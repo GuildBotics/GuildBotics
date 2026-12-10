@@ -65,6 +65,16 @@ func (r *Runtime) BuildSnapshot(ctx context.Context, b Build) (string, error) {
 	booting := r.machine(buildName(prefix), b.Log)
 	booting.stop = booting.remove
 	m, err := r.bootHoldingImages(ctx, booting, func(ctx context.Context) error {
+		// The microVM boots only on an image this device holds.
+		if b.Pull {
+			if _, err := msb.Image.Inspect(ctx, b.Image); msb.IsKind(err, msb.ErrImageNotFound) {
+				if err := r.pullHeld(ctx, b.Image); err != nil {
+					return err
+				}
+			} else if err != nil {
+				return err
+			}
+		}
 		if b.Digest != "" {
 			held, err := msb.Image.Inspect(ctx, b.Image)
 			if err != nil {
@@ -106,15 +116,11 @@ func (r *Runtime) BuildSnapshot(ctx context.Context, b Build) (string, error) {
 	return path, err
 }
 
-// buildOptions are what b's microVM is created with: a held image only
-// unless b pulls, and then anonymously.
+// buildOptions are what b's microVM is created with, on a held image only:
+// an image b pulls is pulled before.
 func buildOptions(b Build) []msb.SandboxOption {
-	pull := msb.PullPolicyNever
-	if b.Pull {
-		pull = msb.PullPolicyIfMissing
-	}
 	return []msb.SandboxOption{
-		msb.WithReplace(), msb.WithImage(b.Image), msb.WithRegistryAnonymous(), msb.WithPullPolicy(pull),
+		msb.WithReplace(), msb.WithImage(b.Image), msb.WithPullPolicy(msb.PullPolicyNever),
 		msb.WithMemory(b.MemoryMiB), msb.WithCPUs(b.CPUs), msb.WithWorkdir("/"),
 		msb.WithNetwork(Network{Unrestricted: true, Nameservers: b.Nameservers}.config()),
 	}

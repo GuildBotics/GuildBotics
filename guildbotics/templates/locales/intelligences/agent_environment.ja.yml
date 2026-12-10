@@ -50,6 +50,7 @@ ja:
     remove_failed: "%{path} のスナップショットを削除できませんでした: %{error}"
     images_failed: "この端末の image を読めませんでした: %{error}"
     load_failed: "image アーカイブ %{path} を読み込めませんでした: %{error}"
+    pull_failed: "image %{reference} を取得できませんでした: %{error}"
     nothing_loaded: "アーカイブ %{path} に image がありません。"
     no_config_digest: "image %{reference} には設定の digest がありません。"
     images_busy: "image の読み込みかビルドが始まるところです。使われなくなった image は次の機会に削除します。"

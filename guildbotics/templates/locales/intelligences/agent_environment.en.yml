@@ -57,6 +57,7 @@ en:
     remove_failed: "Could not remove the snapshot at %{path}: %{error}"
     images_failed: "Could not read the images on this device: %{error}"
     load_failed: "Could not load the image archive %{path}: %{error}"
+    pull_failed: "Could not pull the image %{reference}: %{error}"
     nothing_loaded: "The archive %{path} holds no image."
     no_config_digest: "The image %{reference} has no configuration digest."
     images_busy: "An image load or a build is starting; the images no longer used are removed next time."

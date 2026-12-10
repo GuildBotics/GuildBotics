@@ -172,6 +172,16 @@ func Untag(ctx context.Context, reference string) error {
 	return msb.Image.Remove(ctx, reference, false)
 }
 
+// Images are the runtime's references and the manifest each is on.
+func Images(ctx context.Context) (map[string]string, error) {
+	images, err := msb.Image.List(ctx)
+	held := map[string]string{}
+	for _, image := range images {
+		held[image.Reference()] = image.ManifestDigest()
+	}
+	return held, err
+}
+
 // Held are the images the runtime holds by name, not by digest: a
 // reference and its manifest digest in turn, sorted.
 func Held(ctx context.Context) ([]string, error) {
