@@ -17,6 +17,7 @@ import (
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/ops/environment"
 )
 
 // Options are what the API serves.
@@ -46,8 +47,10 @@ type Options struct {
 	HookPaths []string
 	// Commands runs the commands the API is asked to run.
 	Commands *commands.Runner
-	Logger   *slog.Logger
-	Now      func() time.Time
+	// Environment is the device's agent environment.
+	Environment *environment.Service
+	Logger      *slog.Logger
+	Now         func() time.Time
 }
 
 // Selected is the workspace the server opened, if any, replaced whole when
@@ -66,6 +69,7 @@ type API struct {
 	codeHost               bool
 	hookPaths              []string
 	commands               *commands.Runner
+	environment            *environment.Service
 	recorder               *observability.Recorder
 	log                    *slog.Logger
 	now                    func() time.Time
@@ -89,6 +93,7 @@ func New(opts Options) *API {
 		codeHost:     opts.CodeHost,
 		hookPaths:    opts.HookPaths,
 		commands:     opts.Commands,
+		environment:  opts.Environment,
 		log:          opts.Logger,
 		now:          opts.Now,
 		Shutdown:     newShutdown(),

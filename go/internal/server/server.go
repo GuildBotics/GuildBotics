@@ -17,6 +17,7 @@ import (
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/ops/environment"
 	"guildbotics/go/internal/workspace"
 )
 
@@ -51,8 +52,12 @@ type Options struct {
 	CodeHost *CodeHost
 	// Commands runs the commands the API is asked to run.
 	Commands *commands.Runner
-	Logger   *slog.Logger
-	Now      func() time.Time
+	// Environment is the device's agent environment, which the API's
+	// environment routes read and whose selected workspace's snapshot the
+	// server keeps built; without one, nothing is kept built.
+	Environment *environment.Service
+	Logger      *slog.Logger
+	Now         func() time.Time
 }
 
 // CodeHost is a code host the server embeds on its listener.
@@ -148,6 +153,7 @@ func start(opts Options, lock *base.FileLock) (*Server, error) {
 		Keychain:     opts.Keychain,
 		Workspace:    selected,
 		Commands:     opts.Commands,
+		Environment:  opts.Environment,
 		Logger:       opts.Logger,
 		Now:          opts.Now,
 	}
@@ -185,6 +191,16 @@ func (s *Server) Serve() (*Held, error) {
 	served := make(chan error, 1)
 	go func() { served <- network.Serve(s.listener) }()
 	startup, abortStartup := s.prepare()
+	// The selected workspace's snapshot is kept built until a stop is
+	// asked for.
+	upkeep, stopUpkeep := context.WithCancel(context.Background())
+	upkept := make(chan struct{})
+	go func() {
+		defer close(upkept)
+		if s.opts.Environment != nil {
+			s.opts.Environment.Upkeep(upkeep, func() string { return s.api.Selected().Workspace })
+		}
+	}()
 	cancelled := make(chan struct{})
 	go func() {
 		select {
@@ -211,6 +227,8 @@ func (s *Server) Serve() (*Held, error) {
 		failure = err
 	}
 	shutdown.Request(false)
+	stopUpkeep()
+	<-upkept
 	if startup != nil {
 		// A preparation that finished keeps its code host for the drain.
 		abortStartup()

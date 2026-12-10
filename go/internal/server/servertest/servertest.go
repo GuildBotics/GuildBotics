@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,6 +23,8 @@ import (
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/ops/commands"
+	opsenvironment "guildbotics/go/internal/server/ops/environment"
+	"guildbotics/go/internal/vm"
 )
 
 // Port is the fixture's port, which its requests name.
@@ -99,6 +102,9 @@ const (
 	HostTimeZone = "Asia/Tokyo"
 )
 
+// ErrNoRuntime is why the fixture's environment reads no image.
+var ErrNoRuntime = errors.New("this test holds no microVM runtime")
+
 // MachineName is the name the fixture's machine identity is created with.
 const MachineName = "fernhill"
 
@@ -152,6 +158,14 @@ func New(t *testing.T, opts Options) *Fixture {
 			},
 			Package: opts.Package, Home: filepath.Join(root, "home"),
 			HostLocale: func(context.Context) (string, string) { return HostLanguage, HostTimeZone },
+		},
+		// The runtime is the guest's stand-in, ready and holding the
+		// workspace's snapshot; it holds no image.
+		Environment: &opsenvironment.Service{
+			Data: data, IdentityRoot: filepath.Join(root, "identity"), Home: filepath.Join(root, "home"),
+			Package: opts.Package, StandIn: true,
+			Runtime: func(context.Context) (*vm.Runtime, error) { return nil, ErrNoRuntime },
+			Log:     slog.New(slog.DiscardHandler),
 		},
 	})
 	token, err := os.ReadFile(f.Auth.OwnerTokenPath())

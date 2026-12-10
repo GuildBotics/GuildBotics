@@ -22,6 +22,12 @@ type Boot struct {
 	CPUs      uint8
 	Mounts    []Mount
 	Network   Network
+	// ScratchMiB is the size of a private directory in memory; zero is
+	// ScratchMiB.
+	ScratchMiB uint32
+	// Release, if set, is called once the microVM is removed: what it holds
+	// on the host is held until then.
+	Release func()
 	// Log takes what the microVM's processes log.
 	Log *slog.Logger
 }
@@ -31,10 +37,14 @@ type Machine struct {
 	sandbox *msb.Sandbox
 	name    string
 	clone   string
+	// disks are the microVM's own disks, which go with it.
+	disks   []string
 	log     *slog.Logger
 	runtime *Runtime
 	// stop removes the microVM and its disks.
-	stop    func()
+	stop func()
+	// release frees what the microVM held once it is removed.
+	release func()
 	closing sync.Once
 }
 
@@ -63,6 +73,28 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 	}
 	m := r.machine("guildbotics-"+randomHex(6), b.Log)
 	m.stop = m.remove
+	scratch := b.ScratchMiB
+	if scratch == 0 {
+		scratch = ScratchMiB
+	}
+	volumes := mounts(m.name, b.Mounts, scratch)
+	m.disks = ownDisks(m.name, volumes)
+	removeStaleDisks(ctx, sdkVolumes, r.volumes(), time.Now(), m.log)
+	// The named disks stay held, as the host's files, until it is removed.
+	release, err := holdDisks(ctx, b.Mounts)
+	if err != nil {
+		m.Close()
+		if b.Release != nil {
+			b.Release()
+		}
+		return nil, err
+	}
+	m.release = func() {
+		release()
+		if b.Release != nil {
+			b.Release()
+		}
+	}
 	clones := filepath.Join(filepath.Dir(b.Snapshot), "clones")
 	removeStaleClones(clones, r.live, time.Now(), m.log)
 	m.clone = filepath.Join(clones, m.name+".raw")
@@ -83,7 +115,7 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 			msb.WithImage(root.image), msb.WithPullPolicy(msb.PullPolicyNever),
 			msb.WithRootDisk(msb.RootDisk.Disk(m.clone, msb.RootDiskImageOptions{Format: "raw", Fstype: root.fstype})),
 			msb.WithMemory(b.MemoryMiB), msb.WithCPUs(b.CPUs), msb.WithEphemeral(true), msb.WithWorkdir("/"),
-			msb.WithNetwork(b.Network.config()), msb.WithMounts(mounts(m.name, b.Mounts)))
+			msb.WithNetwork(b.Network.config()), msb.WithMounts(volumes))
 		if err != nil {
 			return failed(err)
 		}
@@ -104,20 +136,23 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 func (m *Machine) Close() {
 	m.closing.Do(func() {
 		m.stop()
+		if m.release != nil {
+			m.release()
+		}
 		m.runtime.forget(m.name)
 	})
 }
 
 // remove stops the microVM, killing it if it has not stopped in time, and
-// removes it, its /tmp disk and its clone of the snapshot's disk. Each step
+// removes it, its own disks and its clone of the snapshot's disk. Each step
 // runs whatever the one before did; what fails is logged.
 func (m *Machine) remove() {
 	ctx := context.Background()
-	disk := tmpDisk(m.name)
-	steps := []func() error{
-		func() error { return os.Remove(m.clone) },
-		func() error { return msb.RemoveVolume(ctx, disk) },
-		func() error { return removeVolumeLock(m.runtime.volumes(), disk) },
+	steps := []func() error{func() error { return os.Remove(m.clone) }}
+	for _, disk := range m.disks {
+		steps = append(steps,
+			func() error { return msb.RemoveVolume(ctx, disk) },
+			func() error { return removeVolumeLock(m.runtime.volumes(), disk) })
 	}
 	if m.sandbox != nil {
 		steps = append([]func() error{

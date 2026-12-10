@@ -16,9 +16,9 @@ import (
 	"guildbotics/go/internal/wire"
 )
 
-// fixture is a workspace whose current snapshot is built, and a read-only
+// fixture is a workspace, and a read-only
 // command of the package the repository ships.
-func fixture(t *testing.T) (environment.Host, environment.Command, string) {
+func fixture(t *testing.T) (environment.Host, environment.Command, environment.Session) {
 	t.Helper()
 	pkg, err := filepath.Abs("../../../guildbotics")
 	if err != nil {
@@ -32,33 +32,35 @@ func fixture(t *testing.T) (environment.Host, environment.Command, string) {
 		return normalized
 	}
 	workspace, identities := normalize(t.TempDir()), normalize(t.TempDir())
-	recipe, err := environment.LoadRecipe(filepath.Join(pkg, "templates"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot := filepath.Join(environment.SnapshotsDir(workspace), recipe.Name(""))
 	config := filepath.Join(workspace, ".guildbotics", "config")
-	for _, dir := range []string{snapshot, config, filepath.Join(identities, ".guildbotics", "config", "team", "members")} {
+	for _, dir := range []string{config, filepath.Join(identities, ".guildbotics", "config", "team", "members")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	host := environment.Host{Data: t.TempDir(), Package: pkg, IdentityRoot: identities}
+	host := environment.Host{Data: t.TempDir(), Home: normalize(t.TempDir()), Package: pkg, IdentityRoot: identities}
+	copied, err := environment.CopyConfiguration(host, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = copied.Close() })
 	return host, environment.Command{
-		Workspace: workspace, ConfigDir: config, Name: "functions/get_os_ui_language",
+		Workspace: workspace, Config: copied, Name: "functions/get_os_ui_language",
 		Path: filepath.Join(pkg, "templates", "commands", "functions", "get_os_ui_language.py"),
 		Args: []string{}, Cwd: workspace, Access: wire.CommandAccess{ReadOnly: true},
 		PersonID: "fixture-member", RunID: "run-1", TraceID: "trace-1",
-		Resolved: wire.ResolvedGuestJson{Language: "ja"}, Language: "ja", TimeZone: "Asia/Tokyo", LogLevel: "INFO",
-		Network:   vm.Network{Nameservers: []string{"192.0.2.53"}},
-		MemoryMiB: 4096, CPUs: 2,
-		Window: environment.Window{URL: "http://host.microsandbox.internal:4567/host", Token: "stand-in", Port: 4567},
-	}, snapshot
+		Language: "ja", TimeZone: "Asia/Tokyo",
+	}, environment.Session{
+		Resolved: wire.ResolvedGuestJson{Language: "ja"},
+		Window:   environment.Window{URL: "http://host.microsandbox.internal:4567/host", Token: "stand-in", Port: 4567},
+		Ports:    []uint16{4567},
+	}
 }
 
 func TestAReadOnlyCommandRunsInItsOwnMicroVMWithOnlyWhatItIsGiven(t *testing.T) {
 	t.Parallel()
-	host, command, snapshot := fixture(t)
+	host, command, session := fixture(t)
+	config := filepath.Join(command.Workspace, ".guildbotics", "config")
 	var resolvedHost string
 	reply, err := environment.Run(t.Context(), envtest.Guest(func(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
 		request, err := envtest.Request(entry)
@@ -71,8 +73,8 @@ func TestAReadOnlyCommandRunsInItsOwnMicroVMWithOnlyWhatItIsGiven(t *testing.T) 
 		}
 		env := entry.Process.Env
 		if env["HOME"] != environment.GuestHome || env["LANGUAGE"] != "ja" || env["TZ"] != "Asia/Tokyo" ||
-			env["GUILDBOTICS_HOST_TOKEN"] != "stand-in" || env["GUILDBOTICS_HOST_URL"] != command.Window.URL ||
-			env["GUILDBOTICS_CONFIG_DIR"] != command.ConfigDir {
+			env["GUILDBOTICS_HOST_TOKEN"] != "stand-in" || env["GUILDBOTICS_HOST_URL"] != session.Window.URL ||
+			env["GUILDBOTICS_CONFIG_DIR"] != config {
 			t.Errorf("env %v", env)
 		}
 		if _, inherited := env["PATH"]; inherited {
@@ -88,7 +90,7 @@ func TestAReadOnlyCommandRunsInItsOwnMicroVMWithOnlyWhatItIsGiven(t *testing.T) 
 		want := map[string]vm.Mount{
 			environment.CodeRoot:        {Guest: environment.CodeRoot, Host: host.Package, Readonly: true},
 			command.Workspace:           {Guest: command.Workspace},
-			command.ConfigDir:           {Guest: command.ConfigDir, Host: command.ConfigDir, Readonly: true},
+			config:                      {Guest: config, Host: command.Config.Path(), Readonly: true},
 			"/run/guildbotics/resolved": {Guest: "/run/guildbotics/resolved", Readonly: true},
 		}
 		identities := filepath.Join(host.IdentityRoot, ".guildbotics", "config", "team", "members")
@@ -105,14 +107,14 @@ func TestAReadOnlyCommandRunsInItsOwnMicroVMWithOnlyWhatItIsGiven(t *testing.T) 
 			t.Errorf("mounts %+v, facts %+v", entry.Boot.Mounts, facts)
 		}
 		data, err := os.ReadFile(filepath.Join(resolvedHost, "resolved.json"))
-		if want, _ := json.Marshal(command.Resolved); err != nil || string(data) != string(want) {
+		if want, _ := json.Marshal(session.Resolved); err != nil || string(data) != string(want) {
 			t.Errorf("resolved %s %v", data, err)
 		}
-		if entry.Boot.Snapshot != snapshot || !slices.Equal(entry.Boot.Network.HostPorts, []uint16{4567}) {
+		if entry.Boot.Snapshot != filepath.Join(host.Data, "msb", "snapshot") || !slices.Equal(entry.Boot.Network.HostPorts, []uint16{4567}) {
 			t.Errorf("boot %+v", entry.Boot)
 		}
 		return wire.CommandReplyJson{TextOutput: "ja"}, nil
-	}), host, command)
+	}), host, command, session, nil, nil)
 	if err != nil || reply.TextOutput != "ja" {
 		t.Errorf("%+v %v", reply, err)
 	}
@@ -121,18 +123,26 @@ func TestAReadOnlyCommandRunsInItsOwnMicroVMWithOnlyWhatItIsGiven(t *testing.T) 
 	}
 }
 
-func TestACommandWithoutTheCurrentSnapshotDoesNotStart(t *testing.T) {
+// unavailable is a guest whose runtime cannot run on this device.
+type unavailable struct{ t *testing.T }
+
+func (u unavailable) Run(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+	u.t.Error("the guest started on a device that refused it")
+	return wire.CommandReplyJson{}, nil
+}
+
+func (unavailable) Machine() environment.Machine {
+	return environment.Machine{Open: func(context.Context) (environment.ImageStore, error) {
+		return nil, errNoRuntime
+	}}
+}
+
+var errNoRuntime = errors.New("no runtime here")
+
+func TestACommandTheDeviceRefusesDoesNotStart(t *testing.T) {
 	t.Parallel()
-	host, command, snapshot := fixture(t)
-	if err := os.Remove(snapshot); err != nil {
-		t.Fatal(err)
-	}
-	_, err := environment.Run(t.Context(), envtest.Guest(func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
-		t.Error("the guest started without a snapshot")
-		return wire.CommandReplyJson{}, nil
-	}), host, command)
-	if failure, ok := errors.AsType[*vm.Failure](err); !ok ||
-		failure.Key != "intelligences.agent_environment.snapshot.missing" {
+	host, command, session := fixture(t)
+	if _, err := environment.Run(t.Context(), unavailable{t}, host, command, session, nil, nil); !errors.Is(err, errNoRuntime) {
 		t.Errorf("%v", err)
 	}
 }

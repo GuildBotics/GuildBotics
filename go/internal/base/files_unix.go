@@ -5,6 +5,7 @@ package base
 import (
 	"errors"
 	"os"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -50,3 +51,9 @@ func unlockFile(file *os.File, _ bool) error {
 
 // openDeletable opens path to read: an open file never stops its removal.
 func openDeletable(path string) (*os.File, error) { return os.Open(path) }
+
+// Touch sets the open file's modification time to t.
+func Touch(file *os.File, t time.Time) error {
+	tv := unix.NsecToTimeval(t.UnixNano())
+	return unix.Futimes(int(file.Fd()), []unix.Timeval{tv, tv})
+}

@@ -38,6 +38,10 @@ func (a *API) routes() []route {
 		{Route: loopbackauth.Route{Method: "POST", Path: "/session/links", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.entryLink)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/commands/run", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.runCommand)},
 			stopping: true, limit: 32 << 20},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/intelligences/agent-environment", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.environmentStatus)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/intelligences/agent-environment/build", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.buildEnvironment)},
+			stopping: true},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/intelligences/agent-environment/images", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.environmentImages)}},
 	}
 }
 

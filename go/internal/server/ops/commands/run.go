@@ -46,6 +46,13 @@ type Runner struct {
 	// HostLocale is the host's UI language as gettext names it ("" when it
 	// names none) and its IANA time zone, which every run is told afresh.
 	HostLocale func(ctx context.Context) (language, timeZone string)
+	// Inherited is the server's environment, which a workspace's debug
+	// settings fall back to.
+	Inherited base.LookupEnv
+	// Resolvers are the device's IPv4 nameservers.
+	Resolvers func() []string
+	// LocalAppData is Windows' %LOCALAPPDATA%; "" elsewhere.
+	LocalAppData string
 }
 
 // Setting is where the server runs a command: the machine's data, the
@@ -169,11 +176,10 @@ func (r *Runner) Start(s Setting, request protocol.RunRequest, language string) 
 	return &Started{
 		runner: r, setting: s, language: language, roots: roots,
 		command: environment.Command{
-			Workspace: s.Workspace, ConfigDir: configDir, Name: request.Command, Path: path,
+			Workspace: s.Workspace, Name: request.Command, Path: path,
 			Args: request.Args, Cwd: cwd, Pipe: request.Message, Access: access,
 			PersonID: person.PersonID, RunID: traceID, TraceID: traceID,
 			WorkKind: "manual", WorkIdentity: traceID,
-			LogLevel: "INFO", MemoryMiB: 4096, CPUs: 2,
 		},
 		trace: trace,
 	}, nil
@@ -238,8 +244,27 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	if err != nil {
 		return wire.CommandReplyJson{}, commandFailure{err}
 	}
-	c.Resolved = resolved
-	guest, err := s.runner.Guest(ctx)
+	registered, err := workspace.Registered(s.setting.Data)
+	if err != nil {
+		return wire.CommandReplyJson{}, commandFailure{err}
+	}
+	r := s.runner
+	device := environment.Host{
+		Data: s.setting.Data, Home: r.Home, Package: r.Package, IdentityRoot: s.setting.IdentityRoot,
+		Registered: registered, Inherited: r.Inherited, Resolvers: r.Resolvers, LocalAppData: r.LocalAppData,
+	}
+	// The run reads the configuration once, from its copy, which its
+	// microVM is given; the command's file is the copy's.
+	config, err := environment.CopyConfiguration(device, c.Workspace)
+	if err != nil {
+		return wire.CommandReplyJson{}, commandFailure{err}
+	}
+	defer config.Close()
+	c.Config = config
+	if relative, err := filepath.Rel(s.roots.Config, c.Path); err == nil && filepath.IsLocal(relative) {
+		c.Path = filepath.Join(config.Path(), relative)
+	}
+	guest, err := r.Guest(ctx)
 	if err != nil {
 		return wire.CommandReplyJson{}, err
 	}
@@ -251,10 +276,14 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 		return wire.CommandReplyJson{}, err
 	}
 	defer window.Close()
-	c.Window = window.Guest()
-	c.Language, c.TimeZone = s.runner.HostLocale(ctx)
+	guestWindow := window.Guest()
+	c.Language, c.TimeZone = r.HostLocale(ctx)
 	c.Stop = vm.Stop{Cancelled: ctx.Done()}
-	return environment.Run(ctx, guest, environment.Host{Data: s.setting.Data, Package: s.runner.Package, IdentityRoot: s.setting.IdentityRoot}, c)
+	return environment.Run(ctx, guest, device, c, environment.Session{
+		Window: guestWindow, Resolved: resolved, Ports: []uint16{guestWindow.Port},
+	}, func(warning error) {
+		s.setting.Log.Warn(environment.Spoken(warning, s.language))
+	}, nil)
 }
 
 // failedInEnvironment is a command's failure as the guest entry said: its
