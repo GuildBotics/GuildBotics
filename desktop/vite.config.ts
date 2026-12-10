@@ -1,4 +1,5 @@
 import type { ClientRequest } from "node:http";
+import { availableParallelism } from "node:os";
 
 import react from "@vitejs/plugin-react";
 import type { HttpProxy } from "vite";
@@ -39,8 +40,9 @@ export default defineConfig({
     },
   },
   test: {
-    // Bound memory and CPU use in the development VM and shared CI image.
-    maxWorkers: 2,
+    // desktop-quality has a dedicated 4-vCPU VM. Use fewer workers when the
+    // environment exposes fewer CPUs, as in smaller development VMs.
+    maxWorkers: Math.min(4, availableParallelism()),
     environment: "jsdom",
     reporters: ["default", "./test-timing.ts"],
     globals: true,
@@ -49,9 +51,8 @@ export default defineConfig({
     setupFiles: "./src/test/setup.ts",
     // Reset implementations and unused one-shot responses before every test.
     mockReset: true,
-    // CI runs the suite beside other jobs on the same CPUs. Longer than the
-    // findBy* wait in src/test/setup.ts, so a slow render fails naming the
-    // element it waited for rather than as a bare timeout.
+    // Keep this above the findBy* wait in src/test/setup.ts so a slow render
+    // fails with the name of the element it waited for.
     testTimeout: 20_000,
     // Vitest owns the `src/**` unit/component tests only. The Playwright
     // real-browser journeys under `e2e/**` must never be collected by Vitest.

@@ -1,0 +1,945 @@
+import type { QueryClient } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import {
+  ApiRequestError,
+  type MemberConfig,
+  type MemberConfigUpdateRequest,
+  type MemberSetupRequest,
+  type ProjectServices,
+} from "../api/client";
+import i18n from "../i18n";
+import { json } from "../test/http";
+import { fill } from "../test/fill";
+import {
+  answerOnce,
+  CODE_HOST_AND_SLACK,
+  commandOption,
+  configStatus,
+  configWriteResponse,
+  defaultTeam,
+  environmentStatus,
+  fillRequiredMemberBasics,
+  lastMemberAddRequest,
+  memberConfigDetail,
+  mockMemberProject,
+  mockSetupPageApi,
+  paths,
+  projectConfig,
+  refusal,
+  renderSetupPage,
+  requests,
+  routes,
+  selectBasicMemberType,
+  t,
+  writes,
+} from "../test/setupPage";
+
+mockSetupPageApi();
+
+describe("MembersSection", () => {
+  beforeEach(mockMemberProject);
+
+  afterEach(async () => {
+    await i18n.changeLanguage("en");
+  });
+
+  it("names missing Basic fields beside Save from another tab", async () => {
+    const user = userEvent.setup();
+    routes[paths.member] = json(200, memberConfigDetail({ person_name: "" }));
+    renderSetupPage("/setup?section=members");
+    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await user.click(
+      await screen.findByRole("tab", { name: t("setup.members.tabs.intelligence") }),
+    );
+    const save = screen.getByRole("button", { name: t("setup.members.saveButton") });
+    expect(save).toBeDisabled();
+    const summary = within(save.closest(".setting-editor-header") as HTMLElement).getByRole("note");
+    expect(summary).toHaveTextContent(t("setup.members.tabs.basic"));
+    expect(summary).toHaveTextContent(t("setup.validation.memberNameRequired"));
+  });
+
+  describe("member form busy state", () => {
+    async function editAlice(user: ReturnType<typeof userEvent.setup>) {
+      routes[paths.member] = json(200, memberConfigDetail());
+      renderSetupPage("/setup?section=members");
+      await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+      await screen.findByRole("tab", { name: t("setup.members.tabs.basic") });
+    }
+
+    function pending<T>() {
+      let settle: (value: T) => void = () => {};
+      const promise = new Promise<T>((done) => {
+        settle = done;
+      });
+      return { promise, settle };
+    }
+
+    function expectFormHeld(held: boolean) {
+      for (const name of ["editButton", "newButton", "deleteButton"]) {
+        const button = screen.getByRole("button", { name: t(`setup.members.${name}`) });
+        if (held) {
+          expect(button).toBeDisabled();
+        } else {
+          expect(button).not.toBeDisabled();
+        }
+      }
+    }
+
+    it("keeps the form on its member until the save answers", async () => {
+      const user = userEvent.setup();
+      const save = pending<ReturnType<typeof configWriteResponse>>();
+      answerOnce(paths.saveMember, () => save.promise.then((body) => json(200, body)));
+      await editAlice(user);
+      await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
+      await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(1));
+
+      expectFormHeld(true);
+      save.settle(configWriteResponse());
+      await waitFor(() => expectFormHeld(false));
+    });
+
+    it("keeps the form on its member until a reload answers", async () => {
+      const user = userEvent.setup();
+      await editAlice(user);
+      const reload = pending<MemberConfig>();
+      answerOnce(paths.member, () => reload.promise.then((body) => json(200, body)));
+      answerOnce(
+        paths.saveMember,
+        refusal(
+          new ApiRequestError({
+            code: "config_changed",
+            message: "changed since it was read",
+            context: { path: "config/team/members/alice/person.yml", revisions: {} },
+          }),
+        ),
+      );
+      await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
+      await screen.findByText(t("setup.staleSave.title"));
+
+      expectFormHeld(true);
+      reload.settle(memberConfigDetail());
+      await waitFor(() => expectFormHeld(false));
+    });
+
+    it("keeps the form on its member until a deletion answers", async () => {
+      const user = userEvent.setup();
+      const deletion = pending<ReturnType<typeof configWriteResponse>>();
+      answerOnce(paths.removeMember, () => deletion.promise.then((body) => json(200, body)));
+      await editAlice(user);
+      await user.click(screen.getByRole("button", { name: t("setup.members.removeButton") }));
+      await user.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: t("setup.members.removeButton"),
+        }),
+      );
+      await waitFor(() => expect(requests(paths.removeMember)).toHaveLength(1));
+
+      for (const name of ["editButton", "newButton"]) {
+        expect(screen.getByRole("button", { name: t(`setup.members.${name}`) })).toBeDisabled();
+      }
+      deletion.settle(configWriteResponse());
+    });
+  });
+
+  it("can reload a deep-linked member after StrictMode remounts the subscription", async () => {
+    const path = "team/members/alice/person.yml";
+    routes[paths.member] = json(200, memberConfigDetail({ revisions: { [path]: "before" } }));
+    const { queryClient } = renderSetupPage("/setup?section=members&person_id=alice", true);
+    const name = await screen.findByLabelText(t("setup.members.personName"));
+    await waitFor(() => expect(name).toHaveValue("Alice"));
+    routes[paths.member] = json(
+      200,
+      memberConfigDetail({ person_name: "Adopted", revisions: { [path]: "adopted" } }),
+    );
+    await queryClient.invalidateQueries({ queryKey: ["member-config"] });
+    expect(await screen.findByText(t("setup.members.changedTitle"))).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: t("setup.members.reloadButton") })).toBeEnabled();
+  });
+
+  it("keeps entries when a reload leaves this member unchanged", async () => {
+    const snapshot = memberConfigDetail({ revisions: { "team/members/alice/person.yml": "same" } });
+    routes[paths.member] = json(200, snapshot);
+    const { queryClient } = renderSetupPage("/setup?section=members&person_id=alice");
+    const name = await screen.findByLabelText(t("setup.members.personName"));
+    await waitFor(() => expect(name).toHaveValue("Alice"));
+    fireEvent.change(name, { target: { value: "Unsaved name" } });
+
+    await queryClient.invalidateQueries({ queryKey: ["member-config"] });
+
+    expect(name).toHaveValue("Unsaved name");
+    expect(screen.queryByText(t("setup.members.changedTitle"))).not.toBeInTheDocument();
+    expect(screen.queryByText(t("setup.members.changedSaveHint"))).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: t("setup.members.saveButton") })).toBeEnabled();
+  });
+
+  it("does not mark its own save stale when an older background read finishes", async () => {
+    const user = userEvent.setup();
+    const path = "team/members/alice/person.yml";
+    const snapshot = memberConfigDetail({ revisions: { [path]: "before" } });
+    let finishRead: (snapshot: MemberConfig) => void = () => {};
+    const delayedRead = new Promise<MemberConfig>((resolve) => {
+      finishRead = resolve;
+    });
+    answerOnce(paths.member, json(200, snapshot), () =>
+      Promise.resolve(delayedRead).then((body) => json(200, body)),
+    );
+    routes[paths.saveMember] = json(200, configWriteResponse({ [path]: "saved" }));
+    const { queryClient } = renderSetupPage("/setup?section=members&person_id=alice");
+    const name = await screen.findByLabelText(t("setup.members.personName"));
+    await waitFor(() => expect(name).toHaveValue("Alice"));
+    fireEvent.change(name, { target: { value: "Own saved name" } });
+    void queryClient.invalidateQueries({ queryKey: ["member-config"] });
+    await waitFor(() => expect(requests(paths.member)).toHaveLength(2));
+
+    await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
+    await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(1));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: t("setup.members.saveButton") }),
+      ).not.toHaveAttribute("data-loading"),
+    );
+    finishRead(snapshot);
+    await delayedRead;
+
+    expect(name).toHaveValue("Own saved name");
+    expect(screen.queryByText(t("setup.members.changedTitle"))).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: t("setup.members.saveButton") })).toBeEnabled();
+  });
+
+  it.each(["en", "ja"] as const)(
+    "refreshes the member list and explains reloading (%s)",
+    async (language) => {
+      await i18n.changeLanguage(language);
+      const t = i18n.getFixedT(language);
+      const user = userEvent.setup();
+      const revisionPath = "team/members/alice/person.yml";
+      routes[paths.member] = json(
+        200,
+        memberConfigDetail({ revisions: { [revisionPath]: "before" } }),
+      );
+      const { queryClient } = renderSetupPage("/setup?section=members&person_id=alice");
+      const name = await screen.findByLabelText(t("setup.members.personName"));
+      await waitFor(() => expect(name).toHaveValue("Alice"));
+      fireEvent.change(name, { target: { value: "Unsaved name" } });
+
+      const adopted = memberConfigDetail({
+        person_name: "Adopted name",
+        revisions: { [revisionPath]: "adopted" },
+      });
+      routes[paths.member] = json(200, adopted);
+      const team = defaultTeam();
+      routes[paths.team] = json(200, {
+        ...team,
+        members: team.members.map((member) =>
+          member.person_id === "alice" ? { ...member, name: "Adopted name" } : member,
+        ),
+      });
+      // What the app does when the server reports a change it did not make.
+      await queryClient.invalidateQueries();
+
+      const list = screen.getByRole("list", { name: t("setup.members.title") });
+      expect(
+        await within(list).findByText("Adopted name", { selector: ".list-line", exact: true }),
+      ).toBeInTheDocument();
+      expect(await screen.findByText(t("setup.members.changedTitle"))).toBeInTheDocument();
+      const body = screen.getByText(t("setup.members.changedBody"));
+      expect(body).toHaveTextContent(language === "en" ? "all tabs" : "すべてのタブ");
+      // It names the tabs neutrally, not the providers the project happens to use.
+      expect(body).toHaveTextContent("AI");
+      expect(body).not.toHaveTextContent("GitHub");
+      expect(name).toHaveValue("Unsaved name");
+      const save = screen.getByRole("button", { name: t("setup.members.saveButton") });
+      expect(save).toBeDisabled();
+      expect(save).toHaveAccessibleDescription(t("setup.members.changedSaveHint"));
+      expect(
+        within(save.closest(".setting-editor-header") as HTMLElement).getByText(
+          t("setup.members.changedSaveHint"),
+        ),
+      ).toBeInTheDocument();
+      expect(requests(paths.saveMember)).toHaveLength(0);
+
+      await user.click(screen.getByRole("button", { name: t("setup.members.reloadButton") }));
+      await waitFor(() => expect(name).toHaveValue("Adopted name"));
+      expect(screen.queryByText(t("setup.members.changedTitle"))).not.toBeInTheDocument();
+      expect(screen.queryByText(t("setup.members.changedSaveHint"))).not.toBeInTheDocument();
+      expect(save).not.toHaveAttribute("aria-describedby");
+      await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
+      await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(1));
+      expect(writes<MemberConfigUpdateRequest>(paths.saveMember)[0].expected_revisions).toEqual({
+        [revisionPath]: "adopted",
+      });
+    },
+  );
+
+  it.each([
+    ["a new member's", "/setup?section=members", []],
+    ["an edited member's", "/setup?section=members&person_id=alice", undefined],
+  ] as const)(
+    "puts %s form away when the server opens another workspace",
+    async (_, url, members) => {
+      routes[paths.config] = json(200, configStatus({ project_file_exists: true }));
+      if (members) {
+        routes[paths.team] = json(200, {
+          project: { language_code: "en" },
+          default_person_id: "",
+          members: [...members],
+        });
+      }
+      const { queryClient } = renderSetupPage(url);
+      const name = await screen.findByLabelText(t("setup.members.personName"));
+      if (!members) {
+        await waitFor(() => expect(name).toHaveValue("Alice"));
+      }
+      // The form is composed once this workspace is open.
+      await waitFor(() =>
+        expect(queryClient.getQueryData(["config"])).toMatchObject({ workspace: "/workspace" }),
+      );
+      fireEvent.change(name, { target: { value: "Typed for this workspace" } });
+
+      // The server opens another workspace, by way of none selected; the
+      // member the page names reads differently there.
+      routes[paths.member] = json(
+        200,
+        memberConfigDetail({
+          config_dir: "/other/.guildbotics/config",
+          person_name: "Alice in the other workspace",
+        }),
+      );
+      for (const workspace of [null, "/other"]) {
+        routes[paths.config] = json(
+          200,
+          configStatus({
+            project_file_exists: true,
+            workspace,
+            config_dir: workspace && `${workspace}/.guildbotics/config`,
+          }),
+        );
+        await queryClient.refetchQueries({ queryKey: ["config"] });
+      }
+
+      await waitFor(() =>
+        expect(screen.queryByDisplayValue("Typed for this workspace")).not.toBeInTheDocument(),
+      );
+      // The member the page names is read again, in the workspace open now.
+      const rebuilt = await screen.findByLabelText(t("setup.members.personName"));
+      await waitFor(() =>
+        expect(rebuilt).toHaveValue(members ? "" : "Alice in the other workspace"),
+      );
+    },
+  );
+
+  async function openWorkspace(queryClient: QueryClient, workspace: string) {
+    routes[paths.config] = json(
+      200,
+      configStatus({
+        project_file_exists: true,
+        workspace,
+        config_dir: `${workspace}/.guildbotics/config`,
+      }),
+    );
+    await queryClient.refetchQueries({ queryKey: ["config"] });
+  }
+
+  it("composes a member's form only from a read of the workspace it shows", async () => {
+    const user = userEvent.setup();
+    routes[paths.config] = json(200, configStatus({ project_file_exists: true }));
+    // The server has opened another workspace, which answers the read, while
+    // this screen still shows the first one.
+    routes[paths.member] = json(
+      200,
+      memberConfigDetail({
+        config_dir: "/other/.guildbotics/config",
+        person_name: "Alice there",
+        revisions: { "team/members/alice/member.yml": "read-there" },
+      }),
+    );
+    const { queryClient } = renderSetupPage("/setup?section=members&person_id=alice");
+    // The read is dropped, and the screen reads again which workspace is open.
+    await waitFor(() => expect(requests(paths.member)).not.toHaveLength(0));
+    await waitFor(() => expect(requests(paths.config).length).toBeGreaterThanOrEqual(2));
+    expect(screen.queryByDisplayValue("Alice there")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: t("setup.members.saveButton") })).toBeDisabled();
+
+    // Once the screen shows that workspace, the read composes the form there.
+    await openWorkspace(queryClient, "/other");
+    const name = await screen.findByDisplayValue("Alice there");
+    fireEvent.change(name, { target: { value: "Alice B" } });
+    await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
+    await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(1));
+    expect(writes<MemberConfigUpdateRequest>(paths.saveMember)[0]).toMatchObject({
+      config_dir: "/other/.guildbotics/config",
+      expected_revisions: { "team/members/alice/member.yml": "read-there" },
+    });
+  });
+
+  it("never composes a rebuilt member form from a read begun in the previous workspace", async () => {
+    routes[paths.config] = json(200, configStatus({ project_file_exists: true }));
+    let answerFirst: (member: MemberConfig) => void = () => {};
+    routes[paths.member] = json(
+      200,
+      memberConfigDetail({
+        config_dir: "/other/.guildbotics/config",
+        person_name: "Alice there",
+      }),
+    );
+    answerOnce(
+      paths.member,
+      async () => new Promise((resolve) => (answerFirst = (answer) => resolve(json(200, answer)))),
+    );
+    const { queryClient } = renderSetupPage("/setup?section=members&person_id=alice");
+    await waitFor(() => expect(requests(paths.member)).toHaveLength(1));
+    await waitFor(() =>
+      expect(queryClient.getQueryData(["config"])).toMatchObject({ workspace: "/workspace" }),
+    );
+
+    await openWorkspace(queryClient, "/other");
+    expect(await screen.findByDisplayValue("Alice there")).toBeInTheDocument();
+    // The first workspace's read answers late; the form stays the new one's.
+    await act(async () => {
+      answerFirst(memberConfigDetail({ person_name: "Alice here" }));
+      await new Promise((settled) => setTimeout(settled, 0));
+    });
+    expect(screen.queryByDisplayValue("Alice here")).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue("Alice there")).toBeInTheDocument();
+  });
+
+  it("shows the add form when there are no members", async () => {
+    routes[paths.team] = json(200, {
+      project: { language_code: "en" },
+      default_person_id: "",
+      members: [],
+    });
+    renderSetupPage("/setup?section=members");
+
+    expect(await screen.findByText(t("setup.members.requiredTitle"))).toBeInTheDocument();
+    expect(await screen.findByLabelText("Member ID")).toBeInTheDocument();
+    // The form header ("Add member") and the submit button share the same text;
+    // assert on the submit button explicitly.
+    expect(screen.getByRole("button", { name: t("setup.members.addButton") })).toBeInTheDocument();
+    // With no members configured there is no "Add new member" toggle button.
+    expect(
+      screen.queryByRole("button", { name: t("setup.members.newButton") }),
+    ).not.toBeInTheDocument();
+    // The avatar controls are visible but disabled until the member is saved.
+    expect(screen.getByRole("button", { name: "Upload File" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Import from Slack" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Import from Slack" })).toBeDisabled();
+  });
+
+  it("marks a member whose AI CLI slot cannot start on this device, with the reasons", async () => {
+    routes[paths.team] = json(200, {
+      project: { language_code: "en" },
+      default_person_id: "",
+      members: [
+        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true },
+        { person_id: "kenji", name: "Kenji", person_type: "agent", is_active: true },
+      ],
+    });
+    routes[paths.environment] = json(
+      200,
+      environmentStatus({
+        members: [
+          {
+            person_id: "alice",
+            slots: [
+              {
+                slot: "default",
+                problems: [],
+              },
+            ],
+          },
+          {
+            person_id: "kenji",
+            slots: [
+              {
+                slot: "default",
+                problems: [
+                  {
+                    reason: "local path '/opt/nowhere' does not exist on this device",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    renderSetupPage("/setup?section=members");
+
+    const badge = await screen.findByText(t("setup.members.blockedBadge"));
+    expect(screen.getAllByText(t("setup.members.blockedBadge"))).toHaveLength(1);
+    const reason = "local path '/opt/nowhere' does not exist on this device";
+    expect(screen.queryByText(reason)).not.toBeInTheDocument();
+    const row = badge.closest('[role="listitem"]') as HTMLElement;
+    const edit = within(row).getByRole("button", { name: t("setup.members.editButton") });
+    await userEvent.click(edit);
+    expect(await within(row).findByText(reason)).toBeVisible();
+    expect(edit).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(edit);
+    expect(within(row).queryByText(reason)).not.toBeInTheDocument();
+  });
+
+  it("sorts members by name and shows the AI CLI tool badge only for agents", async () => {
+    routes[paths.team] = json(200, {
+      project: { language_code: "en" },
+      default_person_id: "",
+      members: [
+        { person_id: "charlie", name: "Charlie", person_type: "agent", is_active: true },
+        { person_id: "bob", name: "Bob", person_type: "human", is_active: false },
+        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true },
+      ],
+    });
+    renderSetupPage("/setup?section=members");
+
+    // Members are rendered in ascending name order (Alice, Bob, Charlie).
+    const list = await screen.findByRole("list", { name: "Members" });
+    const labels = within(list)
+      .getAllByText(/^(Alice|Bob|Charlie)$/)
+      .map((el) => el.textContent);
+    expect(labels).toEqual(["Alice", "Bob", "Charlie"]);
+
+    // Both agents show the effective AI CLI tool badge; the human member does not.
+    expect(screen.getAllByText("OpenAI Codex CLI")).toHaveLength(2);
+    // The human member is labelled "Human" instead of an AI CLI tool badge.
+    expect(screen.getByText("Human")).toBeInTheDocument();
+  });
+
+  it("saves the picked default executor and marks that member in the list", async () => {
+    const user = userEvent.setup();
+    routes[paths.team] = json(200, {
+      project: { language_code: "en" },
+      default_person_id: "alice",
+      members: [
+        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true },
+        { person_id: "charlie", name: "Charlie", person_type: "agent", is_active: true },
+      ],
+    });
+    renderSetupPage("/setup?section=members");
+
+    expect(await screen.findByText(t("setup.members.defaultPersonBadge"))).toBeInTheDocument();
+
+    await user.click(screen.getByDisplayValue("Alice"));
+    await user.click(await screen.findByRole("option", { name: /^Charlie/ }));
+
+    await waitFor(() =>
+      expect(writes(paths.saveDefaultPerson)).toContainEqual({ person_id: "charlie" }),
+    );
+  });
+
+  it("hides the default executor select when only one member can run commands", async () => {
+    routes[paths.team] = json(200, {
+      project: { language_code: "en" },
+      default_person_id: "alice",
+      members: [
+        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true },
+        { person_id: "bob", name: "Bob", person_type: "human", is_active: false },
+        { person_id: "carol", name: "Carol", person_type: "agent", is_active: false },
+      ],
+    });
+    renderSetupPage("/setup?section=members");
+
+    // The sole active agent is the default without any configuration.
+    expect(await screen.findByText(t("setup.members.defaultPersonBadge"))).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Alice")).not.toBeInTheDocument();
+  });
+
+  it("keeps a deactivated default executor selectable so it can be changed", async () => {
+    routes[paths.team] = json(200, {
+      project: { language_code: "en" },
+      default_person_id: "carol",
+      members: [
+        { person_id: "alice", name: "Alice", person_type: "agent", is_active: true },
+        { person_id: "carol", name: "Carol", person_type: "agent", is_active: false },
+      ],
+    });
+    const user = userEvent.setup();
+    renderSetupPage("/setup?section=members");
+
+    await user.click(await screen.findByDisplayValue("Carol"));
+    await user.click(await screen.findByRole("option", { name: /^Alice/ }));
+
+    await waitFor(() =>
+      expect(writes(paths.saveDefaultPerson)).toContainEqual({ person_id: "alice" }),
+    );
+  });
+
+  it("adds a member through addMemberConfig with the built payload", async () => {
+    const user = userEvent.setup();
+    routes[paths.team] = json(200, {
+      project: { language_code: "en" },
+      default_person_id: "",
+      members: [],
+    });
+    renderSetupPage("/setup?section=members");
+
+    await fillRequiredMemberBasics(user, { personId: "bob", personName: "Bob" });
+    await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
+
+    await waitFor(() => expect(requests(paths.addMember)).toHaveLength(1));
+    const request = lastMemberAddRequest();
+    expect(request).toMatchObject({
+      person_id: "bob",
+      person_name: "Bob",
+      person_type: "agent",
+      is_active: true,
+      roles: ["product"],
+      config_dir: "/workspace/.guildbotics/config",
+      git_email: "",
+      chat_channels: [],
+      chat_channel_participation: {},
+    });
+    // The default add form links the agent to no provider: each account is
+    // sent empty, with no credential. Branvil has no member account.
+    expect(request.accounts).toEqual({ slack: { bot_token: "", app_token: "" } });
+  });
+
+  it.each([
+    ["has a ticket service", CODE_HOST_AND_SLACK, ["workflows/ticket_driven_workflow"]],
+    ["has no ticket service", { chat_service: { name: "slack" } }, []],
+  ])(
+    "preselects the ticket workflow for a new agent only when the project %s",
+    async (_, services: ProjectServices, routine: string[]) => {
+      const user = userEvent.setup();
+      routes[paths.project] = json(200, projectConfig({ services }));
+      routes[paths.team] = json(200, {
+        project: { language_code: "en" },
+        default_person_id: "",
+        members: [],
+      });
+      renderSetupPage("/setup?section=members");
+
+      await fillRequiredMemberBasics(user, { personId: "bot", personName: "Bot" });
+      await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
+
+      await waitFor(() => expect(requests(paths.addMember)).toHaveLength(1));
+      expect(lastMemberAddRequest().routine_commands).toEqual(routine);
+    },
+  );
+
+  it("adds an agent while there is no default routine to offer yet", async () => {
+    // Before the project is saved there are no commands to read a default
+    // from; the form must not ask for a routine the save will seed itself.
+    const user = userEvent.setup();
+    routes[paths.routines] = json(200, { options: [], default_command: "" });
+    routes[paths.team] = json(200, {
+      project: { language_code: "en" },
+      default_person_id: "",
+      members: [],
+    });
+    renderSetupPage("/setup?section=members");
+
+    await fillRequiredMemberBasics(user, { personId: "bot", personName: "Bot" });
+    await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
+
+    await waitFor(() => expect(requests(paths.addMember)).toHaveLength(1));
+    expect(lastMemberAddRequest().routine_commands).toEqual([]);
+  });
+
+  it("does not touch the Agent field when the saved member has no GitHub link", async () => {
+    const user = userEvent.setup();
+    routes[paths.team] = json(200, {
+      project: { language_code: "en" },
+      default_person_id: "",
+      members: [],
+    });
+    renderSetupPage("/setup?section=members");
+
+    await fillRequiredMemberBasics(user, { personId: "bob", personName: "Bob" });
+    await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
+
+    await waitFor(() => expect(requests(paths.addMember)).toHaveLength(1));
+  });
+
+  it("preselects patrol commands for a new agent when the project has a ticket service", async () => {
+    routes[paths.team] = json(200, {
+      project: { language_code: "en" },
+      default_person_id: "",
+      members: [],
+    });
+    routes[paths.routines] = json(200, {
+      options: [
+        commandOption({
+          command: "workflows/ticket_driven_workflow",
+          label: "Routine Ticket Workflow",
+          routine_eligible: true,
+        }),
+      ],
+      default_command: "workflows/ticket_driven_workflow",
+    });
+    renderSetupPage("/setup?section=members&tab=patrol");
+
+    expect(
+      (await screen.findAllByText("Routine Ticket Workflow (workflows/ticket_driven_workflow)"))
+        .length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getByRole("switch", { name: new RegExp(t("setup.members.patrol.overrideRoutine")) }),
+    ).toBeChecked();
+  });
+
+  it("edits a persisted member and submits an update payload", async () => {
+    const user = userEvent.setup();
+    routes[paths.member] = json(200, memberConfigDetail({ person_name: "Alice" }));
+    renderSetupPage("/setup?section=members");
+
+    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await waitFor(() => expect(requests(paths.member)[0]?.path.split("/").at(-1)).toBe("alice"));
+
+    const list = screen.getByRole("list", { name: t("setup.members.title") });
+    const row = within(list).getByRole("listitem");
+    expect(within(row).getByRole("heading", { name: "Alice" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Upload File" })).toBeInTheDocument();
+
+    const nameInput = await screen.findByLabelText("Display name");
+    await waitFor(() => expect(nameInput).toHaveValue("Alice"));
+    await user.clear(nameInput);
+    await fill(user, nameInput, "Alice Cooper");
+    await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
+
+    await waitFor(() => expect(requests(paths.saveMember)).toHaveLength(1));
+    const personId = requests(paths.saveMember)[0].path.split("/").at(-1);
+    const body = writes<MemberConfigUpdateRequest>(paths.saveMember)[0];
+    expect(personId).toBe("alice");
+    expect(body).toMatchObject({ person_id: "alice", person_name: "Alice Cooper" });
+    expect(body).not.toHaveProperty("original_person_id");
+    // Other workspaces know the member by its ID.
+    expect(screen.getByLabelText("Member ID")).toBeDisabled();
+  });
+
+  it("adds a member another workspace has, as its identity was read", async () => {
+    const user = userEvent.setup();
+    routes[paths.identities] = json(200, [{ person_id: "bob", name: "Bob", participating: false }]);
+    routes[paths.member] = json(
+      200,
+      memberConfigDetail({
+        person_id: "bob",
+        person_name: "Bob",
+        revisions: { "team/members/bob/identity.yml": "rev-1" },
+      }),
+    );
+    renderSetupPage("/setup?section=members");
+
+    await user.click(await screen.findByRole("button", { name: t("setup.members.newButton") }));
+    await user.click(await screen.findByRole("combobox", { name: t("setup.members.joinLabel") }));
+    await user.click(await screen.findByRole("option", { name: /^Bob/ }));
+    await waitFor(() => expect(screen.getByLabelText("Display name")).toHaveValue("Bob"));
+    expect(screen.getByLabelText("Member ID")).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
+
+    await waitFor(() => expect(requests(paths.addMember)).toHaveLength(1));
+    expect(writes<MemberSetupRequest>(paths.addMember)[0]).toMatchObject({
+      person_id: "bob",
+      person_name: "Bob",
+      expected_revisions: { "team/members/bob/identity.yml": "rev-1" },
+    });
+  });
+
+  it.each([
+    ["removeButton", "removeConfirmTitle", paths.removeMember],
+    ["deleteButton", "deleteConfirmTitle", paths.removeIdentity],
+  ] as const)(
+    "takes the member out after confirming %s in the modal",
+    async (button, title, call) => {
+      const user = userEvent.setup();
+      routes[paths.member] = json(200, memberConfigDetail());
+      renderSetupPage("/setup?section=members");
+
+      await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+      await waitFor(() => expect(requests(paths.member)[0]?.path.split("/").at(-1)).toBe("alice"));
+
+      // The footer button opens the confirmation modal; the modal's own
+      // button performs it.
+      await user.click(await screen.findByRole("button", { name: t(`setup.members.${button}`) }));
+      expect(await screen.findByText(t(`setup.members.${title}`))).toBeInTheDocument();
+      const modal = screen.getByRole("dialog");
+      await user.click(within(modal).getByRole("button", { name: t(`setup.members.${button}`) }));
+
+      await waitFor(() => expect(requests(call)).toHaveLength(1));
+      expect(requests(call)[0]?.path.split("/").at(-1)).toBe("alice");
+      expect(
+        requests(button === "removeButton" ? paths.removeIdentity : paths.removeMember),
+      ).toHaveLength(0);
+    },
+  );
+
+  it("reloads a saved member after leaving the members section during first setup", async () => {
+    const user = userEvent.setup();
+    routes[paths.config] = json(200, configStatus({ project_file_exists: false }));
+    let members: Array<{
+      person_id: string;
+      name: string;
+      person_type: "agent";
+      is_active: boolean;
+      roles: string[];
+    }> = [];
+    routes[paths.team] = async () => {
+      return json(200, {
+        project: { name: "", language_code: "en", language_name: "English" },
+        default_person_id: "",
+        members,
+      });
+    };
+    answerOnce(paths.addMember, async (req) => {
+      const request = req.body as MemberSetupRequest;
+
+      members = [
+        {
+          person_id: request.person_id,
+          name: request.person_name,
+          person_type: "agent",
+          is_active: request.is_active,
+          roles: request.roles ?? [],
+        },
+      ];
+      return json(200, configWriteResponse());
+    });
+    renderSetupPage("/setup?section=members");
+
+    await fillRequiredMemberBasics(user, { personId: "carol", personName: "Carol" });
+    await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
+
+    await waitFor(() => expect(requests(paths.addMember)).toHaveLength(1));
+    expect(await screen.findByText("Carol", { exact: true })).toBeInTheDocument();
+    expect(screen.getByText("Input progress: 2 of 4 sections completed")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("link", { name: "Workspace" }));
+    expect(screen.queryByText("Carol", { exact: true })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "Members" }));
+
+    expect(await screen.findByText("Carol", { exact: true })).toBeInTheDocument();
+  });
+
+  it("loads saved members again after remounting first setup", async () => {
+    routes[paths.config] = json(200, configStatus({ project_file_exists: false }));
+    routes[paths.team] = json(200, {
+      project: { language_code: "en" },
+      default_person_id: "",
+      members: [
+        {
+          person_id: "carol",
+          name: "Carol",
+          person_type: "agent",
+          is_active: true,
+        },
+      ],
+    });
+
+    const firstMount = renderSetupPage("/setup?section=members");
+    expect(await screen.findByText("Carol", { exact: true })).toBeInTheDocument();
+    firstMount.unmount();
+
+    renderSetupPage("/setup?section=members");
+
+    expect(await screen.findByText("Carol", { exact: true })).toBeInTheDocument();
+    expect(requests(paths.team)).toHaveLength(2);
+  });
+
+  it("saves human members with agent execution settings cleared", async () => {
+    const user = userEvent.setup();
+    routes[paths.team] = json(200, {
+      project: { language_code: "en" },
+      default_person_id: "",
+      members: [],
+    });
+    renderSetupPage("/setup?section=members");
+
+    await fillRequiredMemberBasics(user, { personId: "bob", personName: "Bob" });
+    await selectBasicMemberType(user, "Human");
+    await fill(user, screen.getByLabelText(t("setup.members.gitEmail")), "bob@example.com");
+    await user.click(await screen.findByRole("tab", { name: "Slack" }));
+    await fill(user, await screen.findByLabelText(t("setup.members.slackUserId")), "U012345678");
+    await user.click(screen.getByRole("button", { name: t("setup.members.addButton") }));
+
+    await waitFor(() => expect(requests(paths.addMember)).toHaveLength(1));
+    expect(lastMemberAddRequest()).toMatchObject({
+      person_type: "human",
+      is_active: false,
+      git_email: "bob@example.com",
+      speaking_style: "",
+      relationships: "",
+      character: {},
+      routine_commands: [],
+      task_schedules: [],
+      chat_channels: [],
+      chat_channel_participation: {},
+      // A human's accounts are the human's own: no token of any provider.
+      accounts: {
+        slack: { user_id: "U012345678" },
+      },
+    });
+  });
+
+  it("applies and clears the character preset on the Basic tab", async () => {
+    const user = userEvent.setup();
+    routes[paths.team] = json(200, {
+      project: { language_code: "en" },
+      default_person_id: "",
+      members: [],
+    });
+    renderSetupPage("/setup?section=members");
+
+    // The archetype field's label embeds a "Set default value" action button, so
+    // target the input by its preset placeholder instead of the label text.
+    const archetype = (await screen.findByPlaceholderText(
+      "rapid_prototyper_and_accelerator",
+    )) as HTMLInputElement;
+    // The default add form applies the "energetic" preset, so the archetype
+    // is pre-filled.
+    await waitFor(() => expect(archetype.value).toBe("rapid_prototyper_and_accelerator"));
+
+    await user.click(screen.getByRole("button", { name: t("setup.members.clearDefaults") }));
+    await waitFor(() => expect(archetype).toHaveValue(""));
+  });
+
+  it("surfaces a roles loading error", async () => {
+    routes[paths.roles] = refusal(new Error("roles down"));
+    routes[paths.team] = json(200, {
+      project: { language_code: "en" },
+      default_person_id: "",
+      members: [],
+    });
+    renderSetupPage("/setup?section=members");
+
+    expect(await screen.findByText(t("setup.members.rolesLoadError"))).toBeInTheDocument();
+  });
+
+  it("runs member diagnostics from the diagnostics tab", async () => {
+    const user = userEvent.setup();
+    routes[paths.member] = json(200, memberConfigDetail());
+    routes[paths.diagnostics] = json(200, {
+      ok: false,
+      checks: [
+        {
+          section: "github",
+          code: "github_token_missing",
+          status: "error",
+          target: "alice",
+          message: "Token missing",
+          person_id: "alice",
+          context: {},
+        },
+      ],
+    });
+    renderSetupPage("/setup?section=members");
+
+    await user.click(await screen.findByRole("button", { name: t("setup.members.editButton") }));
+    await waitFor(() => expect(requests(paths.member)[0]?.path.split("/").at(-1)).toBe("alice"));
+    await user.click(screen.getByRole("tab", { name: t("setup.members.tabs.diagnostics") }));
+    await user.click(
+      await screen.findByRole("button", { name: t("setup.members.diagnostics.run") }),
+    );
+
+    await waitFor(() =>
+      expect(new URLSearchParams(requests(paths.diagnostics)[0]?.search).get("person_id")).toBe(
+        "alice",
+      ),
+    );
+    const panel = screen.getByRole("tabpanel", { name: t("setup.members.tabs.diagnostics") });
+    const results = await within(panel).findByRole("list");
+    expect(within(results).getByRole("listitem")).toHaveTextContent("Token missing");
+    expect(within(results).queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
