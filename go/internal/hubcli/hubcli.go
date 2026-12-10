@@ -21,6 +21,7 @@ import (
 	"guildbotics/go/internal/server"
 	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/vm"
+	"guildbotics/go/internal/workspace"
 )
 
 // Run runs the command line args and returns the exit code.
@@ -109,8 +110,9 @@ func ServerOptions(language string) (server.Options, error) {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	return server.Options{
 		Data: data, IdentityRoot: identity, Port: port, Language: language,
-		WorkspaceRoot: os.Getenv("GUILDBOTICS_WORKSPACE_ROOT"), ConfigDir: os.Getenv("GUILDBOTICS_CONFIG_DIR"),
-		UI: ui, Announce: server.AnnounceOnStdout,
+		WorkspaceRoot: os.Getenv(workspace.RootEnv), ConfigDir: os.Getenv(workspace.ConfigDirEnv),
+		MachineName: workspace.MachineName(os.LookupEnv),
+		UI:          ui, Announce: server.AnnounceOnStdout,
 		Commands: microVMs(filepath.Join(data, "msb"), logger, &commands.Runner{
 			Package: base.PythonPackage(), Home: base.UserHomeEnv(), HostLocale: hostLocale,
 		}),

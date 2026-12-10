@@ -17,10 +17,10 @@ import (
 	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/server/api"
-	"guildbotics/go/internal/server/records"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/vm"
 	"guildbotics/go/internal/wire"
+	"guildbotics/go/internal/workspace"
 )
 
 const (
@@ -35,11 +35,11 @@ func runFixture(t *testing.T, guest envtest.Guest) (*servertest.Fixture, string)
 	t.Helper()
 	pkg := must(filepath.Abs("../../../../guildbotics"))
 	f := servertest.New(t, servertest.Options{Guest: guest, Package: pkg})
-	workspace, identity := f.Workspace(), filepath.Join(f.Root, "identity")
+	dir, identity := f.Workspace(), filepath.Join(f.Root, "identity")
 	recipe := must(environment.LoadRecipe(filepath.Join(pkg, "templates")))
 	files := map[string]string{
-		filepath.Join(workspace, ".guildbotics", "config", "team", "project.yml"):                    "name: Fixture\nlanguage: ja-JP\n",
-		filepath.Join(workspace, ".guildbotics", "config", "team", "members", member, "member.yml"):  "is_active: yes\nprofile:\n  focus: tests\n  roles:\n    fixture_role: {summary: Checks}\n",
+		filepath.Join(dir, ".guildbotics", "config", "team", "project.yml"):                          "name: Fixture\nlanguage: ja-JP\n",
+		filepath.Join(dir, ".guildbotics", "config", "team", "members", member, "member.yml"):        "is_active: yes\nprofile:\n  focus: tests\n  roles:\n    fixture_role: {summary: Checks}\n",
 		filepath.Join(identity, ".guildbotics", "config", "team", "members", member, "identity.yml"): "person_id: " + member + "\nname: Fixture Member\nperson_type: agent\nprofile:\n  tone: calm\n",
 	}
 	for path, text := range files {
@@ -50,10 +50,10 @@ func runFixture(t *testing.T, guest envtest.Guest) (*servertest.Fixture, string)
 			t.Fatal(err)
 		}
 	}
-	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(workspace), recipe.Name("")), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(dir), recipe.Name("")), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	id := must(records.EnsureWorkspaceIdentity(identity, workspace, time.Unix(1_800_000_000, 0)))
+	id := must(workspace.EnsureWorkspaceIdentity(identity, dir, time.Unix(1_800_000_000, 0)))
 	return f, id.WorkspaceID
 }
 

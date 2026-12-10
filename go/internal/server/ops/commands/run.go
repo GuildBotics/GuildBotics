@@ -24,9 +24,9 @@ import (
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
-	"guildbotics/go/internal/server/records"
 	"guildbotics/go/internal/vm"
 	"guildbotics/go/internal/wire"
+	"guildbotics/go/internal/workspace"
 )
 
 // Runner runs commands in isolated environments.
@@ -53,6 +53,8 @@ type Runner struct {
 type Setting struct {
 	Data, IdentityRoot, Workspace, InstanceID string
 	Log                                       *slog.Logger
+	// Recorder writes the run's trace.
+	Recorder *observability.Recorder
 }
 
 // Refusal is how a run is answered when it does not succeed: its status
@@ -112,7 +114,7 @@ func (r *Runner) Start(s Setting, request protocol.RunRequest, language string) 
 		return nil, &Refusal{Status: 422, Code: "validation_error", Key: "app_api.errors.run_field_unsupported", Params: []string{"field", field}}
 	}
 	if request.ExpectedWorkspace != nil {
-		identity, found, err := records.ReadWorkspaceIdentity(s.Workspace)
+		identity, found, err := workspace.ReadWorkspaceIdentity(s.Workspace)
 		if s.Workspace == "" || err != nil || !found || identity.WorkspaceID != *request.ExpectedWorkspace {
 			return nil, refused(409, "command_workspace_changed")
 		}
@@ -161,14 +163,9 @@ func (r *Runner) Start(s Setting, request protocol.RunRequest, language string) 
 	if !access.ReadOnly {
 		return nil, commandError(base.T(language, "app_api.errors.command_writes_unsupported", "command", request.Command), nil)
 	}
-	traceID := observability.NewTraceID()
-	attributes, err := json.Marshal(struct {
-		Entry    string `json:"run.entry"`
-		Instance string `json:"server.instance_id"`
-	}{"command", s.InstanceID})
-	if err != nil {
-		return nil, Defect(s.Log, err, "RuntimeError")
-	}
+	trace := observability.OpenTrace(s.Recorder.Diagnostics(s.Workspace), "manual").
+		Attribute("run.entry", "command").Attribute("server.instance_id", s.InstanceID)
+	traceID := trace.ID()
 	return &Started{
 		runner: r, setting: s, language: language, roots: roots,
 		command: environment.Command{
@@ -178,7 +175,7 @@ func (r *Runner) Start(s Setting, request protocol.RunRequest, language string) 
 			WorkKind: "manual", WorkIdentity: traceID,
 			LogLevel: "INFO", MemoryMiB: 4096, CPUs: 2,
 		},
-		trace: observability.Trace{Workspace: s.Workspace, ID: traceID, Source: "manual", Attributes: attributes, Log: s.Log},
+		trace: trace,
 	}, nil
 }
 
@@ -188,13 +185,13 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 	c := s.command
 	var answer *Refusal
 	var output string
-	s.trace.RunCommand(c.Name, c.PersonID, func() *observability.Failed {
+	_, _ = observability.RunCommand(ctx, s.trace, c.Name, c.PersonID, func(ctx context.Context) (struct{}, error) {
 		reply, err := s.run(ctx)
 		traced := map[string]any{"trace_id": c.TraceID}
 		switch {
 		case ctx.Err() != nil:
 			answer = &Refusal{Status: 503, Code: "command_cancelled", Context: traced}
-			return &observability.Failed{ErrorType: "CancelledError", Code: "cancelled"}
+			return struct{}{}, ctx.Err()
 		case err != nil:
 			message, told := "", false
 			if failure, ok := errors.AsType[*vm.Failure](err); ok && !failure.Runtime {
@@ -204,24 +201,24 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 			}
 			if told {
 				answer = commandError(message, traced)
-				return &observability.Failed{ErrorType: "CommandError", Message: &message}
+				return struct{}{}, &failed{errorType: "CommandError", message: &message}
 			}
 			// The runtime's own failure, or another, is a defect.
 			answer = Defect(s.setting.Log, err, "AgentRuntimeError")
-			return &observability.Failed{ErrorType: "AgentRuntimeError"}
+			return struct{}{}, &failed{errorType: "AgentRuntimeError"}
 		}
-		s.trace.Output(c.Name, c.PersonID, reply.TextOutput)
+		s.trace.CommandOutput(c.Name, c.PersonID, reply.TextOutput)
 		if reply.Failure != nil {
-			failed, told := failedInEnvironment(*reply.Failure)
+			ended, told := failedInEnvironment(*reply.Failure)
 			if told {
 				answer = commandError(reply.Failure.Message, traced)
 			} else {
-				answer = Defect(s.setting.Log, fmt.Errorf("%s: %s", reply.Failure.Type, reply.Failure.Message), failed.ErrorType)
+				answer = Defect(s.setting.Log, fmt.Errorf("%s: %s", reply.Failure.Type, reply.Failure.Message), ended.errorType)
 			}
-			return failed
+			return struct{}{}, ended
 		}
 		output = reply.TextOutput
-		return nil
+		return struct{}{}, nil
 	})
 	if answer != nil {
 		return Ran{}, answer
@@ -264,7 +261,7 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 // own failure or an AI CLI tool's, which the caller is told, or another
 // error of its code, which it is not. The tool's failure counts only as the
 // tool reported it in full.
-func failedInEnvironment(failure wire.CommandReplyJsonFailure) (*observability.Failed, bool) {
+func failedInEnvironment(failure wire.CommandReplyJsonFailure) (*failed, bool) {
 	var tool *wire.CliAgentExecutionResultJson
 	if failure.CliAgentResult != nil {
 		if data, err := json.Marshal(failure.CliAgentResult); err == nil {
@@ -274,18 +271,36 @@ func failedInEnvironment(failure wire.CommandReplyJsonFailure) (*observability.F
 			}
 		}
 	}
-	failed := &observability.Failed{ErrorType: failure.Type}
+	ended := &failed{errorType: failure.Type}
 	if failure.Command {
-		failed.ErrorType = "CommandError"
+		ended.errorType = "CommandError"
 	}
 	if tool != nil && tool.ErrorCategory == "authentication" {
-		failed.Code = "cli_agent_authentication"
+		ended.code = "cli_agent_authentication"
 	}
 	told := failure.Command || tool != nil && failure.Type == "CliAgentExecutionError"
 	if told {
-		failed.Message = &failure.Message
+		ended.message = &failure.Message
 	}
-	return failed, told
+	return ended, told
+}
+
+// failed is how a command ended without finishing, as its command.failed
+// says: the error type and code, and the person's message, if any.
+type failed struct {
+	errorType, code string
+	message         *string
+}
+
+func (f *failed) Error() string     { return f.errorType }
+func (f *failed) ErrorType() string { return f.errorType }
+func (f *failed) Code() string      { return f.code }
+
+func (f *failed) FailureMessage() (string, bool) {
+	if f.message == nil {
+		return "", false
+	}
+	return *f.message, true
 }
 
 // workingDirectory is cwd with ~ as home, which must then be absolute,

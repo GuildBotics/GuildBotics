@@ -31,7 +31,7 @@ func (a *API) runCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	setting := commands.Setting{
 		Data: a.data, IdentityRoot: a.identityRoot, Workspace: a.Selected().Workspace,
-		InstanceID: a.instanceID, Log: a.log,
+		InstanceID: a.instanceID, Log: a.log, Recorder: a.recorder,
 	}
 	started, refusal := a.commands.Start(setting, request, language(r))
 	if refusal != nil {

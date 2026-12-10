@@ -7,6 +7,7 @@ package api
 
 import (
 	"context"
+	"guildbotics/go/internal/observability"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -26,6 +27,8 @@ type Options struct {
 	// IdentityRoot is the root of the members' identities, which every
 	// workspace shares.
 	IdentityRoot string
+	// MachineName names this machine's identity when it is created.
+	MachineName string
 	// UI is the build of the screens (desktop/dist), or "" when this build
 	// has none.
 	UI string
@@ -57,11 +60,13 @@ type Selected struct {
 type API struct {
 	auth                   *auth.Auth
 	data, identityRoot, ui string
+	machineName            string
 	instanceID             string
 	keychain               config.Keychain
 	codeHost               bool
 	hookPaths              []string
 	commands               *commands.Runner
+	recorder               *observability.Recorder
 	log                    *slog.Logger
 	now                    func() time.Time
 	selection              atomic.Pointer[Selected]
@@ -77,6 +82,7 @@ func New(opts Options) *API {
 		auth:         opts.Auth,
 		data:         opts.Data,
 		identityRoot: opts.IdentityRoot,
+		machineName:  opts.MachineName,
 		ui:           opts.UI,
 		instanceID:   opts.InstanceID,
 		keychain:     opts.Keychain,
@@ -94,6 +100,7 @@ func New(opts Options) *API {
 	if a.now == nil {
 		a.now = time.Now
 	}
+	a.recorder = observability.NewRecorder(a.log)
 	a.selection.Store(&Selected{Workspace: opts.Workspace})
 	return a
 }

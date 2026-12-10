@@ -99,6 +99,9 @@ const (
 	HostTimeZone = "Asia/Tokyo"
 )
 
+// MachineName is the name the fixture's machine identity is created with.
+const MachineName = "fernhill"
+
 // Fixture is a server's API over a temporary root holding workspace/,
 // home/, identity/ and machine/data/.
 type Fixture struct {
@@ -137,7 +140,7 @@ func New(t *testing.T, opts Options) *Fixture {
 		workspace = ""
 	}
 	f.API = api.New(api.Options{
-		Auth: f.Auth, Data: data, IdentityRoot: filepath.Join(root, "identity"), UI: opts.UI,
+		Auth: f.Auth, Data: data, IdentityRoot: filepath.Join(root, "identity"), MachineName: MachineName, UI: opts.UI,
 		InstanceID: "instance", Keychain: f.Keys, Workspace: workspace,
 		CodeHost: opts.CodeHost, HookPaths: opts.HookPaths, Now: now,
 		Commands: &commands.Runner{

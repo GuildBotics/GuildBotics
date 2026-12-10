@@ -1,368 +1,313 @@
 package observability
 
+// Traces: one bounded unit of work each (one manual command run, one
+// scheduled run, one received event), as the Python version's
+// `guildbotics/utils/correlation.py` has them. A run is its trace
+// (`run_id == trace_id`): whatever starts a run takes the Trace it runs in,
+// so there is no way to start one outside a trace.
+
 import (
-	"bufio"
-	"bytes"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
+	"context"
 	"errors"
-	"io/fs"
-	"log/slog"
-	"os"
-	"path/filepath"
-	"slices"
-	"strings"
-	"sync"
+	"reflect"
 	"time"
-
-	"guildbotics/go/internal/base"
 )
 
-// Trace writes the records of one execution to its workspace's
-// diagnostics: the execution's transcript and the index.
+// Announce is told of each event a trace records, as it is recorded.
+type Announce func(record map[string]any)
+
+// Trace is one bounded unit of work, and where its records go. Its builder
+// methods return a changed copy.
 type Trace struct {
-	Workspace string
-	// ID is the trace's id, which names its transcript.
-	ID string
-	// Source is what started the execution, such as "manual".
-	Source string
-	// Attributes are what every record of the trace carries: a JSON object,
-	// nil for none.
-	Attributes jsontext.Value
-	// Log takes the records that cannot be written.
-	Log *slog.Logger
+	diagnostics Diagnostics
+	announce    Announce
+	id          string
+	source      string
+	personID    string
+	workflow    string
+	command     string
+	attributes  map[string]any
+	span        *SpanContext
 }
 
-// Failed is how a command ended without finishing, as command.failed says.
-type Failed struct {
-	ErrorType string
-	Code      string
-	// Message is the person's message, if any.
-	Message *string
+// Failure is how a run that did not succeed ended, as its `command.failed`
+// names it: ErrorType names what failed, as the screens name it (the Python
+// version's exception type name). A failure may also implement FailureCode,
+// FailureMessage and FailureDeferral.
+type Failure interface {
+	error
+	ErrorType() string
 }
 
-// NewTraceID is a new trace's id: a random UUID's 32 hexadecimal digits.
-func NewTraceID() string {
-	id := make([]byte, 16)
-	rand.Read(id)
-	id[6], id[8] = id[6]&0x0f|0x40, id[8]&0x3f|0x80
-	return hex.EncodeToString(id)
-}
+// FailureCode is what the screens do about a failure: empty for a plain one,
+// or one the alert rules know, such as `cli_agent_authentication`.
+type FailureCode interface{ Code() string }
 
-// RunCommand runs run, the command of the member person, between the
-// record that it started and the one that says how it ended: finished when
-// run returns nil, failed as run says otherwise, and failed with "panic"
-// when it panics, which then goes on.
-func (t Trace) RunCommand(command, person string, run func() *Failed) *Failed {
-	started := object{{"command", command}, {"person", person}}
-	t.record("command.started", command, person, started)
-	ended := false
-	defer func() {
-		if !ended {
-			p := recover()
-			t.record("command.failed", command, person, append(started, member{"error_type", "panic"}, member{"code", ""}))
-			if p != nil {
-				panic(p)
-			}
-		}
-	}()
-	failed := run()
-	ended = true
-	if failed == nil {
-		t.record("command.finished", command, person, started)
-		return nil
+// FailureMessage is why it failed, when the record says more than its type
+// and code.
+type FailureMessage interface{ FailureMessage() (string, bool) }
+
+// FailureDeferral tells a failure that only deferred the run.
+type FailureDeferral interface{ Deferred(source string) bool }
+
+// ResumeTrace reopens the boundary of a persisted retry, retaining its run
+// identity.
+func ResumeTrace(diagnostics Diagnostics, source, id string) (Trace, error) {
+	if err := checkedID(id); err != nil {
+		return Trace{}, err
 	}
-	payload := append(started, member{"error_type", failed.ErrorType}, member{"code", failed.Code})
-	if failed.Message != nil {
-		payload = append(payload, member{"message", *failed.Message})
-	}
-	t.record("command.failed", command, person, payload)
-	return failed
+	// Built here rather than through OpenTrace, as Rust's `Self::open`, so
+	// that the boundary scan does not read it as a root.
+	return Trace{diagnostics: diagnostics, id: id, source: source, attributes: map[string]any{}}, nil
 }
 
-// Output records the text a command returned, unless it is empty, before
-// the command's end is recorded.
-func (t Trace) Output(command, person, output string) {
-	if output != "" {
-		t.record("command.output", command, person, object{{"output", output}})
-	}
+// OpenTrace opens a new trace from source (`manual`, `scheduled`, ...).
+func OpenTrace(diagnostics Diagnostics, source string) Trace {
+	return Trace{diagnostics: diagnostics, id: newID(), source: source, attributes: map[string]any{}}
 }
 
-// member is one member of a JSON object, which keeps its members' order.
-type member struct {
-	key   string
-	value any
+// Announced tells announce of every event this trace records from now on.
+func (t Trace) Announced(announce Announce) Trace {
+	t.announce = announce
+	return t
 }
 
-type object []member
-
-func (o object) MarshalJSONTo(enc *jsontext.Encoder) error {
-	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-		return err
-	}
-	for _, m := range o {
-		if err := enc.WriteToken(jsontext.String(m.key)); err != nil {
-			return err
-		}
-		if err := json.MarshalEncode(enc, m.value); err != nil {
-			return err
-		}
-	}
-	return enc.WriteToken(jsontext.EndObject)
+// Person names the member the trace runs for.
+func (t Trace) Person(personID string) Trace {
+	t.personID = personID
+	return t
 }
 
-// get is the value of key.
-func (o object) get(key string) any {
-	if i := slices.IndexFunc(o, func(m member) bool { return m.key == key }); i >= 0 {
-		return o[i].value
-	}
-	return nil
+// Workflow names the workflow the trace runs.
+func (t Trace) Workflow(workflow string) Trace {
+	t.workflow = workflow
+	return t
 }
 
-const (
-	// indexMaxBytes is the size at which the index is rewritten with its
-	// newest indexRetained records.
-	indexMaxBytes = 8 << 20
-	indexRetained = 5000
-	// maxSessionID is the longest trace id that names its transcript as it is.
-	maxSessionID = 180
-)
+// Command identifies the command on domain events outside its execution.
+func (t Trace) Command(command string) Trace {
+	t.command = command
+	return t
+}
 
-// indexed are the event types the index holds besides the pointers.
-var indexed = []string{"command.started", "command.finished", "command.failed"}
+// Correlation is the correlation of a domain event written to the shared
+// activity store.
+func (t Trace) Correlation() map[string]any {
+	return map[string]any{"trace_id": t.id, "source": t.source, "person_id": t.personID,
+		"command": t.command, "workflow": t.workflow, "attributes": cloneObject(t.attributes)}
+}
 
-// finishedBoundaries are the records that count what their execution recorded.
-var finishedBoundaries = []string{"command.finished", "command.failed"}
+func (t Trace) spanFields() (spanID, parentID, callID any, name string) {
+	if t.span == nil {
+		return nil, nil, nil, ""
+	}
+	spanID, callID = t.span.ID, t.span.CallID
+	if t.span.ParentID != nil {
+		parentID = *t.span.ParentID
+	}
+	return spanID, parentID, callID, t.span.Name
+}
 
-// writing makes each record of this process one write: whether a transcript
-// exists and what it counts at its end stay as the write found them.
-var writing sync.Mutex
+// EventFields is the correlation an event of the server's event bus
+// carries: the trace's, and its span's without the call id.
+func (t Trace) EventFields() map[string]any {
+	spanID, parentID, _, name := t.spanFields()
+	return map[string]any{"trace_id": t.id, "span_id": spanID, "parent_id": parentID, "span": name,
+		"source": t.source, "person_id": t.personID, "command": t.command, "workflow": t.workflow,
+		"attributes": cloneObject(t.attributes)}
+}
 
-func (t Trace) record(eventType, command, person string, payload object) {
+// Attribute adds an attribute every record of the trace carries; a null
+// adds none.
+func (t Trace) Attribute(key string, value any) Trace {
+	if value != nil {
+		t.attributes = cloneObject(t.attributes)
+		t.attributes[key] = value
+	}
+	return t
+}
+
+// ID is the trace's id, which is also the id of the run it covers.
+func (t Trace) ID() string {
+	return t.id
+}
+
+func (t Trace) recordValue(eventType, personID, command string, payload map[string]any) map[string]any {
 	kind := "event"
 	if eventType == "command.output" {
 		kind = "io"
 	}
-	attributes := t.Attributes
-	if attributes == nil {
-		attributes = jsontext.Value("{}")
+	if personID == "" {
+		// The member the run names, else the trace's, as in the Python version.
+		personID = t.personID
 	}
-	record := object{
-		{"kind", kind}, {"type", eventType}, {"trace_id", t.ID},
-		{"span_id", nil}, {"parent_id", nil}, {"call_id", nil}, {"span", ""},
-		{"source", t.Source}, {"person_id", person}, {"command", command}, {"workflow", ""},
-		{"attributes", attributes}, {"payload", payload},
-		{"timestamp", base.FormatRFC3339Opts(time.Now(), base.FractionMicros, false)},
+	if command == "" {
+		command = t.command
 	}
-	if err := t.write(record); err != nil {
-		t.Log.Warn("cannot write a diagnostics record", "error", err)
+	spanID, parentID, callID, name := t.spanFields()
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	return map[string]any{"kind": kind, "type": eventType, "trace_id": t.id, "span_id": spanID,
+		"parent_id": parentID, "call_id": callID, "span": name, "source": t.source,
+		"person_id": personID, "command": command, "workflow": t.workflow,
+		"attributes": cloneObject(t.attributes), "payload": payload,
+		"timestamp": rfc3339Micros(time.Now(), false)}
+}
+
+func (t Trace) record(eventType, personID, command string, payload map[string]any) {
+	record := t.recordValue(eventType, personID, command, payload)
+	t.diagnostics.Record(record)
+	if t.announce != nil && record["kind"] == "event" {
+		t.announce(record)
 	}
 }
 
-func (t Trace) write(record object) error {
-	writing.Lock()
-	defer writing.Unlock()
-	return t.route(record)
+// EventOnce appends a domain event only when this trace transcript does not
+// already contain its type. Read/write failures prevent the caller from
+// acknowledging recoverable work.
+func (t Trace) EventOnce(eventType string, payload map[string]any) (bool, error) {
+	return t.diagnostics.RecordOnce(t.recordValue(eventType, "", "", payload))
 }
 
-func (t Trace) route(record object) error {
-	run := filepath.Join(t.Workspace, ".guildbotics", "local", "run")
-	name := safeID(t.ID) + ".jsonl"
-	transcript := filepath.Join(run, "sessions", name)
-	var index []object
-	if _, err := os.Stat(transcript); errors.Is(err, fs.ErrNotExist) {
-		index = append(index, pointer(record, "sessions/"+name))
-	} else if err != nil {
-		return err
+// JoinTrace joins an existing execution without opening or ending a
+// boundary.
+func JoinTrace(diagnostics Diagnostics, id string) JoinedTrace {
+	return JoinedTrace{Trace{diagnostics: diagnostics, id: id, attributes: map[string]any{}}}
+}
+
+// Span is a nested operation with its own span and call ids, but the same
+// trace.
+func (t Trace) Span(name string) JoinedTrace {
+	span := &SpanContext{ID: newID(), CallID: newID(), Name: name}
+	if t.span != nil {
+		parent := t.span.ID
+		span.ParentID = &parent
 	}
-	eventType := record.get("type").(string)
-	if slices.Contains(finishedBoundaries, eventType) {
-		counted, err := counts(transcript, record)
-		if err != nil {
-			return err
+	t.span = span
+	return JoinedTrace{t}
+}
+
+// Event writes an event with this execution's correlation fields.
+func (t Trace) Event(eventType string, payload map[string]any) {
+	t.record(eventType, "", "", payload)
+}
+
+// RunCommand runs run, the command `command` of the member personID, between
+// the records that say it started and how it ended. Only the layer that
+// opens a trace can say that the whole execution ended, and it says so
+// however it ends: a run cancelled through ctx before it ends, such as by a
+// stop, is recorded as cancelled, and one that panics as a panic, so its
+// trace never reads as still running.
+func RunCommand[T any](ctx context.Context, t Trace, command, personID string, run func(context.Context) (T, error)) (result T, err error) {
+	payload := func() map[string]any { return map[string]any{"command": command, "person": personID} }
+	t.record("command.started", personID, command, payload())
+	ended := false
+	defer func() {
+		if ended {
+			return
 		}
-		// The end's payload goes last, as gb-observability rewrites it.
-		at := slices.IndexFunc(record, func(m member) bool { return m.key == "payload" })
-		payload := append(record[at].value.(object), counted...)
-		record = append(slices.Delete(record, at, at+1), member{"payload", payload})
+		// A goroutine that exits without returning was stopped, as a
+		// dropped future is cancelled.
+		failed := payload()
+		failed["error_type"], failed["code"] = "CancelledError", "cancelled"
+		defect := recover()
+		if defect != nil {
+			failed["error_type"], failed["code"] = "panic", ""
+		}
+		t.record("command.failed", personID, command, failed)
+		if defect != nil {
+			panic(defect)
+		}
+	}()
+	result, err = run(ctx)
+	ended = true
+	if err == nil {
+		t.record("command.finished", personID, command, payload())
+		return result, nil
 	}
-	if err := appendRecords(transcript, record); err != nil {
-		return err
-	}
-	if slices.Contains(indexed, eventType) {
-		index = append(index, record)
-	}
-	return writeIndex(filepath.Join(run, "diagnostics.jsonl"), index)
-}
-
-// pointer is the index's record that a trace's transcript exists and where.
-func pointer(record object, path string) object {
-	// The record's attributes in their own order, and where the transcript is.
-	attributes := object{}
-	dec := jsontext.NewDecoder(bytes.NewReader(record.get("attributes").(jsontext.Value)))
-	if token, err := dec.ReadToken(); err == nil && token.Kind() == '{' {
-		for dec.PeekKind() == '"' {
-			key, _ := dec.ReadToken()
-			name := key.String() // ReadValue voids the token.
-			value, err := dec.ReadValue()
-			if err != nil {
-				break
+	failed := payload()
+	event := "command.failed"
+	if cause := ctx.Err(); cause != nil && errors.Is(err, cause) {
+		failed["error_type"], failed["code"] = "CancelledError", "cancelled"
+	} else {
+		failed["error_type"], failed["code"] = errorType(err), ""
+		if coded, ok := err.(FailureCode); ok {
+			failed["code"] = coded.Code()
+		}
+		if messaged, ok := err.(FailureMessage); ok {
+			if message, ok := messaged.FailureMessage(); ok {
+				failed["message"] = message
 			}
-			attributes = append(attributes, member{name, value.Clone()})
+		}
+		if deferral, ok := err.(FailureDeferral); ok && deferral.Deferred(t.source) {
+			event = "command.deferred"
 		}
 	}
-	attributes = append(attributes, member{"session.path", path})
-	return object{
-		{"kind", "event"}, {"type", "session.pointer"}, {"timestamp", record.get("timestamp")},
-		{"trace_id", record.get("trace_id")}, {"span_id", nil}, {"parent_id", nil}, {"call_id", nil},
-		{"span", ""}, {"source", record.get("source")}, {"person_id", record.get("person_id")},
-		{"command", record.get("command")}, {"workflow", record.get("workflow")},
-		{"attributes", attributes}, {"payload", object{{"path", path}}},
+	t.record(event, personID, command, failed)
+	return result, err
+}
+
+// errorType is the failure's own name for what failed, else the name of the
+// error's type.
+func errorType(err error) string {
+	if failure, ok := err.(Failure); ok {
+		return failure.ErrorType()
+	}
+	kind := reflect.TypeOf(err)
+	for kind.Kind() == reflect.Pointer {
+		kind = kind.Elem()
+	}
+	return kind.Name()
+}
+
+// CommandOutput records the nonempty text returned by a command, before its
+// boundary ends.
+func (t Trace) CommandOutput(command, personID, output string) {
+	if output != "" {
+		t.record("command.output", personID, command, map[string]any{"output": output})
 	}
 }
 
-// counts are what an execution's records add up to, its end included.
-func counts(transcript string, end object) (object, error) {
-	lines, err := readLines(transcript)
-	if err != nil {
-		return nil, err
-	}
-	var events, logs, errs int
-	spans := map[string]bool{}
-	add := func(kind, eventType, level, span string) {
-		switch kind {
-		case "event":
-			events++
-			if strings.HasSuffix(eventType, ".failed") {
-				errs++
-			}
-		case "log":
-			logs++
-			if level := strings.ToUpper(level); level == "ERROR" || level == "CRITICAL" {
-				errs++
-			}
-		}
-		if span != "" {
-			spans[span] = true
-		}
-	}
-	for _, line := range lines {
-		var record map[string]jsontext.Value
-		_ = json.Unmarshal(line, &record)
-		add(text(record["kind"]), text(record["type"]), text(record["level"]), text(record["span_id"]))
-	}
-	add("event", end.get("type").(string), "", "")
-	return object{{"event_count", events}, {"log_count", logs}, {"error_count", errs}, {"span_count", len(spans)}}, nil
+// SpanContext is the span a record of a nested operation names.
+type SpanContext struct {
+	ID       string
+	CallID   string
+	ParentID *string
+	Name     string
 }
 
-// text is a field as a string, empty when absent, null or false.
-func text(value jsontext.Value) string {
-	switch value.Kind() {
-	case 0, 'n', 'f':
-		return ""
-	case '"':
-		var s string
-		_ = json.Unmarshal(value, &s)
-		return s
-	}
-	compact := value.Clone()
-	_ = compact.Compact()
-	return string(compact)
+// JoinedTrace is a participant: it can record operations, but cannot run an
+// owner's boundary. Correlation is explicit, so it cannot leak to another
+// concurrent task.
+type JoinedTrace struct {
+	trace Trace
 }
 
-// safeID is the transcript's name of a trace: its id where that is a plain
-// name, else the id's SHA-256.
-func safeID(id string) string {
-	var cleaned strings.Builder
-	replaced := false
-	for _, c := range id {
-		if c < 0x80 && (c == '_' || c == '.' || c == '-' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z') {
-			cleaned.WriteRune(c)
-			replaced = false
-		} else if !replaced {
-			cleaned.WriteByte('-')
-			replaced = true
-		}
-	}
-	name := strings.Trim(cleaned.String(), ".-")
-	if name != "" && len(name) <= maxSessionID {
-		return name
-	}
-	digest := sha256.Sum256([]byte(id))
-	return hex.EncodeToString(digest[:])
+// Command names the command of the operations recorded.
+func (j JoinedTrace) Command(command string) JoinedTrace {
+	j.trace.command = command
+	return j
 }
 
-func appendRecords(path string, records ...object) error {
-	if len(records) == 0 {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
-		return err
-	}
-	var data []byte
-	for _, record := range records {
-		line, err := json.Marshal(record)
-		if err != nil {
-			return err
-		}
-		data = append(append(data, line...), '\n')
-	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o666)
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(data)
-	if closed := file.Close(); err == nil {
-		err = closed
-	}
-	return err
+// Person names the member of the operations recorded.
+func (j JoinedTrace) Person(personID string) JoinedTrace {
+	j.trace.personID = personID
+	return j
 }
 
-// writeIndex appends to the index, rewriting it with its newest records once
-// it has grown to its limit. The rewrite keeps the file, so a reader holding
-// a position in it relocates rather than replays it.
-func writeIndex(path string, records []object) error {
-	if info, err := os.Stat(path); err != nil || info.Size() < indexMaxBytes || len(records) == 0 {
-		return appendRecords(path, records...)
-	}
-	kept, err := readLines(path)
-	if err != nil {
-		return err
-	}
-	for _, record := range records {
-		line, err := json.Marshal(record)
-		if err != nil {
-			return err
-		}
-		kept = append(kept, line)
-	}
-	var data []byte
-	for _, line := range kept[max(0, len(kept)-indexRetained):] {
-		data = append(append(data, line...), '\n')
-	}
-	return os.WriteFile(path, data, 0o666)
+// Attribute adds an attribute every record carries.
+func (j JoinedTrace) Attribute(key string, value any) JoinedTrace {
+	j.trace = j.trace.Attribute(key, value)
+	return j
 }
 
-// readLines are the lines of a JSONL file that are JSON objects, compacted.
-func readLines(path string) ([]jsontext.Value, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var lines []jsontext.Value
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	scanner.Buffer(nil, len(data)+1)
-	for scanner.Scan() {
-		line := jsontext.Value(bytes.Clone(scanner.Bytes()))
-		if line.Kind() == '{' && line.Compact() == nil {
-			lines = append(lines, line)
-		}
-	}
-	return lines, nil
+// Span is a nested operation.
+func (j JoinedTrace) Span(name string) JoinedTrace {
+	return j.trace.Span(name)
+}
+
+// Event writes an event with this execution's correlation fields.
+func (j JoinedTrace) Event(eventType string, payload map[string]any) {
+	j.trace.Event(eventType, payload)
 }

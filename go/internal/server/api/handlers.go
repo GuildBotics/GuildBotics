@@ -12,7 +12,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/server/ops/auth"
-	"guildbotics/go/internal/server/records"
+	"guildbotics/go/internal/workspace"
 )
 
 // health names the server, the workspace it opened by the identity a client
@@ -21,12 +21,12 @@ import (
 func (a *API) health(w http.ResponseWriter, r *http.Request) {
 	selected := a.Selected()
 	now := a.now()
-	device, err := records.EnsureDeviceIdentity(a.data, now)
-	var workspace, workspaceID any
+	device, err := workspace.EnsureDeviceIdentity(a.data, a.machineName, now)
+	var opened, workspaceID any
 	if err == nil && selected.Workspace != "" {
-		var identity records.WorkspaceIdentity
-		identity, err = records.EnsureWorkspaceIdentity(a.identityRoot, selected.Workspace, now)
-		workspace, workspaceID = selected.Workspace, identity.WorkspaceID
+		var identity workspace.WorkspaceIdentity
+		identity, err = workspace.EnsureWorkspaceIdentity(a.identityRoot, selected.Workspace, now)
+		opened, workspaceID = selected.Workspace, identity.WorkspaceID
 	}
 	if err != nil {
 		a.log.Error("cannot read the identities", "error", err)
@@ -39,7 +39,7 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 		"workspace_id":        workspaceID,
 		"service_instance_id": a.instanceID,
 		"command_time":        commandTime(),
-		"workspace":           workspace,
+		"workspace":           opened,
 		"machine_name":        device.DisplayName,
 	})
 }

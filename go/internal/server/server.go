@@ -17,7 +17,7 @@ import (
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/ops/commands"
-	"guildbotics/go/internal/server/records"
+	"guildbotics/go/internal/workspace"
 )
 
 // embeddedCloseTimeout bounds the wait for the connections a code host
@@ -37,6 +37,8 @@ type Options struct {
 	// WorkspaceRoot and ConfigDir name the workspace to open, if any;
 	// otherwise the one last selected on this machine opens.
 	WorkspaceRoot, ConfigDir string
+	// MachineName names this machine's identity when it is created.
+	MachineName string
 	// UI is the build of the screens (desktop/dist), or "".
 	UI string
 	// Keychain holds the machine's key to its secret stores.
@@ -132,7 +134,7 @@ func start(opts Options, lock *base.FileLock) (*Server, error) {
 	}
 	// A workspace that cannot be opened leaves the server running for the
 	// screens to choose another.
-	workspace, err := records.RestoreWorkspace(opts.Data, opts.WorkspaceRoot, opts.ConfigDir)
+	selected, err := workspace.Restore(opts.Data, opts.WorkspaceRoot, opts.ConfigDir)
 	if err != nil {
 		opts.Logger.Error("cannot open the workspace", "error", err)
 	}
@@ -140,10 +142,11 @@ func start(opts Options, lock *base.FileLock) (*Server, error) {
 		Auth:         credentials,
 		Data:         opts.Data,
 		IdentityRoot: opts.IdentityRoot,
+		MachineName:  opts.MachineName,
 		UI:           opts.UI,
 		InstanceID:   instanceID(),
 		Keychain:     opts.Keychain,
-		Workspace:    workspace,
+		Workspace:    selected,
 		Commands:     opts.Commands,
 		Logger:       opts.Logger,
 		Now:          opts.Now,
