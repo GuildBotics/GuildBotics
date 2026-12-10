@@ -512,21 +512,18 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
                     id: "plan-credit",
                     reset_type: "codex_rate_limits",
                     title: "Plan reset",
-                    description: "Granted with the subscription.",
                     expires_at: "2026-12-02T09:00:00Z",
                   },
                   {
                     id: "benefit-credit",
                     reset_type: "codex_rate_limits",
                     title: "Additional reset for the workspace subscription",
-                    description: null,
                     expires_at: "2027-01-10T12:00:00Z",
                   },
                   {
                     id: "undated-credit",
                     reset_type: "codex_rate_limits",
                     title: null,
-                    description: null,
                     expires_at: null,
                   },
                 ],
@@ -668,10 +665,15 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
   await expect(details.getByText(model, { exact: false })).toBeVisible();
   await expect(details.getByRole("meter")).toHaveCount(3);
   await expect(details.getByRole("listitem")).toHaveText([
-    /Plan reset.*Granted with the subscription.*Expires/,
-    /Additional reset for the workspace subscription.*Expires/,
-    "Codex usage limit resetNo expiration",
+    /^Expires .+ · Plan reset$/,
+    /^Expires .+ · Additional reset for the workspace subscription$/,
+    "No expiration · Codex usage limit reset",
   ]);
+  // The details start on the edge of the row's avatar and meters, not on the open/close mark's.
+  const left = (box: { x: number } | null) => box?.x;
+  expect(left(await details.getByRole("cell").boundingBox())).toBe(
+    left(await alex.locator(".member-status-readings").boundingBox()),
+  );
   await expect(details.getByText("1 more", { exact: true })).toBeVisible();
   await identity.press("Enter");
   await step.press("Enter");

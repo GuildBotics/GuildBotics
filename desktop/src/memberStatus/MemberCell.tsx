@@ -127,9 +127,6 @@ export function MemberCell({
         {expanded && (
           <div role="cell" aria-colspan={4}>
             <Stack gap="xs">
-              <Text size="sm" style={{ overflowWrap: "anywhere" }}>
-                {name}
-              </Text>
               {agent && (
                 <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
                   {agent}
@@ -168,29 +165,19 @@ function MemberResetCredits({ resets }: { resets: NonNullable<CliAgentUsage["res
       {resets.credits.length > 0 && (
         <Stack component="ul" role="list" gap="xs" p={0} m={0} style={{ listStyleType: "none" }}>
           {resets.credits.map((credit) => (
-            <Group component="li" key={credit.id} gap="xs" align="baseline" justify="space-between">
-              <Stack gap="xxs" style={{ overflowWrap: "anywhere", minWidth: 0, flex: 1 }}>
-                <Text size="sm">
-                  {credit.title || t(`memberStatus.resets.type.${credit.reset_type}`)}
-                </Text>
-                {credit.description && (
-                  <Text size="xs" c="dimmed">
-                    {credit.description}
-                  </Text>
-                )}
-              </Stack>
-              <Text size="xs" c="dimmed">
-                {credit.expires_at ? (
-                  <Trans
-                    t={t}
-                    i18nKey="memberStatus.resets.expires"
-                    components={{ date: <Time value={credit.expires_at} /> }}
-                  />
-                ) : (
-                  t("memberStatus.resets.noExpiry")
-                )}
-              </Text>
-            </Group>
+            <Text component="li" key={credit.id} size="sm" style={{ overflowWrap: "anywhere" }}>
+              {credit.expires_at ? (
+                <Trans
+                  t={t}
+                  i18nKey="memberStatus.resets.expires"
+                  components={{ date: <Time value={credit.expires_at} /> }}
+                />
+              ) : (
+                t("memberStatus.resets.noExpiry")
+              )}
+              {" · "}
+              {credit.title || t(`memberStatus.resets.type.${credit.reset_type}`)}
+            </Text>
           ))}
         </Stack>
       )}

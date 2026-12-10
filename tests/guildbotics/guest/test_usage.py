@@ -69,12 +69,7 @@ def test_parse_codex_rate_limits_orders_only_available_reset_credits() -> None:
                 "credits": [
                     credit("no-expiry", None, resetType="unknown"),
                     credit("later", 2_000_500_000),
-                    credit(
-                        "early",
-                        2_000_000_000,
-                        title="Plan credit",
-                        description="Sample",
-                    ),
+                    credit("early", 2_000_000_000, title="Plan credit"),
                     credit("redeeming", 1, status="redeeming"),
                     credit("redeemed", 2, status="redeemed"),
                     credit("invalid", 10**30),
@@ -92,7 +87,6 @@ def test_parse_codex_rate_limits_orders_only_available_reset_credits() -> None:
     early, later, no_expiry = resets.credits
     assert early.reset_type == "codex_rate_limits"
     assert early.title == "Plan credit"
-    assert early.description == "Sample"
     assert early.expires_at == "2033-05-18T03:33:20+00:00"
     assert later.title is None
     assert no_expiry.reset_type == "unknown"
