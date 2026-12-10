@@ -1,0 +1,310 @@
+package config
+
+import (
+	"crypto/sha1"
+	"encoding/hex"
+	"errors"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"unicode/utf8"
+
+	"guildbotics/go/internal/base"
+)
+
+// Revisions maps a config path ("dir/" for a directory's membership) to its
+// revision; an empty revision says the path does not exist.
+type Revisions map[string]string
+
+// BlobID is Git's blob ID of data: the revision of a config file.
+func BlobID(data []byte) string {
+	hash := sha1.New()
+	hash.Write([]byte("blob " + strconv.Itoa(len(data)) + "\x00"))
+	hash.Write(data)
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// StaleConfigWriteError refuses a write whose revisions are not current,
+// with the current revisions of the root it was refused in.
+type StaleConfigWriteError struct {
+	RelativePath string
+	Revisions    Revisions
+}
+
+func (e *StaleConfigWriteError) Error() string {
+	return e.RelativePath + " changed since it was read"
+}
+
+// InvalidRevisionPathError is a revision naming a path outside the config
+// directory: the request is wrong, not the screen it came from.
+type InvalidRevisionPathError struct{ Reason string }
+
+func (e *InvalidRevisionPathError) Error() string { return e.Reason }
+
+// Snapshot is a config file as it was read.
+type Snapshot struct {
+	RelativePath string // config/<name>
+	Path         string
+	BlobID       string
+	Content      string
+}
+
+// Value is the snapshot's YAML as JSON values.
+func (s *Snapshot) Value() (any, error) {
+	value, err := ParseYAML(s.Content)
+	if err != nil {
+		return nil, errors.New("invalid config YAML: " + s.RelativePath)
+	}
+	return value, nil
+}
+
+// errNoWorkspace refuses a workspace's config or secrets when none is selected.
+var errNoWorkspace = errors.New("no workspace selected")
+
+// Repository compares, applies and observes config revisions in one
+// shared-write span over the identity root and the selected workspace.
+type Repository struct {
+	writes *base.SharedWrites
+	view   View
+}
+
+// View reads one root's config. Reads within an existing transaction take
+// no other lock.
+type View struct{ config string }
+
+// NewRepository is the repository of writes' workspace, which must be set.
+func NewRepository(writes *base.SharedWrites) (*Repository, error) {
+	if writes.Workspace == "" {
+		return nil, errNoWorkspace
+	}
+	return &Repository{writes, View{filepath.Join(writes.Workspace, ".guildbotics", "config")}}, nil
+}
+
+// IdentityRoot is the machine's identity root, whose config holds the
+// members' identities.
+func (r *Repository) IdentityRoot() string { return r.writes.Identity }
+
+// IdentityView reads the identity root's config, which shares the
+// repository's outer lock.
+func (r *Repository) IdentityView() View {
+	return View{filepath.Join(r.writes.Identity, ".guildbotics", "config")}
+}
+
+// View is the workspace's config, read without a lock: a reader reporting
+// revisions takes them from the very bytes it read, so a later save of
+// what it read is compared against what it saw.
+func (r *Repository) View() View { return r.view }
+
+// ReadConfig is the workspace's config file name; nil when there is none.
+func (r *Repository) ReadConfig(name string) (*Snapshot, error) { return r.view.ReadConfig(name) }
+
+// Revisions are the paths' revisions, read under the locks.
+func (r *Repository) Revisions(paths ...string) (Revisions, error) {
+	var revisions Revisions
+	err := r.writes.Transaction(func(*base.Writer) (err error) {
+		revisions, err = r.view.Revisions(paths...)
+		return err
+	})
+	return revisions, err
+}
+
+// TreeRevisions are dir's revisions and its files', read under the locks.
+func (r *Repository) TreeRevisions(dir string) (Revisions, error) {
+	var revisions Revisions
+	err := r.writes.Transaction(func(*base.Writer) (err error) {
+		revisions, err = r.view.TreeRevisions(dir)
+		return err
+	})
+	return revisions, err
+}
+
+// Write compares, in one transaction with both roots locked, the revisions
+// expected names: those of identityPaths in the identity root, every other
+// one in the workspace's, the identity root first. A path left out is not
+// compared. Then it runs apply and answers what report observes, both
+// still under the locks.
+func (r *Repository) Write(
+	expected Revisions,
+	identityPaths []string,
+	apply func(View, *base.Writer) error,
+	report func(View) (Revisions, error),
+) (Revisions, error) {
+	identity := r.IdentityView()
+	inIdentity := func(path string) bool { return slices.Contains(identityPaths, path) }
+	root := func(path string) View {
+		if inIdentity(path) {
+			return identity
+		}
+		return r.view
+	}
+	paths := slices.Sorted(maps.Keys(expected))
+	for _, path := range paths {
+		if _, err := root(path).Path(strings.TrimSuffix(path, "/")); err != nil {
+			return nil, &InvalidRevisionPathError{path + ": " + err.Error()}
+		}
+	}
+	var revisions Revisions
+	err := r.writes.Transaction(func(w *base.Writer) error {
+		for _, identityRoot := range []bool{true, false} {
+			current := Revisions{}
+			for _, path := range paths {
+				if inIdentity(path) != identityRoot {
+					continue
+				}
+				now, err := root(path).Revisions(path)
+				if err != nil {
+					return err
+				}
+				maps.Copy(current, now)
+			}
+			for _, path := range slices.Sorted(maps.Keys(current)) {
+				if expected[path] != current[path] {
+					return &StaleConfigWriteError{"config/" + strings.TrimRight(path, "/"), current}
+				}
+			}
+		}
+		if err := apply(r.view, w); err != nil {
+			return err
+		}
+		var err error
+		revisions, err = report(r.view)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return revisions, nil
+}
+
+func isPathSeparator(c rune) bool { return c < 0x80 && os.IsPathSeparator(uint8(c)) }
+
+// Path is name in the config directory, checking both its spelling and
+// where its links lead.
+func (v View) Path(name string) (string, error) {
+	if strings.TrimSpace(name) == "" ||
+		filepath.IsAbs(name) ||
+		strings.HasPrefix(name, "/") || strings.HasPrefix(name, `\`) ||
+		len(name) > 1 && name[1] == ':' ||
+		slices.Contains(strings.FieldsFunc(name, isPathSeparator), "..") {
+		return "", errors.New("invalid config path: " + name)
+	}
+	joined := filepath.Join(v.config, name)
+	resolved, err := base.ResolvedPath(joined)
+	if err != nil {
+		return "", err
+	}
+	config, err := base.ResolvedPath(v.config)
+	if err != nil {
+		return "", err
+	}
+	if resolved != config && !strings.HasPrefix(resolved, strings.TrimSuffix(config, string(filepath.Separator))+string(filepath.Separator)) {
+		return "", errors.New("config path escapes config/: " + name)
+	}
+	return joined, nil
+}
+
+// ReadConfig is the config file name; nil when there is none.
+func (v View) ReadConfig(name string) (*Snapshot, error) {
+	path, err := v.Path(name)
+	if err != nil {
+		return nil, err
+	}
+	data, present, err := base.ReadIfPresent(path)
+	if err != nil || !present {
+		return nil, err
+	}
+	if !utf8.Valid(data) {
+		return nil, &fs.PathError{Op: "read", Path: path, Err: errors.New("invalid utf-8 sequence")}
+	}
+	return &Snapshot{"config/" + name, path, BlobID(data), string(data)}, nil
+}
+
+// treePaths are the files under dir, sorted by component. Directory links
+// are not entered, as Python's rglob does not; file links are members,
+// while reading them still checks where they lead.
+func (v View) treePaths(dir string) ([]string, error) {
+	var paths []string
+	var walk func(name string) error
+	walk = func(name string) error {
+		path, err := v.Path(name)
+		if err != nil {
+			return err
+		}
+		entries, err := os.ReadDir(path)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			parts := slices.DeleteFunc(
+				strings.FieldsFunc(name+"/"+entry.Name(), isPathSeparator),
+				func(part string) bool { return part == "." },
+			)
+			child := strings.Join(parts, "/")
+			if !utf8.ValidString(child) {
+				return errors.New("non UTF-8 config path")
+			}
+			if entry.IsDir() {
+				if err := walk(child); err != nil {
+					return err
+				}
+			} else if info, err := os.Stat(filepath.Join(path, entry.Name())); err == nil && info.Mode().IsRegular() {
+				paths = append(paths, child)
+			}
+		}
+		return nil
+	}
+	if err := walk(dir); err != nil {
+		return nil, err
+	}
+	// pathlib compares components, not the slash-joined spelling.
+	slices.SortFunc(paths, func(a, b string) int {
+		return slices.Compare(strings.Split(a, "/"), strings.Split(b, "/"))
+	})
+	return paths, nil
+}
+
+// Revisions are the revisions of paths: a file's blob ID ("" when absent),
+// and for "dir/" the blob ID of its files' "path\n" list.
+func (v View) Revisions(paths ...string) (Revisions, error) {
+	revisions := Revisions{}
+	for _, name := range paths {
+		if dir, ok := strings.CutSuffix(name, "/"); ok {
+			members, err := v.treePaths(dir)
+			if err != nil {
+				return nil, err
+			}
+			var list strings.Builder
+			for _, member := range members {
+				list.WriteString(member + "\n")
+			}
+			revisions[name] = BlobID([]byte(list.String()))
+			continue
+		}
+		snapshot, err := v.ReadConfig(name)
+		if err != nil {
+			return nil, err
+		}
+		revisions[name] = ""
+		if snapshot != nil {
+			revisions[name] = snapshot.BlobID
+		}
+	}
+	return revisions, nil
+}
+
+// TreeRevisions are the revisions of dir's files and of "dir/".
+func (v View) TreeRevisions(dir string) (Revisions, error) {
+	paths, err := v.treePaths(dir)
+	if err != nil {
+		return nil, err
+	}
+	return v.Revisions(append(paths, dir+"/")...)
+}

@@ -159,46 +159,74 @@ func contains(got, want any) bool {
 	return true
 }
 
-// The types Read holds closed are the schemas' additionalProperties: false,
-// over the roots the types are generated from.
-func TestClosedTypesAreTheClosedSchemas(t *testing.T) {
+// Every schema in wire/schema is a root of the generation, so a type the
+// Python version adds cannot be left out.
+func TestEverySchemaIsGenerated(t *testing.T) {
 	t.Parallel()
-	source, err := os.ReadFile("generate.go")
+	entries, err := os.ReadDir("../../../wire/schema")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var want []string
-	for _, arg := range strings.Fields(string(source)) {
-		root, ok := strings.CutSuffix(arg, ".json")
-		if !ok {
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".json") {
+			want = append(want, "../../../wire/schema/"+entry.Name())
+		}
+	}
+	source, err := os.ReadFile("generate.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := 0
+	for line := range strings.Lines(string(source)) {
+		if !strings.HasPrefix(line, "//go:generate ") {
 			continue
 		}
-		data, err := os.ReadFile(arg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var schema struct {
-			AdditionalProperties any                       `json:"additionalProperties"`
-			Defs                 map[string]map[string]any `json:"$defs"`
-		}
-		if err := json.Unmarshal(data, &schema); err != nil {
-			t.Fatal(err)
-		}
-		if schema.AdditionalProperties == false {
-			want = append(want, root[strings.LastIndex(root, "/")+1:]+"Json")
-		}
-		for name, def := range schema.Defs {
-			if def["additionalProperties"] == false {
-				want = append(want, name)
+		commands++
+		var got []string
+		for _, arg := range strings.Fields(line) {
+			if strings.HasSuffix(arg, ".json") {
+				got = append(got, arg)
 			}
 		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s names %v, want %v", strings.Fields(line)[2], got, want)
+		}
 	}
-	var got []string
-	for t := range closed {
-		got = append(got, t.Name())
+	if commands != 2 {
+		t.Errorf("%d generate commands", commands)
 	}
-	want = slices.Compact(slices.Sorted(slices.Values(want)))
-	if slices.Sort(got); !slices.Equal(got, want) {
-		t.Errorf("closed types %v, schemas close %v", got, want)
+}
+
+// A type that one schema closes and another leaves open is read as the
+// member reading it says: a conversation's key is closed in the arguments
+// that resolve a conversation and open in what the store answers.
+func TestAMemberReadsItsTypeClosedOrOpenAsItsSchemaSays(t *testing.T) {
+	t.Parallel()
+	const key = `{"person_id":"mirabel","adapter":"a","work_kind":"k","work_identity":"w","extra":1}`
+	if err := Read([]byte(`{"key":`+key+`,"model":"m","policy":"auto"}`), new(ResolveArgumentsJson)); err == nil || !strings.Contains(err.Error(), `"extra"`) {
+		t.Errorf("a closed key read %v", err)
+	}
+	stored, err := json.Marshal(ResolveResultJson{Key: ConversationKey{PersonID: "mirabel", Adapter: "a", WorkKind: "k", WorkIdentity: "w"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored = []byte(strings.Replace(string(stored), `"key":{`, `"key":{"extra":1,`, 1))
+	if err := Read(stored, new(ResolveResultJson)); err != nil {
+		t.Errorf("an open key refused %s: %v", stored, err)
+	}
+	if err := Read([]byte(`{"key":{"person_id":"mirabel","adapter":"a","work_kind":"k","work_identity":"w"},"model":"m","policy":"auto","extra":1}`), new(ResolveArgumentsJson)); err == nil {
+		t.Error("closed arguments read a member they do not name")
+	} // Arguments that name no members are generated as a map.
+	if err := Read([]byte(`{"extra":1}`), new(EvidenceArgumentsJson)); err == nil || !strings.Contains(err.Error(), `"extra"`) {
+		t.Errorf("arguments that name no members read %v", err)
+	}
+	if err := Read([]byte(`{}`), new(EvidenceArgumentsJson)); err != nil {
+		t.Errorf("empty arguments: %v", err)
+	}
+	// Members are named exactly, as Python and Rust read them.
+	var open ConversationKeyJson
+	if err := Read([]byte(`{"person_id":"mirabel","adapter":"a","ADAPTER":"other","work_kind":"k","work_identity":"w"}`), &open); err != nil || open.Adapter != "a" {
+		t.Errorf("a member named in another case read %q, %v", open.Adapter, err)
 	}
 }

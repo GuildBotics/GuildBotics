@@ -1,0 +1,440 @@
+package config
+
+// Host-only encrypted secrets. The keychain holds one immutable device key;
+// config holds names only. No operation falls back to plain text.
+//
+// Each root's .guildbotics/local/secrets.enc.json is a version-1 record with
+// a base64 nonce (12 bytes) and ciphertext (with the GCM tag). Its plaintext
+// is a JSON object of names and string values, and its AAD
+// "guildbotics.secrets.v1\x00<store_id>" binds it to local/secrets.json.
+// The device key is the Python credential vault's base64 32-byte key. An
+// update persists the namespace before the ciphertext, then the names; files
+// an interrupted update left disagreeing stop reads rather than lose values.
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json/v2"
+	"errors"
+	"maps"
+	"path/filepath"
+	"slices"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/config/keychain"
+)
+
+// The keychain item of the device key, which entry points open with
+// keychain.OS(KeyService, KeyAccount).
+const (
+	KeyService = "GuildBotics"
+	KeyAccount = "agent-environment-credentials"
+)
+
+var b64 = base64.StdEncoding.Strict()
+
+// keychainError keeps only whether the keychain is locked: any other
+// failure is unavailable, and no backend text gets through.
+func keychainError(err error) error {
+	if errors.Is(err, keychain.ErrLocked) {
+		return keychain.ErrLocked
+	}
+	return keychain.ErrUnavailable
+}
+
+// DeviceKey is the machine's key in its keychain; the machine root holds
+// the lock its first creation is serialized with.
+type DeviceKey struct {
+	MachineRoot string
+	Keychain    Keychain
+}
+
+func (d DeviceKey) read() ([]byte, bool, error) {
+	stored, found, err := d.Keychain.Read()
+	if err != nil {
+		return nil, false, keychainError(err)
+	}
+	if !found {
+		return nil, false, nil
+	}
+	key, err := b64.DecodeString(stored)
+	if err != nil || len(key) != 32 {
+		return nil, false, errors.New("device key malformed")
+	}
+	return key, true, nil
+}
+
+// key is the device key, created under the machine's lock when create is
+// set and there is none.
+func (d DeviceKey) key(create bool) ([]byte, error) {
+	if key, found, err := d.read(); err != nil || found {
+		return key, err
+	}
+	if !create {
+		return nil, errors.New("device key missing")
+	}
+	lock, err := base.HoldLock(filepath.Join(d.MachineRoot, "data", "agent_environment", "key.lock"), base.SharedWriteTimeout)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Release()
+	if key, found, err := d.read(); err != nil || found {
+		return key, err
+	}
+	key := make([]byte, 32)
+	rand.Read(key)
+	if err := d.Keychain.Create(b64.EncodeToString(key)); err != nil {
+		return nil, keychainError(err)
+	}
+	return key, nil
+}
+
+func gcm(key []byte) cipher.AEAD {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		panic(err) // the key's length is checked
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		panic(err)
+	}
+	return aead
+}
+
+// Scope names the root a secret store belongs to.
+type Scope int
+
+const (
+	IdentityScope Scope = iota
+	WorkspaceScope
+)
+
+// SecretStore is one root's secrets. Reads and updates hold the shared
+// writes' locks throughout.
+type SecretStore struct {
+	writes *base.SharedWrites
+	root   string // <root>/.guildbotics
+	device DeviceKey
+}
+
+// NewSecretStore is the store of scope's root; the workspace's needs one
+// selected.
+func NewSecretStore(writes *base.SharedWrites, scope Scope, device DeviceKey) (*SecretStore, error) {
+	root := writes.Identity
+	if scope == WorkspaceScope {
+		if root = writes.Workspace; root == "" {
+			return nil, errNoWorkspace
+		}
+	}
+	return &SecretStore{writes, filepath.Join(root, ".guildbotics"), device}, nil
+}
+
+// Secrets is the store of scope's root, under the repository's locks.
+func (r *Repository) Secrets(scope Scope, device DeviceKey) *SecretStore {
+	store, _ := NewSecretStore(r.writes, scope, device) // the workspace is set
+	return store
+}
+
+// IdentityRoot is the machine's identity root.
+func (s *SecretStore) IdentityRoot() string { return s.writes.Identity }
+
+type sealed struct {
+	Version    uint8  `json:"version"`
+	Nonce      string `json:"nonce"`
+	Ciphertext string `json:"ciphertext"`
+}
+
+// ReadSecretIndex reads the names of config's secrets.yml, as Python's YAML
+// and this version's JSON write it. A file that is there but invalid is an
+// error, never an empty index.
+func ReadSecretIndex(config string) ([]string, error) {
+	raw, present, err := base.ReadIfPresent(filepath.Join(config, "secrets.yml"))
+	if err != nil || !present {
+		return []string{}, err
+	}
+	if !utf8.Valid(raw) {
+		return nil, errors.New("secret index unreadable")
+	}
+	value, err := ParseYAML(string(raw))
+	if err != nil {
+		return nil, errors.New("secret index unreadable")
+	}
+	index, ok := value.(map[string]any)
+	keys, listed := index["keys"].([]any)
+	if !ok || len(index) != 1 || !listed {
+		return nil, errors.New("secret index must contain only keys")
+	}
+	names := make([]string, 0, len(keys))
+	for _, key := range keys {
+		name, ok := key.(string)
+		if !ok {
+			return nil, errors.New("secret index must contain names")
+		}
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return slices.Compact(names), nil
+}
+
+// ReadStoreID reads the namespace of local's secrets.json without changing
+// it; false when there is no file.
+func ReadStoreID(local string) (string, bool, error) {
+	raw, present, err := base.ReadIfPresent(filepath.Join(local, "secrets.json"))
+	if err != nil || !present {
+		return "", false, err
+	}
+	value, err := base.ParseJSON(raw)
+	if err != nil {
+		return "", false, errors.New("secret namespace unreadable")
+	}
+	object, _ := value.(map[string]any)
+	id, _ := object["store_id"].(string)
+	if id == "" {
+		return "", false, errors.New("secret namespace missing store_id")
+	}
+	return id, true, nil
+}
+
+// validKey is a secret's name: [A-Za-z0-9_]{1,128}.
+func validKey(key string) bool {
+	if key == "" || len(key) > 128 {
+		return false
+	}
+	for _, c := range []byte(key) {
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func allValid(values map[string]string) bool {
+	for key := range values {
+		if !validKey(key) {
+			return false
+		}
+	}
+	return true
+}
+
+func secretsAAD(id string) []byte { return []byte("guildbotics.secrets.v1\x00" + id) }
+
+// load is the store's namespace ("" when there is none) and values.
+func (s *SecretStore) load() (string, map[string]string, error) {
+	names, err := ReadSecretIndex(filepath.Join(s.root, "config"))
+	if err != nil {
+		return "", nil, err
+	}
+	id, _, err := ReadStoreID(filepath.Join(s.root, "local"))
+	if err != nil {
+		return "", nil, err
+	}
+	raw, present, err := base.ReadIfPresent(filepath.Join(s.root, "local", "secrets.enc.json"))
+	if err != nil {
+		return "", nil, err
+	}
+	if !present {
+		if len(names) > 0 {
+			return "", nil, errors.New("encrypted secret file missing; indexed values unavailable")
+		}
+		return id, map[string]string{}, nil
+	}
+	if id == "" {
+		return "", nil, errors.New("encrypted secret file has no namespace")
+	}
+	key, err := s.device.key(false)
+	if err != nil {
+		return "", nil, err
+	}
+	defer clear(key)
+	var record sealed
+	if base.DecodeJSON(raw, &record, json.RejectUnknownMembers(true)) != nil {
+		return "", nil, errors.New("encrypted secret file malformed")
+	}
+	if record.Version != 1 {
+		return "", nil, errors.New("encrypted secret version unsupported")
+	}
+	nonce, err := b64.DecodeString(record.Nonce)
+	if err != nil || len(nonce) != 12 {
+		return "", nil, errors.New("encrypted secret nonce malformed")
+	}
+	ciphertext, err := b64.DecodeString(record.Ciphertext)
+	if err != nil {
+		return "", nil, errors.New("encrypted secret ciphertext malformed")
+	}
+	plain, err := gcm(key).Open(nil, nonce, ciphertext, secretsAAD(id))
+	if err != nil {
+		return "", nil, errors.New("encrypted secret authentication failed")
+	}
+	defer clear(plain)
+	values, ok := stringObject(plain)
+	if !ok {
+		return "", nil, errors.New("encrypted secret payload malformed")
+	}
+	if !allValid(values) {
+		return "", nil, errors.New("encrypted secret payload has invalid names")
+	}
+	if !slices.Equal(slices.Sorted(maps.Keys(values)), names) {
+		return "", nil, errors.New("secret index and encrypted file disagree")
+	}
+	return id, values, nil
+}
+
+// stringObject is a JSON object of strings.
+func stringObject(data []byte) (map[string]string, bool) {
+	value, err := base.ParseJSON(data)
+	object, ok := value.(map[string]any)
+	if err != nil || !ok {
+		return nil, false
+	}
+	values := make(map[string]string, len(object))
+	for key, value := range object {
+		text, ok := value.(string)
+		if !ok {
+			return nil, false
+		}
+		values[key] = text
+	}
+	return values, true
+}
+
+// Values are all the store's secrets.
+func (s *SecretStore) Values() (map[string]string, error) {
+	var values map[string]string
+	err := s.writes.Transaction(func(*base.Writer) (err error) {
+		_, values, err = s.load()
+		return err
+	})
+	return values, err
+}
+
+// Keys are the names of the store's secrets, sorted.
+func (s *SecretStore) Keys() ([]string, error) {
+	values, err := s.Values()
+	if err != nil {
+		return nil, err
+	}
+	return slices.Sorted(maps.Keys(values)), nil
+}
+
+// Get is the secret key, and whether there is one.
+func (s *SecretStore) Get(key string) (string, bool, error) {
+	values, err := s.Values()
+	value, found := values[key]
+	return value, found, err
+}
+
+// Set stores one secret.
+func (s *SecretStore) Set(key, value string) error {
+	return s.SetMany(map[string]string{key: value})
+}
+
+// SetMany stores the secrets; a name outside [A-Za-z0-9_]{1,128} is refused
+// before the keychain is touched.
+func (s *SecretStore) SetMany(values map[string]string) error {
+	if !allValid(values) {
+		return errors.New("invalid secret key name")
+	}
+	return s.update(func(current map[string]string) { maps.Copy(current, values) })
+}
+
+// Delete removes the secret key.
+func (s *SecretStore) Delete(key string) error {
+	return s.update(func(current map[string]string) { delete(current, key) })
+}
+
+func (s *SecretStore) update(apply func(map[string]string)) error {
+	return s.writes.Transaction(func(w *base.Writer) error { return s.UpdateWith(w, apply) })
+}
+
+// DeleteManyWith removes keys within the caller's transaction, rewriting
+// nothing when none is there.
+func (s *SecretStore) DeleteManyWith(w *base.Writer, keys []string) error {
+	if err := w.Check(filepath.Join(s.root, "config", "secrets.yml")); err != nil {
+		return err
+	}
+	_, values, err := s.load()
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(keys, func(key string) bool { _, found := values[key]; return found }) {
+		return nil
+	}
+	return s.UpdateWith(w, func(values map[string]string) {
+		for _, key := range keys {
+			delete(values, key)
+		}
+	})
+}
+
+// UpdateWith changes the store's values within the caller's transaction.
+func (s *SecretStore) UpdateWith(w *base.Writer, apply func(map[string]string)) error {
+	if err := w.Check(filepath.Join(s.root, "config", "secrets.yml")); err != nil {
+		return err
+	}
+	id, values, err := s.load()
+	if err != nil {
+		return err
+	}
+	if id == "" {
+		u := uuid.New()
+		id = hex.EncodeToString(u[:])
+	}
+	apply(values)
+	if !allValid(values) {
+		return errors.New("invalid secret key name")
+	}
+	key, err := s.device.key(true)
+	if err != nil {
+		return err
+	}
+	defer clear(key)
+	text, err := base.CompactJSON(stringValues(values))
+	if err != nil {
+		return err
+	}
+	plain := []byte(text)
+	defer clear(plain)
+	nonce := make([]byte, 12)
+	rand.Read(nonce)
+	// Only ciphertext ever reaches an atomic writer or a temporary file.
+	ciphertext := gcm(key).Seal(nil, nonce, plain, secretsAAD(id))
+	record := sealed{1, b64.EncodeToString(nonce), b64.EncodeToString(ciphertext)}
+	return persistRecords(s.root, id, record, values, w.WriteJSON)
+}
+
+func stringValues(values map[string]string) map[string]any {
+	object := make(map[string]any, len(values))
+	for key, value := range values {
+		object[key] = value
+	}
+	return object
+}
+
+// persistRecords keeps an existing namespace, and records a new one before
+// any ciphertext bound to it.
+func persistRecords(root, id string, record sealed, values map[string]string, write func(string, any) error) error {
+	if _, present, err := ReadStoreID(filepath.Join(root, "local")); err != nil {
+		return err
+	} else if !present {
+		namespace := map[string]any{"schema_version": 1, "store_id": id}
+		if err := write(filepath.Join(root, "local", "secrets.json"), namespace); err != nil {
+			return err
+		}
+	}
+	if err := write(filepath.Join(root, "local", "secrets.enc.json"), record); err != nil {
+		return err
+	}
+	// JSON is a YAML subset that quotes every name unambiguously.
+	names := []any{}
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		names = append(names, name)
+	}
+	return write(filepath.Join(root, "config", "secrets.yml"), map[string]any{"keys": names})
+}

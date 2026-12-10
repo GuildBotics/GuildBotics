@@ -2,10 +2,39 @@
 
 package wire
 
-import "encoding/json"
+import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+)
 import "errors"
 import "fmt"
 import "reflect"
+import "unicode/utf8"
+
+type AcquireInferenceArgumentsJson struct {
+	// ModelName corresponds to the JSON schema field "model_name".
+	ModelName string `json:"model_name"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AcquireInferenceArgumentsJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["model_name"]; raw != nil && !ok {
+		return fmt.Errorf("field model_name in AcquireInferenceArgumentsJson: required")
+	}
+	type Plain AcquireInferenceArgumentsJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = AcquireInferenceArgumentsJson(plain)
+	return nil
+}
+
+type AcquireInferenceResultJson jsontext.Value
 
 type AgentEvent struct {
 	// Approval corresponds to the JSON schema field "approval".
@@ -42,7 +71,7 @@ type AgentEvent struct {
 	Usage AgentEventUsage `json:"usage"`
 }
 
-type AgentEventDetails map[string]json.RawMessage
+type AgentEventDetails map[string]jsontext.Value
 
 type AgentEventKind string
 
@@ -132,6 +161,360 @@ func (j *AgentEvent) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type BeginTurnArgumentsJson struct {
+	// Cwd corresponds to the JSON schema field "cwd".
+	Cwd string `json:"cwd"`
+
+	// ParticipantLabels corresponds to the JSON schema field "participant_labels".
+	ParticipantLabels string `json:"participant_labels"`
+
+	// Tool corresponds to the JSON schema field "tool".
+	Tool string `json:"tool"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BeginTurnArgumentsJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["cwd"]; raw != nil && !ok {
+		return fmt.Errorf("field cwd in BeginTurnArgumentsJson: required")
+	}
+	if _, ok := raw["tool"]; raw != nil && !ok {
+		return fmt.Errorf("field tool in BeginTurnArgumentsJson: required")
+	}
+	type Plain BeginTurnArgumentsJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["participant_labels"]; !ok || v == nil {
+		plain.ParticipantLabels = ""
+	}
+	*j = BeginTurnArgumentsJson(plain)
+	return nil
+}
+
+// A turn the host started: the grant its member commands carry, the
+// environment, working directory and home its provider starts with, the
+// microVM's mounts (by where, and whether read-only), and the member
+// broker's MCP server (“name“, “url“ and “authorization“).
+type BeginTurnResultJson struct {
+	// Cwd corresponds to the JSON schema field "cwd".
+	Cwd string `json:"cwd"`
+
+	// Env corresponds to the JSON schema field "env".
+	Env BeginTurnResultJsonEnv `json:"env"`
+
+	// Home corresponds to the JSON schema field "home".
+	Home string `json:"home"`
+
+	// Member corresponds to the JSON schema field "member".
+	Member BeginTurnResultJsonMember `json:"member"`
+
+	// Mounts corresponds to the JSON schema field "mounts".
+	Mounts BeginTurnResultJsonMounts `json:"mounts"`
+
+	// TurnGrant corresponds to the JSON schema field "turn_grant".
+	TurnGrant string `json:"turn_grant"`
+}
+
+type BeginTurnResultJsonEnv map[string]string
+
+type BeginTurnResultJsonMember map[string]string
+
+type BeginTurnResultJsonMounts map[string]bool
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BeginTurnResultJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["cwd"]; raw != nil && !ok {
+		return fmt.Errorf("field cwd in BeginTurnResultJson: required")
+	}
+	if _, ok := raw["env"]; raw != nil && !ok {
+		return fmt.Errorf("field env in BeginTurnResultJson: required")
+	}
+	if _, ok := raw["home"]; raw != nil && !ok {
+		return fmt.Errorf("field home in BeginTurnResultJson: required")
+	}
+	if _, ok := raw["member"]; raw != nil && !ok {
+		return fmt.Errorf("field member in BeginTurnResultJson: required")
+	}
+	if _, ok := raw["mounts"]; raw != nil && !ok {
+		return fmt.Errorf("field mounts in BeginTurnResultJson: required")
+	}
+	if _, ok := raw["turn_grant"]; raw != nil && !ok {
+		return fmt.Errorf("field turn_grant in BeginTurnResultJson: required")
+	}
+	type Plain BeginTurnResultJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = BeginTurnResultJson(plain)
+	return nil
+}
+
+// A regular file the command changed: its new content (base64), and
+// whether it is executable when the command made it or changed that; or
+// that it was deleted. A file whose bit the command left keeps the host's
+// mode, whatever happened to it there meanwhile.
+type ChangedFileJson struct {
+	// Content corresponds to the JSON schema field "content".
+	Content *string `json:"content"`
+
+	// Deleted corresponds to the JSON schema field "deleted".
+	Deleted *bool `json:"deleted"`
+
+	// Executable corresponds to the JSON schema field "executable".
+	Executable *bool `json:"executable"`
+
+	// Path corresponds to the JSON schema field "path".
+	Path string `json:"path"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ChangedFileJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["path"]; raw != nil && !ok {
+		return fmt.Errorf("field path in ChangedFileJson: required")
+	}
+	type Plain ChangedFileJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ChangedFileJson(plain)
+	return nil
+}
+
+// The member CLI channel lookup output read by the guest.
+type ChatChannelOutputJson struct {
+	// ChannelID corresponds to the JSON schema field "channel_id".
+	ChannelID string `json:"channel_id"`
+
+	// ChannelName corresponds to the JSON schema field "channel_name".
+	ChannelName string `json:"channel_name"`
+
+	// Service corresponds to the JSON schema field "service".
+	Service string `json:"service"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ChatChannelOutputJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["channel_id"]; raw != nil && !ok {
+		return fmt.Errorf("field channel_id in ChatChannelOutputJson: required")
+	}
+	if _, ok := raw["channel_name"]; raw != nil && !ok {
+		return fmt.Errorf("field channel_name in ChatChannelOutputJson: required")
+	}
+	if _, ok := raw["service"]; raw != nil && !ok {
+		return fmt.Errorf("field service in ChatChannelOutputJson: required")
+	}
+	type Plain ChatChannelOutputJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ChatChannelOutputJson(plain)
+	return nil
+}
+
+// The member CLI identity output used to generate the wire schema.
+type ChatIdentityOutputJson struct {
+	// DisplayName corresponds to the JSON schema field "display_name".
+	DisplayName string `json:"display_name"`
+
+	// PersonID corresponds to the JSON schema field "person_id".
+	PersonID string `json:"person_id"`
+
+	// Service corresponds to the JSON schema field "service".
+	Service string `json:"service"`
+
+	// UserID corresponds to the JSON schema field "user_id".
+	UserID string `json:"user_id"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ChatIdentityOutputJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["display_name"]; raw != nil && !ok {
+		return fmt.Errorf("field display_name in ChatIdentityOutputJson: required")
+	}
+	if _, ok := raw["person_id"]; raw != nil && !ok {
+		return fmt.Errorf("field person_id in ChatIdentityOutputJson: required")
+	}
+	if _, ok := raw["service"]; raw != nil && !ok {
+		return fmt.Errorf("field service in ChatIdentityOutputJson: required")
+	}
+	if _, ok := raw["user_id"]; raw != nil && !ok {
+		return fmt.Errorf("field user_id in ChatIdentityOutputJson: required")
+	}
+	type Plain ChatIdentityOutputJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ChatIdentityOutputJson(plain)
+	return nil
+}
+
+// The member CLI post/reply output read by the guest.
+type ChatPostOutputJson struct {
+	// ChannelID corresponds to the JSON schema field "channel_id".
+	ChannelID string `json:"channel_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+
+	// OccurredAt corresponds to the JSON schema field "occurred_at".
+	OccurredAt string `json:"occurred_at"`
+
+	// Posted corresponds to the JSON schema field "posted".
+	Posted bool `json:"posted"`
+
+	// Service corresponds to the JSON schema field "service".
+	Service string `json:"service"`
+
+	// Text corresponds to the JSON schema field "text".
+	Text string `json:"text"`
+
+	// ThreadID corresponds to the JSON schema field "thread_id".
+	ThreadID string `json:"thread_id"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ChatPostOutputJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["channel_id"]; raw != nil && !ok {
+		return fmt.Errorf("field channel_id in ChatPostOutputJson: required")
+	}
+	if _, ok := raw["message_id"]; raw != nil && !ok {
+		return fmt.Errorf("field message_id in ChatPostOutputJson: required")
+	}
+	if _, ok := raw["occurred_at"]; raw != nil && !ok {
+		return fmt.Errorf("field occurred_at in ChatPostOutputJson: required")
+	}
+	if _, ok := raw["posted"]; raw != nil && !ok {
+		return fmt.Errorf("field posted in ChatPostOutputJson: required")
+	}
+	if _, ok := raw["service"]; raw != nil && !ok {
+		return fmt.Errorf("field service in ChatPostOutputJson: required")
+	}
+	if _, ok := raw["text"]; raw != nil && !ok {
+		return fmt.Errorf("field text in ChatPostOutputJson: required")
+	}
+	if _, ok := raw["thread_id"]; raw != nil && !ok {
+		return fmt.Errorf("field thread_id in ChatPostOutputJson: required")
+	}
+	type Plain ChatPostOutputJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ChatPostOutputJson(plain)
+	return nil
+}
+
+// The member CLI reaction output used to generate the wire schema.
+type ChatReactionOutputJson struct {
+	// ChannelID corresponds to the JSON schema field "channel_id".
+	ChannelID string `json:"channel_id"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+
+	// Reacted corresponds to the JSON schema field "reacted".
+	Reacted bool `json:"reacted"`
+
+	// Reaction corresponds to the JSON schema field "reaction".
+	Reaction ChatReactionOutputJsonReaction `json:"reaction"`
+
+	// Service corresponds to the JSON schema field "service".
+	Service string `json:"service"`
+}
+
+type ChatReactionOutputJsonReaction string
+
+const ChatReactionOutputJsonReactionAck ChatReactionOutputJsonReaction = "ack"
+const ChatReactionOutputJsonReactionAgree ChatReactionOutputJsonReaction = "agree"
+const ChatReactionOutputJsonReactionCelebrate ChatReactionOutputJsonReaction = "celebrate"
+const ChatReactionOutputJsonReactionSupport ChatReactionOutputJsonReaction = "support"
+
+var enumValues_ChatReactionOutputJsonReaction = []interface{}{
+	"ack",
+	"agree",
+	"celebrate",
+	"support",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ChatReactionOutputJsonReaction) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ChatReactionOutputJsonReaction {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ChatReactionOutputJsonReaction, v)
+	}
+	*j = ChatReactionOutputJsonReaction(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ChatReactionOutputJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["channel_id"]; raw != nil && !ok {
+		return fmt.Errorf("field channel_id in ChatReactionOutputJson: required")
+	}
+	if _, ok := raw["message_id"]; raw != nil && !ok {
+		return fmt.Errorf("field message_id in ChatReactionOutputJson: required")
+	}
+	if _, ok := raw["reacted"]; raw != nil && !ok {
+		return fmt.Errorf("field reacted in ChatReactionOutputJson: required")
+	}
+	if _, ok := raw["reaction"]; raw != nil && !ok {
+		return fmt.Errorf("field reaction in ChatReactionOutputJson: required")
+	}
+	if _, ok := raw["service"]; raw != nil && !ok {
+		return fmt.Errorf("field service in ChatReactionOutputJson: required")
+	}
+	type Plain ChatReactionOutputJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ChatReactionOutputJson(plain)
+	return nil
+}
+
 // The chat event a chat workflow run answers, in its source thread.
 type ChatSubject struct {
 	// ChannelID corresponds to the JSON schema field "channel_id".
@@ -148,6 +531,54 @@ type ChatSubject struct {
 
 	// ThreadID corresponds to the JSON schema field "thread_id".
 	ThreadID string `json:"thread_id"`
+}
+
+// The chat event a chat workflow run answers, in its source thread.
+type ChatSubjectJson struct {
+	// ChannelID corresponds to the JSON schema field "channel_id".
+	ChannelID string `json:"channel_id"`
+
+	// EventID corresponds to the JSON schema field "event_id".
+	EventID string `json:"event_id"`
+
+	// SelfUserID corresponds to the JSON schema field "self_user_id".
+	SelfUserID string `json:"self_user_id"`
+
+	// Service corresponds to the JSON schema field "service".
+	Service string `json:"service"`
+
+	// ThreadID corresponds to the JSON schema field "thread_id".
+	ThreadID string `json:"thread_id"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ChatSubjectJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["channel_id"]; raw != nil && !ok {
+		return fmt.Errorf("field channel_id in ChatSubjectJson: required")
+	}
+	if _, ok := raw["event_id"]; raw != nil && !ok {
+		return fmt.Errorf("field event_id in ChatSubjectJson: required")
+	}
+	if _, ok := raw["self_user_id"]; raw != nil && !ok {
+		return fmt.Errorf("field self_user_id in ChatSubjectJson: required")
+	}
+	if _, ok := raw["service"]; raw != nil && !ok {
+		return fmt.Errorf("field service in ChatSubjectJson: required")
+	}
+	if _, ok := raw["thread_id"]; raw != nil && !ok {
+		return fmt.Errorf("field thread_id in ChatSubjectJson: required")
+	}
+	type Plain ChatSubjectJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ChatSubjectJson(plain)
+	return nil
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -177,6 +608,63 @@ func (j *ChatSubject) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = ChatSubject(plain)
+	return nil
+}
+
+// Everything the chat workflow needs to run one AI CLI turn: the payload
+// of a chat workflow's invocation, whose work is the turn's “subject“.
+type ChatTurnJson struct {
+	// Attempt corresponds to the JSON schema field "attempt".
+	Attempt int `json:"attempt"`
+
+	// ContextCursor corresponds to the JSON schema field "context_cursor".
+	ContextCursor string `json:"context_cursor"`
+
+	// Effort corresponds to the JSON schema field "effort".
+	Effort string `json:"effort"`
+
+	// MessageID corresponds to the JSON schema field "message_id".
+	MessageID string `json:"message_id"`
+
+	// Prompt corresponds to the JSON schema field "prompt".
+	Prompt ChatTurnJsonPrompt `json:"prompt"`
+
+	// Subject corresponds to the JSON schema field "subject".
+	Subject ChatSubject `json:"subject"`
+}
+
+type ChatTurnJsonPrompt map[string]jsontext.Value
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ChatTurnJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["attempt"]; raw != nil && !ok {
+		return fmt.Errorf("field attempt in ChatTurnJson: required")
+	}
+	if _, ok := raw["context_cursor"]; raw != nil && !ok {
+		return fmt.Errorf("field context_cursor in ChatTurnJson: required")
+	}
+	if _, ok := raw["message_id"]; raw != nil && !ok {
+		return fmt.Errorf("field message_id in ChatTurnJson: required")
+	}
+	if _, ok := raw["prompt"]; raw != nil && !ok {
+		return fmt.Errorf("field prompt in ChatTurnJson: required")
+	}
+	if _, ok := raw["subject"]; raw != nil && !ok {
+		return fmt.Errorf("field subject in ChatTurnJson: required")
+	}
+	type Plain ChatTurnJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["effort"]; !ok || v == nil {
+		plain.Effort = ""
+	}
+	*j = ChatTurnJson(plain)
 	return nil
 }
 
@@ -306,6 +794,72 @@ func (j *CommandAccessInspectsElem) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// What a command declares about the access of its AI CLI turns.
+//
+// Mirrors the “read_only“ / “inspects“ metadata. A command declares it
+// and every turn of its run is held to it: a read-only command's turns can
+// change nothing, which is what lets the run take no execution lease and no
+// manual-command reservation. “inspects“ is independent of that: what a
+// command needs to read is its work's business.
+type CommandAccessJson struct {
+	// Inspects corresponds to the JSON schema field "inspects".
+	Inspects []CommandAccessJsonInspectsElem `json:"inspects"`
+
+	// ReadOnly corresponds to the JSON schema field "read_only".
+	ReadOnly bool `json:"read_only"`
+}
+
+type CommandAccessJsonInspectsElem string
+
+const CommandAccessJsonInspectsElemConfig CommandAccessJsonInspectsElem = "config"
+const CommandAccessJsonInspectsElemDiagnostics CommandAccessJsonInspectsElem = "diagnostics"
+
+var enumValues_CommandAccessJsonInspectsElem = []interface{}{
+	"diagnostics",
+	"config",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CommandAccessJsonInspectsElem) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_CommandAccessJsonInspectsElem {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_CommandAccessJsonInspectsElem, v)
+	}
+	*j = CommandAccessJsonInspectsElem(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CommandAccessJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	type Plain CommandAccessJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["inspects"]; !ok || v == nil {
+		plain.Inspects = []CommandAccessJsonInspectsElem{}
+	}
+	if v, ok := raw["read_only"]; !ok || v == nil {
+		plain.ReadOnly = false
+	}
+	*j = CommandAccessJson(plain)
+	return nil
+}
+
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *CommandAccess) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
@@ -324,6 +878,184 @@ func (j *CommandAccess) UnmarshalJSON(value []byte) error {
 		plain.ReadOnly = false
 	}
 	*j = CommandAccess(plain)
+	return nil
+}
+
+// One command source creation or update proposed by the assistant.
+type CommandAuthoringChange struct {
+	// Command corresponds to the JSON schema field "command".
+	Command string `json:"command"`
+
+	// Content corresponds to the JSON schema field "content".
+	Content string `json:"content"`
+
+	// Format corresponds to the JSON schema field "format".
+	Format CommandAuthoringChangeFormat `json:"format"`
+
+	// Operation corresponds to the JSON schema field "operation".
+	Operation CommandAuthoringChangeOperation `json:"operation"`
+}
+
+type CommandAuthoringChangeFormat string
+
+const CommandAuthoringChangeFormatMarkdown CommandAuthoringChangeFormat = "markdown"
+const CommandAuthoringChangeFormatPython CommandAuthoringChangeFormat = "python"
+const CommandAuthoringChangeFormatShell CommandAuthoringChangeFormat = "shell"
+const CommandAuthoringChangeFormatYaml CommandAuthoringChangeFormat = "yaml"
+
+var enumValues_CommandAuthoringChangeFormat = []interface{}{
+	"markdown",
+	"python",
+	"shell",
+	"yaml",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CommandAuthoringChangeFormat) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_CommandAuthoringChangeFormat {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_CommandAuthoringChangeFormat, v)
+	}
+	*j = CommandAuthoringChangeFormat(v)
+	return nil
+}
+
+type CommandAuthoringChangeOperation string
+
+const CommandAuthoringChangeOperationCreate CommandAuthoringChangeOperation = "create"
+const CommandAuthoringChangeOperationUpdate CommandAuthoringChangeOperation = "update"
+
+var enumValues_CommandAuthoringChangeOperation = []interface{}{
+	"create",
+	"update",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CommandAuthoringChangeOperation) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_CommandAuthoringChangeOperation {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_CommandAuthoringChangeOperation, v)
+	}
+	*j = CommandAuthoringChangeOperation(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CommandAuthoringChange) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["command"]; raw != nil && !ok {
+		return fmt.Errorf("field command in CommandAuthoringChange: required")
+	}
+	if _, ok := raw["content"]; raw != nil && !ok {
+		return fmt.Errorf("field content in CommandAuthoringChange: required")
+	}
+	if _, ok := raw["format"]; raw != nil && !ok {
+		return fmt.Errorf("field format in CommandAuthoringChange: required")
+	}
+	if _, ok := raw["operation"]; raw != nil && !ok {
+		return fmt.Errorf("field operation in CommandAuthoringChange: required")
+	}
+	type Plain CommandAuthoringChange
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Command)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "command", 1)
+	}
+	if utf8.RuneCountInString(string(plain.Content)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "content", 1)
+	}
+	*j = CommandAuthoringChange(plain)
+	return nil
+}
+
+// One answer or explicit multi-command change proposal.
+type CommandAuthoringResultJson struct {
+	// Action corresponds to the JSON schema field "action".
+	Action CommandAuthoringResultJsonAction `json:"action"`
+
+	// Changes corresponds to the JSON schema field "changes".
+	Changes []CommandAuthoringChange `json:"changes"`
+
+	// Message corresponds to the JSON schema field "message".
+	Message string `json:"message"`
+}
+
+type CommandAuthoringResultJsonAction string
+
+const CommandAuthoringResultJsonActionAnswer CommandAuthoringResultJsonAction = "answer"
+const CommandAuthoringResultJsonActionProposeChanges CommandAuthoringResultJsonAction = "propose_changes"
+
+var enumValues_CommandAuthoringResultJsonAction = []interface{}{
+	"answer",
+	"propose_changes",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CommandAuthoringResultJsonAction) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_CommandAuthoringResultJsonAction {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_CommandAuthoringResultJsonAction, v)
+	}
+	*j = CommandAuthoringResultJsonAction(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CommandAuthoringResultJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["action"]; raw != nil && !ok {
+		return fmt.Errorf("field action in CommandAuthoringResultJson: required")
+	}
+	if _, ok := raw["message"]; raw != nil && !ok {
+		return fmt.Errorf("field message in CommandAuthoringResultJson: required")
+	}
+	type Plain CommandAuthoringResultJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if len(plain.Changes) > 10 {
+		return fmt.Errorf("field %s length: must be <= %d", "changes", 10)
+	}
+	*j = CommandAuthoringResultJson(plain)
 	return nil
 }
 
@@ -428,9 +1160,9 @@ type CommandFailure struct {
 	Type string `json:"type"`
 }
 
-type CommandFailureCliAgentResult map[string]json.RawMessage
+type CommandFailureCliAgentResult map[string]jsontext.Value
 
-type CommandFailureCliAgentResult_0 map[string]json.RawMessage
+type CommandFailureCliAgentResult_0 map[string]jsontext.Value
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *CommandFailureCliAgentResult_0) UnmarshalJSON(value []byte) error {
@@ -440,6 +1172,86 @@ func (j *CommandFailureCliAgentResult_0) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = CommandFailureCliAgentResult_0(plain)
+	return nil
+}
+
+// How the command failed: “command“ for a command's own failure (a
+// “CommandError“), and the AI CLI tool's failure the error came from, if
+// any, as the tool reported it (“cli_agent“, “message“ and “result“).
+type CommandFailureJson struct {
+	// CliAgent corresponds to the JSON schema field "cli_agent".
+	CliAgent string `json:"cli_agent"`
+
+	// CliAgentMessage corresponds to the JSON schema field "cli_agent_message".
+	CliAgentMessage string `json:"cli_agent_message"`
+
+	// CliAgentResult corresponds to the JSON schema field "cli_agent_result".
+	CliAgentResult *CommandFailureJsonCliAgentResult `json:"cli_agent_result"`
+
+	// Command corresponds to the JSON schema field "command".
+	Command bool `json:"command"`
+
+	// InferenceCategory corresponds to the JSON schema field "inference_category".
+	InferenceCategory string `json:"inference_category"`
+
+	// InferenceErrorType corresponds to the JSON schema field "inference_error_type".
+	InferenceErrorType string `json:"inference_error_type"`
+
+	// Message corresponds to the JSON schema field "message".
+	Message string `json:"message"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type string `json:"type"`
+}
+
+type CommandFailureJsonCliAgentResult map[string]jsontext.Value
+
+type CommandFailureJsonCliAgentResult_0 map[string]jsontext.Value
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CommandFailureJsonCliAgentResult_0) UnmarshalJSON(value []byte) error {
+	type Plain CommandFailureJsonCliAgentResult_0
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = CommandFailureJsonCliAgentResult_0(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CommandFailureJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["command"]; raw != nil && !ok {
+		return fmt.Errorf("field command in CommandFailureJson: required")
+	}
+	if _, ok := raw["message"]; raw != nil && !ok {
+		return fmt.Errorf("field message in CommandFailureJson: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in CommandFailureJson: required")
+	}
+	type Plain CommandFailureJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["cli_agent"]; !ok || v == nil {
+		plain.CliAgent = ""
+	}
+	if v, ok := raw["cli_agent_message"]; !ok || v == nil {
+		plain.CliAgentMessage = ""
+	}
+	if v, ok := raw["inference_category"]; !ok || v == nil {
+		plain.InferenceCategory = ""
+	}
+	if v, ok := raw["inference_error_type"]; !ok || v == nil {
+		plain.InferenceErrorType = ""
+	}
+	*j = CommandFailureJson(plain)
 	return nil
 }
 
@@ -485,7 +1297,7 @@ type CommandReplyJson struct {
 	Failure *CommandReplyJsonFailure `json:"failure"`
 
 	// Result corresponds to the JSON schema field "result".
-	Result json.RawMessage `json:"result"`
+	Result jsontext.Value `json:"result"`
 
 	// TextOutput corresponds to the JSON schema field "text_output".
 	TextOutput string `json:"text_output"`
@@ -520,7 +1332,7 @@ type CommandReplyJsonFailure struct {
 	Type string `json:"type"`
 }
 
-type CommandReplyJsonFailureCliAgentResult map[string]json.RawMessage
+type CommandReplyJsonFailureCliAgentResult map[string]jsontext.Value
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *CommandReplyJsonFailure) UnmarshalJSON(value []byte) error {
@@ -772,6 +1584,47 @@ type ConversationKey struct {
 	WorkKind string `json:"work_kind"`
 }
 
+type ConversationKeyJson struct {
+	// Adapter corresponds to the JSON schema field "adapter".
+	Adapter string `json:"adapter"`
+
+	// PersonID corresponds to the JSON schema field "person_id".
+	PersonID string `json:"person_id"`
+
+	// WorkIdentity corresponds to the JSON schema field "work_identity".
+	WorkIdentity string `json:"work_identity"`
+
+	// WorkKind corresponds to the JSON schema field "work_kind".
+	WorkKind string `json:"work_kind"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ConversationKeyJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["adapter"]; raw != nil && !ok {
+		return fmt.Errorf("field adapter in ConversationKeyJson: required")
+	}
+	if _, ok := raw["person_id"]; raw != nil && !ok {
+		return fmt.Errorf("field person_id in ConversationKeyJson: required")
+	}
+	if _, ok := raw["work_identity"]; raw != nil && !ok {
+		return fmt.Errorf("field work_identity in ConversationKeyJson: required")
+	}
+	if _, ok := raw["work_kind"]; raw != nil && !ok {
+		return fmt.Errorf("field work_kind in ConversationKeyJson: required")
+	}
+	type Plain ConversationKeyJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ConversationKeyJson(plain)
+	return nil
+}
+
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *ConversationKey) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
@@ -799,6 +1652,316 @@ func (j *ConversationKey) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type ConversationRecord struct {
+	// ContextCursor corresponds to the JSON schema field "context_cursor".
+	ContextCursor string `json:"context_cursor"`
+
+	// ContextSizeTokens corresponds to the JSON schema field "context_size_tokens".
+	ContextSizeTokens int `json:"context_size_tokens"`
+
+	// ContextUsedTokens corresponds to the JSON schema field "context_used_tokens".
+	ContextUsedTokens int `json:"context_used_tokens"`
+
+	// CreatedAt corresponds to the JSON schema field "created_at".
+	CreatedAt string `json:"created_at"`
+
+	// EffectiveEffort corresponds to the JSON schema field "effective_effort".
+	EffectiveEffort string `json:"effective_effort"`
+
+	// EffectiveModel corresponds to the JSON schema field "effective_model".
+	EffectiveModel string `json:"effective_model"`
+
+	// Generation corresponds to the JSON schema field "generation".
+	Generation int `json:"generation"`
+
+	// Healthy corresponds to the JSON schema field "healthy".
+	Healthy bool `json:"healthy"`
+
+	// InputTokens corresponds to the JSON schema field "input_tokens".
+	InputTokens int `json:"input_tokens"`
+
+	// Key corresponds to the JSON schema field "key".
+	Key ConversationKey `json:"key"`
+
+	// LastEventID corresponds to the JSON schema field "last_event_id".
+	LastEventID string `json:"last_event_id"`
+
+	// LastRunID corresponds to the JSON schema field "last_run_id".
+	LastRunID string `json:"last_run_id"`
+
+	// Model corresponds to the JSON schema field "model".
+	Model string `json:"model"`
+
+	// OutputTokens corresponds to the JSON schema field "output_tokens".
+	OutputTokens int `json:"output_tokens"`
+
+	// Provider corresponds to the JSON schema field "provider".
+	Provider string `json:"provider"`
+
+	// ProviderSessionID corresponds to the JSON schema field "provider_session_id".
+	ProviderSessionID string `json:"provider_session_id"`
+
+	// ProviderTurnID corresponds to the JSON schema field "provider_turn_id".
+	ProviderTurnID string `json:"provider_turn_id"`
+
+	// RotationReason corresponds to the JSON schema field "rotation_reason".
+	RotationReason string `json:"rotation_reason"`
+
+	// TurnCount corresponds to the JSON schema field "turn_count".
+	TurnCount int `json:"turn_count"`
+
+	// UpdatedAt corresponds to the JSON schema field "updated_at".
+	UpdatedAt string `json:"updated_at"`
+}
+
+type ConversationRecordJson struct {
+	// ContextCursor corresponds to the JSON schema field "context_cursor".
+	ContextCursor string `json:"context_cursor"`
+
+	// ContextSizeTokens corresponds to the JSON schema field "context_size_tokens".
+	ContextSizeTokens int `json:"context_size_tokens"`
+
+	// ContextUsedTokens corresponds to the JSON schema field "context_used_tokens".
+	ContextUsedTokens int `json:"context_used_tokens"`
+
+	// CreatedAt corresponds to the JSON schema field "created_at".
+	CreatedAt string `json:"created_at"`
+
+	// EffectiveEffort corresponds to the JSON schema field "effective_effort".
+	EffectiveEffort string `json:"effective_effort"`
+
+	// EffectiveModel corresponds to the JSON schema field "effective_model".
+	EffectiveModel string `json:"effective_model"`
+
+	// Generation corresponds to the JSON schema field "generation".
+	Generation int `json:"generation"`
+
+	// Healthy corresponds to the JSON schema field "healthy".
+	Healthy bool `json:"healthy"`
+
+	// InputTokens corresponds to the JSON schema field "input_tokens".
+	InputTokens int `json:"input_tokens"`
+
+	// Key corresponds to the JSON schema field "key".
+	Key ConversationKey `json:"key"`
+
+	// LastEventID corresponds to the JSON schema field "last_event_id".
+	LastEventID string `json:"last_event_id"`
+
+	// LastRunID corresponds to the JSON schema field "last_run_id".
+	LastRunID string `json:"last_run_id"`
+
+	// Model corresponds to the JSON schema field "model".
+	Model string `json:"model"`
+
+	// OutputTokens corresponds to the JSON schema field "output_tokens".
+	OutputTokens int `json:"output_tokens"`
+
+	// Provider corresponds to the JSON schema field "provider".
+	Provider string `json:"provider"`
+
+	// ProviderSessionID corresponds to the JSON schema field "provider_session_id".
+	ProviderSessionID string `json:"provider_session_id"`
+
+	// ProviderTurnID corresponds to the JSON schema field "provider_turn_id".
+	ProviderTurnID string `json:"provider_turn_id"`
+
+	// RotationReason corresponds to the JSON schema field "rotation_reason".
+	RotationReason string `json:"rotation_reason"`
+
+	// TurnCount corresponds to the JSON schema field "turn_count".
+	TurnCount int `json:"turn_count"`
+
+	// UpdatedAt corresponds to the JSON schema field "updated_at".
+	UpdatedAt string `json:"updated_at"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ConversationRecordJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["key"]; raw != nil && !ok {
+		return fmt.Errorf("field key in ConversationRecordJson: required")
+	}
+	type Plain ConversationRecordJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["context_cursor"]; !ok || v == nil {
+		plain.ContextCursor = ""
+	}
+	if v, ok := raw["context_size_tokens"]; !ok || v == nil {
+		plain.ContextSizeTokens = 0
+	}
+	if v, ok := raw["context_used_tokens"]; !ok || v == nil {
+		plain.ContextUsedTokens = 0
+	}
+	if v, ok := raw["created_at"]; !ok || v == nil {
+		plain.CreatedAt = ""
+	}
+	if v, ok := raw["effective_effort"]; !ok || v == nil {
+		plain.EffectiveEffort = ""
+	}
+	if v, ok := raw["effective_model"]; !ok || v == nil {
+		plain.EffectiveModel = ""
+	}
+	if v, ok := raw["generation"]; !ok || v == nil {
+		plain.Generation = 0
+	}
+	if v, ok := raw["healthy"]; !ok || v == nil {
+		plain.Healthy = true
+	}
+	if v, ok := raw["input_tokens"]; !ok || v == nil {
+		plain.InputTokens = 0
+	}
+	if v, ok := raw["last_event_id"]; !ok || v == nil {
+		plain.LastEventID = ""
+	}
+	if v, ok := raw["last_run_id"]; !ok || v == nil {
+		plain.LastRunID = ""
+	}
+	if v, ok := raw["model"]; !ok || v == nil {
+		plain.Model = ""
+	}
+	if v, ok := raw["output_tokens"]; !ok || v == nil {
+		plain.OutputTokens = 0
+	}
+	if v, ok := raw["provider"]; !ok || v == nil {
+		plain.Provider = ""
+	}
+	if v, ok := raw["provider_session_id"]; !ok || v == nil {
+		plain.ProviderSessionID = ""
+	}
+	if v, ok := raw["provider_turn_id"]; !ok || v == nil {
+		plain.ProviderTurnID = ""
+	}
+	if v, ok := raw["rotation_reason"]; !ok || v == nil {
+		plain.RotationReason = ""
+	}
+	if v, ok := raw["turn_count"]; !ok || v == nil {
+		plain.TurnCount = 0
+	}
+	if v, ok := raw["updated_at"]; !ok || v == nil {
+		plain.UpdatedAt = ""
+	}
+	*j = ConversationRecordJson(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ConversationRecord) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["key"]; raw != nil && !ok {
+		return fmt.Errorf("field key in ConversationRecord: required")
+	}
+	type Plain ConversationRecord
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["context_cursor"]; !ok || v == nil {
+		plain.ContextCursor = ""
+	}
+	if v, ok := raw["context_size_tokens"]; !ok || v == nil {
+		plain.ContextSizeTokens = 0
+	}
+	if v, ok := raw["context_used_tokens"]; !ok || v == nil {
+		plain.ContextUsedTokens = 0
+	}
+	if v, ok := raw["created_at"]; !ok || v == nil {
+		plain.CreatedAt = ""
+	}
+	if v, ok := raw["effective_effort"]; !ok || v == nil {
+		plain.EffectiveEffort = ""
+	}
+	if v, ok := raw["effective_model"]; !ok || v == nil {
+		plain.EffectiveModel = ""
+	}
+	if v, ok := raw["generation"]; !ok || v == nil {
+		plain.Generation = 0
+	}
+	if v, ok := raw["healthy"]; !ok || v == nil {
+		plain.Healthy = true
+	}
+	if v, ok := raw["input_tokens"]; !ok || v == nil {
+		plain.InputTokens = 0
+	}
+	if v, ok := raw["last_event_id"]; !ok || v == nil {
+		plain.LastEventID = ""
+	}
+	if v, ok := raw["last_run_id"]; !ok || v == nil {
+		plain.LastRunID = ""
+	}
+	if v, ok := raw["model"]; !ok || v == nil {
+		plain.Model = ""
+	}
+	if v, ok := raw["output_tokens"]; !ok || v == nil {
+		plain.OutputTokens = 0
+	}
+	if v, ok := raw["provider"]; !ok || v == nil {
+		plain.Provider = ""
+	}
+	if v, ok := raw["provider_session_id"]; !ok || v == nil {
+		plain.ProviderSessionID = ""
+	}
+	if v, ok := raw["provider_turn_id"]; !ok || v == nil {
+		plain.ProviderTurnID = ""
+	}
+	if v, ok := raw["rotation_reason"]; !ok || v == nil {
+		plain.RotationReason = ""
+	}
+	if v, ok := raw["turn_count"]; !ok || v == nil {
+		plain.TurnCount = 0
+	}
+	if v, ok := raw["updated_at"]; !ok || v == nil {
+		plain.UpdatedAt = ""
+	}
+	*j = ConversationRecord(plain)
+	return nil
+}
+
+// A regular file copied: its path relative to the copy, and its state.
+type CopiedFileJson struct {
+	// Executable corresponds to the JSON schema field "executable".
+	Executable bool `json:"executable"`
+
+	// Path corresponds to the JSON schema field "path".
+	Path string `json:"path"`
+
+	// Sha256 corresponds to the JSON schema field "sha256".
+	Sha256 string `json:"sha256"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CopiedFileJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["executable"]; raw != nil && !ok {
+		return fmt.Errorf("field executable in CopiedFileJson: required")
+	}
+	if _, ok := raw["path"]; raw != nil && !ok {
+		return fmt.Errorf("field path in CopiedFileJson: required")
+	}
+	if _, ok := raw["sha256"]; raw != nil && !ok {
+		return fmt.Errorf("field sha256 in CopiedFileJson: required")
+	}
+	type Plain CopiedFileJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = CopiedFileJson(plain)
+	return nil
+}
+
 // What a turn proved of its tool's login on this device.
 type CredentialEntry struct {
 	// Failed corresponds to the JSON schema field "failed".
@@ -814,6 +1977,88 @@ type CredentialEntry struct {
 	Type string `json:"type"`
 }
 
+// What a turn proved of its tool's login on this device.
+type CredentialEntryJson struct {
+	// Failed corresponds to the JSON schema field "failed".
+	Failed bool `json:"failed"`
+
+	// Span corresponds to the JSON schema field "span".
+	Span *CredentialEntryJsonSpan `json:"span"`
+
+	// Tool corresponds to the JSON schema field "tool".
+	Tool string `json:"tool"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type string `json:"type"`
+}
+
+type CredentialEntryJsonSpan struct {
+	// CallID corresponds to the JSON schema field "call_id".
+	CallID string `json:"call_id"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name string `json:"name"`
+
+	// ParentID corresponds to the JSON schema field "parent_id".
+	ParentID jsontext.Value `json:"parent_id"`
+
+	// SpanID corresponds to the JSON schema field "span_id".
+	SpanID string `json:"span_id"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CredentialEntryJsonSpan) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	var credentialEntryJsonSpan_0 CredentialEntryJsonSpan_0
+	var errs []error
+	if err := credentialEntryJsonSpan_0.UnmarshalJSON(value); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) == 1 {
+		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
+	}
+	type Plain CredentialEntryJsonSpan
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = CredentialEntryJsonSpan(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *CredentialEntryJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["failed"]; raw != nil && !ok {
+		return fmt.Errorf("field failed in CredentialEntryJson: required")
+	}
+	if _, ok := raw["span"]; raw != nil && !ok {
+		return fmt.Errorf("field span in CredentialEntryJson: required")
+	}
+	if _, ok := raw["tool"]; raw != nil && !ok {
+		return fmt.Errorf("field tool in CredentialEntryJson: required")
+	}
+	type Plain CredentialEntryJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["type"]; !ok || v == nil {
+		plain.Type = "credential"
+	}
+	if plain.Type != "credential" {
+		return fmt.Errorf("field %s: must be equal to %s", "type", "credential")
+	}
+	*j = CredentialEntryJson(plain)
+	return nil
+}
+
 type CredentialEntrySpan struct {
 	// CallID corresponds to the JSON schema field "call_id".
 	CallID string `json:"call_id"`
@@ -822,7 +2067,7 @@ type CredentialEntrySpan struct {
 	Name string `json:"name"`
 
 	// ParentID corresponds to the JSON schema field "parent_id".
-	ParentID json.RawMessage `json:"parent_id"`
+	ParentID jsontext.Value `json:"parent_id"`
 
 	// SpanID corresponds to the JSON schema field "span_id".
 	SpanID string `json:"span_id"`
@@ -884,6 +2129,147 @@ func (j *CredentialEntry) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type DecisionEvaluatedArgumentsJson struct {
+	// Payload corresponds to the JSON schema field "payload".
+	Payload DecisionEvaluatedPayload `json:"payload"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DecisionEvaluatedArgumentsJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["payload"]; raw != nil && !ok {
+		return fmt.Errorf("field payload in DecisionEvaluatedArgumentsJson: required")
+	}
+	type Plain DecisionEvaluatedArgumentsJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = DecisionEvaluatedArgumentsJson(plain)
+	return nil
+}
+
+type DecisionEvaluatedPayload struct {
+	// Brain corresponds to the JSON schema field "brain".
+	Brain string `json:"brain"`
+
+	// DurationMs corresponds to the JSON schema field "duration_ms".
+	DurationMs float64 `json:"duration_ms"`
+
+	// Error corresponds to the JSON schema field "error".
+	Error jsontext.Value `json:"error"`
+
+	// EvaluationID corresponds to the JSON schema field "evaluation_id".
+	EvaluationID string `json:"evaluation_id"`
+
+	// Model corresponds to the JSON schema field "model".
+	Model string `json:"model"`
+
+	// Reason corresponds to the JSON schema field "reason".
+	Reason string `json:"reason"`
+
+	// ResponseEffort corresponds to the JSON schema field "response_effort".
+	ResponseEffort jsontext.Value `json:"response_effort"`
+
+	// Route corresponds to the JSON schema field "route".
+	Route string `json:"route"`
+}
+
+type DecisionEvaluatedPayloadError_0 *string
+
+type DecisionEvaluatedPayloadResponseEffort_0 *string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DecisionEvaluatedPayload) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["brain"]; raw != nil && !ok {
+		return fmt.Errorf("field brain in DecisionEvaluatedPayload: required")
+	}
+	if _, ok := raw["duration_ms"]; raw != nil && !ok {
+		return fmt.Errorf("field duration_ms in DecisionEvaluatedPayload: required")
+	}
+	if _, ok := raw["error"]; raw != nil && !ok {
+		return fmt.Errorf("field error in DecisionEvaluatedPayload: required")
+	}
+	if _, ok := raw["evaluation_id"]; raw != nil && !ok {
+		return fmt.Errorf("field evaluation_id in DecisionEvaluatedPayload: required")
+	}
+	if _, ok := raw["model"]; raw != nil && !ok {
+		return fmt.Errorf("field model in DecisionEvaluatedPayload: required")
+	}
+	if _, ok := raw["reason"]; raw != nil && !ok {
+		return fmt.Errorf("field reason in DecisionEvaluatedPayload: required")
+	}
+	if _, ok := raw["response_effort"]; raw != nil && !ok {
+		return fmt.Errorf("field response_effort in DecisionEvaluatedPayload: required")
+	}
+	if _, ok := raw["route"]; raw != nil && !ok {
+		return fmt.Errorf("field route in DecisionEvaluatedPayload: required")
+	}
+	type Plain DecisionEvaluatedPayload
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = DecisionEvaluatedPayload(plain)
+	return nil
+}
+
+type DecisionEvaluatedResultJson jsontext.Value
+
+type EndTurnArgumentsJson struct {
+	// TurnGrant corresponds to the JSON schema field "turn_grant".
+	TurnGrant string `json:"turn_grant"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *EndTurnArgumentsJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["turn_grant"]; raw != nil && !ok {
+		return fmt.Errorf("field turn_grant in EndTurnArgumentsJson: required")
+	}
+	type Plain EndTurnArgumentsJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = EndTurnArgumentsJson(plain)
+	return nil
+}
+
+// Why a turn's borrowed login could not be used, or an empty reason.
+type EndTurnResultJson struct {
+	// Refusal corresponds to the JSON schema field "refusal".
+	Refusal string `json:"refusal"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *EndTurnResultJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["refusal"]; raw != nil && !ok {
+		return fmt.Errorf("field refusal in EndTurnResultJson: required")
+	}
+	type Plain EndTurnResultJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = EndTurnResultJson(plain)
+	return nil
+}
+
 // A turn's event, of the conversation it belongs to.
 type EventEntry struct {
 	// ContextCursor corresponds to the JSON schema field "context_cursor".
@@ -905,6 +2291,100 @@ type EventEntry struct {
 	Type string `json:"type"`
 }
 
+// A turn's event, of the conversation it belongs to.
+type EventEntryJson struct {
+	// ContextCursor corresponds to the JSON schema field "context_cursor".
+	ContextCursor string `json:"context_cursor"`
+
+	// Conversation corresponds to the JSON schema field "conversation".
+	Conversation ConversationKey `json:"conversation"`
+
+	// Event corresponds to the JSON schema field "event".
+	Event AgentEvent `json:"event"`
+
+	// Generation corresponds to the JSON schema field "generation".
+	Generation int `json:"generation"`
+
+	// Span corresponds to the JSON schema field "span".
+	Span *EventEntryJsonSpan `json:"span"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type string `json:"type"`
+}
+
+type EventEntryJsonSpan struct {
+	// CallID corresponds to the JSON schema field "call_id".
+	CallID string `json:"call_id"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name string `json:"name"`
+
+	// ParentID corresponds to the JSON schema field "parent_id".
+	ParentID jsontext.Value `json:"parent_id"`
+
+	// SpanID corresponds to the JSON schema field "span_id".
+	SpanID string `json:"span_id"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *EventEntryJsonSpan) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	var eventEntryJsonSpan_0 EventEntryJsonSpan_0
+	var errs []error
+	if err := eventEntryJsonSpan_0.UnmarshalJSON(value); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) == 1 {
+		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
+	}
+	type Plain EventEntryJsonSpan
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = EventEntryJsonSpan(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *EventEntryJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["conversation"]; raw != nil && !ok {
+		return fmt.Errorf("field conversation in EventEntryJson: required")
+	}
+	if _, ok := raw["event"]; raw != nil && !ok {
+		return fmt.Errorf("field event in EventEntryJson: required")
+	}
+	if _, ok := raw["generation"]; raw != nil && !ok {
+		return fmt.Errorf("field generation in EventEntryJson: required")
+	}
+	if _, ok := raw["span"]; raw != nil && !ok {
+		return fmt.Errorf("field span in EventEntryJson: required")
+	}
+	type Plain EventEntryJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["context_cursor"]; !ok || v == nil {
+		plain.ContextCursor = ""
+	}
+	if v, ok := raw["type"]; !ok || v == nil {
+		plain.Type = "event"
+	}
+	if plain.Type != "event" {
+		return fmt.Errorf("field %s: must be equal to %s", "type", "event")
+	}
+	*j = EventEntryJson(plain)
+	return nil
+}
+
 type EventEntrySpan struct {
 	// CallID corresponds to the JSON schema field "call_id".
 	CallID string `json:"call_id"`
@@ -913,7 +2393,7 @@ type EventEntrySpan struct {
 	Name string `json:"name"`
 
 	// ParentID corresponds to the JSON schema field "parent_id".
-	ParentID json.RawMessage `json:"parent_id"`
+	ParentID jsontext.Value `json:"parent_id"`
 
 	// SpanID corresponds to the JSON schema field "span_id".
 	SpanID string `json:"span_id"`
@@ -993,7 +2473,9 @@ type Evidence struct {
 	Type string `json:"type"`
 }
 
-type EvidencePayload map[string]json.RawMessage
+type EvidenceArgumentsJson map[string]jsontext.Value
+
+type EvidencePayload map[string]jsontext.Value
 
 type EvidenceResultJson []Evidence
 
@@ -1137,7 +2619,129 @@ func (j *IoEntryIoType) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-type IoEntryPayload map[string]json.RawMessage
+// A turn's request or response, the stderr of a response whole.
+type IoEntryJson struct {
+	// IoType corresponds to the JSON schema field "io_type".
+	IoType IoEntryJsonIoType `json:"io_type"`
+
+	// Payload corresponds to the JSON schema field "payload".
+	Payload IoEntryJsonPayload `json:"payload"`
+
+	// Span corresponds to the JSON schema field "span".
+	Span *IoEntryJsonSpan `json:"span"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type string `json:"type"`
+}
+
+type IoEntryJsonIoType string
+
+const IoEntryJsonIoTypeCliAgentRequest IoEntryJsonIoType = "cli_agent.request"
+const IoEntryJsonIoTypeCliAgentResponse IoEntryJsonIoType = "cli_agent.response"
+const IoEntryJsonIoTypeJevRequest IoEntryJsonIoType = "jev.request"
+const IoEntryJsonIoTypeJevResponse IoEntryJsonIoType = "jev.response"
+const IoEntryJsonIoTypeLlmRequest IoEntryJsonIoType = "llm.request"
+const IoEntryJsonIoTypeLlmResponse IoEntryJsonIoType = "llm.response"
+
+var enumValues_IoEntryJsonIoType = []interface{}{
+	"cli_agent.request",
+	"cli_agent.response",
+	"llm.request",
+	"llm.response",
+	"jev.request",
+	"jev.response",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *IoEntryJsonIoType) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_IoEntryJsonIoType {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_IoEntryJsonIoType, v)
+	}
+	*j = IoEntryJsonIoType(v)
+	return nil
+}
+
+type IoEntryJsonPayload map[string]jsontext.Value
+
+type IoEntryJsonSpan struct {
+	// CallID corresponds to the JSON schema field "call_id".
+	CallID string `json:"call_id"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name string `json:"name"`
+
+	// ParentID corresponds to the JSON schema field "parent_id".
+	ParentID jsontext.Value `json:"parent_id"`
+
+	// SpanID corresponds to the JSON schema field "span_id".
+	SpanID string `json:"span_id"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *IoEntryJsonSpan) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	var ioEntryJsonSpan_0 IoEntryJsonSpan_0
+	var errs []error
+	if err := ioEntryJsonSpan_0.UnmarshalJSON(value); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) == 1 {
+		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
+	}
+	type Plain IoEntryJsonSpan
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = IoEntryJsonSpan(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *IoEntryJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["io_type"]; raw != nil && !ok {
+		return fmt.Errorf("field io_type in IoEntryJson: required")
+	}
+	if _, ok := raw["payload"]; raw != nil && !ok {
+		return fmt.Errorf("field payload in IoEntryJson: required")
+	}
+	if _, ok := raw["span"]; raw != nil && !ok {
+		return fmt.Errorf("field span in IoEntryJson: required")
+	}
+	type Plain IoEntryJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["type"]; !ok || v == nil {
+		plain.Type = "io"
+	}
+	if plain.Type != "io" {
+		return fmt.Errorf("field %s: must be equal to %s", "type", "io")
+	}
+	*j = IoEntryJson(plain)
+	return nil
+}
+
+type IoEntryPayload map[string]jsontext.Value
 
 type IoEntrySpan struct {
 	// CallID corresponds to the JSON schema field "call_id".
@@ -1147,7 +2751,7 @@ type IoEntrySpan struct {
 	Name string `json:"name"`
 
 	// ParentID corresponds to the JSON schema field "parent_id".
-	ParentID json.RawMessage `json:"parent_id"`
+	ParentID jsontext.Value `json:"parent_id"`
 
 	// SpanID corresponds to the JSON schema field "span_id".
 	SpanID string `json:"span_id"`
@@ -1209,6 +2813,600 @@ func (j *IoEntry) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type MarkUnhealthyArgumentsJson struct {
+	// Reason corresponds to the JSON schema field "reason".
+	Reason string `json:"reason"`
+
+	// Record corresponds to the JSON schema field "record".
+	Record ConversationRecord `json:"record"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MarkUnhealthyArgumentsJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["reason"]; raw != nil && !ok {
+		return fmt.Errorf("field reason in MarkUnhealthyArgumentsJson: required")
+	}
+	if _, ok := raw["record"]; raw != nil && !ok {
+		return fmt.Errorf("field record in MarkUnhealthyArgumentsJson: required")
+	}
+	type Plain MarkUnhealthyArgumentsJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = MarkUnhealthyArgumentsJson(plain)
+	return nil
+}
+
+type MarkUnhealthyResultJson struct {
+	// ContextCursor corresponds to the JSON schema field "context_cursor".
+	ContextCursor string `json:"context_cursor"`
+
+	// ContextSizeTokens corresponds to the JSON schema field "context_size_tokens".
+	ContextSizeTokens int `json:"context_size_tokens"`
+
+	// ContextUsedTokens corresponds to the JSON schema field "context_used_tokens".
+	ContextUsedTokens int `json:"context_used_tokens"`
+
+	// CreatedAt corresponds to the JSON schema field "created_at".
+	CreatedAt string `json:"created_at"`
+
+	// EffectiveEffort corresponds to the JSON schema field "effective_effort".
+	EffectiveEffort string `json:"effective_effort"`
+
+	// EffectiveModel corresponds to the JSON schema field "effective_model".
+	EffectiveModel string `json:"effective_model"`
+
+	// Generation corresponds to the JSON schema field "generation".
+	Generation int `json:"generation"`
+
+	// Healthy corresponds to the JSON schema field "healthy".
+	Healthy bool `json:"healthy"`
+
+	// InputTokens corresponds to the JSON schema field "input_tokens".
+	InputTokens int `json:"input_tokens"`
+
+	// Key corresponds to the JSON schema field "key".
+	Key ConversationKey `json:"key"`
+
+	// LastEventID corresponds to the JSON schema field "last_event_id".
+	LastEventID string `json:"last_event_id"`
+
+	// LastRunID corresponds to the JSON schema field "last_run_id".
+	LastRunID string `json:"last_run_id"`
+
+	// Model corresponds to the JSON schema field "model".
+	Model string `json:"model"`
+
+	// OutputTokens corresponds to the JSON schema field "output_tokens".
+	OutputTokens int `json:"output_tokens"`
+
+	// Provider corresponds to the JSON schema field "provider".
+	Provider string `json:"provider"`
+
+	// ProviderSessionID corresponds to the JSON schema field "provider_session_id".
+	ProviderSessionID string `json:"provider_session_id"`
+
+	// ProviderTurnID corresponds to the JSON schema field "provider_turn_id".
+	ProviderTurnID string `json:"provider_turn_id"`
+
+	// RotationReason corresponds to the JSON schema field "rotation_reason".
+	RotationReason string `json:"rotation_reason"`
+
+	// TurnCount corresponds to the JSON schema field "turn_count".
+	TurnCount int `json:"turn_count"`
+
+	// UpdatedAt corresponds to the JSON schema field "updated_at".
+	UpdatedAt string `json:"updated_at"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MarkUnhealthyResultJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["key"]; raw != nil && !ok {
+		return fmt.Errorf("field key in MarkUnhealthyResultJson: required")
+	}
+	type Plain MarkUnhealthyResultJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["context_cursor"]; !ok || v == nil {
+		plain.ContextCursor = ""
+	}
+	if v, ok := raw["context_size_tokens"]; !ok || v == nil {
+		plain.ContextSizeTokens = 0
+	}
+	if v, ok := raw["context_used_tokens"]; !ok || v == nil {
+		plain.ContextUsedTokens = 0
+	}
+	if v, ok := raw["created_at"]; !ok || v == nil {
+		plain.CreatedAt = ""
+	}
+	if v, ok := raw["effective_effort"]; !ok || v == nil {
+		plain.EffectiveEffort = ""
+	}
+	if v, ok := raw["effective_model"]; !ok || v == nil {
+		plain.EffectiveModel = ""
+	}
+	if v, ok := raw["generation"]; !ok || v == nil {
+		plain.Generation = 0
+	}
+	if v, ok := raw["healthy"]; !ok || v == nil {
+		plain.Healthy = true
+	}
+	if v, ok := raw["input_tokens"]; !ok || v == nil {
+		plain.InputTokens = 0
+	}
+	if v, ok := raw["last_event_id"]; !ok || v == nil {
+		plain.LastEventID = ""
+	}
+	if v, ok := raw["last_run_id"]; !ok || v == nil {
+		plain.LastRunID = ""
+	}
+	if v, ok := raw["model"]; !ok || v == nil {
+		plain.Model = ""
+	}
+	if v, ok := raw["output_tokens"]; !ok || v == nil {
+		plain.OutputTokens = 0
+	}
+	if v, ok := raw["provider"]; !ok || v == nil {
+		plain.Provider = ""
+	}
+	if v, ok := raw["provider_session_id"]; !ok || v == nil {
+		plain.ProviderSessionID = ""
+	}
+	if v, ok := raw["provider_turn_id"]; !ok || v == nil {
+		plain.ProviderTurnID = ""
+	}
+	if v, ok := raw["rotation_reason"]; !ok || v == nil {
+		plain.RotationReason = ""
+	}
+	if v, ok := raw["turn_count"]; !ok || v == nil {
+		plain.TurnCount = 0
+	}
+	if v, ok := raw["updated_at"]; !ok || v == nil {
+		plain.UpdatedAt = ""
+	}
+	*j = MarkUnhealthyResultJson(plain)
+	return nil
+}
+
+type MemberArgumentsJson struct {
+	// Arguments corresponds to the JSON schema field "arguments".
+	Arguments []string `json:"arguments"`
+
+	// Stdin corresponds to the JSON schema field "stdin".
+	Stdin string `json:"stdin"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MemberArgumentsJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["arguments"]; raw != nil && !ok {
+		return fmt.Errorf("field arguments in MemberArgumentsJson: required")
+	}
+	type Plain MemberArgumentsJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["stdin"]; !ok || v == nil {
+		plain.Stdin = ""
+	}
+	*j = MemberArgumentsJson(plain)
+	return nil
+}
+
+// The exit code and streams of one member invocation.
+type MemberCommandResultJson struct {
+	// ExitCode corresponds to the JSON schema field "exit_code".
+	ExitCode int `json:"exit_code"`
+
+	// Stderr corresponds to the JSON schema field "stderr".
+	Stderr string `json:"stderr"`
+
+	// Stdout corresponds to the JSON schema field "stdout".
+	Stdout string `json:"stdout"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MemberCommandResultJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["exit_code"]; raw != nil && !ok {
+		return fmt.Errorf("field exit_code in MemberCommandResultJson: required")
+	}
+	if _, ok := raw["stderr"]; raw != nil && !ok {
+		return fmt.Errorf("field stderr in MemberCommandResultJson: required")
+	}
+	if _, ok := raw["stdout"]; raw != nil && !ok {
+		return fmt.Errorf("field stdout in MemberCommandResultJson: required")
+	}
+	type Plain MemberCommandResultJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = MemberCommandResultJson(plain)
+	return nil
+}
+
+// The exit code and streams of one member invocation.
+type MemberResultJson struct {
+	// ExitCode corresponds to the JSON schema field "exit_code".
+	ExitCode int `json:"exit_code"`
+
+	// Stderr corresponds to the JSON schema field "stderr".
+	Stderr string `json:"stderr"`
+
+	// Stdout corresponds to the JSON schema field "stdout".
+	Stdout string `json:"stdout"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MemberResultJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["exit_code"]; raw != nil && !ok {
+		return fmt.Errorf("field exit_code in MemberResultJson: required")
+	}
+	if _, ok := raw["stderr"]; raw != nil && !ok {
+		return fmt.Errorf("field stderr in MemberResultJson: required")
+	}
+	if _, ok := raw["stdout"]; raw != nil && !ok {
+		return fmt.Errorf("field stdout in MemberResultJson: required")
+	}
+	type Plain MemberResultJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = MemberResultJson(plain)
+	return nil
+}
+
+// One bounded page of a resource's items.
+type ReadPageJson struct {
+	// Continuation corresponds to the JSON schema field "continuation".
+	Continuation jsontext.Value `json:"continuation"`
+
+	// Items corresponds to the JSON schema field "items".
+	Items []ReadPageJsonItemsElem `json:"items"`
+}
+
+type ReadPageJsonContinuation_0 *string
+
+type ReadPageJsonItemsElem map[string]jsontext.Value
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ReadPageJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["items"]; raw != nil && !ok {
+		return fmt.Errorf("field items in ReadPageJson: required")
+	}
+	type Plain ReadPageJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ReadPageJson(plain)
+	return nil
+}
+
+type RecordArgumentsJson struct {
+	// Entries corresponds to the JSON schema field "entries".
+	Entries []jsontext.Value `json:"entries"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *RecordArgumentsJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["entries"]; raw != nil && !ok {
+		return fmt.Errorf("field entries in RecordArgumentsJson: required")
+	}
+	type Plain RecordArgumentsJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = RecordArgumentsJson(plain)
+	return nil
+}
+
+type RecordCompletedArgumentsJson struct {
+	// Attempt corresponds to the JSON schema field "attempt".
+	Attempt int `json:"attempt"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *RecordCompletedArgumentsJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["attempt"]; raw != nil && !ok {
+		return fmt.Errorf("field attempt in RecordCompletedArgumentsJson: required")
+	}
+	type Plain RecordCompletedArgumentsJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = RecordCompletedArgumentsJson(plain)
+	return nil
+}
+
+type RecordCompletedResultJson jsontext.Value
+
+type RecordCompletionMissingArgumentsJson struct {
+	// Attempt corresponds to the JSON schema field "attempt".
+	Attempt int `json:"attempt"`
+
+	// Error corresponds to the JSON schema field "error".
+	Error string `json:"error"`
+
+	// MaxAttempts corresponds to the JSON schema field "max_attempts".
+	MaxAttempts int `json:"max_attempts"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *RecordCompletionMissingArgumentsJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["attempt"]; raw != nil && !ok {
+		return fmt.Errorf("field attempt in RecordCompletionMissingArgumentsJson: required")
+	}
+	if _, ok := raw["error"]; raw != nil && !ok {
+		return fmt.Errorf("field error in RecordCompletionMissingArgumentsJson: required")
+	}
+	if _, ok := raw["max_attempts"]; raw != nil && !ok {
+		return fmt.Errorf("field max_attempts in RecordCompletionMissingArgumentsJson: required")
+	}
+	type Plain RecordCompletionMissingArgumentsJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = RecordCompletionMissingArgumentsJson(plain)
+	return nil
+}
+
+type RecordCompletionMissingResultJson jsontext.Value
+
+type RecordResultJson jsontext.Value
+
+type RequireCompletionArgumentsJson map[string]jsontext.Value
+
+type RequireCompletionResultJson jsontext.Value
+
+type RequiredIoArgumentsJson struct {
+	// Payload corresponds to the JSON schema field "payload".
+	Payload RequiredIoArgumentsJsonPayload `json:"payload"`
+
+	// RecordID corresponds to the JSON schema field "record_id".
+	RecordID string `json:"record_id"`
+}
+
+type RequiredIoArgumentsJsonPayload map[string]jsontext.Value
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *RequiredIoArgumentsJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["payload"]; raw != nil && !ok {
+		return fmt.Errorf("field payload in RequiredIoArgumentsJson: required")
+	}
+	if _, ok := raw["record_id"]; raw != nil && !ok {
+		return fmt.Errorf("field record_id in RequiredIoArgumentsJson: required")
+	}
+	type Plain RequiredIoArgumentsJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = RequiredIoArgumentsJson(plain)
+	return nil
+}
+
+type RequiredIoResultJson jsontext.Value
+
+type ResolveArgumentsJson struct {
+	// Key corresponds to the JSON schema field "key".
+	Key ConversationKey `json:"key"`
+
+	// Model corresponds to the JSON schema field "model".
+	Model string `json:"model"`
+
+	// Policy corresponds to the JSON schema field "policy".
+	Policy ResumePolicy `json:"policy"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ResolveArgumentsJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["key"]; raw != nil && !ok {
+		return fmt.Errorf("field key in ResolveArgumentsJson: required")
+	}
+	if _, ok := raw["policy"]; raw != nil && !ok {
+		return fmt.Errorf("field policy in ResolveArgumentsJson: required")
+	}
+	type Plain ResolveArgumentsJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["model"]; !ok || v == nil {
+		plain.Model = ""
+	}
+	*j = ResolveArgumentsJson(plain)
+	return nil
+}
+
+type ResolveResultJson struct {
+	// ContextCursor corresponds to the JSON schema field "context_cursor".
+	ContextCursor string `json:"context_cursor"`
+
+	// ContextSizeTokens corresponds to the JSON schema field "context_size_tokens".
+	ContextSizeTokens int `json:"context_size_tokens"`
+
+	// ContextUsedTokens corresponds to the JSON schema field "context_used_tokens".
+	ContextUsedTokens int `json:"context_used_tokens"`
+
+	// CreatedAt corresponds to the JSON schema field "created_at".
+	CreatedAt string `json:"created_at"`
+
+	// EffectiveEffort corresponds to the JSON schema field "effective_effort".
+	EffectiveEffort string `json:"effective_effort"`
+
+	// EffectiveModel corresponds to the JSON schema field "effective_model".
+	EffectiveModel string `json:"effective_model"`
+
+	// Generation corresponds to the JSON schema field "generation".
+	Generation int `json:"generation"`
+
+	// Healthy corresponds to the JSON schema field "healthy".
+	Healthy bool `json:"healthy"`
+
+	// InputTokens corresponds to the JSON schema field "input_tokens".
+	InputTokens int `json:"input_tokens"`
+
+	// Key corresponds to the JSON schema field "key".
+	Key ConversationKey `json:"key"`
+
+	// LastEventID corresponds to the JSON schema field "last_event_id".
+	LastEventID string `json:"last_event_id"`
+
+	// LastRunID corresponds to the JSON schema field "last_run_id".
+	LastRunID string `json:"last_run_id"`
+
+	// Model corresponds to the JSON schema field "model".
+	Model string `json:"model"`
+
+	// OutputTokens corresponds to the JSON schema field "output_tokens".
+	OutputTokens int `json:"output_tokens"`
+
+	// Provider corresponds to the JSON schema field "provider".
+	Provider string `json:"provider"`
+
+	// ProviderSessionID corresponds to the JSON schema field "provider_session_id".
+	ProviderSessionID string `json:"provider_session_id"`
+
+	// ProviderTurnID corresponds to the JSON schema field "provider_turn_id".
+	ProviderTurnID string `json:"provider_turn_id"`
+
+	// RotationReason corresponds to the JSON schema field "rotation_reason".
+	RotationReason string `json:"rotation_reason"`
+
+	// TurnCount corresponds to the JSON schema field "turn_count".
+	TurnCount int `json:"turn_count"`
+
+	// UpdatedAt corresponds to the JSON schema field "updated_at".
+	UpdatedAt string `json:"updated_at"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ResolveResultJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["key"]; raw != nil && !ok {
+		return fmt.Errorf("field key in ResolveResultJson: required")
+	}
+	type Plain ResolveResultJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["context_cursor"]; !ok || v == nil {
+		plain.ContextCursor = ""
+	}
+	if v, ok := raw["context_size_tokens"]; !ok || v == nil {
+		plain.ContextSizeTokens = 0
+	}
+	if v, ok := raw["context_used_tokens"]; !ok || v == nil {
+		plain.ContextUsedTokens = 0
+	}
+	if v, ok := raw["created_at"]; !ok || v == nil {
+		plain.CreatedAt = ""
+	}
+	if v, ok := raw["effective_effort"]; !ok || v == nil {
+		plain.EffectiveEffort = ""
+	}
+	if v, ok := raw["effective_model"]; !ok || v == nil {
+		plain.EffectiveModel = ""
+	}
+	if v, ok := raw["generation"]; !ok || v == nil {
+		plain.Generation = 0
+	}
+	if v, ok := raw["healthy"]; !ok || v == nil {
+		plain.Healthy = true
+	}
+	if v, ok := raw["input_tokens"]; !ok || v == nil {
+		plain.InputTokens = 0
+	}
+	if v, ok := raw["last_event_id"]; !ok || v == nil {
+		plain.LastEventID = ""
+	}
+	if v, ok := raw["last_run_id"]; !ok || v == nil {
+		plain.LastRunID = ""
+	}
+	if v, ok := raw["model"]; !ok || v == nil {
+		plain.Model = ""
+	}
+	if v, ok := raw["output_tokens"]; !ok || v == nil {
+		plain.OutputTokens = 0
+	}
+	if v, ok := raw["provider"]; !ok || v == nil {
+		plain.Provider = ""
+	}
+	if v, ok := raw["provider_session_id"]; !ok || v == nil {
+		plain.ProviderSessionID = ""
+	}
+	if v, ok := raw["provider_turn_id"]; !ok || v == nil {
+		plain.ProviderTurnID = ""
+	}
+	if v, ok := raw["rotation_reason"]; !ok || v == nil {
+		plain.RotationReason = ""
+	}
+	if v, ok := raw["turn_count"]; !ok || v == nil {
+		plain.TurnCount = 0
+	}
+	if v, ok := raw["updated_at"]; !ok || v == nil {
+		plain.UpdatedAt = ""
+	}
+	*j = ResolveResultJson(plain)
+	return nil
+}
+
 // A brain slot whose settings were resolved once by the host.
 type ResolvedBrain struct {
 	// Definition corresponds to the JSON schema field "definition".
@@ -1221,7 +3419,79 @@ type ResolvedBrain struct {
 	Slot string `json:"slot"`
 }
 
-type ResolvedBrainDefinition map[string]json.RawMessage
+type ResolvedBrainDefinition map[string]jsontext.Value
+
+// A brain slot whose settings were resolved once by the host.
+type ResolvedBrainJson struct {
+	// Definition corresponds to the JSON schema field "definition".
+	Definition ResolvedBrainJsonDefinition `json:"definition"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind ResolvedBrainJsonKind `json:"kind"`
+
+	// Slot corresponds to the JSON schema field "slot".
+	Slot string `json:"slot"`
+}
+
+type ResolvedBrainJsonDefinition map[string]jsontext.Value
+
+type ResolvedBrainJsonKind string
+
+const ResolvedBrainJsonKindAiCli ResolvedBrainJsonKind = "ai_cli"
+const ResolvedBrainJsonKindInvalid ResolvedBrainJsonKind = "invalid"
+const ResolvedBrainJsonKindJev ResolvedBrainJsonKind = "jev"
+const ResolvedBrainJsonKindModel ResolvedBrainJsonKind = "model"
+
+var enumValues_ResolvedBrainJsonKind = []interface{}{
+	"model",
+	"ai_cli",
+	"jev",
+	"invalid",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ResolvedBrainJsonKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ResolvedBrainJsonKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ResolvedBrainJsonKind, v)
+	}
+	*j = ResolvedBrainJsonKind(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ResolvedBrainJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in ResolvedBrainJson: required")
+	}
+	if _, ok := raw["slot"]; raw != nil && !ok {
+		return fmt.Errorf("field slot in ResolvedBrainJson: required")
+	}
+	type Plain ResolvedBrainJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["definition"]; !ok || v == nil {
+		plain.Definition = ResolvedBrainJsonDefinition{}
+	}
+	*j = ResolvedBrainJson(plain)
+	return nil
+}
 
 type ResolvedBrainKind string
 
@@ -1318,9 +3588,9 @@ type ResolvedGuestJsonInferenceKeys map[string]string
 
 type ResolvedGuestJsonInferenceUrls map[string]string
 
-type ResolvedGuestJsonMember map[string]json.RawMessage
+type ResolvedGuestJsonMember map[string]jsontext.Value
 
-type ResolvedGuestJsonProject map[string]json.RawMessage
+type ResolvedGuestJsonProject map[string]jsontext.Value
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *ResolvedGuestJson) UnmarshalJSON(value []byte) error {
@@ -1361,6 +3631,198 @@ func (j *ResolvedGuestJson) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type ResumePolicy string
+
+const ResumePolicyAuto ResumePolicy = "auto"
+const ResumePolicyFresh ResumePolicy = "fresh"
+const ResumePolicyResume ResumePolicy = "resume"
+
+var enumValues_ResumePolicy = []interface{}{
+	"fresh",
+	"resume",
+	"auto",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ResumePolicy) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ResumePolicy {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ResumePolicy, v)
+	}
+	*j = ResumePolicy(v)
+	return nil
+}
+
+type SaveArgumentsJson struct {
+	// Record corresponds to the JSON schema field "record".
+	Record ConversationRecord `json:"record"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SaveArgumentsJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["record"]; raw != nil && !ok {
+		return fmt.Errorf("field record in SaveArgumentsJson: required")
+	}
+	type Plain SaveArgumentsJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = SaveArgumentsJson(plain)
+	return nil
+}
+
+type SaveResultJson struct {
+	// ContextCursor corresponds to the JSON schema field "context_cursor".
+	ContextCursor string `json:"context_cursor"`
+
+	// ContextSizeTokens corresponds to the JSON schema field "context_size_tokens".
+	ContextSizeTokens int `json:"context_size_tokens"`
+
+	// ContextUsedTokens corresponds to the JSON schema field "context_used_tokens".
+	ContextUsedTokens int `json:"context_used_tokens"`
+
+	// CreatedAt corresponds to the JSON schema field "created_at".
+	CreatedAt string `json:"created_at"`
+
+	// EffectiveEffort corresponds to the JSON schema field "effective_effort".
+	EffectiveEffort string `json:"effective_effort"`
+
+	// EffectiveModel corresponds to the JSON schema field "effective_model".
+	EffectiveModel string `json:"effective_model"`
+
+	// Generation corresponds to the JSON schema field "generation".
+	Generation int `json:"generation"`
+
+	// Healthy corresponds to the JSON schema field "healthy".
+	Healthy bool `json:"healthy"`
+
+	// InputTokens corresponds to the JSON schema field "input_tokens".
+	InputTokens int `json:"input_tokens"`
+
+	// Key corresponds to the JSON schema field "key".
+	Key ConversationKey `json:"key"`
+
+	// LastEventID corresponds to the JSON schema field "last_event_id".
+	LastEventID string `json:"last_event_id"`
+
+	// LastRunID corresponds to the JSON schema field "last_run_id".
+	LastRunID string `json:"last_run_id"`
+
+	// Model corresponds to the JSON schema field "model".
+	Model string `json:"model"`
+
+	// OutputTokens corresponds to the JSON schema field "output_tokens".
+	OutputTokens int `json:"output_tokens"`
+
+	// Provider corresponds to the JSON schema field "provider".
+	Provider string `json:"provider"`
+
+	// ProviderSessionID corresponds to the JSON schema field "provider_session_id".
+	ProviderSessionID string `json:"provider_session_id"`
+
+	// ProviderTurnID corresponds to the JSON schema field "provider_turn_id".
+	ProviderTurnID string `json:"provider_turn_id"`
+
+	// RotationReason corresponds to the JSON schema field "rotation_reason".
+	RotationReason string `json:"rotation_reason"`
+
+	// TurnCount corresponds to the JSON schema field "turn_count".
+	TurnCount int `json:"turn_count"`
+
+	// UpdatedAt corresponds to the JSON schema field "updated_at".
+	UpdatedAt string `json:"updated_at"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SaveResultJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["key"]; raw != nil && !ok {
+		return fmt.Errorf("field key in SaveResultJson: required")
+	}
+	type Plain SaveResultJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["context_cursor"]; !ok || v == nil {
+		plain.ContextCursor = ""
+	}
+	if v, ok := raw["context_size_tokens"]; !ok || v == nil {
+		plain.ContextSizeTokens = 0
+	}
+	if v, ok := raw["context_used_tokens"]; !ok || v == nil {
+		plain.ContextUsedTokens = 0
+	}
+	if v, ok := raw["created_at"]; !ok || v == nil {
+		plain.CreatedAt = ""
+	}
+	if v, ok := raw["effective_effort"]; !ok || v == nil {
+		plain.EffectiveEffort = ""
+	}
+	if v, ok := raw["effective_model"]; !ok || v == nil {
+		plain.EffectiveModel = ""
+	}
+	if v, ok := raw["generation"]; !ok || v == nil {
+		plain.Generation = 0
+	}
+	if v, ok := raw["healthy"]; !ok || v == nil {
+		plain.Healthy = true
+	}
+	if v, ok := raw["input_tokens"]; !ok || v == nil {
+		plain.InputTokens = 0
+	}
+	if v, ok := raw["last_event_id"]; !ok || v == nil {
+		plain.LastEventID = ""
+	}
+	if v, ok := raw["last_run_id"]; !ok || v == nil {
+		plain.LastRunID = ""
+	}
+	if v, ok := raw["model"]; !ok || v == nil {
+		plain.Model = ""
+	}
+	if v, ok := raw["output_tokens"]; !ok || v == nil {
+		plain.OutputTokens = 0
+	}
+	if v, ok := raw["provider"]; !ok || v == nil {
+		plain.Provider = ""
+	}
+	if v, ok := raw["provider_session_id"]; !ok || v == nil {
+		plain.ProviderSessionID = ""
+	}
+	if v, ok := raw["provider_turn_id"]; !ok || v == nil {
+		plain.ProviderTurnID = ""
+	}
+	if v, ok := raw["rotation_reason"]; !ok || v == nil {
+		plain.RotationReason = ""
+	}
+	if v, ok := raw["turn_count"]; !ok || v == nil {
+		plain.TurnCount = 0
+	}
+	if v, ok := raw["updated_at"]; !ok || v == nil {
+		plain.UpdatedAt = ""
+	}
+	*j = SaveResultJson(plain)
+	return nil
+}
+
 type SpanContext struct {
 	// CallID corresponds to the JSON schema field "call_id".
 	CallID string `json:"call_id"`
@@ -1369,7 +3831,7 @@ type SpanContext struct {
 	Name string `json:"name"`
 
 	// ParentID corresponds to the JSON schema field "parent_id".
-	ParentID json.RawMessage `json:"parent_id"`
+	ParentID jsontext.Value `json:"parent_id"`
 
 	// SpanID corresponds to the JSON schema field "span_id".
 	SpanID string `json:"span_id"`
@@ -1410,19 +3872,19 @@ func (j *SpanContext) UnmarshalJSON(value []byte) error {
 // bounds it before recording. It is never part of the host's answer.
 type SummaryEntry struct {
 	// DurationMs corresponds to the JSON schema field "duration_ms".
-	DurationMs json.RawMessage `json:"duration_ms"`
+	DurationMs jsontext.Value `json:"duration_ms"`
 
 	// Effort corresponds to the JSON schema field "effort".
 	Effort string `json:"effort"`
 
 	// ErrorCategory corresponds to the JSON schema field "error_category".
-	ErrorCategory json.RawMessage `json:"error_category"`
+	ErrorCategory jsontext.Value `json:"error_category"`
 
 	// ErrorResponse corresponds to the JSON schema field "error_response".
 	ErrorResponse string `json:"error_response"`
 
 	// ErrorStatusCode corresponds to the JSON schema field "error_status_code".
-	ErrorStatusCode json.RawMessage `json:"error_status_code"`
+	ErrorStatusCode jsontext.Value `json:"error_status_code"`
 
 	// Model corresponds to the JSON schema field "model".
 	Model string `json:"model"`
@@ -1487,6 +3949,216 @@ func (j *SummaryEntryErrorCategory_0) UnmarshalJSON(value []byte) error {
 
 type SummaryEntryErrorStatusCode_0 *int
 
+// How a turn's span ended, and what it ran on.
+//
+// Inference failure text travels only to the host, which masks secrets and
+// bounds it before recording. It is never part of the host's answer.
+type SummaryEntryJson struct {
+	// DurationMs corresponds to the JSON schema field "duration_ms".
+	DurationMs jsontext.Value `json:"duration_ms"`
+
+	// Effort corresponds to the JSON schema field "effort".
+	Effort string `json:"effort"`
+
+	// ErrorCategory corresponds to the JSON schema field "error_category".
+	ErrorCategory jsontext.Value `json:"error_category"`
+
+	// ErrorResponse corresponds to the JSON schema field "error_response".
+	ErrorResponse string `json:"error_response"`
+
+	// ErrorStatusCode corresponds to the JSON schema field "error_status_code".
+	ErrorStatusCode jsontext.Value `json:"error_status_code"`
+
+	// Model corresponds to the JSON schema field "model".
+	Model string `json:"model"`
+
+	// ModelSpecified corresponds to the JSON schema field "model_specified".
+	ModelSpecified bool `json:"model_specified"`
+
+	// Slot corresponds to the JSON schema field "slot".
+	Slot string `json:"slot"`
+
+	// Span corresponds to the JSON schema field "span".
+	Span *SummaryEntryJsonSpan `json:"span"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status SummaryEntryJsonStatus `json:"status"`
+
+	// Tool corresponds to the JSON schema field "tool".
+	Tool string `json:"tool"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type string `json:"type"`
+
+	// Usage corresponds to the JSON schema field "usage".
+	Usage *SummaryEntryJsonUsage `json:"usage"`
+}
+
+type SummaryEntryJsonDurationMs_0 *float64
+
+type SummaryEntryJsonErrorCategory_0 string
+
+const SummaryEntryJsonErrorCategory_0_Authentication SummaryEntryJsonErrorCategory_0 = "authentication"
+const SummaryEntryJsonErrorCategory_0_Credit SummaryEntryJsonErrorCategory_0 = "credit"
+const SummaryEntryJsonErrorCategory_0_Other SummaryEntryJsonErrorCategory_0 = "other"
+const SummaryEntryJsonErrorCategory_0_RateLimit SummaryEntryJsonErrorCategory_0 = "rate_limit"
+
+var enumValues_SummaryEntryJsonErrorCategory_0 = []interface{}{
+	"authentication",
+	"credit",
+	"rate_limit",
+	"other",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SummaryEntryJsonErrorCategory_0) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SummaryEntryJsonErrorCategory_0 {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SummaryEntryJsonErrorCategory_0, v)
+	}
+	*j = SummaryEntryJsonErrorCategory_0(v)
+	return nil
+}
+
+type SummaryEntryJsonErrorStatusCode_0 *int
+
+type SummaryEntryJsonSpan struct {
+	// CallID corresponds to the JSON schema field "call_id".
+	CallID string `json:"call_id"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name string `json:"name"`
+
+	// ParentID corresponds to the JSON schema field "parent_id".
+	ParentID jsontext.Value `json:"parent_id"`
+
+	// SpanID corresponds to the JSON schema field "span_id".
+	SpanID string `json:"span_id"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SummaryEntryJsonSpan) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	var summaryEntryJsonSpan_0 SummaryEntryJsonSpan_0
+	var errs []error
+	if err := summaryEntryJsonSpan_0.UnmarshalJSON(value); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) == 1 {
+		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
+	}
+	type Plain SummaryEntryJsonSpan
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = SummaryEntryJsonSpan(plain)
+	return nil
+}
+
+type SummaryEntryJsonStatus string
+
+const SummaryEntryJsonStatusFailed SummaryEntryJsonStatus = "failed"
+const SummaryEntryJsonStatusFinished SummaryEntryJsonStatus = "finished"
+
+var enumValues_SummaryEntryJsonStatus = []interface{}{
+	"finished",
+	"failed",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SummaryEntryJsonStatus) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SummaryEntryJsonStatus {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SummaryEntryJsonStatus, v)
+	}
+	*j = SummaryEntryJsonStatus(v)
+	return nil
+}
+
+type SummaryEntryJsonUsage map[string]int
+
+type SummaryEntryJsonUsage_0 map[string]int
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SummaryEntryJsonUsage_0) UnmarshalJSON(value []byte) error {
+	type Plain SummaryEntryJsonUsage_0
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = SummaryEntryJsonUsage_0(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SummaryEntryJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["model_specified"]; raw != nil && !ok {
+		return fmt.Errorf("field model_specified in SummaryEntryJson: required")
+	}
+	if _, ok := raw["slot"]; raw != nil && !ok {
+		return fmt.Errorf("field slot in SummaryEntryJson: required")
+	}
+	if _, ok := raw["span"]; raw != nil && !ok {
+		return fmt.Errorf("field span in SummaryEntryJson: required")
+	}
+	if _, ok := raw["status"]; raw != nil && !ok {
+		return fmt.Errorf("field status in SummaryEntryJson: required")
+	}
+	if _, ok := raw["tool"]; raw != nil && !ok {
+		return fmt.Errorf("field tool in SummaryEntryJson: required")
+	}
+	type Plain SummaryEntryJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["effort"]; !ok || v == nil {
+		plain.Effort = ""
+	}
+	if v, ok := raw["error_response"]; !ok || v == nil {
+		plain.ErrorResponse = ""
+	}
+	if v, ok := raw["model"]; !ok || v == nil {
+		plain.Model = ""
+	}
+	if v, ok := raw["type"]; !ok || v == nil {
+		plain.Type = "summary"
+	}
+	if plain.Type != "summary" {
+		return fmt.Errorf("field %s: must be equal to %s", "type", "summary")
+	}
+	*j = SummaryEntryJson(plain)
+	return nil
+}
+
 type SummaryEntrySpan struct {
 	// CallID corresponds to the JSON schema field "call_id".
 	CallID string `json:"call_id"`
@@ -1495,7 +4167,7 @@ type SummaryEntrySpan struct {
 	Name string `json:"name"`
 
 	// ParentID corresponds to the JSON schema field "parent_id".
-	ParentID json.RawMessage `json:"parent_id"`
+	ParentID jsontext.Value `json:"parent_id"`
 
 	// SpanID corresponds to the JSON schema field "span_id".
 	SpanID string `json:"span_id"`
@@ -1647,6 +4319,36 @@ func (j *TroubleshootingResultJson) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// Where a download was written, as its reader reports it.
+type UnpackedJson struct {
+	// Destination corresponds to the JSON schema field "destination".
+	Destination string `json:"destination"`
+
+	// Files corresponds to the JSON schema field "files".
+	Files []string `json:"files"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *UnpackedJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["destination"]; raw != nil && !ok {
+		return fmt.Errorf("field destination in UnpackedJson: required")
+	}
+	if _, ok := raw["files"]; raw != nil && !ok {
+		return fmt.Errorf("field files in UnpackedJson: required")
+	}
+	type Plain UnpackedJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = UnpackedJson(plain)
+	return nil
+}
+
 // The work a command run does, settled by the host that starts the run.
 //
 // “kind“ and “identity“ key the member's conversation with each AI CLI
@@ -1682,6 +4384,38 @@ type WorkChat struct {
 	ThreadID string `json:"thread_id"`
 }
 
+type SummaryEntrySpan_0 = SpanContext
+
+type WorkflowInvocationPayload map[string]jsontext.Value
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *Work) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["identity"]; raw != nil && !ok {
+		return fmt.Errorf("field identity in Work: required")
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in Work: required")
+	}
+	type Plain Work
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = Work(plain)
+	return nil
+}
+
+var enumValues_WorkflowInvocationSource = []interface{}{
+	"routine",
+	"scheduled",
+	"event_queue",
+	"manual",
+}
+
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkChat) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
@@ -1705,24 +4439,151 @@ func (j *WorkChat) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type IoEntryJsonSpan_0 = SpanContext
+
 // UnmarshalJSON implements json.Unmarshaler.
-func (j *Work) UnmarshalJSON(value []byte) error {
+func (j *WorkflowInvocationSource) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowInvocationSource {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowInvocationSource, v)
+	}
+	*j = WorkflowInvocationSource(v)
+	return nil
+}
+
+const WorkflowInvocationSourceRoutine WorkflowInvocationSource = "routine"
+const WorkflowInvocationSourceScheduled WorkflowInvocationSource = "scheduled"
+const WorkflowInvocationSourceEventQueue WorkflowInvocationSource = "event_queue"
+const WorkflowInvocationSourceManual WorkflowInvocationSource = "manual"
+
+type WorkflowInvocationTriggerType string
+
+var enumValues_WorkflowInvocationTriggerType = []interface{}{
+	"ticket",
+	"chat",
+	"scheduled",
+	"generic",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowInvocationTriggerType) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowInvocationTriggerType {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowInvocationTriggerType, v)
+	}
+	*j = WorkflowInvocationTriggerType(v)
+	return nil
+}
+
+const WorkflowInvocationTriggerTypeTicket WorkflowInvocationTriggerType = "ticket"
+const WorkflowInvocationTriggerTypeChat WorkflowInvocationTriggerType = "chat"
+const WorkflowInvocationTriggerTypeScheduled WorkflowInvocationTriggerType = "scheduled"
+const WorkflowInvocationTriggerTypeGeneric WorkflowInvocationTriggerType = "generic"
+
+type WorkflowInvocationWork_0 = Work
+
+type SummaryEntryJsonSpan_0 = SpanContext
+
+type WorkflowInvocationWorkChat_0 = ChatSubject
+
+// The chat event a chat workflow run answers, in its source thread.
+type WorkflowInvocationWorkChat struct {
+	// ChannelID corresponds to the JSON schema field "channel_id".
+	ChannelID string `json:"channel_id"`
+
+	// EventID corresponds to the JSON schema field "event_id".
+	EventID string `json:"event_id"`
+
+	// SelfUserID corresponds to the JSON schema field "self_user_id".
+	SelfUserID string `json:"self_user_id"`
+
+	// Service corresponds to the JSON schema field "service".
+	Service string `json:"service"`
+
+	// ThreadID corresponds to the JSON schema field "thread_id".
+	ThreadID string `json:"thread_id"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowInvocationWorkChat) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
 	if err := json.Unmarshal(value, &raw); err != nil {
 		return err
 	}
-	if _, ok := raw["identity"]; raw != nil && !ok {
-		return fmt.Errorf("field identity in Work: required")
+	var workflowInvocationWorkChat_0 WorkflowInvocationWorkChat_0
+	var errs []error
+	if err := workflowInvocationWorkChat_0.UnmarshalJSON(value); err != nil {
+		errs = append(errs, err)
 	}
-	if _, ok := raw["kind"]; raw != nil && !ok {
-		return fmt.Errorf("field kind in Work: required")
+	if len(errs) == 1 {
+		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
 	}
-	type Plain Work
+	type Plain WorkflowInvocationWorkChat
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
 	}
-	*j = Work(plain)
+	*j = WorkflowInvocationWorkChat(plain)
+	return nil
+}
+
+// The work a command run does, settled by the host that starts the run.
+//
+// “kind“ and “identity“ key the member's conversation with each AI CLI
+// tool; a ticket is identified by its URL, which is also its subject.
+// “chat“ is the subject of a chat workflow run. Nothing the run passes
+// changes any of it.
+type WorkflowInvocationWork struct {
+	// Chat corresponds to the JSON schema field "chat".
+	Chat *WorkflowInvocationWorkChat `json:"chat"`
+
+	// Identity corresponds to the JSON schema field "identity".
+	Identity string `json:"identity"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind string `json:"kind"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowInvocationWork) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	var workflowInvocationWork_0 WorkflowInvocationWork_0
+	var errs []error
+	if err := workflowInvocationWork_0.UnmarshalJSON(value); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) == 1 {
+		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
+	}
+	type Plain WorkflowInvocationWork
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = WorkflowInvocationWork(plain)
 	return nil
 }
 
@@ -1754,179 +4615,6 @@ type WorkflowInvocation struct {
 	Work *WorkflowInvocationWork `json:"work"`
 }
 
-type WorkflowInvocationPayload map[string]json.RawMessage
-
-type WorkflowInvocationSource string
-
-const WorkflowInvocationSourceEventQueue WorkflowInvocationSource = "event_queue"
-const WorkflowInvocationSourceManual WorkflowInvocationSource = "manual"
-const WorkflowInvocationSourceRoutine WorkflowInvocationSource = "routine"
-const WorkflowInvocationSourceScheduled WorkflowInvocationSource = "scheduled"
-
-var enumValues_WorkflowInvocationSource = []interface{}{
-	"routine",
-	"scheduled",
-	"event_queue",
-	"manual",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowInvocationSource) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowInvocationSource {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowInvocationSource, v)
-	}
-	*j = WorkflowInvocationSource(v)
-	return nil
-}
-
-type WorkflowInvocationTriggerType string
-
-const WorkflowInvocationTriggerTypeChat WorkflowInvocationTriggerType = "chat"
-const WorkflowInvocationTriggerTypeGeneric WorkflowInvocationTriggerType = "generic"
-const WorkflowInvocationTriggerTypeScheduled WorkflowInvocationTriggerType = "scheduled"
-const WorkflowInvocationTriggerTypeTicket WorkflowInvocationTriggerType = "ticket"
-
-var enumValues_WorkflowInvocationTriggerType = []interface{}{
-	"ticket",
-	"chat",
-	"scheduled",
-	"generic",
-}
-
-type WorkChat_0 = ChatSubject
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowInvocationTriggerType) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowInvocationTriggerType {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowInvocationTriggerType, v)
-	}
-	*j = WorkflowInvocationTriggerType(v)
-	return nil
-}
-
-type CommandRequestJsonInvocationWorkChat_0 = ChatSubject
-
-// The work a command run does, settled by the host that starts the run.
-//
-// “kind“ and “identity“ key the member's conversation with each AI CLI
-// tool; a ticket is identified by its URL, which is also its subject.
-// “chat“ is the subject of a chat workflow run. Nothing the run passes
-// changes any of it.
-type WorkflowInvocationWork struct {
-	// Chat corresponds to the JSON schema field "chat".
-	Chat *WorkflowInvocationWorkChat `json:"chat"`
-
-	// Identity corresponds to the JSON schema field "identity".
-	Identity string `json:"identity"`
-
-	// Kind corresponds to the JSON schema field "kind".
-	Kind string `json:"kind"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowInvocationWorkChat) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	var workflowInvocationWorkChat_0 WorkflowInvocationWorkChat_0
-	var errs []error
-	if err := workflowInvocationWorkChat_0.UnmarshalJSON(value); err != nil {
-		errs = append(errs, err)
-	}
-	if len(errs) == 1 {
-		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
-	}
-	type Plain WorkflowInvocationWorkChat
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = WorkflowInvocationWorkChat(plain)
-	return nil
-}
-
-type CommandReplyJsonFailure_0 = CommandFailure
-
-// The chat event a chat workflow run answers, in its source thread.
-type WorkflowInvocationWorkChat struct {
-	// ChannelID corresponds to the JSON schema field "channel_id".
-	ChannelID string `json:"channel_id"`
-
-	// EventID corresponds to the JSON schema field "event_id".
-	EventID string `json:"event_id"`
-
-	// SelfUserID corresponds to the JSON schema field "self_user_id".
-	SelfUserID string `json:"self_user_id"`
-
-	// Service corresponds to the JSON schema field "service".
-	Service string `json:"service"`
-
-	// ThreadID corresponds to the JSON schema field "thread_id".
-	ThreadID string `json:"thread_id"`
-}
-
-type WorkflowInvocationWorkChat_0 = ChatSubject
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowInvocationWork) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	var workflowInvocationWork_0 WorkflowInvocationWork_0
-	var errs []error
-	if err := workflowInvocationWork_0.UnmarshalJSON(value); err != nil {
-		errs = append(errs, err)
-	}
-	if len(errs) == 1 {
-		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
-	}
-	type Plain WorkflowInvocationWork
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = WorkflowInvocationWork(plain)
-	return nil
-}
-
-type WorkflowInvocationWork_0 = Work
-
-type CommandRequestJsonInvocationWork_0 = Work
-
-type SummaryEntrySpan_0 = SpanContext
-
-type IoEntrySpan_0 = SpanContext
-
-type EventEntrySpan_0 = SpanContext
-
-type CredentialEntrySpan_0 = SpanContext
-
-type CommandRequestJsonInvocation_0 = WorkflowInvocation
-
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowInvocation) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
@@ -1954,5 +4642,321 @@ func (j *WorkflowInvocation) UnmarshalJSON(value []byte) error {
 		plain.RunID = ""
 	}
 	*j = WorkflowInvocation(plain)
+	return nil
+}
+
+type CommandRequestJsonInvocation_0 = WorkflowInvocation
+
+type CommandRequestJsonInvocationWork_0 = Work
+
+type CommandRequestJsonInvocationWorkChat_0 = ChatSubject
+
+type CredentialEntryJsonSpan_0 = SpanContext
+
+type CredentialEntrySpan_0 = SpanContext
+
+type EventEntrySpan_0 = SpanContext
+
+type IoEntrySpan_0 = SpanContext
+
+type WorkflowInvocationSource string
+
+type EventEntryJsonSpan_0 = SpanContext
+
+type WorkChat_0 = ChatSubject
+
+type CommandReplyJsonFailure_0 = CommandFailure
+
+type WorkJsonChat_0 = ChatSubject
+
+// The chat event a chat workflow run answers, in its source thread.
+type WorkJsonChat struct {
+	// ChannelID corresponds to the JSON schema field "channel_id".
+	ChannelID string `json:"channel_id"`
+
+	// EventID corresponds to the JSON schema field "event_id".
+	EventID string `json:"event_id"`
+
+	// SelfUserID corresponds to the JSON schema field "self_user_id".
+	SelfUserID string `json:"self_user_id"`
+
+	// Service corresponds to the JSON schema field "service".
+	Service string `json:"service"`
+
+	// ThreadID corresponds to the JSON schema field "thread_id".
+	ThreadID string `json:"thread_id"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkJsonChat) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	var workJsonChat_0 WorkJsonChat_0
+	var errs []error
+	if err := workJsonChat_0.UnmarshalJSON(value); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) == 1 {
+		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
+	}
+	type Plain WorkJsonChat
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = WorkJsonChat(plain)
+	return nil
+}
+
+// The work a command run does, settled by the host that starts the run.
+//
+// “kind“ and “identity“ key the member's conversation with each AI CLI
+// tool; a ticket is identified by its URL, which is also its subject.
+// “chat“ is the subject of a chat workflow run. Nothing the run passes
+// changes any of it.
+type WorkJson struct {
+	// Chat corresponds to the JSON schema field "chat".
+	Chat *WorkJsonChat `json:"chat"`
+
+	// Identity corresponds to the JSON schema field "identity".
+	Identity string `json:"identity"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind string `json:"kind"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["identity"]; raw != nil && !ok {
+		return fmt.Errorf("field identity in WorkJson: required")
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in WorkJson: required")
+	}
+	type Plain WorkJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = WorkJson(plain)
+	return nil
+}
+
+type WorkflowInvocationJsonPayload map[string]jsontext.Value
+
+type WorkflowInvocationJsonSource string
+
+var enumValues_WorkflowInvocationJsonSource = []interface{}{
+	"routine",
+	"scheduled",
+	"event_queue",
+	"manual",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowInvocationJsonSource) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowInvocationJsonSource {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowInvocationJsonSource, v)
+	}
+	*j = WorkflowInvocationJsonSource(v)
+	return nil
+}
+
+const WorkflowInvocationJsonSourceRoutine WorkflowInvocationJsonSource = "routine"
+const WorkflowInvocationJsonSourceScheduled WorkflowInvocationJsonSource = "scheduled"
+const WorkflowInvocationJsonSourceEventQueue WorkflowInvocationJsonSource = "event_queue"
+const WorkflowInvocationJsonSourceManual WorkflowInvocationJsonSource = "manual"
+
+type WorkflowInvocationJsonTriggerType string
+
+var enumValues_WorkflowInvocationJsonTriggerType = []interface{}{
+	"ticket",
+	"chat",
+	"scheduled",
+	"generic",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowInvocationJsonTriggerType) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowInvocationJsonTriggerType {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowInvocationJsonTriggerType, v)
+	}
+	*j = WorkflowInvocationJsonTriggerType(v)
+	return nil
+}
+
+const WorkflowInvocationJsonTriggerTypeTicket WorkflowInvocationJsonTriggerType = "ticket"
+const WorkflowInvocationJsonTriggerTypeChat WorkflowInvocationJsonTriggerType = "chat"
+const WorkflowInvocationJsonTriggerTypeScheduled WorkflowInvocationJsonTriggerType = "scheduled"
+const WorkflowInvocationJsonTriggerTypeGeneric WorkflowInvocationJsonTriggerType = "generic"
+
+type WorkflowInvocationJsonWork_0 = Work
+
+type WorkflowInvocationJsonWorkChat_0 = ChatSubject
+
+// The chat event a chat workflow run answers, in its source thread.
+type WorkflowInvocationJsonWorkChat struct {
+	// ChannelID corresponds to the JSON schema field "channel_id".
+	ChannelID string `json:"channel_id"`
+
+	// EventID corresponds to the JSON schema field "event_id".
+	EventID string `json:"event_id"`
+
+	// SelfUserID corresponds to the JSON schema field "self_user_id".
+	SelfUserID string `json:"self_user_id"`
+
+	// Service corresponds to the JSON schema field "service".
+	Service string `json:"service"`
+
+	// ThreadID corresponds to the JSON schema field "thread_id".
+	ThreadID string `json:"thread_id"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowInvocationJsonWorkChat) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	var workflowInvocationJsonWorkChat_0 WorkflowInvocationJsonWorkChat_0
+	var errs []error
+	if err := workflowInvocationJsonWorkChat_0.UnmarshalJSON(value); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) == 1 {
+		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
+	}
+	type Plain WorkflowInvocationJsonWorkChat
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = WorkflowInvocationJsonWorkChat(plain)
+	return nil
+}
+
+// The work a command run does, settled by the host that starts the run.
+//
+// “kind“ and “identity“ key the member's conversation with each AI CLI
+// tool; a ticket is identified by its URL, which is also its subject.
+// “chat“ is the subject of a chat workflow run. Nothing the run passes
+// changes any of it.
+type WorkflowInvocationJsonWork struct {
+	// Chat corresponds to the JSON schema field "chat".
+	Chat *WorkflowInvocationJsonWorkChat `json:"chat"`
+
+	// Identity corresponds to the JSON schema field "identity".
+	Identity string `json:"identity"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind string `json:"kind"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowInvocationJsonWork) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	var workflowInvocationJsonWork_0 WorkflowInvocationJsonWork_0
+	var errs []error
+	if err := workflowInvocationJsonWork_0.UnmarshalJSON(value); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) == 1 {
+		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
+	}
+	type Plain WorkflowInvocationJsonWork
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = WorkflowInvocationJsonWork(plain)
+	return nil
+}
+
+// A workflow run the host started.
+//
+// “run_id“ and “work“ are what the host selected the run for: the run
+// its command records to, and the work its grant holds it to. A ticket or
+// chat run has both; any other has neither.
+type WorkflowInvocationJson struct {
+	// Command corresponds to the JSON schema field "command".
+	Command string `json:"command"`
+
+	// Payload corresponds to the JSON schema field "payload".
+	Payload WorkflowInvocationJsonPayload `json:"payload"`
+
+	// PersonID corresponds to the JSON schema field "person_id".
+	PersonID string `json:"person_id"`
+
+	// RunID corresponds to the JSON schema field "run_id".
+	RunID string `json:"run_id"`
+
+	// Source corresponds to the JSON schema field "source".
+	Source WorkflowInvocationJsonSource `json:"source"`
+
+	// TriggerType corresponds to the JSON schema field "trigger_type".
+	TriggerType WorkflowInvocationJsonTriggerType `json:"trigger_type"`
+
+	// Work corresponds to the JSON schema field "work".
+	Work *WorkflowInvocationJsonWork `json:"work"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowInvocationJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["command"]; raw != nil && !ok {
+		return fmt.Errorf("field command in WorkflowInvocationJson: required")
+	}
+	if _, ok := raw["person_id"]; raw != nil && !ok {
+		return fmt.Errorf("field person_id in WorkflowInvocationJson: required")
+	}
+	if _, ok := raw["source"]; raw != nil && !ok {
+		return fmt.Errorf("field source in WorkflowInvocationJson: required")
+	}
+	if _, ok := raw["trigger_type"]; raw != nil && !ok {
+		return fmt.Errorf("field trigger_type in WorkflowInvocationJson: required")
+	}
+	type Plain WorkflowInvocationJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if v, ok := raw["run_id"]; !ok || v == nil {
+		plain.RunID = ""
+	}
+	*j = WorkflowInvocationJson(plain)
 	return nil
 }

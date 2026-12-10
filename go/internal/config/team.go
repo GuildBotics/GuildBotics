@@ -1,0 +1,418 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
+)
+
+// The team a command runs in, as far as running one needs it: the project's
+// language and default member, and each member the workspace holds a
+// participation (member.yml) of, joined with its identity (identity.yml) in
+// the machine's identity root. Only the fields running a command reads are
+// checked here; whatever reads the others checks them.
+
+var (
+	identityFields      = []string{"person_id", "name", "person_type", "account_info", "profile", "speaking_style", "relationships"}
+	participationFields = []string{"is_active", "profile", "message_channels", "routine_commands", "task_schedules"}
+)
+
+// Member is one member, as running a command names it.
+type Member struct {
+	PersonID, Name, PersonType string
+	IsActive                   bool
+}
+
+// Team is the team of a workspace.
+type Team struct {
+	// Language is the project's language, as the language code of its tag (ja).
+	Language          string
+	configuredDefault string
+	Members           []Member
+}
+
+// ValidPersonID is whether value is a member's ID: a directory name on every
+// operating system.
+func ValidPersonID(value string) bool {
+	reserved := slices.Contains([]string{"con", "prn", "aux", "nul"}, value) ||
+		len(value) == 4 && (strings.HasPrefix(value, "com") || strings.HasPrefix(value, "lpt")) && '1' <= value[3] && value[3] <= '9'
+	return value != "" && !reserved && !strings.ContainsFunc(value, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' && r != '-'
+	})
+}
+
+// ValidMemberDirectoryName is whether value may name a stored member
+// directory, which need not be a valid ID: the configuration editor
+// addresses one to repair or remove what is stored under it.
+func ValidMemberDirectoryName(value string) bool {
+	return value != "" && value != "." && value != ".." &&
+		!strings.ContainsFunc(value, func(r rune) bool { return !printable(r) || r == '/' || r == '\\' || r == ':' }) &&
+		!strings.HasSuffix(value, ".") && !strings.HasSuffix(value, " ")
+}
+
+// printable is Python's str.isprintable of one character: neither a
+// control, a format or a private character, nor a separator but the space.
+func printable(c rune) bool {
+	format := c == 0xad || 0x600 <= c && c <= 0x605 || c == 0x61c || c == 0x6dd || c == 0x70f || c == 0x180e ||
+		0x200b <= c && c <= 0x200f || 0x202a <= c && c <= 0x202e || 0x2060 <= c && c <= 0x206f ||
+		c == 0xfeff || 0xfff9 <= c && c <= 0xfffb
+	private := 0xe000 <= c && c <= 0xf8ff || c >= 0xf0000
+	return !(unicode.IsControl(c) || format || private || unicode.Is(unicode.White_Space, c) && c != ' ')
+}
+
+// PrefixConflict is a member whose secret keys other stored identities share.
+type PrefixConflict struct {
+	PersonID string
+	// Conflicting are the other identities' directory names, sorted.
+	Conflicting []string
+}
+
+func (e *PrefixConflict) Error() string {
+	return e.PersonID + " shares its secret keys with " + strings.Join(e.Conflicting, ", ")
+}
+
+func upper(s string) string { return cases.Upper(language.Und).String(s) }
+
+func secretPrefixOf(name string) string {
+	return upper(strings.ReplaceAll(name, "-", "_")) + "_"
+}
+
+// PersonSecretName is how the secret name of personID is spelled
+// (ALICE_SLACK_BOT_TOKEN), to name it to a person; reading it goes through
+// PersonSecretPrefix.
+func PersonSecretName(personID, name string) string { return secretPrefixOf(personID) + name }
+
+// PersonSecretPrefix is the only way to a member's secret keys: the prefix
+// personID alone owns (ALICE_BAK_). Every identity stored under identityRoot
+// counts, those awaiting repair included, and the directory is read on every
+// call, so a collision that appears later withholds the keys from then on
+// (a *PrefixConflict).
+func PersonSecretPrefix(identityRoot, personID string) (string, error) {
+	prefix := secretPrefixOf(personID)
+	entries, err := os.ReadDir(filepath.Join(identityRoot, ".guildbotics", "config", "team", "members"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return prefix, nil
+	} else if err != nil {
+		return "", err
+	}
+	var conflicting []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if name != personID && ValidMemberDirectoryName(name) && secretPrefixOf(name) == prefix &&
+			isFile(filepath.Join(identityRoot, ".guildbotics", "config", "team", "members", name, "identity.yml")) {
+			conflicting = append(conflicting, name)
+		}
+	}
+	if len(conflicting) == 0 {
+		return prefix, nil
+	}
+	slices.Sort(conflicting)
+	return "", &PrefixConflict{PersonID: personID, Conflicting: conflicting}
+}
+
+// isFile is whether path names a regular file, through links.
+func isFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// isDir is whether path names a directory, through links.
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// exists is whether path names anything, through links.
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// LoadTeam reads the team of the workspace whose configuration is config,
+// with its members' identities under identityRoot. A member whose identity
+// this machine does not have is left out, as the Python version leaves it
+// out; a member's file that is not its own is refused. A file that cannot be
+// read as it must be is a *FileError.
+func LoadTeam(config, identityRoot string) (Team, error) {
+	projectPath := filepath.Join(config, "team", "project.yml")
+	project, err := yamlMappingFile(projectPath)
+	if err != nil {
+		return Team{}, err
+	}
+	tag, err := stringField(project, "language", projectPath)
+	if err != nil {
+		return Team{}, err
+	}
+	configured, err := stringField(project, "default_person_id", projectPath)
+	if err != nil {
+		return Team{}, err
+	}
+	team := Team{Language: LanguageCode(tag), configuredDefault: configured}
+	members := filepath.Join(config, "team", "members")
+	entries, err := os.ReadDir(members)
+	if err != nil {
+		entries = nil
+	}
+	identities := filepath.Join(identityRoot, ".guildbotics", "config", "team", "members")
+	for _, entry := range entries {
+		name := entry.Name()
+		directory := filepath.Join(members, name)
+		participationPath := filepath.Join(directory, "member.yml")
+		if !isDir(directory) || !isFile(participationPath) {
+			continue
+		}
+		identityPath := filepath.Join(identities, name, "identity.yml")
+		if !isFile(identityPath) {
+			slog.Warn(fmt.Sprintf("Member %s has no identity; it is left out of the team.", name))
+			continue
+		}
+		if !ValidPersonID(name) {
+			return Team{}, WrapFile(identityPath, fmt.Errorf("%s is not a member ID", name))
+		}
+		identity, err := memberFile(identityPath, identityFields)
+		if err != nil {
+			return Team{}, err
+		}
+		participation, err := memberFile(participationPath, participationFields)
+		if err != nil {
+			return Team{}, err
+		}
+		var m Member
+		if m.PersonID, err = stringField(identity, "person_id", identityPath); err != nil {
+			return Team{}, err
+		}
+		if m.PersonID != name {
+			return Team{}, WrapFile(identityPath, errors.New("the member's ID is not its directory's name"))
+		}
+		value, _ := identity.Get("name")
+		var ok bool
+		if m.Name, ok = value.(string); !ok {
+			return Team{}, WrapFile(identityPath, errors.New("name is required"))
+		}
+		if m.PersonType, err = stringField(identity, "person_type", identityPath); err != nil {
+			return Team{}, err
+		}
+		if value, found := participation.Get("is_active"); found {
+			if m.IsActive, ok = laxBool(value); !ok {
+				return Team{}, WrapFile(participationPath, errors.New("is_active must be true or false"))
+			}
+		}
+		team.Members = append(team.Members, m)
+	}
+	return team, nil
+}
+
+// DefaultPersonID is the member a run that names none runs as: the
+// configured default, else the first active member that is not a human, by
+// ID; "" when there is none.
+func (t Team) DefaultPersonID() string {
+	if t.configuredDefault != "" {
+		return t.configuredDefault
+	}
+	var candidates []string
+	for _, m := range t.Members {
+		if m.IsActive && m.PersonType != "human" {
+			candidates = append(candidates, m.PersonID)
+		}
+	}
+	if len(candidates) == 0 {
+		return ""
+	}
+	return slices.Min(candidates)
+}
+
+func lower(s string) string { return cases.Lower(language.Und).String(s) }
+
+// Find is the member identifier names: by ID, else by name, ignoring case
+// as lowercase (where the Python version folds case, which differs only for
+// a few letters such as ß).
+func (t Team) Find(identifier string) (Member, bool) {
+	wanted := lower(identifier)
+	for _, byName := range []bool{false, true} {
+		for _, m := range t.Members {
+			if !byName && lower(m.PersonID) == wanted || byName && lower(m.Name) == wanted {
+				return m, true
+			}
+		}
+	}
+	return Member{}, false
+}
+
+// ScreenSummary is the team as the command executor picker shows it, read
+// from the same participation and identity files.
+func (t Team) ScreenSummary(config, identityRoot string) (map[string]any, error) {
+	project, err := yamlMappingFile(filepath.Join(config, "team", "project.yml"))
+	if err != nil {
+		return nil, err
+	}
+	members := []any{}
+	for _, m := range t.Members {
+		identity, err := yamlMappingFile(filepath.Join(identityRoot, ".guildbotics", "config", "team", "members", m.PersonID, "identity.yml"))
+		if err != nil {
+			return nil, err
+		}
+		participation, err := yamlMappingFile(filepath.Join(config, "team", "members", m.PersonID, "member.yml"))
+		if err != nil {
+			return nil, err
+		}
+		roles := map[string]bool{}
+		for _, file := range []Mapping{identity, participation} {
+			profile, _ := file.Get("profile")
+			declared, _ := mappingOf(profile).Get("roles")
+			switch declared := declared.(type) {
+			case Mapping:
+				for _, name := range declared.Keys {
+					roles[name] = true
+				}
+			case []any:
+				for _, name := range declared {
+					if name, ok := name.(string); ok {
+						roles[name] = true
+					}
+				}
+			}
+		}
+		sorted := []any{}
+		for _, name := range slices.Sorted(maps.Keys(roles)) {
+			sorted = append(sorted, name)
+		}
+		members = append(members, map[string]any{"person_id": m.PersonID, "name": m.Name,
+			"person_type": m.PersonType, "is_active": m.IsActive, "roles": sorted})
+	}
+	name, _ := project.Values["name"].(string)
+	languageName := t.Language
+	switch t.Language {
+	case "ja":
+		languageName = "日本語"
+	case "en":
+		languageName = "English"
+	}
+	return map[string]any{
+		"project":           map[string]any{"name": name, "language_code": t.Language, "language_name": languageName},
+		"members":           members,
+		"default_person_id": t.DefaultPersonID(),
+		"problem":           "",
+	}, nil
+}
+
+// laxBool is a boolean as pydantic reads one: true, 1, or a word such as yes.
+func laxBool(value any) (bool, bool) {
+	switch v := value.(type) {
+	case bool:
+		return v, true
+	case string:
+		switch lower(v) {
+		case "1", "on", "t", "true", "y", "yes":
+			return true, true
+		case "0", "off", "f", "false", "n", "no":
+			return false, true
+		}
+		return false, false
+	}
+	if number, ok := numberValue(value); ok && (number == 0 || number == 1) {
+		return number == 1, true
+	}
+	return false, false
+}
+
+// numberValue is a JSON number as a float64, as serde_json's as_f64 reads it.
+func numberValue(value any) (float64, bool) {
+	switch v := value.(type) {
+	case uint64:
+		return float64(v), true
+	case int64:
+		return float64(v), true
+	case float64:
+		return v, true
+	}
+	return 0, false
+}
+
+// LanguageCode is the language code of a tag (ja-JP is ja), English when it
+// names none.
+func LanguageCode(tag string) string {
+	primary, _, _ := strings.Cut(strings.TrimSpace(tag), "-")
+	primary, _, _ = strings.Cut(primary, "_")
+	if len(primary) >= 2 && len(primary) <= 3 && !strings.ContainsFunc(primary, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
+	}) {
+		return strings.ToLower(primary)
+	}
+	return "en"
+}
+
+// yamlMappingFile is the YAML mapping in path, its keys in document order.
+func yamlMappingFile(path string) (Mapping, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			err = pathErr.Err
+		}
+		return Mapping{}, WrapFile(path, fmt.Errorf("cannot read configuration: %w", err))
+	}
+	if !utf8.Valid(data) {
+		return Mapping{}, WrapFile(path, errors.New("cannot read configuration: stream did not contain valid UTF-8"))
+	}
+	value, err := parseYAMLOrdered(string(data))
+	mapping, ok := value.(Mapping)
+	if err != nil || !ok {
+		return Mapping{}, WrapFile(path, errors.New("configuration is not a YAML mapping"))
+	}
+	return mapping, nil
+}
+
+// memberFile is one of a member's two files, holding only the fields it is for.
+func memberFile(path string, fields []string) (Mapping, error) {
+	file, err := yamlMappingFile(path)
+	if err != nil {
+		return Mapping{}, err
+	}
+	if profile, ok := file.Get("profile"); ok {
+		if _, ok := profile.(Mapping); !ok {
+			return Mapping{}, WrapFile(path, errors.New("profile is not a YAML mapping"))
+		}
+	}
+	var misplaced []string
+	for _, key := range file.Keys {
+		if !slices.Contains(fields, key) {
+			misplaced = append(misplaced, key)
+		}
+	}
+	if len(misplaced) > 0 {
+		return Mapping{}, WrapFile(path, errors.New("fields that belong in the other file: "+strings.Join(misplaced, ", ")))
+	}
+	return file, nil
+}
+
+// stringField is the text at key, "" when there is none.
+func stringField(file Mapping, key, path string) (string, error) {
+	switch value := file.Values[key].(type) {
+	case nil:
+		if _, found := file.Values[key]; !found {
+			return "", nil
+		}
+	case string:
+		return value, nil
+	}
+	return "", WrapFile(path, fmt.Errorf("%s must be a string", key))
+}
+
+// mappingOf is value when it is a mapping, else an empty one.
+func mappingOf(value any) Mapping {
+	if m, ok := value.(Mapping); ok {
+		return m
+	}
+	return Mapping{Values: map[string]any{}}
+}
