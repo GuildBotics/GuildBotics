@@ -57,9 +57,23 @@ var except = map[string][]string{
 // hubOnly are the package trees the client build must not contain.
 var hubOnly = []string{"branvil", "server", "hubcli", "environment/host"}
 
-// entries are where the process environment may be read: the commands, the
-// command line and the test supports. Everything else takes it as values.
-var entries = []string{"go/cmd/", "go/internal/cli/", "go/internal/hubcli/"}
+// entries are where the process environment may be read: the commands and
+// the command line. Everything else but the test supports takes it as values,
+// and only the entries import the command line.
+var entries = []string{"go/cmd", "go/internal/cli", "go/internal/hubcli"}
+
+// targets are the builds checked: the Hub's, and the clients'.
+var targets = []string{"darwin/arm64", "linux/arm64", "linux/amd64", "windows/amd64"}
+
+// clientTargets are the client builds.
+var clientTargets = []string{"linux/amd64", "windows/amd64"}
+
+func isEntry(path string) bool {
+	return slices.ContainsFunc(entries, func(entry string) bool {
+		entry = module + "/" + entry
+		return path == entry || strings.HasPrefix(path, entry+"/")
+	})
+}
 
 type pkg struct {
 	ImportPath, Dir, Name              string
@@ -76,15 +90,16 @@ func repoRoot(t *testing.T) string {
 	return root
 }
 
-// goList runs `go list -json` for one target OS in the repository.
-func goList(t *testing.T, goos string, args ...string) []pkg {
+// goList runs `go list -json` for one target, GOOS/GOARCH, in the repository.
+func goList(t *testing.T, target string, args ...string) []pkg {
 	t.Helper()
+	goos, goarch, _ := strings.Cut(target, "/")
 	cmd := exec.Command("go", append([]string{"list", "-e", "-json"}, args...)...)
 	cmd.Dir = repoRoot(t)
-	cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH=amd64", "CGO_ENABLED=1")
+	cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=1")
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("go list %v (%s): %v\n%s", args, goos, err, stderrOf(err))
+		t.Fatalf("go list %v (%s): %v\n%s", args, target, err, stderrOf(err))
 	}
 	var pkgs []pkg
 	for dec := json.NewDecoder(bytes.NewReader(out)); dec.More(); {
@@ -150,6 +165,21 @@ func importProblem(from, to string) string {
 	return ""
 }
 
+// runtimeImportProblem says why from may not import to outside its tests, or "".
+func runtimeImportProblem(from, to string) string {
+	switch {
+	case isSupport(from) || isEntry(from):
+		return ""
+	case isSupport(to):
+		return "only tests import the test supports"
+	case isEntry(to):
+		return "only the entry points import the command line"
+	case to == "os/exec" && from != internal+"base":
+		return "child processes start through base.Command"
+	}
+	return ""
+}
+
 func isSupport(path string) bool {
 	return strings.HasPrefix(path, internal) && strings.HasSuffix(path, "test")
 }
@@ -176,16 +206,16 @@ func TestTheLayersAreTheTable(t *testing.T) {
 }
 
 func TestImportsFollowTheLayers(t *testing.T) {
-	for _, goos := range []string{"linux", "windows", "darwin"} {
-		for _, p := range goList(t, goos, "./go/...", ".") {
+	for _, target := range targets {
+		for _, p := range goList(t, target, "./go/...", ".") {
 			check := func(imports []string, test bool) {
 				for _, to := range imports {
-					if why := importProblem(p.ImportPath, to); why != "" {
-						t.Errorf("%s (%s) imports %s: %s", p.ImportPath, goos, to, why)
+					why := importProblem(p.ImportPath, to)
+					if why == "" && !test {
+						why = runtimeImportProblem(p.ImportPath, to)
 					}
-					if !test && isSupport(to) && !isSupport(p.ImportPath) {
-						t.Errorf("%s (%s) imports the test support %s outside its tests",
-							p.ImportPath, goos, to)
+					if why != "" {
+						t.Errorf("%s (%s) imports %s: %s", p.ImportPath, target, to, why)
 					}
 				}
 			}
@@ -197,52 +227,164 @@ func TestImportsFollowTheLayers(t *testing.T) {
 }
 
 func TestTheClientBuildHasNoHubPackages(t *testing.T) {
-	for _, goos := range []string{"linux", "windows"} {
-		for _, p := range goList(t, goos, "-deps", "./go/cmd/guildbotics-client") {
+	for _, target := range clientTargets {
+		for _, p := range goList(t, target, "-deps", "./go/cmd/guildbotics-client") {
 			layer, below := layerOf(p.ImportPath)
 			for _, hub := range hubOnly {
 				if path := strings.TrimSuffix(layer+"/"+below, "/"); path == hub ||
 					strings.HasPrefix(path, hub+"/") {
-					t.Errorf("the %s client build contains %s", goos, p.ImportPath)
+					t.Errorf("the %s client build contains %s", target, p.ImportPath)
 				}
 			}
 		}
 	}
 }
 
-// environmentReads are the calls that read the process's environment.
+// environmentReads are the names whose every use reads the process's
+// environment variables, HOME or working directory, or starts a process that
+// may inherit them. Formatting times in the local zone reads TZ too; that is
+// left to review, as only types tell a local time from a UTC one.
 var environmentReads = map[string][]string{
-	"os":      {"Getenv", "LookupEnv", "Environ", "ExpandEnv", "UserHomeDir", "Getwd"},
-	"syscall": {"Getenv", "Environ"},
-	"time":    {"Local"},
+	"os": {"Getenv", "LookupEnv", "Environ", "ExpandEnv", "Getwd",
+		"UserHomeDir", "UserCacheDir", "UserConfigDir", "TempDir", "StartProcess", "ProcAttr"},
+	"os/user":       {"Current"},
+	"path/filepath": {"Abs"},
+	"syscall": {"Getenv", "Environ", "Getwd", "ForkExec", "StartProcess", "Exec",
+		"GetEnvironmentVariable", "GetEnvironmentStrings", "GetCurrentDirectory",
+		"GetFullPathName", "CreateProcess", "CreateProcessAsUser"},
+	"net/http": {"ProxyFromEnvironment", "DefaultTransport", "DefaultClient",
+		"Get", "Head", "Post", "PostForm"},
+	"time": {"Local", "LoadLocation"},
+	"C":    {"getenv", "secure_getenv", "getcwd"},
 }
 
-// environmentReadsIn lists file:line: pkg.Name for each read in the file.
-func environmentReadsIn(fset *token.FileSet, file *ast.File) []string {
-	names := map[string]string{}
+// environmentCalls read it with some arguments: an empty directory is
+// TMPDIR's, and a relative path is the working directory's.
+var environmentCalls = map[string]map[string]func([]ast.Expr) bool{
+	"os": {
+		"MkdirTemp": emptyArgument, "CreateTemp": emptyArgument,
+		"Open": relativeArgument(0), "OpenFile": relativeArgument(0),
+		"Create": relativeArgument(0), "ReadFile": relativeArgument(0),
+		"WriteFile": relativeArgument(0), "ReadDir": relativeArgument(0),
+		"Stat": relativeArgument(0), "Lstat": relativeArgument(0),
+		"Mkdir": relativeArgument(0), "MkdirAll": relativeArgument(0),
+		"Remove": relativeArgument(0), "RemoveAll": relativeArgument(0),
+		"Readlink": relativeArgument(0), "Chmod": relativeArgument(0),
+		"Chtimes": relativeArgument(0), "Truncate": relativeArgument(0),
+		"DirFS": relativeArgument(0), "Chdir": relativeArgument(0),
+		"Rename": relativeArgument(0, 1), "Link": relativeArgument(0, 1),
+	},
+	"io/ioutil": {"TempDir": emptyArgument, "TempFile": emptyArgument},
+	"path/filepath": {
+		"EvalSymlinks": relativeArgument(0), "Glob": relativeArgument(0),
+		"Walk": relativeArgument(0), "WalkDir": relativeArgument(0),
+	},
+}
+
+// stringArgument is the value of the string literal args[i], if it is one.
+func stringArgument(args []ast.Expr, i int) (string, bool) {
+	if i >= len(args) {
+		return "", false
+	}
+	lit, ok := args[i].(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	value, err := strconv.Unquote(lit.Value)
+	return value, err == nil
+}
+
+func emptyArgument(args []ast.Expr) bool {
+	value, ok := stringArgument(args, 0)
+	return ok && value == ""
+}
+
+func relativeArgument(indexes ...int) func([]ast.Expr) bool {
+	return func(args []ast.Expr) bool {
+		for _, i := range indexes {
+			value, ok := stringArgument(args, i)
+			absolute := strings.HasPrefix(value, "/") || strings.HasPrefix(value, `\`) ||
+				len(value) > 2 && value[1] == ':' && (value[2] == '/' || value[2] == '\\')
+			if ok && !absolute {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// fileImports resolves the file's names of the packages above, imported by
+// name or with a dot.
+type fileImports struct {
+	named map[string]string
+	dot   []string
+}
+
+func importsOf(file *ast.File) fileImports {
+	imports := fileImports{named: map[string]string{}}
 	for _, spec := range file.Imports {
 		path, _ := strconv.Unquote(spec.Path.Value)
-		if _, ok := environmentReads[path]; !ok {
+		_, read := environmentReads[path]
+		_, call := environmentCalls[path]
+		if !read && !call {
 			continue
 		}
-		name := filepath.Base(path)
-		if spec.Name != nil {
-			name = spec.Name.Name
+		switch {
+		case spec.Name == nil:
+			imports.named[filepath.Base(path)] = path
+		case spec.Name.Name == ".":
+			imports.dot = append(imports.dot, path)
+		default:
+			imports.named[spec.Name.Name] = path
 		}
-		names[name] = path
 	}
+	return imports
+}
+
+// resolve is the package and name expr refers to, if it is one of theirs.
+func (f fileImports) resolve(expr ast.Expr) (string, string) {
+	switch expr := expr.(type) {
+	case *ast.SelectorExpr:
+		if ident, ok := expr.X.(*ast.Ident); ok && f.named[ident.Name] != "" {
+			return f.named[ident.Name], expr.Sel.Name
+		}
+	case *ast.Ident:
+		for _, path := range f.dot {
+			_, call := environmentCalls[path][expr.Name]
+			if call || slices.Contains(environmentReads[path], expr.Name) {
+				return path, expr.Name
+			}
+		}
+	}
+	return "", ""
+}
+
+// environmentReadsIn lists file:line: what, for each read of the process's
+// environment, HOME or working directory in the file.
+func environmentReadsIn(fset *token.FileSet, file *ast.File) []string {
+	imports := importsOf(file)
 	var found []string
+	report := func(node ast.Node, what string) {
+		found = append(found, fset.Position(node.Pos()).String()+": "+what)
+	}
+	fields := map[*ast.Ident]bool{}
 	ast.Inspect(file, func(node ast.Node) bool {
-		sel, ok := node.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		ident, ok := sel.X.(*ast.Ident)
-		if !ok {
-			return true
-		}
-		if path, ok := names[ident.Name]; ok && slices.Contains(environmentReads[path], sel.Sel.Name) {
-			found = append(found, fset.Position(sel.Pos()).String()+": "+path+"."+sel.Sel.Name)
+		switch node := node.(type) {
+		case *ast.SelectorExpr, *ast.Ident:
+			if sel, ok := node.(*ast.SelectorExpr); ok {
+				fields[sel.Sel] = true
+			} else if fields[node.(*ast.Ident)] {
+				return true
+			}
+			path, name := imports.resolve(node.(ast.Expr))
+			if slices.Contains(environmentReads[path], name) {
+				report(node, path+"."+name+" reads the process environment")
+			}
+		case *ast.CallExpr:
+			path, name := imports.resolve(node.Fun)
+			if read, ok := environmentCalls[path][name]; ok && read(node.Args) {
+				report(node, path+"."+name+" reads the process environment with these arguments")
+			}
 		}
 		return true
 	})
@@ -250,16 +392,11 @@ func environmentReadsIn(fset *token.FileSet, file *ast.File) []string {
 }
 
 func TestOnlyEntriesReadTheEnvironment(t *testing.T) {
-	root := repoRoot(t)
 	fset := token.NewFileSet()
 	seen := map[string]bool{}
-	for _, goos := range []string{"linux", "windows", "darwin"} {
-		for _, p := range goList(t, goos, "./go/...", ".") {
-			relative, _ := filepath.Rel(root, p.Dir)
-			relative = filepath.ToSlash(relative) + "/"
-			if isSupport(p.ImportPath) || slices.ContainsFunc(entries, func(entry string) bool {
-				return strings.HasPrefix(relative, entry)
-			}) {
+	for _, target := range targets {
+		for _, p := range goList(t, target, "./go/...", ".") {
+			if isSupport(p.ImportPath) || isEntry(p.ImportPath) {
 				continue
 			}
 			for _, name := range append(slices.Clone(p.GoFiles), p.CgoFiles...) {
@@ -273,9 +410,99 @@ func TestOnlyEntriesReadTheEnvironment(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, read := range environmentReadsIn(fset, file) {
-					t.Errorf("%s reads the process environment; take it as a value from the entry", read)
+					t.Errorf("%s; take it as a value from the entry", read)
 				}
 			}
+		}
+	}
+}
+
+func TestEnvironmentReadsAreFoundInEveryForm(t *testing.T) {
+	const reads = "reads the process environment"
+	const with = reads + " with these arguments"
+	for _, c := range []struct {
+		name, source string
+		want         []string // line: part of the message
+	}{
+		{"a call", `import "os"
+var home = os.Getenv("HOME")`, []string{"2: os.Getenv " + reads}},
+		{"a function value", `import "os"
+var get = os.LookupEnv`, []string{"2: os.LookupEnv " + reads}},
+		{"a renamed import", `import system "os"
+var dir, _ = system.UserConfigDir()`, []string{"2: os.UserConfigDir " + reads}},
+		{"a dot import", `import . "os"
+var home = Getenv("HOME")`, []string{"2: os.Getenv " + reads}},
+		{"another type's field of the same name", `import . "os"
+func get(c config) string { return c.Getenv }`, nil},
+		{"a relative path made absolute", `import "path/filepath"
+var here, _ = filepath.Abs(".")`, []string{"2: path/filepath.Abs " + reads}},
+		{"a relative path", `import "os"
+var a, _ = os.ReadFile("config.toml")
+var b, _ = os.ReadFile("/etc/hosts")
+var c, _ = os.ReadFile(` + "`C:\\\\x`" + `)
+var d, _ = os.ReadFile(path)
+var e = os.Rename("/a", "b")`, []string{"2: os.ReadFile " + with, "6: os.Rename " + with}},
+		{"the temporary directory", `import ("os"; "io/ioutil")
+var a, _ = os.MkdirTemp("", "x")
+var b, _ = os.CreateTemp(` + "``" + `, "x")
+var c, _ = ioutil.TempDir("", "x")
+var d, _ = os.MkdirTemp(dir, "x")`, []string{"2: os.MkdirTemp " + with, "3: os.CreateTemp " + with,
+			"4: io/ioutil.TempDir " + with}},
+		{"the user", `import "os/user"
+var me, _ = user.Current()`, []string{"2: os/user.Current " + reads}},
+		{"the proxy", `import "net/http"
+var response, _ = http.Get(url)
+var transport = &http.Transport{Proxy: http.ProxyFromEnvironment}`,
+			[]string{"2: net/http.Get " + reads, "3: net/http.ProxyFromEnvironment " + reads}},
+		{"the local time zone", `import "time"
+var zone = time.Local`, []string{"2: time.Local " + reads}},
+		{"a process started without os/exec", `import ("os"; "syscall")
+var p, _ = os.StartProcess(git, args, &os.ProcAttr{})
+var dir, _ = syscall.Getwd()`, []string{"2: os.StartProcess " + reads, "2: os.ProcAttr " + reads,
+			"3: syscall.Getwd " + reads}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, "x.go", "package x\n"+c.source, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := environmentReadsIn(fset, file)
+			if len(got) != len(c.want) {
+				t.Fatalf("found %q, want %q", got, c.want)
+			}
+			for i, want := range c.want {
+				line, what, _ := strings.Cut(want, ": ")
+				prefix := "x.go:" + strconv.Itoa(mustAtoi(t, line)+1) + ":"
+				if !strings.HasPrefix(got[i], prefix) || !strings.Contains(got[i], what) {
+					t.Errorf("found %q, want line %s with %q", got[i], line, what)
+				}
+			}
+		})
+	}
+}
+
+func mustAtoi(t *testing.T, s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestOnlyEntriesBaseAndSupportsReachTheirRuntimeImports(t *testing.T) {
+	for _, c := range []struct{ from, to, want string }{
+		{internal + "vm", "os/exec", "child processes start through base.Command"},
+		{internal + "base", "os/exec", ""},
+		{internal + "cli", "os/exec", ""},
+		{module + "/go/cmd/guildbotics", "os/exec", ""},
+		{internal + "server", internal + "cli", "only the entry points import the command line"},
+		{internal + "hubcli", internal + "cli", ""},
+		{internal + "vm", internal + "base/basetest", "only tests import the test supports"},
+		{internal + "config/configtest", internal + "base/basetest", ""},
+	} {
+		if got := runtimeImportProblem(c.from, c.to); got != c.want {
+			t.Errorf("%s imports %s: got %q, want %q", c.from, c.to, got, c.want)
 		}
 	}
 }
