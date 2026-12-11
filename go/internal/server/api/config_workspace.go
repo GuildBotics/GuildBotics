@@ -1,0 +1,403 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/ops/execution"
+	"guildbotics/go/internal/setup"
+	"guildbotics/go/internal/workspace"
+)
+
+const workspaceHeader = "X-GuildBotics-Workspace"
+
+type workspaceRequest struct {
+	Directory *string `json:"workspace_dir"`
+}
+
+func sameDirectory(a, b string) bool {
+	x, err := os.Stat(a)
+	y, other := os.Stat(b)
+	return err == nil && other == nil && x.IsDir() && y.IsDir() && os.SameFile(x, y)
+}
+
+func (a *API) requestedWorkspace(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if len(r.Header.Values(workspaceHeader)) == 0 {
+		return a.Selected().Workspace, true
+	}
+	name := r.Header.Get(workspaceHeader)
+	if !branvil.ValidAgentRepository(name + "/repo") {
+		fail(w, r, 400, "validation_error", nil)
+		return "", false
+	}
+	app := a.memberApp()
+	if app == nil {
+		fail(w, r, 503, "config_not_found", nil)
+		return "", false
+	}
+	root, err := app.ExecutionRoot(name)
+	if err != nil {
+		a.setupError(w, r, err)
+	}
+	return root, err == nil
+}
+
+func (a *API) configStatus(w http.ResponseWriter, r *http.Request) {
+	root, ok := a.requestedWorkspace(w, r)
+	if ok {
+		reply(w, 200, a.status(root, language(r)))
+	}
+}
+
+func (a *API) status(root, lang string) map[string]any {
+	result := map[string]any{
+		"branvil_available": a.codeHost, "cwd": "", "workspace": nil, "workspace_name": nil, "config_dir": nil,
+		"project_file": nil, "project_file_exists": false, "storage_dir": nil, "machine_state_dir": a.data,
+		"workspace_state_dir": nil, "workspace_local_dir": nil, "workspace_problem": "", "input_store_problem": "",
+	}
+	if _, err := workspace.Registered(a.data); err != nil {
+		result["workspace_problem"] = a.registryProblem(err, lang)
+	}
+	if root == "" {
+		return result
+	}
+	dir := configDir(root)
+	file := filepath.Join(dir, setup.ProjectFile)
+	_, err := os.Stat(file)
+	result["workspace"], result["storage_dir"], result["config_dir"], result["project_file"], result["project_file_exists"] = root, root, dir, file, err == nil
+	result["workspace_state_dir"] = filepath.Join(root, ".guildbotics", "state")
+	result["workspace_local_dir"] = filepath.Join(root, ".guildbotics", "local")
+	if app := a.memberApp(); app != nil {
+		if name, err := app.AgentWorkspace(root); err == nil && name != "" {
+			result["workspace_name"] = name
+		}
+	}
+	return result
+}
+
+func (a *API) registryProblem(err error, lang string) string {
+	return base.T(lang, "safe_paths.registry", "path", filepath.Join(a.data, "workspaces.json"), "reason", err.Error())
+}
+
+func (a *API) workspaces(w http.ResponseWriter, r *http.Request) {
+	if app := a.memberApp(); app != nil {
+		roots, err := app.ExecutionRoots()
+		a.setupReply(w, r, roots, err)
+		return
+	}
+	roots, err := workspace.Registered(a.data)
+	if err != nil {
+		refuse(w, r, &commands.Refusal{Status: 400, Code: "unsafe_host_path", Reason: a.registryProblem(err, language(r))})
+		return
+	}
+	reply(w, 200, emptySlice(roots))
+}
+
+func (a *API) forgetWorkspace(w http.ResponseWriter, r *http.Request) {
+	var req workspaceRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Directory == nil {
+		invalid(w, r, "workspace_dir is required")
+		return
+	}
+	named, err := base.NormalizePath(*req.Directory, "")
+	if err != nil {
+		a.setupError(w, r, err)
+		return
+	}
+	a.switching.RLock()
+	defer a.switching.RUnlock()
+	if current := a.Selected().Workspace; named == current || sameDirectory(named, current) {
+		refuse(w, r, &commands.Refusal{Status: 400, Code: "unsafe_host_path", Key: "safe_paths.active_workspace"})
+		return
+	}
+	if app := a.memberApp(); app != nil {
+		if err := app.ForgetExecutionRoot(named); err != nil {
+			a.setupError(w, r, err)
+			return
+		}
+	}
+	if _, err := workspace.Unregister(a.data, named); err != nil {
+		refuse(w, r, &commands.Refusal{Status: 400, Code: "unsafe_host_path", Reason: a.registryProblem(err, language(r))})
+		return
+	}
+	a.workspaces(w, r)
+}
+
+func (a *API) switchWorkspace(w http.ResponseWriter, r *http.Request) {
+	var req workspaceRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Directory == nil {
+		invalid(w, r, "workspace_dir is required")
+		return
+	}
+	if !a.switching.TryLock() {
+		refuse(w, r, a.activeSwitchRefusal(true))
+		return
+	}
+	result := make(chan switchResult, 1)
+	if !a.Work.Go(func(context.Context) {
+		switched := func() switchResult {
+			defer a.switching.Unlock()
+			return a.selectWorkspace(*req.Directory, language(r))
+		}()
+		result <- switched
+	}) {
+		a.switching.Unlock()
+		fail(w, r, 503, "server_stopping", nil)
+		return
+	}
+	switched := <-result
+	switch {
+	case switched.refused != nil:
+		refuse(w, r, switched.refused)
+	case switched.err != nil:
+		a.setupError(w, r, switched.err)
+	default:
+		reply(w, 200, switched.status)
+	}
+}
+
+type switchResult struct {
+	status  map[string]any
+	refused *commands.Refusal
+	err     error
+}
+
+func (a *API) activeSwitchRefusal(admitted bool) *commands.Refusal {
+	status := a.scheduler.View()
+	if !admitted && status["has_active_work"] != true {
+		return nil
+	}
+	rows, _ := status["active_works"].([]execution.Active)
+	scheduled, _ := status["scheduler"].(map[string]any)
+	events, _ := status["events"].(map[string]any)
+	count := len(rows)
+	if admitted {
+		count = max(1, count)
+	}
+	return &commands.Refusal{Status: 409, Code: "workspace_switch_blocked_by_active_work", Context: map[string]any{
+		"active_work_count": count, "scheduler_state": scheduled["state"], "events_state": events["state"],
+	}}
+}
+
+func (a *API) selectWorkspace(requested, lang string) switchResult {
+	if refused := a.activeSwitchRefusal(false); refused != nil {
+		return switchResult{refused: refused}
+	}
+	path, err := base.NormalizePath(requested, "")
+	if err == nil {
+		path = filepath.Clean(path)
+		info, statErr := os.Stat(path)
+		code := ""
+		switch {
+		case errors.Is(statErr, os.ErrNotExist):
+			if _, err := os.Lstat(path); err == nil {
+				code = "workspace_not_directory"
+			} else {
+				code = "workspace_not_found"
+			}
+		case info != nil && !info.IsDir():
+			code = "workspace_not_directory"
+		}
+		if code != "" {
+			return switchResult{refused: &commands.Refusal{Status: 400, Code: code, Context: map[string]any{"workspace_dir": path}}}
+		}
+	}
+	root, err := environment.WorkspaceLocation(requested, a.intelligenceHome())
+	if err != nil {
+		return switchResult{refused: &commands.Refusal{Status: 400, Code: "unsafe_host_path", Reason: environment.Spoken(err, lang)}}
+	}
+	// The caller holds the exclusive selection lock. The initial check
+	// established that no scheduler or admitted execution was still running,
+	// and neither can start while the selection is locked.
+	if err := execution.Recover(a.identityRoot, root); err != nil {
+		return switchResult{err: err}
+	}
+	if previous := a.Selected().Workspace; previous != "" {
+		if err := a.recorder.Diagnostics(previous).FinishSystemSession(); err != nil {
+			return switchResult{err: err}
+		}
+	}
+	if err := workspace.WriteActive(a.data, root); err != nil {
+		return switchResult{err: err}
+	}
+	a.selection.Store(&Selected{Workspace: root})
+	a.ensureCodeHostAgents(root)
+	a.StartSystemSession()
+	diagnostics := a.recorder.Diagnostics(root)
+	events := execution.EventBus{Diagnostics: diagnostics, Now: a.now}
+	events.Publish("workspace.changed", map[string]any{"workspace": root}, execution.Origin{})
+	if app := a.memberApp(); app != nil {
+		app.Events.Publish("workspace.changed", "workspace", "")
+	}
+	return switchResult{status: a.status(root, lang)}
+}
+
+func (a *API) StartSystemSession() {
+	if root := a.Selected().Workspace; root != "" {
+		if err := a.recorder.Diagnostics(root).StartSystemSession(a.instanceID); err != nil {
+			a.log.Warn("cannot start system transcript", "error", err)
+		}
+	}
+}
+
+func (a *API) FinishSystemSession() {
+	if root := a.Selected().Workspace; root != "" {
+		if err := a.recorder.Diagnostics(root).FinishSystemSession(); err != nil {
+			a.log.Warn("cannot finish system transcript", "error", err)
+		}
+	}
+}
+
+func (a *API) ensureCodeHostAgents(root string) {
+	app := a.memberApp()
+	if app == nil {
+		return
+	}
+	team, err := config.LoadTeam(configDir(root), a.identityRoot)
+	if err != nil {
+		return
+	}
+	var agents [][2]string
+	for _, m := range team.Members {
+		if m.PersonType == "agent" {
+			agents = append(agents, [2]string{m.PersonID, m.Name})
+		}
+	}
+	if err := app.EnsureAgents(agents); err != nil {
+		a.log.Warn("cannot refresh code host agents", "error", err)
+	}
+}
+
+func (a *API) showCodeHostMember(root, id string) {
+	app := a.memberApp()
+	if app == nil {
+		return
+	}
+	team, err := config.LoadTeam(configDir(root), a.identityRoot)
+	if err != nil {
+		return
+	}
+	var person config.Member
+	humans := 0
+	for _, member := range team.Members {
+		if member.PersonID == id {
+			person = member
+		}
+		if member.PersonType == "human" {
+			humans++
+		}
+	}
+	account := id
+	switch {
+	case person.PersonType == "agent":
+	case person.PersonType == "human" && humans == 1:
+		account, err = app.OwnerName()
+	default:
+		return
+	}
+	var data []byte
+	if path := setup.AvatarPath(a.identityRoot, id); err == nil && path != "" {
+		data, _, err = base.ReadHostFileIfPresent(path)
+	}
+	if err == nil {
+		err = app.ShowIdentity(account, person.Name, data)
+	}
+	if err != nil {
+		a.log.Warn("cannot show member in code host", "person", id, "error", err)
+	}
+}
+
+func (a *API) team(w http.ResponseWriter, r *http.Request) {
+	root, ok := a.requestedWorkspace(w, r)
+	if !ok {
+		return
+	}
+	empty := map[string]any{"project": map[string]any{"name": "", "language_code": "en", "language_name": "English"}, "members": []any{}, "default_person_id": "", "problem": ""}
+	if root == "" {
+		reply(w, 200, empty)
+		return
+	}
+	service, err := a.setupAt(root)
+	if err != nil {
+		a.setupError(w, r, err)
+		return
+	}
+	stored, err := service.ListMembers()
+	if err != nil {
+		a.setupError(w, r, err)
+		return
+	}
+	rows := []any{}
+	problems := []string{}
+	missing := []any{}
+	for _, row := range stored {
+		hasIdentity := row["identity"] == true
+		delete(row, "identity")
+		rows = append(rows, row)
+		if !hasIdentity {
+			missing = append(missing, row)
+			path := filepath.Join(configDir(a.identityRoot), "team", "members", row["person_id"].(string), "identity.yml")
+			problems = append(problems, base.T(language(r), "member_config.identity_missing", "path", path))
+		}
+	}
+	dir := configDir(root)
+	projectPath := filepath.Join(dir, setup.ProjectFile)
+	if _, err := os.Stat(projectPath); errors.Is(err, os.ErrNotExist) {
+		empty["members"] = rows
+		reply(w, 200, empty)
+		return
+	}
+	team, err := config.LoadTeam(dir, a.identityRoot)
+	if err != nil {
+		if file, ok := errors.AsType[*config.FileError](err); ok && strings.Contains(file.Path, string(filepath.Separator)+"members"+string(filepath.Separator)) {
+			project, readErr := service.Repository.ReadConfig(setup.ProjectFile)
+			if readErr != nil {
+				a.setupError(w, r, readErr)
+				return
+			}
+			var value any
+			if project != nil {
+				value, _ = project.Value()
+			}
+			form, _ := value.(map[string]any)
+			lang, _ := form["language"].(string)
+			lang = config.LanguageCode(lang)
+			label := lang
+			switch lang {
+			case "ja":
+				label = "日本語"
+			case "en":
+				label = "English"
+			}
+			name, _ := form["name"].(string)
+			empty["project"] = map[string]any{"name": name, "language_code": lang, "language_name": label}
+			empty["members"], empty["problem"] = rows, err.Error()
+			reply(w, 200, empty)
+			return
+		}
+		a.setupError(w, r, err)
+		return
+	}
+	answer, err := team.ScreenSummary(dir, a.identityRoot)
+	if err == nil {
+		members, _ := answer["members"].([]any)
+		answer["members"] = append(members, missing...)
+		answer["problem"] = strings.Join(problems, "\n")
+	}
+	a.setupReply(w, r, answer, err)
+}

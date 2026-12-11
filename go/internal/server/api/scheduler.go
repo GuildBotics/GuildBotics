@@ -35,7 +35,7 @@ func (a *API) announceRun(record map[string]any) {
 func (a *API) schedulerOptions() scheduler.Options {
 	setting := a.commandSetting()
 	options := scheduler.Options{Setting: setting, Runner: a.commands, Host: a.memberService(setting.Workspace).Branvil,
-		AttemptLimit: a.attemptLimit}
+		AttemptLimit: a.attemptLimit, Stopping: a.Shutdown.Stopping}
 	if chat := a.serviceChat(setting); chat != nil {
 		options.Chat = chat
 	}
@@ -54,12 +54,11 @@ func (a *API) schedulerStart(w http.ResponseWriter, r *http.Request) {
 	}
 	result := make(chan error, 1)
 	if !a.Work.Go(func(ctx context.Context) {
-		defer release()
-		if a.Shutdown.Stopping() {
-			result <- errStopping
-			return
-		}
-		result <- a.scheduler.Start(ctx, a.schedulerOptions())
+		err := func() error {
+			defer release()
+			return a.scheduler.Start(ctx, a.schedulerOptions())
+		}()
+		result <- err
 	}) {
 		release()
 		fail(w, r, http.StatusServiceUnavailable, "server_stopping", nil)
@@ -70,15 +69,13 @@ func (a *API) schedulerStart(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, a.scheduler.View())
 		return
 	}
-	if errors.Is(err, errStopping) {
+	if errors.Is(err, scheduler.ErrServerStopping) {
 		fail(w, r, http.StatusServiceUnavailable, "server_stopping", nil)
 		return
 	}
 	a.log.Error("cannot start service", "error", err)
 	a.schedulerStartError(w, r, err)
 }
-
-var errStopping = errors.New("server is stopping")
 
 func (a *API) schedulerStartError(w http.ResponseWriter, r *http.Request, err error) {
 	if file, ok := errors.AsType[*config.FileError](err); ok {
@@ -129,6 +126,11 @@ func (a *API) StartService(ctx context.Context) {
 	if a.Selected().Workspace == "" || a.Shutdown.Stopping() {
 		return
 	}
+	release, ok := a.Admit()
+	if !ok {
+		return
+	}
+	defer release()
 	settings, err := scheduler.ReadSettings(a.Selected().Workspace)
 	if err == nil && settings.StartWithServer {
 		err = a.scheduler.Start(ctx, a.schedulerOptions())

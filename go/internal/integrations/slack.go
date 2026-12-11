@@ -111,6 +111,14 @@ type form map[string]string
 // post calls method with token and returns its answer, which says it is ok.
 // A call that never got a connection did not reach Slack.
 func (a slackAPI) post(ctx context.Context, method, token string, fields form) (map[string]any, error) {
+	payload, err := a.postPayload(ctx, method, token, fields)
+	if err != nil {
+		return nil, err
+	}
+	return answer(payload)
+}
+
+func (a slackAPI) postPayload(ctx context.Context, method, token string, fields form) (any, error) {
 	var connected atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }})
 	pairs := make([][2]string, 0, len(fields))
@@ -138,15 +146,15 @@ func (a slackAPI) post(ctx context.Context, method, token string, fields form) (
 	case response.StatusCode < 200 || response.StatusCode > 299:
 		return nil, &slackError{kind: slackFailed}
 	}
-	body, err := io.ReadAll(response.Body)
-	if err != nil {
+	body, err := io.ReadAll(io.LimitReader(response.Body, (16<<20)+1))
+	if err != nil || len(body) > 16<<20 {
 		return nil, &slackError{kind: slackInvalidResult}
 	}
 	payload, err := base.ParseJSON(body)
 	if err != nil {
 		return nil, &slackError{kind: slackInvalidResult}
 	}
-	return answer(payload)
+	return payload, nil
 }
 
 // answer is the payload when it says it is ok (the JSON true only), and

@@ -246,9 +246,9 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
 	routes, _ := f.API.Routes()
 	for _, route := range routes {
-		// Local CLI and scheduler routes were added after the golden was captured.
+		// These endpoints were added after the golden was captured.
 		if route.Method == "GET" && (route.Path == "/member/redaction-keys" || route.Path == "/service/member-ticket-load" || route.Path == "/commands/runs/{id}") ||
-			route.Method == "POST" && (route.Path == "/git-credentials" || route.Path == "/commands/runs/{id}/cancel") {
+			route.Method == "POST" && (route.Path == "/git-credentials" || route.Path == "/commands/runs/{id}/cancel" || strings.HasPrefix(route.Path, "/config/providers/")) {
 			continue
 		}
 		found := slices.ContainsFunc(frozen, func(e [2]string) bool {
@@ -265,27 +265,35 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 func TestEveryMutatingRouteIsClassifiedForAStoppingServer(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]string{
-		"POST /scheduler/stop":                                  "asks for the service to stop",
-		"POST /shutdown":                                        "asks for the stop itself",
-		"POST /apps/authorizations":                             "a consent code held in memory",
-		"POST /apps/token":                                      "a machine-local app token digest",
-		"POST /session":                                         "machine-local authentication records",
-		"POST /session/links":                                   "an entry code held in memory",
-		"POST /member/run":                                      "member work stays available during graceful drain until Work closes",
-		"POST /member/git":                                      "a transfer stays available during graceful drain until Work closes",
-		"POST /member/plan":                                     "validates and describes arguments without writing",
-		"POST /git-credentials":                                 "rotates a code host token without writing shared configuration",
-		"POST /local-api/proof":                                 "computes a proof without writing",
-		"PUT /config/intelligences":                             "writes shared and local settings synchronously",
-		"POST /commands/files":                                  "writes a command file synchronously",
-		"PUT /commands/files/{id}":                              "writes a command file synchronously",
-		"DELETE /commands/files/{id}":                           "deletes a command file synchronously",
-		"POST /commands/author/apply":                           "writes command files synchronously",
+		"POST /scheduler/stop":      "asks for the service to stop",
+		"POST /shutdown":            "asks for the stop itself",
+		"POST /apps/authorizations": "a consent code held in memory",
+		"POST /apps/token":          "a machine-local app token digest",
+		"POST /session":             "machine-local authentication records",
+		"POST /session/links":       "an entry code held in memory",
+		"POST /member/run":          "member work stays available during graceful drain until Work closes",
+		"POST /member/git":          "a transfer stays available during graceful drain until Work closes",
+		"POST /member/plan":         "validates and describes arguments without writing",
+		"POST /git-credentials":     "rotates a code host token without writing shared configuration",
+		"POST /local-api/proof":     "computes a proof without writing",
+
+		"DELETE /device/workspaces": "updates the device-local workspace registry",
+
+		"PATCH /service/settings":                          "writes device-local service settings",
+		"POST /config/providers/branvil/workspaces":        "lists code host workspaces",
+		"POST /config/providers/branvil/workspaces/create": "creates a code host namespace",
+		"POST /config/providers/branvil/git_config":        "returns Git configuration",
+		"POST /config/providers/slack/app-registrations":   "builds a manifest link",
+		"POST /config/providers/slack/verify-tokens":       "checks Slack setup",
+
 		"POST /commands/runs/{id}/cancel":                       "cancels a run the server holds already, starting none",
 		"POST /commands/input-files":                            "keeps an upload synchronously, starting no work",
 		"POST /intelligences/decisions/credential":              "writes the workspace secret synchronously",
 		"POST /intelligences/agent-environment/ci-images":       "loads an image archive into Branvil's runner, without config writes",
 		"POST /intelligences/agent-environment/ci-images/state": "reads Branvil's CI settings",
+	}
+	for route := range sharedConfigRequests(t, "unused") {
+		allowed[route] = "writes shared configuration synchronously"
 	}
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
 	routes, stopping := f.API.Routes()

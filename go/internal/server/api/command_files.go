@@ -130,7 +130,7 @@ func (a *API) writeCommands(w http.ResponseWriter, r *http.Request, change func(
 		return
 	}
 	var result map[string]any
-	err := base.NewSharedWrites(a.identityRoot, c.dir).Transaction(func(writer *base.Writer) error {
+	err := a.sharedConfigWrites(c.dir).Transaction(func(writer *base.Writer) error {
 		var err error
 		result, err = change(c.roots, writer, c.team.Language)
 		return err

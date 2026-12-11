@@ -52,15 +52,16 @@ type Options struct {
 	// Commands runs the commands the API is asked to run.
 	Commands *commands.Runner
 	// Environment is the device's agent environment.
-	Environment      *environment.Service
-	ToolLogin        *toollogin.Service
-	Logger           *slog.Logger
-	Now              func() time.Time
-	AttemptLimit     int
-	ChatAttemptLimit int
-	MemberTimeout    time.Duration
-	MemberLocalTime  func() *time.Location
-	ChatTransport    http.RoundTripper
+	Environment        *environment.Service
+	ToolLogin          *toollogin.Service
+	Logger             *slog.Logger
+	Now                func() time.Time
+	AttemptLimit       int
+	ChatAttemptLimit   int
+	MemberTimeout      time.Duration
+	ConfigWriteTimeout time.Duration
+	MemberLocalTime    func() *time.Location
+	ChatTransport      http.RoundTripper
 }
 
 // Selected is the workspace the server opened, if any, replaced whole when
@@ -82,6 +83,7 @@ type API struct {
 	environment            *environment.Service
 	toolLogin              *toollogin.Service
 	memberTimeout          time.Duration
+	configWriteTimeout     time.Duration
 	memberLocalTime        func() *time.Location
 	chatTransport          http.RoundTripper
 	attemptLimit           int
@@ -109,29 +111,30 @@ type API struct {
 // New is the API of opts.
 func New(opts Options) *API {
 	a := &API{
-		auth:             opts.Auth,
-		data:             opts.Data,
-		identityRoot:     opts.IdentityRoot,
-		machineName:      opts.MachineName,
-		ui:               opts.UI,
-		instanceID:       opts.InstanceID,
-		keychain:         opts.Keychain,
-		codeHost:         opts.CodeHost,
-		hookPaths:        opts.HookPaths,
-		commands:         opts.Commands,
-		environment:      opts.Environment,
-		toolLogin:        opts.ToolLogin,
-		memberTimeout:    opts.MemberTimeout,
-		attemptLimit:     opts.AttemptLimit,
-		chatAttemptLimit: opts.ChatAttemptLimit,
-		memberLocalTime:  opts.MemberLocalTime,
-		chatTransport:    opts.ChatTransport,
-		usage:            make(map[string]*usageProbe),
-		probeSlots:       make(chan struct{}, 2),
-		log:              opts.Logger,
-		now:              opts.Now,
-		Shutdown:         newShutdown(),
-		Work:             newWork(),
+		auth:               opts.Auth,
+		data:               opts.Data,
+		identityRoot:       opts.IdentityRoot,
+		machineName:        opts.MachineName,
+		ui:                 opts.UI,
+		instanceID:         opts.InstanceID,
+		keychain:           opts.Keychain,
+		codeHost:           opts.CodeHost,
+		hookPaths:          opts.HookPaths,
+		commands:           opts.Commands,
+		environment:        opts.Environment,
+		toolLogin:          opts.ToolLogin,
+		memberTimeout:      opts.MemberTimeout,
+		configWriteTimeout: opts.ConfigWriteTimeout,
+		attemptLimit:       opts.AttemptLimit,
+		chatAttemptLimit:   opts.ChatAttemptLimit,
+		memberLocalTime:    opts.MemberLocalTime,
+		chatTransport:      opts.ChatTransport,
+		usage:              make(map[string]*usageProbe),
+		probeSlots:         make(chan struct{}, 2),
+		log:                opts.Logger,
+		now:                opts.Now,
+		Shutdown:           newShutdown(),
+		Work:               newWork(),
 	}
 	if a.log == nil {
 		a.log = slog.New(slog.DiscardHandler)
