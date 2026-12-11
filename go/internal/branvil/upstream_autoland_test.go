@@ -1,7 +1,6 @@
 package branvil_test
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -55,22 +54,7 @@ func openAutolandPull(w *branviltest.World, branch string) string {
 
 func waitForGitHubPull(t *testing.T, w *branviltest.World, path string) {
 	t.Helper()
-	events := w.Service.Events.Subscribe()
-	defer events.Cancel()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	id := path[strings.LastIndexByte(path, '/')+1:]
-	p := w.OK(path, w.Mira)
-	for p.N("upstream", "number") == 0 {
-		notice, ok := events.Next(ctx)
-		if !ok {
-			t.Fatalf("timed out waiting for GitHub publication of %s: %s", path, p)
-		}
-		change := notice.Change
-		if notice.Reset || change.Kind == "pull" && change.Path == branviltest.Repo && change.ID == id {
-			p = w.OK(path, w.Mira)
-		}
-	}
+	waitForLanding(t, w, func() bool { return w.OK(path, w.Mira).N("upstream", "number") != 0 })
 }
 
 func setGitHubWebhook(w *branviltest.World, hook *httptest.Server) {
@@ -90,7 +74,7 @@ func TestGitHubAutolandLeavesAnUnownedBranchForTheOwner(t *testing.T) {
 	gh.RepoGit("update-ref", "refs/heads/main", old)
 	setRepoAutoland(w, w.RepoPath(), true)
 	path := openAutolandPull(w, "feature")
-	waitForLanding(t, func() bool { return w.OK(path, w.Mira).S("upstream", "stopped") != "" })
+	waitForLanding(t, w, func() bool { return w.OK(path, w.Mira).S("upstream", "stopped") != "" })
 	ours := w.PushChange("feature", "feature.txt", "two\n")
 	refreshGitHub(w)
 	p := w.OK(path, w.Mira)
@@ -116,13 +100,17 @@ func TestGitHubAutolandRetriesFailedNoticeAndSkipsManualPublication(t *testing.T
 	setGitHubWebhook(w, hook)
 	setRepoAutoland(w, w.RepoPath(), true)
 	path := openAutolandPull(w, "feature")
-	waitForLanding(t, func() bool { return strings.Contains(w.OK("/admin/webhook", w.Owner).S("problem"), "500") })
+	// A failed webhook delivery records a problem without emitting a pull event.
+	waitForGitHubPull(t, w, path)
+	for !strings.Contains(w.OK("/admin/webhook", w.Owner).S("problem"), "500") {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if p := w.OK(path, w.Mira); !p.Null("landing", "notified_at") {
 		t.Fatal(p)
 	}
 	status.Store(200)
 	notifyLanding(w, path)
-	waitForLanding(t, func() bool { return !w.OK(path, w.Mira).Null("landing", "notified_at") })
+	waitForLanding(t, w, func() bool { return !w.OK(path, w.Mira).Null("landing", "notified_at") })
 	if calls.Load() < 2 || !w.OK("/admin/webhook", w.Owner).Null("problem") {
 		t.Fatal("the failed notice was not retried successfully")
 	}
@@ -133,7 +121,7 @@ func TestGitHubAutolandRetriesFailedNoticeAndSkipsManualPublication(t *testing.T
 	p := w.Want(200, "POST", path+"/publish", w.Owner, mergeInputFor(w.OK(path, w.Owner)))
 	setRepoAutoland(w, w.RepoPath(), true)
 	later := openAutolandPull(w, "later")
-	waitForLanding(t, func() bool { return !w.OK(later, w.Mira).Null("landing", "notified_at") })
+	waitForLanding(t, w, func() bool { return !w.OK(later, w.Mira).Null("landing", "notified_at") })
 	if p.B("upstream", "auto") || calls.Load() != sent+1 || !w.OK(path, w.Owner).Null("landing", "notified_at") {
 		t.Fatal(p)
 	}
@@ -164,14 +152,14 @@ func TestGitHubAutolandNoticesUseCurrentDestination(t *testing.T) {
 			setGitHubWebhook(w, hook)
 			notifyLanding(w, path)
 			if !change {
-				waitForLanding(t, func() bool { return !w.OK(path, w.Mira).Null("landing", "notified_at") })
+				waitForLanding(t, w, func() bool { return !w.OK(path, w.Mira).Null("landing", "notified_at") })
 				if calls.Load() != 1 {
 					t.Errorf("received %d notices", calls.Load())
 				}
 				return
 			}
 			later := openAutolandPull(w, "later")
-			waitForLanding(t, func() bool { return !w.OK(later, w.Mira).Null("landing", "notified_at") })
+			waitForLanding(t, w, func() bool { return !w.OK(later, w.Mira).Null("landing", "notified_at") })
 			p := w.OK(path, w.Mira)
 			if p.S("landing", "next") != "owner_publish" || p.S("upstream", "repository") != "octo/demo" || !p.Null("landing", "notified_at") || gh.Creates() != 2 || calls.Load() != 1 {
 				t.Fatal(p)
@@ -196,7 +184,7 @@ func TestGitHubAutolandRecordsMissingCredentialUntilManualRepair(t *testing.T) {
 				t.Fatal(err)
 			}
 			setRepoAutoland(w, w.RepoPath(), true)
-			waitForLanding(t, func() bool { return w.OK(path, w.Mira).S("landing", "next") == "owner_fix_auto" })
+			waitForLanding(t, w, func() bool { return w.OK(path, w.Mira).S("landing", "next") == "owner_fix_auto" })
 			p := w.OK(path, w.Mira)
 			detail := p.S("landing", "next_detail")
 			if !strings.Contains(detail, "no_account") || p.S("landing", "error") != detail {
@@ -353,7 +341,7 @@ func TestGitHubAutolandRequiresCurrentHostVerdictAndAnsweredStatements(t *testin
 				gh.Checks("workflow_runs", []any{})
 				gh.Checks("check_runs", []any{check(75, "completed", "failure")})
 				refreshGitHub(w)
-				waitForLanding(t, func() bool {
+				waitForLanding(t, w, func() bool {
 					p := w.OK(path, w.Mira)
 					return p.S("landing", "next") == "conditions" && !p.Null("unanswered", 0)
 				})
@@ -365,7 +353,7 @@ func TestGitHubAutolandRequiresCurrentHostVerdictAndAnsweredStatements(t *testin
 				gh.SetPull("mergeable_state", "clean")
 				refreshGitHub(w)
 			}
-			waitForLanding(t, func() bool { return !w.OK(path, w.Mira).Null("landing", "notified_at") })
+			waitForLanding(t, w, func() bool { return !w.OK(path, w.Mira).Null("landing", "notified_at") })
 			if calls.Load() != 1 {
 				t.Errorf("received %d notices", calls.Load())
 			}
@@ -387,7 +375,7 @@ func TestGitHubAutolandRequiresCurrentHostVerdictAndAnsweredStatements(t *testin
 			}
 			gh.SetPull("reported_sha", "")
 			refreshGitHub(w)
-			waitForLanding(t, func() bool { return !w.OK(path, w.Mira).Null("landing", "notified_at") })
+			waitForLanding(t, w, func() bool { return !w.OK(path, w.Mira).Null("landing", "notified_at") })
 			if calls.Load() != 2 {
 				t.Errorf("received %d notices across two heads", calls.Load())
 			}
@@ -547,7 +535,7 @@ func TestGitHubLandingSweepRechecksSettingsAndContinuesAfterWebhookTimeout(t *te
 				setRepoAutoland(w, "/repos/"+branviltest.Encode(laterRepo), false)
 				close(release)
 			}
-			waitForLanding(t, func() bool { return w.OK(sentinel, w.Mira).B("merged") })
+			waitForLanding(t, w, func() bool { return w.OK(sentinel, w.Mira).B("merged") })
 			if p := w.OK(later, w.Mira); p.B("merged") == stopOther {
 				t.Fatal(p)
 			}

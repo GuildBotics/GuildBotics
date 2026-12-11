@@ -340,7 +340,7 @@ func TestGitHubPublicationKeepsDestinationWhenUpstreamChanges(t *testing.T) {
 			}
 			w.Want(200, "POST", w.RepoPath()+"/upstream/refresh", w.Mira, nil)
 			if condition == "failed" {
-				waitForLanding(t, func() bool { return !w.OK(path, w.Mira).Null("unanswered", 0) })
+				waitForLanding(t, w, func() bool { return !w.OK(path, w.Mira).Null("unanswered", 0) })
 				w.Want(201, "POST", path+"/comments", w.Mira, map[string]string{"body": "Acknowledged"})
 			}
 
@@ -487,7 +487,7 @@ func TestGitHubPublicationRecordsAfterClientCancellation(t *testing.T) {
 		t.Fatal("client did not cancel")
 	}
 	release()
-	waitForLanding(t, func() bool { return w.OK(path, w.Owner).N("upstream", "number") == 1 })
+	waitForLanding(t, w, func() bool { return w.OK(path, w.Owner).N("upstream", "number") == 1 })
 	w.Restart()
 	if got := w.OK(path, w.Owner); got.N("upstream", "number") != 1 || !got.Null("upstream", "error") {
 		t.Fatal(got)
@@ -622,12 +622,12 @@ func TestGitHubFeatureChildrenLandBeforeParentIsPublished(t *testing.T) {
 			if auto {
 				repo := w.OK(w.RepoPath(), w.Owner)
 				w.Want(200, "PATCH", w.RepoPath(), w.Owner, map[string]any{"auto_land": true, "revision": repo.N("revision")})
-				waitForLanding(t, func() bool { return w.OK(childPath, w.Mira).B("merged") })
+				waitForLanding(t, w, func() bool { return w.OK(childPath, w.Mira).B("merged") })
 				if gh.Pull().N("number") != 0 {
 					t.Fatal("child was published upstream")
 				}
 				w.Want(200, "PATCH", landPath(w, 1), w.Owner, map[string]any{"draft": false})
-				waitForLanding(t, func() bool { return w.OK(landPath(w, 1), w.Mira).N("upstream", "number") == 1 })
+				waitForLanding(t, w, func() bool { return w.OK(landPath(w, 1), w.Mira).N("upstream", "number") == 1 })
 			} else {
 				child := w.OK(childPath, w.Owner)
 				w.Want(409, "POST", childPath+"/publish", w.Owner, mergeInputFor(child))
@@ -668,7 +668,7 @@ func TestGitHubAutolandNotifiesOnlyOnceForReadyHead(t *testing.T) {
 		t.Fatal(got)
 	}
 	w.Want(200, "PATCH", path, w.Mira, map[string]any{"public_text": map[string]string{"title": "Feature", "body": "Public details"}})
-	waitForLanding(t, func() bool { return !w.OK(path, w.Mira).Null("landing", "notified_at") })
+	waitForLanding(t, w, func() bool { return !w.OK(path, w.Mira).Null("landing", "notified_at") })
 	p := w.OK(path, w.Mira)
 	if !p.B("upstream", "auto") || gh.Pull().S("user", "login") != "mira-bot" || p.S("landing", "next") != "owner_merge_host" || notices.Load() != 1 {
 		t.Fatal(p)
