@@ -42,6 +42,7 @@ func archiveClassification(head string) []archiveRoute {
 		{"DELETE", "/repos/{repo}/pulls/{number}/reactions", true, reaction},
 		{"PUT", "/repos/{repo}/pulls/{number}/reviewers/{name}", true, nil},
 		{"DELETE", "/repos/{repo}/pulls/{number}/reviewers/{name}", true, nil},
+		{"POST", "/repos/{repo}/pulls/{number}/merge", true, map[string]any{"expected_head": head, "expected_base": head}},
 		{"POST", "/repos/{repo}/pulls/{number}/close", true, nil},
 		{"POST", "/repos/{repo}/pulls/{number}/reopen", true, nil},
 		{"POST", "/repos/{repo}/tickets", true, map[string]any{"title": "t", "body": "b"}},
@@ -164,6 +165,13 @@ func TestEveryChangeRouteOfAnArchivedRepositoryIsRefusedAndWritesNothing(t *test
 			t.Errorf("%s: %v", what, v)
 		}
 	}
+	w.Git("commit", "--allow-empty", "-qm", "late")
+	remote := w.URL + "/git/" + branviltest.Repo + ".git"
+	out, err := branviltest.GitHTTP(t, w.Work, "mira", w.Mira, "push", remote, "HEAD:refs/heads/late")
+	if err == nil || !strings.Contains(out, "Repository "+branviltest.Repo+" is archived") {
+		t.Errorf("push to an archived repository: %v %s", err, out)
+	}
+	w.Want(http.StatusNotFound, "GET", w.RepoPath()+"/branches/late", w.Mira, nil)
 	w.Stop()
 	after := archiveTables(t, w.Data)
 	// Only the tokens' last use is recorded.

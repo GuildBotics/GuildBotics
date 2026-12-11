@@ -452,3 +452,19 @@ func (s *Store) CheckStructure() error {
 		return errors.Join(problems...)
 	})
 }
+
+// Export writes a consistent copy of the database and reports the number
+// of records in each table of that copy.
+func (s *Store) Export(path string) (map[string]uint64, error) {
+	counts := map[string]uint64{}
+	err := s.Read(func(r *Reader) error {
+		if err := r.tx.ForEach(func(name []byte, b *bbolt.Bucket) error {
+			counts[string(name)] = uint64(b.Stats().KeyN)
+			return nil
+		}); err != nil {
+			return err
+		}
+		return r.tx.CopyFile(path, 0o600)
+	})
+	return counts, err
+}

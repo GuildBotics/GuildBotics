@@ -13,8 +13,7 @@ import (
 )
 
 // Pull requests: creation, listing, changes, closing and reopening, and the
-// patrol. Merging, landing, CI checks and the upstream host are not part of
-// this build: a pull request has no landing, no upstream copy, and no checks.
+// patrol. Landing runs against the current Git tips and the pull state.
 
 // patchLimit is where patches are cut (`patch_complete: false`).
 const patchLimit = 256 << 10
@@ -62,7 +61,7 @@ type PullView struct {
 	MergeSHA     *string      `json:"merge_sha"`
 	Upstream     *struct{}    `json:"upstream"`
 	Revision     uint64       `json:"revision"`
-	Landing      *struct{}    `json:"landing"`
+	Landing      *landingView `json:"landing"`
 }
 
 // ReviewState is where a member stands in a pull request's review: what its
@@ -208,6 +207,9 @@ func (a *App) pullView(ctx context.Context, repo *Repo, p *Pull, tips map[string
 		}
 		return err
 	})
+	if err == nil && p.State == "open" {
+		v.Landing, err = a.evaluateLanding(ctx, repo, p, tips, v.Approvals, len(v.Unanswered) != 0)
+	}
 	return v, err
 }
 
@@ -351,51 +353,56 @@ func (a *App) createPull(ctx context.Context, c *caller, repoPath string, input 
 	if input.Head == base {
 		return nil, errInvalid("head and base must be different branches.")
 	}
-	tips, err := a.tips(ctx, repo)
-	if err != nil {
-		return nil, err
-	}
-	for _, b := range []string{input.Head, base} {
-		if _, ok := tips[b]; !ok {
-			return nil, errNotFound("Branch %s was not found in %s.", b, repo.Path)
-		}
-	}
+	var tips map[string]string
+	var p *Pull
 	created := false
-	p, err := write(a.Store, func(w *store.Writer) (*Pull, error) {
-		r := &w.Reader
-		// The open (head, base) lookup and the insert share one write
-		// transaction, and the store has one writer: concurrent creates of
-		// the same head and base produce one pull request.
-		if _, err := writableByID(r, repo.ID); err != nil {
-			return nil, err
-		}
-		if p, err := openPull(r, repo, input.Head, base); err != nil || p != nil {
-			return p, err
-		}
-		links, err := resolveLinks(r, a.BaseURL, repo, input.Tickets)
+	err = a.Locked(ctx, repo.ID, func(ctx context.Context) (err error) {
+		tips, err = a.tips(ctx, repo)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		number, err := w.Next("pull:" + repo.ID)
-		if err != nil {
-			return nil, err
+		for _, b := range []string{input.Head, base} {
+			if _, ok := tips[b]; !ok {
+				return errNotFound("Branch %s was not found in %s.", b, repo.Path)
+			}
 		}
-		// Those the author asks to review every pull request it opens.
-		author, err := memberByName(r, c.name())
-		if err != nil {
-			return nil, err
-		}
-		at := now()
-		p := &Pull{
-			Repo: repo.ID, Number: number, Title: input.Title, Body: input.Body, PublicText: input.PublicText,
-			State: "open", Draft: input.Draft, Author: c.name(), Head: input.Head, Base: base,
-			Reviewers: author.Reviewers, Tickets: links, CreatedAt: at, UpdatedAt: at, Revision: 1,
-		}
-		if !input.Draft {
-			p.ReadyAt = &at
-		}
-		created = true
-		return p, writePull(w, nil, p)
+		p, err = write(a.Store, func(w *store.Writer) (*Pull, error) {
+			r := &w.Reader
+			// The open (head, base) lookup and the insert share one write
+			// transaction, and the store has one writer: concurrent creates of
+			// the same head and base produce one pull request.
+			if _, err := writableByID(r, repo.ID); err != nil {
+				return nil, err
+			}
+			if p, err := openPull(r, repo, input.Head, base); err != nil || p != nil {
+				return p, err
+			}
+			links, err := resolveLinks(r, a.BaseURL, repo, input.Tickets)
+			if err != nil {
+				return nil, err
+			}
+			number, err := w.Next("pull:" + repo.ID)
+			if err != nil {
+				return nil, err
+			}
+			// Those the author asks to review every pull request it opens.
+			author, err := memberByName(r, c.name())
+			if err != nil {
+				return nil, err
+			}
+			at := now()
+			p := &Pull{
+				Repo: repo.ID, Number: number, Title: input.Title, Body: input.Body, PublicText: input.PublicText,
+				State: "open", Draft: input.Draft, Author: c.name(), Head: input.Head, Base: base,
+				Reviewers: author.Reviewers, Tickets: links, CreatedAt: at, UpdatedAt: at, Revision: 1,
+			}
+			if !input.Draft {
+				p.ReadyAt = &at
+			}
+			created = true
+			return p, writePull(w, nil, p)
+		})
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -553,58 +560,62 @@ func (a *App) updatePull(ctx context.Context, c *caller, repoPath string, number
 	if patch.Draft != nil && !*patch.Draft && !c.isOwner() {
 		return nil, errForbidden("Only the owner marks a pull request ready for review.")
 	}
-	p, err := write(a.Store, func(w *store.Writer) (*Pull, error) {
-		old, err := changeablePull(w, repo, number)
-		if err != nil {
-			return nil, err
-		}
-		if patch.Revision != nil && *patch.Revision != old.Revision {
-			return nil, errConflict("Pull request !%d is at revision %d, not %d.", number, old.Revision, *patch.Revision)
-		}
-		p := clonePull(old)
-		at := now()
-		set(&p.Title, patch.Title)
-		set(&p.Body, patch.Body)
-		if text := patch.PublicText; text != nil && (p.PublicText == nil || *p.PublicText != *text) {
-			if p.PublicTextImported != nil && p.PublicText != nil {
-				imported := *p.PublicTextImported
-				imported.Title = imported.Title && text.Title == p.PublicText.Title
-				if text.Body != p.PublicText.Body {
-					imported.Body = nil
-				}
-				p.PublicTextImported = &imported
-				if !imported.Title && imported.Body == nil {
-					p.PublicTextImported = nil
-				}
-			}
-			p.PublicText = text
-		}
-		// Links are replaced only when tickets is given and dropped only on
-		// request; a body change keeps them.
-		if patch.Tickets != nil {
-			if p.Tickets, err = resolveLinks(&w.Reader, a.BaseURL, repo, *patch.Tickets); err != nil {
+	var p *Pull
+	err = a.Locked(ctx, repo.ID, func(context.Context) (err error) {
+		p, err = write(a.Store, func(w *store.Writer) (*Pull, error) {
+			old, err := changeablePull(w, repo, number)
+			if err != nil {
 				return nil, err
 			}
-		} else if patch.DropTicketLinks {
-			p.Tickets = nil
-		}
-		if d := patch.Draft; d != nil {
-			if p.Draft && !*d {
-				p.ReadyAt = &at
+			if patch.Revision != nil && *patch.Revision != old.Revision {
+				return nil, errConflict("Pull request !%d is at revision %d, not %d.", number, old.Revision, *patch.Revision)
 			}
-			p.Draft = *d
-		}
-		before, err1 := store.Encode(old)
-		after, err2 := store.Encode(p)
-		if err1 != nil || err2 != nil {
-			return nil, errInternal(fmt.Sprint(err1, err2))
-		}
-		if bytes.Equal(before, after) {
-			return p, nil
-		}
-		p.Revision++
-		p.UpdatedAt = at
-		return p, writePull(w, old, p)
+			p := clonePull(old)
+			at := now()
+			set(&p.Title, patch.Title)
+			set(&p.Body, patch.Body)
+			if text := patch.PublicText; text != nil && (p.PublicText == nil || *p.PublicText != *text) {
+				if p.PublicTextImported != nil && p.PublicText != nil {
+					imported := *p.PublicTextImported
+					imported.Title = imported.Title && text.Title == p.PublicText.Title
+					if text.Body != p.PublicText.Body {
+						imported.Body = nil
+					}
+					p.PublicTextImported = &imported
+					if !imported.Title && imported.Body == nil {
+						p.PublicTextImported = nil
+					}
+				}
+				p.PublicText = text
+			}
+			// Links are replaced only when tickets is given and dropped only on
+			// request; a body change keeps them.
+			if patch.Tickets != nil {
+				if p.Tickets, err = resolveLinks(&w.Reader, a.BaseURL, repo, *patch.Tickets); err != nil {
+					return nil, err
+				}
+			} else if patch.DropTicketLinks {
+				p.Tickets = nil
+			}
+			if d := patch.Draft; d != nil {
+				if p.Draft && !*d {
+					p.ReadyAt = &at
+				}
+				p.Draft = *d
+			}
+			before, err1 := store.Encode(old)
+			after, err2 := store.Encode(p)
+			if err1 != nil || err2 != nil {
+				return nil, errInternal(fmt.Sprint(err1, err2))
+			}
+			if bytes.Equal(before, after) {
+				return p, nil
+			}
+			p.Revision++
+			p.UpdatedAt = at
+			return p, writePull(w, old, p)
+		})
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -789,9 +800,13 @@ func (a *App) patrol(ctx context.Context, c *caller, draft *bool, page *pageReq)
 				return Page[PatrolEntry]{}, err
 			}
 		}
-		// Required checks are not part of this build: they pass.
-		approved := approvals(reviewStates(f.pull, f.reviews, tips[f.repo.ID][f.pull.Head])) >= f.repo.RequiredApprovals
-		rank := patrolOrder(fold(f.pull.Author) == me, approved, HeadChecksPassed)
+		pair := tips[f.repo.ID]
+		approved := approvals(reviewStates(f.pull, f.reviews, pair[f.pull.Head])) >= f.repo.RequiredApprovals
+		checks, err := a.landingChecks(ctx, f.repo, pair[f.pull.Head], pair[f.pull.Base])
+		if err != nil {
+			return Page[PatrolEntry]{}, err
+		}
+		rank := patrolOrder(fold(f.pull.Author) == me, approved, checks)
 		items = append(items, positioned[involved]{store.Key{}.U(rank).S(f.pull.UpdatedAt).S(f.repo.ID).U(f.pull.Number), f})
 	}
 	slices.SortFunc(items, func(x, y positioned[involved]) int { return bytes.Compare(x.pos, y.pos) })

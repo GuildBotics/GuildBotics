@@ -1,7 +1,6 @@
 package branvil_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,9 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
-	"guildbotics/go/internal/branvil/store"
 )
 
 func TestResolvedMarkdownMatchesTheSharedGuiExamplesAndTracksState(t *testing.T) {
@@ -42,36 +39,22 @@ func TestResolvedMarkdownMatchesTheSharedGuiExamplesAndTracksState(t *testing.T)
 		w.PushChange(branch, fmt.Sprintf("%d.txt", n), "change\n")
 		w.OpenPull(branch, []any{})
 		path := fmt.Sprintf("%s/pulls/%d", w.RepoPath(), n)
-		w.Want(200, "PATCH", path, w.Mira, map[string]any{"title": targets[n+1].Title})
+		p := w.Want(200, "PATCH", path, w.Mira, map[string]any{"title": targets[n+1].Title})
 		if n <= 2 {
 			w.Want(200, "POST", path+"/close", w.Owner, map[string]any{})
+		} else {
+			w.Want(200, "POST", path+"/merge", w.Owner, mergeInputFor(p))
 		}
 	}
 	w.Want(200, "POST", w.RepoPath()+"/pulls/1/reopen", w.Owner, map[string]any{})
 	const other = "acme/other"
 	otherPath := "/repos/" + branviltest.Encode(other)
 	w.Want(201, "POST", "/repos", w.Owner, map[string]any{"path": other, "default_branch": "main"})
-	otherBare := branvil.Layout(w.Data).RepoDir(other)
-	w.Git("push", "-q", otherBare, "main:refs/heads/main")
+	w.PushTo(other, "main:refs/heads/main")
 	w.PushChange("other-change", "other.txt", "other\n")
-	w.Git("push", "-q", otherBare, "HEAD:refs/heads/other-change")
+	w.PushTo(other, "HEAD:refs/heads/other-change")
 	w.Want(201, "POST", otherPath+"/tickets", w.Mira, map[string]any{"title": targets[5].Title})
 	w.Want(201, "POST", otherPath+"/pulls", w.Mira, map[string]any{"head": "other-change", "title": targets[6].Title})
-	// Merging is #634's: the third pull request is merged in its record, as
-	// a merge leaves it.
-	w.Stop()
-	db := branvil.Layout(w.Data).DB()
-	branviltest.EditRecords(t, db, store.Pulls, func(p map[string]any) {
-		if p["title"] == targets[4].Title {
-			p["state"], p["merged"] = "closed", true
-			p["closed_at"], p["merged_at"], p["merge_sha"] = p["updated_at"], p["updated_at"], p["head_sha"]
-		}
-	})
-	if err := branvil.Reindex(w.Data, &bytes.Buffer{}); err != nil {
-		t.Fatal(err)
-	}
-	w.Restart()
-
 	endpoint := w.RepoPath() + "/markdown"
 	for _, c := range fixture.Cases {
 		source := strings.ReplaceAll(c.Source, fixture.BaseURL, w.URL)

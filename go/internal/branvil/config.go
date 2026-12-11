@@ -88,6 +88,8 @@ func defaultConfigFile() ConfigFile {
 type Config struct {
 	ConfigFile
 	DataDir string
+	// Failpoint is set by the recovery fixture to simulate a crash.
+	Failpoint string
 	// File is the configuration file: the one read, or where it would be.
 	File string
 }

@@ -3,10 +3,14 @@ package branvil
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
+	"net/http"
+	"os"
 	"sync"
 	"time"
 
 	"guildbotics/go/internal/branvil/store"
+	"guildbotics/go/internal/loopbackauth"
 )
 
 // App is the process-wide state shared by every request.
@@ -16,16 +20,22 @@ type App struct {
 	Config *Config
 	// BaseURL is the permanent base URL (`http://127.0.0.1:7878`), never
 	// ending in `/`.
-	BaseURL string
-	Layout  Layout
-	Store   *store.Store
-	git     *Git
-	Events  *Events
+	BaseURL   string
+	Layout    Layout
+	Store     *store.Store
+	git       *Git
+	transfers chan struct{}
+	hookKey   string
+	Events    *Events
 	// cursorKey signs collection cursors; made per process, so a restart
 	// ends the cursors handed out before (invalid_cursor).
 	cursorKey []byte
 	// secrets are members' upstream credentials and the webhook's URL.
-	secrets Secrets
+	secrets        Secrets
+	webhookClient  *http.Client
+	webhookMu      sync.Mutex
+	webhookProblem *string
+	crashAt        string
 	// repoLocks are the one boundary per repository for ref changes Branvil
 	// makes and for recording ref changes.
 	repoLocks keyedLocks
@@ -61,11 +71,15 @@ func NewApp(cfg *Config, baseURL string, s *store.Store, vault Vault, gitPath st
 		Store:   s,
 		git: newGit(layout, gitPath, cfg.Limits.GitConcurrency,
 			time.Duration(cfg.Limits.GitCommandTimeoutSecs)*time.Second),
-		Events:       NewEvents(),
-		cursorKey:    key,
-		secrets:      NewSecrets(vault, string(layout)),
-		closing:      make(chan struct{}),
-		tokenTouched: map[string]time.Time{},
+		Events:        NewEvents(),
+		transfers:     make(chan struct{}, max(cfg.Limits.GitHTTPConcurrency, 1)),
+		hookKey:       loopbackauth.RandomSecret(32),
+		crashAt:       cfg.Failpoint,
+		cursorKey:     key,
+		secrets:       NewSecrets(vault, string(layout)),
+		webhookClient: webhookClient(time.Duration(cfg.Limits.WebhookTimeoutSecs) * time.Second),
+		closing:       make(chan struct{}),
+		tokenTouched:  map[string]time.Time{},
 	}
 }
 
@@ -197,4 +211,12 @@ func (a *App) touchToken(id string) bool {
 	}
 	a.tokenTouched[id] = now
 	return true
+}
+
+// failpoint simulates a process crash for the recovery tests.
+func (a *App) failpoint(name string) {
+	if a.crashAt == name {
+		fmt.Fprintln(os.Stderr, "branvil: failpoint", name, "reached")
+		os.Exit(1)
+	}
 }

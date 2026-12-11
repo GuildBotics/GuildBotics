@@ -1,0 +1,470 @@
+package branvil
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil/store"
+)
+
+const backupManifestName = "manifest.json"
+
+type backupInput struct {
+	To             string `json:"to"`
+	WithoutCIFiles bool   `json:"without_ci_files,omitempty"`
+}
+
+type backupManifest struct {
+	Format        int               `json:"format"`
+	Service       string            `json:"service"`
+	Version       string            `json:"branvil_version"`
+	SchemaVersion int               `json:"schema_version"`
+	GitVersion    string            `json:"git_version"`
+	CreatedAt     string            `json:"created_at"`
+	BaseURL       string            `json:"base_url"`
+	Tables        map[string]uint64 `json:"tables"`
+	Repositories  []backupRepo      `json:"repositories"`
+	Files         []backupFile      `json:"files"`
+	Excluded      []string          `json:"excluded"`
+	Accounts      []backupAccount   `json:"account_tokens_excluded"`
+}
+
+type backupRepo struct {
+	ID            string            `json:"id"`
+	Path          string            `json:"path"`
+	DefaultBranch string            `json:"default_branch"`
+	Bundle        *string           `json:"bundle"`
+	Refs          map[string]string `json:"refs"`
+}
+
+type backupFile struct {
+	Path   string `json:"path"`
+	Bytes  int64  `json:"bytes"`
+	SHA256 string `json:"sha256"`
+}
+
+type backupAccount struct {
+	Member   string `json:"member"`
+	Provider string `json:"provider"`
+}
+
+func (a *App) backup(ctx context.Context, c *caller, input backupInput) (*backupManifest, error) {
+	if err := c.requireOwner(); err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(input.To) {
+		return nil, errInvalid("The backup directory must be absolute.")
+	}
+	dest, err := base.HostDirectory(input.To, true)
+	if err != nil {
+		return nil, errInvalid("Cannot open the backup directory.")
+	}
+	data, err := base.HostDirectory(string(a.Layout), false)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(data, dest)
+	if err != nil || filepath.IsLocal(rel) {
+		return nil, errInvalid("The backup directory must be outside the data directory.")
+	}
+	if err := emptyDirectory(dest); err != nil {
+		return nil, errInvalid("The backup directory must be new or empty.")
+	}
+
+	m := &backupManifest{Format: 1, Service: "branvil", Version: base.BuildVersion(), SchemaVersion: store.SchemaVersion,
+		CreatedAt: now(), BaseURL: a.BaseURL, Repositories: []backupRepo{}, Accounts: []backupAccount{},
+		Excluded: []string{"members' upstream credentials and the webhook URL", "hooks/ and git/", "Git reflogs and repository-local Git configuration"}}
+	if input.WithoutCIFiles {
+		m.Excluded = append(m.Excluded, "CI logs and artifacts")
+	}
+	err = a.Finish(ctx, func(ctx context.Context) error {
+		if err := os.MkdirAll(dest, 0o700); err != nil {
+			return err
+		}
+		// Reserve the destination before writing any of its other contents.
+		reservation, err := os.OpenFile(filepath.Join(dest, "backup.partial"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		_ = reservation.Close()
+		defer os.Remove(reservation.Name())
+		if err := a.copyBackup(ctx, dest, input.WithoutCIFiles, m); err != nil {
+			return err
+		}
+		m.Files, err = checksums(dest, filepath.Base(reservation.Name()))
+		if err != nil {
+			return err
+		}
+		data, err := json.MarshalIndent(m, "", "  ")
+		if err != nil {
+			return err
+		}
+		return base.AtomicWriteMode(filepath.Join(dest, backupManifestName), data, 0o600)
+	})
+	return m, err
+}
+
+func (a *App) copyBackup(ctx context.Context, dest string, withoutCI bool, m *backupManifest) error {
+	a.FileDeletions.Lock()
+	defer a.FileDeletions.Unlock()
+	if err := a.backupRepos(ctx, dest, m); err != nil {
+		return err
+	}
+	if _, err := os.Stat(a.Config.File); err == nil {
+		if err := copyRegular(a.Config.File, Layout(dest).ConfigFile()); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, dir := range backupDirs(withoutCI) {
+		if err := copyBackupTree(filepath.Join(string(a.Layout), dir), filepath.Join(dest, dir)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func backupDirs(withoutCI bool) []string {
+	if withoutCI {
+		return []string{"attachments"}
+	}
+	return []string{"attachments", "ci/logs", "ci/artifacts"}
+}
+
+func (a *App) backupRepos(ctx context.Context, dest string, m *backupManifest) error {
+	unlock := a.LockRepo(ctx, "<create>")
+	defer unlock()
+	repos, err := read(a.Store, func(r *store.Reader) ([]Repo, error) { return store.PrefixAll[Repo](r, store.Repos, nil) })
+	if err != nil {
+		return err
+	}
+	for _, repo := range repos {
+		defer a.LockRepo(ctx, repo.ID)()
+	}
+	if err := os.Mkdir(filepath.Join(dest, "repos"), 0o700); err != nil {
+		return err
+	}
+	m.Tables, err = a.Store.Export(Layout(dest).DB())
+	if err != nil {
+		return err
+	}
+	git := newGit(a.Layout, a.git.program, 1, time.Hour)
+	git.lock = a.git.lock
+	m.GitVersion, err = git.version(ctx)
+	if err != nil {
+		return err
+	}
+	for _, repo := range repos {
+		entry, err := backupBundle(ctx, git, repo, dest)
+		if err != nil {
+			return err
+		}
+		m.Repositories = append(m.Repositories, entry)
+	}
+	return a.Store.Read(func(r *store.Reader) error {
+		members, err := store.PrefixAll[Member](r, store.Members, nil)
+		for _, member := range members {
+			for _, account := range member.Accounts {
+				m.Accounts = append(m.Accounts, backupAccount{member.Name, account.Provider})
+			}
+		}
+		return err
+	})
+}
+
+func backupBundle(ctx context.Context, git *Git, repo Repo, dest string) (backupRepo, error) {
+	entry := backupRepo{ID: repo.ID, Path: repo.Path, DefaultBranch: repo.DefaultBranch, Refs: map[string]string{}}
+	dir := git.layout.RepoDir(repo.Path)
+	refs, err := git.allRefs(ctx, dir)
+	if err != nil || len(refs) == 0 {
+		return entry, err
+	}
+	rel := "repos/" + repo.ID + ".bundle"
+	path := filepath.Join(dest, rel)
+	if _, err := git.runOK(ctx, dir, "bundle", "create", path, "--all"); err != nil {
+		return entry, err
+	}
+	heads, err := git.runOK(ctx, dir, "bundle", "list-heads", path)
+	if err != nil {
+		return entry, err
+	}
+	for _, line := range lines(heads) {
+		sha, name, ok := strings.Cut(line, " ")
+		if ok && strings.HasPrefix(name, "refs/") {
+			entry.Refs[name] = sha
+		}
+	}
+	entry.Bundle = &rel
+	return entry, nil
+}
+
+func emptyDirectory(path string) error {
+	files, err := os.ReadDir(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case len(files) != 0:
+		return errors.New("destination is not empty")
+	default:
+		return nil
+	}
+}
+
+func copyRegular(src, dst string) error {
+	f, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return writeBackupFile(f, dst)
+}
+
+func writeBackupFile(src io.Reader, dst string) error {
+	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(f, src)
+	return errors.Join(err, f.Sync(), f.Close())
+}
+
+func copyBackupTree(src, dst string) error {
+	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		to := filepath.Join(dst, rel)
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(to, 0o700)
+		case d.Type().IsRegular():
+			err := copyRegular(path, to)
+			if !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func checksums(root, ignore string) ([]backupFile, error) {
+	files := []backupFile{}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil || rel == ignore {
+			return err
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		sum := sha256.New()
+		n, err := io.Copy(sum, f)
+		files = append(files, backupFile{filepath.ToSlash(rel), n, hex.EncodeToString(sum.Sum(nil))})
+		return err
+	})
+	return files, err
+}
+
+// Restore verifies a backup before replacing a new or empty data directory
+// with the restored store and repositories.
+func Restore(ctx context.Context, from, dataDir, gitPath string, out io.Writer) error {
+	root, err := os.OpenRoot(from)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	text, err := root.ReadFile(backupManifestName)
+	if err != nil {
+		return err
+	}
+	var m backupManifest
+	if err := json.Unmarshal(text, &m); err != nil {
+		return err
+	}
+	if m.Format != 1 || m.Service != "branvil" || m.SchemaVersion != store.SchemaVersion {
+		return fmt.Errorf("unsupported Branvil backup format or schema (%d, %d)", m.Format, m.SchemaVersion)
+	}
+	dest, err := base.HostDirectory(dataDir, true)
+	if err != nil {
+		return err
+	}
+	if err := emptyDirectory(dest); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		return err
+	}
+	// Keep the destination empty until verification and Git import succeed.
+	stage, err := os.MkdirTemp(filepath.Dir(dest), ".branvil-restore-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	layout := Layout(stage)
+	if err := layout.Create(); err != nil {
+		return err
+	}
+	bundles, err := restoreFiles(root, stage, &m)
+	if err != nil {
+		return err
+	}
+	git := newGit(layout, gitPath, 1, time.Hour)
+	if err := restoreRepos(ctx, git, m.Repositories, bundles, out); err != nil {
+		return err
+	}
+	if err := Check(stage, out); err != nil {
+		return err
+	}
+	if err := emptyDirectory(dest); err != nil {
+		return err
+	}
+	if err := os.Rename(stage, dest); err != nil {
+		return err
+	}
+	// initBare used the staging layout. Rebuild the hooks path at Open.
+	for _, a := range m.Accounts {
+		fmt.Fprintf(out, "warning: set the %s credential of %s again\n", a.Provider, a.Member)
+	}
+	fmt.Fprintf(out, "restored into %s\n", dest)
+	return nil
+}
+
+func restoreFiles(root *os.Root, stage string, m *backupManifest) (map[string]string, error) {
+	bundles, seen := map[string]string{}, map[string]bool{}
+	for _, f := range m.Files {
+		if !fs.ValidPath(f.Path) || f.Path == "." || seen[f.Path] {
+			return nil, fmt.Errorf("invalid path in backup manifest: %q", f.Path)
+		}
+		seen[f.Path] = true
+		var dst string
+		switch {
+		case f.Path == "branvil.db" || f.Path == "config.toml":
+			dst = filepath.Join(stage, f.Path)
+		case strings.HasPrefix(f.Path, "repos/") && strings.Count(f.Path, "/") == 1 && strings.HasSuffix(f.Path, ".bundle"):
+			dst = filepath.Join(stage, "bundles", filepath.Base(f.Path))
+			bundles[f.Path] = dst
+		case slices.ContainsFunc(backupDirs(false), func(dir string) bool { return strings.HasPrefix(f.Path, dir+"/") }):
+			dst = filepath.Join(stage, f.Path)
+		default:
+			return nil, fmt.Errorf("unexpected file in backup manifest: %q", f.Path)
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return nil, err
+		}
+		if err := restoreFile(root, f, dst); err != nil {
+			return nil, err
+		}
+	}
+	if !seen["branvil.db"] {
+		return nil, errors.New("backup has no database")
+	}
+	return bundles, nil
+}
+
+func restoreFile(root *os.Root, entry backupFile, dst string) error {
+	info, err := root.Lstat(entry.Path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() != entry.Bytes {
+		return fmt.Errorf("%s does not match its checksum; the backup is damaged", entry.Path)
+	}
+	src, err := root.Open(entry.Path)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	sum := sha256.New()
+	if err := writeBackupFile(io.TeeReader(src, sum), dst); err != nil {
+		return err
+	}
+	if hex.EncodeToString(sum.Sum(nil)) != entry.SHA256 {
+		return fmt.Errorf("%s does not match its checksum; the backup is damaged", entry.Path)
+	}
+	return nil
+}
+
+func restoreRepos(ctx context.Context, git *Git, repos []backupRepo, bundles map[string]string, out io.Writer) error {
+	s, err := store.Open(git.layout.DB(), 1)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	all, err := read(s, func(r *store.Reader) ([]Repo, error) { return store.PrefixAll[Repo](r, store.Repos, nil) })
+	if err != nil {
+		return err
+	}
+	byID := make(map[string]Repo, len(all))
+	for _, repo := range all {
+		byID[repo.ID] = repo
+	}
+	for _, repo := range repos {
+		saved, ok := byID[repo.ID]
+		if !ok || repo.Path != saved.Path || repo.DefaultBranch != saved.DefaultBranch ||
+			validatePath(repo.Path) != nil || !validBranch(repo.DefaultBranch) {
+			return fmt.Errorf("repository record does not match the manifest: %s", repo.Path)
+		}
+		delete(byID, repo.ID)
+		dir := git.layout.RepoDir(repo.Path)
+		if err := git.initBare(ctx, dir, repo.DefaultBranch); err != nil {
+			return err
+		}
+		if repo.Bundle != nil {
+			name := *repo.Bundle
+			path := bundles[name]
+			if name != "repos/"+repo.ID+".bundle" || path == "" {
+				return fmt.Errorf("missing bundle for %s", repo.Path)
+			}
+			if _, err := git.runOK(ctx, dir, "fetch", "--quiet", "--no-tags", "--update-head-ok", path, "+refs/*:refs/*"); err != nil {
+				return err
+			}
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+			delete(bundles, name)
+		}
+		refs, err := git.allRefs(ctx, dir)
+		if err != nil {
+			return err
+		}
+		if !maps.Equal(refs, repo.Refs) {
+			return fmt.Errorf("%s: restored refs differ from the manifest", repo.Path)
+		}
+		fmt.Fprintf(out, "repository %s: %d refs\n", repo.Path, len(refs))
+	}
+	if len(byID) != 0 || len(bundles) != 0 {
+		return errors.New("backup repositories and bundles do not match the manifest")
+	}
+	if err := os.Remove(git.layout.path("bundles")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}

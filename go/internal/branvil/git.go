@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,6 +40,7 @@ const termGrace = 2 * time.Second
 // Git runs the service's Git commands.
 type Git struct {
 	layout  Layout
+	lock    *os.File
 	program string
 	permits chan struct{}
 	timeout time.Duration
@@ -87,6 +89,10 @@ func (g *Git) run(ctx context.Context, dir string, args ...string) (*Output, err
 // only (external sync passes its askpass settings this way, never through
 // argv).
 func (g *Git) runEnv(ctx context.Context, dir string, env []string, args ...string) (*Output, error) {
+	return g.runInput(ctx, dir, env, nil, args...)
+}
+
+func (g *Git) runInput(ctx context.Context, dir string, env []string, input io.Reader, args ...string) (*Output, error) {
 	select {
 	case g.permits <- struct{}{}:
 	case <-ctx.Done():
@@ -101,11 +107,11 @@ func (g *Git) runEnv(ctx context.Context, dir string, env []string, args ...stri
 	defer cancel()
 	cmd := base.Command(runCtx, g.program, argv, runner.GitEnv(g.layout.GitConfig(), env), string(g.layout))
 	stdout, stderr := &capped{limit: maxOutput}, &capped{limit: maxStderr}
-	cmd.Stdout, cmd.Stderr = stdout, stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, stdout, stderr
 	// At its time limit, SIGTERM to its group (Git and the hooks it started)
 	// lets Git remove its lock files; it is killed only when it has not
 	// ended a moment later.
-	cmd.SysProcAttr = groupAttr()
+	cmd.SysProcAttr, cmd.ExtraFiles = groupAttr(), g.extraFiles()
 	cmd.Cancel = func() error { return stopGroup(cmd.Process) }
 	cmd.WaitDelay = termGrace
 	if err := cmd.Start(); err != nil {
@@ -521,4 +527,36 @@ func validBranch(name string) bool {
 		}
 	}
 	return true
+}
+
+func (g *Git) extraFiles() []*os.File {
+	if g.lock == nil {
+		return nil
+	}
+	return []*os.File{g.lock}
+}
+
+func removeStaleLocks(dir string) error {
+	for _, sub := range []string{"", "refs", "logs", "objects/info", "objects/info/commit-graphs", "objects/pack"} {
+		root := filepath.Join(dir, sub)
+		err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() && path != root && sub != "refs" && sub != "logs" {
+				return filepath.SkipDir
+			}
+			if entry.Type().IsRegular() && strings.HasSuffix(path, ".lock") {
+				return os.Remove(path)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
