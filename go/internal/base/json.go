@@ -411,7 +411,7 @@ func checkFields(t reflect.Type, members map[string]any, at string) error {
 			continue
 		}
 		// An embedded struct's fields are the parent's, its type exported or not.
-		if field.Anonymous && name == "" || hasOption(options, "inline") {
+		if field.Anonymous && name == "" || hasOption(options, "embed") {
 			inner := field.Type
 			if inner.Kind() == reflect.Struct && !selfDecoding(inner) {
 				if err := checkFields(inner, members, at); err != nil {

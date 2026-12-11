@@ -144,11 +144,15 @@ func (m *Machine) Close() {
 }
 
 // remove stops the microVM, killing it if it has not stopped in time, and
-// removes it, its own disks and its clone of the snapshot's disk. Each step
-// runs whatever the one before did; what fails is logged.
+// removes it, its own disks and its clone of the snapshot's disk, if it
+// booted on one. Each step runs whatever the one before did; what fails
+// is logged.
 func (m *Machine) remove() {
 	ctx := context.Background()
-	steps := []func() error{func() error { return os.Remove(m.clone) }}
+	var steps []func() error
+	if m.clone != "" {
+		steps = append(steps, func() error { return os.Remove(m.clone) })
+	}
 	for _, disk := range m.disks {
 		steps = append(steps,
 			func() error { return msb.RemoveVolume(ctx, disk) },

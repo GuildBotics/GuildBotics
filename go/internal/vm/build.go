@@ -68,7 +68,7 @@ func (r *Runtime) BuildSnapshot(ctx context.Context, b Build) (string, error) {
 		// The microVM boots only on an image this device holds.
 		if b.Pull {
 			if _, err := msb.Image.Inspect(ctx, b.Image); msb.IsKind(err, msb.ErrImageNotFound) {
-				if err := r.pullHeld(ctx, b.Image); err != nil {
+				if err := r.PullImageHeld(ctx, b.Image); err != nil {
 					return err
 				}
 			} else if err != nil {

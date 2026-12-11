@@ -91,11 +91,7 @@ func place(ctx context.Context, config msb.RuntimeConfig, files fs.FS) error {
 	defer os.RemoveAll(staged)
 	if !msb.IsRuntimeInstalled(config) {
 		// The runtime places its files only where neither of them is.
-		msbName := "msb"
-		if runtime.GOOS == "windows" {
-			msbName += ".exe"
-		}
-		for _, path := range []string{filepath.Join(config.Home, "bin", msbName), filepath.Join(config.Home, "lib", libkrunfw())} {
+		for _, path := range RuntimeFiles(config.Home) {
 			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return notPlaced(err)
 			}
@@ -120,6 +116,19 @@ func place(ctx context.Context, config msb.RuntimeConfig, files fs.FS) error {
 	}
 	return nil
 }
+
+// RuntimeFiles are where the runtime under home has its executable and its
+// firmware library.
+func RuntimeFiles(home string) [2]string {
+	msbName := "msb"
+	if runtime.GOOS == "windows" {
+		msbName += ".exe"
+	}
+	return [2]string{filepath.Join(home, "bin", msbName), filepath.Join(home, "lib", libkrunfw())}
+}
+
+// Home is the runtime home this process runs its microVMs with.
+func (r *Runtime) Home() string { return r.home }
 
 // libkrunfw is the firmware library's name the SDK installs from a directory.
 func libkrunfw() string {
