@@ -333,24 +333,23 @@ func (m *member) patrolCycle(ctx context.Context, r *running, source string, at 
 		return deferred, true
 	}
 	task, exhausted, err := m.nextTask(ctx, r, source)
+	result := succeeded
 	if err != nil {
-		return m.selectionFailed(ctx, r, source, err)
+		result = m.selectionFailed(ctx, r, source, err)
+	} else if task != nil {
+		_, refusal := m.runTicket(ctx, r, task, source, at, protocol.RunRequest{Command: TicketCommand, Person: &m.person, Args: args})
+		result = m.disposition(ctx, r, TicketCommand, refusal)
+		if result == deferred {
+			exhausted = false
+		} else {
+			m.attempted[task.URL] = true
+		}
+		if task.Repair && result == failed {
+			result = deferred
+		}
 	}
-	if task == nil {
-		clear(m.attempted)
-		return succeeded, true
-	}
-	_, refusal := m.runTicket(ctx, r, task, source, at, protocol.RunRequest{Command: TicketCommand, Person: &m.person, Args: args})
-	result := m.disposition(ctx, r, TicketCommand, refusal)
-	if result != deferred {
-		m.attempted[task.URL] = true
-	}
-	exhausted = exhausted && result != deferred
 	if exhausted {
 		clear(m.attempted)
-	}
-	if task.Repair && result == failed {
-		result = deferred
 	}
 	return result, exhausted
 }
@@ -390,15 +389,14 @@ func (m *member) nextTask(ctx context.Context, r *running, source string) (*bran
 	all = slices.DeleteFunc(all, func(t branvil.Task) bool { return m.attempted[t.URL] || mentions.Processed(&t) })
 	for i, candidate := range all {
 		fresh, err := store.MemberRecords(m.person)
-		if err != nil {
-			return nil, true, err
-		}
-		history := runhistory.Read(m.person, fresh)
 		var task *branvil.Task
-		if candidate.PullRequestURL == nil {
-			task, err = m.tickets.RefreshTicket(ctx, candidate.URL, history)
-		} else {
-			task, err = m.code.RefreshPullRequest(ctx, candidate.URL, history)
+		if err == nil {
+			history := runhistory.Read(m.person, fresh)
+			if candidate.PullRequestURL == nil {
+				task, err = m.tickets.RefreshTicket(ctx, candidate.URL, history)
+			} else {
+				task, err = m.code.RefreshPullRequest(ctx, candidate.URL, history)
+			}
 		}
 		if err != nil {
 			if service, ok := errors.AsType[*base.ServiceError](err); ok && service.IsUnavailable() {
@@ -429,7 +427,7 @@ func (m *member) nextTask(ctx context.Context, r *running, source string) (*bran
 	return nil, true, nil
 }
 
-func (m *member) selectionFailed(ctx context.Context, r *running, source string, err error) (outcome, bool) {
+func (m *member) selectionFailed(ctx context.Context, r *running, source string, err error) outcome {
 	r.opts.Setting.Log.Warn("could not select work", "person", m.person, "error", err)
 	trace := observability.OpenTrace(r.opts.Setting.Recorder.Diagnostics(r.opts.Setting.Workspace), source).
 		Attribute("service_run_id", r.id)
@@ -437,9 +435,9 @@ func (m *member) selectionFailed(ctx context.Context, r *running, source string,
 		return struct{}{}, err
 	})
 	if service, ok := errors.AsType[*base.ServiceError](err); ok && service.IsUnavailable() {
-		return deferred, true
+		return deferred
 	}
-	return failed, true
+	return failed
 }
 
 func (m *member) reviewLimit(ctx context.Context, r *running, task *branvil.Task) {
