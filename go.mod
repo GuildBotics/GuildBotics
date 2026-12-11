@@ -18,6 +18,7 @@ require (
 	github.com/superradcompany/microsandbox/sdk/go v0.7.14
 	github.com/yuin/goldmark v1.8.7
 	github.com/zalando/go-keyring v0.2.8
+	github.com/zeebo/xxh3 v1.2.0
 	go.etcd.io/bbolt v1.5.1
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/net v0.65.0

@@ -3,6 +3,8 @@ package branviltest
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"testing"
 
 	"guildbotics/go/internal/branvil/store"
@@ -55,6 +57,22 @@ func EditRecords(t testing.TB, db string, table store.Table, f func(v map[string
 					}
 				}
 			}
+			return err
+		})
+	})
+}
+
+// DeleteFirst removes the first entry of table in the database db of a
+// stopped server.
+func DeleteFirst(t testing.TB, db string, table store.Table) {
+	t.Helper()
+	edit(t, db, func(s *store.Store) error {
+		return s.Write(func(w *store.Writer) error {
+			entries, err := w.PrefixRaw(table, nil, nil, 1)
+			if err != nil || len(entries) == 0 {
+				return errors.Join(err, fmt.Errorf("%s is empty", table))
+			}
+			_, err = w.Del(table, entries[0].Key)
 			return err
 		})
 	})

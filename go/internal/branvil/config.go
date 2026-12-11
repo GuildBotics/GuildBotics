@@ -100,8 +100,13 @@ type Config struct {
 }
 
 // LoadConfig reads configPath, else the data directory's `config.toml` when
-// it exists. Unknown keys are refused.
+// it exists. Unknown keys are refused, and so is a data directory whose
+// store is still the Rust build's, whose configuration may not read as
+// this build's until the upgrade.
 func LoadConfig(configPath, dataDir string) (*Config, error) {
+	if err := unconverted(Layout(dataDir)); err != nil {
+		return nil, err
+	}
 	file := configPath
 	if file == "" {
 		file = Layout(dataDir).ConfigFile()

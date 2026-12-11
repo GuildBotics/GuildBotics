@@ -33,12 +33,23 @@ type Service struct {
 // path of the git it runs.
 func Open(cfg *Config, vault Vault, baseURL, gitPath string) (*Service, error) {
 	layout := Layout(cfg.DataDir)
+	if err := unconverted(layout); err != nil {
+		return nil, err
+	}
 	if err := layout.Create(); err != nil {
 		return nil, err
 	}
 	// Check the database's own exclusivity before waiting for an old Git.
 	s, err := store.Open(layout.DB(), cfg.Storage.ReadConcurrency)
 	if err != nil {
+		return nil, err
+	}
+	if unchecked, err := read(s, func(r *store.Reader) (bool, error) { return r.Unchecked() }); err != nil || unchecked {
+		_ = s.Close()
+		if err == nil {
+			err = fmt.Errorf("%s was upgraded and has not passed `guildbotics server hub-data check` since; run it with the server stopped, then start the server",
+				layout.DB())
+		}
 		return nil, err
 	}
 	svc, err := prepare(cfg, vault, baseURL, gitPath, s)

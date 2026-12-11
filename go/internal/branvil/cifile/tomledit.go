@@ -60,6 +60,20 @@ func parseTOML(text []byte) (*tomlDocument, error) {
 	return d, p.Error()
 }
 
+// RemoveSetting removes key, and everything under it, from the table at
+// path of a TOML text and keeps every other byte as it was.
+func RemoveSetting(text []byte, path []string, key string) ([]byte, error) {
+	doc, err := parseTOML(text)
+	if err != nil {
+		return nil, err
+	}
+	table, err := doc.table(path)
+	if err == nil {
+		err = table.remove(key)
+	}
+	return doc.text, err
+}
+
 // keyPath is the key's parts after prefix, and where the key starts and
 // ends.
 func keyPath(key unstable.Iterator, prefix []string) (path []string, start, end int) {

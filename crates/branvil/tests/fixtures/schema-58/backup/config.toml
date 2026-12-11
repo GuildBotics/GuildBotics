@@ -1,0 +1,7 @@
+[storage]
+cache_size_mib = 32
+
+[ci]
+retention_days = 36500
+artifact_retention_days = 36500
+queue_max = 1

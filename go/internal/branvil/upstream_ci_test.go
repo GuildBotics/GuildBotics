@@ -46,6 +46,10 @@ func TestAPullRequestIsPublishedOnlyOnceItsRequiredChecksSucceed(t *testing.T) {
 	if runner.Drain("success") < 1 {
 		t.Fatal("no check ran")
 	}
+	// The author's account on the host is named only when it is missing.
+	if codes := landingCodes(w.OK(path, w.Owner).Items("landing", "met")); slices.Contains(codes, "publish_requirements") {
+		t.Errorf("the conditions met name the author's account: %v", codes)
+	}
 	w.Want(http.StatusOK, "POST", path+"/publish", w.Owner, mergeInputFor(p))
 	if hostBranch() == "" || gh.Creates() != 1 {
 		t.Fatal("the head was not published")

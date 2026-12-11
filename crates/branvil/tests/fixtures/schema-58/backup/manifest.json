@@ -1,0 +1,159 @@
+{
+  "account_tokens_excluded": [],
+  "base_url": "http://127.0.0.1:64049",
+  "branvil_version": "0.1.0",
+  "created_at": "2026-12-11T10:47:45.148Z",
+  "excluded": [
+    "members' upstream credentials and the webhook URL (in the service's vault, named after its data directory: set them again after a restore into another directory)",
+    "hooks/ and git/ (written again at every start)",
+    "Git reflogs and repository-local Git configuration (re-applied at every start)"
+  ],
+  "files": [
+    {
+      "bytes": 12,
+      "path": "attachments/atc_01M9JBEB6DV5Z2MJ5AD3R1CSGF",
+      "sha256": "0c25346db1c2a63fcc299515e33ca8fb44d8d4cdb6ad376e04aa20a8928293cb"
+    },
+    {
+      "bytes": 1056768,
+      "path": "branvil.redb",
+      "sha256": "49b4604cb587c69261cdc0d74d7f52cf219c0a6dc3d6c9fc1de1e784195a37ad"
+    },
+    {
+      "bytes": 176,
+      "path": "ci/artifacts/att_01M9JBEF6PESP8K7QG6A22TFZD/results.zip",
+      "sha256": "c6696962ebfd19d29fc2649d096dd214a24faf747270842bee315a7974296cfe"
+    },
+    {
+      "bytes": 160,
+      "path": "ci/logs/att_01M9JBEJ6V2W1DH4SDSMYND6R9.log",
+      "sha256": "5e68bbf636edaba245ebcdd1dc8a2f878832aa0404fb259e117873f32a249b3f"
+    },
+    {
+      "bytes": 105,
+      "path": "config.toml",
+      "sha256": "5458ea7d97050c09b633b92142602b5692e7a22542fef48f4fdffcf69040c5ad"
+    },
+    {
+      "bytes": 2444,
+      "path": "repos/repo_01M9JBEA2ZWM4YJ9PB6YPYANDE.bundle",
+      "sha256": "1737f56f150fcf3db2d65f11e84977d04ceea5c995804c272818b00d2fc6bc97"
+    },
+    {
+      "bytes": 867,
+      "path": "repos/repo_01M9JBEFEVF3D8WRPHQ2VQKQMW.bundle",
+      "sha256": "6c9367d7fb7c5d3bfdface032b85c14ac8934ae5b12aff29889b6e7eec07d83e"
+    },
+    {
+      "bytes": 440,
+      "path": "repos/repo_01M9JBEH4RMBWCFH852N1W17EE.bundle",
+      "sha256": "ede9d82afc2460207979820313c879bd4d815dcc2f8061a2f6b27e2f58fe83f6"
+    }
+  ],
+  "format": 1,
+  "git_version": "git version 2.54.0 (Apple Git-157)",
+  "repositories": [
+    {
+      "bundle": "repos/repo_01M9JBEA2ZWM4YJ9PB6YPYANDE.bundle",
+      "default_branch": "main",
+      "id": "repo_01M9JBEA2ZWM4YJ9PB6YPYANDE",
+      "path": "acme/demo",
+      "refs": {
+        "refs/branvil/merged/1": "976ff69a0f685c67c51a6f6250638a878d38afba",
+        "refs/branvil/merged/2": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+        "refs/branvil/verified/a2738b63ac8ef649bd2d8e53bd92c05a65352a32": "a2738b63ac8ef649bd2d8e53bd92c05a65352a32",
+        "refs/branvil/verified/fe278be7faeb65092422ce2d79e1afdd63ba1bf4": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+        "refs/heads/feature": "976ff69a0f685c67c51a6f6250638a878d38afba",
+        "refs/heads/main": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+        "refs/heads/queued": "eebbce669085f58f798126a8c34fe10c7cea59ec",
+        "refs/heads/reported": "b93f5a693f18a2f2aefa249da00227138f3e7172",
+        "refs/heads/waiting": "98ea1a17c084efb0e8f79926f749a20e4e764cdf",
+        "refs/tags/release/2026-12-11-1": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4"
+      }
+    },
+    {
+      "bundle": null,
+      "default_branch": "main",
+      "id": "repo_01M9JBEBBQ01QBTP3PTX2YCW8M",
+      "path": "acme/other",
+      "refs": {}
+    },
+    {
+      "bundle": "repos/repo_01M9JBEFEVF3D8WRPHQ2VQKQMW.bundle",
+      "default_branch": "main",
+      "id": "repo_01M9JBEFEVF3D8WRPHQ2VQKQMW",
+      "path": "acme/ops",
+      "refs": {
+        "refs/branvil/merged/1": "70025ac51dd23023558d072601cce1aa92070193",
+        "refs/branvil/verified/a8541072dd1c8dceedc4b6de7e01e98a9d0adfca": "a8541072dd1c8dceedc4b6de7e01e98a9d0adfca",
+        "refs/heads/main": "70025ac51dd23023558d072601cce1aa92070193"
+      }
+    },
+    {
+      "bundle": "repos/repo_01M9JBEH4RMBWCFH852N1W17EE.bundle",
+      "default_branch": "main",
+      "id": "repo_01M9JBEH4RMBWCFH852N1W17EE",
+      "path": "acme/archive",
+      "refs": {
+        "refs/branvil/verified/de79c214e99d42dfa6e8aae344af06d77c353420": "de79c214e99d42dfa6e8aae344af06d77c353420",
+        "refs/heads/main": "de79c214e99d42dfa6e8aae344af06d77c353420"
+      }
+    }
+  ],
+  "schema_version": 58,
+  "service": "branvil",
+  "tables": {
+    "attachments": 1,
+    "avatars": 1,
+    "ci_attempts": 12,
+    "ci_narrowings": 1,
+    "ci_release_points": 1,
+    "ci_releases": 1,
+    "ci_runs": 9,
+    "ci_test_failures": 1,
+    "ci_verifications": 3,
+    "comments": 2,
+    "counters": 7,
+    "idempotency": 1,
+    "inline_comments": 2,
+    "ix_attachment_refs": 1,
+    "ix_cards": 6,
+    "ix_ci_active": 1,
+    "ix_ci_inputs": 2,
+    "ix_ci_memory": 4,
+    "ix_ci_narrowing": 1,
+    "ix_ci_pending": 1,
+    "ix_ci_pull": 6,
+    "ix_ci_sha": 12,
+    "ix_ci_tree": 9,
+    "ix_ci_waiting": 1,
+    "ix_closed_pulls": 2,
+    "ix_closed_tickets": 1,
+    "ix_entries": 6,
+    "ix_idempotency_time": 1,
+    "ix_involved": 5,
+    "ix_member_tokens": 6,
+    "ix_open_pulls": 4,
+    "ix_open_repairs": 1,
+    "ix_paths": 5,
+    "ix_repair_unnotified": 1,
+    "ix_ticket_labels": 1,
+    "ix_ticket_mentions": 2,
+    "ix_ticket_pulls": 1,
+    "ix_ticket_refs": 2,
+    "landing": 4,
+    "members": 6,
+    "meta": 1,
+    "pulls": 6,
+    "ref_journal": 1,
+    "ref_snapshots": 15,
+    "repair_pending": 1,
+    "repos": 4,
+    "reviews": 2,
+    "threads": 1,
+    "ticket_moves": 1,
+    "tickets": 6,
+    "tokens": 6,
+    "workspaces": 1
+  }
+}
