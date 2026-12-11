@@ -25,12 +25,16 @@ func tokenSecret(t *testing.T, token string) string {
 	return parts[2]
 }
 
-func TestARevokedTokenNoLongerOpensTheApi(t *testing.T) {
+func TestARevokedTokenNoLongerOpensTheApiOrGit(t *testing.T) {
 	t.Parallel()
 	w := branviltest.NewWorld(t, nil)
 	issued := w.Want(201, "POST", "/members/mira/tokens", w.Mira, map[string]any{"label": "laptop"})
 	token := issued.S("token")
 	w.Want(200, "GET", "/me", token, nil)
+	remote := w.URL + "/git/" + branviltest.Repo + ".git"
+	if _, err := branviltest.GitHTTP(t, w.Work, "mira", token, "ls-remote", remote); err != nil {
+		t.Fatalf("Git with the issued token: %v", err)
+	}
 	// Another member cannot revoke it; mira can.
 	if status, v := w.Delete("/members/mira/tokens/"+issued.S("id"), w.Rowan); status != 403 {
 		t.Errorf("rowan revokes mira's token: %d %v", status, v)
@@ -40,6 +44,9 @@ func TestARevokedTokenNoLongerOpensTheApi(t *testing.T) {
 	}
 	status, v := w.Get("/me", token)
 	branviltest.WantError(t, status, v, 401, "unauthorized", "the revoked token")
+	if _, err := branviltest.GitHTTP(t, w.Work, "mira", token, "ls-remote", remote); err == nil {
+		t.Error("Git accepted the revoked token")
+	}
 	// Only the hash is listed; the token text never comes back.
 	list, err := json.Marshal(w.OK("/members/mira/tokens", w.Mira).V)
 	if err != nil {
@@ -78,6 +85,18 @@ func TestARevokedTokenNoLongerOpensTheApi(t *testing.T) {
 func TestClassifiedRoutesEnforceCredentials(t *testing.T) {
 	t.Parallel()
 	w := branviltest.NewWorld(t, nil)
+	// Smart HTTP and the receive hooks are routed outside the JSON API.
+	for _, r := range []struct{ method, path string }{
+		{http.MethodGet, "/git/acme/demo.git/info/refs?service=git-upload-pack"},
+		{http.MethodPost, "/git/acme/demo.git/git-upload-pack"},
+	} {
+		for _, headers := range []map[string]string{nil, {"Authorization": "Basic invalid-test-value"}} {
+			resp := sendRaw(t, w.Server, r.method, r.path, "", headers, nil)
+			if resp.status != http.StatusUnauthorized || !strings.HasPrefix(resp.header.Get("WWW-Authenticate"), "Basic ") {
+				t.Errorf("%s %s: expected a Basic challenge, got %d", r.method, r.path, resp.status)
+			}
+		}
+	}
 	type route struct{ method, path string }
 	seen := map[route]bool{}
 	for _, r := range w.Service.RouteInventory() {
@@ -145,18 +164,31 @@ func TestMemberKindsDecideWhatAMemberMayDo(t *testing.T) {
 	if repos := w.OK("/repos", w.Mira); len(repos.Items("items")) != 2 {
 		t.Errorf("mira's repositories: %v", repos)
 	}
-	// A runner uses the runner API only: no repository, ticket or event.
+	remote := w.URL + "/git/beta/x.git"
+	if _, err := branviltest.GitHTTP(t, w.Work, "mira", w.Mira, "ls-remote", remote); err != nil {
+		t.Fatalf("an agent reads Git refs in another workspace: %v", err)
+	}
+	// A runner uses the runner API only.
 	runner := w.Member(w.Owner, "runner1", "runner")
 	for _, path := range []string{"/repos", "/workspaces", "/pulls?involves=me", "/events"} {
 		if status, v := w.Get(path, runner); status != 403 {
 			t.Errorf("a runner reads %s: %d %v", path, status, v)
 		}
 	}
+	if _, err := branviltest.GitHTTP(t, w.Work, "runner1", runner, "ls-remote", remote); err == nil {
+		t.Error("a runner reads Git refs")
+	}
 	// Owner-only endpoints refuse an agent.
 	for _, path := range []string{"/members", "/admin/diagnostics"} {
 		if status, v := w.Get(path, w.Mira); status != 403 {
 			t.Errorf("an agent reads %s: %d %v", path, status, v)
 		}
+	}
+	dest := filepath.Join(w.Dir, "backup")
+	status, v = w.Post("/admin/backup", w.Mira, map[string]any{"to": dest})
+	branviltest.WantError(t, status, v, http.StatusForbidden, "forbidden", "an agent requests a backup")
+	if _, err := os.Lstat(dest); !os.IsNotExist(err) {
+		t.Errorf("backup destination after refusal: %v", err)
 	}
 	repo := w.OK(beta, w.Mira)
 	for _, c := range []struct {
@@ -187,7 +219,16 @@ func TestTheCodeHostDoesNotServeApplicationPages(t *testing.T) {
 	data := filepath.Join(t.TempDir(), "data")
 	branviltest.Initialize(t, data, "alice")
 	s := branviltest.Start(t, data, &branvil.MemoryVault{})
-	if resp := sendRaw(t, s, "GET", "/workspaces/acme/repos/demo/tickets/1", "", nil, nil); resp.status != http.StatusNotFound {
-		t.Errorf("an application page: %d %s", resp.status, resp.body)
+	for _, route := range []struct {
+		path   string
+		status int
+	}{
+		{"/workspaces/acme/repos/demo/tickets/1", http.StatusNotFound},
+		{"/-/hooks/pre-receive", http.StatusMethodNotAllowed},
+		{"/-/hooks/other", http.StatusNotFound},
+	} {
+		if resp := sendRaw(t, s, http.MethodGet, route.path, "", nil, nil); resp.status != route.status {
+			t.Errorf("GET %s: got %d, want %d", route.path, resp.status, route.status)
+		}
 	}
 }

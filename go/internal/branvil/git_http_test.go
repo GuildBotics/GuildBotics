@@ -139,8 +139,8 @@ func TestHookCallbacksRequireTheProcessSecret(t *testing.T) {
 	for _, name := range []string{"pre-receive", "post-receive"} {
 		for _, header := range []map[string]string{nil, {"X-Branvil-Hook": "fixture-wrong"}} {
 			resp := sendRaw(t, w.Server, http.MethodPost, "/-/hooks/"+name, w.Owner, header, []byte("{}"))
-			if resp.status != http.StatusForbidden {
-				t.Errorf("%s admitted a callback without the process secret: %d", name, resp.status)
+			if resp.status != http.StatusForbidden || resp.json().S("error", "message") != "Bad hook secret." {
+				t.Errorf("%s: expected a forbidden hook error, got %d %s", name, resp.status, resp.body)
 			}
 		}
 	}

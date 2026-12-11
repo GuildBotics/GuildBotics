@@ -121,12 +121,13 @@ func callHook(kind string, env func(string) string, stdin io.Reader) error {
 }
 
 func (a *App) receiveHook(w http.ResponseWriter, r *http.Request, pre bool) {
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get(hookHeader)), []byte(a.hookKey)) != 1 {
-		w.WriteHeader(http.StatusForbidden)
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get(hookHeader)), []byte(a.hookKey)) != 1 {
+		writeError(w, errForbidden("Bad hook secret."))
 		return
 	}
 	var input hookRequest
