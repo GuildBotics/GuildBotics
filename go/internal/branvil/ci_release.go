@@ -1,14 +1,18 @@
 package branvil
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	_ "embed"
 	"fmt"
+	"io/fs"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
-	_ "time/tzdata"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/store"
@@ -43,6 +47,32 @@ func validTagText(name string) bool {
 	return name != ""
 }
 
+// releaseZoneData is the public-domain IANA data compiled in Go 1.27.5's
+// lib/time/zoneinfo.zip. LoadLocationFromTZData keeps release schedules
+// independent of the process environment and installed zoneinfo.
+//
+//go:embed release_zoneinfo.zip
+var releaseZoneData []byte
+
+var releaseZones = sync.OnceValues(func() (*zip.Reader, error) {
+	return zip.NewReader(bytes.NewReader(releaseZoneData), int64(len(releaseZoneData)))
+})
+
+func loadReleaseZone(name string) (*time.Location, error) {
+	if !base.ValidTimeZone(name) {
+		return nil, fs.ErrNotExist
+	}
+	zones, err := releaseZones()
+	if err != nil {
+		return nil, err
+	}
+	data, err := fs.ReadFile(zones, name)
+	if err != nil {
+		return nil, err
+	}
+	return time.LoadLocationFromTZData(name, data)
+}
+
 func parseReleaseRule(table tomlTable) (releaseRule, string) {
 	rule := defaultReleaseRule()
 	prefix, zone, schedule := table.string("tag_prefix"), table.string("time_zone"), table.strings("schedule")
@@ -71,10 +101,7 @@ func parseReleaseRule(table tomlTable) (releaseRule, string) {
 		}
 	}
 	if zone != nil {
-		if !base.ValidTimeZone(*zone) {
-			return rule, fmt.Sprintf("[release] time_zone '%s' is not an IANA time zone name.", *zone)
-		}
-		loc, err := time.LoadLocation(*zone)
+		loc, err := loadReleaseZone(*zone)
 		if err != nil {
 			return rule, fmt.Sprintf("[release] time_zone '%s' is not an IANA time zone name.", *zone)
 		}

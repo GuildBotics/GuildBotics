@@ -459,7 +459,7 @@ func TestArchivingAbandonsAndCancelsQueuedDiagnosticProbes(t *testing.T) {
 		attempt := must[*Attempt](t)(GetAttempt(&p.w.Reader, probe.ID))
 		if got.Conclusion != "abandoned" || !attempt.concluded("cancelled") ||
 			deref(attempt.Details) != "The repository was archived." {
-			t.Fatalf("narrowing %v, probe %+v", got, attempt)
+			t.Errorf("narrowing %v, probe %+v", got, attempt)
 		}
 		if c := must[*Claimed](t)(claim(p.w, "r", 60, ciT1)); c != nil {
 			t.Fatalf("archived probe remained claimable: %+v", c)

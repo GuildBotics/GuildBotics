@@ -78,7 +78,7 @@ func TestReleaseSlotsFollowTheRuleZoneDayAndHour(t *testing.T) {
 		{"02:30", "America/New_York", "2026-03-08T12:00:00Z", "2026-03-07T07:30:00Z", "2026-03-09T06:30:00Z"},
 		{"01:30", "America/New_York", "2026-11-01T06:00:00Z", "2026-11-01T05:30:00Z", "2026-11-02T06:30:00Z"},
 	} {
-		zone := must[*time.Location](t)(time.LoadLocation(c.zone))
+		zone := must[*time.Location](t)(loadReleaseZone(c.zone))
 		at := must[time.Time](t)(time.Parse(time.RFC3339, c.at))
 		prev, next := releaseSlots(releaseRule{"release/", []string{c.slot}, zone}, at)
 		if prev.Format(time.RFC3339) != c.prev || next.Format(time.RFC3339) != c.next {
