@@ -25,6 +25,8 @@ type Shape struct {
 	Cwd     string
 	Env     map[string]string
 	Request wire.CommandRequestJson
+	// WorkMounts marks which guest mounts admit a working directory.
+	WorkMounts map[string]bool
 }
 
 // shape is the microVM c runs in, and what its entry is given. Every host
@@ -161,7 +163,7 @@ func shape(host Host, c Command) (*Shape, error) {
 		return nil, err
 	}
 	return &Shape{
-		Copy: plan.Copy, Mounts: mounts, Links: access.Links, Cwd: cwd, Env: env,
+		Copy: plan.Copy, Mounts: mounts, Links: access.Links, Cwd: cwd, Env: env, WorkMounts: open,
 		Request: wire.CommandRequestJson{
 			Args: c.Args, Cwd: cwd, Invocation: c.Invocation, Name: c.Name, Path: path, Pipe: c.Pipe,
 			WantsResult: c.WantsResult,

@@ -9,6 +9,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
 	env "guildbotics/go/internal/environment"
+	"guildbotics/go/internal/server/ops/toollogin"
 	"guildbotics/go/internal/vm"
 	"guildbotics/go/internal/workspace"
 )
@@ -39,8 +40,8 @@ type Service struct {
 type Status struct {
 	env.DeviceView
 	// Tools are the AI CLI tools this device runs.
-	Tools   []struct{} `json:"tools"`
-	Members []Member   `json:"members"`
+	Tools   []toollogin.Status `json:"tools"`
+	Members []Member           `json:"members"`
 }
 
 func (s *Service) host() (env.Host, error) {
@@ -88,7 +89,7 @@ func (s *Service) Status(ctx context.Context, workspace, language string) (Statu
 	}
 	roots := config.CommandRoots{Config: filepath.Join(workspace, ".guildbotics", "config"), Templates: filepath.Join(s.Package, "templates")}
 	return Status{
-		DeviceView: view, Tools: []struct{}{},
+		DeviceView: view, Tools: []toollogin.Status{},
 		Members: members(roots, workspace, s.IdentityRoot, missing, language),
 	}, nil
 }

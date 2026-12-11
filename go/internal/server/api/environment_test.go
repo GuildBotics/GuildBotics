@@ -30,7 +30,7 @@ func TestTheOwnerReadsThePreflightAndABuildsOutput(t *testing.T) {
 	snapshot, _ := view["snapshot"].(map[string]any)
 	members, _ := view["members"].([]any)
 	if status.Status != http.StatusOK || snapshot["state"] != "ready" || len(snapshot["output"].([]any)) != 0 ||
-		len(view["tools"].([]any)) != 0 || len(members) != 1 || members[0].(map[string]any)["name"] != "Fixture Member" {
+		len(view["tools"].([]any)) != 3 || len(members) != 1 || members[0].(map[string]any)["name"] != "Fixture Member" {
 		t.Fatalf("%d %s", status.Status, status.Body)
 	}
 	images := f.Call(t, "GET", environmentPath+"/images", nil)

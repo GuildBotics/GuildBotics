@@ -5,7 +5,6 @@ package commands
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -21,9 +20,9 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
-	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/ops/toollogin"
 	"guildbotics/go/internal/vm"
 	"guildbotics/go/internal/wire"
 	"guildbotics/go/internal/workspace"
@@ -52,7 +51,10 @@ type Runner struct {
 	// Resolvers are the device's IPv4 nameservers.
 	Resolvers func() []string
 	// LocalAppData is Windows' %LOCALAPPDATA%; "" elsewhere.
-	LocalAppData string
+	LocalAppData  string
+	ToolLogin     *toollogin.Service
+	MemberProgram string
+	MemberEnv     []string
 }
 
 // Setting is where the server runs a command: the machine's data, the
@@ -236,8 +238,7 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 // who ran it is told, such as a file of the configuration it cannot read.
 type commandFailure struct{ error }
 
-// run runs the command in its guest, through a host window that refuses
-// every call: no command this server runs makes one yet.
+// run runs the command in its guest, with a command-scoped host window.
 func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	c := s.command
 	resolved, err := resolvedGuest(s.roots, s.setting, c.PersonID, s.runner.Package)
@@ -268,20 +269,14 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	if err != nil {
 		return wire.CommandReplyJson{}, err
 	}
-	unsupported := base.T(s.language, "app_api.errors.host_call_unsupported")
-	window, err := host.OpenWindow(func(context.Context, string, jsontext.Value) (any, *host.CallError) {
-		return nil, host.Refused(unsupported)
-	})
+	session, closeSession, err := s.commandSession(ctx, &resolved)
 	if err != nil {
-		return wire.CommandReplyJson{}, err
+		return wire.CommandReplyJson{}, commandFailure{err}
 	}
-	defer window.Close()
-	guestWindow := window.Guest()
+	defer closeSession()
 	c.Language, c.TimeZone = r.HostLocale(ctx)
 	c.Stop = vm.Stop{Cancelled: ctx.Done()}
-	return environment.Run(ctx, guest, device, c, environment.Session{
-		Window: guestWindow, Resolved: resolved, Ports: []uint16{guestWindow.Port},
-	}, func(warning error) {
+	return environment.Run(ctx, guest, device, c, session, func(warning error) {
 		s.setting.Log.Warn(environment.Spoken(warning, s.language))
 	}, nil)
 }

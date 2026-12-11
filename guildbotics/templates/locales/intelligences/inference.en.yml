@@ -1,3 +1,10 @@
 en:
   failed: "The inference call failed (%{error_type})."
   failed_with_status: "The inference call failed (%{error_type}, reported status %{status})."
+  gateway_login_invalid: "The login is invalid or expired."
+  secret_unavailable: "The host secret store is unavailable."
+  invalid_endpoint: "The inference endpoint is invalid."
+  turn_invalid: "The turn grant is invalid or expired."
+  turn_directory: "Working directory is not mounted."
+  member_unavailable: "The member broker is unavailable."
+  model_unavailable: "The command does not use that model."

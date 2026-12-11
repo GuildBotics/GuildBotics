@@ -85,6 +85,8 @@ type Session struct {
 	Mounts   []vm.Mount
 	Env      map[string]string
 	Ports    []uint16
+	// Prepared receives the final mount policy before the guest starts.
+	Prepared func(*Shape)
 }
 
 // Window is the host window the guest calls the host through.
@@ -159,6 +161,9 @@ func Run(ctx context.Context, guest Guest, host Host, c Command, s Session, warn
 		return wire.CommandReplyJson{}, err
 	}
 	defer l.Close()
+	if s.Prepared != nil {
+		s.Prepared(l.Shape)
+	}
 	stdin, err := json.Marshal(l.Shape.Request)
 	if err != nil {
 		return wire.CommandReplyJson{}, err

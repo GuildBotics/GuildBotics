@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -17,7 +18,7 @@ func TestHostCallsRequireTheCommandTokenAndPreserveTheWireEnvelope(t *testing.T)
 			return args, nil
 		}
 		return nil, Refused("unknown call")
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,6 +31,7 @@ func TestHostCallsRequireTheCommandTokenAndPreserveTheWireEnvelope(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
+		request.Header.Set("Content-Type", "application/json")
 		if token != "" {
 			request.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -57,5 +59,63 @@ func TestHostCallsRequireTheCommandTokenAndPreserveTheWireEnvelope(t *testing.T)
 	if status, body := post("unknown", token, "host.microsandbox.internal:1"); status != http.StatusForbidden ||
 		body != `{"error":{"category":"refused","message":"unknown call","details":{}}}` {
 		t.Errorf("an unknown call: %d %s", status, body)
+	}
+}
+
+func TestMCPOnlyDispatchesMemberCallsWithTheCommandTokenAndCurrentGrant(t *testing.T) {
+	t.Parallel()
+	called := make(chan MemberRequest, 1)
+	broker := NewNativeBroker(t.Context(), Invocation{PersonID: "fixture"}, func(_ context.Context, arguments []string, stdin string, _ Invocation) MemberResult {
+		called <- MemberRequest{Arguments: arguments, Stdin: stdin}
+		return MemberResult{Stdout: "fixture answer"}
+	}, nil)
+	defer broker.Close()
+	w, err := OpenWindow(func(context.Context, string, jsontext.Value) (any, *CallError) { return nil, nil }, broker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { w.Close() })
+	url := "http://127.0.0.1:" + strconv.Itoa(int(w.Guest().Port)) + "/mcp"
+	post := func(raw, token, host string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, strings.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", token)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode, string(body)
+	}
+	token := "Bearer " + w.Guest().Token
+	if code, _ := post(`{"method":"initialize"}`, "", ""); code != 401 {
+		t.Fatalf("anonymous initialization: %d", code)
+	}
+	if code, _ := post(`{"method":"initialize"}`, token, "other.test"); code != 401 {
+		t.Fatalf("foreign Host: %d", code)
+	}
+	if code, body := post(`{"method":"initialize","id":7}`, token, ""); code != 200 || !strings.Contains(body, "2025-03-26") {
+		t.Fatalf("initialization: %d %s", code, body)
+	}
+	grant := broker.Activate()
+	call := `{"method":"tools/call","id":"x","params":{"name":"guildbotics_member","arguments":{"arguments":["context","--person","fixture"],"stdin":"literal","turn_grant":"` + grant + `"}}}`
+	if code, body := post(call, token, ""); code != 200 || !strings.Contains(body, "fixture answer") {
+		t.Fatalf("member call: %d %s", code, body)
+	}
+	if got := <-called; got.Stdin != "literal" || len(got.Arguments) != 3 {
+		t.Fatalf("broker arguments: %#v", got)
+	}
+	broker.Deactivate()
+	if code, body := post(call, token, ""); code != 200 || strings.Contains(body, "fixture answer") || len(called) != 0 {
+		t.Fatalf("revoked call: %d %s", code, body)
 	}
 }

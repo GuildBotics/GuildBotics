@@ -1,0 +1,255 @@
+package api
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json/v2"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/server/ops/toollogin"
+	"guildbotics/go/internal/vm"
+)
+
+// browserLogin begins a private login only after the browser proves it has
+// the session CSRF token in its first message.
+func (a *API) browserLogin(w http.ResponseWriter, r *http.Request) {
+	workspace := a.Selected().Workspace
+	if workspace == "" {
+		fail(w, r, http.StatusBadRequest, "config_not_found", nil)
+		return
+	}
+	tool, supported := toollogin.Find(r.PathValue("agent"))
+	csrf, session := a.auth.SessionCSRF(r.Header)
+	if !supported || a.toolLogin == nil || !session || r.Header.Get("Origin") == "" {
+		fail(w, r, http.StatusForbidden, "forbidden", nil)
+		return
+	}
+	// The API dispatcher already checks that Origin equals its loopback
+	// origin, including port. The WebSocket library accepts that decision.
+	socket, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		return
+	}
+	defer socket.CloseNow()
+	socket.SetReadLimit(8192)
+	first, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	kind, data, err := socket.Read(first)
+	cancel()
+	var start struct {
+		CSRF string `json:"csrf"`
+	}
+	if err != nil || kind != websocket.MessageText || json.Unmarshal(data, &start) != nil ||
+		subtle.ConstantTimeCompare([]byte(start.CSRF), []byte(csrf)) != 1 || a.Shutdown.Stopping() {
+		return
+	}
+	if current, ok := a.auth.SessionCSRF(r.Header); !ok || current != csrf {
+		return
+	}
+	release, ok := a.Admit()
+	if !ok {
+		return
+	}
+	defer release()
+	if a.Selected().Workspace != workspace {
+		return
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	input := make(chan []byte, 8)
+	done := make(chan struct{})
+	service := a.toolLogin
+	lang := language(r)
+	if !a.Work.Go(func(work context.Context) {
+		defer close(done)
+		stop := context.AfterFunc(work, cancel)
+		defer stop()
+		err := service.Login(ctx, workspace, tool, lang, vm.Dialogue{Input: input, Output: func(chunk []byte) {
+			if writeLoginFrame(ctx, socket, websocket.MessageBinary, chunk) != nil {
+				cancel()
+			}
+		}})
+		if err == nil {
+			a.probe(tool.Name).forget()
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		var problem *string
+		if err != nil {
+			message := environment.Spoken(err, lang)
+			problem = &message
+		}
+		reply, err := json.Marshal(map[string]any{"saved": problem == nil, "error": problem})
+		if err == nil {
+			_ = writeLoginFrame(ctx, socket, websocket.MessageText, reply)
+		}
+	}) {
+		return
+	}
+	reading := make(chan struct{})
+	go func() {
+		defer close(reading)
+		for {
+			kind, data, err := socket.Read(ctx)
+			if _, valid := a.auth.SessionCSRF(r.Header); err != nil || kind != websocket.MessageText || !valid {
+				cancel()
+				return
+			}
+			select {
+			case input <- data:
+			default:
+				cancel()
+				return
+			}
+		}
+	}()
+	select {
+	case <-done:
+	case <-a.Shutdown.Stopped():
+		cancel()
+		<-done
+	case <-ctx.Done():
+		<-done
+	}
+	cancel()
+	<-reading
+}
+
+func writeLoginFrame(ctx context.Context, c *websocket.Conn, kind websocket.MessageType, data []byte) error {
+	deadline, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return c.Write(deadline, kind, data)
+}
+
+type usageProbe struct {
+	mu         sync.Mutex
+	generation uint64
+	active     chan struct{}
+	usage      map[string]any
+	check      map[string]any
+	checked    time.Time
+}
+
+func (a *API) probe(tool string) *usageProbe {
+	a.usageMu.Lock()
+	defer a.usageMu.Unlock()
+	if a.usage[tool] == nil {
+		a.usage[tool] = &usageProbe{}
+	}
+	return a.usage[tool]
+}
+
+func (p *usageProbe) forget() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.generation++
+	p.usage, p.check = nil, nil
+	p.checked = time.Time{}
+}
+
+func (p *usageProbe) snapshot(tool string, refreshing bool) map[string]any {
+	return map[string]any{"agent": tool, "usage": p.usage, "check": p.check, "refreshing": refreshing}
+}
+
+func (a *API) toolUsage(w http.ResponseWriter, r *http.Request) {
+	workspace := a.Selected().Workspace
+	if workspace == "" {
+		fail(w, r, http.StatusBadRequest, "config_not_found", nil)
+		return
+	}
+	tool, ok := toollogin.Find(r.PathValue("agent"))
+	if !ok {
+		fail(w, r, http.StatusUnprocessableEntity, "validation_error", nil)
+		return
+	}
+	refresh := false
+	if r.URL.Query().Has("refresh") {
+		switch r.URL.Query().Get("refresh") {
+		case "true":
+			refresh = true
+		case "false":
+		default:
+			fail(w, r, http.StatusUnprocessableEntity, "validation_error", nil)
+			return
+		}
+	}
+	probe := a.probe(tool.Name)
+	lang := language(r)
+	if !a.toolLogin.Status(tool).Saved {
+		probe.forget()
+		probe.mu.Lock()
+		value := probe.snapshot(tool.Name, false)
+		probe.mu.Unlock()
+		reply(w, http.StatusOK, value)
+		return
+	}
+	probe.mu.Lock()
+	active := probe.active
+	ttl := 30 * time.Second
+	if probe.check["status"] == "succeeded" {
+		ttl = 5 * time.Minute
+	}
+	if active == nil && (refresh || a.now().Sub(probe.checked) >= ttl) {
+		active = make(chan struct{})
+		probe.active = active
+		generation := probe.generation
+		if !a.Work.Go(func(ctx context.Context) { a.runUsage(ctx, probe, active, generation, workspace, tool, lang) }) {
+			probe.active = nil
+			probe.mu.Unlock()
+			fail(w, r, http.StatusServiceUnavailable, "server_stopping", nil)
+			return
+		}
+	}
+	hadUsage := probe.usage != nil
+	cached := probe.snapshot(tool.Name, active != nil)
+	probe.mu.Unlock()
+	if active == nil || !refresh && hadUsage {
+		reply(w, http.StatusOK, cached)
+		return
+	}
+	select {
+	case <-r.Context().Done():
+	case <-active:
+		probe.mu.Lock()
+		result := probe.snapshot(tool.Name, false)
+		probe.mu.Unlock()
+		reply(w, http.StatusOK, result)
+	}
+}
+
+func (a *API) runUsage(ctx context.Context, probe *usageProbe, active chan struct{}, generation uint64, workspace string, tool toollogin.Tool, lang string) {
+	var value map[string]any
+	var err error
+	select {
+	case a.probeSlots <- struct{}{}:
+		value, err = a.toolLogin.Usage(ctx, workspace, tool, lang)
+		<-a.probeSlots
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	probe.mu.Lock()
+	defer probe.mu.Unlock()
+	defer close(active)
+	probe.active = nil
+	if generation != probe.generation {
+		return
+	}
+	probe.checked = a.now()
+	status := "succeeded"
+	var message *string
+	if err != nil {
+		status = "failed"
+		text := environment.Spoken(err, lang)
+		message = &text
+	} else {
+		probe.usage = value
+	}
+	probe.check = map[string]any{
+		"status": status, "message": message, "checked_at": probe.checked.UTC().Format(time.RFC3339),
+	}
+}

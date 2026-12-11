@@ -1,0 +1,300 @@
+package toollogin
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json/v2"
+	"errors"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/host"
+	"guildbotics/go/internal/vm"
+)
+
+// Loan holds one tool's mounted stand-ins and its per-command gateway.
+type Loan struct {
+	service *Service
+	tool    Tool
+	root    string
+	gateway *host.Gateway
+
+	mu        sync.Mutex
+	files     config.CredentialFiles
+	refused   error
+	refreshed bool
+}
+
+// OpenLoan prepares the command's gateway before the microVM opens its
+// network. No credential is lent until Begin.
+func (s *Service) OpenLoan(workspace string, t Tool, lang string) (*Loan, error) {
+	broker := t.Provision.Broker
+	var routes []host.Route
+	for _, route := range broker.Routes {
+		method, target, ok := strings.Cut(route, " ")
+		if !ok {
+			return nil, errLogin
+		}
+		routes = append(routes, host.Route{Method: method, Path: target})
+	}
+	var names []string
+	if broker.TLS {
+		names = []string{"host.microsandbox.internal"}
+	}
+	run := filepath.Join(s.Data, "run")
+	if err := os.MkdirAll(run, 0o700); err != nil {
+		return nil, err
+	}
+	root, err := os.MkdirTemp(run, "turn-")
+	if err != nil {
+		return nil, err
+	}
+	loan := &Loan{service: s, tool: t, root: root}
+	gateway, err := host.OpenGateway(host.Policy{
+		Provider: host.OpenAI, Origin: broker.Upstream, Routes: routes,
+	}, func(ctx context.Context, rejected string) (string, error) {
+		loan.mu.Lock()
+		defer loan.mu.Unlock()
+		return loan.access(ctx, workspace, lang, rejected)
+	}, names, s.Log)
+	if err != nil {
+		os.RemoveAll(root)
+		return nil, err
+	}
+	loan.gateway = gateway
+	return loan, nil
+}
+
+// Port is the gateway port the command's VM reaches.
+func (l *Loan) Port() uint16 { return l.gateway.Port }
+
+// Mounts gives the runtime the stand-in directory and separate persisted
+// tool files. The guest gets no mount of the encrypted vault or its parent.
+func (l *Loan) Mounts(readOnly bool) ([]vm.Mount, error) {
+	t := l.tool
+	root := t.guestRoot(environment.GuestHome)
+	mounts := []vm.Mount{{Host: l.root, Guest: root}}
+	for _, entry := range t.Provision.Persisted {
+		name := strings.TrimSuffix(entry, "/")
+		if !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\:") {
+			return nil, errLogin
+		}
+		shared := filepath.Join(l.service.toolDir(t), t.Provision.Root, filepath.FromSlash(name))
+		local := shared
+		if readOnly {
+			local = filepath.Join(l.service.toolDir(t), "read-only", t.Provision.Root, filepath.FromSlash(name))
+		}
+		if strings.HasSuffix(entry, "/") {
+			if _, err := base.HostDirectory(local, true); err != nil {
+				return nil, err
+			}
+			if err := os.MkdirAll(local, 0o700); err != nil {
+				return nil, err
+			}
+		} else {
+			if _, err := base.HostDirectory(filepath.Dir(local), true); err != nil {
+				return nil, err
+			}
+			data, exists, err := base.ReadHostFileIfPresent(shared)
+			if err != nil {
+				return nil, err
+			}
+			if !exists {
+				if readOnly {
+					if err := os.Remove(local); err != nil && !errors.Is(err, fs.ErrNotExist) {
+						return nil, err
+					}
+				}
+				continue
+			}
+			if readOnly {
+				if _, _, err := base.ReadHostFileIfPresent(local); err != nil {
+					return nil, err
+				}
+				if err := base.AtomicWriteMode(local, data, 0o600); err != nil {
+					return nil, err
+				}
+			}
+		}
+		mounts = append(mounts, vm.Mount{Host: local, Guest: path.Join(root, name)})
+	}
+	return mounts, nil
+}
+
+// Begin lends the tool's stand-in to the current turn and returns only
+// that turn's environment, using a mounted file for the local Hub.
+func (l *Loan) Begin(ctx context.Context, workspace, lang string) (map[string]string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.files != nil {
+		return nil, errLogin
+	}
+	t, p := l.tool, l.tool.Provision
+	b := p.Broker
+	files, err := l.service.open(t)
+	if err != nil {
+		status := l.service.Status(t)
+		return nil, l.service.problem(t, lang, "credentials_"+status.Credentials)
+	}
+	l.files = files
+	if _, err := l.access(ctx, workspace, lang, ""); err != nil {
+		l.clear()
+		return nil, err
+	}
+	document, standIn, err := t.standIn(l.files, b.StandInPrefix+rand.Text(), time.Now())
+	if err != nil {
+		l.clear()
+		return nil, l.service.problem(t, lang, "credentials_corrupt")
+	}
+	env, err := l.writeTurn(document, standIn)
+	if err != nil || ctx.Err() != nil {
+		l.clear()
+		return nil, l.service.problem(t, lang, "credentials_unavailable")
+	}
+	l.gateway.Lend(standIn)
+	return env, nil
+}
+
+func (l *Loan) writeTurn(document []byte, standIn string) (map[string]string, error) {
+	p := l.tool.Provision
+	b := p.Broker
+	root := l.tool.guestRoot(environment.GuestHome)
+	dir, err := base.OpenHostDirectory(l.root, false)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	write := func(name string, data []byte) error {
+		// The mount caches the file's inode. Open without following links
+		// or blocking on a guest-created pipe, then check before truncating.
+		file, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|syscall.O_NONBLOCK, 0o600)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			return errLogin
+		}
+		if err := file.Chmod(0o600); err != nil {
+			return err
+		}
+		if err := file.Truncate(0); err != nil {
+			return err
+		}
+		_, err = file.Write(data)
+		return err
+	}
+	env := map[string]string{}
+	if p.RootEnv != "" {
+		env[p.RootEnv] = root
+	}
+	if p.AuthEnv != "" {
+		env[p.AuthEnv] = path.Join(root, p.Auth)
+	}
+	if b.StandInCommand == "" {
+		if err := write(p.Auth, document); err != nil {
+			return nil, err
+		}
+	} else {
+		data, err := json.Marshal(map[string]any{"access_token": standIn, "expires_in": 31536000})
+		if err != nil {
+			return nil, err
+		}
+		if err := write("stand-in.json", data); err != nil {
+			return nil, err
+		}
+		env[b.StandInCommand] = base.ManagedCLICommand("cat", path.Join(root, "stand-in.json"))
+	}
+	for _, name := range b.BaseURLEnv {
+		env[name] = l.gateway.URL() + b.BaseURLPath
+	}
+	for _, name := range b.StandInEnv {
+		env[name] = standIn
+	}
+	if len(l.gateway.CA) > 0 {
+		if err := write("ca.pem", l.gateway.CA); err != nil {
+			return nil, err
+		}
+		for _, name := range []string{"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"} {
+			env[name] = path.Join(root, "ca.pem")
+		}
+	}
+	for _, pair := range b.TurnEnv {
+		env[pair[0]] = pair[1]
+	}
+	return env, nil
+}
+
+func (l *Loan) access(ctx context.Context, workspace, lang, rejected string) (string, error) {
+	if l.refused != nil {
+		return "", l.refused
+	}
+	if l.files == nil || ctx.Err() != nil {
+		return "", l.service.problem(l.tool, lang, "credentials_missing")
+	}
+	token, expiry, err := l.tool.access(l.files)
+	if err != nil {
+		l.refused = l.service.problem(l.tool, lang, "credentials_corrupt")
+		return "", l.refused
+	}
+	if rejected != "" && rejected != token || rejected == "" && recentlyValid(expiry, time.Now()) {
+		return token, nil
+	}
+	if rejected != "" && (l.refreshed || len(l.tool.Provision.Broker.Refresh) == 0) {
+		key := "refresh_failed"
+		if !l.refreshed {
+			key = "login_refused"
+		}
+		l.refused = l.service.problem(l.tool, lang, key)
+		_ = l.service.Outcome(l.tool, true)
+		return "", l.refused
+	}
+	l.refreshed = true
+	files, err := l.service.refresh(ctx, workspace, l.tool, token)
+	if err != nil {
+		l.refused = l.service.problem(l.tool, lang, "refresh_failed")
+		return "", l.refused
+	}
+	eraseFiles(l.files)
+	l.files = files
+	token, _, err = l.tool.access(files)
+	return token, err
+}
+
+func (l *Loan) clear() {
+	eraseFiles(l.files)
+	l.files, l.refused, l.refreshed = nil, nil, false
+}
+
+// End revokes the turn and reports any refusal the provider held for it.
+func (l *Loan) End() string {
+	l.gateway.Revoke()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	message := ""
+	if l.refused != nil {
+		message = l.refused.Error()
+	}
+	l.clear()
+	return message
+}
+
+// Outcome updates the authentication result of the tool lent by this loan.
+func (l *Loan) Outcome(failed bool) error { return l.service.Outcome(l.tool, failed) }
+
+// Close ends any turn and removes the mounted stand-ins.
+func (l *Loan) Close() {
+	l.End()
+	_ = l.gateway.Close()
+	_ = os.RemoveAll(l.root)
+}

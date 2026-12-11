@@ -18,6 +18,7 @@ import (
 	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/server/ops/environment"
+	"guildbotics/go/internal/server/ops/toollogin"
 )
 
 // Options are what the API serves.
@@ -49,6 +50,7 @@ type Options struct {
 	Commands *commands.Runner
 	// Environment is the device's agent environment.
 	Environment *environment.Service
+	ToolLogin   *toollogin.Service
 	Logger      *slog.Logger
 	Now         func() time.Time
 }
@@ -70,6 +72,10 @@ type API struct {
 	hookPaths              []string
 	commands               *commands.Runner
 	environment            *environment.Service
+	toolLogin              *toollogin.Service
+	usageMu                sync.Mutex
+	usage                  map[string]*usageProbe
+	probeSlots             chan struct{}
 	recorder               *observability.Recorder
 	log                    *slog.Logger
 	now                    func() time.Time
@@ -94,6 +100,9 @@ func New(opts Options) *API {
 		hookPaths:    opts.HookPaths,
 		commands:     opts.Commands,
 		environment:  opts.Environment,
+		toolLogin:    opts.ToolLogin,
+		usage:        make(map[string]*usageProbe),
+		probeSlots:   make(chan struct{}, 2),
 		log:          opts.Logger,
 		now:          opts.Now,
 		Shutdown:     newShutdown(),
@@ -104,6 +113,14 @@ func New(opts Options) *API {
 	}
 	if a.now == nil {
 		a.now = time.Now
+	}
+	if a.toolLogin == nil && a.environment != nil {
+		a.toolLogin = a.environment.ToolLogin(a.keychain)
+	}
+	if a.commands != nil {
+		commandRunner := *a.commands
+		commandRunner.ToolLogin = a.toolLogin
+		a.commands = &commandRunner
 	}
 	a.recorder = observability.NewRecorder(a.log)
 	a.selection.Store(&Selected{Workspace: opts.Workspace})

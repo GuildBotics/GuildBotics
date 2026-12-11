@@ -1,3 +1,10 @@
 ja:
   failed: "推論の呼び出しに失敗しました（%{error_type}）。"
   failed_with_status: "推論の呼び出しに失敗しました（%{error_type}、報告されたステータス %{status}）。"
+  gateway_login_invalid: "ログインが無効か、期限が切れています。"
+  secret_unavailable: "ホストの資格情報ストアを利用できません。"
+  invalid_endpoint: "推論の接続先が無効です。"
+  turn_invalid: "ターンの許可が無効か、期限が切れています。"
+  turn_directory: "作業ディレクトリがマウントされていません。"
+  member_unavailable: "メンバー操作の窓口を利用できません。"
+  model_unavailable: "このコマンドはそのモデルを使いません。"
