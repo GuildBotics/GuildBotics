@@ -13,6 +13,8 @@ import (
 func (a *App) TestRoutes() []Route {
 	member := loopbackauth.MemberSession
 	return []Route{
+		{"GET", "/repos/{repo}/upstream/dependency-alerts", member, ok(a.upstreamAlerts)},
+		{"GET", "/repos/{repo}/upstream/dependency-alerts/{id}", member, ok(a.upstreamAlert)},
 		{"GET", "/health", loopbackauth.Public, ok(func(*request) (map[string]any, error) {
 			return map[string]any{"service": "branvil", "version": base.BuildVersion(), "api": 1}, nil
 		})},

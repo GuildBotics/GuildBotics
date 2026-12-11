@@ -50,16 +50,17 @@ func (a *App) sweepLanding(ctx context.Context, path string) {
 		slog.Warn("landing repositories", "error", err)
 		return
 	}
+	notify := true
 	for _, repo := range repos {
 		if !repo.Archived && ctx.Err() == nil {
-			if err := a.sweepRepoLanding(ctx, &repo); err != nil && ctx.Err() == nil {
+			if err := a.sweepRepoLanding(ctx, &repo, &notify); err != nil && ctx.Err() == nil {
 				slog.Warn("landing pull requests", "repository", repo.Path, "error", err)
 			}
 		}
 	}
 }
 
-func (a *App) sweepRepoLanding(ctx context.Context, repo *Repo) error {
+func (a *App) sweepRepoLanding(ctx context.Context, repo *Repo, notify *bool) error {
 	pulls, err := read(a.Store, func(r *store.Reader) ([]Pull, error) {
 		return store.PrefixAll[Pull](r, store.Pulls, idKey(repo.ID))
 	})
@@ -70,7 +71,7 @@ func (a *App) sweepRepoLanding(ctx context.Context, repo *Repo) error {
 		if p.State != "open" || p.Draft || ctx.Err() != nil {
 			continue
 		}
-		err := a.sweepPullLanding(ctx, repo.ID, p.Number)
+		err := a.sweepPullLanding(ctx, repo.ID, p.Number, notify)
 		if err != nil {
 			slog.Warn("landing pull request", "repository", repo.Path, "number", p.Number, "error", err)
 		}
@@ -78,10 +79,12 @@ func (a *App) sweepRepoLanding(ctx context.Context, repo *Repo) error {
 	return nil
 }
 
-func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64) error {
+func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64, notify *bool) error {
 	var path string
 	var input *mergeInput
 	var posted bool
+	var upstreamRepo *Repo
+	var action string
 	err := a.Locked(ctx, id, func(ctx context.Context) error {
 		repo, err := read(a.Store, func(r *store.Reader) (*Repo, error) { return repoByID(r, id) })
 		if err != nil || repo.Archived {
@@ -115,15 +118,29 @@ func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64) er
 		if err != nil {
 			return err
 		}
-		if view.Next == "auto_merge" {
+		if view.Next == "auto_merge" || view.Next == "auto_publish" || view.Next == "owner_merge_host" {
+			action = view.Next
+			upstreamRepo = repo
 			input = &mergeInput{Head: view.Head, Base: view.Base}
 		}
-		if len(view.Conflicts) == 0 || slices.Contains(view.Told, "conflict") {
+		code, body := "", ""
+		if len(view.Conflicts) > 0 && !slices.Contains(view.Told, "conflict") {
+			code = "conflict"
+			body = fmt.Sprintf("The head conflicts with the base.\n\nBase: %s (%s)\nHead: %s\n\n%s\n\nMerge %s into the head, resolve the conflicts, and push.",
+				p.Base, view.Base, view.Head, strings.Join(view.Conflicts, "\n"), p.Base)
+		} else if !slices.Contains(view.Told, "host_failed") {
+			for _, reason := range view.Blockers {
+				if reason.Code == "host_failed" {
+					code = reason.Code
+					body = fmt.Sprintf("Checks on GitHub failed.\n\nHead: `%s`\n\n%s\n\nPush a head that fixes them. If a failure was intermittent, the owner can re-run it on the host.", view.Head, strings.Join(reason.Jobs, "\n"))
+					break
+				}
+			}
+		}
+		if code == "" {
 			return nil
 		}
-		view.Told = append(view.Told, "conflict")
-		body := fmt.Sprintf("The head conflicts with the base.\n\nBase: %s (%s)\nHead: %s\n\n%s\n\nMerge %s into the head, resolve the conflicts, and push.",
-			p.Base, view.Base, view.Head, strings.Join(view.Conflicts, "\n"), p.Base)
+		view.Told = append(view.Told, code)
 		return a.Store.Write(func(w *store.Writer) error {
 			c, err := insertComment(w, pullTarget(p), "branvil", body, nil)
 			if err != nil {
@@ -145,7 +162,19 @@ func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64) er
 	if input == nil {
 		return nil
 	}
-	_, err = a.mergePull(ctx, id, number, *input, true)
+	switch action {
+	case "auto_publish":
+		_, err = a.publishUpstream(ctx, upstreamRepo, number, *input, true)
+		if err != nil {
+			err = a.rememberAutoPublishError(ctx, upstreamRepo, number, *input, err)
+		}
+	case "owner_merge_host":
+		if *notify {
+			err = a.notifyUpstreamMerge(ctx, upstreamRepo, number, *input, notify)
+		}
+	default:
+		_, err = a.mergePull(ctx, id, number, *input, true)
+	}
 	if err != nil && slices.Contains([]string{"head_moved", "base_moved", "repo_archived", "not_mergeable"}, appError(err).Code) {
 		return nil
 	}

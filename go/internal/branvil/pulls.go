@@ -49,19 +49,19 @@ type PullView struct {
 	// Approvals are the members whose review state approves.
 	Approvals uint64 `json:"approvals"`
 	// Unanswered are the statements that wait on the author's answer.
-	Unanswered   []Unanswered `json:"unanswered"`
-	Tickets      []LinkView   `json:"tickets"`
-	Labels       []string     `json:"labels"`
-	ChangedFiles uint64       `json:"changed_files"`
-	ReadyAt      *string      `json:"ready_at"`
-	CreatedAt    string       `json:"created_at"`
-	UpdatedAt    string       `json:"updated_at"`
-	ClosedAt     *string      `json:"closed_at"`
-	MergedAt     *string      `json:"merged_at"`
-	MergeSHA     *string      `json:"merge_sha"`
-	Upstream     *struct{}    `json:"upstream"`
-	Revision     uint64       `json:"revision"`
-	Landing      *landingView `json:"landing"`
+	Unanswered   []Unanswered   `json:"unanswered"`
+	Tickets      []LinkView     `json:"tickets"`
+	Labels       []string       `json:"labels"`
+	ChangedFiles uint64         `json:"changed_files"`
+	ReadyAt      *string        `json:"ready_at"`
+	CreatedAt    string         `json:"created_at"`
+	UpdatedAt    string         `json:"updated_at"`
+	ClosedAt     *string        `json:"closed_at"`
+	MergedAt     *string        `json:"merged_at"`
+	MergeSHA     *string        `json:"merge_sha"`
+	Upstream     *publishedView `json:"upstream"`
+	Revision     uint64         `json:"revision"`
+	Landing      *landingView   `json:"landing"`
 }
 
 // ReviewState is where a member stands in a pull request's review: what its
@@ -194,7 +194,14 @@ func (a *App) pullView(ctx context.Context, repo *Repo, p *Pull, tips map[string
 	for i, l := range p.Tickets {
 		v.Tickets[i] = LinkView{l.URL, l.Closes}
 	}
-	err := a.Store.Read(func(r *store.Reader) error {
+	upstream, err := publication(p)
+	if err != nil {
+		return nil, err
+	}
+	if upstream != nil {
+		v.Upstream = upstream.view()
+	}
+	err = a.Store.Read(func(r *store.Reader) error {
 		reviews, err := reviewsOf(r, p)
 		if err != nil {
 			return err
@@ -560,6 +567,11 @@ func (a *App) updatePull(ctx context.Context, c *caller, repoPath string, number
 	if patch.Draft != nil && !*patch.Draft && !c.isOwner() {
 		return nil, errForbidden("Only the owner marks a pull request ready for review.")
 	}
+	unlock, err := a.upstream.pulls.lock(ctx, upstreamPullKey(repo.ID, number))
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	var p *Pull
 	err = a.Locked(ctx, repo.ID, func(context.Context) (err error) {
 		p, err = write(a.Store, func(w *store.Writer) (*Pull, error) {
@@ -621,6 +633,9 @@ func (a *App) updatePull(ctx context.Context, c *caller, repoPath string, number
 		return nil, err
 	}
 	a.Events.PublishAs("pull", repo.Path, strconv.FormatUint(number, 10), actor)
+	if p.Upstream != nil {
+		a.upstream.signal()
+	}
 	return a.currentView(ctx, repo, p)
 }
 
@@ -662,6 +677,9 @@ func (a *App) setPullReviewer(ctx context.Context, c *caller, repoPath string, n
 		return nil, err
 	}
 	a.Events.PublishAs("pull", repo.Path, strconv.FormatUint(number, 10), actor)
+	if p.Upstream != nil {
+		a.upstream.signal()
+	}
 	return a.currentView(ctx, repo, p)
 }
 
@@ -672,6 +690,11 @@ func (a *App) setPullOpen(ctx context.Context, c *caller, repoPath string, numbe
 	if err != nil {
 		return nil, err
 	}
+	unlock, err := a.upstream.pulls.lock(ctx, upstreamPullKey(repo.ID, number))
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	var p *Pull
 	err = a.Locked(ctx, repo.ID, func(context.Context) (err error) {
 		p, err = write(a.Store, func(w *store.Writer) (*Pull, error) {
@@ -686,6 +709,9 @@ func (a *App) setPullOpen(ctx context.Context, c *caller, repoPath string, numbe
 		return nil, err
 	}
 	a.Events.PublishAs("pull", repo.Path, strconv.FormatUint(number, 10), actor)
+	if p.Upstream != nil {
+		a.upstream.signal()
+	}
 	return a.currentView(ctx, repo, p)
 }
 

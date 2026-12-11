@@ -126,10 +126,11 @@ func (a *App) evaluateLanding(ctx context.Context, repo *Repo, p *Pull, tips map
 	} else {
 		v.condition(true, "unanswered", "No statement awaits the author's answer.")
 	}
+	if repo.Upstream != nil && p.Base == repo.DefaultBranch {
+		return v, a.upstreamLanding(repo, p, v)
+	}
 	if len(v.Blockers) == 0 {
 		switch {
-		case repo.Upstream != nil && p.Base == repo.DefaultBranch:
-			v.Next = "owner_publish"
 		case repo.AutoLand && v.Error != nil:
 			v.Next, v.NextDetail = "owner_fix_auto", v.Error
 		case repo.AutoLand:

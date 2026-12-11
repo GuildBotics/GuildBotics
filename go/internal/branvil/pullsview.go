@@ -736,5 +736,14 @@ func (a *App) pullCommits(ctx context.Context, c *caller, repoPath string, numbe
 			return Page[CommitSummary]{}, err
 		}
 	}
+	if len(all) > 0 {
+		authors, err := a.commitAuthors()
+		if err != nil {
+			return Page[CommitSummary]{}, err
+		}
+		for i := range all {
+			all[i].AuthorMember = authors.member(all[i].authorEmail)
+		}
+	}
 	return slicePage(page, inOrder(all)), nil
 }

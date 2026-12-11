@@ -31,9 +31,9 @@ type RepoView struct {
 	Labels            []string  `json:"labels"`
 	// Upstream is the upstream it follows and publishes to, with what the
 	// last poll found.
-	Upstream *struct{} `json:"upstream"`
-	Archived bool      `json:"archived"`
-	Revision uint64    `json:"revision"`
+	Upstream *upstreamView `json:"upstream"`
+	Archived bool          `json:"archived"`
+	Revision uint64        `json:"revision"`
 }
 
 func (a *App) repoView(r *store.Reader, repo *Repo) (RepoView, error) {
@@ -42,7 +42,7 @@ func (a *App) repoView(r *store.Reader, repo *Repo) (RepoView, error) {
 		Path: repo.Path, DefaultBranch: repo.DefaultBranch, CloneURL: a.BaseURL + "/git/" + repo.Path + ".git",
 		URL: a.BaseURL + "/" + repo.Path, ProtectedBranches: repo.Protected(), RequiredApprovals: repo.RequiredApprovals,
 		AutoLand: repo.AutoLand, HoldWhileFailing: repo.HoldWhileFailing, ReviewRounds: repo.ReviewRounds,
-		CINetwork: repo.CINetwork, Responder: responder, Labels: repo.Labels, Archived: repo.Archived, Revision: repo.Revision,
+		Upstream: a.upstreamView(repo), CINetwork: repo.CINetwork, Responder: responder, Labels: repo.Labels, Archived: repo.Archived, Revision: repo.Revision,
 	}, err
 }
 
@@ -228,6 +228,11 @@ func (a *App) updateRepo(ctx context.Context, c *caller, path string, patch Repo
 	// HEAD follows the default branch: under the lock, to its end.
 	var updated *Repo
 	err = a.Finish(ctx, func(ctx context.Context) (err error) {
+		unlock, err := a.upstream.settings.lock(ctx, repo.ID)
+		if err != nil {
+			return err
+		}
+		defer unlock()
 		defer a.LockRepo(ctx, repo.ID)()
 		if updated, err = a.updateRecord(repo.ID, patch); err != nil {
 			return err
@@ -354,7 +359,11 @@ func (a *App) commit(ctx context.Context, c *caller, path, sha string) (CommitVi
 	if err != nil {
 		at = info.AuthoredAt
 	}
-	return CommitView{SHA: info.SHA, Message: info.Message, Author: info.Author, AuthoredAt: at, Parents: info.Parents}, nil
+	authors, err := a.commitAuthors()
+	if err != nil {
+		return CommitView{}, err
+	}
+	return CommitView{SHA: info.SHA, Message: info.Message, Author: info.Author, AuthorMember: authors.member(info.AuthorEmail), AuthoredAt: at, Parents: info.Parents}, nil
 }
 
 // ---------------------------------------------------------------- workspaces

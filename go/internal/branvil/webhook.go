@@ -74,6 +74,7 @@ func (a *App) updateWebhook(c *caller, input *webhookInput) (webhookView, error)
 		return webhookView{}, errUnavailable("The webhook credential could not be changed.")
 	}
 	a.setWebhookProblem(nil)
+	a.Events.Publish("upstream", "", "")
 	return a.webhookStatus(c)
 }
 

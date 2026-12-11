@@ -392,14 +392,6 @@ func undefinedLabels(repo *Repo, labels []string) error {
 		strings.Join(missing, ", "), repo.Path, defined))
 }
 
-// checkIssue is the upstream issue url of repo as it is kept.
-func checkIssue(repo *Repo, url string) (string, error) {
-	if repo.Upstream == nil {
-		return "", errInvalid("%s has no upstream, so its tickets name no upstream issue.", repo.Path)
-	}
-	return "", errUnsupported("%s follows %s, whose issues this build does not read.", repo.Path, repo.Upstream.Provider)
-}
-
 func appendNew[T comparable](list []T, items ...T) []T {
 	for _, item := range items {
 		if !slices.Contains(list, item) {
@@ -433,7 +425,7 @@ func (a *App) createTicket(c *caller, repoPath string, input NewTicket) (*Ticket
 	}
 	var upstreamIssue *string
 	if input.UpstreamIssue != nil {
-		issue, err := checkIssue(repo, *input.UpstreamIssue)
+		issue, err := a.upstream.github.checkIssue(repo, *input.UpstreamIssue)
 		if err != nil {
 			return nil, err
 		}
@@ -839,7 +831,7 @@ func (a *App) updateTicket(c *caller, repoPath, key string, patch TicketPatch) (
 		if err != nil {
 			return nil, err
 		}
-		checked, err := checkIssue(nowIn, *patch.UpstreamIssue.Value)
+		checked, err := a.upstream.github.checkIssue(nowIn, *patch.UpstreamIssue.Value)
 		if err != nil {
 			return nil, err
 		}
