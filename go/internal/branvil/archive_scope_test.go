@@ -32,6 +32,7 @@ func archiveClassification(head string) []archiveRoute {
 	reaction := map[string]any{"target_id": "x", "reaction": "ack"}
 	return []archiveRoute{
 		{"PATCH", "/repos/{repo}", true, map[string]any{"revision": 3, "labels": []any{}}},
+		{"POST", "/repos/{repo}/releases", true, map[string]any{"sha": head}},
 		{"POST", "/repos/{repo}/markdown", false, nil}, // renders text, stores nothing
 		{"PATCH", "/repos/{repo}/pulls/{number}", true, map[string]any{"title": "t"}},
 		{"POST", "/repos/{repo}/pulls/{number}/comments", true, map[string]any{"body": "b"}},

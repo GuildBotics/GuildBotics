@@ -21,8 +21,7 @@ import (
 )
 
 // The real runner loop against the service's runner API, with the fake
-// executor. Its pipeline is at the head of pull request !1: main's own run
-// is main verification's.
+// executor. Its pipeline is at the head of pull request !1.
 
 // runnerWorld is a world whose runner member runner1 runs runner with the
 // pipeline at head.
@@ -408,7 +407,7 @@ func TestTheRunnerLoopReportsResultsCancellationAndAnUnavailableExecutor(t *test
 			t.Errorf("%q not in %s", want, log)
 		}
 	}
-	if !slices.Contains(lines, "GB_CI_SHA="+sha) || !slices.Contains(lines, "GB_CI_VERIFIED_SHA=") ||
+	if !slices.Contains(lines, "GB_CI_SHA="+sha) || !slices.Contains(lines, "GB_CI_VERIFIED_SHA="+w.Git("rev-parse", "main")) ||
 		strings.Contains(log, "later") || strings.Contains(log, "remote.") {
 		t.Errorf("log %s", log)
 	}

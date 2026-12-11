@@ -49,8 +49,7 @@ type parsedPipeline struct {
 	required []string
 	// postMerge is by job name whether the job runs only after merge.
 	postMerge map[string]bool
-	// release is the `[release]` table as written; its rule is #638's.
-	release map[string]any
+	release   releaseRule
 }
 
 // ReadPipeline reads the pipeline of commit sha in the repository at dir.
@@ -165,6 +164,7 @@ func parsePipeline(text string) (*parsedPipeline, string) {
 	release := file.table("release")
 	file.only("version", "jobs", "release")
 	release.only("tag_prefix", "schedule", "time_zone")
+	rule, releaseProblem := parseReleaseRule(release)
 	var schemas []jobSchema
 	for _, t := range jobTables {
 		schemas = append(schemas, readJobSchema(t))
@@ -181,7 +181,10 @@ func parsePipeline(text string) (*parsedPipeline, string) {
 	if len(schemas) > maxJobs {
 		return nil, fmt.Sprintf("%s defines more than %d jobs.", PipelinePath, maxJobs)
 	}
-	p := &parsedPipeline{required: []string{}, postMerge: map[string]bool{}, release: release.values}
+	if releaseProblem != "" {
+		return nil, releaseProblem
+	}
+	p := &parsedPipeline{required: []string{}, postMerge: map[string]bool{}, release: rule}
 	for i := range schemas {
 		job, why := validateJob(&schemas[i])
 		if why != "" {

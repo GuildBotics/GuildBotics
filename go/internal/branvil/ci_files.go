@@ -207,7 +207,7 @@ func (a *App) CollectOrphans() (int, error) {
 // `ci.retention_days`. The attempt records stay (their checks keep their
 // conclusions); their log reads come back empty. The attempts of each
 // repository's latest release and of the commits newer than it keep their
-// files (releaseLatestAndNewer, #638). A repository whose releases cannot
+// files. A repository whose releases cannot
 // be read keeps its files until a later pass.
 func (a *App) ApplyRetention() (int, error) {
 	config := a.ci.config

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"guildbotics/go/internal/base"
 )
 
 func lookupIn(values map[string]string) func(string) (string, bool) {
@@ -51,12 +53,12 @@ func TestEachEnvironmentRereadsHostIANAZoneAndUnknownOrUnreadableIsUTC(t *testin
 func TestOnlyKnownIANANamesAreAcceptedAsConfiguredZones(t *testing.T) {
 	t.Parallel()
 	for _, zone := range []string{"", "../etc/passwd", "/etc/passwd", "zone.tab", "Not/A_Zone", "asia/tokyo", "Local", "Factory"} {
-		if validZone(zone) {
+		if base.ValidTimeZone(zone) {
 			t.Errorf("%q", zone)
 		}
 	}
 	for _, zone := range []string{"UTC", "Asia/Tokyo", "America/New_York", "US/Eastern"} {
-		if !validZone(zone) {
+		if !base.ValidTimeZone(zone) {
 			t.Errorf("%q", zone)
 		}
 	}

@@ -90,6 +90,9 @@ func defaultConfigFile() ConfigFile {
 type Config struct {
 	ConfigFile
 	DataDir string
+	// ActiveAgents reads the embedding host's active roster by person ID.
+	// Standalone Branvil uses the agents in its member store.
+	ActiveAgents func() (map[string]string, error)
 	// Failpoint is set by the recovery fixture to simulate a crash.
 	Failpoint string
 	// File is the configuration file: the one read, or where it would be.

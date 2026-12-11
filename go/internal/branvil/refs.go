@@ -27,7 +27,7 @@ func oid(s string) bool {
 	return err == nil
 }
 
-func checkPush(repo *Repo, member *Member, updates []refChange, existing map[string]string) error {
+func checkPush(repo *Repo, member *Member, updates []refChange, existing map[string]string, releasePrefix string, released map[string]string) error {
 	if member.Kind == MemberRunner {
 		return errForbidden("%s cannot push to %s.", member.Name, repo.Path)
 	}
@@ -50,6 +50,10 @@ func checkPush(repo *Repo, member *Member, updates []refChange, existing map[str
 				return errForbidden("%s is protected: change it through a pull request (direct pushes, deletions, and force pushes are refused).", branch)
 			}
 		case strings.HasPrefix(u.Ref, "refs/tags/"):
+			tag := strings.TrimPrefix(u.Ref, "refs/tags/")
+			if strings.HasPrefix(tag, releasePrefix) || released[tag] != "" {
+				return errForbidden("%s is a release tag: releases are made on the repository's Releases page.", u.Ref)
+			}
 			if !creating && !owner {
 				return errForbidden("%s exists; only the owner moves or deletes a tag.", u.Ref)
 			}

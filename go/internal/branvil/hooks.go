@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -166,6 +167,17 @@ func (a *App) applyHook(r *http.Request, input hookRequest, pre bool) error {
 		if err != nil {
 			return err
 		}
-		return checkPush(repo, member, input.Updates, existing)
+		if !slices.ContainsFunc(input.Updates, func(change refChange) bool { return strings.HasPrefix(change.Ref, "refs/tags/") }) {
+			return checkPush(repo, member, input.Updates, existing, defaultTagPrefix, nil)
+		}
+		rule, _, err := a.releaseRuleAt(ctx, repo, existing["refs/heads/"+repo.DefaultBranch])
+		if err != nil {
+			return err
+		}
+		state, err := read(a.Store, func(r *store.Reader) (*releaseState, error) { return releasesOf(r, repo.ID) })
+		if err != nil {
+			return err
+		}
+		return checkPush(repo, member, input.Updates, existing, rule.prefix, state.Released)
 	})
 }

@@ -223,10 +223,13 @@ var (
 
 // StopArchived ends the CI work of a repository being archived, in its
 // archiving transaction: unfinished attempts stop and waiting runs leave
-// the queue (#638 abandons its failure narrowings here too). Nothing new
+// the queue and failure narrowing ends. Nothing new
 // registers (register).
 func StopArchived(w *store.Writer, repo *Repo, at string) error {
-	return StopRepo(w, repo.ID, "The repository was archived.", at)
+	if err := StopRepo(w, repo.ID, "The repository was archived.", at); err != nil {
+		return err
+	}
+	return abandonNarrowings(w, repo.ID, at)
 }
 
 // DefaultJobs are the jobs of the pipeline on the tip of repo's default

@@ -13,6 +13,7 @@ type Responder struct {
 	Member    string `json:"member"`
 	Chosen    bool   `json:"chosen"`
 	Automatic string `json:"automatic"`
+	fromMerge bool
 }
 
 // responderFor resolves the assignment from the agents (only the active ones
@@ -48,7 +49,7 @@ func responderFor(r *store.Reader, repo *Repo, active []string) (Responder, erro
 			latest, by = p, m
 		}
 	}
-	out := Responder{}
+	out := Responder{fromMerge: latest != nil}
 	if by == nil && len(members) > 0 {
 		by = &members[0]
 	}
