@@ -91,6 +91,7 @@ type Options struct {
 	// Now is the server's clock; time.Now by default.
 	Now                func() time.Time
 	MemberTimeout      time.Duration
+	ChatTransport      http.RoundTripper
 	ConfigWriteTimeout time.Duration
 	// Guest stands in for the microVM commands run in, such as an
 	// envtest.Guest; without one, a run fails as a microVM that cannot
@@ -159,7 +160,8 @@ func New(t *testing.T, opts Options) *Fixture {
 	f.API = api.New(api.Options{
 		Auth: f.Auth, Data: data, IdentityRoot: filepath.Join(root, "identity"), MachineName: MachineName, UI: opts.UI,
 		InstanceID: "instance", Keychain: f.Keys, Workspace: workspace,
-		CodeHost: opts.CodeHost, HookPaths: opts.HookPaths, Now: now, MemberTimeout: opts.MemberTimeout, ConfigWriteTimeout: opts.ConfigWriteTimeout,
+		CodeHost: opts.CodeHost, HookPaths: opts.HookPaths, Now: now, MemberTimeout: opts.MemberTimeout, ChatTransport: opts.ChatTransport,
+		ConfigWriteTimeout: opts.ConfigWriteTimeout,
 		Commands: &commands.Runner{
 			Guest: func(context.Context) (environment.Guest, error) {
 				if opts.Guest == nil {

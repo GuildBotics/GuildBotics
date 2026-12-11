@@ -58,6 +58,7 @@ func (a *API) routes() []route {
 		{Route: loopbackauth.Route{Method: "PUT", Path: "/transcripts/settings", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.transcriptSettings)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/service/settings", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.serviceSettings)}},
 		{Route: loopbackauth.Route{Method: "PATCH", Path: "/service/settings", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.serviceSettings)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/chat/receive-state/reset", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.resetChatReceive)}, stopping: true},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/scheduler/status", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.schedulerStatus)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/scheduler/start", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.schedulerStart)}, stopping: true},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/scheduler/stop", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.schedulerStop)}},

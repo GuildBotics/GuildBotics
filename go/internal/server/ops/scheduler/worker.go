@@ -259,7 +259,18 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 		}
 		if work != nil && err == nil {
 			work.Work.Source = "event_queue"
-			_ = m.run(ctx, r, work.Request.Command, work.Request.Args, work.Work)
+			if r.opts.Runner != nil && r.opts.Runner.Guest != nil {
+				store := observability.OpenRunStore(r.opts.Setting.Workspace)
+				work.Work.Before = func(context.Context) error {
+					return r.appendEvidence(store, work.Work.RunID, "chat_batch", map[string]any{"event_ids": work.EventIDs})
+				}
+				_, refusal := m.runCommand(ctx, r, work.Request, work.Work)
+				if ctx.Err() == nil && work.Settle != nil {
+					if err := work.Settle(ctx, refusal); err != nil {
+						r.opts.Setting.Log.Warn("cannot settle chat work", "person", m.person, "error", err)
+					}
+				}
+			}
 		}
 	}
 	return deferred

@@ -5,14 +5,15 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/integrations"
 	capability "guildbotics/go/internal/member"
 	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/server/ops/chat"
 	"guildbotics/go/internal/server/ops/membergit"
 	"guildbotics/go/internal/wire"
 )
@@ -25,21 +26,6 @@ func chatSubjectID(subject *wire.ChatSubject) string {
 // heartbeat writer used by the Rust host.
 func receiverKey(service, person, channel string) string {
 	return membergit.Digest(service, person, channel)
-}
-
-func chatSegment(value string) string {
-	var result strings.Builder
-	invalid := false
-	for _, c := range value {
-		if '0' <= c && c <= '9' || 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || strings.ContainsRune("._-", c) {
-			result.WriteRune(c)
-			invalid = false
-		} else if !invalid {
-			result.WriteByte('_')
-			invalid = true
-		}
-	}
-	return result.String()
 }
 
 func readLocalRecord(path string) (map[string]any, error) {
@@ -80,14 +66,8 @@ func (s *session) receiverState() string {
 
 func (s *session) pendingChat(items []any) ([]map[string]any, error) {
 	subject := s.invocation.ChatSubject
-	service, person, channel := chatSegment(subject.Service), chatSegment(s.person.PersonID), chatSegment(subject.ChannelID)
-	for _, part := range []string{service, person, channel} {
-		if part == "" || part == "." || part == ".." {
-			return nil, capability.Refusal("cli.member.chat_updates.invalid_queue")
-		}
-	}
-	root := filepath.Join(s.service.Workspace, ".guildbotics", "state", "chat_state", service, person)
-	cursor, err := readLocalRecord(filepath.Join(root, "channels", channel+".json"))
+	store := chat.Store{Writes: &base.SharedWrites{Workspace: s.service.Workspace}}
+	cursor, queue, err := store.ReadQueue(subject.Service, s.person.PersonID, subject.ChannelID)
 	if err != nil {
 		return nil, capability.Refusal("cli.member.chat_updates.invalid_queue")
 	}
@@ -105,10 +85,6 @@ func (s *session) pendingChat(items []any) ([]map[string]any, error) {
 		if kind, payload := evidence(item); kind == "chat_batch" || kind == "chat_updates" {
 			add(payload["event_ids"])
 		}
-	}
-	queue, err := readLocalRecord(filepath.Join(root, "pending_events", channel+".json"))
-	if err != nil {
-		return nil, capability.Refusal("cli.member.chat_updates.invalid_queue")
 	}
 	pending := []map[string]any{}
 	rows, _ := queue["events"].([]any)
@@ -134,10 +110,7 @@ func (s *session) pendingChat(items []any) ([]map[string]any, error) {
 	slices.SortStableFunc(pending, func(a, b map[string]any) int {
 		left, _ := time.Parse(time.RFC3339Nano, textAt(a, "occurred_at"))
 		right, _ := time.Parse(time.RFC3339Nano, textAt(b, "occurred_at"))
-		if byTime := left.Compare(right); byTime != 0 {
-			return byTime
-		}
-		return strings.Compare(textAt(a, "message_id"), textAt(b, "message_id"))
+		return strings.Compare(integrations.MessagePosition(left, textAt(a, "message_id")), integrations.MessagePosition(right, textAt(b, "message_id")))
 	})
 	return pending, nil
 }

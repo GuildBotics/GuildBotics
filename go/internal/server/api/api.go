@@ -57,9 +57,11 @@ type Options struct {
 	Logger             *slog.Logger
 	Now                func() time.Time
 	AttemptLimit       int
+	ChatAttemptLimit   int
 	MemberTimeout      time.Duration
 	ConfigWriteTimeout time.Duration
 	MemberLocalTime    func() *time.Location
+	ChatTransport      http.RoundTripper
 }
 
 // Selected is the workspace the server opened, if any, replaced whole when
@@ -83,7 +85,9 @@ type API struct {
 	memberTimeout          time.Duration
 	configWriteTimeout     time.Duration
 	memberLocalTime        func() *time.Location
+	chatTransport          http.RoundTripper
 	attemptLimit           int
+	chatAttemptLimit       int
 	scheduler              *scheduler.Service
 	usageMu                sync.Mutex
 	usage                  map[string]*usageProbe
@@ -122,7 +126,9 @@ func New(opts Options) *API {
 		memberTimeout:      opts.MemberTimeout,
 		configWriteTimeout: opts.ConfigWriteTimeout,
 		attemptLimit:       opts.AttemptLimit,
+		chatAttemptLimit:   opts.ChatAttemptLimit,
 		memberLocalTime:    opts.MemberLocalTime,
+		chatTransport:      opts.ChatTransport,
 		usage:              make(map[string]*usageProbe),
 		probeSlots:         make(chan struct{}, 2),
 		log:                opts.Logger,

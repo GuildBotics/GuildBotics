@@ -1,0 +1,294 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/integrations"
+	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/ops/chat"
+	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/ops/execution"
+	"guildbotics/go/internal/server/ops/member"
+	"guildbotics/go/internal/server/ops/scheduler"
+)
+
+func (a *API) resetChatReceive(w http.ResponseWriter, r *http.Request) {
+	release, ok := a.Admit()
+	if !ok {
+		fail(w, r, http.StatusConflict, "command_workspace_changing", nil)
+		return
+	}
+	workspace := a.Selected().Workspace
+	if workspace == "" {
+		release()
+		fail(w, r, http.StatusBadRequest, "config_not_found", nil)
+		return
+	}
+	type result struct {
+		members, channels int
+		err               error
+	}
+	done := make(chan result, 1)
+	if !a.Work.Go(func(context.Context) {
+		defer release()
+		var res result
+		res.err = a.scheduler.WhileStopped(func() error {
+			provider, people, err := chatSubscribers(workspace, a.identityRoot)
+			if err != nil {
+				return err
+			}
+			res.members = len(people)
+			store := chat.Store{Writes: base.NewSharedWrites(a.identityRoot, workspace)}
+			res.channels, err = store.ResetReceive(provider, people, base.FormatRFC3339(a.now().UTC()))
+			return err
+		})
+		if res.err == nil {
+			events := execution.EventBus{Diagnostics: a.recorder.Diagnostics(workspace), Now: a.now}
+			events.Publish("chat.receive_state_reset", map[string]any{"members": res.members, "channels": res.channels}, execution.Origin{})
+		}
+		done <- res
+	}) {
+		release()
+		fail(w, r, http.StatusServiceUnavailable, "server_stopping", nil)
+		return
+	}
+	res := <-done
+	switch {
+	case res.err == nil:
+		reply(w, http.StatusOK, map[string]int{"members_reset": res.members, "channels_reset": res.channels})
+	case errors.Is(res.err, scheduler.ErrRunning):
+		fail(w, r, http.StatusConflict, "runtime_running", nil)
+	default:
+		if _, busy := errors.AsType[*base.SharedWriteBusyError](res.err); busy {
+			fail(w, r, http.StatusServiceUnavailable, "config_busy", nil)
+			return
+		}
+		a.log.Error("cannot reset chat receive state", "error", res.err)
+		fail(w, r, http.StatusInternalServerError, "internal_error", nil)
+	}
+}
+
+func chatSubscribers(workspace, identities string) (string, []string, error) {
+	root := filepath.Join(workspace, ".guildbotics", "config")
+	team, err := config.LoadTeam(root, identities)
+	if err != nil {
+		return "", nil, err
+	}
+	chatConfig, err := chatConfiguration(root)
+	if err != nil {
+		return "", nil, err
+	}
+	name, _ := chatConfig["name"].(string)
+	provider := strings.ToLower(name)
+	var people []string
+	if provider != "slack" && provider != "local" {
+		return provider, people, nil
+	}
+	for _, person := range team.Members {
+		if !person.IsActive {
+			continue
+		}
+		metadata, err := config.GuestMember(config.CommandRoots{Config: root}, identities, person.PersonID)
+		if err != nil {
+			return "", nil, err
+		}
+		if chat.HasSubscriptions(metadata) {
+			people = append(people, person.PersonID)
+		}
+	}
+	return provider, people, nil
+}
+
+type serviceChat struct {
+	setting      commands.Setting
+	keychain     config.Keychain
+	templates    string
+	heartbeat    *member.ReceiverHeartbeat
+	reception    sync.Map
+	connections  chat.Connections
+	transport    http.RoundTripper
+	attemptLimit int
+}
+
+func (a *API) serviceChat(setting commands.Setting) *serviceChat {
+	if a.commands == nil {
+		return nil
+	}
+	return &serviceChat{attemptLimit: a.chatAttemptLimit, setting: setting, keychain: a.keychain, transport: a.chatTransport, templates: filepath.Join(a.commands.Package, "templates"), heartbeat: member.NewReceiverHeartbeat(setting.Workspace)}
+}
+
+func (s *serviceChat) member(person string) (string, map[string]any, *integrations.Factory, error) {
+	root := filepath.Join(s.setting.Workspace, ".guildbotics", "config")
+	settings, err := chatConfiguration(root)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	name, _ := settings["name"].(string)
+	provider := strings.ToLower(name)
+	if provider != "local" && provider != "slack" {
+		return "", nil, nil, nil
+	}
+	metadata, err := config.GuestMember(config.CommandRoots{Config: root, Templates: s.templates}, s.setting.IdentityRoot, person)
+	if err != nil || !chat.HasSubscriptions(metadata) {
+		return "", nil, nil, err
+	}
+	secrets, err := config.NewSecretStore(base.NewSharedWrites(s.setting.IdentityRoot, s.setting.Workspace), config.IdentityScope,
+		config.DeviceKey{MachineRoot: filepath.Dir(s.setting.Data), Keychain: s.keychain})
+	if err != nil {
+		return "", nil, nil, err
+	}
+	slackURL, _ := settings["base_url"].(string)
+	display, _ := metadata["name"].(string)
+	factory := integrations.NewFactory(integrations.Config{PersonID: person, DisplayName: display, ChatProvider: provider,
+		LocalRoot: filepath.Join(s.setting.Workspace, ".guildbotics", "local", "services"), SlackBaseURL: slackURL, Transport: s.transport}, secrets)
+	return provider, metadata, factory, nil
+}
+
+func (s *serviceChat) Receive(ctx context.Context, person string) error {
+	provider, metadata, factory, err := s.member(person)
+	if factory == nil || err != nil {
+		return err
+	}
+	writes := base.NewSharedWrites(s.setting.IdentityRoot, s.setting.Workspace)
+	writes.Timeout = 0
+	return s.connections.Receive(ctx, chat.Store{Writes: writes}, provider, person, metadata, factory, s.setting.Now, func(channel, state string) error {
+		at := s.setting.Now()
+		return s.heartbeat.Save(provider, person, channel, state, at, at)
+	}, func(status chat.Reception) { s.reception.Store(person, status) })
+}
+
+func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatWork, error) {
+	provider, _, factory, err := s.member(person)
+	if factory == nil || err != nil {
+		return nil, err
+	}
+	client, err := factory.ChatService()
+	if err != nil {
+		return nil, err
+	}
+	people, language, err := s.roster(provider, client)
+	if err != nil {
+		return nil, err
+	}
+	dispatch := chat.Dispatcher{AttemptLimit: s.attemptLimit, People: people, Language: language, Store: chat.Store{Writes: base.NewSharedWrites(s.setting.IdentityRoot, s.setting.Workspace)},
+		Service: provider, Person: person, Client: client, Ready: func(channel string) bool {
+			return s.heartbeat.State(provider, person, channel, s.setting.Now()) == "ready"
+		}}
+	batch, err := dispatch.Next(ctx, s.setting.Now())
+	if err != nil || batch == nil {
+		return nil, err
+	}
+	inv := &batch.Invocation
+	subject := inv.Work.Chat
+	store := observability.OpenRunStore(s.setting.Workspace)
+	settle := func(ctx context.Context, refusal *commands.Refusal) error {
+		record, err := store.Read(inv.RunID)
+		if err != nil {
+			return err
+		}
+		var ids []string
+		if record != nil && record.Result != nil {
+			ids = member.CompletedChatEvents(record.ProviderEvidence, record.Result.Status)
+		}
+		var failure chat.Failure
+		if refusal != nil {
+			failure = chat.Failure{Deferred: refusal.Code == "execution_deferred" || refusal.Code == "execution_interrupted",
+				Category: refusal.FailureCategory, At: refusal.RetryAt, Hint: refusal.RetryText}
+		}
+		return dispatch.Complete(ctx, batch, record, ids, failure, s.setting.Now())
+	}
+	if record, err := store.Read(inv.RunID); err != nil {
+		return nil, err
+	} else if record != nil && record.Result != nil {
+		return nil, settle(ctx, nil)
+	}
+	return &scheduler.ChatWork{Request: protocol.RunRequest{Command: chat.Command, Person: &person}, EventIDs: batch.IDs, Settle: settle,
+		Work: commands.Work{RunID: inv.RunID, Kind: "chat", Subject: subject.ThreadID, Invocation: inv,
+			Identity: observability.WorkIdentity{"service": provider, "channel_id": subject.ChannelID, "thread_id": subject.ThreadID, "event_id": subject.EventID}}}, nil
+}
+
+func chatConfiguration(root string) (map[string]any, error) {
+	raw, err := os.ReadFile(filepath.Join(root, "team", "project.yml"))
+	if err != nil {
+		return nil, err
+	}
+	value, err := config.ParseYAML(string(raw))
+	if err != nil {
+		return nil, err
+	}
+	project, _ := value.(map[string]any)
+	services, _ := project["services"].(map[string]any)
+	chatConfig, _ := services["chat_service"].(map[string]any)
+	return chatConfig, nil
+}
+
+func (s *serviceChat) roster(provider string, client integrations.ChatService) ([]chat.Person, string, error) {
+	root := filepath.Join(s.setting.Workspace, ".guildbotics", "config")
+	team, err := config.LoadTeam(root, s.setting.IdentityRoot)
+	if err != nil {
+		return nil, "", err
+	}
+	var people []chat.Person
+	for _, person := range team.Members {
+		metadata, err := config.GuestMember(config.CommandRoots{Config: root, Templates: s.templates}, s.setting.IdentityRoot, person.PersonID)
+		if err != nil {
+			return nil, "", err
+		}
+		roles, _ := metadata["roles"].(map[string]any)
+		account := "local-" + person.PersonID
+		if provider == "slack" {
+			fields, _ := metadata["account_info"].(map[string]any)
+			account, _ = fields["slack_user_id"].(string)
+			account = strings.TrimSpace(account)
+		}
+		if account != "" {
+			people = append(people, chat.Person{ID: person.PersonID, Name: person.Name, Account: client.SelfUserID(base.ActorName(account)), Roles: roles})
+		}
+	}
+	return people, team.Language, nil
+}
+
+func (s *serviceChat) Status(status map[string]any) {
+	auth, credentials, channels := []string{}, []string{}, []string{}
+	provider := ""
+	subscriptions, events, failures := 0, 0, 0
+	listeners := map[any]bool{}
+	s.reception.Range(func(key, value any) bool {
+		person, health := key.(string), value.(chat.Reception)
+		provider = health.Provider
+		subscriptions += health.Subscriptions
+		events += health.Events
+		failures += health.Errors
+		if health.Listener {
+			listeners[health.Connection] = true
+		}
+		if health.AuthFailed {
+			auth = append(auth, person)
+		}
+		if health.MissingCredential {
+			credentials = append(credentials, person)
+		}
+		if health.MissingChannel {
+			channels = append(channels, person)
+		}
+		return true
+	})
+	slices.Sort(auth)
+	slices.Sort(credentials)
+	slices.Sort(channels)
+	status["events_chat_provider"], status["subscription_count"], status["listener_count"] = provider, subscriptions, len(listeners)
+	status["events_drained_count"], status["events_error_count"] = events, failures
+	status["events_auth_failed_count"], status["events_auth_failed_persons"] = len(auth), auth
+	status["events_missing_credential_count"], status["events_missing_credential_persons"] = len(credentials), credentials
+	status["events_missing_channel_count"], status["events_missing_channel_persons"] = len(channels), channels
+}
