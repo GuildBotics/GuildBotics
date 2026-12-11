@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
@@ -126,7 +125,7 @@ func TestLandingReportsConflictsOncePerHeadAndRefusesTheMerge(t *testing.T) {
 	w.Want(200, "POST", landPath(w, 1)+"/merge", w.Owner, mergeInputFor(w.OK(landPath(w, 1), w.Owner)))
 	w.OpenPull("feature", []any{})
 	path := landPath(w, 2)
-	waitForLanding(t, func() bool { return w.OK(path, w.Mira).S("landing", "told", 0) == "conflict" })
+	waitForLanding(t, w, func() bool { return w.OK(path, w.Mira).S("landing", "told", 0) == "conflict" })
 	pull := w.OK(path, w.Mira)
 	if pull.S("landing", "conflicts", 0) != "README.md" || !slices.Contains(landingCodes(pull.Items("landing", "blockers")), "conflict") {
 		t.Fatalf("missing conflict path: %s", pull.String())
@@ -136,7 +135,7 @@ func TestLandingReportsConflictsOncePerHeadAndRefusesTheMerge(t *testing.T) {
 		t.Fatalf("conflict merge: %d %v", status, v)
 	}
 	w.PushChange("feature", "f.txt", "new head")
-	waitForLanding(t, func() bool { return len(w.OK(path+"/comments", w.Mira).Items("items")) == 2 })
+	waitForLanding(t, w, func() bool { return len(w.OK(path+"/comments", w.Mira).Items("items")) == 2 })
 }
 
 func TestDraftOnlyLandsAutomaticallyWhenMarkedReady(t *testing.T) {
@@ -151,7 +150,7 @@ func TestDraftOnlyLandsAutomaticallyWhenMarkedReady(t *testing.T) {
 		t.Fatalf("draft: %s", pull.String())
 	}
 	w.Want(200, "PATCH", path, w.Owner, map[string]any{"draft": false})
-	waitForLanding(t, func() bool { return w.OK(path, w.Mira).S("merge_sha") == head })
+	waitForLanding(t, w, func() bool { return w.OK(path, w.Mira).S("merge_sha") == head })
 	w.Restart()
 	if p := w.OK(path, w.Mira); !p.B("merged") || p.S("merge_sha") != head {
 		t.Errorf("restored autoland: %s", p.String())
@@ -168,14 +167,15 @@ func TestRemovedLandingRoutesReturnNotFound(t *testing.T) {
 	}
 }
 
-func waitForLanding(t *testing.T, condition func() bool) {
+func waitForLanding(t *testing.T, w *branviltest.World, condition func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	events := w.Service.Events.Subscribe()
+	defer events.Cancel()
+	// Subscribe before reading so a change between the read and the wait is queued.
 	for !condition() {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for landing state")
+		if _, ok := events.Next(t.Context()); !ok {
+			t.Fatal("landing events ended before the expected state")
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -209,5 +209,5 @@ func TestOnlyTheOwnerEnablesAutolandAndStartupFindsWaitingWork(t *testing.T) {
 		repo["auto_land"] = true
 	})
 	w.Restart()
-	waitForLanding(t, func() bool { return w.OK(landPath(w, 1), w.Mira).B("merged") })
+	waitForLanding(t, w, func() bool { return w.OK(landPath(w, 1), w.Mira).B("merged") })
 }

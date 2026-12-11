@@ -58,5 +58,39 @@ func (a *App) getPullChecks(ctx context.Context, c *caller, path string, number 
 		view.Required = &checks
 		view.ChecksExpected = checks == HeadChecksRunning
 	}
+	if !pull.Merged {
+		x, err := publication(pull)
+		if err != nil {
+			return nil, err
+		}
+		if x != nil && deref(x.Pushed) == view.Head {
+			view.Checks = append(view.Checks, x.displayChecks(pull.State == "open")...)
+		}
+	}
 	return view, nil
+}
+
+// displayChecks includes only the jobs of the pushed head. The publication
+// view has the complete history, including previous heads and reruns.
+func (x *publishedPull) displayChecks(open bool) []jsontext.Value {
+	type checkView struct {
+		Name          string   `json:"name"`
+		Status        string   `json:"status"`
+		Conclusion    *string  `json:"conclusion"`
+		AttemptID     string   `json:"attempt_id,omitempty"`
+		Runner        *string  `json:"runner"`
+		DetailsURL    *string  `json:"details_url,omitempty"`
+		Details       *string  `json:"details,omitempty"`
+		ArtifactNames []string `json:"artifact_names"`
+	}
+	var checks []jsontext.Value
+	for _, c := range x.Checks {
+		checks = append(checks, jsontext.Value(mustJSON(checkView{Name: x.Provider + "/" + c.Name, Status: c.Status, Conclusion: c.Conclusion,
+			AttemptID: x.Provider + "-" + c.ID, DetailsURL: c.URL, Details: c.Summary, ArtifactNames: []string{}})))
+	}
+	if open && (x.ChecksRegisteredBy != nil || !x.ChecksSettled) {
+		details := "GitHub may still add checks of this commit"
+		checks = append(checks, jsontext.Value(mustJSON(checkView{Name: x.Provider, Status: "queued", Details: &details, ArtifactNames: []string{}})))
+	}
+	return checks
 }

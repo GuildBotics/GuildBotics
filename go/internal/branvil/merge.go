@@ -209,16 +209,25 @@ func applyMerge(w *store.Writer, repo *Repo, entry journalEntry) (*Pull, error) 
 	if err != nil || old.Merged {
 		return old, err
 	}
-	p := clonePull(old)
-	at, head := now(), entry.New
+	head := entry.New
 	if entry.Op.Checks != nil {
 		head = entry.Op.Checks.Head
-		checks := jsontext.Value(mustJSON(entry.Op.Checks))
-		p.MergeChecks = &checks
+	}
+	return markMergedPull(w, repo, old, old.Upstream, head, entry.Old, entry.New, entry.Op.Checks)
+}
+
+func markMergedPull(w *store.Writer, repo *Repo, old *Pull, upstream *jsontext.Value, head, base, merged string, checks *mergeChecks) (*Pull, error) {
+	p := clonePull(old)
+	at := now()
+	p.Upstream = upstream
+	p.MergeChecks = nil
+	if checks != nil {
+		encoded := jsontext.Value(mustJSON(checks))
+		p.MergeChecks = &encoded
 	}
 	p.State, p.Merged, p.UpdatedAt = "closed", true, at
 	p.ClosedAt, p.MergedAt = &at, &at
-	p.MergeSHA, p.MergedHead, p.MergedBase = &entry.New, &head, &entry.Old
+	p.MergeSHA, p.MergedHead, p.MergedBase = &merged, &head, &base
 	p.Revision++
 	if _, err := w.Del(store.Landing, itemKey(repo.ID, p.Number)); err != nil {
 		return nil, err
