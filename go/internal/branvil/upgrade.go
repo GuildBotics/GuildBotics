@@ -1,0 +1,178 @@
+package branvil
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"strings"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil/cifile"
+	"guildbotics/go/internal/branvil/store"
+)
+
+// The upgrade from the Rust build: its store, `branvil.redb`, becomes this
+// build's `branvil.db`. The Rust store stays the one in use until the last
+// step, which replaces `branvil.redb` with redbMoved: the Rust build refuses
+// that file, and this build refuses a data directory whose `branvil.redb` is
+// still a redb file.
+
+// redbMoved replaces the Rust build's store once its data is in
+// `branvil.db`. It is not empty, since the Rust build would make a new
+// store of an empty file.
+const redbMoved = "This Branvil store was moved to branvil.db (schema version 59) by `guildbotics server hub-data upgrade`.\n" +
+	"The Rust build of GuildBotics cannot read it; the database as it was is the branvil-schema-58-*.redb next to it.\n"
+
+// Redb is the Rust build's store, or redbMoved once it is upgraded.
+func (l Layout) Redb() string { return l.path("branvil.redb") }
+
+// unconverted refuses a data directory whose store is still the Rust
+// build's, or whose store was moved and is missing.
+func unconverted(l Layout) error {
+	isRedb, err := store.IsRedb(l.Redb())
+	if err != nil {
+		return err
+	}
+	if isRedb {
+		return fmt.Errorf("%s has schema version %d; this build reads version %d. Take a backup with the previous build (`guildbotics server hub-data backup`), stop the server, and run `guildbotics server hub-data upgrade`",
+			l.Redb(), store.RedbSchemaVersion, store.SchemaVersion)
+	}
+	return movedStoreMissing(l)
+}
+
+// movedStoreMissing refuses a data directory whose `branvil.redb` says the
+// store was moved while `branvil.db` is not there, rather than start an
+// empty store.
+func movedStoreMissing(l Layout) error {
+	if _, err := os.Stat(l.Redb()); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	_, err := os.Stat(l.DB())
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s says its store was moved, but %s is missing; the store as the Rust build left it is the branvil-schema-%d-*.redb next to it",
+			l.Redb(), l.DB(), store.RedbSchemaVersion)
+	}
+	return err
+}
+
+// Upgrade moves the Rust build's store of dataDir into this build's, and
+// leaves the configuration this build reads. It writes what it did to out.
+func Upgrade(dataDir string, out io.Writer) error {
+	layout := Layout(dataDir)
+	isRedb, err := store.IsRedb(layout.Redb())
+	if err != nil {
+		return err
+	}
+	if !isRedb {
+		if err := movedStoreMissing(layout); err != nil {
+			return err
+		}
+		if _, err := os.Stat(layout.DB()); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				fmt.Fprintf(out, "%s has no data yet\n", dataDir)
+				return nil
+			}
+			return err
+		}
+		// A configuration a stopped upgrade left as it was is finished here.
+		config, err := upgradedConfig(layout)
+		if err == nil {
+			err = config.write()
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%s already has schema version %d\n", layout.DB(), store.SchemaVersion)
+		return nil
+	}
+	report, err := upgradeRedb(layout)
+	if err != nil {
+		return fmt.Errorf("upgrading %s failed, and the server still reads it with the Rust build: %w", layout.Redb(), err)
+	}
+	fmt.Fprint(out, report)
+	return nil
+}
+
+// upgradeRedb moves the store and reports what it did. Until it replaces
+// `branvil.redb`, the Rust store and its configuration stay the ones in use;
+// the configuration follows last.
+func upgradeRedb(layout Layout) (string, error) {
+	config, err := upgradedConfig(layout)
+	if err != nil {
+		return "", err
+	}
+	partial := layout.DB() + ".partial"
+	if err := os.Remove(partial); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	dropped, err := store.FromRedb(layout.Redb(), partial)
+	if err != nil {
+		return "", err
+	}
+	if err := os.Rename(partial, layout.DB()); err != nil {
+		return "", err
+	}
+	kept := layout.path(fmt.Sprintf("branvil-schema-%d-%s.redb", store.RedbSchemaVersion,
+		time.Now().UTC().Format("20060102T150405.000Z")))
+	// The copy is the same file under a name of its own.
+	if err := os.Link(layout.Redb(), kept); err != nil {
+		return "", err
+	}
+	if err := base.AtomicWriteMode(layout.Redb(), []byte(redbMoved), 0o600); err != nil {
+		return "", err
+	}
+	if err := config.write(); err != nil {
+		return "", fmt.Errorf("the store moved, but its configuration was not written (%w); run the upgrade again", err)
+	}
+	summary := "copied every table, entry by entry, from the Rust build's store"
+	if len(dropped) > 0 {
+		summary += fmt.Sprintf(", except the tables no build reads any more: %s", strings.Join(dropped, ", "))
+	}
+	return fmt.Sprintf("upgraded %s from schema version %d to %d: %s\nthe database as it was: %s\n%s\n",
+		layout.DB(), store.RedbSchemaVersion, store.SchemaVersion, summary, kept, checkStep(layout)), nil
+}
+
+// configEdit is the configuration file without the setting only the Rust
+// store had, as this build reads it.
+type configEdit struct {
+	path         string
+	text, edited []byte
+}
+
+// upgradedConfig reads the configuration and refuses one this build could
+// not start with once the setting is gone.
+func upgradedConfig(layout Layout) (configEdit, error) {
+	c := configEdit{path: layout.ConfigFile()}
+	text, ok, err := base.ReadIfPresent(c.path)
+	if err != nil || !ok {
+		return c, err
+	}
+	c.text = text
+	if c.edited, err = cifile.RemoveSetting(text, []string{"storage"}, "cache_size_mib"); err != nil {
+		return c, fmt.Errorf("%s: %w", c.path, err)
+	}
+	if _, err := ParseConfigText(c.edited); err != nil {
+		return c, fmt.Errorf("%s: %w", c.path, err)
+	}
+	return c, nil
+}
+
+func (c configEdit) write() error {
+	if bytes.Equal(c.edited, c.text) {
+		return nil
+	}
+	return base.AtomicWriteMode(c.path, c.edited, 0o600)
+}
+
+// checkStep is the next step for an upgraded database: the server refuses
+// it until `guildbotics server hub-data check` passes.
+func checkStep(layout Layout) string {
+	return fmt.Sprintf("`guildbotics server hub-data check` has to pass before the server opens %s", layout.DB())
+}

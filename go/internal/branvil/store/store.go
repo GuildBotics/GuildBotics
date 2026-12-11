@@ -280,6 +280,25 @@ func Open(path string, readConcurrency int) (*Store, error) {
 
 func versionKey() []byte { return Key{}.S("schema_version") }
 
+// uncheckedKey is set by an upgrade, in the transaction that finishes it,
+// and removed by a passing `server hub-data check`; the server refuses the
+// database meanwhile.
+func uncheckedKey() []byte { return Key{}.S("unchecked") }
+
+// Unchecked is whether an upgrade changed the database and no check has
+// passed since.
+func (r *Reader) Unchecked() (bool, error) {
+	var unchecked bool
+	_, err := r.Get(Meta, uncheckedKey(), &unchecked)
+	return unchecked, err
+}
+
+// Checked records that the database has passed `server hub-data check`.
+func (w *Writer) Checked() error {
+	_, err := w.Del(Meta, uncheckedKey())
+	return err
+}
+
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 

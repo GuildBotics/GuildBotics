@@ -28,6 +28,7 @@ mod tickets;
 mod upstream;
 
 mod responder;
+mod schema_58;
 
 #[cfg(feature = "test-support")]
 #[path = "agent_code/main.rs"]

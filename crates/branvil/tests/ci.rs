@@ -575,57 +575,8 @@ async fn check_responses_follow_claim_order_and_move_a_retry_to_its_new_position
 
 #[tokio::test]
 async fn previous_schema_upgrade_preserves_records() {
-    let mut w = World::new().await;
-    let runner = Runner::new(&w, "runner1").await;
-    let ci = format!(
-        "{}{}paths=['src/**']\n",
-        required_pipeline(&["test"]),
-        pipeline(&["lint"])
-    );
-    let head = land(
-        &w,
-        "setup",
-        &[("src/a.txt", "a"), (".guildbotics-ci.toml", &ci)],
-        None,
-    )
-    .await;
-    let claimed = [runner.claim().await.unwrap(), runner.claim().await.unwrap()];
-    for c in &claimed {
-        let conclusion = if c["job"]["name"] == "test" {
-            "cancelled"
-        } else {
-            "success"
-        };
-        assert_eq!(runner.finish(c, conclusion).await.0, 200);
-    }
-    let repo = w.server.ok(&w.repo_path(), &w.owner).await;
-    let (status, result) = w
-        .server
-        .patch(
-            &w.repo_path(),
-            &w.owner,
-            json!({"revision":repo["revision"], "responder":"aiko"}),
-        )
-        .await;
-    assert_eq!(status, 200, "{result}");
-    w.push_change("docs-upgrade", "notes.md", "documentation");
-    w.open_pull("docs-upgrade", json!([])).await;
-    let merge_checks = checks(&w, 1).await["merge_checks"].clone();
-    // The upgrade preserves the start time of existing tickets.
-    let started = w.ticket("Started").await;
-    let board = format!(
-        "{}/tickets/{}/board",
-        w.repo_path(),
-        started["key"].as_str().unwrap()
-    );
-    let (status, moved) = w
-        .server
-        .put(&board, &w.aiko, json!({"lane": "in_progress"}))
-        .await;
-    assert_eq!(status, 200, "{moved}");
-    assert!(moved["started_at"].is_string(), "{moved}");
-    w.server.stop();
-    let data = w.server.data.clone();
+    let dir = tempfile::tempdir().unwrap();
+    let data = schema_58_data(dir.path()).await;
     let db = data.join("branvil.redb");
     let admin = |what: &str| {
         let out = branvil_command()
@@ -642,10 +593,10 @@ async fn previous_schema_upgrade_preserves_records() {
             ),
         )
     };
-    // The successful execution of the job with paths is found by its inputs,
-    // and reindexing rebuilds exactly that.
+    // The successful executions of the job with paths are found by their
+    // inputs, and reindexing rebuilds exactly that.
     let indexed = tables(&db)["ix_ci_inputs"].clone();
-    assert_eq!(indexed.len(), 1);
+    assert!(!indexed.is_empty());
     assert_eq!(admin("reindex").0, 0);
     assert_eq!(tables(&db)["ix_ci_inputs"], indexed);
     assert!(
@@ -656,8 +607,6 @@ async fn previous_schema_upgrade_preserves_records() {
     as_previous_schema(&db);
     let before = tables(&db);
     let previous_attempts = records(&db, "ci_attempts");
-    assert!(before.contains_key("ticket_moves"));
-    assert!(before.contains_key("ci_test_failures"));
     assert!(
         admin("check")
             .1
@@ -673,7 +622,6 @@ async fn previous_schema_upgrade_preserves_records() {
         "{output}"
     );
     let upgraded = tables(&db);
-    assert!(!upgraded["ix_ci_pull"].is_empty());
     let unchanged = |mut snapshot: Tables| {
         snapshot.remove("meta");
         snapshot.remove("ci_attempts");
@@ -686,9 +634,9 @@ async fn previous_schema_upgrade_preserves_records() {
         expected.keys().collect::<Vec<_>>()
     );
     for (name, rows) in expected {
+        assert!(!rows.is_empty(), "the fixture has no {name}");
         assert!(after[&name] == rows, "upgrade changed table {name}");
     }
-    assert_eq!(records(&db, "repos")[0]["responder"], "aiko");
     // Attempts change only in recording their files' deletion apart.
     let expected_attempts: Vec<_> = previous_attempts
         .into_iter()
@@ -701,9 +649,6 @@ async fn previous_schema_upgrade_preserves_records() {
         .collect();
     assert!(!expected_attempts.is_empty());
     assert_eq!(records(&db, "ci_attempts"), expected_attempts);
-    let runs = records(&db, "ci_runs");
-    let run = runs.iter().find(|r| r["sha"] == head).unwrap();
-    assert_eq!(run["protected_branches"], json!(["main"]));
     let backup = previous_schema_backup(&data);
     assert!(tables(&backup) == before, "the backup changed");
     let (code, output) = admin("check");
@@ -716,8 +661,8 @@ async fn previous_schema_upgrade_preserves_records() {
         tables(&db) == checked,
         "a second upgrade changed the database"
     );
-    w.restart(&[]);
-    assert_eq!(checks(&w, 1).await["merge_checks"], merge_checks);
+    let server = Server::start(dir.path());
+    assert_reads_as_schema_58(&server, "/repos/acme%2Fdemo/pulls/3/checks").await;
 }
 
 #[tokio::test]

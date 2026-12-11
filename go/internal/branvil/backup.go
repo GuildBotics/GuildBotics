@@ -312,7 +312,7 @@ func Restore(ctx context.Context, from, dataDir, gitPath string, out io.Writer) 
 	if err := json.Unmarshal(text, &m); err != nil {
 		return err
 	}
-	if m.Format != 1 || m.Service != "branvil" || m.SchemaVersion != store.SchemaVersion {
+	if m.Format != 1 || m.Service != "branvil" || m.SchemaVersion != store.SchemaVersion && m.SchemaVersion != store.RedbSchemaVersion {
 		return fmt.Errorf("unsupported Branvil backup format or schema (%d, %d)", m.Format, m.SchemaVersion)
 	}
 	dest, err := base.HostDirectory(dataDir, true)
@@ -339,6 +339,12 @@ func Restore(ctx context.Context, from, dataDir, gitPath string, out io.Writer) 
 	if err != nil {
 		return err
 	}
+	if m.SchemaVersion == store.RedbSchemaVersion {
+		if _, err := upgradeRedb(layout); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "upgraded the backup from schema version %d to %d\n", store.RedbSchemaVersion, store.SchemaVersion)
+	}
 	git := newGit(layout, gitPath, 1, time.Hour)
 	if err := restoreRepos(ctx, git, m.Repositories, bundles, out); err != nil {
 		return err
@@ -361,6 +367,10 @@ func Restore(ctx context.Context, from, dataDir, gitPath string, out io.Writer) 
 }
 
 func restoreFiles(root *os.Root, stage string, m *backupManifest) (map[string]string, error) {
+	db := filepath.Base(Layout(stage).DB())
+	if m.SchemaVersion == store.RedbSchemaVersion {
+		db = filepath.Base(Layout(stage).Redb())
+	}
 	bundles, seen := map[string]string{}, map[string]bool{}
 	for _, f := range m.Files {
 		if !fs.ValidPath(f.Path) || f.Path == "." || seen[f.Path] {
@@ -369,7 +379,7 @@ func restoreFiles(root *os.Root, stage string, m *backupManifest) (map[string]st
 		seen[f.Path] = true
 		var dst string
 		switch {
-		case f.Path == "branvil.db" || f.Path == "config.toml":
+		case f.Path == db || f.Path == "config.toml":
 			dst = filepath.Join(stage, f.Path)
 		case strings.HasPrefix(f.Path, "repos/") && strings.Count(f.Path, "/") == 1 && strings.HasSuffix(f.Path, ".bundle"):
 			dst = filepath.Join(stage, "bundles", filepath.Base(f.Path))
@@ -386,7 +396,7 @@ func restoreFiles(root *os.Root, stage string, m *backupManifest) (map[string]st
 			return nil, err
 		}
 	}
-	if !seen["branvil.db"] {
+	if !seen[db] {
 		return nil, errors.New("backup has no database")
 	}
 	return bundles, nil

@@ -84,14 +84,63 @@ async fn maintenance_refuses_a_running_service_and_the_runner_needs_its_own_toke
     assert!(text(&out).contains("indexes: ok"));
 }
 
+/// After the Go build's upgrade, `branvil.redb` is the file the upgrade puts
+/// in its place, and the data is in `branvil.db`. This build refuses that
+/// directory from its check, its upgrade and its server, and changes none
+/// of the files in it.
+#[tokio::test]
+async fn a_store_moved_to_the_go_build_is_refused_and_left_unchanged() {
+    let temporary = tempfile::tempdir().unwrap();
+    let data = temporary.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/schema-58/moved-branvil.redb");
+    std::fs::copy(&fixture, data.join("branvil.redb")).unwrap();
+    std::fs::write(data.join("branvil.db"), "the Go build's store").unwrap();
+    std::fs::write(data.join("config.toml"), "[ci]\nqueue_max = 9\n").unwrap();
+    let files = || {
+        std::fs::read_dir(&data)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.is_file())
+            .map(|p| (p.clone(), std::fs::read(&p).unwrap()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = files();
+    for what in ["check", "upgrade", "reindex"] {
+        let out = branvil_command()
+            .args(["admin", what, "--data-dir"])
+            .arg(&data)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{what}: {}", text(&out));
+        assert!(
+            text(&out).contains("branvil.redb"),
+            "{what}: {}",
+            text(&out)
+        );
+    }
+    let mut serve = async_branvil_command();
+    serve
+        .args(["serve", "--listen", "127.0.0.1:0", "--data-dir"])
+        .arg(&data)
+        .env("GUILDBOTICS_TEST_VAULT", temporary.path().join("vault"))
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(20), serve.output())
+        .await
+        .expect("serve did not refuse the data directory")
+        .unwrap();
+    assert!(!out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("branvil.redb"), "{}", text(&out));
+    assert_eq!(files(), before);
+}
+
 /// These guards survive schema changes; only the previous-schema fixture
 /// below needs to move when the stored format changes.
 #[tokio::test]
 async fn an_upgraded_database_serves_only_after_a_successful_check() {
-    let mut w = World::new().await;
-    w.ticket("Check upgrade").await;
-    w.server.stop();
-    let data = w.server.data.clone();
+    let dir = tempfile::tempdir().unwrap();
+    let data = schema_58_data(dir.path()).await;
     let db = data.join("branvil.redb");
     let settings = "[ci]\nqueue_max = 9\n";
     std::fs::write(data.join("config.toml"), settings).unwrap();
@@ -187,6 +236,6 @@ async fn an_upgraded_database_serves_only_after_a_successful_check() {
         text(&out)
     );
     assert_eq!(tables(&db), checked);
-    w.restart(&[]);
-    assert_eq!(w.server.ok("/me", &w.owner).await["name"], "alice");
+    let server = Server::start(dir.path());
+    assert_reads_as_schema_58(&server, "/me").await;
 }

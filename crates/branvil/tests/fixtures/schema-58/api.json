@@ -1,0 +1,1178 @@
+{
+  "/me": {
+    "accounts": [],
+    "avatar_url": null,
+    "display_name": "alice",
+    "kind": "owner",
+    "name": "alice",
+    "reviewers": []
+  },
+  "/members": {
+    "items": [
+      {
+        "accounts": [],
+        "avatar_url": "/api/v1/members/aiko/avatar?v=0c56a6ff6242a03a",
+        "display_name": "aiko",
+        "kind": "agent",
+        "name": "aiko",
+        "reviewers": []
+      },
+      {
+        "accounts": [],
+        "avatar_url": null,
+        "display_name": "alice",
+        "kind": "owner",
+        "name": "alice",
+        "reviewers": []
+      },
+      {
+        "accounts": [],
+        "avatar_url": null,
+        "display_name": "ken",
+        "kind": "agent",
+        "name": "ken",
+        "reviewers": []
+      },
+      {
+        "accounts": [],
+        "avatar_url": null,
+        "display_name": "runner1",
+        "kind": "runner",
+        "name": "runner1",
+        "reviewers": []
+      },
+      {
+        "accounts": [],
+        "avatar_url": null,
+        "display_name": "runner2",
+        "kind": "runner",
+        "name": "runner2",
+        "reviewers": []
+      },
+      {
+        "accounts": [],
+        "avatar_url": null,
+        "display_name": "runner3",
+        "kind": "runner",
+        "name": "runner3",
+        "reviewers": []
+      }
+    ],
+    "next_cursor": null
+  },
+  "/repos": {
+    "items": [
+      {
+        "archived": true,
+        "auto_land": false,
+        "ci_network": false,
+        "clone_url": "http://127.0.0.1:64049/git/acme/archive.git",
+        "default_branch": "main",
+        "hold_while_failing": false,
+        "labels": [],
+        "path": "acme/archive",
+        "protected_branches": [
+          "main"
+        ],
+        "required_approvals": 1,
+        "responder": {
+          "automatic": "aiko",
+          "chosen": false,
+          "member": "aiko"
+        },
+        "review_rounds": 3,
+        "revision": 2,
+        "upstream": null,
+        "url": "http://127.0.0.1:64049/acme/archive"
+      },
+      {
+        "archived": false,
+        "auto_land": false,
+        "ci_network": false,
+        "clone_url": "http://127.0.0.1:64049/git/acme/demo.git",
+        "default_branch": "main",
+        "hold_while_failing": false,
+        "labels": [
+          "bug",
+          "feature",
+          "docs",
+          "ui"
+        ],
+        "path": "acme/demo",
+        "protected_branches": [
+          "main"
+        ],
+        "required_approvals": 0,
+        "responder": {
+          "automatic": "aiko",
+          "chosen": true,
+          "member": "aiko"
+        },
+        "review_rounds": 3,
+        "revision": 3,
+        "upstream": null,
+        "url": "http://127.0.0.1:64049/acme/demo"
+      },
+      {
+        "archived": false,
+        "auto_land": false,
+        "ci_network": false,
+        "clone_url": "http://127.0.0.1:64049/git/acme/ops.git",
+        "default_branch": "main",
+        "hold_while_failing": false,
+        "labels": [],
+        "path": "acme/ops",
+        "protected_branches": [
+          "main"
+        ],
+        "required_approvals": 1,
+        "responder": {
+          "automatic": "aiko",
+          "chosen": false,
+          "member": "aiko"
+        },
+        "review_rounds": 3,
+        "revision": 1,
+        "upstream": null,
+        "url": "http://127.0.0.1:64049/acme/ops"
+      },
+      {
+        "archived": false,
+        "auto_land": false,
+        "ci_network": false,
+        "clone_url": "http://127.0.0.1:64049/git/acme/other.git",
+        "default_branch": "main",
+        "hold_while_failing": false,
+        "labels": [],
+        "path": "acme/other",
+        "protected_branches": [
+          "main"
+        ],
+        "required_approvals": 1,
+        "responder": {
+          "automatic": "aiko",
+          "chosen": false,
+          "member": "aiko"
+        },
+        "review_rounds": 3,
+        "revision": 1,
+        "upstream": null,
+        "url": "http://127.0.0.1:64049/acme/other"
+      }
+    ],
+    "next_cursor": null
+  },
+  "/repos/acme%2Fdemo": {
+    "archived": false,
+    "auto_land": false,
+    "ci_network": false,
+    "clone_url": "http://127.0.0.1:64049/git/acme/demo.git",
+    "default_branch": "main",
+    "hold_while_failing": false,
+    "labels": [
+      "bug",
+      "feature",
+      "docs",
+      "ui"
+    ],
+    "path": "acme/demo",
+    "protected_branches": [
+      "main"
+    ],
+    "required_approvals": 0,
+    "responder": {
+      "automatic": "aiko",
+      "chosen": true,
+      "member": "aiko"
+    },
+    "review_rounds": 3,
+    "revision": 3,
+    "upstream": null,
+    "url": "http://127.0.0.1:64049/acme/demo"
+  },
+  "/repos/acme%2Fdemo/pulls": {
+    "items": [
+      {
+        "approvals": 0,
+        "author": "aiko",
+        "base": "main",
+        "base_sha": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+        "body": "body",
+        "changed_files": 1,
+        "closed_at": null,
+        "created_at": "2026-12-11T10:47:44.458Z",
+        "draft": false,
+        "head": "waiting",
+        "head_repository": "acme/demo",
+        "head_sha": "98ea1a17c084efb0e8f79926f749a20e4e764cdf",
+        "label": "!5",
+        "labels": [],
+        "landing": {
+          "base_sha": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+          "blockers": [
+            {
+              "code": "head_checks",
+              "files": [],
+              "held": null,
+              "jobs": [
+                "test"
+              ],
+              "message": "Required head checks have not succeeded: test."
+            }
+          ],
+          "conflicts": [],
+          "error": null,
+          "head_sha": "98ea1a17c084efb0e8f79926f749a20e4e764cdf",
+          "host_url": null,
+          "met": [
+            {
+              "code": "draft",
+              "files": [],
+              "held": null,
+              "jobs": [],
+              "message": "The pull request is ready for review."
+            },
+            {
+              "code": "conflict",
+              "files": [],
+              "held": null,
+              "jobs": [],
+              "message": "The head merges into the base cleanly."
+            },
+            {
+              "code": "approvals",
+              "count": 0,
+              "files": [],
+              "held": null,
+              "jobs": [],
+              "message": "Approvals of 98ea1a17c084efb0e8f79926f749a20e4e764cdf: 0 / 0 required.",
+              "required": 0
+            },
+            {
+              "code": "unanswered",
+              "files": [],
+              "held": null,
+              "jobs": [],
+              "message": "No statement awaits the author's answer."
+            }
+          ],
+          "next": "conditions",
+          "next_detail": null,
+          "notified_at": null,
+          "number": 5,
+          "repo": "repo_01M9JBEA2ZWM4YJ9PB6YPYANDE",
+          "required_jobs": [
+            "test"
+          ],
+          "told": []
+        },
+        "merge_sha": null,
+        "merged": false,
+        "merged_at": null,
+        "number": 5,
+        "public_text": {
+          "body": "body",
+          "title": "PR waiting"
+        },
+        "ready_at": "2026-12-11T10:47:44.458Z",
+        "repair": false,
+        "repository": "acme/demo",
+        "review_states": [],
+        "reviewers": [],
+        "revision": 1,
+        "state": "open",
+        "tickets": [],
+        "title": "PR waiting",
+        "unanswered": [],
+        "updated_at": "2026-12-11T10:47:44.458Z",
+        "upstream": null,
+        "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/pulls/5"
+      },
+      {
+        "approvals": 0,
+        "author": "aiko",
+        "base": "main",
+        "base_sha": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+        "body": "body",
+        "changed_files": 1,
+        "closed_at": null,
+        "created_at": "2026-12-11T10:47:42.922Z",
+        "draft": false,
+        "head": "queued",
+        "head_repository": "acme/demo",
+        "head_sha": "eebbce669085f58f798126a8c34fe10c7cea59ec",
+        "label": "!4",
+        "labels": [],
+        "landing": {
+          "base_sha": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+          "blockers": [
+            {
+              "code": "head_checks",
+              "files": [],
+              "held": null,
+              "jobs": [
+                "test"
+              ],
+              "message": "Required head checks have not succeeded: test."
+            }
+          ],
+          "conflicts": [],
+          "error": null,
+          "head_sha": "eebbce669085f58f798126a8c34fe10c7cea59ec",
+          "host_url": null,
+          "met": [
+            {
+              "code": "draft",
+              "files": [],
+              "held": null,
+              "jobs": [],
+              "message": "The pull request is ready for review."
+            },
+            {
+              "code": "conflict",
+              "files": [],
+              "held": null,
+              "jobs": [],
+              "message": "The head merges into the base cleanly."
+            },
+            {
+              "code": "approvals",
+              "count": 0,
+              "files": [],
+              "held": null,
+              "jobs": [],
+              "message": "Approvals of eebbce669085f58f798126a8c34fe10c7cea59ec: 0 / 0 required.",
+              "required": 0
+            },
+            {
+              "code": "unanswered",
+              "files": [],
+              "held": null,
+              "jobs": [],
+              "message": "No statement awaits the author's answer."
+            }
+          ],
+          "next": "conditions",
+          "next_detail": null,
+          "notified_at": null,
+          "number": 4,
+          "repo": "repo_01M9JBEA2ZWM4YJ9PB6YPYANDE",
+          "required_jobs": [
+            "test"
+          ],
+          "told": []
+        },
+        "merge_sha": null,
+        "merged": false,
+        "merged_at": null,
+        "number": 4,
+        "public_text": {
+          "body": "body",
+          "title": "PR queued"
+        },
+        "ready_at": "2026-12-11T10:47:42.922Z",
+        "repair": false,
+        "repository": "acme/demo",
+        "review_states": [],
+        "reviewers": [],
+        "revision": 1,
+        "state": "open",
+        "tickets": [],
+        "title": "PR queued",
+        "unanswered": [],
+        "updated_at": "2026-12-11T10:47:42.922Z",
+        "upstream": null,
+        "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/pulls/4"
+      },
+      {
+        "approvals": 0,
+        "author": "aiko",
+        "base": "main",
+        "base_sha": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+        "body": "body",
+        "changed_files": 2,
+        "closed_at": null,
+        "created_at": "2026-12-11T10:47:39.859Z",
+        "draft": false,
+        "head": "reported",
+        "head_repository": "acme/demo",
+        "head_sha": "b93f5a693f18a2f2aefa249da00227138f3e7172",
+        "label": "!3",
+        "labels": [],
+        "landing": {
+          "base_sha": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+          "blockers": [
+            {
+              "code": "head_checks",
+              "files": [],
+              "held": null,
+              "jobs": [
+                "test"
+              ],
+              "message": "Required head checks have not succeeded: test."
+            }
+          ],
+          "conflicts": [],
+          "error": null,
+          "head_sha": "b93f5a693f18a2f2aefa249da00227138f3e7172",
+          "host_url": null,
+          "met": [
+            {
+              "code": "draft",
+              "files": [],
+              "held": null,
+              "jobs": [],
+              "message": "The pull request is ready for review."
+            },
+            {
+              "code": "conflict",
+              "files": [],
+              "held": null,
+              "jobs": [],
+              "message": "The head merges into the base cleanly."
+            },
+            {
+              "code": "approvals",
+              "count": 0,
+              "files": [],
+              "held": null,
+              "jobs": [],
+              "message": "Approvals of b93f5a693f18a2f2aefa249da00227138f3e7172: 0 / 0 required.",
+              "required": 0
+            },
+            {
+              "code": "unanswered",
+              "files": [],
+              "held": null,
+              "jobs": [],
+              "message": "No statement awaits the author's answer."
+            }
+          ],
+          "next": "conditions",
+          "next_detail": null,
+          "notified_at": null,
+          "number": 3,
+          "repo": "repo_01M9JBEA2ZWM4YJ9PB6YPYANDE",
+          "required_jobs": [
+            "test"
+          ],
+          "told": []
+        },
+        "merge_sha": null,
+        "merged": false,
+        "merged_at": null,
+        "number": 3,
+        "public_text": {
+          "body": "body",
+          "title": "PR reported"
+        },
+        "ready_at": "2026-12-11T10:47:39.859Z",
+        "repair": false,
+        "repository": "acme/demo",
+        "review_states": [],
+        "reviewers": [],
+        "revision": 1,
+        "state": "open",
+        "tickets": [],
+        "title": "PR reported",
+        "unanswered": [],
+        "updated_at": "2026-12-11T10:47:39.859Z",
+        "upstream": null,
+        "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/pulls/3"
+      },
+      {
+        "approvals": 1,
+        "author": "aiko",
+        "base": "main",
+        "base_sha": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+        "body": "body",
+        "changed_files": 1,
+        "closed_at": null,
+        "created_at": "2026-12-11T10:47:36.447Z",
+        "draft": false,
+        "head": "feature",
+        "head_repository": "acme/demo",
+        "head_sha": "976ff69a0f685c67c51a6f6250638a878d38afba",
+        "label": "!1",
+        "labels": [],
+        "landing": {
+          "base_sha": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+          "blockers": [
+            {
+              "code": "head_checks",
+              "files": [],
+              "held": null,
+              "jobs": [
+                "test"
+              ],
+              "message": "Required head checks have not succeeded: test."
+            }
+          ],
+          "conflicts": [],
+          "error": null,
+          "head_sha": "976ff69a0f685c67c51a6f6250638a878d38afba",
+          "host_url": null,
+          "met": [
+            {
+              "code": "draft",
+              "files": [],
+              "held": null,
+              "jobs": [],
+              "message": "The pull request is ready for review."
+            },
+            {
+              "code": "conflict",
+              "files": [],
+              "held": null,
+              "jobs": [],
+              "message": "The head merges into the base cleanly."
+            },
+            {
+              "code": "approvals",
+              "count": 1,
+              "files": [],
+              "held": null,
+              "jobs": [],
+              "message": "Approvals of 976ff69a0f685c67c51a6f6250638a878d38afba: 1 / 0 required.",
+              "required": 0
+            },
+            {
+              "code": "unanswered",
+              "files": [],
+              "held": null,
+              "jobs": [],
+              "message": "No statement awaits the author's answer."
+            }
+          ],
+          "next": "conditions",
+          "next_detail": null,
+          "notified_at": null,
+          "number": 1,
+          "repo": "repo_01M9JBEA2ZWM4YJ9PB6YPYANDE",
+          "required_jobs": [
+            "test"
+          ],
+          "told": []
+        },
+        "merge_sha": null,
+        "merged": false,
+        "merged_at": null,
+        "number": 1,
+        "public_text": {
+          "body": "body",
+          "title": "PR feature"
+        },
+        "ready_at": "2026-12-11T10:47:36.447Z",
+        "repair": false,
+        "repository": "acme/demo",
+        "review_states": [
+          {
+            "member": "ken",
+            "outdated": false,
+            "requested": false,
+            "verdict": "approve"
+          }
+        ],
+        "reviewers": [],
+        "revision": 1,
+        "state": "open",
+        "tickets": [
+          {
+            "closes": true,
+            "url": "http://127.0.0.1:64012/workspaces/acme/repos/demo/tickets/1"
+          }
+        ],
+        "title": "PR feature",
+        "unanswered": [],
+        "updated_at": "2026-12-11T10:47:36.593Z",
+        "upstream": null,
+        "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/pulls/1"
+      }
+    ],
+    "next_cursor": null
+  },
+  "/repos/acme%2Fdemo/pulls/1": {
+    "approvals": 1,
+    "author": "aiko",
+    "base": "main",
+    "base_sha": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+    "body": "body",
+    "changed_files": 1,
+    "closed_at": null,
+    "created_at": "2026-12-11T10:47:36.447Z",
+    "draft": false,
+    "head": "feature",
+    "head_repository": "acme/demo",
+    "head_sha": "976ff69a0f685c67c51a6f6250638a878d38afba",
+    "label": "!1",
+    "labels": [],
+    "landing": {
+      "base_sha": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+      "blockers": [
+        {
+          "code": "head_checks",
+          "files": [],
+          "held": null,
+          "jobs": [
+            "test"
+          ],
+          "message": "Required head checks have not succeeded: test."
+        }
+      ],
+      "conflicts": [],
+      "error": null,
+      "head_sha": "976ff69a0f685c67c51a6f6250638a878d38afba",
+      "host_url": null,
+      "met": [
+        {
+          "code": "draft",
+          "files": [],
+          "held": null,
+          "jobs": [],
+          "message": "The pull request is ready for review."
+        },
+        {
+          "code": "conflict",
+          "files": [],
+          "held": null,
+          "jobs": [],
+          "message": "The head merges into the base cleanly."
+        },
+        {
+          "code": "approvals",
+          "count": 1,
+          "files": [],
+          "held": null,
+          "jobs": [],
+          "message": "Approvals of 976ff69a0f685c67c51a6f6250638a878d38afba: 1 / 0 required.",
+          "required": 0
+        },
+        {
+          "code": "unanswered",
+          "files": [],
+          "held": null,
+          "jobs": [],
+          "message": "No statement awaits the author's answer."
+        }
+      ],
+      "next": "conditions",
+      "next_detail": null,
+      "notified_at": null,
+      "number": 1,
+      "repo": "repo_01M9JBEA2ZWM4YJ9PB6YPYANDE",
+      "required_jobs": [
+        "test"
+      ],
+      "told": []
+    },
+    "merge_sha": null,
+    "merged": false,
+    "merged_at": null,
+    "number": 1,
+    "public_text": {
+      "body": "body",
+      "title": "PR feature"
+    },
+    "ready_at": "2026-12-11T10:47:36.447Z",
+    "repair": false,
+    "repository": "acme/demo",
+    "review_states": [
+      {
+        "member": "ken",
+        "outdated": false,
+        "requested": false,
+        "verdict": "approve"
+      }
+    ],
+    "reviewers": [],
+    "revision": 1,
+    "state": "open",
+    "tickets": [
+      {
+        "closes": true,
+        "url": "http://127.0.0.1:64012/workspaces/acme/repos/demo/tickets/1"
+      }
+    ],
+    "title": "PR feature",
+    "unanswered": [],
+    "updated_at": "2026-12-11T10:47:36.593Z",
+    "upstream": null,
+    "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/pulls/1"
+  },
+  "/repos/acme%2Fdemo/pulls/1/activity": {
+    "comments": [
+      {
+        "author": "aiko",
+        "body": "ready",
+        "created_at": "2026-12-11T10:47:36.557Z",
+        "id": "cmt_01M9JBEBVDPGV2J4NFJHSJ96W8",
+        "mentions": [],
+        "meta": null,
+        "reactions": [],
+        "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/pulls/1#cmt_01M9JBEBVDPGV2J4NFJHSJ96W8"
+      }
+    ],
+    "reviews": [
+      {
+        "author": "ken",
+        "body": "fine",
+        "commit": "976ff69a0f685c67c51a6f6250638a878d38afba",
+        "id": "rev_01M9JBEBV39JQJVPSK95VCM7FJ",
+        "reactions": [],
+        "reply_only": false,
+        "submitted_at": "2026-12-11T10:47:36.547Z",
+        "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/pulls/1#rev_01M9JBEBV39JQJVPSK95VCM7FJ",
+        "verdict": "approve"
+      }
+    ],
+    "threads": [
+      {
+        "comments": [
+          {
+            "author": "ken",
+            "body": "here",
+            "created_at": "2026-12-11T10:47:36.586Z",
+            "id": "ilc_01M9JBEBWATAWFWME1AZE9RQPH",
+            "meta": null,
+            "reactions": [],
+            "reply_to_id": null,
+            "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/pulls/1#ilc_01M9JBEBWATAWFWME1AZE9RQPH"
+          },
+          {
+            "author": "aiko",
+            "body": "done",
+            "created_at": "2026-12-11T10:47:36.593Z",
+            "id": "ilc_01M9JBEBWHC4ZHQY03D1G8XKRR",
+            "meta": null,
+            "reactions": [],
+            "reply_to_id": "ilc_01M9JBEBWATAWFWME1AZE9RQPH",
+            "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/pulls/1#ilc_01M9JBEBWHC4ZHQY03D1G8XKRR"
+          }
+        ],
+        "commit": "976ff69a0f685c67c51a6f6250638a878d38afba",
+        "id": "ilc_01M9JBEBWATAWFWME1AZE9RQPH",
+        "line": 1,
+        "outdated": false,
+        "path": "f.txt",
+        "resolved": false,
+        "side": "RIGHT",
+        "start_line": null,
+        "start_side": null
+      }
+    ]
+  },
+  "/repos/acme%2Fdemo/pulls/1/checks": {
+    "base_checks": 2,
+    "base_failure": null,
+    "base_sha": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+    "behind_by": 1,
+    "checks": [
+      {
+        "artifact_names": [],
+        "conclusion": "failure",
+        "details": "976ff69a0f685c67c51a6f6250638a878d38afba has no .guildbotics-ci.toml, so the required check test cannot run.",
+        "name": "test",
+        "runner": null,
+        "status": "completed"
+      }
+    ],
+    "checks_expected": true,
+    "conflicts": [],
+    "head_sha": "976ff69a0f685c67c51a6f6250638a878d38afba",
+    "merge_checks": null,
+    "post_merge_checks": null,
+    "required_checks": "failed",
+    "required_names": [
+      "test"
+    ]
+  },
+  "/repos/acme%2Fdemo/pulls/3/checks": {
+    "base_checks": 2,
+    "base_failure": null,
+    "base_sha": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+    "behind_by": 0,
+    "checks": [
+      {
+        "artifact_names": [
+          "results"
+        ],
+        "attempt": 1,
+        "attempt_id": "att_01M9JBEF6PESP8K7QG6A22TFZD",
+        "conclusion": "failure",
+        "details": "scripted failure",
+        "details_url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/jobs/att_01M9JBEF6PESP8K7QG6A22TFZD",
+        "finished_at": "2026-12-11T10:47:40.106Z",
+        "name": "test",
+        "runner": "runner1",
+        "started_at": "2026-12-11T10:47:40.081Z",
+        "status": "completed"
+      },
+      {
+        "artifact_names": [],
+        "attempt": 1,
+        "attempt_id": "att_01M9JBEF6PAT454EQYJRX7W799",
+        "conclusion": "success",
+        "details": "scripted success",
+        "details_url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/jobs/att_01M9JBEF6PAT454EQYJRX7W799",
+        "finished_at": "2026-12-11T10:47:40.122Z",
+        "name": "lint",
+        "runner": "runner1",
+        "started_at": "2026-12-11T10:47:40.115Z",
+        "status": "completed"
+      }
+    ],
+    "checks_expected": true,
+    "conflicts": [],
+    "head_sha": "b93f5a693f18a2f2aefa249da00227138f3e7172",
+    "merge_checks": null,
+    "post_merge_checks": null,
+    "required_checks": "failed",
+    "required_names": [
+      "test"
+    ]
+  },
+  "/repos/acme%2Fdemo/releases": {
+    "next_at": null,
+    "next_name": "release/2026-12-11-2",
+    "points": [],
+    "problem": null,
+    "releases": [
+      {
+        "author": "Test",
+        "author_member": null,
+        "authored_at": "2026-12-11T10:47:37.000Z",
+        "name": "release/2026-12-11-1",
+        "sha": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+        "title": "change .guildbotics-ci.toml"
+      }
+    ],
+    "schedule": [],
+    "since_on_main": null,
+    "tag_prefix": "release/",
+    "time_zone": "UTC"
+  },
+  "/repos/acme%2Fdemo/test-failures?name=suite%3A%3Acase": [
+    {
+      "attempt_id": "att_01M9JBEF6PESP8K7QG6A22TFZD",
+      "finished_at": "2026-12-11T10:47:40.106Z",
+      "job": "test",
+      "runner": "runner1",
+      "sha": "b93f5a693f18a2f2aefa249da00227138f3e7172",
+      "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/jobs/att_01M9JBEF6PESP8K7QG6A22TFZD"
+    }
+  ],
+  "/repos/acme%2Fdemo/tickets": {
+    "items": [
+      {
+        "assignee": null,
+        "author": "aiko",
+        "blocked_by": [],
+        "blocks": [],
+        "body": "@ken the screen: ![shot](/api/v1/repos/acme%2Fdemo/attachments/atc_01M9JBEB6DV5Z2MJ5AD3R1CSGF)",
+        "children": [
+          {
+            "key": "3",
+            "repository": "acme/demo",
+            "state": "open",
+            "state_reason": null,
+            "title": "Child",
+            "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/tickets/3"
+          }
+        ],
+        "closed_at": null,
+        "created_at": "2026-12-11T10:47:35.903Z",
+        "interactive": false,
+        "interactive_ancestor": null,
+        "key": "1",
+        "labels": [
+          "bug"
+        ],
+        "lane": "in_progress",
+        "mentions": [
+          "ken"
+        ],
+        "parent": null,
+        "rank": "0|i",
+        "repair": false,
+        "repository": "acme/demo",
+        "revision": 2,
+        "started_at": "2026-12-11T10:47:35.911Z",
+        "state": "open",
+        "state_reason": null,
+        "title": "Started",
+        "updated_at": "2026-12-11T10:47:35.922Z",
+        "upstream_issue": null,
+        "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/tickets/1"
+      },
+      {
+        "assignee": null,
+        "author": "aiko",
+        "blocked_by": [
+          {
+            "key": "2",
+            "repository": "acme/demo",
+            "state": "closed",
+            "state_reason": "completed",
+            "title": "Closed",
+            "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/tickets/2"
+          }
+        ],
+        "blocks": [],
+        "body": "",
+        "children": [],
+        "closed_at": null,
+        "created_at": "2026-12-11T10:47:35.941Z",
+        "interactive": false,
+        "interactive_ancestor": null,
+        "key": "3",
+        "labels": [],
+        "lane": "ready",
+        "mentions": [],
+        "parent": {
+          "key": "1",
+          "repository": "acme/demo",
+          "state": "open",
+          "state_reason": null,
+          "title": "Started",
+          "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/tickets/1"
+        },
+        "rank": "0|i",
+        "repair": false,
+        "repository": "acme/demo",
+        "revision": 1,
+        "started_at": null,
+        "state": "open",
+        "state_reason": null,
+        "title": "Child",
+        "updated_at": "2026-12-11T10:47:35.941Z",
+        "upstream_issue": null,
+        "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/tickets/3"
+      },
+      {
+        "assignee": null,
+        "author": "aiko",
+        "blocked_by": [],
+        "blocks": [],
+        "body": "",
+        "children": [],
+        "closed_at": null,
+        "created_at": "2026-12-11T10:47:35.947Z",
+        "interactive": false,
+        "interactive_ancestor": null,
+        "key": "4",
+        "labels": [],
+        "lane": "new",
+        "mentions": [],
+        "parent": null,
+        "rank": "0|i",
+        "repair": false,
+        "repository": "acme/demo",
+        "revision": 1,
+        "started_at": null,
+        "state": "open",
+        "state_reason": null,
+        "title": "Once",
+        "updated_at": "2026-12-11T10:47:35.947Z",
+        "upstream_issue": null,
+        "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/tickets/4"
+      }
+    ],
+    "next_cursor": null
+  },
+  "/repos/acme%2Fdemo/tickets/1": {
+    "assignee": null,
+    "author": "aiko",
+    "blocked_by": [],
+    "blocks": [],
+    "body": "@ken the screen: ![shot](/api/v1/repos/acme%2Fdemo/attachments/atc_01M9JBEB6DV5Z2MJ5AD3R1CSGF)",
+    "children": [
+      {
+        "key": "3",
+        "repository": "acme/demo",
+        "state": "open",
+        "state_reason": null,
+        "title": "Child",
+        "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/tickets/3"
+      }
+    ],
+    "closed_at": null,
+    "created_at": "2026-12-11T10:47:35.903Z",
+    "interactive": false,
+    "interactive_ancestor": null,
+    "key": "1",
+    "labels": [
+      "bug"
+    ],
+    "lane": "in_progress",
+    "mentions": [
+      "ken"
+    ],
+    "parent": null,
+    "rank": "0|i",
+    "repair": false,
+    "repository": "acme/demo",
+    "revision": 2,
+    "started_at": "2026-12-11T10:47:35.911Z",
+    "state": "open",
+    "state_reason": null,
+    "title": "Started",
+    "updated_at": "2026-12-11T10:47:35.922Z",
+    "upstream_issue": null,
+    "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/tickets/1"
+  },
+  "/repos/acme%2Fdemo/tickets/1/comments": {
+    "items": [
+      {
+        "author": "ken",
+        "body": "@aiko noted",
+        "created_at": "2026-12-11T10:47:35.922Z",
+        "id": "cmt_01M9JBEB7JS5CQ3ZJS2NTC6NZE",
+        "mentions": [
+          "aiko"
+        ],
+        "meta": null,
+        "reactions": [],
+        "url": "http://127.0.0.1:64049/workspaces/acme/repos/demo/tickets/1#cmt_01M9JBEB7JS5CQ3ZJS2NTC6NZE"
+      }
+    ],
+    "next_cursor": null
+  },
+  "/repos/acme%2Fdemo/verification": {
+    "ahead": 0,
+    "branch": "main",
+    "current": {
+      "base": "a2738b63ac8ef649bd2d8e53bd92c05a65352a32",
+      "failed_jobs": [],
+      "finished_at": "2026-12-11T10:47:39.129Z",
+      "retry": {
+        "max": 3,
+        "number": 0
+      },
+      "sha": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+      "started_at": "2026-12-11T10:47:38.624Z",
+      "state": "passed"
+    },
+    "failing_since": null,
+    "latest_verified": {
+      "sha": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4",
+      "verified_at": "2026-12-11T10:47:39.129Z"
+    },
+    "repair": null,
+    "runner_recoveries": [],
+    "state": "verified",
+    "tip": "fe278be7faeb65092422ce2d79e1afdd63ba1bf4"
+  },
+  "/repos/acme%2Fops/tickets/1": {
+    "assignee": {
+      "assigned_at": "2026-12-11T10:47:41.844Z",
+      "name": "aiko"
+    },
+    "author": "branvil",
+    "blocked_by": [],
+    "blocks": [],
+    "body": "GuildBotics created this repair ticket because verification of main failed at [70025ac](http://127.0.0.1:64023/workspaces/acme/repos/ops/commits/70025ac51dd23023558d072601cce1aa92070193). Restore passing verification of main, regardless of whose change caused the failure. GuildBotics will close this ticket when verification of main passes.\n\n## Failed jobs\n\n### verify\n\n[Job](http://127.0.0.1:64023/workspaces/acme/repos/ops/jobs/att_01M9JBEGT63FFFA1A01M82WDST): Automatic retry 3/3 of att_01M9JBEGE8PGWQSJ261H4X1840. scripted failure\n\nRunner and resources\n\n```json\n{\"allocation\":{\"cpus\":4,\"reserved_memory_mib\":32,\"vm_memory_mib\":4096},\"attempt\":4,\"peak_memory_mib\":null,\"resources\":{\"commands\":{\"cpu_time_ms\":250,\"disk_write_bytes\":0,\"host_cpu_average_bps\":2000,\"host_cpu_peak_bps\":3500},\"guest_peak_memory_mib\":32,\"restore\":{\"cpu_time_ms\":250,\"disk_write_bytes\":0,\"host_cpu_average_bps\":2000,\"host_cpu_peak_bps\":3500},\"save\":{\"cpu_time_ms\":250,\"disk_write_bytes\":0,\"host_cpu_average_bps\":2000,\"host_cpu_peak_bps\":3500}},\"retry_decision\":{\"after_failure\":true,\"failed_runner\":\"runner1\",\"prefer_other_until\":\"2026-12-11T10:48:11.638Z\",\"requested_by\":null,\"selection\":{\"exclude_runners\":[],\"runner\":null},\"source_attempt\":\"att_01M9JBEGSK3GFAJ6XMQ3396GXH\"},\"runner\":\"runner2\",\"runner_claim\":{\"budget\":null,\"machine\":null,\"memory_samples\":1},\"runner_deferral_count\":0,\"runner_deferrals\":{},\"sha\":\"70025ac51dd23023558d072601cce1aa92070193\"}\n```\n\nOther attempts of this job at the same commit (3/3)\n- [#3](http://127.0.0.1:64023/workspaces/acme/repos/ops/jobs/att_01M9JBEGSK3GFAJ6XMQ3396GXH): failure, runner1\n- [#2](http://127.0.0.1:64023/workspaces/acme/repos/ops/jobs/att_01M9JBEGRYR3ZSK1YZ59RBMY0Y): failure, runner2\n- [#1](http://127.0.0.1:64023/workspaces/acme/repos/ops/jobs/att_01M9JBEGE8PGWQSJ261H4X1840): failure, runner1\n\nNo readable JUnit report recorded for this attempt.\n\n## Range\n\nLast verified: [a854107](http://127.0.0.1:64023/workspaces/acme/repos/ops/commits/a8541072dd1c8dceedc4b6de7e01e98a9d0adfca).\n\n| Commit | Pull request | Author | verify |\n| --- | --- | --- | --- |\n| [70025ac](http://127.0.0.1:64023/workspaces/acme/repos/ops/commits/70025ac51dd23023558d072601cce1aa92070193) | [!1: probe test](http://127.0.0.1:64023/workspaces/acme/repos/ops/pulls/1) | alice | failure |\n\n## Assignee\n\naiko: the repository's default responder, because the first pull request after the last verified commit (!1) is not by an active agent. No default responder is chosen for this repository; aiko is its first active agent by person_id.\n\nHints from running the failed jobs on the commits in between are added as comments. They do not change the assignee.\n",
+    "children": [],
+    "closed_at": null,
+    "created_at": "2026-12-11T10:47:41.844Z",
+    "interactive": false,
+    "interactive_ancestor": null,
+    "key": "1",
+    "labels": [],
+    "lane": "ready",
+    "mentions": [],
+    "parent": null,
+    "rank": "0|9",
+    "repair": true,
+    "repository": "acme/ops",
+    "revision": 1,
+    "started_at": null,
+    "state": "open",
+    "state_reason": null,
+    "title": "Repair main: verification failed (verify)",
+    "updated_at": "2026-12-11T10:47:41.844Z",
+    "upstream_issue": null,
+    "url": "http://127.0.0.1:64049/workspaces/acme/repos/ops/tickets/1"
+  },
+  "/repos/acme%2Fops/verification": {
+    "ahead": 1,
+    "branch": "main",
+    "current": {
+      "base": "a8541072dd1c8dceedc4b6de7e01e98a9d0adfca",
+      "failed_jobs": [
+        {
+          "attempt_id": "att_01M9JBEGT63FFFA1A01M82WDST",
+          "details": "Automatic retry 3/3 of att_01M9JBEGE8PGWQSJ261H4X1840. scripted failure",
+          "name": "verify"
+        }
+      ],
+      "finished_at": "2026-12-11T10:47:41.692Z",
+      "retry": {
+        "max": 3,
+        "number": 3
+      },
+      "sha": "70025ac51dd23023558d072601cce1aa92070193",
+      "started_at": "2026-12-11T10:47:41.505Z",
+      "state": "failed"
+    },
+    "failing_since": "70025ac51dd23023558d072601cce1aa92070193",
+    "latest_verified": {
+      "sha": "a8541072dd1c8dceedc4b6de7e01e98a9d0adfca",
+      "verified_at": "2026-12-11T10:47:40.682Z"
+    },
+    "repair": {
+      "assignee": "aiko",
+      "number": 1,
+      "url": "http://127.0.0.1:64049/workspaces/acme/repos/ops/tickets/1"
+    },
+    "runner_recoveries": [],
+    "state": "failing",
+    "tip": "70025ac51dd23023558d072601cce1aa92070193"
+  },
+  "/repos/acme%2Fother/tickets": {
+    "items": [
+      {
+        "assignee": null,
+        "author": "aiko",
+        "blocked_by": [],
+        "blocks": [],
+        "body": "b",
+        "children": [],
+        "closed_at": null,
+        "created_at": "2026-12-11T10:47:36.068Z",
+        "interactive": false,
+        "interactive_ancestor": null,
+        "key": "1",
+        "labels": [],
+        "lane": "new",
+        "mentions": [],
+        "parent": null,
+        "rank": "0|r",
+        "repair": false,
+        "repository": "acme/other",
+        "revision": 2,
+        "started_at": null,
+        "state": "open",
+        "state_reason": null,
+        "title": "Moved",
+        "updated_at": "2026-12-11T10:47:36.081Z",
+        "upstream_issue": null,
+        "url": "http://127.0.0.1:64049/workspaces/acme/repos/other/tickets/1"
+      }
+    ],
+    "next_cursor": null
+  },
+  "/workspaces": {
+    "items": [
+      {
+        "lanes": [
+          "new",
+          "ready",
+          "in_progress",
+          "done"
+        ],
+        "name": "acme"
+      }
+    ],
+    "next_cursor": null
+  }
+}

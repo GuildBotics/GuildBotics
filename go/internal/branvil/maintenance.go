@@ -128,6 +128,9 @@ func rebuildIndexes(w *store.Writer) (int, error) {
 // when the directory has no data yet, which the server's first start
 // creates.
 func openOffline(dataDir string, out io.Writer) (*store.Store, bool, error) {
+	if err := unconverted(Layout(dataDir)); err != nil {
+		return nil, false, err
+	}
 	db := Layout(dataDir).DB()
 	if _, err := os.Stat(db); os.IsNotExist(err) {
 		fmt.Fprintf(out, "%s has no data yet\n", dataDir)
@@ -173,7 +176,8 @@ func Check(dataDir string, out io.Writer) error {
 	fmt.Fprintf(out, "pending ref operations: %d (finished or dropped at the next start)\n", len(pending))
 	if len(problems) == 0 {
 		fmt.Fprintln(out, "indexes: ok")
-		return nil
+		_, err := write(s, func(w *store.Writer) (struct{}, error) { return struct{}{}, w.Checked() })
+		return err
 	}
 	for _, p := range problems {
 		fmt.Fprintf(out, "index problem: %s\n", p)

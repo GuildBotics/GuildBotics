@@ -854,6 +854,40 @@ pub fn as_previous_schema(db: &Path) {
     });
 }
 
+/// The fixture of schema version 58: a backup with records in every table,
+/// written by `schema_58::write_schema_58_fixture`.
+pub fn schema_58() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/schema-58")
+}
+
+/// Restores the schema-58 fixture into `into/data`, which
+/// `Server::start(into)` serves to the host owner's token.
+pub async fn schema_58_data(into: &Path) -> PathBuf {
+    let data = into.join("data");
+    assert_eq!(
+        branvil::restore(&schema_58().join("backup"), &data)
+            .await
+            .unwrap(),
+        0
+    );
+    data
+}
+
+/// Asserts that the owner reads `path` from `server` as the service that
+/// wrote the schema-58 fixture answered it (`api.json`), at its address.
+pub async fn assert_reads_as_schema_58(server: &Server, path: &str) {
+    let json = |file: &str| -> Value {
+        serde_json::from_slice(&std::fs::read(schema_58().join(file)).unwrap()).unwrap()
+    };
+    let written = json("backup/manifest.json")["base_url"].clone();
+    let answer = server
+        .ok(path, branvil::test_support::OWNER_TOKEN)
+        .await
+        .to_string()
+        .replace(&server.url, written.as_str().unwrap());
+    assert_eq!(answer, json("api.json")[path].to_string(), "{path}");
+}
+
 pub fn previous_schema_backup(data: &Path) -> PathBuf {
     let prefix = format!("branvil-schema-{PREVIOUS_SCHEMA_VERSION}-");
     std::fs::read_dir(data)

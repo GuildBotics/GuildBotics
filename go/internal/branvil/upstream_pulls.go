@@ -748,7 +748,9 @@ func (a *App) upstreamLanding(repo *Repo, p *Pull, v *landingView) error {
 	if err != nil {
 		return err
 	}
-	v.condition(hasAccount, "publish_requirements", "Publishing requires the default base and an author account on the host.")
+	if !hasAccount {
+		v.condition(false, "publish_requirements", "Publishing requires the default base and an author account on the host.")
+	}
 	following := a.upstreamView(repo).Following
 	if x != nil {
 		v.HostURL = x.URL

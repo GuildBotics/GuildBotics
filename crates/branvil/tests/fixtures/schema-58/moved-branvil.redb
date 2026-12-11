@@ -1,0 +1,2 @@
+This Branvil store was moved to branvil.db (schema version 59) by `guildbotics server hub-data upgrade`.
+The Rust build of GuildBotics cannot read it; the database as it was is the branvil-schema-58-*.redb next to it.
