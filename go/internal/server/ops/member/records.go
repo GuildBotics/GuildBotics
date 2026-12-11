@@ -36,6 +36,11 @@ func (s *session) record(payload answer) error {
 			return err
 		}
 	}
+	if pushed, ok := payload.payload.(map[string]any); ok && (s.command.Name == "git push" || s.command.Name == "git publish") {
+		if err := s.recordPush(pushed); err != nil {
+			return err
+		}
+	}
 	if payload.target == nil {
 		return nil
 	}

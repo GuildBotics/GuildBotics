@@ -20,6 +20,7 @@ var evidenceKinds = map[string]string{
 	"pr comment": "pr_comment", "pr create": "pr_create", "pr update": "pr_update", "pr review": "pr_review",
 	"pr review-comment": "pr_review_comment", "pr reply": "pr_reply", "ticket reaction add": "reaction_add", "pr reaction add": "reaction_add",
 	"chat post": "chat_post", "chat reply": "chat_reply", "chat reaction add": "chat_reaction", "chat noop": "chat_noop",
+	"git commit": "git_commit", "git push": "git_push", "git publish": "git_publish",
 }
 
 func asObject(v any) map[string]any { obj, _ := v.(map[string]any); return obj }
