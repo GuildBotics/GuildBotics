@@ -14,19 +14,51 @@ import (
 
 // The hub's serde_json keeps an object's members in their order
 // (preserve_order): a comment's meta is kept and served in the client's
-// order, with its values written as serde_json writes them.
+// order, with its values written as serde_json writes them; a repeated name
+// in it keeps its first place and its last value. The comment's own fields
+// are given once.
 func TestACommentsMetaKeepsTheOrderOfItsMembers(t *testing.T) {
 	t.Parallel()
 	w := branviltest.NewWorld(t, nil)
 	w.Ticket("Meta")
 	comments := branvil.APIPrefix + w.RepoPath() + "/tickets/1/comments"
-	sent := `{"body":"b","meta":{"routing":"suppress","kind":"test","n":{"z":2.50,"a":[1E2,"A"]}}}`
-	if r := sendRaw(t, w.Server, "POST", comments, w.Mira, map[string]string{"Content-Type": "application/json"}, []byte(sent)); r.status != 201 {
+	json := map[string]string{"Content-Type": "application/json"}
+	sent := `{"body":"b","meta":{"routing":"suppress","kind":"test","n":{"z":2.50,"a":[1E2,"A"]},"routing":"show"}}`
+	if r := sendRaw(t, w.Server, "POST", comments, w.Mira, json, []byte(sent)); r.status != 201 {
 		t.Fatalf("POST: %d %s", r.status, r.body)
 	}
-	want := []byte(`"meta":{"routing":"suppress","kind":"test","n":{"z":2.5,"a":[100.0,"A"]}}`)
+	want := []byte(`"meta":{"routing":"show","kind":"test","n":{"z":2.5,"a":[100.0,"A"]}}`)
 	if r := sendRaw(t, w.Server, "GET", comments, w.Mira, nil, nil); !bytes.Contains(r.body, want) {
 		t.Errorf("comments %s\nwant %s", r.body, want)
+	}
+	twice := []byte(`{"body":"a","meta":null,"body":"b"}`)
+	if r := sendRaw(t, w.Server, "POST", comments, w.Mira, json, twice); r.status != 400 || r.json().S("error", "code") != "invalid" {
+		t.Errorf("a field given twice: %d %s", r.status, r.body)
+	}
+}
+
+// A known path answers a method it does not have 405 with the methods it
+// has, before any credential is read; a path written otherwise than a
+// route is no endpoint.
+func TestAKnownPathRefusesOtherMethodsAndAnUnknownPathIsNoEndpoint(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	for path, allow := range map[string]string{
+		"/me":                                "GET,HEAD",
+		w.RepoPath() + "/tickets/1/comments": "GET,HEAD,POST",
+	} {
+		r := sendRaw(t, w.Server, "PUT", branvil.APIPrefix+path, "", nil, nil)
+		if r.status != 405 || r.header.Get("Allow") != allow || len(r.body) != 0 {
+			t.Errorf("PUT %s: %d %v %q", path, r.status, r.header.Get("Allow"), r.body)
+		}
+	}
+	// Paths match as they are written: no cleaning, no decoding of the
+	// route's own words.
+	for _, path := range []string{"/no-such-endpoint", "", "//me", "/m%65", "/me/", "/./me", "/repos/" + branviltest.Encode(branviltest.Repo) + "//tickets"} {
+		r := sendRaw(t, w.Server, "GET", branvil.APIPrefix+path, w.Owner, nil, nil)
+		if r.status != 404 || r.json().S("error", "code") != "not_found" {
+			t.Errorf("GET %q: %d %s", path, r.status, r.body)
+		}
 	}
 }
 

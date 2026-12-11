@@ -6,8 +6,7 @@ import (
 	"testing"
 )
 
-// Routes are registered from the classified table only: the one direct
-// registration is the API's fallback, which answers not_found.
+// Routes are registered from the classified table only.
 func TestRoutesAreRegisteredOnlyFromTheCatalog(t *testing.T) {
 	t.Parallel()
 	entries, err := os.ReadDir(".")
@@ -25,7 +24,7 @@ func TestRoutesAreRegisteredOnlyFromTheCatalog(t *testing.T) {
 		}
 		direct += strings.Count(string(source), "mux.Handle(") + strings.Count(string(source), "mux.HandleFunc(")
 	}
-	if direct != 1 {
+	if direct != 0 {
 		t.Errorf("%d direct registrations: register the route in the classified table", direct)
 	}
 }

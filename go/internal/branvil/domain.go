@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"guildbotics/go/internal/base"
@@ -272,7 +273,7 @@ func normalMeta(meta *jsontext.Value) (*jsontext.Value, error) {
 	if meta.Kind() != '{' {
 		return nil, errInvalid("meta must be a JSON object.")
 	}
-	text, err := orderedJSON(jsontext.NewDecoder(bytes.NewReader(*meta)))
+	text, err := orderedJSON(jsontext.NewDecoder(bytes.NewReader(*meta), jsontext.AllowDuplicateNames(true)))
 	if err != nil {
 		return nil, errInvalid("meta must be a JSON object.")
 	}
@@ -284,7 +285,8 @@ func normalMeta(meta *jsontext.Value) (*jsontext.Value, error) {
 }
 
 // orderedJSON writes the next value as serde_json with preserve_order does:
-// members keep their order.
+// members keep their order, and a repeated name keeps its first place and
+// its last value.
 func orderedJSON(dec *jsontext.Decoder) ([]byte, error) {
 	kind := dec.PeekKind()
 	if kind != '{' && kind != '[' {
@@ -302,26 +304,40 @@ func orderedJSON(dec *jsontext.Decoder) ([]byte, error) {
 	if _, err := dec.ReadToken(); err != nil {
 		return nil, err
 	}
-	text := []byte{byte(kind)}
+	var names []string
+	values := map[string][]byte{}
 	for dec.PeekKind() != '}' && dec.PeekKind() != ']' {
-		if len(text) > 1 {
-			text = append(text, ',')
-		}
+		name := ""
 		if kind == '{' {
-			name, err := dec.ReadToken()
+			token, err := dec.ReadToken()
 			if err != nil {
 				return nil, err
 			}
-			key, _ := base.CompactJSON(name.String())
-			text = append(append(text, key...), ':')
+			key, _ := base.CompactJSON(token.String())
+			name = key + ":"
+		} else {
+			name = strconv.Itoa(len(names))
 		}
 		value, err := orderedJSON(dec)
 		if err != nil {
 			return nil, err
 		}
-		text = append(text, value...)
+		if _, ok := values[name]; !ok {
+			names = append(names, name)
+		}
+		values[name] = value
 	}
 	end, err := dec.ReadToken()
+	text := []byte{byte(kind)}
+	for i, name := range names {
+		if i > 0 {
+			text = append(text, ',')
+		}
+		if kind == '{' {
+			text = append(text, name...)
+		}
+		text = append(text, values[name]...)
+	}
 	return append(text, byte(end.Kind())), err
 }
 

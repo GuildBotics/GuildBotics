@@ -133,23 +133,62 @@ func (r *request) pullNumber() (uint64, error) {
 // empty body is `{}`.
 func decode[T any](r *request) (T, error) {
 	var v T
+	body, err := jsonBody(r)
+	if err == nil {
+		err = decodeBody(body, &v)
+	}
+	return v, err
+}
+
+// decodeComment reads a new comment. Its meta is a free JSON value, in
+// which serde_json keeps a repeated name, while body and meta themselves
+// are given once.
+func decodeComment(r *request) (NewComment, error) {
+	var v NewComment
+	body, err := jsonBody(r)
+	if err != nil {
+		return v, err
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(body), jsontext.AllowDuplicateNames(true))
+	if open, err := dec.ReadToken(); err == nil && open.Kind() == '{' {
+		seen := map[string]bool{}
+		for dec.PeekKind() == '"' {
+			name, _ := dec.ReadToken()
+			if seen[name.String()] {
+				return v, errInvalid("Invalid JSON body: duplicate field `%s`", name.String())
+			}
+			seen[name.String()] = true
+			if dec.SkipValue() != nil {
+				break
+			}
+		}
+	}
+	return v, decodeBody(body, &v, jsontext.AllowDuplicateNames(true))
+}
+
+// jsonBody is the request's JSON body, `{}` when it is empty.
+func jsonBody(r *request) ([]byte, error) {
 	body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, int64(r.app.Config.Limits.APIBodyMaxKiB)<<10))
 	if errors.As(err, new(*http.MaxBytesError)) {
-		return v, errTooLarge("The request body is too large.")
+		return nil, errTooLarge("The request body is too large.")
 	}
 	if err != nil {
-		return v, errInvalid("Invalid JSON body: %v", err)
+		return nil, errInvalid("Invalid JSON body: %v", err)
 	}
 	if len(body) == 0 {
 		body = []byte("{}")
 	}
 	if tooDeep(body) {
-		return v, errInvalid("Invalid JSON body: recursion limit exceeded.")
+		return nil, errInvalid("Invalid JSON body: recursion limit exceeded.")
 	}
-	if err := base.DecodeJSON(body, &v, json.RejectUnknownMembers(true)); err != nil {
-		return v, errInvalid("Invalid JSON body: %v", err)
+	return body, nil
+}
+
+func decodeBody(body []byte, v any, opts ...json.Options) error {
+	if err := base.DecodeJSON(body, v, append(opts, json.RejectUnknownMembers(true))...); err != nil {
+		return errInvalid("Invalid JSON body: %v", err)
 	}
-	return v, nil
+	return nil
 }
 
 // jsonDepthLimit is serde_json's recursion limit: a value nested this deep
@@ -470,7 +509,7 @@ func (a *App) routes() []Route {
 			if err != nil {
 				return nil, err
 			}
-			input, err := decode[NewComment](r)
+			input, err := decodeComment(r)
 			if err != nil {
 				return nil, err
 			}
@@ -601,7 +640,7 @@ func (a *App) routes() []Route {
 			return a.listComments(r.caller, r.path("repo"), r.path("number"), page)
 		})},
 		{"POST", "/repos/{repo}/tickets/{number}/comments", member, created(func(r *request) (*CommentView, error) {
-			input, err := decode[NewComment](r)
+			input, err := decodeComment(r)
 			if err != nil {
 				return nil, err
 			}
@@ -885,10 +924,53 @@ func (a *App) HandlerWith(extra []Route) http.Handler {
 		routes = append(routes, loopbackauth.Route{Method: r.Method, Path: r.Path, Auth: r.Auth, Handler: a.handler(r)})
 	}
 	loopbackauth.Handle(mux, APIPrefix, routes, func(_ loopbackauth.Route, h http.Handler) http.Handler { return h })
-	mux.Handle(APIPrefix+"/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		writeError(w, errNotFound("No such endpoint."))
-	}))
-	return a.replayIdempotent(mux)
+	// Routes match the raw path as axum's do: a path that is not written as a
+	// route is none, and a known path answers another method 405 with the
+	// methods it has.
+	routed := http.HandlerFunc(func(w http.ResponseWriter, hr *http.Request) {
+		raw := hr.URL.EscapedPath()
+		if _, pattern := mux.Handler(hr); writtenAs(pattern, raw) {
+			mux.ServeHTTP(w, hr)
+			return
+		}
+		var allow []string
+		for _, method := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"} {
+			probe := hr.Clone(hr.Context())
+			probe.Method = method
+			if _, pattern := mux.Handler(probe); writtenAs(pattern, raw) {
+				allow = append(allow, method)
+			}
+		}
+		switch {
+		case allow != nil:
+			w.Header().Set("Allow", strings.Join(allow, ","))
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		case raw == APIPrefix || strings.HasPrefix(raw, APIPrefix+"/"):
+			writeError(w, errNotFound("No such endpoint."))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	return a.replayIdempotent(routed)
+}
+
+// writtenAs is whether the raw path is written as the mux pattern's path: its
+// literal segments as they are, a value in each of the others.
+func writtenAs(pattern, raw string) bool {
+	_, path, found := strings.Cut(pattern, " ")
+	if !found {
+		path = pattern
+	}
+	want, got := strings.Split(path, "/"), strings.Split(raw, "/")
+	if pattern == "" || len(want) != len(got) {
+		return false
+	}
+	for i := range want {
+		if !strings.HasPrefix(want[i], "{") && want[i] != got[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // RouteInventory is every route of the API, with absolute paths.
