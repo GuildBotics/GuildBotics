@@ -1,6 +1,7 @@
 package branvil_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -54,7 +55,22 @@ func openAutolandPull(w *branviltest.World, branch string) string {
 
 func waitForGitHubPull(t *testing.T, w *branviltest.World, path string) {
 	t.Helper()
-	waitForLanding(t, func() bool { return w.OK(path, w.Mira).N("upstream", "number") != 0 })
+	events := w.Service.Events.Subscribe()
+	defer events.Cancel()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	id := path[strings.LastIndexByte(path, '/')+1:]
+	p := w.OK(path, w.Mira)
+	for p.N("upstream", "number") == 0 {
+		notice, ok := events.Next(ctx)
+		if !ok {
+			t.Fatalf("timed out waiting for GitHub publication of %s: %s", path, p)
+		}
+		change := notice.Change
+		if notice.Reset || change.Kind == "pull" && change.Path == branviltest.Repo && change.ID == id {
+			p = w.OK(path, w.Mira)
+		}
+	}
 }
 
 func setGitHubWebhook(w *branviltest.World, hook *httptest.Server) {
@@ -170,7 +186,6 @@ func TestGitHubAutolandNoticesUseCurrentDestination(t *testing.T) {
 }
 
 func TestGitHubAutolandRecordsMissingCredentialUntilManualRepair(t *testing.T) {
-	t.Parallel()
 	for _, change := range []bool{false, true} {
 		t.Run(fmt.Sprint(change), func(t *testing.T) {
 			w, gh := githubAutoland(t, nil)
@@ -215,7 +230,6 @@ func TestGitHubAutolandRecordsMissingCredentialUntilManualRepair(t *testing.T) {
 }
 
 func TestGitHubAutolandPublishesAllThreeReadyPulls(t *testing.T) {
-	t.Parallel()
 	w, gh := githubAutoland(t, nil)
 	var paths []string
 	for n := 1; n <= 3; n++ {
