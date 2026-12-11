@@ -43,7 +43,13 @@ func runFixture(t *testing.T, guest envtest.Guest) (*servertest.Fixture, string)
 func runFixtureGuest(t *testing.T, guest environment.Guest) (*servertest.Fixture, string) {
 	t.Helper()
 	pkg := must(filepath.Abs("../../../../guildbotics"))
-	f := servertest.New(t, servertest.Options{Guest: guest, Package: pkg})
+	return runFixtureIn(t, servertest.New(t, servertest.Options{Guest: guest, Package: pkg}), pkg)
+}
+
+// runFixtureIn is f with runFixture's workspace, its runs using the Python
+// package pkg.
+func runFixtureIn(t *testing.T, f *servertest.Fixture, pkg string) (*servertest.Fixture, string) {
+	t.Helper()
 	dir, identity := f.Workspace(), filepath.Join(f.Root, "identity")
 	recipe := must(environment.LoadRecipe(filepath.Join(pkg, "templates")))
 	files := map[string]string{
@@ -181,10 +187,10 @@ func TestARunThatFailsAnswersHowItEnded(t *testing.T) {
 		{"runtime", func(context.Context) (wire.CommandReplyJson, error) {
 			return wire.CommandReplyJson{}, &vm.Failure{Key: "intelligences.agent_environment.runtime.start_failed",
 				Params: []string{"memory_mib", "4096", "cpus", "2"}, Cause: errors.New("secret details"), Runtime: true}
-		}, http.StatusInternalServerError, `{"code":"internal_error","context":{"error_type":"AgentRuntimeError"},"message":"An unexpected app API error occurred."}`, "AgentRuntimeError"},
+		}, http.StatusInternalServerError, `{"code":"internal_error","context":{"error_type":"AgentRuntimeError"},"message":"` + base.T("ja", "app_api.errors.unexpected_error") + `"}`, "AgentRuntimeError"},
 		{"defect", func(context.Context) (wire.CommandReplyJson, error) {
 			return wire.CommandReplyJson{}, errors.New("secret details")
-		}, http.StatusInternalServerError, `{"code":"internal_error","context":{"error_type":"AgentRuntimeError"},"message":"An unexpected app API error occurred."}`, "AgentRuntimeError"},
+		}, http.StatusInternalServerError, `{"code":"internal_error","context":{"error_type":"AgentRuntimeError"},"message":"` + base.T("ja", "app_api.errors.unexpected_error") + `"}`, "AgentRuntimeError"},
 		{"environment", func(context.Context) (wire.CommandReplyJson, error) {
 			return wire.CommandReplyJson{}, &vm.Failure{Key: "app_api.errors.command_cancelled"}
 		}, http.StatusBadRequest, `{"code":"command_error","context":{"trace_id":"ID"},"message":"` + base.T("ja", "app_api.errors.command_cancelled") + `"}`, "CommandError"},
@@ -239,8 +245,8 @@ func TestARunThatFailsAnswersHowItEnded(t *testing.T) {
 
 // A run is refused before it starts: without credentials, for another
 // workspace than the one selected, while the workspace switches, while the
-// server stops, for what the client may not set, and for what this server
-// does not run.
+// server stops, for what the client may not set, and under an ID no
+// receipt of this server holds.
 func TestARunIsRefusedBeforeItStarts(t *testing.T) {
 	t.Parallel()
 	f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
@@ -260,17 +266,12 @@ func TestARunIsRefusedBeforeItStarts(t *testing.T) {
 	expect("set by the server", f.Call(t, "POST", runPath, map[string]any{"command": probe, "remote_copy": true}),
 		http.StatusUnprocessableEntity, "validation_error")
 	expect("no command", f.Call(t, "POST", runPath, map[string]any{"command": ""}), http.StatusUnprocessableEntity, "validation_error")
-	later := f.Call(t, "POST", runPath, map[string]any{"command": probe, "request_id": "r"})
-	expect("a receipt", later, http.StatusUnprocessableEntity, "validation_error")
-	if !strings.Contains(later.JSON(t)["message"].(string), "request_id") {
-		t.Errorf("a receipt: %s", later.Body)
-	}
+	expect("an ID of no receipt", f.Call(t, "POST", runPath, map[string]any{"command": probe, "request_id": "r"}),
+		http.StatusNotFound, "command_result_missing")
 	// Where it works is settled before its file is.
 	expect("a relative directory", f.Call(t, "POST", runPath, map[string]any{"command": "functions/missing", "cwd": "work"}),
 		http.StatusBadRequest, "command_cwd_not_absolute")
 	expect("an unknown command", f.Call(t, "POST", runPath, map[string]any{"command": "functions/missing"}), http.StatusBadRequest, "command_error")
-	expect("a command that writes", f.Call(t, "POST", runPath, map[string]any{"command": "ask"}),
-		http.StatusBadRequest, "command_error")
 	// A member's broken file is the person's to fix, named.
 	participation := filepath.Join(f.Workspace(), ".guildbotics", "config", "team", "members", member, "member.yml")
 	kept := must(os.ReadFile(participation))

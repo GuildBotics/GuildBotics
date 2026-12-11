@@ -105,3 +105,74 @@ func TestEveryInvalidImageValueCarriesItsSpecificDiagnostic(t *testing.T) {
 		}
 	}
 }
+
+// What the image's status and declaration say is rendered in each
+// language: the guidance names the command that loads the image, a file's
+// problem starts with its path, and no key or placeholder is left.
+func TestImageDiagnosticsAreRenderedInTheRequestedLanguage(t *testing.T) {
+	t.Parallel()
+	image := &config.BaseImage{Reference: "local/agent:1", Digests: map[string]string{"arm64": "sha256:" + strings.Repeat("a", 64)}}
+	command := "guildbotics environment load '/home/a user'\\''s'"
+	missing := CheckImage(image, "arm64", "", command)
+	sentences := []struct {
+		err      error
+		guidance bool
+		path     string
+	}{
+		{missing.Refusal, true, ""},
+		{CheckImage(image, "arm64", "sha256:"+strings.Repeat("b", 64), command).Warning, true, ""},
+		{CheckImage(image, "amd64", "sha256:bbbb", command).Warning, false, ""},
+	}
+	configDir, templates := t.TempDir(), t.TempDir()
+	path := filepath.Join(configDir, config.AgentEnvironmentPath)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{`{reference: "-bad-reference", digests: {arm64: "sha256:` + strings.Repeat("a", 64) + `"}}`,
+		`{reference: local/agent:1, digests: {arm64: bad-digest}}`, `{reference: local/agent:1, digests: {ARM: "sha256:` + strings.Repeat("a", 64) + `"}}`,
+		`{reference: local/agent:1, digests: {}}`, `[]`} {
+		if err := os.WriteFile(path, []byte("image: "+value+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := config.ReadBaseImage(configDir, templates)
+		problem, ok := errors.AsType[*config.DeclarationProblem](err)
+		if !ok {
+			t.Fatalf("%s: %v", value, err)
+		}
+		at := path
+		if value == `[]` {
+			at = ""
+		}
+		sentences = append(sentences, struct {
+			err      error
+			guidance bool
+			path     string
+		}{DeclarationFailure(problem), false, at})
+	}
+	for _, s := range sentences {
+		failure, ok := errors.AsType[*vm.Failure](s.err)
+		if !ok {
+			t.Fatalf("not a sentence: %v", s.err)
+		}
+		en, ja := failure.Text("en"), failure.Text("ja")
+		if en == ja {
+			t.Errorf("one sentence in both languages: %q", en)
+		}
+		for _, text := range []string{en, ja} {
+			if s.guidance && !strings.Contains(text, command) {
+				t.Errorf("no guidance: %q", text)
+			}
+			if s.path != "" && !strings.HasPrefix(text, s.path+": ") {
+				t.Errorf("no path: %q", text)
+			}
+			if strings.Contains(text, "%{") || strings.HasPrefix(text, "intelligences.") {
+				t.Errorf("unrendered: %q", text)
+			}
+		}
+	}
+	for _, language := range []string{"ja", "en"} {
+		if text := missing.Refusal.(*vm.Failure).Text(language); !strings.Contains(text, "local/agent:1") || !strings.Contains(text, "arm64") {
+			t.Errorf("%s: %q", language, text)
+		}
+	}
+}

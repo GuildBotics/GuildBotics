@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"path/filepath"
@@ -27,6 +28,44 @@ type Work struct {
 	InvalidLine                  bool
 	After                        func(context.Context, *Started, *Refusal) *Refusal
 	Before                       func(context.Context) error
+	// Label is what the trace and events call a run a screen starts for
+	// itself, such as the command editor's assistant: its trace carries
+	// only the attributes given. "" names the run by its command.
+	Label string
+	// PartOf is the work the run is part of, as its guest is told: its kind
+	// and identity; zero for the run's own.
+	PartOf [2]string
+	// Cwd is where the run works, made when missing; "" for the default.
+	Cwd string
+	// FailedStatus and FailedCode answer a failed command; zero for 400
+	// command_error.
+	FailedStatus int
+	FailedCode   string
+	// Result is the result the command must return; nil when none is read.
+	Result *ResultType
+	// RemoteCopy and Upload are a manual run's: it works in a copy of a
+	// client's directory, named as the client names it, and the copy sent.
+	RemoteCopy bool
+	Upload     *environment.WorktreeUpload
+	// Place is the manual slot the run holds, if any.
+	Place *Place
+}
+
+// ResultType is a result a command returns: its type's name, and whether a
+// value is one.
+type ResultType struct {
+	Name  string
+	Valid func(jsontext.Value) bool
+}
+
+// failed is a run that failed as a command, said in reason, as w answers
+// one.
+func (w Work) failed(reason string, context map[string]any) *Refusal {
+	refusal := commandError(reason, context)
+	if w.FailedCode != "" {
+		refusal.Status, refusal.Code = w.FailedStatus, w.FailedCode
+	}
+	return refusal
 }
 
 func (r *Runner) StartWork(s Setting, request protocol.RunRequest, language string, work Work) (*Started, *Refusal) {

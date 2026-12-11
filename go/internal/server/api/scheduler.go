@@ -21,6 +21,9 @@ func (a *API) commandSetting() commands.Setting {
 }
 
 func (a *API) announceRun(record map[string]any) {
+	if watch := a.watch.Load(); watch != nil {
+		(*watch)(record)
+	}
 	kind, _ := record["type"].(string)
 	if record["source"] == "manual" && strings.HasPrefix(kind, "command.") {
 		if app := a.memberService(a.Selected().Workspace).Branvil; app != nil {

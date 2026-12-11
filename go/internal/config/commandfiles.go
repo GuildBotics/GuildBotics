@@ -150,6 +150,16 @@ func (r CommandRoots) SelectedFile(id, language string) (string, bool) {
 	return path, true
 }
 
+// SharedCommand is the name the shared file path runs as, "" for none.
+func (r CommandRoots) SharedCommand(path, language string) string {
+	relative, err := relativeTo(path, r.shared())
+	if err != nil {
+		return ""
+	}
+	name, _ := logicalName(relative, language)
+	return name
+}
+
 // relativeTo is path's names under root, with '/'.
 func relativeTo(path, root string) (string, error) {
 	if !pathWithin(path, root) {

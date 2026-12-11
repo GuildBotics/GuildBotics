@@ -1,6 +1,14 @@
 package protocol
 
-import "encoding/json/jsontext"
+import (
+	"encoding/json/jsontext"
+	"time"
+)
+
+// HistoryTimeout is how long the server takes to complete the history of a
+// client's repository: the code host's calls and the wait for the member's
+// Git lock.
+const HistoryTimeout = 60 * time.Second
 
 // RunRequest is what a client sends to run a command (POST /commands/run).
 // The server reads it with unknown members refused: whether a run copies the

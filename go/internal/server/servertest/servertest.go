@@ -5,6 +5,7 @@ package servertest
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -20,6 +21,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/ops/commands"
@@ -94,6 +96,9 @@ type Options struct {
 	// start. Package is the Python package the runs use.
 	Guest   environment.Guest
 	Package string
+	// HoldAwake keeps the machine awake while a command runs; nothing by
+	// default.
+	HoldAwake func() func()
 }
 
 // HostLanguage and HostTimeZone are what the fixture's host tells a
@@ -146,6 +151,10 @@ func New(t *testing.T, opts Options) *Fixture {
 	if opts.NoWorkspace {
 		workspace = ""
 	}
+	holdAwake := opts.HoldAwake
+	if holdAwake == nil {
+		holdAwake = func() func() { return func() {} }
+	}
 	f.API = api.New(api.Options{
 		Auth: f.Auth, Data: data, IdentityRoot: filepath.Join(root, "identity"), MachineName: MachineName, UI: opts.UI,
 		InstanceID: "instance", Keychain: f.Keys, Workspace: workspace,
@@ -157,7 +166,7 @@ func New(t *testing.T, opts Options) *Fixture {
 				}
 				return opts.Guest, nil
 			},
-			HoldAwake: func() func() { return func() {} },
+			HoldAwake: holdAwake,
 			Package:   opts.Package, Home: filepath.Join(root, "home"),
 			HostLocale: func(context.Context) (string, string) { return HostLanguage, HostTimeZone },
 		},
@@ -259,4 +268,32 @@ func (f *Fixture) RunService(t *testing.T) map[string]any {
 		t.Fatalf("scheduler start: %d %s", started.Status, started.Body)
 	}
 	return started.JSON(t)
+}
+
+// AppToken is a token the owner consented to for the app client, as the
+// CLI of another machine holds it.
+func (f *Fixture) AppToken(t *testing.T, client string) string {
+	t.Helper()
+	verifier := strings.Repeat("v", 43)
+	sum := sha256.Sum256([]byte(verifier))
+	const redirect = "http://127.0.0.1:54321/callback"
+	to, ok := f.Auth.Authorize(auth.Authorization{Client: client, RedirectURI: redirect, State: "s", CodeChallenge: loopbackauth.B64(sum[:])})
+	if !ok {
+		t.Fatal("consent refused")
+	}
+	u, err := base.ParseURL(to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := ""
+	for _, pair := range u.QueryPairs() {
+		if pair[0] == "code" {
+			code = pair[1]
+		}
+	}
+	issued, ok, err := f.Auth.AppToken(auth.Exchange{Code: code, RedirectURI: redirect, CodeVerifier: verifier})
+	if err != nil || !ok {
+		t.Fatalf("app token: %v", err)
+	}
+	return issued.Token
 }

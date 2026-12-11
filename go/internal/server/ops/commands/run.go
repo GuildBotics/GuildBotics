@@ -5,10 +5,12 @@ package commands
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -93,10 +95,14 @@ type Refusal struct {
 	FailureCategory, RetryAt, RetryText string
 }
 
-// Ran is what a run that succeeded answers.
+// Ran is what a run that succeeded answers: its trace and output, its
+// result when its work reads one, and the changes it made to a client's
+// copy of its directory, if any.
 type Ran struct {
-	TraceID string
-	Output  string
+	TraceID         string
+	Output          string
+	Result          jsontext.Value
+	WorktreeChanges *string
 }
 
 // Started is a run whose member, file and working directory are settled,
@@ -116,6 +122,28 @@ type Started struct {
 	maskComplete bool
 	preparation  *Refusal
 	interrupted  <-chan struct{}
+	// label is what the trace and events call the run.
+	label string
+	// failedStatus and failedCode answer a failed command.
+	failedStatus int
+	failedCode   string
+	result       *ResultType
+	// defaultCwd: the run names no directory, and works in one of its own
+	// when it writes.
+	defaultCwd bool
+	// inputs are the uploads the run selected.
+	inputs []vm.Mount
+	// place is the manual slot the run holds, if any.
+	place *Place
+	// declaration is what a preflight answers instead of running.
+	declaration *Declaration
+}
+
+// Declaration is what a preflight tells of the run it would start: whether
+// its command only reads and the member it runs as.
+type Declaration struct {
+	ReadOnly bool
+	Person   string
 }
 
 func refused(status int, code string) *Refusal { return &Refusal{Status: status, Code: code} }
@@ -129,15 +157,25 @@ func commandError(reason string, context map[string]any) *Refusal {
 // logged, and the caller is told only its type.
 func Defect(log *slog.Logger, what error, errorType string) *Refusal {
 	log.Error("cannot run the command", "error", what.Error())
-	return &Refusal{Status: 500, Code: "internal_error", Reason: "An unexpected app API error occurred.",
+	return &Refusal{Status: 500, Code: "internal_error", Key: "app_api.errors.unexpected_error",
 		Context: map[string]any{"error_type": errorType}}
+}
+
+// Manual is how a person asked for a run, beside its request.
+type Manual struct {
+	// RemoteCopy: a CLI authorization asked, and the run works in a copy of
+	// the client's own directory, named as the client names it.
+	RemoteCopy bool
+	// Upload is the client's directory as data, which the run works in a
+	// copy of.
+	Upload *environment.WorktreeUpload
 }
 
 // Start settles what request runs in the setting, for a caller who reads
 // language: the request's own checks, the workspace, the member, the
 // command's file and access, and its working directory.
-func (r *Runner) Start(s Setting, request protocol.RunRequest, language string) (*Started, *Refusal) {
-	return r.start(s, request, language, Work{Source: "manual", Kind: "manual"})
+func (r *Runner) Start(s Setting, request protocol.RunRequest, language string, manual Manual) (*Started, *Refusal) {
+	return r.start(s, request, language, Work{Source: "manual", Kind: "manual", RemoteCopy: manual.RemoteCopy, Upload: manual.Upload})
 }
 
 // ValidateRequest checks the caller's fields before any work selection.
@@ -146,9 +184,6 @@ func ValidateRequest(s Setting, request protocol.RunRequest) *Refusal {
 		request.Upload != nil && (request.ClientCwd == nil || request.Preflight) ||
 		(request.ExpectedCommandFileID != nil) != (request.ExpectedCommandFileRevision != nil) {
 		return refused(422, "validation_error")
-	}
-	if field := laterField(request); field != "" {
-		return &Refusal{Status: 422, Code: "validation_error", Key: "app_api.errors.run_field_unsupported", Params: []string{"field", field}}
 	}
 	if request.ExpectedWorkspace != nil {
 		identity, found, err := workspace.ReadWorkspaceIdentity(s.Workspace)
@@ -171,16 +206,24 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 	if info, err := os.Stat(project); err != nil || !info.Mode().IsRegular() {
 		return nil, &Refusal{Status: 400, Code: "config_not_found", Context: map[string]any{"path": project}}
 	}
-	team, err := config.LoadTeam(configDir, s.IdentityRoot)
-	if err != nil {
-		// A broken file is the person's to fix.
-		if file, ok := errors.AsType[*config.FileError](err); ok {
-			return nil, &Refusal{Status: 400, Code: "member_config_invalid", Reason: file.Error(), Context: map[string]any{"path": file.Path}}
-		}
-		return nil, Defect(s.Log, err, "ValueError")
+	team, refusal := LoadTeam(s.Log, configDir, s.IdentityRoot)
+	if refusal != nil {
+		return nil, refusal
 	}
 	person, refusal := SelectPerson(team, request.Person)
 	if refusal != nil {
+		// A run refused for its member never started, but the screens are
+		// told.
+		if work.Source == "manual" {
+			label := work.Label
+			if label == "" {
+				label = request.Command
+			}
+			payload := map[string]any{"command": label, "code": refusal.Code}
+			maps.Copy(payload, refusal.Context)
+			execution.EventBus{Diagnostics: s.Recorder.Diagnostics(s.Workspace), Announce: s.Announce, Now: s.now}.
+				Publish("command.failed", payload, execution.Origin{})
+		}
 		return nil, refusal
 	}
 	if person.PersonType == "human" {
@@ -188,12 +231,39 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 	}
 	roots := config.CommandRoots{Config: configDir, Templates: filepath.Join(r.Package, "templates")}
 	path, unresolved := roots.Resolve(request.Command, team.Language, person.PersonID)
-	// Where the run works is settled once its member and file are known.
-	cwd := filepath.Join(s.Data, "run", "empty")
-	if request.Cwd != nil {
+	if request.ExpectedCommandFileID != nil {
+		if refusal := r.guard(s, roots, team, request, person.PersonID, language); refusal != nil {
+			return nil, refusal
+		}
+	}
+	// Where the run works is settled once its member and file are known; a
+	// directory of its own is made without following a link on the way.
+	var err error
+	cwd, defaultCwd := filepath.Join(s.Data, "run", "empty"), false
+	switch {
+	case work.Cwd != "":
+		dir, err := base.OpenHostDirectory(work.Cwd, true)
+		if err != nil {
+			return nil, Defect(s.Log, err, "OSError")
+		}
+		_ = dir.Close()
+		cwd = work.Cwd
+	case work.RemoteCopy && request.ClientCwd != nil:
+		cwd = *request.ClientCwd
+	case request.ClientCwd != nil || request.Preflight && request.Cwd != nil:
+		name := request.Cwd
+		if request.ClientCwd != nil {
+			name = request.ClientCwd
+		}
+		if cwd, err = base.NormalizePath(*name, ""); err != nil {
+			return nil, Defect(s.Log, err, "OSError")
+		}
+	case request.Cwd != nil:
 		if cwd, refusal = workingDirectory(*request.Cwd, r.Home, language); refusal != nil {
 			return nil, refusal
 		}
+	default:
+		defaultCwd = true
 	}
 	var access wire.CommandAccess
 	var preparation *Refusal
@@ -202,14 +272,24 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 		unresolved = err
 	}
 	if work.InvalidLine {
-		preparation = commandError(base.T(language, "cli.server.command_line_unreadable"), nil)
+		preparation = work.failed(base.T(language, "cli.server.command_line_unreadable"), nil)
 	} else if unresolved != nil {
-		preparation = commandError(unresolved.Error(), nil)
-	} else if work.Source == "manual" && work.Invocation == nil && !access.ReadOnly {
-		preparation = commandError(base.T(language, "app_api.errors.command_writes_unsupported", "command", request.Command), nil)
+		preparation = work.failed(unresolved.Error(), nil)
 	}
 	if preparation != nil && work.Source == "manual" {
 		return nil, preparation
+	}
+	if !work.RemoteCopy && (request.Preflight || request.ClientCwd != nil) {
+		if refusal := r.clientName(s, cwd, person.PersonID, access.ReadOnly); refusal != nil {
+			return nil, refusal
+		}
+	}
+	if request.Preflight {
+		return &Started{declaration: &Declaration{ReadOnly: access.ReadOnly, Person: person.PersonID}}, nil
+	}
+	inputs, err := InputsOf(s.Data).Mounts(request.InputIDs)
+	if err != nil {
+		return nil, refused(400, "command_input_file_invalid")
 	}
 	trace := observability.OpenTrace(s.Recorder.Diagnostics(s.Workspace), work.Source)
 	if work.RunID != "" {
@@ -218,7 +298,12 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 			return nil, Defect(s.Log, err, "RuntimeError")
 		}
 	}
-	trace = trace.Announced(s.Announce).Attribute("run.entry", "command").Attribute("server.instance_id", s.InstanceID)
+	trace = trace.Announced(s.Announce)
+	label := work.Label
+	if label == "" {
+		label = request.Command
+		trace = trace.Attribute("run.entry", "command").Attribute("server.instance_id", s.InstanceID)
+	}
 	for key, value := range work.Attributes {
 		trace = trace.Attribute(key, value)
 	}
@@ -226,6 +311,10 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 	identity := work.Subject
 	if identity == "" {
 		identity = traceID
+	}
+	kind := work.Kind
+	if work.PartOf != ([2]string{}) {
+		kind, identity = work.PartOf[0], work.PartOf[1]
 	}
 	mode := observability.Autonomous
 	if work.Source == "manual" {
@@ -245,6 +334,8 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 
 	return &Started{
 		runner: r, setting: s, language: language, roots: roots, repair: work.Repair, before: work.Before, after: work.After, preparation: preparation, interrupted: work.Interrupted,
+		label: label, failedStatus: work.FailedStatus, failedCode: work.FailedCode, result: work.Result,
+		defaultCwd: defaultCwd, inputs: inputs, place: work.Place,
 		record: observability.RunRecord{SchemaVersion: base.SharedRecordSchemaVersion, RunID: traceID, WorkKind: work.Kind,
 			WorkIdentity: work.Identity, ExecutionMode: mode, MemberID: person.PersonID, DeviceID: device.DeviceID, Source: work.Source,
 			Attributes: work.Attributes, StartedAt: base.FormatRFC3339(s.now()), Status: observability.Running},
@@ -253,7 +344,9 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 			Workspace: s.Workspace, Name: request.Command, Path: path,
 			Args: request.Args, Cwd: cwd, Pipe: request.Message, Access: access,
 			PersonID: person.PersonID, RunID: traceID, TraceID: traceID,
-			WorkKind: work.Kind, WorkIdentity: identity, Invocation: work.Invocation,
+			WorkKind: kind, WorkIdentity: identity, Invocation: work.Invocation, WantsResult: work.Result != nil,
+			ClientCopy: request.ClientCwd != nil, RemoteCopy: work.RemoteCopy, Upload: work.Upload,
+			Returned: new(environment.WorktreeReturned),
 		},
 		trace: trace,
 	}, nil
@@ -263,6 +356,11 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 // end recorded in its trace.
 func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 	c := s.command
+	if s.place != nil {
+		// The place is the run's, not the request's: it is let go once the
+		// run has settled.
+		defer s.place.Release()
+	}
 	mask, maskErr := s.recordingMasks(false)
 	s.mask, s.maskComplete = mask, maskErr == nil
 	var ran Ran
@@ -276,6 +374,9 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 		Redactor: s.mask, Exclusive: c.Invocation != nil && c.Invocation.Work != nil || !c.Access.ReadOnly,
 		Now: s.setting.now, Log: s.setting.Log,
 	}, func(ctx context.Context) observability.RunState {
+		if s.place != nil {
+			s.place.Hold(c.TraceID, c.RunID)
+		}
 		ran, refusal = s.runTraced(ctx)
 		if refusal != nil && ctx.Err() == nil && s.Interrupted() {
 			refusal = refused(503, "execution_interrupted")
@@ -284,7 +385,7 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 			refusal = s.after(ctx, s, refusal)
 		}
 		switch {
-		case ctx.Err() != nil:
+		case ctx.Err() != nil, s.place != nil && s.place.Cancellation().IsCancelled():
 			return observability.Cancelled
 		case refusal == nil:
 			return observability.Succeeded
@@ -321,7 +422,8 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 	c := s.command
 	var answer *Refusal
 	var output string
-	_, _ = observability.RunCommand(ctx, s.trace, c.Name, c.PersonID, func(ctx context.Context) (struct{}, error) {
+	var result jsontext.Value
+	_, _ = observability.RunCommand(ctx, s.trace, s.label, c.PersonID, func(ctx context.Context) (struct{}, error) {
 		if s.preparation != nil {
 			answer = s.preparation
 			return struct{}{}, &failed{errorType: "CommandError"}
@@ -336,9 +438,22 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 				return struct{}{}, err
 			}
 		}
-		reply, err := s.run(ctx)
+		type outcome struct {
+			reply wire.CommandReplyJson
+			err   error
+		}
+		ended, finished := environment.UntilFinished(ctx, s.cancellation(), func(ctx context.Context) outcome {
+			reply, err := s.run(ctx)
+			return outcome{reply, err}
+		})
+		reply, err := ended.reply, ended.err
 		traced := map[string]any{"trace_id": c.TraceID}
 		switch {
+		case !finished:
+			// The person who asked for the run cancelled it.
+			message := base.T(s.language, "app_api.errors.command_cancelled_by_user")
+			answer = &Refusal{Status: 503, Code: "command_cancelled", Key: "app_api.errors.command_cancelled_by_user", Context: traced}
+			return struct{}{}, &failed{errorType: "CancelledError", code: "cancelled", message: &message}
 		case ctx.Err() != nil:
 			answer = &Refusal{Status: 503, Code: "command_cancelled", Context: traced}
 			return struct{}{}, ctx.Err()
@@ -350,7 +465,7 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 				message, told = failure.Error(), true
 			}
 			if told {
-				answer = commandError(message, traced)
+				answer = s.failed(message, traced)
 				masked := s.mask.Text(message)
 				return struct{}{}, &failed{errorType: "CommandError", message: &masked}
 			}
@@ -358,11 +473,11 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 			answer = Defect(s.setting.Log, err, "AgentRuntimeError")
 			return struct{}{}, &failed{errorType: "AgentRuntimeError"}
 		}
-		s.trace.CommandOutput(c.Name, c.PersonID, s.mask.Local(reply.TextOutput).(string))
+		s.trace.CommandOutput(s.label, c.PersonID, s.mask.Local(reply.TextOutput).(string))
 		if reply.Failure != nil {
 			ended, told := failedInEnvironment(*reply.Failure)
 			if told {
-				answer = commandError(reply.Failure.Message, traced)
+				answer = s.failed(reply.Failure.Message, traced)
 			} else {
 				answer = Defect(s.setting.Log, fmt.Errorf("%s: %s", reply.Failure.Type, s.mask.Text(reply.Failure.Message)), ended.errorType)
 			}
@@ -387,13 +502,63 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 			}
 			return struct{}{}, ended
 		}
-		output = reply.TextOutput
+		if s.result != nil && !s.result.Valid(reply.Result) {
+			message := base.T(s.language, "app_api.errors.command_result_invalid", "command", c.Name, "kind", s.result.Name)
+			answer = s.failed(message, traced)
+			return struct{}{}, &failed{errorType: "CommandError", message: &message}
+		}
+		output, result = reply.TextOutput, reply.Result
 		return struct{}{}, nil
 	})
 	if answer != nil {
 		return Ran{}, answer
 	}
-	return Ran{TraceID: c.TraceID, Output: output}, nil
+	ran := Ran{TraceID: c.TraceID, Output: output, Result: result}
+	if changes, ok := c.Returned.Get(); ok {
+		text := base.UTF8Lossy(changes)
+		ran.WorktreeChanges = &text
+	}
+	return ran, nil
+}
+
+// failed is a run that failed as a command, said in reason, as its work
+// answers one.
+func (s *Started) failed(reason string, context map[string]any) *Refusal {
+	return Work{FailedStatus: s.failedStatus, FailedCode: s.failedCode}.failed(reason, context)
+}
+
+// cancellation is the cancellation of the person who asked for the run,
+// nil when none may cancel it.
+func (s *Started) cancellation() *environment.RunCancellation {
+	if s.place == nil {
+		return nil
+	}
+	return s.place.Cancellation()
+}
+
+// Preflight is what a preflight answers instead of running, if the run is
+// one.
+func (s *Started) Preflight() (*Declaration, bool) { return s.declaration, s.declaration != nil }
+
+// Claim takes the manual slot for a run that writes: the run holds it
+// until it has settled. receipt and consent are what the run was asked with.
+func (s *Started) Claim(slot *Slot, receipt *string, consent string) *Refusal {
+	if s.command.Access.ReadOnly || s.place != nil {
+		return nil
+	}
+	place, refusal := slot.Take(receipt, consent)
+	s.place = place
+	return refusal
+}
+
+// Place is the manual slot the run holds, if any.
+func (s *Started) Place() *Place { return s.place }
+
+// Release lets go of the manual slot of a run that will not run.
+func (s *Started) Release() {
+	if s.place != nil {
+		s.place.Release()
+	}
 }
 
 // commandFailure is a failure to prepare the command's run that the person
@@ -436,10 +601,7 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	if err != nil {
 		return wire.CommandReplyJson{}, commandFailure{originalConfigError(copied, err)}
 	}
-	if !c.Access.ReadOnly && s.record.Source == "manual" && c.Invocation == nil {
-		return wire.CommandReplyJson{}, commandFailure{errors.New(base.T(s.language, "app_api.errors.command_writes_unsupported", "command", c.Name))}
-	}
-	if !c.Access.ReadOnly {
+	if s.defaultCwd && !c.Access.ReadOnly {
 		files, err := environment.PrepareRunFiles(s.setting.Data, c.RunID)
 		if err != nil {
 			return wire.CommandReplyJson{}, commandFailure{err}
@@ -465,13 +627,14 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 		return wire.CommandReplyJson{}, commandFailure{err}
 	}
 	defer closeSession()
+	session.Mounts = append(session.Mounts, s.inputs...)
 	if r.HostLocale != nil {
 		c.Language, c.TimeZone = r.HostLocale(ctx)
 	}
 	c.Stop = vm.Stop{Cancelled: ctx.Done(), Interrupted: s.interrupted}
 	return environment.Run(ctx, guest, device, c, session, func(warning error) {
 		s.setting.Log.Warn(environment.Spoken(warning, s.language))
-	}, nil)
+	}, s.cancellation())
 }
 
 // failedInEnvironment is a command's failure as the guest entry said: its
@@ -535,29 +698,6 @@ func workingDirectory(cwd, home, language string) (string, *Refusal) {
 		return "", commandError(err.Error(), nil)
 	}
 	return normalized, nil
-}
-
-// laterField is the first member of request that asks for what this server
-// does not do yet, or "".
-func laterField(request protocol.RunRequest) string {
-	for _, field := range []struct {
-		name string
-		set  bool
-	}{
-		{"preflight", request.Preflight},
-		{"remotes", len(request.Remotes) > 0},
-		{"client_cwd", request.ClientCwd != nil},
-		{"upload", request.Upload != nil},
-		{"input_ids", len(request.InputIDs) > 0},
-		{"request_id", request.RequestID != nil},
-		{"expected_command_file_id", request.ExpectedCommandFileID != nil},
-		{"expected_command_file_revision", request.ExpectedCommandFileRevision != nil},
-	} {
-		if field.set {
-			return field.name
-		}
-	}
-	return ""
 }
 
 // resolvedGuest is what the guest is told of its member and the

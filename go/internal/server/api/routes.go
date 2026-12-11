@@ -6,6 +6,7 @@ import (
 
 	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/ops/commands"
 )
 
 // Prefix is where the API's routes are.
@@ -48,6 +49,20 @@ func (a *API) routes() []route {
 		{Route: loopbackauth.Route{Method: "POST", Path: "/session/links", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.entryLink)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/commands/run", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.runCommand)},
 			stopping: true, limit: 32 << 20},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/commands/options", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.commandOptions)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/commands/routine-options", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.routineOptions)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/commands/author", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.authorCommand)}, stopping: true},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/commands/files", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.commandFiles)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/commands/files/{id}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.commandFile)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/commands/files/{id}/execution-status", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.executionStatus)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/commands/files", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.createCommandFile)}, limit: fileRequestLimit},
+		{Route: loopbackauth.Route{Method: "PUT", Path: "/commands/files/{id}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.updateCommandFile)}, limit: fileRequestLimit},
+		{Route: loopbackauth.Route{Method: "DELETE", Path: "/commands/files/{id}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.deleteCommandFile)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/commands/author/apply", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.applyCommandChanges)}, limit: 10 * fileRequestLimit},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/commands/runs/{id}", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.runResult)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/commands/runs/{id}/cancel", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.cancelRun)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/commands/input-files", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.uploadInput)},
+			limit: commands.InputFileRequestLimit},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/config/intelligences", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.readIntelligence)}},
 		{Route: loopbackauth.Route{Method: "PUT", Path: "/config/intelligences", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.saveIntelligence)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/intelligences/model-providers", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.providers)}},

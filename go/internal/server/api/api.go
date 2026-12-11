@@ -92,8 +92,14 @@ type API struct {
 	selection              atomic.Pointer[Selected]
 	codeHostHandler        atomic.Pointer[http.Handler]
 	switching              sync.RWMutex
-	Shutdown               *Shutdown
-	Work                   *Work
+	// manual is the place of the one manual run that writes.
+	manual commands.Slot
+	// receipts are the runs clients asked for under IDs of their own.
+	receipts commands.Receipts
+	// watch, when set, is told of every event a run announces, in order.
+	watch    atomic.Pointer[func(map[string]any)]
+	Shutdown *Shutdown
+	Work     *Work
 }
 
 // New is the API of opts.
