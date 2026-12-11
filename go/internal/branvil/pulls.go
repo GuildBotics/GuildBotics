@@ -65,7 +65,7 @@ type PullView struct {
 	ClosedAt     *string        `json:"closed_at"`
 	MergedAt     *string        `json:"merged_at"`
 	MergeSHA     *string        `json:"merge_sha"`
-	Upstream     *publishedView `json:"upstream"`
+	Upstream     *PublishedView `json:"upstream"`
 	Revision     uint64         `json:"revision"`
 	Landing      *landingView   `json:"landing"`
 }

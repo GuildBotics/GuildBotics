@@ -88,7 +88,10 @@ func (s *Service) Status(t Tool) Status {
 // lang: it is not provisioned, or its login is missing or unreadable; ""
 // when it can. A past turn's failed authentication only guides.
 func (s *Service) Refusal(t Tool, lang string) string {
-	status := s.Status(t)
+	return s.refusal(t, s.Status(t), lang)
+}
+
+func (s *Service) refusal(t Tool, status Status, lang string) string {
 	reason := ""
 	switch {
 	case !status.Provisioned:
@@ -101,6 +104,17 @@ func (s *Service) Refusal(t Tool, lang string) string {
 		return ""
 	}
 	return s.problem(t, lang, reason).Error()
+}
+
+// DisplayProblem includes a previous authentication failure without blocking a retry.
+func (s *Service) DisplayProblem(t Tool, status Status, lang string) string {
+	if reason := s.refusal(t, status, lang); reason != "" {
+		return reason
+	}
+	if status.AuthenticationFailed {
+		return s.problem(t, lang, "authentication_failed").Error()
+	}
+	return ""
 }
 
 // Outcome updates the device-local refusal marker for the provisioned tool.

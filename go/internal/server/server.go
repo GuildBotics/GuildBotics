@@ -28,6 +28,7 @@ const embeddedCloseTimeout = 5 * time.Second
 
 // Options are what a server starts from, as its entry reads them.
 type Options struct {
+	DiagnosticLog string
 	// Data is the machine's own records: <machine root>/data.
 	Data string
 	// IdentityRoot is the root of the members' identities.
@@ -167,6 +168,7 @@ func start(opts Options, lock *base.FileLock) (*Server, error) {
 		Commands:         opts.Commands,
 		Environment:      opts.Environment,
 		Logger:           opts.Logger,
+		DiagnosticLog:    opts.DiagnosticLog,
 		Now:              opts.Now,
 		MemberLocalTime:  opts.MemberLocalTime,
 		AttemptLimit:     opts.AttemptLimit,
@@ -183,6 +185,9 @@ func instanceID() string {
 	rand.Read(b)
 	return hex.EncodeToString(b)
 }
+
+// Logger is the process logger while the Hub is running.
+func (s *Server) Logger() *slog.Logger { return s.api.Logger() }
 
 // BaseURL is the server's own URL.
 func (s *Server) BaseURL() string { return "http://" + s.listener.Addr().String() }
@@ -201,9 +206,10 @@ func (s *Server) Serve() (*Held, error) {
 	// itself, without the Host check and the security headers.
 	network := &http.Server{
 		Handler: s.api.Handler(), DisableGeneralOptionsHandler: true,
-		ErrorLog: slog.NewLogLogger(s.opts.Logger.Handler(), slog.LevelWarn),
+		ErrorLog: slog.NewLogLogger(s.api.Logger().Handler(), slog.LevelWarn),
 	}
 	served := make(chan error, 1)
+	s.api.StartSystemSession()
 	go func() { served <- network.Serve(s.listener) }()
 	startup, abortStartup := s.prepare()
 	if startup == nil {
@@ -213,6 +219,11 @@ func (s *Server) Serve() (*Held, error) {
 	// asked for.
 	upkeep, stopUpkeep := context.WithCancel(context.Background())
 	upkept := make(chan struct{})
+	maintained := make(chan struct{})
+	go func() {
+		defer close(maintained)
+		s.api.MaintainDiagnostics(upkeep)
+	}()
 	go func() {
 		defer close(upkept)
 		if s.opts.Environment != nil {
@@ -249,6 +260,7 @@ func (s *Server) Serve() (*Held, error) {
 	shutdown.Request(false)
 	stopUpkeep()
 	<-upkept
+	<-maintained
 	if startup != nil {
 		// A preparation that finished keeps its code host for the drain.
 		abortStartup()
@@ -259,6 +271,7 @@ func (s *Server) Serve() (*Held, error) {
 	s.api.StopService(false, shutdown.Interrupting())
 	work.Close()
 	work.Wait()
+	s.api.FinishSystemSession()
 	if s.opts.Commands != nil && s.opts.Commands.Drain != nil {
 		s.opts.Commands.Drain(context.Background())
 	}
@@ -322,7 +335,7 @@ func (s *Server) prepare() (<-chan prepared, func()) {
 		}
 		if err == nil {
 			s.api.AttachCodeHost(embedded)
-			s.opts.Logger.Info("Code host ready on the shared listener")
+			s.api.Logger().Info("Code host ready on the shared listener")
 		}
 		result <- prepared{embedded, err}
 	}()

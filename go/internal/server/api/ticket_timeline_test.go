@@ -1,0 +1,282 @@
+package api_test
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/envtest"
+	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/server/servertest"
+	"guildbotics/go/internal/wire"
+)
+
+func TestTicketTimelineJoinsRunsReviewsAndCIThroughBranvil(t *testing.T) {
+	world := branviltest.NewWorld(t, nil)
+	now := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
+	f := newSetupFixture(t, servertest.Options{Now: func() time.Time { return now }})
+	f.init(t, nil)
+	for _, person := range []string{"mira", "rowan"} {
+		f.add(t, agentSetup(person))
+	}
+	readPath := "/ticket-timeline"
+	wantConfigCode(t, f.result(t, "GET", readPath, nil, 503), "branvil_stopped")
+	f.API.AttachCodeHost(schedulerBranvil{world.Service})
+	if err := world.Service.App.RegisterExecutionRoot(f.Workspace(), "acme"); err != nil {
+		t.Fatal(err)
+	}
+	ticket := func(title, lane string) string {
+		return world.Want(201, "POST", world.RepoPath()+"/tickets", world.Owner, map[string]any{
+			"title": title, "lane": lane, "assignee": "mira",
+		}).S("url")
+	}
+	first, ciOnly, unstarted := ticket("Timeline", "in_progress"), ticket("CI only", "in_progress"), ticket("Only touched", "ready")
+	runner := branviltest.NewRunner(world, "runner1")
+	world.PushChange("ticket/1", ".guildbotics-ci.toml", branviltest.Pipeline("test"))
+	links := []map[string]any{{"url": first, "closes": true}, {"url": ciOnly, "closes": false}, {"url": unstarted, "closes": false}}
+	pull := world.OpenPull("ticket/1", links)
+	review := world.Want(201, "POST", world.PullPath(1)+"/reviews", world.Rowan, map[string]any{
+		"verdict": "approve", "body": "checked", "commit": pull.S("head_sha"),
+	})
+	job := runner.ClaimHead(pull.S("head_sha"))
+	if code, result := runner.Finish(job, "failure"); code != 200 {
+		t.Fatalf("%d %v", code, result)
+	}
+	second := world.PushChange("ticket/1", "next.txt", "second head\n")
+	started := now.Add(-30 * time.Minute).Format(time.RFC3339Nano)
+	paused := now.Add(-20 * time.Minute).Format(time.RFC3339Nano)
+	resumed := now.Add(-10 * time.Minute).Format(time.RFC3339Nano)
+	finished := now.Format(time.RFC3339Nano)
+	runs := observability.OpenRunStore(f.Workspace())
+	writes := base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace())
+	if err := writes.Transaction(func(w *base.Writer) error {
+		for _, example := range [][4]string{{"author-run", "mira", pull.S("url"), "pull_request"}, {"review-run", "rowan", pull.S("url"), "pull_request"}} {
+			record, err := runs.Start(w, observability.RunRecord{RunID: example[0], WorkKind: example[3], ExecutionMode: observability.Autonomous,
+				MemberID: example[1], DeviceID: "fixture", Source: "routine", StartedAt: started, Status: observability.Running,
+				Attributes: map[string]string{"target.url": example[2], "target.kind": example[3], "target.label": "1", "target.title": example[0]},
+			}, observability.Redactor{})
+			if err != nil {
+				return err
+			}
+			if record.RunID == "author-run" {
+				if _, err := runs.Finish(w, record.RunID, observability.RunFinish{State: observability.Deferred, Now: paused}, observability.Redactor{}); err != nil {
+					return err
+				}
+				record.StartedAt = resumed
+				if _, err := runs.Start(w, record, observability.Redactor{}); err != nil {
+					return err
+				}
+			}
+			if record.RunID == "review-run" {
+				_, err = runs.Finish(w, record.RunID, observability.RunFinish{State: observability.Succeeded, Now: finished}, observability.Redactor{})
+				if err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	query := url.Values{"start": {now.Add(-time.Hour).Format(time.RFC3339Nano)}, "end": {now.Add(time.Hour).Format(time.RFC3339Nano)}}.Encode()
+	answer := f.result(t, "GET", readPath+"?"+query, nil, 200)
+	rows := diagnosticRows(t, answer["tickets"])
+	if len(rows) != 2 {
+		t.Fatalf("tickets %v", rows)
+	}
+	for _, target := range []string{first, ciOnly} {
+		row := diagnosticRow(t, rows, "url", target)
+		pr := diagnosticRow(t, row["pulls"], "url", pull.S("url"))
+		attempts := diagnosticRows(t, diagnosticRow(t, pr["jobs"], "name", "test")["attempts"])
+		if pr["person_id"] != "mira" || len(attempts) != 2 ||
+			diagnosticRow(t, attempts, "sha", pull.S("head_sha"))["runner"] != "runner1" {
+			t.Fatalf("pull with CI %v", pr)
+		}
+		queued := diagnosticRow(t, attempts, "sha", second)
+		if queued["created_at"] == nil || queued["started_at"] != nil {
+			t.Fatalf("pull with CI %v", pr)
+		}
+		if event := diagnosticRow(t, row["events"], "kind", "review"); event["verdict"] != "approve" || event["person_id"] != "rowan" || !strings.Contains(event["url"].(string), review.S("id")) {
+			t.Fatal(event)
+		}
+		if target == first {
+			work := diagnosticRows(t, pr["work"])
+			if len(work) != 2 {
+				t.Fatal(work)
+			}
+			before, after := diagnosticFields(t, work[0]), diagnosticFields(t, work[1])
+			if !must(time.Parse(time.RFC3339Nano, before["ended_at"].(string))).Equal(must(time.Parse(time.RFC3339Nano, paused))) ||
+				!must(time.Parse(time.RFC3339Nano, after["started_at"].(string))).Equal(must(time.Parse(time.RFC3339Nano, resumed))) ||
+				before["outcome"] != "deferred" || before["running"] == true || after["running"] != true ||
+				before["trace_id"] != "author-run" || after["trace_id"] != "author-run" || after["title"] != "author-run" {
+				t.Fatal(work)
+			}
+			diagnosticRow(t, pr["reviews"], "trace_id", "review-run")
+		}
+	}
+	pastEnd := must(time.Parse(time.RFC3339Nano, paused)).Add(time.Microsecond)
+	pastQuery := url.Values{"start": {now.Add(-2 * time.Hour).Format(time.RFC3339Nano)}, "end": {pastEnd.Format(time.RFC3339Nano)}}.Encode()
+	past := diagnosticRow(t, f.result(t, "GET", readPath+"?"+pastQuery, nil, 200)["tickets"], "url", first)
+	current := diagnosticRow(t, rows, "url", first)
+	if pastPull, currentPull := diagnosticRow(t, past["pulls"], "url", pull.S("url")), diagnosticRow(t, current["pulls"], "url", pull.S("url")); !reflect.DeepEqual(pastPull["work"], currentPull["work"]) {
+		t.Fatal("historical window changed the wait", pastPull["work"], currentPull["work"])
+	}
+
+	wantConfigCode(t, f.result(t, "GET", readPath+"?start=2026-12-02&end=2026-12-01", nil, 400), "invalid_ticket_timeline_range")
+}
+
+func TestWorkspaceHubAndCommandChangesShareSSEWithoutReplay(t *testing.T) {
+	world := branviltest.NewWorld(t, nil)
+	f := newSetupFixture(t, servertest.Options{Guest: envtest.Guest(func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+		return wire.CommandReplyJson{TextOutput: "private result"}, nil
+	})})
+	f.init(t, nil)
+	f.add(t, agentSetup("mira"))
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	runFixtureIn(t, f.Fixture, pkg)
+	f.API.AttachCodeHost(schedulerBranvil{world.Service})
+	f.result(t, "POST", "/hub-status", map[string]any{"clear": true}, 200)
+	endpoint := world.URL + "/api/v1/events"
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	request := func() *http.Request {
+		return must(http.NewRequestWithContext(ctx, "GET", endpoint, nil))
+	}
+	res, err := http.DefaultClient.Do(request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != 401 {
+		t.Fatal(res.StatusCode)
+	}
+	authorized := request()
+	authorized.Header.Set("Authorization", "Bearer "+world.Owner)
+	res, err = http.DefaultClient.Do(authorized)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatal(res.Status)
+	}
+	// Switch away and back, then publish one device phase and one command.
+	other := filepath.Join(f.Root, "other")
+	replaceFixtureFile(t, filepath.Join(other, ".guildbotics", "config", "team", "project.yml"), "language: en\n")
+	f.result(t, "POST", "/workspace", map[string]any{"workspace_dir": other}, 200)
+	f.result(t, "POST", "/workspace", map[string]any{"workspace_dir": f.Workspace()}, 200)
+	f.result(t, "POST", "/hub-status", map[string]any{"clear": true}, 200)
+	run := f.result(t, "POST", "/commands/run", map[string]any{"command": probe, "person": member}, 200)
+	if run["output"] != "private result" {
+		t.Fatal(run)
+	}
+	var got []string
+	reader := bufio.NewScanner(res.Body)
+	for len(got) < 5 && reader.Scan() {
+		if data, ok := strings.CutPrefix(reader.Text(), "data: "); ok {
+			var change struct {
+				Kind, Path, ID string
+				Actor          any
+			}
+			if err := json.Unmarshal([]byte(data), &change); err != nil || change.ID != "" || change.Actor != nil || strings.Contains(data, "private result") {
+				t.Fatalf("change %s: %v", data, err)
+			}
+			got = append(got, fmt.Sprintf("%s:%s", change.Kind, change.Path))
+		}
+	}
+	want := []string{"workspace.changed:workspace", "workspace.changed:workspace", "hub_status_changed:hub", "command:commands", "command:commands"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("notices %v, want %v (%v)", got, want, reader.Err())
+	}
+	world.Service.Events.Close()
+	for reader.Scan() {
+		if strings.HasPrefix(reader.Text(), "data: ") {
+			t.Fatalf("extra SSE frame %s", reader.Text())
+		}
+	}
+	if err := reader.Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTicketTimelineShowsUpstreamChecksAndTheActualMergeWait(t *testing.T) {
+	gh := branviltest.NewGitHub(t)
+	world := branviltest.NewWorld(t, func(data string) {
+		gh.Configure(data)
+		file := branvil.Layout(data).ConfigFile()
+		replaceFixtureFile(t, file, strings.Replace(string(fileBytes(t, file)), "[upstream]", "[upstream]\nchecks_registration_secs=0", 1))
+	})
+	gh.Seed(world)
+	for _, account := range [][3]string{{"alice", "fixture-reader", "alice-gh"}, {"mira", "fixture-writer", "mira-bot"}} {
+		gh.Account(account[1], account[2])
+		world.Want(200, "PUT", "/members/"+account[0]+"/accounts/github", world.Owner, map[string]string{"token": account[1]})
+	}
+	world.Want(200, "PUT", world.RepoPath()+"/upstream", world.Owner, map[string]any{"provider": "github", "repository": branviltest.GitHubRepo})
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, nil)
+	f.API.AttachCodeHost(schedulerBranvil{world.Service})
+	if err := world.Service.App.RegisterExecutionRoot(f.Workspace(), "acme"); err != nil {
+		t.Fatal(err)
+	}
+	ticket := world.Want(201, "POST", world.RepoPath()+"/tickets", world.Owner, map[string]any{"title": "GitHub timeline", "lane": "in_progress"}).S("url")
+	head := world.PushChange("feat", "work.txt", "changed\n")
+	pull := world.OpenPull("feat", []map[string]any{{"url": ticket}})
+	world.Want(200, "POST", world.PullPath(1)+"/publish", world.Owner, map[string]any{"expected_head": head, "expected_base": pull.S("base_sha")})
+	published := must(time.Parse(time.RFC3339Nano, world.OK(world.PullPath(1), world.Owner).S("upstream", "published_at")))
+	at := func(minute int) string {
+		return published.Add(time.Duration(minute) * time.Minute).UTC().Format(time.RFC3339)
+	}
+	check := func(id int, result string, start, end int) map[string]any {
+		return map[string]any{"id": id, "name": "clippy-macos", "status": "completed", "conclusion": result, "started_at": at(start), "completed_at": at(end)}
+	}
+	refresh := func() { world.Want(200, "POST", world.RepoPath()+"/upstream/refresh", world.Mira, nil) }
+	read := func() map[string]any {
+		q := url.Values{"start": {at(0)}, "end": {at(30)}}.Encode()
+		body := f.result(t, "GET", "/ticket-timeline?"+q, nil, 200)
+		row := diagnosticRow(t, body["tickets"], "url", ticket)
+		return diagnosticFields(t, diagnosticRow(t, row["pulls"], "url", pull.S("url"))["upstream"])
+	}
+	failed := check(1, "failure", 1, 2)
+	passed := check(2, "success", 4, 9)
+	checkPath := "/repos/octo/demo/commits/" + head + "/check-runs?"
+	gh.Checks(checkPath, []any{failed})
+	refresh()
+	row := read()
+	if row["host"] != "GitHub" || row["merge_wait"] != nil || len(diagnosticRows(t, row["checks"])) != 1 {
+		t.Fatal(row)
+	}
+	gh.Checks(checkPath, []any{passed})
+	gh.Checks(checkPath+"all", []any{failed, passed})
+	refresh()
+	row = read()
+	wait := diagnosticFields(t, row["merge_wait"])
+	if strings.ReplaceAll(wait["started_at"].(string), "+00:00", "Z") != at(9) || wait["ended_at"] != nil {
+		t.Fatal(wait)
+	}
+	merged := gh.RepoGit("commit-tree", gh.RepoGit("rev-parse", head+"^{tree}"), "-p", "refs/heads/main", "-m", "merged")
+	gh.SetPull("merged", true)
+	gh.SetPull("state", "closed")
+	gh.SetPull("merged_at", at(21))
+	gh.SetPull("merge_commit_sha", merged)
+	gh.RepoGit("update-ref", "refs/heads/main", merged)
+	refresh()
+	row = read()
+	wait = diagnosticFields(t, row["merge_wait"])
+	if strings.ReplaceAll(wait["started_at"].(string), "+00:00", "Z") != at(9) ||
+		strings.ReplaceAll(wait["ended_at"].(string), "+00:00", "Z") != at(21) || len(diagnosticRows(t, row["checks"])) != 2 {
+		t.Fatal(row)
+	}
+}

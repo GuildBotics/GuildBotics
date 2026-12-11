@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -591,4 +593,68 @@ func TestSchedulerForceTimeoutKeepsItsLockUntilTheGuestSettles(t *testing.T) {
 		lock.Release()
 		t.Fatal("service let go of its machine lock before the guest settled")
 	}
+	other := filepath.Join(f.Root, "other")
+	if err := os.Mkdir(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	response := f.Call(t, "POST", api.Prefix+"/workspace", map[string]any{"workspace_dir": other})
+	answer := response.JSON(t)
+	if response.Status != 409 || answer["code"] != "workspace_switch_blocked_by_active_work" {
+		t.Fatalf("switch while forced stop has work: %d %v", response.Status, answer)
+	}
+	assertMissing(t, filepath.Join(f.Data(), "active-workspace.json"))
+	if got := f.Call(t, "GET", api.Prefix+"/health", nil).JSON(t)["workspace"]; got != f.Workspace() {
+		t.Fatalf("refused switch selected %v", got)
+	}
+}
+
+func TestSchedulerAcceptedStartOutlivesClient(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		var gate sync.Once
+		var starting atomic.Bool
+		now := func() time.Time {
+			if starting.CompareAndSwap(true, false) {
+				close(entered)
+				<-release
+			}
+			return time.Now()
+		}
+		setup := newSetupFixture(t, servertest.Options{Now: now})
+		setup.init(t, nil)
+		setup.add(t, agentSetup("alice"))
+		f := setup.Fixture
+		defer f.API.StopService(true, false)
+		unblock := func() { gate.Do(func() { close(release) }) }
+		defer unblock()
+		replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics", "local", "service.yml"),
+			"scheduled: true\nroutine: false\nevent_queue: false\n")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		request := f.Request(t, "POST", schedulerURL+"/start", nil, "Authorization", "Bearer "+f.Token).WithContext(ctx)
+		result := make(chan error, 1)
+		starting.Store(true)
+		go func() {
+			response, err := f.Client.Do(request)
+			if response != nil {
+				response.Body.Close()
+			}
+			result <- err
+		}()
+		select {
+		case <-entered:
+		case err := <-result:
+			t.Fatalf("start returned before reaching the service clock: %v", err)
+		}
+		cancel()
+		if err := <-result; !errors.Is(err, context.Canceled) {
+			t.Fatalf("client error = %v", err)
+		}
+		f.API.Work.Close()
+		unblock()
+		f.API.Work.Wait()
+		if state := serviceState(t, f); state["running"] != true {
+			t.Fatalf("accepted start did not complete: %v", state)
+		}
+	})
 }

@@ -84,11 +84,10 @@ func (a *Agent) item(url, kind string) (string, string, error) {
 	if ok && canonicalAgentNumber(key) {
 		return repo, key, nil
 	}
-	code := "not_pull_request"
 	if kind == "tickets" {
-		code = "not_ticket"
+		return "", "", agentDiagnostic(base.ServiceNotFound, "not_ticket", "url", url)
 	}
-	return "", "", agentDiagnostic(base.ServiceNotFound, code, "url", url)
+	return "", "", agentDiagnostic(base.ServiceNotFound, "not_pull_request", "url", url)
 }
 
 func canonicalAgentNumber(key string) bool {
@@ -190,13 +189,30 @@ func agentError(err error, operation string) error {
 		return agentDiagnostic(base.ServiceUnsupported, "unsupported", "message", message)
 	}
 	switch e.Code {
-	case "head_moved", "public_text_missing", "public_title_invalid", "public_text_author",
-		"ticket_ready_current", "ticket_ready_closed", "retry_pr_head_required", "retry_runner_ineligible", "retry_runner_excluded":
-		return agentDiagnostic(base.ServiceFailure, e.Code)
+	case "head_moved":
+		return agentDiagnostic(base.ServiceFailure, "head_moved")
+	case "public_text_missing":
+		return agentDiagnostic(base.ServiceFailure, "public_text_missing")
+	case "public_title_invalid":
+		return agentDiagnostic(base.ServiceFailure, "public_title_invalid")
+	case "public_text_author":
+		return agentDiagnostic(base.ServiceFailure, "public_text_author")
+	case "ticket_ready_current":
+		return agentDiagnostic(base.ServiceFailure, "ticket_ready_current")
+	case "ticket_ready_closed":
+		return agentDiagnostic(base.ServiceFailure, "ticket_ready_closed")
+	case "retry_pr_head_required":
+		return agentDiagnostic(base.ServiceFailure, "retry_pr_head_required")
+	case "retry_runner_ineligible":
+		return agentDiagnostic(base.ServiceFailure, "retry_runner_ineligible")
+	case "retry_runner_excluded":
+		return agentDiagnostic(base.ServiceFailure, "retry_runner_excluded")
 	case "ticket_placement":
 		return base.ServiceDiagnostic(base.ServiceFailure, "integrations.resources.ticket_placement", nil)
-	case "label_undefined", "repo_archived":
-		return agentDiagnostic(base.ServiceFailure, e.Code, "message", message)
+	case "label_undefined":
+		return agentDiagnostic(base.ServiceFailure, "label_undefined", "message", message)
+	case "repo_archived":
+		return agentDiagnostic(base.ServiceFailure, "repo_archived", "message", message)
 	case "invalid_cursor":
 		return base.ErrServiceInvalidContinuation
 	}

@@ -7,6 +7,7 @@ import (
 	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/setup"
 )
 
 // Prefix is where the API's routes are.
@@ -28,6 +29,55 @@ type route struct {
 // routes is the API's one table, which registers and lists its routes.
 func (a *API) routes() []route {
 	return []route{
+		{Route: loopbackauth.Route{Method: "GET", Path: "/runtime/debug", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.runtimeDebug)}},
+		{Route: loopbackauth.Route{Method: "PUT", Path: "/runtime/debug", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.runtimeDebug)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/ticket-timeline", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.ticketTimeline)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/diagnostics/troubleshoot", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.troubleshoot)}, stopping: true},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/diagnostics/scenario", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.diagnosticScenario)}, stopping: true},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/verify", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.verify)}, stopping: true},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/diagnostics/traces/{id}/files", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.diagnosticFiles)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/diagnostics/traces/{id}/file", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.diagnosticFile)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/diagnostics/memory-events", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.diagnosticMemory)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/diagnostics/traces", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.diagnosticTraces)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/diagnostics/traces/{id}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.diagnosticTrace)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/diagnostics/global", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.diagnosticGlobal)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/intelligences/cli-agents/last-turns", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.lastTurns)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/intelligences/inference-failures", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.inferenceFailures)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/system-alerts", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.systemAlerts)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/system-alerts/dismiss", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.systemAlerts)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/members/status", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.memberStatus)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/hub-status", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.hubStatus)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/hub-status", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.setHubStatus)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/hub-status/confirm", Auth: loopbackauth.Session, Handler: http.HandlerFunc(a.confirmHubUpdate)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/config/providers", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.setupProviders)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/config/providers/branvil/workspaces", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.branvilSetup)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/config/providers/branvil/workspaces/create", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.branvilSetup)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/config/providers/branvil/git_config", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.branvilSetup)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/config/providers/slack/app-registrations", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.slackRegistration)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/config/providers/slack/verify-tokens", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.slackVerify)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/config/members/{name}/avatar/{provider}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.slackAvatar)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/config/status", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.configStatus)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/config/init", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.initProject)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/workspace", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.switchWorkspace)}, stopping: true},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/device/workspaces", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.workspaces)}},
+		{Route: loopbackauth.Route{Method: "DELETE", Path: "/device/workspaces", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.forgetWorkspace)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/config/project", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.readProject)}},
+		{Route: loopbackauth.Route{Method: "PUT", Path: "/config/project", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.saveProject)}},
+		{Route: loopbackauth.Route{Method: "PUT", Path: "/config/project/default-person", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.defaultPerson)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/config/roles", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.roles)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/config/members", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.writeMember)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/config/members/{name}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.readMember)}},
+		{Route: loopbackauth.Route{Method: "PUT", Path: "/config/members/{name}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.writeMember)}},
+		{Route: loopbackauth.Route{Method: "DELETE", Path: "/config/members/{name}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.removeMember)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/config/members/{name}/avatar", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.avatar)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/config/members/{name}/avatar", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.uploadAvatar)}, limit: setup.AvatarLimit + (64 << 10)},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/identities", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.identities)}},
+		{Route: loopbackauth.Route{Method: "DELETE", Path: "/identities/{name}", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.deleteIdentity)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/team", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.team)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/transcripts/settings", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.transcriptSettings)}},
+		{Route: loopbackauth.Route{Method: "PUT", Path: "/transcripts/settings", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.transcriptSettings)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/service/settings", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.serviceSettings)}},
+		{Route: loopbackauth.Route{Method: "PATCH", Path: "/service/settings", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.serviceSettings)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/chat/receive-state/reset", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.resetChatReceive)}, stopping: true},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/scheduler/status", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.schedulerStatus)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/scheduler/start", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.schedulerStart)}, stopping: true},

@@ -115,6 +115,11 @@ func attributeLinks(a any, stamp string) []any {
 
 // Links is the links of a fact record.
 func Links(record any) []any {
+	return LinksWith(record, nil)
+}
+
+// LinksWith includes an optional display link after the record's sources.
+func LinksWith(record any, displayLink func(any) any) []any {
 	a := get(record, "attributes")
 	if IsReadOnlyAction(a) {
 		return []any{}
@@ -136,6 +141,11 @@ func Links(record any) []any {
 				title = str(p, "title")
 			}
 			result = append(result, link("external", firstNonEmpty(title, url), url, stamp))
+		}
+	}
+	if displayLink != nil {
+		if display := displayLink(record); display != nil {
+			result = append(result, display)
 		}
 	}
 	commits, _ := asArray(get(p, "commits"))
@@ -168,7 +178,11 @@ type Sentence func(key string, params [][2]string) string
 
 // Sessions is the activity sessions of the agent members' lifecycles, with
 // their facts.
-func Sessions(members, lifecycles, records []any, detail func(string) bool, sentence Sentence) []any {
+func Sessions(members, lifecycles, records []any, detail func(string) bool, sentence Sentence, displayLink ...func(any) any) []any {
+	var additional func(any) any
+	if len(displayLink) != 0 {
+		additional = displayLink[0]
+	}
 	records = append([]any(nil), records...)
 	sortByTime(records, "timestamp")
 	var agents []any
@@ -177,7 +191,7 @@ func Sessions(members, lifecycles, records []any, detail func(string) bool, sent
 			agents = append(agents, m)
 		}
 	}
-	return sessionsOf(agents, lifecycles, records, detail, sentence)
+	return sessionsOf(agents, lifecycles, records, detail, sentence, additional)
 }
 
 // sortByTime orders values by their key's time, those without one first.
@@ -196,7 +210,7 @@ var attributionKeys = []string{"target.label", "target.url", "target.kind", "mem
 	"memory.title", "memory.action"}
 
 // sessionsOf: records are in timestamp order.
-func sessionsOf(members, lifecycles, records []any, detail func(string) bool, sentence Sentence) []any {
+func sessionsOf(members, lifecycles, records []any, detail func(string) bool, sentence Sentence, displayLink func(any) any) []any {
 	admitted := func(person string) bool {
 		for _, m := range members {
 			if str(m, "person_id") == person {
@@ -242,7 +256,7 @@ func sessionsOf(members, lifecycles, records []any, detail func(string) bool, se
 		}
 		sessionLinks := attributeLinks(FirstSeenAttributes(worked), "")
 		for _, r := range worked {
-			sessionLinks = append(sessionLinks, Links(r)...)
+			sessionLinks = append(sessionLinks, LinksWith(r, displayLink)...)
 		}
 		targets, _ := asArray(get(lifecycle, "targets"))
 		for _, target := range targets {

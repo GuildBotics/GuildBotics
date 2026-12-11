@@ -46,19 +46,15 @@ func (a *API) projectIntelligence(w http.ResponseWriter, r *http.Request) (setup
 		fail(w, r, http.StatusBadRequest, "project_not_found", nil)
 		return setup.IntelligenceConfig{}, "", false
 	}
-	repo, err := config.NewRepository(base.NewSharedWrites(a.identityRoot, root))
+	service, err := a.setupAt(root)
 	if err != nil {
 		a.intelligenceError(w, r, err)
 		return setup.IntelligenceConfig{}, "", false
 	}
-	return setup.IntelligenceConfig{Repository: repo, Templates: a.intelligenceTemplates()}, root, true
+	return setup.IntelligenceConfig{Repository: service.Repository, Templates: service.Templates}, root, true
 }
 
 func (a *API) intelligenceError(w http.ResponseWriter, r *http.Request, err error) {
-	if stale, ok := errors.AsType[*config.StaleConfigWriteError](err); ok {
-		fail(w, r, http.StatusConflict, "config_changed", map[string]any{"revisions": stale.Revisions, "path": stale.RelativePath})
-		return
-	}
 	if input, ok := errors.AsType[*setup.InvalidIntelligence](err); ok {
 		if input.Code == "validation_error" {
 			invalid(w, r, input.Detail)
@@ -67,8 +63,7 @@ func (a *API) intelligenceError(w http.ResponseWriter, r *http.Request, err erro
 		refuse(w, r, &commands.Refusal{Status: http.StatusBadRequest, Code: input.Code, Reason: input.Detail})
 		return
 	}
-	a.log.Error("intelligence settings", "error", err)
-	fail(w, r, http.StatusInternalServerError, "internal_error", nil)
+	a.setupError(w, r, err)
 }
 
 func (a *API) readIntelligence(w http.ResponseWriter, r *http.Request) {
@@ -128,10 +123,7 @@ func (a *API) saveIntelligence(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	dir := filepath.Join(root, ".guildbotics", "config")
-	requested, err := base.NormalizePath(req.Directory, "")
-	if err != nil || requested != dir {
-		fail(w, r, http.StatusConflict, "config_changed", map[string]any{"path": "config", "revisions": map[string]string{}})
+	if !composedIn(w, r, root, req.Directory) {
 		return
 	}
 	lang := language(r)

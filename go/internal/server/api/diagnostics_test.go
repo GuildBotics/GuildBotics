@@ -1,0 +1,423 @@
+package api_test
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/loopbackauth"
+	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/server/servertest"
+)
+
+func diagnosticFields(t *testing.T, value any) map[string]any {
+	t.Helper()
+	row, ok := value.(map[string]any)
+	if !ok {
+		t.Fatalf("want object, got %T", value)
+	}
+	return row
+}
+
+func diagnosticRows(t *testing.T, value any) []any {
+	t.Helper()
+	rows, ok := value.([]any)
+	if !ok {
+		t.Fatalf("want array, got %T", value)
+	}
+	return rows
+}
+
+func diagnosticRow(t *testing.T, value any, key, want string) map[string]any {
+	t.Helper()
+	for _, raw := range diagnosticRows(t, value) {
+		if row := diagnosticFields(t, raw); row[key] == want {
+			return row
+		}
+	}
+	t.Fatalf("no %s=%s in %v", key, want, value)
+	return nil
+}
+
+func TestDiagnosticsFollowTheSwitchedWorkspace(t *testing.T) {
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, nil)
+	other := filepath.Join(f.Root, "other")
+	replaceFixtureFile(t, filepath.Join(other, ".guildbotics", "config", "team", "project.yml"), "language: en\n")
+	first := f.Workspace()
+	for root, traceID := range map[string]string{first: "first-trace", other: "other-trace"} {
+		observability.NewRecorder(nil).Diagnostics(root).Record(map[string]any{
+			"kind": "event", "type": "command.finished", "trace_id": traceID, "timestamp": "2026-11-01T12:00:04Z",
+			"source": "manual", "person_id": "alice", "command": "demo", "attributes": map[string]any{}, "payload": map[string]any{},
+		})
+	}
+	check := func(present, absent string) {
+		t.Helper()
+		traces := f.result(t, "GET", "/diagnostics/traces?source=manual", nil, 200)
+		rows := diagnosticRows(t, traces["traces"])
+		if len(rows) != 1 || diagnosticFields(t, rows[0])["trace_id"] != present {
+			t.Fatalf("traces %v", rows)
+		}
+		detail := f.result(t, "GET", "/diagnostics/traces/"+absent, nil, 200)
+		if detail["summary"] != nil || len(diagnosticRows(t, detail["records"])) != 0 {
+			t.Fatalf("detail %v", detail)
+		}
+	}
+	check("first-trace", "other-trace")
+	f.result(t, "POST", "/workspace", map[string]any{"workspace_dir": other}, 200)
+	check("other-trace", "first-trace")
+}
+
+func TestDiagnosticTracesFilterBeforeLimitAndPreserveTraceStatus(t *testing.T) {
+	f := newSetupFixture(t, servertest.Options{})
+	store := observability.NewRecorder(nil).Diagnostics(f.Workspace())
+	for i, row := range [][4]string{
+		{"older", "command.started", "demo", "instance"}, {"former", "command.started", "demo", "previous-server"},
+		{"newer", "command.started", "demo", "instance"}, {"newer", "command.finished", "demo", "instance"},
+		{"assistant", "command.started", "demos", "instance"},
+	} {
+		store.Record(map[string]any{
+			"kind": "event", "type": row[1], "trace_id": row[0], "timestamp": time.Date(2026, 11, 1, 12, 0, i+1, 0, time.UTC).Format(time.RFC3339),
+			"source": "manual", "command": row[2], "attributes": map[string]any{"run.entry": "command", "server.instance_id": row[3]}, "payload": map[string]any{},
+		})
+	}
+	path := "/diagnostics/traces?source=manual&attr_key=run.entry&attr_value=command&command=demo"
+	traces := func(query string) []any {
+		return diagnosticRows(t, f.result(t, "GET", path+query, nil, 200)["traces"])
+	}
+	if diagnosticFields(t, traces("&limit=1")[0])["trace_id"] != "newer" {
+		t.Fatal("limit did not select the most recent matching trace")
+	}
+	preferred := traces("&prefer_running=true")
+	if len(preferred) != 3 {
+		t.Fatalf("preferred traces %v", preferred)
+	}
+	for i, want := range [][2]string{{"older", "running"}, {"newer", "success"}, {"former", "interrupted"}} {
+		got := diagnosticFields(t, preferred[i])
+		if got["trace_id"] != want[0] || got["status"] != want[1] {
+			t.Errorf("trace %d = %v", i, got)
+		}
+	}
+	for _, bad := range []string{"limit=0", "limit=1001", "limit=x", "prefer_running=1", "limit=1&limit=2"} {
+		i := f.result(t, "GET", "/diagnostics/traces?"+bad, nil, 422)
+		wantConfigCode(t, i, "validation_error")
+	}
+}
+
+func TestDiagnosticGlobalAndMemoryUseTheirOwnRecordSources(t *testing.T) {
+	f := newSetupFixture(t, servertest.Options{})
+	store := observability.NewRecorder(nil).Diagnostics(f.Workspace())
+	if err := store.StartSystemSession("instance"); err != nil {
+		t.Fatal(err)
+	}
+	store.Record(map[string]any{"kind": "log", "level": "INFO", "message": "global log", "timestamp": "2026-11-01T12:00:00Z"})
+	store.Record(map[string]any{"kind": "log", "level": "INFO", "message": "scoped log", "trace_id": "scoped", "timestamp": "2026-11-01T12:00:01Z"})
+	body := f.request(t, "GET", "/diagnostics/global", nil, 200).Body
+	if !bytes.Contains(body, []byte("global log")) || bytes.Contains(body, []byte("scoped log")) {
+		t.Fatalf("global records %s", body)
+	}
+	root := filepath.Join(f.Workspace(), ".guildbotics", "state", "documents")
+	replaceFixtureFile(t, filepath.Join(root, "team", "doc", "body.md"), strings.Repeat("あ", 801))
+	replaceFixtureFile(t, filepath.Join(root, "memory_events", "2026-11-01.jsonl"),
+		"invalid\n"+
+			`{"kind":"memory","type":"memory.record","timestamp":"2026-11-01T10:00:00Z","trace_id":"scope","person_id":"alice","attributes":{"memory.doc_id":"doc","memory.path":"documents/team/doc","memory.action":"record"},"payload":{"title":"Memory heading","source":[{"kind":"ticket","url":"local://tickets/one"}],"query_keywords":["Api"],"result_count":2}}`+"\n"+
+			`{"kind":"memory","type":"memory.record","timestamp":"2026-11-01T11:00:00Z","trace_id":"scope","person_id":"alice","attributes":{"memory.doc_id":"bad","memory.path":"documents/team/../outside","memory.action":"record"},"payload":{"title":"Other"}}`+"\n")
+	query := "/diagnostics/memory-events?person_id=alice&doc_id=doc&action=record&trace_id=scope&source=TICKET&q=HEADING&since=2026-11-01T10%3A00%3A00Z&until=2026-11-01T10%3A00%3A00Z"
+	memory := f.result(t, "GET", query, nil, 200)
+	row := diagnosticRow(t, memory["events"], "doc_id", "doc")
+	if memory["event_count"] != float64(1) || row["body_preview"] != strings.Repeat("あ", 800) || row["result_count"] != float64(2) {
+		t.Fatalf("memory event: %v", row)
+	}
+	bad := f.result(t, "GET", "/diagnostics/memory-events?doc_id=bad", nil, 200)
+	if diagnosticRow(t, bad["events"], "doc_id", "bad")["body_preview"] != "" {
+		t.Fatal("invalid document path had a preview")
+	}
+}
+
+func TestDiagnosticRunFilesWaitForCompletionAndNeverFollowLinks(t *testing.T) {
+	f := newSetupFixture(t, servertest.Options{})
+	id := strings.Repeat("a", 32)
+	lease, err := environment.PrepareRunFiles(f.Data(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := true
+	t.Cleanup(func() {
+		if held {
+			lease.Release()
+		}
+	})
+	replaceFixtureFile(t, filepath.Join(lease.Path, "one", "report.txt"), "report")
+	secret := filepath.Join(f.Root, "outside")
+	replaceFixtureFile(t, secret, "outside")
+	linked := os.Symlink(secret, filepath.Join(lease.Path, "linked.txt")) == nil
+	path := "/diagnostics/traces/" + id
+	if files := f.result(t, "GET", path+"/files", nil, 200); files["pending"] != true || len(diagnosticRows(t, files["files"])) != 0 {
+		t.Fatalf("pending files %v", files)
+	}
+	f.request(t, "GET", path+"/file?path=one/report.txt", nil, 404)
+	lease.Release()
+	held = false
+	if files := f.result(t, "GET", path+"/files", nil, 200); files["pending"] != false || !reflect.DeepEqual(files["files"], []any{"one/report.txt"}) {
+		t.Fatalf("completed files %v", files)
+	}
+	good := f.request(t, "GET", path+"/file?path=one/report.txt", nil, 200)
+	if string(good.Body) != "report" || good.Header.Get("Content-Disposition") != "attachment" || good.Header.Get("Content-Type") != "application/octet-stream" {
+		t.Fatalf("download %v %s", good.Header, good.Body)
+	}
+	for _, name := range []string{"../outside", "/outside", "one/../outside"} {
+		f.request(t, "GET", path+"/file?path="+url.QueryEscape(name), nil, 404)
+	}
+	if linked {
+		f.request(t, "GET", path+"/file?path=linked.txt", nil, 404)
+	}
+}
+
+func TestDiagnosticDebugFlagsAreDeviceLocalAndChangeWithWorkspace(t *testing.T) {
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, nil)
+	path := filepath.Join(f.Workspace(), ".guildbotics", "local", "debug.env")
+	replaceFixtureFile(t, path, "LOG_LEVEL=WARNING\nAGNO_DEBUG=false\n")
+	debug := f.result(t, "GET", "/runtime/debug", nil, 200)
+	if debug["log_level"] != "WARNING" || debug["agno_debug"] != false {
+		t.Fatal(debug)
+	}
+	for _, enabled := range []bool{true, false} {
+		debug = f.result(t, "PUT", "/runtime/debug", map[string]any{"enabled": enabled}, 200)
+		level := "INFO"
+		if enabled {
+			level = "DEBUG"
+		}
+		if debug["enabled"] != enabled || debug["agno_debug"] != enabled || debug["log_level"] != level ||
+			string(fileBytes(t, path)) != "LOG_LEVEL="+level+"\nAGNO_DEBUG="+string(must(json.Marshal(enabled)))+"\n" {
+			t.Fatalf("updated debug %v", debug)
+		}
+	}
+	other := filepath.Join(f.Root, "other")
+	replaceFixtureFile(t, filepath.Join(other, ".guildbotics", "local", "debug.env"), "LOG_LEVEL=TRACE\nAGNO_DEBUG=true\n")
+	f.result(t, "POST", "/workspace", map[string]any{"workspace_dir": other}, 200)
+	if debug = f.result(t, "GET", "/runtime/debug", nil, 200); debug["log_level"] != "TRACE" || debug["enabled"] != true {
+		t.Fatal(debug)
+	}
+}
+
+func TestMemberStatusReadsCurrentRateLimitsAndClearsOnLaterAutonomousSuccess(t *testing.T) {
+	now := time.Date(2026, 9, 29, 10, 0, 0, 0, time.UTC)
+	f := newSetupFixture(t, servertest.Options{Now: func() time.Time { return now }})
+	f.init(t, nil)
+	root := f.Workspace()
+	runs, events := observability.OpenRunStore(root), observability.OpenActivityEvents(root)
+	writes := base.NewSharedWrites(filepath.Join(f.Root, "identity"), root)
+	mask := observability.Redactor{}
+	future := now.Add(8 * time.Minute).Format(time.RFC3339)
+	err := writes.Transaction(func(w *base.Writer) error {
+		for _, person := range []string{"rate-limited", "recovered", "expired"} {
+			retry := future
+			if person == "expired" {
+				retry = now.Add(-time.Minute).Format(time.RFC3339)
+			}
+			if _, err := events.Record(w, map[string]any{"type": "workflow.rate_limited", "person_id": person,
+				"timestamp":  now.Add(-3 * time.Minute).Format(time.RFC3339),
+				"attributes": map[string]any{"rate_limit.retry_after_at": retry},
+				"payload":    map[string]any{"retry_after_at": "ignored", "retry_after_text": "shortly"}}, mask); err != nil {
+				return err
+			}
+		}
+		for _, pair := range [][2]string{{"recovered", "routine"}, {"rate-limited", "manual"}} {
+			run := observability.RunRecord{RunID: pair[0], WorkKind: "manual", ExecutionMode: observability.Autonomous,
+				MemberID: pair[0], DeviceID: "device", Source: pair[1], StartedAt: now.Add(-time.Minute).Format(time.RFC3339), Status: observability.Running}
+			stored, err := runs.Start(w, run, mask)
+			if err != nil {
+				return err
+			}
+			if _, err = runs.Finish(w, stored.RunID, observability.RunFinish{State: observability.Succeeded, Now: now.Format(time.RFC3339)}, mask); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := f.result(t, "GET", "/members/status", nil, 200)
+	limits := diagnosticFields(t, status["rate_limits"])
+	if want := (map[string]any{"rate-limited": map[string]any{"retry_after_at": future, "retry_after_text": "shortly"}}); !reflect.DeepEqual(limits, want) {
+		t.Fatalf("limits %v want %v", limits, want)
+	}
+	for _, key := range []string{"active_works", "member_routines"} {
+		diagnosticRows(t, status[key])
+	}
+}
+
+func TestWorkspaceSelectionRecoversRunsAndSkipsAnUnreadableHistoryRecord(t *testing.T) {
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, nil)
+	other := filepath.Join(f.Root, "other")
+	runPath := filepath.Join(other, ".guildbotics", "state", "task-runs")
+	replaceFixtureFile(t, filepath.Join(runPath, "broken", "result.json"), "broken")
+	for id, evidence := range map[string]string{"active": `[{"recorded_at":"2026-11-01T00:01:00Z"}]`, "empty": "[]"} {
+		replaceFixtureFile(t, filepath.Join(runPath, id, "result.json"), `{"run_id":"`+id+`","work_kind":"ticket","execution_mode":"autonomous",
+			"member_id":"alice","device_id":"device","source":"routine","started_at":"2026-11-01T00:00:00Z","status":"running","provider_evidence":`+evidence+`}`)
+	}
+	selected := f.result(t, "POST", "/workspace", map[string]any{"workspace_dir": other}, 200)
+	if selected["workspace"] != other {
+		t.Fatal(selected)
+	}
+	runs := observability.OpenRunStore(other)
+	for id, expected := range map[string]string{"active": "2026-11-01T00:01:00+00:00", "empty": "2026-11-01T00:00:00+00:00"} {
+		read, err := runs.Read(id)
+		if err != nil || read == nil || read.Status != observability.Interrupted || read.FinishedAt == nil || *read.FinishedAt != expected {
+			t.Fatalf("%s %v (%v)", id, read, err)
+		}
+	}
+	if string(fileBytes(t, filepath.Join(runPath, "broken", "result.json"))) != "broken" {
+		t.Fatal("unreadable history was rewritten")
+	}
+}
+
+func TestDiagnosticTraceListAndDetailKeepLocalizedTitleAndLatestRunner(t *testing.T) {
+	f := newSetupFixture(t, servertest.Options{})
+	store := observability.NewRecorder(nil).Diagnostics(f.Workspace())
+	attrs := map[string]any{"chat.provider": "slack"}
+	store.Record(map[string]any{"kind": "event", "type": "command.started", "trace_id": "running", "source": "routine",
+		"person_id": "alice", "command": "chat", "attributes": attrs, "payload": map[string]any{}, "timestamp": "2026-11-01T12:00:00Z"})
+	runs := observability.OpenRunStore(f.Workspace())
+	writes := base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace())
+	mask := observability.Redactor{}
+	if err := writes.Transaction(func(w *base.Writer) error {
+		_, err := runs.Start(w, observability.RunRecord{RunID: "running", WorkKind: "ticket", ExecutionMode: observability.Autonomous,
+			MemberID: "alice", DeviceID: "device", Source: "routine", Status: observability.Running, StartedAt: "2026-11-01T12:00:00Z"}, mask)
+		if err != nil {
+			return err
+		}
+		return runs.RecordRunner(w, "running", "hub-runner", true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(name string) {
+		t.Helper()
+		for _, lang := range []string{"en", "ja"} {
+			headers := []string{"X-GuildBotics-Language", lang}
+			list := f.request(t, "GET", "/diagnostics/traces?source=routine", nil, 200, headers...).JSON(t)
+			detail := f.request(t, "GET", "/diagnostics/traces/running", nil, 200, headers...).JSON(t)
+			for _, summary := range []map[string]any{diagnosticRow(t, list["traces"], "trace_id", "running"), diagnosticFields(t, detail["summary"])} {
+				if summary["runner"] != name || summary["title"] != base.T(lang, "observability.trace_title.chat_trigger", "provider", "Slack") {
+					t.Fatal(summary)
+				}
+			}
+		}
+	}
+	check("hub-runner")
+	if err := writes.Transaction(func(w *base.Writer) error { return runs.RecordRunner(w, "running", "linux-runner", false) }); err != nil {
+		t.Fatal(err)
+	}
+	check("linux-runner")
+}
+
+func TestDiagnosticsServiceSourceCombinationsPublishEachTransitionOnce(t *testing.T) {
+	for _, sources := range [][3]bool{{true, false, false}, {false, true, false}, {false, false, true}, {true, true, true}} {
+		name := fmt.Sprint(sources)
+		t.Run(name, func(t *testing.T) {
+			f := newSetupFixture(t, servertest.Options{})
+			f.init(t, nil)
+			f.add(t, agentSetup("alice"))
+			f.API.StartSystemSession()
+			t.Cleanup(func() { f.API.StopService(true, false) })
+			f.result(t, "PATCH", "/service/settings", map[string]any{"scheduled": sources[0], "routine": sources[1], "event_queue": sources[2]}, 200)
+			for range 2 {
+				view := diagnosticFields(t, f.result(t, "POST", "/scheduler/start", nil, 200)["scheduler"])
+				if view["running"] != true || view["scheduled_source_enabled"] != sources[0] ||
+					view["routine_source_enabled"] != sources[1] || view["event_queue_source_enabled"] != sources[2] {
+					t.Fatal(view)
+				}
+			}
+			for _, force := range []bool{false, true} {
+				view := diagnosticFields(t, f.result(t, "POST", "/scheduler/stop", map[string]any{"force": force}, 200)["scheduler"])
+				if view["running"] != false {
+					t.Fatal(view)
+				}
+			}
+			global := f.result(t, "GET", "/diagnostics/global", nil, 200)
+			count := map[string]int{}
+			for _, raw := range diagnosticRows(t, global["records"]) {
+				event := diagnosticFields(t, raw)
+				if name, ok := event["type"].(string); ok {
+					count[name]++
+				}
+			}
+			for _, name := range []string{"scheduler.starting", "scheduler.running", "scheduler.stopping", "scheduler.stopped"} {
+				if count[name] != 1 {
+					t.Fatalf("%s announced %d times", name, count[name])
+				}
+			}
+			if (count["events.starting"] == 1) != sources[2] {
+				t.Fatal(count)
+			}
+			if health := f.result(t, "GET", "/health", nil, 200); health["status"] != "ok" {
+				t.Fatal(health)
+			}
+		})
+	}
+}
+
+func TestTeamFailureKeepsSecurityHeadersAndJSONAcrossPreflights(t *testing.T) {
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, nil)
+	replaceFixtureFile(t, filepath.Join(f.config(), "team", "project.yml"), "[invalid")
+	response := f.request(t, "GET", "/team", nil, 500)
+	if got := response.JSON(t); !reflect.DeepEqual(got, map[string]any{"code": "internal_error",
+		"message": base.T("en", "app_api.errors.internal_error"), "context": map[string]any{"error_type": "RuntimeError"}}) {
+		t.Fatal(got)
+	}
+	for key, value := range map[string]string{"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY"} {
+		if response.Header.Get(key) != value {
+			t.Fatal(response.Header)
+		}
+	}
+	if response.Header.Get("Content-Security-Policy") == "" {
+		t.Fatal(response.Header)
+	}
+	for _, origin := range []string{"tauri://localhost", "http://tauri.localhost", "http://localhost:1420", "http://localhost:9999"} {
+		denied := f.request(t, "OPTIONS", "/team", nil, 403, "Origin", origin)
+		wantConfigCode(t, denied.JSON(t), "origin_mismatch")
+		for key := range denied.Header {
+			if strings.HasPrefix(strings.ToLower(key), "access-control-") {
+				t.Fatal(denied.Header)
+			}
+		}
+	}
+}
+
+func TestAppConsentRejectsInvalidFormAndKeepsTheStateBounds(t *testing.T) {
+	f := newSetupFixture(t, servertest.Options{})
+	sum := sha256.Sum256([]byte("verifier"))
+	challenge := loopbackauth.B64(sum[:])
+	form := func(key, value string) map[string]any {
+		result := map[string]any{"client": "Example CLI", "redirect_uri": "http://127.0.0.1:12345/callback", "state": "state", "code_challenge": challenge}
+		result[key] = value
+		return result
+	}
+	for _, pair := range [][2]string{
+		{"client", ""}, {"client", "   "}, {"client", strings.Repeat("a", 65)}, {"client", "bad/name"},
+		{"redirect_uri", "https://127.0.0.1/callback"}, {"redirect_uri", "http://evil.example/callback"},
+		{"redirect_uri", "http://user@127.0.0.1/callback"}, {"redirect_uri", "http://127.0.0.1/callback#x"},
+		{"redirect_uri", "http://127.0.0.1:99999/callback"}, {"state", ""}, {"state", strings.Repeat("s", 513)},
+		{"code_challenge", "short"}, {"code_challenge", challenge[:len(challenge)-1] + "="},
+		{"redirect_uri", "http://127.0.0.1/callback?code=existing"}, {"redirect_uri", "http://127.0.0.1/callback?state=existing"},
+	} {
+		wantConfigCode(t, f.result(t, "POST", "/apps/authorizations", form(pair[0], pair[1]), 400), "invalid")
+	}
+	for _, length := range []int{1, 512} {
+		f.request(t, "POST", "/apps/authorizations", form("state", strings.Repeat("s", length)), 201)
+	}
+}

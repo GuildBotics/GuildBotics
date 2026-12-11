@@ -183,7 +183,8 @@ func TestRoutersRegisterRoutesOnlyThroughTheClassifiedCatalogs(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, match := range direct.FindAllIndex(source, -1) {
-			if !strings.HasSuffix(string(source[:match[0]]), "loopbackauth") {
+			receiver := string(source[:match[0]])
+			if !strings.HasSuffix(receiver, "loopbackauth") && !(filepath.Base(file) == "diagnostic_logging.go" && strings.HasSuffix(receiver, "l.output")) {
 				count++
 			}
 		}
@@ -246,10 +247,14 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
 	routes, _ := f.API.Routes()
 	for _, route := range routes {
-		// Local CLI, client release and scheduler routes were added after the golden was captured.
+		// These endpoints were added after the golden was captured.
+		if strings.HasPrefix(route.Path, "/hub-status") || route.Path == "/ticket-timeline" ||
+			route.Path == "/diagnostics/traces/{id}/files" || route.Path == "/diagnostics/traces/{id}/file" {
+			continue
+		}
 		if route.Method == "GET" && (route.Path == "/member/redaction-keys" || route.Path == "/service/member-ticket-load" || route.Path == "/commands/runs/{id}" ||
 			route.Path == "/clients/{target}" || route.Path == "/clients/{target}/binary") ||
-			route.Method == "POST" && (route.Path == "/git-credentials" || route.Path == "/commands/runs/{id}/cancel") {
+			route.Method == "POST" && (route.Path == "/git-credentials" || route.Path == "/commands/runs/{id}/cancel" || strings.HasPrefix(route.Path, "/config/providers/")) {
 			continue
 		}
 		found := slices.ContainsFunc(frozen, func(e [2]string) bool {
@@ -263,30 +268,69 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 
 // Every route registered so far that changes something starts nothing a
 // stop waits for, and says what it writes instead.
+func TestStoppingServerRefusesTheRoutesThatStartWork(t *testing.T) {
+	t.Parallel()
+	f := servertest.New(t, servertest.Options{NoWorkspace: true})
+	f.Keys.Set(servertest.Locked)
+	check := func(method, path string, status int, code string) {
+		t.Helper()
+		result := f.Call(t, method, api.Prefix+path, "not json")
+		if result.Status != status {
+			t.Fatalf("%s %s: %d %s", method, path, result.Status, result.Body)
+		}
+		if method != "HEAD" && result.JSON(t)["code"] != code {
+			t.Fatalf("%s %s: %s", method, path, result.Body)
+		}
+	}
+	check("POST", "/commands/run", 422, "validation_error")
+	f.Call(t, "POST", api.Prefix+"/shutdown", map[string]any{})
+	routes, stopping := f.API.Routes()
+	for i, route := range routes {
+		if stopping[i] {
+			check(route.Method, concrete(route.Path), http.StatusServiceUnavailable, "server_stopping")
+		}
+	}
+	check("HEAD", "/intelligences/cli-agents/codex/usage", 503, "server_stopping")
+	check("POST", "/member/plan", 422, "member_invalid_request")
+	check("POST", "/commands/runs/codex/cancel", 404, "command_run_not_active")
+}
+
 func TestEveryMutatingRouteIsClassifiedForAStoppingServer(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]string{
-		"POST /scheduler/stop":                                  "asks for the service to stop",
-		"POST /shutdown":                                        "asks for the stop itself",
-		"POST /apps/authorizations":                             "a consent code held in memory",
-		"POST /apps/token":                                      "a machine-local app token digest",
-		"POST /session":                                         "machine-local authentication records",
-		"POST /session/links":                                   "an entry code held in memory",
-		"POST /member/run":                                      "member work stays available during graceful drain until Work closes",
-		"POST /member/git":                                      "a transfer stays available during graceful drain until Work closes",
-		"POST /member/plan":                                     "validates and describes arguments without writing",
-		"POST /git-credentials":                                 "rotates a code host token without writing shared configuration",
-		"POST /local-api/proof":                                 "computes a proof without writing",
-		"PUT /config/intelligences":                             "writes shared and local settings synchronously",
-		"POST /commands/files":                                  "writes a command file synchronously",
-		"PUT /commands/files/{id}":                              "writes a command file synchronously",
-		"DELETE /commands/files/{id}":                           "deletes a command file synchronously",
-		"POST /commands/author/apply":                           "writes command files synchronously",
+		"POST /hub-status":            "updates the device-local maintenance phase",
+		"POST /hub-status/confirm":    "writes a device-local confirmation for the displayed update",
+		"POST /system-alerts/dismiss": "dismisses a device-local alert",
+		"PUT /runtime/debug":          "writes device-local debug settings",
+		"POST /scheduler/stop":        "asks for the service to stop",
+		"POST /shutdown":              "asks for the stop itself",
+		"POST /apps/authorizations":   "a consent code held in memory",
+		"POST /apps/token":            "a machine-local app token digest",
+		"POST /session":               "machine-local authentication records",
+		"POST /session/links":         "an entry code held in memory",
+		"POST /member/run":            "member work stays available during graceful drain until Work closes",
+		"POST /member/git":            "a transfer stays available during graceful drain until Work closes",
+		"POST /member/plan":           "validates and describes arguments without writing",
+		"POST /git-credentials":       "rotates a code host token without writing shared configuration",
+		"POST /local-api/proof":       "computes a proof without writing",
+
+		"DELETE /device/workspaces": "updates the device-local workspace registry",
+
+		"PATCH /service/settings":                          "writes device-local service settings",
+		"POST /config/providers/branvil/workspaces":        "lists code host workspaces",
+		"POST /config/providers/branvil/workspaces/create": "creates a code host namespace",
+		"POST /config/providers/branvil/git_config":        "returns Git configuration",
+		"POST /config/providers/slack/app-registrations":   "builds a manifest link",
+		"POST /config/providers/slack/verify-tokens":       "checks Slack setup",
+
 		"POST /commands/runs/{id}/cancel":                       "cancels a run the server holds already, starting none",
 		"POST /commands/input-files":                            "keeps an upload synchronously, starting no work",
 		"POST /intelligences/decisions/credential":              "writes the workspace secret synchronously",
 		"POST /intelligences/agent-environment/ci-images":       "loads an image archive into Branvil's runner, without config writes",
 		"POST /intelligences/agent-environment/ci-images/state": "reads Branvil's CI settings",
+	}
+	for route := range sharedConfigRequests(t, "unused") {
+		allowed[route] = "writes shared configuration synchronously"
 	}
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
 	routes, stopping := f.API.Routes()

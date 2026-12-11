@@ -131,6 +131,7 @@ type Started struct {
 	// defaultCwd: the run names no directory, and works in one of its own
 	// when it writes.
 	defaultCwd bool
+	diagnostic bool
 	// inputs are the uploads the run selected.
 	inputs []vm.Mount
 	// place is the manual slot the run holds, if any.
@@ -443,7 +444,7 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 			err   error
 		}
 		ended, finished := environment.UntilFinished(ctx, s.cancellation(), func(ctx context.Context) outcome {
-			reply, err := s.run(ctx)
+			reply, err := s.run(observability.WithTrace(ctx, s.trace.Person(c.PersonID).Command(s.label)))
 			return outcome{reply, err}
 		})
 		reply, err := ended.reply, ended.err
@@ -600,6 +601,9 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	c.Access, err = config.CommandAccess(c.Path)
 	if err != nil {
 		return wire.CommandReplyJson{}, commandFailure{originalConfigError(copied, err)}
+	}
+	if s.diagnostic && !c.Access.ReadOnly {
+		return wire.CommandReplyJson{}, commandFailure{errors.New(base.T(s.language, "app_api.errors.command_error"))}
 	}
 	if s.defaultCwd && !c.Access.ReadOnly {
 		files, err := environment.PrepareRunFiles(s.setting.Data, c.RunID)

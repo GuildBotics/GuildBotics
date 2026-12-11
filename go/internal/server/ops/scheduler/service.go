@@ -6,13 +6,14 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"github.com/google/uuid"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/google/uuid"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
@@ -56,6 +57,8 @@ type Options struct {
 	Host         *branvil.App
 	AttemptLimit int
 	Chat         ChatReceiver
+	// Stopping reports the server's shutdown after any earlier drain.
+	Stopping func() bool
 }
 
 type ChatReceiver interface {
@@ -84,9 +87,12 @@ type running struct {
 	lock        *base.FileLock
 	members     []*member
 	events      execution.EventBus
+	ownSession  bool
 	// place is the manual slot a manual ticket run holds.
 	place *commands.Place
 }
+
+var ErrServerStopping = errors.New("server is stopping")
 
 type AlreadyRunning struct{ Owner map[string]any }
 
@@ -125,6 +131,9 @@ func (s *Service) Start(ctx context.Context, opts Options) error {
 		s.boundary.Reopen(drained)
 	}
 	defer s.mu.Unlock()
+	if opts.Stopping != nil && opts.Stopping() {
+		return ErrServerStopping
+	}
 	if s.current != nil {
 		return nil
 	}
@@ -169,11 +178,14 @@ func (s *Service) Start(ctx context.Context, opts Options) error {
 		return err
 	}
 	diagnostics := opts.Setting.Recorder.Diagnostics(ws)
-	if err := diagnostics.StartSystemSession(id); err != nil {
-		return err
+	_, serverSession := diagnostics.SystemTraceID()
+	if !serverSession {
+		if err := diagnostics.StartSystemSession(id); err != nil {
+			return err
+		}
 	}
 	run := &running{id: id, settings: settings, opts: opts, lock: lock, done: make(chan struct{}),
-		events: execution.EventBus{Diagnostics: diagnostics, Now: s.now}}
+		events: execution.EventBus{Diagnostics: diagnostics, Now: s.now}, ownSession: !serverSession}
 	s.state = Status{State: "starting", Running: true, Started: &started}
 	run.announce(s.state)
 	members, err := makeMembers(opts, wallTime(s.now().Local()), "")
@@ -185,7 +197,9 @@ func (s *Service) Start(ctx context.Context, opts Options) error {
 		message := base.T("en", "app_api.errors.service_start_failed")
 		s.state.Error = &message
 		run.announce(s.state)
-		_ = diagnostics.FinishSystemSession()
+		if run.ownSession {
+			_ = diagnostics.FinishSystemSession()
+		}
 		return err
 	}
 	workerCtx, cancel := context.WithCancelCause(context.Background())
@@ -302,8 +316,10 @@ func (s *Service) serve(run *running, stop, ctx context.Context, subscription *b
 	if run.settings.EventQueue {
 		run.announceEvents("stopped", s.state)
 	}
-	if err := run.events.Diagnostics.FinishSystemSession(); err != nil {
-		run.opts.Setting.Log.Warn("cannot finish system transcript", "error", err)
+	if run.ownSession {
+		if err := run.events.Diagnostics.FinishSystemSession(); err != nil {
+			run.opts.Setting.Log.Warn("cannot finish system transcript", "error", err)
+		}
 	}
 	run.lock.Release()
 	s.current = nil
@@ -499,3 +515,6 @@ func (s *Service) WhileStopped(apply func() error) error {
 }
 
 var ErrRunning = errors.New("runtime_running")
+
+// ActiveCount counts the runs that are still holding an execution lease.
+func (s *Service) ActiveCount() int { return len(s.boundary.Active()) }
