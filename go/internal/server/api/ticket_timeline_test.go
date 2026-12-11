@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -25,7 +26,8 @@ import (
 
 func TestTicketTimelineJoinsRunsReviewsAndCIThroughBranvil(t *testing.T) {
 	world := branviltest.NewWorld(t, nil)
-	f := newSetupFixture(t, servertest.Options{})
+	now := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
+	f := newSetupFixture(t, servertest.Options{Now: func() time.Time { return now }})
 	f.init(t, nil)
 	for _, person := range []string{"mira", "rowan"} {
 		f.add(t, agentSetup(person))
@@ -53,19 +55,30 @@ func TestTicketTimelineJoinsRunsReviewsAndCIThroughBranvil(t *testing.T) {
 	if code, result := runner.Finish(job, "failure"); code != 200 {
 		t.Fatalf("%d %v", code, result)
 	}
-	now := time.Now().UTC()
-	started := now.Format(time.RFC3339Nano)
+	second := world.PushChange("ticket/1", "next.txt", "second head\n")
+	started := now.Add(-30 * time.Minute).Format(time.RFC3339Nano)
+	paused := now.Add(-20 * time.Minute).Format(time.RFC3339Nano)
+	resumed := now.Add(-10 * time.Minute).Format(time.RFC3339Nano)
 	finished := now.Format(time.RFC3339Nano)
 	runs := observability.OpenRunStore(f.Workspace())
 	writes := base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace())
 	if err := writes.Transaction(func(w *base.Writer) error {
-		for _, example := range [][4]string{{"author-run", "mira", first, "ticket"}, {"review-run", "rowan", pull.S("url"), "pull_request"}} {
+		for _, example := range [][4]string{{"author-run", "mira", pull.S("url"), "pull_request"}, {"review-run", "rowan", pull.S("url"), "pull_request"}} {
 			record, err := runs.Start(w, observability.RunRecord{RunID: example[0], WorkKind: example[3], ExecutionMode: observability.Autonomous,
 				MemberID: example[1], DeviceID: "fixture", Source: "routine", StartedAt: started, Status: observability.Running,
 				Attributes: map[string]string{"target.url": example[2], "target.kind": example[3], "target.label": "1", "target.title": example[0]},
 			}, observability.Redactor{})
 			if err != nil {
 				return err
+			}
+			if record.RunID == "author-run" {
+				if _, err := runs.Finish(w, record.RunID, observability.RunFinish{State: observability.Deferred, Now: paused}, observability.Redactor{}); err != nil {
+					return err
+				}
+				record.StartedAt = resumed
+				if _, err := runs.Start(w, record, observability.Redactor{}); err != nil {
+					return err
+				}
 			}
 			if record.RunID == "review-run" {
 				_, err = runs.Finish(w, record.RunID, observability.RunFinish{State: observability.Succeeded, Now: finished}, observability.Redactor{})
@@ -87,19 +100,41 @@ func TestTicketTimelineJoinsRunsReviewsAndCIThroughBranvil(t *testing.T) {
 	for _, target := range []string{first, ciOnly} {
 		row := diagnosticRow(t, rows, "url", target)
 		pr := diagnosticRow(t, row["pulls"], "url", pull.S("url"))
-		if pr["person_id"] != "mira" || diagnosticRow(t, diagnosticRow(t, pr["jobs"], "name", "test")["attempts"], "conclusion", "failure")["runner"] != "runner1" {
+		attempts := diagnosticRows(t, diagnosticRow(t, pr["jobs"], "name", "test")["attempts"])
+		if pr["person_id"] != "mira" || len(attempts) != 2 ||
+			diagnosticRow(t, attempts, "sha", pull.S("head_sha"))["runner"] != "runner1" {
+			t.Fatalf("pull with CI %v", pr)
+		}
+		queued := diagnosticRow(t, attempts, "sha", second)
+		if queued["created_at"] == nil || queued["started_at"] != nil {
 			t.Fatalf("pull with CI %v", pr)
 		}
 		if event := diagnosticRow(t, row["events"], "kind", "review"); event["verdict"] != "approve" || event["person_id"] != "rowan" || !strings.Contains(event["url"].(string), review.S("id")) {
 			t.Fatal(event)
 		}
 		if target == first {
-			if work := diagnosticRow(t, pr["work"], "trace_id", "author-run"); work["running"] != true || work["title"] != "author-run" {
+			work := diagnosticRows(t, pr["work"])
+			if len(work) != 2 {
+				t.Fatal(work)
+			}
+			before, after := diagnosticFields(t, work[0]), diagnosticFields(t, work[1])
+			if !must(time.Parse(time.RFC3339Nano, before["ended_at"].(string))).Equal(must(time.Parse(time.RFC3339Nano, paused))) ||
+				!must(time.Parse(time.RFC3339Nano, after["started_at"].(string))).Equal(must(time.Parse(time.RFC3339Nano, resumed))) ||
+				before["outcome"] != "deferred" || before["running"] == true || after["running"] != true ||
+				before["trace_id"] != "author-run" || after["trace_id"] != "author-run" || after["title"] != "author-run" {
 				t.Fatal(work)
 			}
 			diagnosticRow(t, pr["reviews"], "trace_id", "review-run")
 		}
 	}
+	pastEnd := must(time.Parse(time.RFC3339Nano, paused)).Add(time.Microsecond)
+	pastQuery := url.Values{"start": {now.Add(-2 * time.Hour).Format(time.RFC3339Nano)}, "end": {pastEnd.Format(time.RFC3339Nano)}}.Encode()
+	past := diagnosticRow(t, f.result(t, "GET", readPath+"?"+pastQuery, nil, 200)["tickets"], "url", first)
+	current := diagnosticRow(t, rows, "url", first)
+	if pastPull, currentPull := diagnosticRow(t, past["pulls"], "url", pull.S("url")), diagnosticRow(t, current["pulls"], "url", pull.S("url")); !reflect.DeepEqual(pastPull["work"], currentPull["work"]) {
+		t.Fatal("historical window changed the wait", pastPull["work"], currentPull["work"])
+	}
+
 	wantConfigCode(t, f.result(t, "GET", readPath+"?start=2026-12-02&end=2026-12-01", nil, 400), "invalid_ticket_timeline_range")
 }
 
@@ -167,8 +202,13 @@ func TestWorkspaceHubAndCommandChangesShareSSEWithoutReplay(t *testing.T) {
 		t.Fatalf("notices %v, want %v (%v)", got, want, reader.Err())
 	}
 	world.Service.Events.Close()
-	if reader.Scan() && reader.Text() != "" {
-		t.Fatalf("extra SSE frame %s", reader.Text())
+	for reader.Scan() {
+		if strings.HasPrefix(reader.Text(), "data: ") {
+			t.Fatalf("extra SSE frame %s", reader.Text())
+		}
+	}
+	if err := reader.Err(); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -263,6 +263,11 @@ func (a *API) cliDiagnostic(r *http.Request, root, projectLang, person string, t
 		return failedDiagnostic(lang, "cli_agent", "cli_agent_brain", person, err.Error(), map[string]any{"error_type": "ValueError"})
 	}
 	definition := guest.Brains[brain]
+	if definition.Kind == wire.ResolvedBrainKindInvalid {
+		var reason string
+		_ = base.DecodeJSON(definition.Definition["error"], &reason)
+		return failedDiagnostic(lang, "cli_agent", "cli_agent_brain", person, reason, map[string]any{"error_type": "ValueError"})
+	}
 	if definition.Kind != wire.ResolvedBrainKindAiCli {
 		row := diagnosticCheck(lang, "cli_agent", "cli_agent_brain", "error", person, map[string]any{"brain": brain})
 		row.Message = base.T(lang, "app_api.diagnostics.cli_agent_no_tool")

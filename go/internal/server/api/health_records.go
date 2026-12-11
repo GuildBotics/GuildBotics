@@ -6,6 +6,7 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/observability"
+	env "guildbotics/go/internal/server/ops/environment"
 )
 
 func (a *API) lastTurns(w http.ResponseWriter, _ *http.Request) {
@@ -59,6 +60,10 @@ func (a *API) environmentProblems(r *http.Request, root string) []map[string]any
 	if err != nil {
 		return nil
 	}
+	return environmentAlertConditions(view, a.environmentTools(view.Members, lang))
+}
+
+func environmentAlertConditions(view env.Status, tools []environmentTool) []map[string]any {
 	var problems []map[string]any
 	add := func(person, slot, setting, reason string) {
 		if reason == "" {
@@ -79,7 +84,7 @@ func (a *API) environmentProblems(r *http.Request, root string) []map[string]any
 	}
 	add("", "", view.ProblemSetting, view.Problem)
 	add("", "", "image_differs", view.Warning)
-	for _, tool := range a.environmentTools(view.Members, lang) {
+	for _, tool := range tools {
 		if len(tool.Members) != 0 {
 			add("", tool.Name, "tool", tool.Problem)
 		}

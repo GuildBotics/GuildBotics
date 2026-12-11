@@ -267,6 +267,33 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 
 // Every route registered so far that changes something starts nothing a
 // stop waits for, and says what it writes instead.
+func TestStoppingServerRefusesTheRoutesThatStartWork(t *testing.T) {
+	t.Parallel()
+	f := servertest.New(t, servertest.Options{NoWorkspace: true})
+	f.Keys.Set(servertest.Locked)
+	check := func(method, path string, status int, code string) {
+		t.Helper()
+		result := f.Call(t, method, api.Prefix+path, "not json")
+		if result.Status != status {
+			t.Fatalf("%s %s: %d %s", method, path, result.Status, result.Body)
+		}
+		if method != "HEAD" && result.JSON(t)["code"] != code {
+			t.Fatalf("%s %s: %s", method, path, result.Body)
+		}
+	}
+	check("POST", "/commands/run", 422, "validation_error")
+	f.Call(t, "POST", api.Prefix+"/shutdown", map[string]any{})
+	routes, stopping := f.API.Routes()
+	for i, route := range routes {
+		if stopping[i] {
+			check(route.Method, concrete(route.Path), http.StatusServiceUnavailable, "server_stopping")
+		}
+	}
+	check("HEAD", "/intelligences/cli-agents/codex/usage", 503, "server_stopping")
+	check("POST", "/member/plan", 422, "member_invalid_request")
+	check("POST", "/commands/runs/codex/cancel", 404, "command_run_not_active")
+}
+
 func TestEveryMutatingRouteIsClassifiedForAStoppingServer(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]string{

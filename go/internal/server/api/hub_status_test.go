@@ -21,32 +21,69 @@ func TestHubStatusShowsBuildAndDrainingWithoutWritingWorkspace(t *testing.T) {
 	pkg := filepath.Join(dir, "guildbotics")
 	sha := strings.Repeat("a", 40)
 	replacement := strings.Repeat("b", 40)
-	replaceFixtureFile(t, filepath.Join(dir, "hub-build.json"), `{"sha":"`+sha+`","subject":"Built source","tag":"release/test","remote":"`+world.URL+`/git/acme/demo.git"}`)
+	build := filepath.Join(dir, "hub-build.json")
 	now := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 	f := newSetupFixture(t, servertest.Options{Package: pkg, Now: func() time.Time { return now }})
 	f.init(t, nil)
 	project := filepath.Join(f.config(), "team", "project.yml")
 	replaceFixtureFile(t, project, "language: en\nservices:\n  code_hosting_service: {name: branvil}\n")
-	current := func() map[string]any {
-		return diagnosticFields(t, f.result(t, "GET", "/hub-status", nil, 200)["current"])
+	status := func() map[string]any { return f.result(t, "GET", "/hub-status", nil, 200) }
+	for _, write := range []bool{false, true} {
+		if write {
+			replaceFixtureFile(t, build, `{}`)
+		}
+		if got := status(); got["current"] != nil || got["operation"] != nil {
+			t.Fatal(got)
+		}
 	}
-	if row := current(); row["sha"] != sha || row["subject"] != "Built source" || row["tag"] != "release/test" || row["url"] != nil {
-		t.Fatal(row)
+	for _, tag := range []any{nil, "release/test"} {
+		metadata := map[string]any{"sha": sha, "subject": "Built source", "remote": world.URL + "/git/acme/demo.git"}
+		if tag != nil {
+			metadata["tag"] = tag
+		}
+		replaceFixtureFile(t, build, string(must(base.EncodeJSON(metadata))))
+		want := map[string]any{"sha": sha, "subject": "Built source", "tag": tag, "url": nil}
+		got := status()
+		if _, releases := got["releases"]; !reflect.DeepEqual(got["current"], want) || releases {
+			t.Fatal(got)
+		}
 	}
 	f.API.AttachCodeHost(schedulerBranvil{world.Service})
-	if row := current(); row["url"] != world.URL+"/workspaces/acme/repos/demo/commits/"+sha {
+	if row := diagnosticFields(t, status()["current"]); row["url"] != world.URL+"/workspaces/acme/repos/demo/commits/"+sha {
 		t.Fatal(row)
 	}
-	f.result(t, "POST", "/hub-status", map[string]any{"phase": "preparing", "commit": "short", "subject": "Next"}, 400)
-	f.result(t, "POST", "/hub-status", map[string]any{"phase": "preparing", "commit": replacement, "subject": "Next"}, 200)
+	for _, invalid := range []map[string]any{
+		{"phase": "draining", "commit": sha, "subject": "Title"},
+		{"phase": "preparing", "commit": sha[:39], "subject": "Title"},
+		{"phase": "preparing", "commit": strings.Repeat("z", 40), "subject": "Title"},
+		{"phase": "preparing", "commit": sha},
+	} {
+		wantConfigCode(t, f.result(t, "POST", "/hub-status", invalid, 400), "validation_error")
+	}
+	if got := status(); got["operation"] != nil || got["target"] != nil {
+		t.Fatal(got)
+	}
+	prepare := map[string]any{"phase": "preparing", "commit": replacement, "subject": "Next"}
+	f.result(t, "POST", "/hub-status", prepare, 200)
 	state := f.result(t, "GET", "/hub-status", nil, 200)
-	if target := diagnosticFields(t, state["target"]); target["sha"] != replacement || target["url"] != world.URL+"/workspaces/acme/repos/demo/commits/"+replacement {
+	if target := diagnosticFields(t, state["target"]); target["sha"] != replacement || target["subject"] != "Next" || target["url"] != world.URL+"/workspaces/acme/repos/demo/commits/"+replacement {
 		t.Fatal(target)
 	}
 	if operation := diagnosticFields(t, state["operation"]); operation["kind"] != "update" || operation["phase"] != "preparing" ||
 		!reflect.DeepEqual(operation["waiting"], map[string]any{"runs": float64(0), "ci_jobs": float64(0)}) {
 		t.Fatal(operation)
 	}
+	replaceFixtureFile(t, build, `{"sha":"`+sha+`","subject":"Built source","tag":"release/test","remote":"https://unrecognized.test/demo.git"}`)
+	state = status()
+	if current := diagnosticFields(t, state["current"]); current["sha"] != sha || current["subject"] != "Built source" ||
+		current["tag"] != "release/test" || current["url"] != nil || diagnosticFields(t, state["target"])["url"] != nil {
+		t.Fatal(state)
+	}
+	f.result(t, "POST", "/hub-status", map[string]any{"clear": true}, 200)
+	if state = status(); state["operation"] != nil || state["target"] != nil {
+		t.Fatal(state)
+	}
+	f.result(t, "POST", "/hub-status", prepare, 200)
 	configBefore := fileBytes(t, project)
 	f.result(t, "POST", "/shutdown", map[string]any{"reason": "update"}, 202)
 	f.result(t, "POST", "/hub-status", map[string]any{"clear": true}, 200)
@@ -59,6 +96,17 @@ func TestHubStatusShowsBuildAndDrainingWithoutWritingWorkspace(t *testing.T) {
 	}
 	for _, p := range []string{"/verify", "/diagnostics/scenario", "/diagnostics/troubleshoot"} {
 		wantConfigCode(t, f.result(t, "POST", p, nil, 503), "server_stopping")
+	}
+}
+
+func TestHubDefaultStopDiscardsPreparedUpdate(t *testing.T) {
+	f := newSetupFixture(t, servertest.Options{})
+	f.result(t, "POST", "/hub-status", map[string]any{"phase": "preparing", "commit": strings.Repeat("a", 40), "subject": "Next"}, 200)
+	f.result(t, "POST", "/shutdown", map[string]any{}, 202)
+	got := f.result(t, "GET", "/hub-status", nil, 200)
+	operation := diagnosticFields(t, got["operation"])
+	if operation["kind"] != "stop" || operation["phase"] != "draining" || operation["commit"] != nil || got["target"] != nil {
+		t.Fatal(got)
 	}
 }
 

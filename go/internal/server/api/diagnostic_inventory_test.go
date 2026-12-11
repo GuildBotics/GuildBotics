@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
@@ -198,32 +199,162 @@ integrations.branvil.api.start_failed	The startup path returns the actual servic
 }
 
 func TestDiagnosticInventoryDistinguishesEmissionsAndExclusions(t *testing.T) {
-	file, err := parser.ParseFile(token.NewFileSet(), "sample.go", `package sample
+	dir := t.TempDir()
+	for _, sample := range []struct {
+		name, source string
+	}{
+		{"emit.go", `package sample
 // "integrations.resources.comment"
 func classify(s string) {
-	switch s { case "integrations.resources.pattern": read("integrations.resources.real") }
-}`, 0)
+	switch s {
+	case "integrations.branvil.api.not_found", "integrations.branvil.api.foreign_ticket":
+		read("integrations.resources.real")
+	}
+}`},
+		{"emit_linux.go", "package sample\nconst platform = \"integrations.resources.platform\""},
+		{"emit_test.go", "package sample\nconst fake = \"integrations.resources.fake\""},
+		{"excluded.go", "//go:build never_built\n\npackage sample\nconst fake = \"integrations.resources.excluded\""},
+	} {
+		path := filepath.Join(dir, sample.name)
+		if err := os.WriteFile(path, []byte(sample.source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live := map[string]bool{}
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	live := map[string]bool{}
-	diagnosticKeys(file, live)
-	const key = resourceDiagnostic + "real"
-	if !maps.Equal(live, map[string]bool{key: true}) {
+	for _, entry := range entries {
+		ok, err := diagnosticProductionFile(dir, entry.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok {
+			file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, entry.Name()), nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			diagnosticKeys(file, live)
+		}
+	}
+	const real = resourceDiagnostic + "real"
+	const platform = resourceDiagnostic + "platform"
+	const timeout = branvilDiagnostic + "timeout"
+	if !maps.Equal(live, map[string]bool{real: true, platform: true}) {
 		t.Fatal(live)
 	}
-	if real, err := diagnosticProductionFile(".", "diagnostic_inventory_test.go"); err != nil || real {
-		t.Fatalf("test file counted: %v %v", real, err)
-	}
-	all := map[string]bool{key: true}
-	if diagnosticPopulation(all, nil, nil) == nil || diagnosticPopulation(all, live, all) == nil {
-		t.Fatal("accepted a missing use or an obsolete exclusion")
-	}
-	if _, err := diagnosticExclusions(key + "\t "); err == nil {
+	if _, err := diagnosticExclusions(timeout + "\t "); err == nil {
 		t.Fatal("accepted a reasonless exclusion")
 	}
-	if err := diagnosticPopulation(all, nil, all); err != nil {
+	for _, c := range []struct {
+		name, want              string
+		locales, live, excluded map[string]bool
+	}{
+		{"deleted use", "missing production use or exclusion: " + real, map[string]bool{real: true}, nil, nil},
+		{"removed exclusion", "missing production use or exclusion: " + timeout, map[string]bool{timeout: true}, nil, nil},
+		{"restored use", "remove exclusion: " + timeout, map[string]bool{timeout: true}, map[string]bool{timeout: true}, map[string]bool{timeout: true}},
+		{"retained exclusion", "", map[string]bool{timeout: true}, nil, map[string]bool{timeout: true}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			err := diagnosticPopulation(c.locales, c.live, c.excluded)
+			if c.want == "" && err != nil || c.want != "" && (err == nil || err.Error() != c.want) {
+				t.Fatalf("inventory error %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestIndexedAndEmittedDiagnosticsHavePresentations(t *testing.T) {
+	const root = "../../../../go"
+	events := map[string]bool{"system.started": true, "system.finished": true}
+	excluded := map[string]bool{
+		"review_limit.started": true, "review_limit.finished": true, "review_limit.failed": true,
+		"review_limit.deferred": true, "review_limit.drafted": true,
+		"work_stop.notified": true, "work_stop.suppressed": true,
+	}
+	dotted := regexp.MustCompile(`^[a-z_]+(\.[a-z_]+)+$`)
+	collect := func(node ast.Node) {
+		literal, ok := node.(*ast.BasicLit)
+		if ok && literal.Kind == token.STRING {
+			if value, err := strconv.Unquote(literal.Value); err == nil && dotted.MatchString(value) {
+				events[value] = true
+			}
+		}
+	}
+	scan := func(file *ast.File, includeIndex bool) {
+		ast.Inspect(file, func(node ast.Node) bool {
+			switch node := node.(type) {
+			case *ast.CallExpr:
+				if method, ok := node.Fun.(*ast.SelectorExpr); ok {
+					switch method.Sel.Name {
+					case "Event", "EventOnce", "Publish", "RecordWorkflowEvent":
+						if len(node.Args) > 0 {
+							collect(node.Args[0])
+						}
+					case "recordEvent":
+						if len(node.Args) > 1 {
+							collect(node.Args[1])
+						}
+					}
+				}
+			case *ast.ValueSpec:
+				if includeIndex && len(node.Names) == 1 && node.Names[0].Name == "indexEventTypes" && len(node.Values) == 1 {
+					if list, ok := node.Values[0].(*ast.CompositeLit); ok {
+						for _, value := range list.Elts {
+							collect(value)
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+	index := filepath.Join(root, "internal", "observability", "diagnostics.go")
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil || entry.IsDir() {
+			return walkErr
+		}
+		ok, err := diagnosticProductionFile(filepath.Dir(path), entry.Name())
+		if err != nil || !ok {
+			return err
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err == nil {
+			scan(file, path == index)
+		}
+		return err
+	})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !events["session.pointer"] || !events["verify.completed"] {
+		t.Fatal("missing index or emitter events", events)
+	}
+	for _, event := range slices.Sorted(maps.Keys(events)) {
+		if excluded[event] {
+			continue
+		}
+		raw := map[string]any{"kind": "event", "type": event}
+		if got := presentRecord(raw, time.UTC); got.LabelKey == diagnosticLabels+"unknown" {
+			t.Errorf("%s has no deliberate presentation", event)
+		}
+	}
+	src := `package canary
+func emit() {
+	trace.Event("plugin.new_event", nil)
+	run.RecordWorkflowEvent("plugin.new_workflow_event", nil)
+	service.recordEvent(writer, "plugin.new_member_event", nil)
+}`
+	f, err := parser.ParseFile(token.NewFileSet(), "canary.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan(f, false)
+	for _, event := range []string{"plugin.new_event", "plugin.new_workflow_event", "plugin.new_member_event"} {
+		if !events[event] || presentRecord(map[string]any{"kind": "event", "type": event}, time.UTC).LabelKey != diagnosticLabels+"unknown" {
+			t.Fatalf("unknown event %s was not detected", event)
+		}
 	}
 }
 
@@ -236,13 +367,21 @@ func TestResourceDiagnosticRuntimeArguments(t *testing.T) {
 		base.ServiceDiagnostic(base.ServiceFailure, resourceDiagnostic+"ticket_placement", nil),
 		base.ServiceDiagnostic(base.ServiceUnsupported, resourceDiagnostic+"unsupported", map[string]string{"service": "ticket_service", "name": "unknown-provider"}),
 	}
+	expectedArgs := map[string]map[string]string{
+		"missing_credential":         {"name": "MEMBER_SERVICE_TOKEN"},
+		"credential_prefix_conflict": {"member": "test-one", "conflicting_member": "test_one"},
+		"attachment_missing":         {"url": "local://tickets/test/repo/1", "id": "test-report"},
+		"attachment_too_large":       {"name": "report.txt", "limit": "123"},
+		"unsupported":                {"service": "ticket_service", "name": "unknown-provider"},
+	}
 	for _, lang := range []string{"en", "ja"} {
 		locale := diagnosticLocale(t, "../../../..", strings.TrimSuffix(resourceDiagnostic, "."), lang)
 		for _, problem := range cases {
 			key := strings.TrimPrefix(problem.Key(), resourceDiagnostic)
 			sentence := jsonTextField(locale, key)
 			delete(locale, key)
-			if sentence == "" || !slices.Equal(placeholders(sentence), slices.Sorted(maps.Keys(problem.Args()))) {
+			if sentence == "" || !maps.Equal(problem.Args(), expectedArgs[key]) ||
+				!slices.Equal(placeholders(sentence), slices.Sorted(maps.Keys(expectedArgs[key]))) {
 				t.Errorf("%s %s has mismatched runtime arguments", lang, key)
 			}
 		}

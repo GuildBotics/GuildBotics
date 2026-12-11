@@ -140,7 +140,14 @@ func (a *API) verify(w http.ResponseWriter, r *http.Request) {
 		observability.OpenTrace(a.recorder.Diagnostics(root), "diagnostics").Command("verify").Announced(a.announceRun).
 			Event("verify.completed", map[string]any{"ok": ok, "checks": all})
 	}
-	reply(w, 200, map[string]any{"ok": ok, "config": status, "active_members": active, "checks": all, "warnings": warnings, "errors": failures})
+	reply(w, http.StatusOK, struct {
+		OK            bool           `json:"ok"`
+		Config        map[string]any `json:"config"`
+		ActiveMembers []string       `json:"active_members"`
+		Checks        []any          `json:"checks"`
+		Warnings      []any          `json:"warnings"`
+		Errors        []any          `json:"errors"`
+	}{ok, status, active, all, warnings, failures})
 }
 
 func (a *API) verifyProviders(root, project, lang string, active []string) []verification {

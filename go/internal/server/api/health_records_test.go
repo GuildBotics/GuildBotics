@@ -3,10 +3,12 @@ package api_test
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -85,6 +87,114 @@ func TestEnvironmentAlertsUseTheToolCardProblemAndOnlyActiveAgentSlots(t *testin
 	}
 }
 
+func TestHumanOnlyAndUnresolvedToolSlotsProduceNoToolAlerts(t *testing.T) {
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, nil)
+	f.add(t, map[string]any{"person_id": "human", "person_name": "Human", "person_type": "human", "is_active": false})
+	replaceFixtureFile(t, filepath.Join(f.config(), "team", "members", "human", "member.yml"), "is_active: true\n")
+	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "cli_agent_mapping.yml"), "default: cli_agents/claude/default.yml\n")
+	mapping := filepath.Join(f.config(), "team", "members", "human", "intelligences", "brain_mapping.yml")
+	for _, name := range []string{"default", "absent"} {
+		replaceFixtureFile(t, mapping, "default: {kind: ai_cli, cli_agent: "+name+"}\n")
+		env := f.result(t, "GET", "/intelligences/agent-environment", nil, 200)
+		if len(diagnosticRows(t, env["members"])) != 0 {
+			t.Fatal(env)
+		}
+		for _, raw := range diagnosticRows(t, env["tools"]) {
+			if tool := diagnosticFields(t, raw); len(diagnosticRows(t, tool["members"])) != 0 {
+				t.Fatal(tool)
+			}
+		}
+		alerts := f.result(t, "GET", "/system-alerts", nil, 200)
+		for _, raw := range diagnosticRows(t, alerts["alerts"]) {
+			if row := diagnosticFields(t, raw); row["person_id"] == "human" || row["code"] == "agent_environment_tool_unavailable" {
+				t.Fatal(row)
+			}
+		}
+	}
+}
+
+func TestUsageCheckIsSharedByTheToolCardAndAlerts(t *testing.T) {
+	for _, name := range []string{"codex", "claude", "grok"} {
+		t.Run(name, func(t *testing.T) {
+			f := newSetupFixture(t, servertest.Options{})
+			f.init(t, nil)
+			f.API.StartSystemSession()
+			t.Cleanup(f.API.FinishSystemSession)
+			trace, present := f.API.DiagnosticRecords().SystemTraceID()
+			if !present {
+				t.Fatal("no system trace")
+			}
+			service, tool := seedDiagnosticTool(t, f, name)
+			var calls atomic.Int32
+			service.Prepare = func(context.Context, string) (vm.Boot, toollogin.Private, error) {
+				return vm.Boot{}, func(_ context.Context, _ vm.Boot, _ vm.Process, files map[string][]byte, _ []string, _ vm.Dialogue) (vm.PrivateSession, error) {
+					if calls.Add(1) == 1 {
+						return vm.PrivateSession{}, errors.New("provider detail belongs only in diagnostics")
+					}
+					return vm.PrivateSession{Files: files, Ended: vm.Ended{Reply: []byte(`{"windows":[{"name":"primary","used_percent":12}]}`)}}, nil
+				}, nil
+			}
+			f.API.SetDiagnosticToolService(service)
+			t.Cleanup(func() { f.API.Work.Cancel(); f.API.Work.Close(); f.API.Work.Wait() })
+			path := "/intelligences/cli-agents/" + name + "/usage"
+			card := func(lang string) map[string]any {
+				env := f.request(t, "GET", "/intelligences/agent-environment", nil, 200, "X-GuildBotics-Language", lang).JSON(t)
+				return diagnosticRow(t, env["tools"], "name", name)
+			}
+			alerts := func(lang string) []any {
+				state := f.request(t, "GET", "/system-alerts", nil, 200, "X-GuildBotics-Language", lang).JSON(t)
+				var tools []any
+				for _, raw := range diagnosticRows(t, state["alerts"]) {
+					if diagnosticFields(t, raw)["setting"] == "tool" {
+						tools = append(tools, raw)
+					}
+				}
+				return tools
+			}
+			if got := card("en"); got["usage_check"] != nil || got["problem"] != "" || len(alerts("en")) != 0 {
+				t.Fatal(got)
+			}
+			for range 2 {
+				usage := f.result(t, "GET", path, nil, 200)
+				if check := diagnosticFields(t, usage["check"]); check["status"] != "failed" || check["trace_id"] != trace || check["checked_at"] == "" {
+					t.Fatal(usage)
+				}
+			}
+			if calls.Load() != 1 || len(alerts("en")) != 0 {
+				t.Fatal("unused tool generated an alert or usage probe was repeated")
+			}
+			f.add(t, agentSetup("alice"))
+			replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "brain_mapping.yml"), "default: {kind: ai_cli, cli_agent: default}\n")
+			replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "cli_agent_mapping.yml"), "default: cli_agents/"+name+"/default.yml\n")
+			for _, authFailed := range []bool{false, true} {
+				if err := service.Outcome(tool, authFailed); err != nil {
+					t.Fatal(err)
+				}
+				for _, lang := range []string{"en", "ja"} {
+					got := card(lang)
+					expected := base.T(lang, "app_api.errors.cli_agent_usage_failed", "label", tool.Label)
+					if authFailed {
+						expected = base.T(lang, "intelligences.agent_environment.tool.authentication_failed_browser", "tool", tool.Label)
+					}
+					toolAlerts := alerts(lang)
+					if got["usage_supported"] != true || got["problem"] != expected || strings.Contains(expected, "provider detail") ||
+						len(toolAlerts) != 1 || diagnosticFields(t, toolAlerts[0])["reason"] != expected || diagnosticFields(t, toolAlerts[0])["command"] != name {
+						t.Fatal(got, toolAlerts)
+					}
+				}
+			}
+			if err := service.Outcome(tool, false); err != nil {
+				t.Fatal(err)
+			}
+			usage := f.result(t, "GET", path+"?refresh=true", nil, 200)
+			if diagnosticFields(t, usage["check"])["status"] != "succeeded" || calls.Load() != 2 || card("en")["problem"] != "" || len(alerts("en")) != 0 {
+				t.Fatal(usage)
+			}
+		})
+	}
+}
+
 func TestUsageProbeOutlivesItsReaderAndDoesNotRestoreLoggedOutUsage(t *testing.T) {
 	f := newSetupFixture(t, servertest.Options{})
 	service, _ := seedDiagnosticTool(t, f, "claude")
@@ -132,7 +242,8 @@ func TestUsageProbeOutlivesItsReaderAndDoesNotRestoreLoggedOutUsage(t *testing.T
 	<-done
 	close(release)
 	first := f.Call(t, "GET", path, nil)
-	if first.Status != http.StatusOK || diagnosticFields(t, first.JSON(t)["usage"])["account"] != "same" || calls.Load() != 1 {
+	if first.Status != http.StatusOK || diagnosticFields(t, first.JSON(t)["usage"])["account"] != "same" ||
+		diagnosticFields(t, first.JSON(t)["check"])["trace_id"] != "" || calls.Load() != 1 {
 		t.Fatalf("usage %d %s", first.Status, first.Body)
 	}
 	cancel, done = begin()

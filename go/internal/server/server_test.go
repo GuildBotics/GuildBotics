@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,7 @@ import (
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/workspace"
 )
 
 func TestMain(m *testing.M) {
@@ -467,5 +469,71 @@ func TestTheServerOpensTheWorkspaceNamedOrLastSelected(t *testing.T) {
 		s.Stop(false)
 		held, _ := s.Serve()
 		held.Release()
+	}
+}
+
+func TestTheRestoredWorkspaceStaysAvailableWhenRecoveryCannotWrite(t *testing.T) {
+	t.Parallel()
+	opts := options(t, freePort(t))
+	opts.WorkspaceRoot = filepath.Join(filepath.Dir(opts.Data), "saved")
+	opts.Commands = &commands.Runner{Home: filepath.Dir(opts.Data)}
+	other := filepath.Join(filepath.Dir(opts.Data), "other")
+	for _, root := range []string{opts.WorkspaceRoot, other, opts.IdentityRoot} {
+		if err := os.MkdirAll(root, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held, err := base.AcquireIdentityLock(opts.IdentityRoot, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if held != nil {
+			held.Release()
+		}
+	}()
+	s, err := Start(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		s.Stop(false)
+		if held, err := s.Serve(); err != nil {
+			t.Error(err)
+		} else {
+			held.Release()
+		}
+	}()
+	handler := s.api.Handler()
+	token, err := os.ReadFile(s.api.Auth().OwnerTokenPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	callAPI := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), method, s.BaseURL()+api.Prefix+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	if got := callAPI("GET", "/config/status", ""); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), opts.WorkspaceRoot) {
+		t.Fatalf("recovery screen: %d %s", got.Code, got.Body)
+	}
+	body, err := base.CompactJSON(map[string]any{"workspace_dir": other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := callAPI("POST", "/workspace", body); got.Code < 500 || s.api.Selected().Workspace != opts.WorkspaceRoot {
+		t.Fatalf("switch under lock: %d %s; selected %q", got.Code, got.Body, s.api.Selected().Workspace)
+	}
+	held.Release()
+	held = nil
+	if got := callAPI("POST", "/workspace", body); got.Code != http.StatusOK || s.api.Selected().Workspace != other {
+		t.Fatalf("switch after release: %d %s; selected %q", got.Code, got.Body, s.api.Selected().Workspace)
+	}
+	if saved, err := workspace.ReadActive(opts.Data); err != nil || saved != other {
+		t.Fatalf("saved workspace %q: %v", saved, err)
 	}
 }

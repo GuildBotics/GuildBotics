@@ -48,7 +48,7 @@ func dgDetail(t *testing.T, store Diagnostics, id string) any {
 }
 
 // dgWithoutPresentation is a trace detail without its records'
-// `presentation`, which the screens' API adds (#648).
+// `presentation`, which the screens' API adds.
 func dgWithoutPresentation(detail any) any {
 	detail = clone(detail)
 	records, _ := asArray(get(detail, "records"))
@@ -105,8 +105,7 @@ func TestActivityTargetsUseTheSameBoundedWindowAsTheFrozenReader(t *testing.T) {
 }
 
 // The diagnostics screen's reads answer the records the Python version
-// wrote as the Python version answers them, but for the presentation of
-// each record (#648).
+// wrote as the Python version answers them. The API tests cover presentation.
 func TestDiagnosticsAnswersMatchPython(t *testing.T) {
 	expected := get(dgFixture(t, "screens"), "expected")
 	root := t.TempDir()
@@ -155,9 +154,8 @@ func TestDiagnosticsAnswersMatchPython(t *testing.T) {
 }
 
 // The record reads answer an offline copy of production's records as the
-// Python version answered them, but for the presentation of each record
-// (#648). It runs only when -blackbox-golden names the copy, and never
-// prints a record's values.
+// Python version answered them. It runs only when -blackbox-golden names
+// the copy, and never prints a record's values. The API tests cover presentation.
 func TestExistingRecordEndpointsMatchProductionGolden(t *testing.T) {
 	root := *dgBlackboxGolden
 	if root == "" {

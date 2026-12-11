@@ -230,6 +230,10 @@ func (a *API) toolUsage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) runUsage(ctx context.Context, probe *usageProbe, active chan struct{}, generation uint64, workspace string, tool toollogin.Tool, lang string) {
+	traceID, present := a.recorder.Diagnostics(workspace).SystemTraceID()
+	if !present {
+		traceID = ""
+	}
 	var value map[string]any
 	var err error
 	select {
@@ -257,6 +261,6 @@ func (a *API) runUsage(ctx context.Context, probe *usageProbe, active chan struc
 		probe.usage = value
 	}
 	probe.check = map[string]any{
-		"status": status, "message": message, "checked_at": probe.checked.UTC().Format(time.RFC3339),
+		"status": status, "message": message, "checked_at": probe.checked.UTC().Format(time.RFC3339), "trace_id": traceID,
 	}
 }

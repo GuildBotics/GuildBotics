@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,6 +135,82 @@ func TestFrozenRecordPresentations(t *testing.T) {
 	}
 }
 
+func TestFrozenPresentationBranches(t *testing.T) {
+	const assistant = "diagnostics.executions.agentRuntime."
+	for _, c := range []struct {
+		kind, event string
+		payload     map[string]any
+		want        map[string]any
+	}{
+		{"event", "agent_runtime.assistant", map[string]any{"name": "partial", "message": "Hello", "partial": true},
+			map[string]any{"label_key": assistant + "assistant_partial", "message": "Hello"}},
+		{"event", "agent_runtime.assistant", map[string]any{"name": "thinking", "message": "Reply"},
+			map[string]any{"label_key": assistant + "assistant_thinking", "message": "Reply"}},
+		{"event", "agent_runtime.assistant", map[string]any{"name": "completed", "message": "Reply"},
+			map[string]any{"label_key": assistant + "assistant", "message": "Reply"}},
+		{"event", "span.finished", map[string]any{"model": "claude-sonnet-5", "duration_ms": uint64(24100), "effort": "high"},
+			map[string]any{"message": "claude-sonnet-5 · high · 24.1s"}},
+		{"io", "llm.request", map[string]any{"effort": map[string]any{"requested": "HIGH", "resolved": "high"}}, map[string]any{"effort": "high"}},
+		{"io", "llm.request", map[string]any{}, map[string]any{"effort": ""}},
+		{"io", "cli_agent.request", map[string]any{"effort": map[string]any{"requested": "high", "resolved": ""}}, map[string]any{"effort": ""}},
+		{"event", "command.finished", map[string]any{"effort": map[string]any{"resolved": "high"}}, map[string]any{"effort": ""}},
+		{"event", "command.deferred", map[string]any{"message": "Service unavailable."},
+			map[string]any{"label_key": diagnosticLabels + "command_deferred", "message": "Service unavailable.", "tone": "info"}},
+		{"event", "agent_environment.network_egress_candidate", map[string]any{"candidates": []any{
+			map[string]any{"destination": "blocked.example", "port": uint64(443)}, map[string]any{"destination": "203.0.113.8"},
+		}}, map[string]any{"label_key": diagnosticLabels + "network_egress_candidate", "message": "blocked.example:443, 203.0.113.8", "tone": "info"}},
+	} {
+		t.Run(c.event, func(t *testing.T) {
+			record := map[string]any{"kind": c.kind, "type": c.event, "payload": c.payload}
+			value, err := base.ParseJSON([]byte(diagnosticJSON(presentRecord(record, time.UTC))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for field, want := range c.want {
+				sameGoldenRecord(t, jsonObject(value)[field], want)
+			}
+		})
+	}
+}
+
+func TestScreenFixtureTraceDetailsPreserveRecordPresentations(t *testing.T) {
+	expected := jsonObject(jsonObject(goldenRecord(t, "screens"))["expected"])
+	root := t.TempDir()
+	run := filepath.Join(root, ".guildbotics", "local", "run")
+	if err := os.MkdirAll(filepath.Join(run, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var index strings.Builder
+	for _, raw := range diagnosticArray(expected["index"]) {
+		index.WriteString(diagnosticJSON(raw) + "\n")
+	}
+	if err := os.WriteFile(filepath.Join(run, "diagnostics.jsonl"), []byte(index.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, raw := range jsonObject(expected["sessions"]) {
+		if err := os.WriteFile(filepath.Join(run, "sessions", name), []byte(raw.(string)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := observability.NewRecorder(nil).Diagnostics(root)
+	api := &API{now: func() time.Time { return time.Now().UTC() }}
+	for _, raw := range diagnosticArray(expected["trace_details"]) {
+		id := jsonTextField(jsonObject(raw), "trace_id")
+		detail, err := store.TraceDetail(id, func(provider string) string { return provider + " thread" })
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := diagnosticArray(jsonObject(api.presentTrace(detail))["records"])
+		want := diagnosticArray(jsonObject(raw)["records"])
+		if len(got) != len(want) {
+			t.Fatalf("%s: %d records, want %d", id, len(got), len(want))
+		}
+		for i, row := range got {
+			sameGoldenRecord(t, jsonObject(row)["presentation"], jsonObject(want[i])["presentation"])
+		}
+	}
+}
+
 func TestTimelineAndDiagnosticsAgreeAtEveryExecutionStage(t *testing.T) {
 	for _, c := range []struct {
 		events      []string
@@ -176,11 +253,18 @@ func TestTimelineAndDiagnosticsAgreeAtEveryExecutionStage(t *testing.T) {
 }
 
 func TestRateLimitPresentationLocalizesTheResetTime(t *testing.T) {
-	record := map[string]any{"kind": "event", "type": "workflow.rate_limited",
-		"payload": map[string]any{"retry_after_at": "2026-11-01T03:00:00Z"}}
 	local := time.FixedZone("fixture", 9*60*60)
-	if got := presentRecord(record, local); got.Params["retry_at"] != "2026-11-01 12:00:00+09:00" ||
-		got.MessageKey != diagnosticMessages+"workflow_rate_limited_with_reset" {
-		t.Fatal(got)
+	for _, c := range []struct{ at, hint, suffix, display string }{
+		{"2026-10-03T15:30:12+09:00", "Resets in 25h57m34s", "_with_reset", "2026-10-03 15:30:12+09:00"},
+		{"2026-10-03T06:30:12Z", "", "_with_reset", "2026-10-03 15:30:12+09:00"},
+		{"", "Resets in 25h57m34s", "_with_hint", "Resets in 25h57m34s"},
+		{"", "", "", ""},
+	} {
+		record := map[string]any{"kind": "event", "type": "workflow.rate_limited",
+			"payload": map[string]any{"retry_after_at": c.at, "retry_after_text": c.hint}}
+		if got := presentRecord(record, local); got.Params["retry_at"] != c.display ||
+			got.MessageKey != diagnosticMessages+"workflow_rate_limited"+c.suffix || got.Tone != "warning" {
+			t.Fatal(got)
+		}
 	}
 }
