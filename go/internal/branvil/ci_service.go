@@ -379,6 +379,36 @@ func compareCheckOrder(x, y checkRank) int {
 	return x.position - y.position
 }
 
+// headChecksBeforeVerification are the checks sha had before a protected
+// branch's verification ran on it: its checks when no protected branch
+// asked for its run, the checks kept from before the verification when
+// one did, and none (nil) when those were not kept.
+func (a *App) headChecksBeforeVerification(ctx context.Context, repo *Repo, sha string) (*CIChecks, error) {
+	run, err := read(a.Store, func(r *store.Reader) (*Run, error) { return GetRun(r, repo.ID, sha) })
+	if err != nil {
+		return nil, err
+	}
+	if run == nil || len(run.ProtectedBranches) == 0 {
+		checks, err := a.HeadChecks(ctx, repo, sha)
+		return &checks, err
+	}
+	if run.BeforeVerification == nil {
+		return nil, nil
+	}
+	checks := []CICheck{}
+	for _, prior := range *run.BeforeVerification {
+		r := prior.Result
+		c := CICheck{Name: r.Name, Status: r.Status, Conclusion: r.Conclusion, AttemptID: r.AttemptID,
+			Attempt: r.Attempt, PathSkip: r.PathSkip, ArtifactNames: []string{}}
+		if reuse := prior.Reuse; reuse != nil {
+			c.ReusedFrom = &ReusedFrom{AttemptID: reuse.AttemptID, URL: a.jobURL(repo.Path, reuse.AttemptID),
+				SHA: reuse.SHA, Basis: reuse.Basis}
+		}
+		checks = append(checks, c)
+	}
+	return &CIChecks{Checks: checks, RunRegistered: true, ChecksExpected: run.Pipeline.State != PipelineAbsent}, nil
+}
+
 // HeadChecks are the checks of sha in repo: the latest attempt of every job
 // of the commit's run. Only attempts of the run's current job definitions
 // count. Nothing here ever reports success without a successful attempt of

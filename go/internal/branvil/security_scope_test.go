@@ -184,6 +184,15 @@ func TestMemberKindsDecideWhatAMemberMayDo(t *testing.T) {
 			t.Errorf("an agent reads %s: %d %v", path, status, v)
 		}
 	}
+	for _, entry := range []struct {
+		path string
+		body any
+	}{
+		{w.RepoPath() + "/upstream", upstreamSetting()},
+		{"/members/mira/accounts/github", map[string]string{"token": "t"}},
+	} {
+		w.Want(403, "PUT", entry.path, w.Mira, entry.body)
+	}
 	dest := filepath.Join(w.Dir, "backup")
 	status, v = w.Post("/admin/backup", w.Mira, map[string]any{"to": dest})
 	branviltest.WantError(t, status, v, http.StatusForbidden, "forbidden", "an agent requests a backup")

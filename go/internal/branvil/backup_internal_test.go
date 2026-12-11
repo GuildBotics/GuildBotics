@@ -105,7 +105,8 @@ func TestLandingSweepReadsTheCurrentArchiveState(t *testing.T) {
 	// The pull can disappear from the sweep's candidates while it waits to
 	// take the repository lock. The current archived record ends the sweep
 	// before any pull or Git lookup.
-	if err := a.sweepPullLanding(t.Context(), repo.ID, 1); err != nil {
+	notify := true
+	if err := a.sweepPullLanding(t.Context(), repo.ID, 1, &notify); err != nil {
 		t.Fatal(err)
 	}
 }

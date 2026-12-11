@@ -92,7 +92,7 @@ func (a *App) readinessRank(ctx context.Context, repo *Repo, p *Pull, tips map[s
 	}
 	landing := view.Landing
 	head, base := headOf(p, tips), baseOf(p, tips)
-	checks, err := a.displayChecks(ctx, repo, head, base)
+	checks, err := a.displayChecks(ctx, repo, p, head, base)
 	if err != nil {
 		return [3]uint64{}, err
 	}

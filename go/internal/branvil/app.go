@@ -34,6 +34,7 @@ type App struct {
 	cursorKey []byte
 	// secrets are members' upstream credentials and the webhook's URL.
 	secrets        Secrets
+	upstream       *upstreamSync
 	webhookClient  *http.Client
 	webhookMu      sync.Mutex
 	webhookProblem *string
@@ -79,6 +80,7 @@ func NewApp(cfg *Config, baseURL string, s *store.Store, vault Vault, gitPath st
 		crashAt:       cfg.Failpoint,
 		cursorKey:     key,
 		secrets:       NewSecrets(vault, string(layout)),
+		upstream:      &upstreamSync{github: newGitHub(cfg.Upstream.GitHub), wake: make(chan struct{}, 1), following: make(map[string]followingView)},
 		webhookClient: webhookClient(time.Duration(cfg.Limits.WebhookTimeoutSecs) * time.Second),
 		closing:       make(chan struct{}),
 		tokenTouched:  map[string]time.Time{},

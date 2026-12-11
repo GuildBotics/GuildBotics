@@ -348,7 +348,7 @@ func (a *App) handler(route Route) http.Handler {
 
 func (a *App) routes() []Route {
 	member, owner := loopbackauth.MemberSession, loopbackauth.OwnerSession
-	return slices.Concat([]Route{
+	return slices.Concat(a.upstreamRoutes(), []Route{
 		{"GET", "/me", member, ok(func(r *request) (MemberView, error) { return memberView(r.caller.member), nil })},
 		{"GET", "/session", loopbackauth.Session, ok(func(r *request) (SessionView, error) {
 			m, csrf, err := a.hostSession(r.Request)
@@ -794,8 +794,8 @@ type Diagnostics struct {
 		Version      string `json:"version"`
 		Repositories int    `json:"repositories"`
 	} `json:"git"`
-	Runner   any       `json:"runner"`
-	Upstream *struct{} `json:"upstream"`
+	Runner   any                 `json:"runner"`
+	Upstream upstreamDiagnostics `json:"upstream"`
 }
 
 func (a *App) diagnostics(r *request) (*Diagnostics, error) {
@@ -803,15 +803,19 @@ func (a *App) diagnostics(r *request) (*Diagnostics, error) {
 		return nil, err
 	}
 	d := &Diagnostics{}
+	var upstreamRepos []Repo
 	err := a.Store.Read(func(rd *store.Reader) error {
 		repos, err := rd.PrefixKeys(store.Repos, nil)
 		journal, err2 := rd.PrefixKeys(store.Journal, nil)
 		d.Git.Repositories, d.Storage.PendingRefOperations = len(repos), len(journal)
-		return errors.Join(err, err2)
+		var err3 error
+		upstreamRepos, err3 = store.PrefixAll[Repo](rd, store.Repos, nil)
+		return errors.Join(err, err2, err3)
 	})
 	if err != nil {
 		return nil, err
 	}
+	d.Upstream = a.describeUpstream(upstreamRepos)
 	d.Service.Name, d.Service.Version, d.Service.BaseURL = "branvil", base.BuildVersion(), a.BaseURL
 	d.Storage.Engine, d.Storage.Path, d.Storage.SchemaVersion = "bbolt", a.Layout.DB(), store.SchemaVersion
 	if info, err := os.Stat(a.Layout.DB()); err == nil {

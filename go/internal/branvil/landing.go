@@ -24,15 +24,21 @@ type landingState struct {
 	Error        *string  `json:"error"`
 }
 
+type landingRecord struct {
+	landingState
+	ErrorUpstream *string `json:"error_upstream,omitempty"`
+}
+
 type landingView struct {
 	landingState
-	Blockers   []landingReason `json:"blockers"`
-	Met        []landingReason `json:"met"`
-	Next       string          `json:"next"`
-	HostURL    *string         `json:"host_url"`
-	NextDetail *string         `json:"next_detail"`
-	tree       string
-	checks     HeadChecks
+	Blockers      []landingReason `json:"blockers"`
+	Met           []landingReason `json:"met"`
+	Next          string          `json:"next"`
+	HostURL       *string         `json:"host_url"`
+	NextDetail    *string         `json:"next_detail"`
+	errorUpstream *string
+	tree          string
+	checks        HeadChecks
 	// requiredChecks are the required checks that decided checks.
 	requiredChecks []CICheck
 }
@@ -61,7 +67,7 @@ func (a *App) evaluateLanding(ctx context.Context, repo *Repo, p *Pull, tips map
 	v := &landingView{Blockers: []landingReason{}, Met: []landingReason{}, Next: "conditions"}
 	v.landingState = landingState{Repo: repo.ID, Number: p.Number, Head: head, Base: baseSHA,
 		Conflicts: []string{}, RequiredJobs: []string{}, Told: []string{}}
-	var saved landingState
+	var saved landingRecord
 	found, err := read(a.Store, func(r *store.Reader) (bool, error) {
 		return r.Get(store.Landing, itemKey(repo.ID, p.Number), &saved)
 	})
@@ -70,8 +76,9 @@ func (a *App) evaluateLanding(ctx context.Context, repo *Repo, p *Pull, tips map
 	}
 	if found && saved.Head == head {
 		v.Told, v.NotifiedAt = saved.Told, saved.NotifiedAt
-		if saved.Base == baseSHA {
-			v.Error = saved.Error
+		if saved.Base == baseSHA && (saved.ErrorUpstream == nil ||
+			repo.Upstream != nil && p.Base == repo.DefaultBranch && *saved.ErrorUpstream == repo.Upstream.Repository) {
+			v.Error, v.errorUpstream = saved.Error, saved.ErrorUpstream
 		}
 	}
 	switch {
@@ -148,18 +155,10 @@ func (a *App) evaluateLanding(ctx context.Context, repo *Repo, p *Pull, tips map
 	} else {
 		v.condition(true, "unanswered", "No statement awaits the author's answer.")
 	}
-	if len(v.Blockers) == 0 {
-		switch {
-		case repo.Upstream != nil && p.Base == repo.DefaultBranch:
-			v.Next = "owner_publish"
-		case repo.AutoLand && v.Error != nil:
-			v.Next, v.NextDetail = "owner_fix_auto", v.Error
-		case repo.AutoLand:
-			v.Next = "auto_merge"
-		default:
-			v.Next = "owner_merge"
-		}
+	if repo.Upstream != nil && p.Base == repo.DefaultBranch {
+		return v, a.upstreamLanding(repo, p, v)
 	}
+	v.Next, v.NextDetail = nextLanding(repo, p, v, nil, followingView{})
 	return v, nil
 }
 
@@ -230,6 +229,30 @@ func (a *App) evaluateHeadChecks(ctx context.Context, repo *Repo, p *Pull, head 
 		}
 	}
 	return a.evaluateChecks(ctx, repo, p, head, required, checks)
+}
+
+// importedMergeChecks are the forwarded head's checks when its merge on the
+// host is imported; nil when its checks from before main's verification
+// were not kept.
+func (a *App) importedMergeChecks(ctx context.Context, repo *Repo, p *Pull, head, base string) (*mergeChecks, error) {
+	checks, err := a.headChecksBeforeVerification(ctx, repo, head)
+	if err != nil || checks == nil {
+		return nil, err
+	}
+	required, err := a.PullRequiredOf(ctx, repo, head, base)
+	if err != nil {
+		return nil, err
+	}
+	evaluated, err := a.evaluateChecks(ctx, repo, p, head, &required, *checks)
+	if err != nil {
+		return nil, err
+	}
+	snapshot := []MergeCheck{}
+	for i := range evaluated.checks {
+		snapshot = append(snapshot, evaluated.checks[i].MergeCheck())
+	}
+	return &mergeChecks{Source: "upstream_merge", RequiredChecks: string(evaluated.state), Head: head, Base: base,
+		Checks: snapshot}, nil
 }
 
 func (a *App) evaluateChecks(ctx context.Context, repo *Repo, p *Pull, head string, required *PullRequired, checks CIChecks) (evaluatedChecks, error) {

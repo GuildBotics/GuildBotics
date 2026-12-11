@@ -248,6 +248,9 @@ func Encode(path string) string { return strings.ReplaceAll(path, "/", "%2F") }
 
 // Git re-executes the test executable when it invokes a service hook.
 func init() {
+	if code, ok := branvil.RunUpstreamAskpass(os.Args[1:], os.Getenv, os.Stdout); ok {
+		os.Exit(code)
+	}
 	if len(os.Args) == 4 && os.Args[1] == "server" && os.Args[2] == "git-hook" {
 		withoutExitSleep()
 		os.Exit(branvil.RunHook(os.Args[3], os.Getenv, os.Stdin, os.Stderr))

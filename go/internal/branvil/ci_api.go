@@ -285,11 +285,17 @@ type JobLogView struct {
 	Pruned    bool   `json:"pruned"`
 }
 
-// JobLog is the last tail bytes (1 B to 4 MiB) of attempt id's log.
-func (a *App) JobLog(c *caller, repoPath, id string, tail uint64) (*JobLogView, error) {
+// JobLog is the last tail bytes (1 B to 4 MiB) of attempt id's log, or of
+// the log of the upstream host's check run id.
+func (a *App) JobLog(ctx context.Context, c *caller, repoPath, id string, tail uint64) (*JobLogView, error) {
 	tail = min(max(tail, 1), 4<<20)
-	// The upstream port reads a published pull request's host check run
-	// here (Rust upstream::ops::check_log) before the attempts.
+	repo, err := a.visible(c, repoPath)
+	if err != nil {
+		return nil, err
+	}
+	if v, err := a.upstreamCheckLog(ctx, repo, id, int(tail)); v != nil || err != nil {
+		return v, err
+	}
 	_, x, err := a.attemptOf(c, repoPath, id)
 	if err != nil {
 		return nil, err
@@ -1060,7 +1066,7 @@ func (a *App) ciRoutes() []Route {
 				}
 				tail = n
 			}
-			return a.JobLog(r.caller, r.path("repo"), r.path("id"), tail)
+			return a.JobLog(r.ctx(), r.caller, r.path("repo"), r.path("id"), tail)
 		})},
 		{"POST", "/repos/{repo}/jobs/{id}/retry", member, ok(func(r *request) (*AttemptView, error) {
 			selection, err := decode[RunnerSelection](r)

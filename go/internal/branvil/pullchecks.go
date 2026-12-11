@@ -110,7 +110,7 @@ func (a *App) getPullChecks(ctx context.Context, c *caller, path string, number 
 		view.PostMergeChecks, err = a.postMergeChecks(ctx, repo, pull, tips)
 		return view, err
 	}
-	head, err := a.displayChecks(ctx, repo, view.Head, judgedBase)
+	head, err := a.displayChecks(ctx, repo, pull, view.Head, judgedBase)
 	if err != nil {
 		return nil, err
 	}
@@ -124,20 +124,24 @@ func (a *App) getPullChecks(ctx context.Context, c *caller, path string, number 
 }
 
 // displayChecks are the checks a pull request shows and orders its CI cell
-// by.
-func (a *App) displayChecks(ctx context.Context, repo *Repo, head, base string) (CIChecks, error) {
+// by: its CI's and, of the head it pushed, its host's.
+func (a *App) displayChecks(ctx context.Context, repo *Repo, p *Pull, head, base string) (CIChecks, error) {
 	required, err := a.PullRequiredOf(ctx, repo, head, base)
 	if err != nil {
 		return CIChecks{}, err
 	}
-	if head == "" {
-		return CIChecks{Checks: []CICheck{}, ChecksExpected: len(required.Names) > 0}, nil
+	checks := CIChecks{Checks: []CICheck{}, ChecksExpected: len(required.Names) > 0}
+	if head != "" {
+		if checks, err = a.HeadChecks(ctx, repo, head); err != nil {
+			return CIChecks{}, err
+		}
+		if err := a.Require(ctx, repo, head, &checks, &required); err != nil {
+			return CIChecks{}, err
+		}
 	}
-	checks, err := a.HeadChecks(ctx, repo, head)
-	if err != nil {
-		return CIChecks{}, err
-	}
-	return checks, a.Require(ctx, repo, head, &checks, &required)
+	host, err := publishedChecks(p, head)
+	checks.Checks = append(checks.Checks, host...)
+	return checks, err
 }
 
 func (a *App) postMergeChecks(ctx context.Context, repo *Repo, p *Pull, tips map[string]string) (*postMergeChecks, error) {
@@ -219,4 +223,24 @@ func (a *App) commitChecks(ctx context.Context, c *caller, path, sha string) (*C
 		return a.OrderChecks(checks.Checks)
 	})
 	return view, err
+}
+
+// publishedChecks are the host's checks of the pushed head when head is
+// it. The publication view has the complete history, including previous
+// heads and reruns.
+func publishedChecks(p *Pull, head string) ([]CICheck, error) {
+	x, err := publication(p)
+	if err != nil || x == nil || deref(x.Pushed) != head {
+		return nil, err
+	}
+	var checks []CICheck
+	for _, c := range x.Checks {
+		checks = append(checks, CICheck{Name: x.Provider + "/" + c.Name, Status: c.Status, Conclusion: c.Conclusion,
+			AttemptID: ptr(x.Provider + "-" + c.ID), DetailsURL: c.URL, Details: c.Summary, ArtifactNames: []string{}})
+	}
+	if p.State == "open" && (x.ChecksRegisteredBy != nil || !x.ChecksSettled) {
+		checks = append(checks, CICheck{Name: x.Provider, Status: "queued",
+			Details: ptr("GitHub may still add checks of this commit"), ArtifactNames: []string{}})
+	}
+	return checks, nil
 }

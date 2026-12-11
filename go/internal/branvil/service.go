@@ -119,6 +119,7 @@ func prepare(cfg *Config, vault Vault, baseURL, gitPath string, s *store.Store) 
 	svc.background.Go(func() { app.sweepAttachmentsHourly(ctx) })
 	events := app.Events.Subscribe()
 	svc.background.Go(func() { app.runLanding(ctx, events) })
+	svc.background.Go(func() { app.runUpstream(ctx) })
 	return svc, nil
 }
 
