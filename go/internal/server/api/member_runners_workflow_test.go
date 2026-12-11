@@ -1,0 +1,467 @@
+package api_test
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json/v2"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/envtest"
+	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/protocol/memberrun"
+	"guildbotics/go/internal/runner/ci"
+	"guildbotics/go/internal/server/api"
+	"guildbotics/go/internal/server/ops/memberruns"
+	"guildbotics/go/internal/server/servertest"
+	"guildbotics/go/internal/wire"
+
+	"github.com/coder/websocket"
+)
+
+// manualClock is the member-run queue's time, which a test advances.
+type manualClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	timers []*manualTimer
+}
+
+type manualTimer struct {
+	clock  *manualClock
+	at     time.Time
+	f      func()
+	active bool
+}
+
+func (c *manualClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *manualClock) AfterFunc(d time.Duration, f func()) memberruns.Timer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	timer := &manualTimer{clock: c, at: c.now.Add(d), f: f, active: true}
+	c.timers = append(c.timers, timer)
+	return timer
+}
+
+func (t *manualTimer) Reset(d time.Duration) bool {
+	t.clock.mu.Lock()
+	defer t.clock.mu.Unlock()
+	was := t.active
+	t.at, t.active = t.clock.now.Add(d), true
+	return was
+}
+
+func (t *manualTimer) Stop() bool {
+	t.clock.mu.Lock()
+	defer t.clock.mu.Unlock()
+	was := t.active
+	t.active = false
+	return was
+}
+
+// Advance moves the time on by d, calling what falls due.
+func (c *manualClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	var due []*manualTimer
+	for _, timer := range c.timers {
+		if timer.active && !timer.at.After(c.now) {
+			timer.active = false
+			due = append(due, timer)
+		}
+	}
+	c.mu.Unlock()
+	for _, timer := range due {
+		go timer.f()
+	}
+}
+
+// memberRunFixture is runFixture whose runs the Hub's member-run queue
+// places, with a code host that places member runs through it and patrols
+// tickets; and the tickets' path.
+func memberRunFixture(t *testing.T, guest envtest.Guest) (*servertest.Fixture, *branviltest.Server, string) {
+	t.Helper()
+	if guest == nil {
+		guest = func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+			return wire.CommandReplyJson{}, nil
+		}
+	}
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Guest: guest, Package: pkg, MemberRuns: true}), pkg)
+	host := memberruns.BranvilHost{Host: branviltest.Host{}, Hub: f.MemberRuns,
+		Machine: memberruns.Machine{Data: f.Data(), Package: pkg, IdentityRoot: filepath.Join(f.Root, "identity")}}
+	s, path := patrolOn(t, f, branviltest.StartHosted(t, filepath.Join(t.TempDir(), "branvil"), &branvil.MemoryVault{}, host))
+	return f, s, path
+}
+
+// remoteRunners has only the stand-in runners take member runs.
+func remoteRunners(t *testing.T, s *branviltest.Server) {
+	t.Helper()
+	for name, enabled := range map[string]bool{"hub-runner": false, "fixture-runner": true, "other-runner": true} {
+		if err := s.Service.App.CISettings().SetMemberRunsEnabled(name, enabled); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// standIn is a runner the code host enrolled, standing in for one on
+// another machine: it calls the runner API with its token, as a real
+// runner does, and opens no relay.
+type standIn struct {
+	t     *testing.T
+	base  string
+	token string
+}
+
+func enrollStandIn(t *testing.T, s *branviltest.Server, name string) standIn {
+	t.Helper()
+	return standIn{t: t, base: s.URL + branvil.APIPrefix + "/runner", token: s.Member(branviltest.OwnerToken, name, "runner")}
+}
+
+// claim claims work as a ready runner holding the default member snapshot.
+func (r standIn) claim() map[string]any {
+	r.t.Helper()
+	recipe := must(environment.LoadRecipe(filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates")))
+	report := ci.RunnerReport{Version: base.BuildVersion(), MaxJobs: 1, Architecture: environment.DeviceArchitecture(),
+		Executor: "fixture", ExecutorState: ci.ExecutorReady, Images: []ci.Image{}, Accept: true,
+		Machine:    &ci.Machine{LogicalCPUs: 8, TotalMemoryMiB: 16384, AvailableMemoryMiB: 16384},
+		MemberRuns: &ci.MemberInventory{Snapshots: []string{recipe.Name("")}, Checkouts: []string{}, Preparation: &ci.PreparationState{State: ci.PreparationReady}}}
+	data := must(json.Marshal(report))
+	request := must(http.NewRequest("POST", r.base+"/claim", bytes.NewReader(data)))
+	request.Header.Set("Authorization", "Bearer "+r.token)
+	request.Header.Set("Content-Type", "application/json")
+	response := must(http.DefaultClient.Do(request))
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusNoContent {
+		return nil
+	}
+	var claimed map[string]any
+	if err := json.UnmarshalRead(response.Body, &claimed); err != nil {
+		r.t.Fatal(err)
+	}
+	return claimed
+}
+
+// claimMemberRun claims until a member run is given.
+func (r standIn) claimMemberRun() map[string]any {
+	r.t.Helper()
+	for range 600 {
+		if claimed := r.claim(); claimed["work"] == "member" {
+			return claimed["claim"].(map[string]any)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	r.t.Fatal("no member run was given to the runner")
+	return nil
+}
+
+// firstRun is the id of the member's first run, once it has started.
+func firstRun(t *testing.T, f *servertest.Fixture) string {
+	t.Helper()
+	var id string
+	until(t, "a run starts", func() bool {
+		records := must(observability.OpenRunStore(f.Workspace()).Records())
+		if len(records) == 1 {
+			id = records[0].RunID
+		}
+		return id != ""
+	})
+	return id
+}
+
+// finished is run id's record once it has ended.
+func finished(t *testing.T, f *servertest.Fixture, id string) observability.RunRecord {
+	t.Helper()
+	var record *observability.RunRecord
+	until(t, "run "+id+" ends", func() bool {
+		record = must(observability.OpenRunStore(f.Workspace()).Read(id))
+		return record != nil && record.Status != observability.Running
+	})
+	return *record
+}
+
+func until(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for !done() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting until %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// diagnosticTrace is the records of the run's trace, as the diagnostics show
+// them.
+func diagnosticTrace(t *testing.T, f *servertest.Fixture, id string) []map[string]any {
+	t.Helper()
+	response := f.Call(t, "GET", api.Prefix+"/diagnostics/traces/"+id, nil)
+	if response.Status != http.StatusOK {
+		t.Fatalf("trace %d %s", response.Status, response.Body)
+	}
+	var records []map[string]any
+	for _, raw := range response.JSON(t)["records"].([]any) {
+		records = append(records, raw.(map[string]any))
+	}
+	return records
+}
+
+// A run no runner can take ends with the code that says why: no runner
+// takes member runs, or none is large enough for it.
+func TestARunNoRunnerCanTakeEndsWithTheCodeThatSaysWhy(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		configure func(*testing.T, *branviltest.Server)
+		state     observability.RunState
+		code      string
+	}{
+		// Only a runner on another machine would take member runs, and
+		// none is enrolled.
+		{func(t *testing.T, s *branviltest.Server) {
+			for name, enabled := range map[string]bool{"hub-runner": false, "fixture-runner": true} {
+				if err := s.Service.App.CISettings().SetMemberRunsEnabled(name, enabled); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}, observability.Deferred, "member_runners_disabled"},
+		// The Hub keeps all of its memory in reserve.
+		{func(t *testing.T, s *branviltest.Server) {
+			limits := s.Service.App.CISettings().Limits()
+			limits.MemoryReservePercent = 100
+			if err := s.Service.App.CISettings().SetLimits("", limits); err != nil {
+				t.Fatal(err)
+			}
+		}, observability.Failed, "member_runner_capacity"},
+	} {
+		f, s, _ := memberRunFixture(t, nil)
+		c.configure(t, s)
+		setRoutine(t, f, "functions/talk_as hello", 3)
+		if start := f.Call(t, "POST", schedulerURL+"/start", map[string]any{}); start.Status != http.StatusOK {
+			t.Fatalf("start %d %s", start.Status, start.Body)
+		}
+		id := firstRun(t, f)
+		if got := finished(t, f, id).Status; got != c.state {
+			t.Fatalf("%s: ended %s", c.code, got)
+		}
+		ended := slices.IndexFunc(diagnosticTrace(t, f, id), func(r map[string]any) bool {
+			return r["type"] == "command.deferred" || r["type"] == "command.failed"
+		})
+		if ended < 0 || diagnosticTrace(t, f, id)[ended]["payload"].(map[string]any)["code"] != c.code {
+			t.Fatalf("%s: %v", c.code, diagnosticTrace(t, f, id))
+		}
+		stopScheduler(t, f, true)
+	}
+}
+
+// A forced stop cancels a run still waiting for a runner: the run ends
+// cancelled with no runner, and leaves the queue.
+func TestAForcedStopCancelsARunWaitingForARunner(t *testing.T) {
+	t.Parallel()
+	f, s, path := memberRunFixture(t, nil)
+	remoteRunners(t, s)
+	runner := enrollStandIn(t, s, "fixture-runner")
+	setRoutine(t, f, patrol, 3)
+	readyFixtureTicket(t, s, path, "Remote work")
+	if start := f.Call(t, "POST", schedulerURL+"/start", map[string]any{}); start.Status != http.StatusOK {
+		t.Fatalf("start %d %s", start.Status, start.Body)
+	}
+	id := firstRun(t, f)
+	if stopped := stopScheduler(t, f, true); stopped["has_active_work"] != false {
+		t.Fatalf("stop %v", stopped)
+	}
+	record := finished(t, f, id)
+	if _, placed := record.Attributes["runner"]; record.Status != observability.Cancelled || placed {
+		t.Fatalf("%s %v", record.Status, record.Attributes)
+	}
+	if claimed := runner.claim(); claimed["work"] == "member" {
+		t.Fatalf("the cancelled run was given out: %v", claimed)
+	}
+}
+
+// The run record names the runner that took the run, and says so when the
+// run's checkout was left on a runner that has gone quiet and the run moved.
+func TestARunRecordsItsRunnerAndACheckoutLeftOnAQuietOne(t *testing.T) {
+	t.Parallel()
+	f, s, path := memberRunFixture(t, nil)
+	// The run fits the Hub machine the test runs on.
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/config/intelligences/agent_environment.yml"), "resources:\n  memory_mib: 1024\n  cpus: 1\n")
+	clock := &manualClock{now: time.Now()}
+	f.MemberRuns.Clock = clock
+	if err := s.Service.App.CISettings().SetMemberRunsEnabled("other-runner", true); err != nil {
+		t.Fatal(err)
+	}
+	remote := enrollStandIn(t, s, "other-runner")
+	// The runner reports before the run starts: the run waits for it
+	// rather than taking the Hub.
+	remote.claim()
+	setRoutine(t, f, patrol, 3)
+	readyFixtureTicket(t, s, path, "Remote work")
+	if start := f.Call(t, "POST", schedulerURL+"/start", map[string]any{}); start.Status != http.StatusOK {
+		t.Fatalf("start %d %s", start.Status, start.Body)
+	}
+	id := remote.claimMemberRun()["id"].(string)
+	attributes := func(id string) map[string]string {
+		record := must(observability.OpenRunStore(f.Workspace()).Read(id))
+		if record == nil {
+			return nil
+		}
+		return record.Attributes
+	}
+	until(t, "the run records its runner", func() bool { return attributes(id)["runner"] != "" })
+	if got := attributes(id); got["runner"] != "other-runner" || got["runner_lost_checkout"] != "" {
+		t.Fatalf("first run %v", got)
+	}
+	stopScheduler(t, f, true)
+	// The runner that holds the checkout stops taking member runs. The
+	// ticket's next run waits for it until it has been quiet long enough,
+	// and then moves to the Hub.
+	if err := s.Service.App.SetRunnerMemberRuns("other-runner", false); err != nil {
+		t.Fatal(err)
+	}
+	if start := f.Call(t, "POST", schedulerURL+"/start", map[string]any{}); start.Status != http.StatusOK {
+		t.Fatalf("restart %d %s", start.Status, start.Body)
+	}
+	var moved map[string]string
+	until(t, "the run moves to the Hub", func() bool {
+		clock.Advance(601 * time.Second)
+		for _, record := range must(observability.OpenRunStore(f.Workspace()).Records()) {
+			if record.RunID != id && record.Attributes["runner"] != "" {
+				moved = record.Attributes
+				return true
+			}
+		}
+		return false
+	})
+	if moved["runner"] != "hub-runner" || moved["runner_lost_checkout"] != "true" {
+		t.Fatalf("moved run %v", moved)
+	}
+	stopScheduler(t, f, true)
+}
+
+// A run whose runner goes quiet after taking it ends interrupted with the
+// code that says so, and the ticket hears that its runner was lost.
+func TestARunWhoseRunnerGoesQuietEndsInterruptedAndTellsTheTicket(t *testing.T) {
+	t.Parallel()
+	f, s, path := memberRunFixture(t, nil)
+	clock := &manualClock{now: time.Now()}
+	f.MemberRuns.Clock = clock
+	remoteRunners(t, s)
+	runner := enrollStandIn(t, s, "fixture-runner")
+	ticket := readyFixtureTicket(t, s, path, "Remote work")
+	setRoutine(t, f, patrol, 3)
+	if start := f.Call(t, "POST", schedulerURL+"/start", map[string]any{}); start.Status != http.StatusOK {
+		t.Fatalf("start %d %s", start.Status, start.Body)
+	}
+	// The runner takes the run, then neither opens its stream nor renews
+	// its lease.
+	id := runner.claimMemberRun()["id"].(string)
+	status := func() observability.RunState {
+		if record := must(observability.OpenRunStore(f.Workspace()).Read(id)); record != nil {
+			return record.Status
+		}
+		return ""
+	}
+	until(t, "the run ends", func() bool {
+		clock.Advance(61 * time.Second)
+		return status() != "" && status() != observability.Running
+	})
+	if got := status(); got != observability.Interrupted {
+		t.Fatalf("ended %s", got)
+	}
+	if !slices.ContainsFunc(diagnosticTrace(t, f, id), func(r map[string]any) bool {
+		payload, _ := r["payload"].(map[string]any)
+		return payload["code"] == "member_runner_interrupted"
+	}) {
+		t.Fatalf("no record says the runner was lost: %v", diagnosticTrace(t, f, id))
+	}
+	key := ticket[strings.LastIndex(ticket, "/")+1:]
+	var bodies []string
+	for _, comment := range s.OK(path+"/"+key+"/comments", branviltest.OwnerToken).Items("items") {
+		bodies = append(bodies, comment.S("body"))
+	}
+	if notice := base.T("en", "cli.server.member_runner_interrupted"); !slices.Equal(bodies, []string{notice}) {
+		t.Fatalf("comments %q", bodies)
+	}
+	stopScheduler(t, f, true)
+}
+
+// connect opens the relay of the member run the runner claimed, as its
+// worker does; the relay stops at the end of the test.
+func (r standIn) connect(claim map[string]any) *memberrun.Relay {
+	r.t.Helper()
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+r.token)
+	header.Set(ci.LeaseHeader, claim["lease"].(string))
+	address := "ws" + strings.TrimPrefix(r.base, "http") + "/member-runs/" + claim["id"].(string) + "/stream"
+	conn, _, err := websocket.Dial(r.t.Context(), address, &websocket.DialOptions{HTTPHeader: header,
+		CompressionMode: websocket.CompressionDisabled})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	relay := memberrun.NewRelay(context.Background(), nil)
+	r.t.Cleanup(relay.Stop)
+	go relay.Connect(conn, make(chan []byte, 16))
+	return relay
+}
+
+// A patrolled run's result whose archive names a path beside the run's
+// files is refused whole: the run fails, and nothing is written outside.
+func TestARunnersResultCannotWriteOutsideTheRunsFiles(t *testing.T) {
+	t.Parallel()
+	f, s, path := memberRunFixture(t, nil)
+	remoteRunners(t, s)
+	runner := enrollStandIn(t, s, "fixture-runner")
+	readyFixtureTicket(t, s, path, "Remote work")
+	setRoutine(t, f, patrol, 3)
+	if start := f.Call(t, "POST", schedulerURL+"/start", map[string]any{}); start.Status != http.StatusOK {
+		t.Fatalf("start %d %s", start.Status, start.Body)
+	}
+	claim := runner.claimMemberRun()
+	relay := runner.connect(claim)
+	outside := "escaped-" + strings.ReplaceAll(claim["id"].(string), "-", "")
+	var archive bytes.Buffer
+	zipped := gzip.NewWriter(&archive)
+	writer := tar.NewWriter(zipped)
+	if err := writer.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "../" + outside, Mode: 0o644, Size: 4, Format: tar.FormatGNU}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write([]byte("evil")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := zipped.Close(); err != nil {
+		t.Fatal(err)
+	}
+	packet := must(memberrun.Encode(memberrun.Control{Kind: memberrun.ControlFinish, Finish: memberrun.Finish{
+		Reply: memberrun.MemberReply{Reply: must(json.Marshal(wire.CommandReplyJson{}))}}}, archive.Bytes()))
+	if err := relay.SendControl(packet); err != nil {
+		t.Fatal(err)
+	}
+	if record := finished(t, f, claim["id"].(string)); record.Status != observability.Failed {
+		t.Fatalf("ended %s", record.Status)
+	}
+	for _, dir := range []string{f.Root, f.Data(), filepath.Join(f.Data(), "run"), f.Workspace(), filepath.Dir(f.Workspace())} {
+		if _, err := os.Lstat(filepath.Join(dir, outside)); err == nil {
+			t.Errorf("%s was written in %s", outside, dir)
+		}
+	}
+	stopScheduler(t, f, true)
+}

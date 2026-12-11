@@ -22,10 +22,11 @@ type Lease struct {
 	runner, slot, snapshot string
 	claim                  ci.MemberClaim
 
+	clock     Clock
 	mu        sync.Mutex
 	until     time.Time
 	connected bool
-	timer     *time.Timer
+	timer     Timer
 	expired   chan struct{}
 	expire    func()
 
@@ -36,18 +37,22 @@ type Lease struct {
 // NewLease is the lease of run id for runner in slot, running snapshot,
 // valid for ci.MemberLeaseSecs.
 func NewLease(id, runner, slot, snapshot string) *Lease {
+	return newLease(systemClock{}, id, runner, slot, snapshot)
+}
+
+func newLease(clock Clock, id, runner, slot, snapshot string) *Lease {
 	l := &Lease{
-		runner: runner, slot: slot, snapshot: snapshot,
+		clock: clock, runner: runner, slot: slot, snapshot: snapshot,
 		claim: ci.MemberClaim{ID: id, Lease: strings.ReplaceAll(uuid.NewString(), "-", ""),
 			LeaseSecs: ci.MemberLeaseSecs},
-		until:   time.Now().Add(leaseLength),
+		until:   clock.Now().Add(leaseLength),
 		expired: make(chan struct{}),
 		socket:  make(chan *websocket.Conn, 1),
 	}
 	l.expire = sync.OnceFunc(func() { close(l.expired) })
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.timer = time.AfterFunc(leaseLength, l.check)
+	l.timer = clock.AfterFunc(leaseLength, l.check)
 	return l
 }
 
@@ -68,14 +73,14 @@ func (l *Lease) check() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.current() {
-		l.timer.Reset(time.Until(l.until))
+		l.timer.Reset(l.until.Sub(l.clock.Now()))
 	}
 }
 
 // current is whether the lease has not expired, expiring it at its
 // deadline; l.mu is held.
 func (l *Lease) current() bool {
-	if !time.Now().Before(l.until) {
+	if !l.clock.Now().Before(l.until) {
 		l.expire()
 	}
 	select {
@@ -118,7 +123,7 @@ func (l *Lease) Renew(runner, token string) bool {
 	if !l.holder(runner, token) || !l.current() {
 		return false
 	}
-	l.until = time.Now().Add(leaseLength)
+	l.until = l.clock.Now().Add(leaseLength)
 	l.timer.Reset(leaseLength)
 	return true
 }
@@ -175,3 +180,22 @@ func (l *Lease) dropSocket() {
 	default:
 	}
 }
+
+// Clock is the time of the Hub's queue and its leases.
+type Clock interface {
+	Now() time.Time
+	// AfterFunc calls f in its own goroutine once d has passed.
+	AfterFunc(d time.Duration, f func()) Timer
+}
+
+// Timer is a call AfterFunc arranged.
+type Timer interface {
+	Reset(d time.Duration) bool
+	Stop() bool
+}
+
+// systemClock is the system's time.
+type systemClock struct{}
+
+func (systemClock) Now() time.Time                            { return time.Now() }
+func (systemClock) AfterFunc(d time.Duration, f func()) Timer { return time.AfterFunc(d, f) }

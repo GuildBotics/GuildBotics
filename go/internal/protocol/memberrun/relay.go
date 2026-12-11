@@ -67,6 +67,8 @@ type Relay struct {
 	next  atomic.Uint32
 	// control keeps one control's chunks together.
 	control sync.Mutex
+	// writing is held while Connect writes a frame.
+	writing sync.Mutex
 	mu      sync.Mutex
 	streams map[uint32]*stream
 	// incoming is the control being received; only Connect's reader uses it.
@@ -103,11 +105,16 @@ func (r *Relay) send(id uint32, op byte, payload []byte) error {
 	case r.out <- outgoing{frame, flushed}:
 	}
 	if flushed != nil {
+		// A frame written as the relay stops was sent: its reader may close
+		// the connection as soon as it has it.
 		select {
-		case <-r.ctx.Done():
-			return errClosed
 		case <-flushed:
-			if r.ctx.Err() != nil {
+		case <-r.ctx.Done():
+			r.writing.Lock()
+			defer r.writing.Unlock()
+			select {
+			case <-flushed:
+			default:
 				return errClosed
 			}
 		}
@@ -348,11 +355,14 @@ func (r *Relay) Connect(conn *websocket.Conn, controls chan<- []byte) {
 			case <-r.ctx.Done():
 				return
 			case frame := <-r.out:
-				if conn.Write(r.ctx, websocket.MessageBinary, frame.bytes) != nil {
-					return
-				}
-				if frame.flushed != nil {
+				r.writing.Lock()
+				err := conn.Write(r.ctx, websocket.MessageBinary, frame.bytes)
+				if err == nil && frame.flushed != nil {
 					close(frame.flushed)
+				}
+				r.writing.Unlock()
+				if err != nil {
+					return
 				}
 			}
 		}

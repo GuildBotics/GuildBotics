@@ -267,7 +267,12 @@ func (h schedulerBranvil) MemberApp() *branvil.App { return h.App }
 
 func patrolFixture(t *testing.T, f *servertest.Fixture) (*branviltest.Server, string) {
 	t.Helper()
-	server := branviltest.Start(t, filepath.Join(t.TempDir(), "branvil"), &branvil.MemoryVault{})
+	return patrolOn(t, f, branviltest.Start(t, filepath.Join(t.TempDir(), "branvil"), &branvil.MemoryVault{}))
+}
+
+// patrolOn is patrolFixture with the code host server.
+func patrolOn(t *testing.T, f *servertest.Fixture, server *branviltest.Server) (*branviltest.Server, string) {
+	t.Helper()
 	ws := f.Workspace()
 	if err := server.Service.Store.Write(func(w *store.Writer) error {
 		_, err := branvil.InsertWorkspace(w, "testing", &ws)

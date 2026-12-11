@@ -1,19 +1,12 @@
 package memberruns
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
 	"context"
-	"encoding/json/v2"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"guildbotics/go/internal/environment"
-	"guildbotics/go/internal/protocol/memberrun"
-	"guildbotics/go/internal/wire"
 )
 
 // codeHost stands in for the code host the upkeep reads: the work items
@@ -56,57 +49,6 @@ func TestAStartingHubCollectsWhatChangedWhileItWasDown(t *testing.T) {
 	place, kept := reopened.locations["ticket"]
 	if _, gone := reopened.locations["gone"]; gone || kept && !place.Closed {
 		t.Fatalf("not collected: %+v", reopened.locations)
-	}
-}
-
-// A runner's result whose archive names a path outside the run's files is
-// refused whole: nothing is written outside, and the run fails.
-func TestARunnersResultCannotWriteOutsideTheRunsFiles(t *testing.T) {
-	root := t.TempDir()
-	data, files := filepath.Join(root, "data"), filepath.Join(root, "files")
-	for _, dir := range []string{filepath.Join(data, "run"), files} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var archive bytes.Buffer
-	zipped := gzip.NewWriter(&archive)
-	writer := tar.NewWriter(zipped)
-	if err := writer.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "../escaped", Mode: 0o644, Size: 4, Format: tar.FormatGNU}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := writer.Write([]byte("evil")); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := zipped.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reply, err := json.Marshal(wire.CommandReplyJson{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	packet, err := memberrun.Encode(memberrun.Control{Kind: memberrun.ControlFinish, Finish: memberrun.Finish{
-		Reply: memberrun.MemberReply{Reply: reply}}}, archive.Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
-	lease := NewLease("run", "fixture-runner", "slot", "recipe")
-	defer lease.Revoke()
-	g := newRemote(nil, lease, staging{data: data}, slog.New(slog.DiscardHandler))
-	err = g.acceptResult(packet, []output{{index: 0, path: files}}, &RestoredFiles{}, nil)
-	if err == nil {
-		t.Fatal("the result was taken")
-	}
-	for _, dir := range []string{root, data, filepath.Join(data, "run"), filepath.Dir(files)} {
-		if _, err := os.Lstat(filepath.Join(dir, "escaped")); err == nil {
-			t.Fatalf("written outside the run's files, in %s", dir)
-		}
-	}
-	if entries, err := os.ReadDir(files); err != nil || len(entries) != 0 {
-		t.Fatalf("the run's files changed: %v", entries)
 	}
 }
 

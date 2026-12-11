@@ -24,6 +24,7 @@ import (
 	"guildbotics/go/internal/protocol/memberrun"
 	"guildbotics/go/internal/runner"
 	"guildbotics/go/internal/runner/ci"
+	"guildbotics/go/internal/runner/executor"
 	"guildbotics/go/internal/vm"
 	"guildbotics/go/internal/vm/vmtest"
 	"guildbotics/go/internal/wire"
@@ -145,7 +146,8 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 	defer server.Close()
 	api := runner.NewAPI(server.URL, "fixture", nil)
 	workRoot := filepath.Join(root, "member-runs")
-	w := NewWorker(workRoot, home, r, nil, nil, discardLog())
+	w := NewWorker(WorkerOptions{Root: workRoot, VMHome: home, Runtime: r, Log: discardLog(),
+		Images: executor.NewMicrosandbox(executor.Options{Home: home, Runtime: r, Runner: "member-runs", Log: discardLog()})})
 	oldCache := filepath.Join(workRoot, "build-cache", strings.Repeat("1", 64), "sccache")
 	c.Expect(os.MkdirAll(oldCache, 0o755) == nil, "the old cache")
 	checkAgain := func() {
@@ -344,19 +346,19 @@ func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
 	}))
 	defer hub.Close()
 
-	w := NewWorker(root, vmHome, nil, errors.New("no runtime"), nil, discardLog())
 	var booted environment.Entry
-	w.guest = envtest.Guest(func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
-		booted = entry
-		session := entry.Boot.Mounts[0].Host
-		if err := os.WriteFile(filepath.Join(session, "later.jsonl"), []byte("later"), 0o644); err != nil {
-			return wire.CommandReplyJson{}, err
-		}
-		if err := os.WriteFile(filepath.Join(session, "state.json"), []byte("state"), 0o644); err != nil {
-			return wire.CommandReplyJson{}, err
-		}
-		return wire.CommandReplyJson{TextOutput: "done"}, nil
-	})
+	w := NewWorker(WorkerOptions{Root: root, VMHome: vmHome, Unavailable: errors.New("no runtime"), Log: discardLog(),
+		Guest: envtest.Guest(func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+			booted = entry
+			session := entry.Boot.Mounts[0].Host
+			if err := os.WriteFile(filepath.Join(session, "later.jsonl"), []byte("later"), 0o644); err != nil {
+				return wire.CommandReplyJson{}, err
+			}
+			if err := os.WriteFile(filepath.Join(session, "state.json"), []byte("state"), 0o644); err != nil {
+				return wire.CommandReplyJson{}, err
+			}
+			return wire.CommandReplyJson{TextOutput: "done"}, nil
+		})})
 	api := runner.NewAPI(hub.URL, "bvt_fixture", nil)
 	if err := w.Run(t.Context(), api, ci.MemberClaim{ID: "run-1", Lease: "lease-1", LeaseSecs: 60}); err != nil {
 		t.Fatal(err)

@@ -118,6 +118,18 @@ func Start(t testing.TB, dataDir string, vault branvil.Vault) *Server {
 // does not reach this server.
 func StartAs(t testing.TB, dataDir string, vault branvil.Vault, baseURL string) *Server {
 	t.Helper()
+	return start(t, dataDir, vault, baseURL, Host{})
+}
+
+// StartHosted is Start with host as the service's host, as the Hub
+// embeds it with its own.
+func StartHosted(t testing.TB, dataDir string, vault branvil.Vault, host branvil.Host) *Server {
+	t.Helper()
+	return start(t, dataDir, vault, "", host)
+}
+
+func start(t testing.TB, dataDir string, vault branvil.Vault, baseURL string, host branvil.Host) *Server {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +147,7 @@ func StartAs(t testing.TB, dataDir string, vault branvil.Vault, baseURL string) 
 		_ = listener.Close()
 		t.Fatal(err)
 	}
-	svc.SetHost(Host{})
+	svc.SetHost(host)
 	s := &Server{t: t, URL: url, Data: dataDir, Vault: vault, Service: svc,
 		http: &httptest.Server{Listener: listener, Config: &http.Server{Handler: svc.HandlerWith(svc.TestRoutes())}}}
 	s.http.Start()

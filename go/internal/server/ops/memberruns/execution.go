@@ -39,7 +39,7 @@ const (
 
 // ErrInterrupted is a run whose runner went away: its lease expired, or its
 // connection ended, before it returned the result.
-var ErrInterrupted = &commands.PlacementFailure{Code: "member_runner_interrupted", ErrorType: "InterruptedError",
+var ErrInterrupted = &commands.PlacementFailure{Code: commands.RunnerInterrupted, ErrorType: "InterruptedError",
 	Say: commands.Said("cli.server.member_runner_interrupted"), Deferred: true}
 
 // transferFailed is a failure to exchange the run's files with its runner,
@@ -429,8 +429,22 @@ func (b *commandBridge) send(control memberrun.Control, payload []byte) error {
 	return nil
 }
 
+// RunCommands is the Hub's side of a run's relay without a lease or session
+// checkpoints, as the runner's worker meets it: it relays the processes
+// jobs brings to the runner, interrupts and stops the run as stop says, and
+// returns the runner's result packet once settle has taken its reply.
+func RunCommands(ctx context.Context, relay *memberrun.Relay, incoming <-chan []byte, stop vm.Stop,
+	jobs *environment.GuestJobs, settle environment.Settle, log *slog.Logger) ([]byte, error) {
+	b := &commandBridge{relay: relay, incoming: incoming, log: log}
+	return b.run(ctx, stop, jobs, &settling{settle: settle})
+}
+
 // run is the result packet, once s has settled its reply.
 func (b *commandBridge) run(ctx context.Context, stop vm.Stop, jobs *environment.GuestJobs, s *settling) ([]byte, error) {
+	var expired <-chan struct{}
+	if b.lease != nil {
+		expired = b.lease.Expired()
+	}
 	var jobsIn <-chan environment.GuestJob
 	if jobs != nil {
 		jobsIn = jobs.Jobs()
@@ -472,7 +486,7 @@ func (b *commandBridge) run(ctx context.Context, stop vm.Stop, jobs *environment
 			interruptDue = interrupting
 		}
 		select {
-		case <-b.lease.Expired():
+		case <-expired:
 			return nil, ErrInterrupted
 		case <-cancel:
 			// A cancelled run waits for no write: its result is taken as

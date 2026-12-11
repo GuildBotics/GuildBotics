@@ -50,8 +50,8 @@ func memberRunHost(t *testing.T) (*branviltest.Server, *memberruns.Hub) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service.SetHost(memberRunOwner{branviltest.Host{}, &MemberRuns{Hub: hub, Machine: memberruns.Machine{
-		Data: root, Package: pkg, IdentityRoot: filepath.Join(root, "identity")}}})
+	service.SetHost(memberruns.BranvilHost{Host: branviltest.Host{}, Hub: hub, Machine: memberruns.Machine{
+		Data: root, Package: pkg, IdentityRoot: filepath.Join(root, "identity")}})
 	server := &httptest.Server{Listener: listener, Config: &http.Server{Handler: service.Handler()}}
 	server.Start()
 	t.Cleanup(func() {

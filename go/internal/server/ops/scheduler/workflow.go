@@ -92,6 +92,7 @@ func (m *member) runTicket(ctx context.Context, r *running, task *branvil.Task, 
 	}
 	after := func(ctx context.Context, execution *commands.Started, refusal *commands.Refusal) *commands.Refusal {
 		id := execution.ID()
+		m.runnerNotices(ctx, r, store, task, id, refusal)
 		if ctx.Err() != nil || refusal != nil && (refusal.Code == "execution_deferred" || refusal.Code == "execution_interrupted") {
 			return refusal
 		}
@@ -170,6 +171,34 @@ func (r *running) appendEvidence(store observability.RunStore, id, kind string, 
 			base.FormatRFC3339(s.Now().UTC()), observability.NewRedactor(nil))
 		return err
 	})
+}
+
+// runnerNotices tells the work item what became of the machine its run
+// worked on: the checkout it left on a runner gone quiet moved, or the run's
+// runner went away under it.
+func (m *member) runnerNotices(ctx context.Context, r *running, store observability.RunStore, task *branvil.Task, id string, refusal *commands.Refusal) {
+	var keys []string
+	if record, err := store.Read(id); err == nil && record != nil && record.Attributes["runner_lost_checkout"] == "true" {
+		keys = append(keys, "cli.server.member_runner_checkout_moved")
+	}
+	if refusal != nil && refusal.FailureCategory == commands.RunnerInterrupted {
+		keys = append(keys, "cli.server.member_runner_interrupted")
+	}
+	for _, key := range keys {
+		status, err := base.NewWorkflowStatus(base.WorkflowStatusFields{Reason: base.ReasonNotice, PersonID: m.person, RunID: id, Subject: task.URL})
+		if err != nil {
+			continue
+		}
+		body := base.T(m.language, key)
+		if task.PullRequestURL != nil {
+			_, err = m.code.CommentPull(ctx, task.URL, body, &status)
+		} else {
+			_, err = m.tickets.CommentTicket(ctx, task.URL, body, &status)
+		}
+		if err != nil {
+			r.opts.Setting.Log.Warn("cannot tell the work item of its runner", "error", err)
+		}
+	}
 }
 
 func (m *member) holdFailure(ctx context.Context, r *running, store observability.RunStore, task *branvil.Task, execution *commands.Started, target, source string, refusal *commands.Refusal) {

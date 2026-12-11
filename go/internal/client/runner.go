@@ -25,6 +25,7 @@ import (
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/runner"
 	"guildbotics/go/internal/runner/ci"
+	"guildbotics/go/internal/runner/executor"
 	"guildbotics/go/internal/vm"
 	"guildbotics/go/internal/workspace"
 )
@@ -426,11 +427,16 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 // and the runtime home CI uses, on runtime as the runner opened it (nil
 // when the command opened none).
 func memberWorker(work, msbHome string, runtime *vm.Runtime, transport http.RoundTripper, log *slog.Logger) runner.MemberRuns {
-	var unavailable error
-	if runtime == nil {
-		unavailable = errors.New("the microVM runtime is not open")
+	o := WorkerOptions{Root: work, VMHome: msbHome, Transport: transport, Log: log}
+	if runtime != nil {
+		o.Runtime = runtime
+	} else {
+		o.Unavailable = errors.New("the microVM runtime is not open")
 	}
-	return NewWorker(work, msbHome, runtime, unavailable, transport, log)
+	o.Guest = environment.MicroVM{Runtime: runtime, Unavailable: o.Unavailable, Log: log}
+	o.Images = executor.NewMicrosandbox(executor.Options{Home: msbHome, Runtime: runtime, RuntimeError: o.Unavailable,
+		Runner: "member-runs", Log: log})
+	return NewWorker(o)
 }
 
 // RunnerUpdateServer is the server a serving runner checks for an update

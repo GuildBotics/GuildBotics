@@ -1,0 +1,445 @@
+package remoterun
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/client"
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/envtest"
+	"guildbotics/go/internal/runner"
+	"guildbotics/go/internal/runner/ci"
+	"guildbotics/go/internal/runner/executor"
+	"guildbotics/go/internal/runner/executor/executortest"
+	"guildbotics/go/internal/server"
+	"guildbotics/go/internal/server/ops/auth"
+	"guildbotics/go/internal/server/ops/memberruns"
+	"guildbotics/go/internal/vm"
+	"guildbotics/go/internal/wire"
+)
+
+// image is the custom image a workspace declares.
+const image = "example/member-image:dev"
+
+var digest = "sha256:" + strings.Repeat("d", 64)
+
+// otherCPU is a CPU this machine is not.
+func otherCPU() string {
+	if ci.Architecture() == "arm64" {
+		return "amd64"
+	}
+	return "arm64"
+}
+
+// held is the declared image, held under image as built for cpu.
+func held(cpu string) []executor.ImageInfo {
+	return []executor.ImageInfo{{Reference: image, Architecture: cpu, Digest: "sha256:" + strings.Repeat("e", 64),
+		ConfigDigest: digest}}
+}
+
+// packageDir is the Python package the Hub's member runs boot.
+func packageDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.Abs("../../../../guildbotics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// snapshot is the member snapshot built from the image of digest, or the
+// default one for "".
+func snapshot(t *testing.T, digest string) string {
+	t.Helper()
+	recipe, err := environment.LoadRecipe(filepath.Join(packageDir(t), "templates"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return recipe.Name(digest)
+}
+
+// standInRuntime stands in for a runner's microVM runtime: it holds no
+// disks, builds a snapshot by making its directory, and removes one by
+// deleting it.
+type standInRuntime struct{}
+
+func (standInRuntime) VolumeKeys(context.Context, string) ([]string, error) { return nil, nil }
+func (standInRuntime) RemoveVolume(context.Context, string) error           { return nil }
+func (standInRuntime) BuildSnapshot(_ context.Context, b vm.Build) (string, error) {
+	path := filepath.Join(b.Dir, b.Name(b.Digest))
+	return path, os.Mkdir(path, 0o755)
+}
+func (standInRuntime) RemoveSnapshot(_ context.Context, path string) error { return os.RemoveAll(path) }
+
+// machine is an enrolled runner machine serving the Hub, with its microVM
+// and image cache stand-ins.
+type machine struct {
+	t      *testing.T
+	runner string
+	base   string
+	owner  string
+	api    *runner.API
+}
+
+// startMachine starts a runner that takes member runs when enabled, whose
+// image cache holds images and whose files plant lays out beforehand, while
+// a workspace of the Hub declares image with digests by CPU (none when
+// nil). It stops at the end of the test.
+func startMachine(t *testing.T, enabled bool, digests map[string]string, images []executor.ImageInfo, plant func(runner string)) *machine {
+	t.Helper()
+	root := t.TempDir()
+	data := filepath.Join(root, "hub")
+	credentials, err := auth.Open(data, 8765, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codeHostData := filepath.Join(root, "branvil")
+	limits := "[ci.runner_limits.fixture-runner]\nmember_runs_enabled = " + map[bool]string{true: "true", false: "false"}[enabled] + "\n"
+	write(t, branvil.Layout(codeHostData).ConfigFile(), limits)
+	if digests != nil {
+		// A workspace without a team, so that only its declaration is read.
+		declared := filepath.Join(root, "declared")
+		declaration, err := json.Marshal(map[string]any{"image": map[string]any{"reference": image, "digests": digests}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(declared, ".guildbotics", "config", config.AgentEnvironmentPath), string(declaration))
+		registry, err := json.Marshal([]string{declared})
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(data, "workspaces.json"), string(registry))
+	}
+	hub, err := memberruns.Open(filepath.Join(data, memberruns.PlacementsFile), discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	codeHost := server.Branvil(codeHostData, branviltest.GitPath(t), &branvil.MemoryVault{}, nil)
+	embedded, err := codeHost.Prepare(t.Context(), credentials, data, &server.MemberRuns{Hub: hub, Machine: memberruns.Machine{
+		Data: data, Package: packageDir(t), IdentityRoot: filepath.Join(root, "identity")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := &httptest.Server{Listener: listener, Config: &http.Server{Handler: embedded}}
+	served.Start()
+	owner, err := os.ReadFile(credentials.OwnerTokenPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &machine{t: t, runner: filepath.Join(root, "runner"), base: served.URL, owner: strings.TrimSpace(string(owner))}
+	m.call(http.MethodPost, "/members", map[string]any{"name": "fixture-runner", "kind": "runner"}, http.StatusCreated)
+	var issued struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(m.call(http.MethodPost, "/members/fixture-runner/tokens", map[string]any{"label": "runner"},
+		http.StatusCreated), &issued); err != nil {
+		t.Fatal(err)
+	}
+	m.api = runner.NewAPI(served.URL, issued.Token, nil)
+	vmHome := filepath.Join(m.runner, "msb-home")
+	if err := os.MkdirAll(environment.SnapshotsDir(vmHome), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plant(m.runner)
+	worker := client.NewWorker(client.WorkerOptions{Root: filepath.Join(m.runner, "member-runs"), VMHome: vmHome,
+		Runtime: standInRuntime{}, Images: executortest.Double{Images: images}, Log: discard(),
+		Guest: envtest.Guest(func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+			t.Error("the runner runs no member")
+			return wire.CommandReplyJson{}, errors.New("no member")
+		})})
+	serving := runner.NewRunner(m.api, filepath.Join(m.runner, "work"), "")
+	serving.IdleWait, serving.MemberRuns, serving.Log = 50*time.Millisecond, worker, discard()
+	ctx, stop := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_ = serving.Serve(ctx, executortest.NewFake())
+	}()
+	t.Cleanup(func() {
+		stop()
+		<-stopped
+		served.CloseClientConnections()
+		embedded.CloseEvents()
+		served.Close()
+		embedded.Close()
+	})
+	return m
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// call is the owner's request to path of the code host's API, answered with
+// status.
+func (m *machine) call(method, path string, body any, status int) []byte {
+	m.t.Helper()
+	var payload io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			m.t.Fatal(err)
+		}
+		payload = bytes.NewReader(data)
+	}
+	request, err := http.NewRequest(method, m.base+branvil.APIPrefix+path, payload)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+m.owner)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	defer response.Body.Close()
+	answer, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != status {
+		m.t.Fatalf("%s %s: %d %s", method, path, response.StatusCode, answer)
+	}
+	return answer
+}
+
+// row is the runner's row of the Hub's runner view, once shown holds of it.
+func (m *machine) row(shown func(row map[string]jsontext.Value) bool) map[string]jsontext.Value {
+	m.t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		var view struct {
+			Runner struct {
+				Runners []map[string]jsontext.Value `json:"runners"`
+			} `json:"runner"`
+		}
+		if err := json.Unmarshal(m.call(http.MethodGet, "/admin/diagnostics", nil, http.StatusOK), &view); err != nil {
+			m.t.Fatal(err)
+		}
+		for _, row := range view.Runner.Runners {
+			if string(row["name"]) == `"fixture-runner"` && shown(row) {
+				return row
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	m.t.Fatal("the runner's row never showed")
+	return nil
+}
+
+// snapshotsOf is the runner's member snapshot directory.
+func snapshotsOf(runner string) string {
+	return environment.SnapshotsDir(filepath.Join(runner, "msb-home"))
+}
+
+// compact is value without insignificant spaces.
+func compact(t *testing.T, value jsontext.Value) string {
+	t.Helper()
+	if value == nil {
+		return "null"
+	}
+	compacted := value.Clone()
+	if err := compacted.Compact(); err != nil {
+		t.Fatal(err)
+	}
+	return string(compacted)
+}
+
+// prepared starts an enrolled runner that takes member runs, as
+// startMachine does, and returns the member VM preparation the Hub's runner
+// view shows once it ends, and the snapshots the runner then holds.
+func prepared(t *testing.T, digests map[string]string, images []executor.ImageInfo, plant func(runner string)) (string, []string) {
+	t.Helper()
+	m := startMachine(t, true, digests, images, plant)
+	row := m.row(func(row map[string]jsontext.Value) bool {
+		var preparation *ci.PreparationState
+		return json.Unmarshal(row["member_run_preparation"], &preparation) == nil && preparation != nil &&
+			preparation.State != ci.PreparationPreparing
+	})
+	if string(row["member_runs_enabled"]) != "true" {
+		t.Fatalf("the row %v", row)
+	}
+	entries, err := os.ReadDir(snapshotsOf(m.runner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			names = append(names, entry.Name())
+		}
+	}
+	slices.Sort(names)
+	return compact(t, row["member_run_preparation"]), names
+}
+
+func sorted(names ...string) []string {
+	slices.Sort(names)
+	return names
+}
+
+func expect(t *testing.T, preparation string, snapshots []string, wantPreparation string, wantSnapshots []string) {
+	t.Helper()
+	if preparation != wantPreparation {
+		t.Errorf("the preparation %s, not %s", preparation, wantPreparation)
+	}
+	if !slices.Equal(snapshots, wantSnapshots) {
+		t.Errorf("the snapshots %v, not %v", snapshots, wantSnapshots)
+	}
+}
+
+// A member snapshot that cannot be built shows the runner failed at the
+// snapshot, and leaves it without one.
+func TestAMemberSnapshotThatFailsToBuildShowsTheRunnerFailedAtTheSnapshot(t *testing.T) {
+	t.Parallel()
+	// A file in the snapshot's place keeps the microVM stand-in from making it.
+	preparation, snapshots := prepared(t, nil, nil, func(runner string) {
+		write(t, filepath.Join(snapshotsOf(runner), snapshot(t, "")), "")
+	})
+	expect(t, preparation, snapshots, `{"state":"failed","reason":"snapshot"}`, nil)
+}
+
+// A custom image the Hub declares for the runner's CPU, which the runner
+// holds, becomes a member snapshot beside the default one.
+func TestADeclaredCustomImageTheRunnerHoldsBecomesItsSnapshot(t *testing.T) {
+	t.Parallel()
+	preparation, snapshots := prepared(t, map[string]string{ci.Architecture(): digest}, held(ci.Architecture()), func(string) {})
+	expect(t, preparation, snapshots, `{"state":"ready"}`, sorted(snapshot(t, ""), snapshot(t, digest)))
+}
+
+// A declared custom image the runner does not hold shows it missing; the
+// default snapshot is still built.
+func TestADeclaredCustomImageTheRunnerLacksShowsItMissing(t *testing.T) {
+	t.Parallel()
+	preparation, snapshots := prepared(t, map[string]string{ci.Architecture(): digest}, nil, func(string) {})
+	expect(t, preparation, snapshots, `{"state":"failed","reason":"image_missing"}`, []string{snapshot(t, "")})
+}
+
+// The declared image held as built for another CPU shows it mismatched, and
+// no snapshot is built from it.
+func TestACustomImageHeldForAnotherCPUShowsItMismatched(t *testing.T) {
+	t.Parallel()
+	preparation, snapshots := prepared(t, map[string]string{ci.Architecture(): digest}, held(otherCPU()), func(string) {})
+	expect(t, preparation, snapshots, `{"state":"failed","reason":"image_mismatch"}`, []string{snapshot(t, "")})
+}
+
+// A custom image the Hub declares only for another CPU shows the runner's
+// CPU missing from it.
+func TestACustomImageDeclaredOnlyForAnotherCPUShowsTheArchitectureMissing(t *testing.T) {
+	t.Parallel()
+	preparation, snapshots := prepared(t, map[string]string{otherCPU(): digest}, nil, func(string) {})
+	expect(t, preparation, snapshots, `{"state":"failed","reason":"image_architecture"}`, []string{snapshot(t, "")})
+}
+
+// Once the current member snapshot is built, the runner deletes the ones of
+// earlier recipes.
+func TestARunnerDeletesOldMemberSnapshotsOnceTheCurrentOneIsBuilt(t *testing.T) {
+	t.Parallel()
+	const old = "guildbotics-0123456789abcdef"
+	preparation, snapshots := prepared(t, nil, nil, func(runner string) {
+		if err := os.Mkdir(filepath.Join(snapshotsOf(runner), old), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	})
+	expect(t, preparation, snapshots, `{"state":"ready"}`, []string{snapshot(t, "")})
+}
+
+// A runner that already holds the current member snapshot builds nothing:
+// it is ready, and keeps the snapshots of earlier recipes until it builds.
+func TestARunnerHoldingTheCurrentMemberSnapshotBuildsNothing(t *testing.T) {
+	t.Parallel()
+	const old = "guildbotics-0123456789abcdef"
+	preparation, snapshots := prepared(t, nil, nil, func(runner string) {
+		for _, name := range []string{snapshot(t, ""), old} {
+			if err := os.Mkdir(filepath.Join(snapshotsOf(runner), name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	expect(t, preparation, snapshots, `{"state":"ready"}`, sorted(snapshot(t, ""), old))
+}
+
+// A custom image's snapshot that failed to build is not built again until
+// its retry is due: the runner shows it failed at the snapshot meanwhile.
+func TestACustomSnapshotThatJustFailedWaitsForItsRetry(t *testing.T) {
+	t.Parallel()
+	custom := snapshot(t, digest)
+	preparation, snapshots := prepared(t, map[string]string{ci.Architecture(): digest}, held(ci.Architecture()), func(runner string) {
+		write(t, filepath.Join(snapshotsOf(runner), custom+".failed"), "broke\n")
+	})
+	expect(t, preparation, snapshots, `{"state":"failed","reason":"snapshot"}`, []string{snapshot(t, "")})
+}
+
+// A runner that does not take member runs learns only that from the Hub: no
+// member snapshot and none of the custom images declared for its CPU. It
+// prepares nothing, so once member runs are turned on the Hub shows no
+// preparation of it until it prepares.
+func TestARunnerThatTakesNoMemberRunsPreparesNothing(t *testing.T) {
+	t.Parallel()
+	// The runner removes its former build caches on every round, before it
+	// asks whether to prepare: their going marks a round's end.
+	former := func(runner string) string { return filepath.Join(runner, "member-runs", "build-cache") }
+	m := startMachine(t, false, map[string]string{ci.Architecture(): digest}, nil, func(runner string) {
+		if err := os.MkdirAll(former(runner), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	})
+	asked, err := m.api.MemberRequest(t.Context(), http.MethodGet, "preparation", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := m.api.Do(asked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var given map[string]jsontext.Value
+	err = json.UnmarshalRead(response.Body, &given)
+	response.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parts := []string{compact(t, given["enabled"]), compact(t, given["snapshot"]), compact(t, given["images"])}; !slices.Equal(parts, []string{"false", "null", "[]"}) {
+		t.Fatalf("the Hub gave %v", given)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := os.Stat(former(m.runner)); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the runner kept its former build caches")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	m.call(http.MethodPut, "/admin/ci/runners/fixture-runner/member-runs", map[string]any{"enabled": true}, http.StatusOK)
+	// The next round is 20 seconds away; a report after the switch tells
+	// what the runner holds of the last one.
+	seen := string(m.row(func(map[string]jsontext.Value) bool { return true })["last_seen_at"])
+	row := m.row(func(row map[string]jsontext.Value) bool { return string(row["last_seen_at"]) != seen })
+	if string(row["member_runs_enabled"]) != "true" || compact(t, row["member_run_preparation"]) != "null" {
+		t.Fatalf("the row %v", row)
+	}
+}

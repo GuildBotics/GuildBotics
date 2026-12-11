@@ -287,6 +287,10 @@ func recordNumber(value any) int {
 type Failure struct {
 	Deferred           bool
 	Category, At, Hint string
+	// Notice is what the source thread is told at once of a failure its
+	// retries do not mend by themselves, such as a run no machine is large
+	// enough for.
+	Notice string
 }
 
 func (d Dispatcher) Complete(ctx context.Context, batch *Batch, record *observability.RunRecord, ids []string, failure Failure, now time.Time) error {
@@ -302,7 +306,7 @@ func (d Dispatcher) Complete(ctx context.Context, batch *Batch, record *observab
 	}
 	attempt := batch.Attempt + 1
 	limited := failure.Category == "rate_limited"
-	if limited || attempt >= batch.Limit {
+	if limited || failure.Notice != "" || attempt >= batch.Limit {
 		if err := d.notice(ctx, batch, failure, now); err != nil {
 			return err
 		}
@@ -378,6 +382,8 @@ func (d Dispatcher) notice(ctx context.Context, batch *Batch, failure Failure, n
 			message += "_with_hint"
 		}
 		body = base.T(d.Language, key+message, "retry_after", retry, "retry_guidance", base.T(d.Language, key+guidance))
+	} else if failure.Notice != "" {
+		body = failure.Notice
 	}
 	status, err := base.NewWorkflowStatus(base.WorkflowStatusFields{Reason: reason, PersonID: d.Person, RunID: batch.Invocation.RunID,
 		Subject: subject.EventID, RetryAfterAt: failure.At, RetryAfterText: failure.Hint})

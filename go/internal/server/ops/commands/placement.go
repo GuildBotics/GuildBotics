@@ -54,6 +54,13 @@ type PlacementFailure struct {
 
 func (f *PlacementFailure) Error() string { return f.Say("en") }
 
+// The codes of the placement failures the work that asked reacts to: the
+// run's runner went away, or no machine is large enough for it.
+const (
+	RunnerInterrupted = "member_runner_interrupted"
+	RunnerCapacity    = "member_runner_capacity"
+)
+
 // CallRefused is a host call a checkpoint refused, for the reason
 // app_api.errors.<Key> says.
 type CallRefused struct{ Key string }

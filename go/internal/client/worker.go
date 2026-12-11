@@ -41,17 +41,50 @@ type Worker struct {
 	root, vmHome string
 	// runtime is the runtime CI uses, nil when it cannot run here (why is
 	// unavailable).
-	runtime     *vm.Runtime
+	runtime     MemberRuntime
 	unavailable error
-	// guest runs a member's entry; a test stands in for the microVM.
-	guest     environment.Guest
-	transport http.RoundTripper
-	log       *slog.Logger
+	images      MemberImages
+	guest       environment.Guest
+	transport   http.RoundTripper
+	log         *slog.Logger
 	// active is held shared by every run, and taken whole by a preparation
 	// only to remove what no run may use.
 	active sync.RWMutex
 	mu     sync.Mutex
 	state  workerState
+}
+
+// MemberRuntime is the microVM runtime as the worker keeps its disks and
+// snapshots with it: *vm.Runtime, or a test's stand-in.
+type MemberRuntime interface {
+	VolumeKeys(ctx context.Context, prefix string) ([]string, error)
+	RemoveVolume(ctx context.Context, name string) error
+	BuildSnapshot(ctx context.Context, b vm.Build) (string, error)
+	RemoveSnapshot(ctx context.Context, path string) error
+}
+
+// MemberImages finds the image the runner holds under a reference: its
+// image cache (*executor.Microsandbox), or a test's stand-in.
+type MemberImages interface {
+	Inspect(ctx context.Context, reference string) (*executor.ImageInfo, error)
+}
+
+// WorkerOptions are what a worker runs with.
+type WorkerOptions struct {
+	// Root holds the worker's files; VMHome is the runtime home CI uses,
+	// whose snapshots the member runs boot.
+	Root, VMHome string
+	// Runtime is the runtime CI uses; nil when it cannot run here, which
+	// Unavailable says why.
+	Runtime     MemberRuntime
+	Unavailable error
+	// Images is the runner's image cache, and Guest boots a member's
+	// entry: a microVM of Runtime, or a test's stand-in.
+	Images MemberImages
+	Guest  environment.Guest
+	// Transport carries the requests to the Hub; nil is the default one.
+	Transport http.RoundTripper
+	Log       *slog.Logger
 }
 
 type workerState struct {
@@ -63,13 +96,11 @@ type workerState struct {
 	preparation *ci.PreparationState
 }
 
-// NewWorker is the member-run worker under root, booting on the runtime
-// home vmHome that CI uses: runtime, or why it is unavailable. Requests go
-// through transport (nil is the default one).
-func NewWorker(root, vmHome string, runtime *vm.Runtime, unavailable error, transport http.RoundTripper, log *slog.Logger) *Worker {
+// NewWorker is the member-run worker of o.
+func NewWorker(o WorkerOptions) *Worker {
 	return &Worker{
-		root: root, vmHome: vmHome, runtime: runtime, unavailable: unavailable, transport: transport, log: log,
-		guest: environment.MicroVM{Runtime: runtime, Unavailable: unavailable, Log: log},
+		root: o.Root, vmHome: o.VMHome, runtime: o.Runtime, unavailable: o.Unavailable, images: o.Images,
+		guest: o.Guest, transport: o.Transport, log: o.Log,
 	}
 }
 
@@ -293,7 +324,6 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 		*snapshots = append(*snapshots, name)
 		built = built || created
 	}
-	sdk := executor.NewMicrosandbox(executor.Options{Home: w.vmHome, Runtime: w.runtime, Runner: "member-runs", Log: w.log})
 	cpu := ci.Architecture()
 	keep := []string{name}
 	for _, image := range status.Images {
@@ -302,7 +332,7 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 		}
 		snapshot := recipe.Name(image.Digest)
 		keep = append(keep, snapshot)
-		info, err := sdk.Inspect(ctx, image.Reference)
+		info, err := w.images.Inspect(ctx, image.Reference)
 		held, reason := w.matchingImage(info, err, cpu, image.Digest)
 		if reason != "" {
 			w.log.Warn("member image is unavailable", "reference", image.Reference, "cpu", cpu, "reason", reason)

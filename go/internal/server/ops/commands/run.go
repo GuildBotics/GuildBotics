@@ -456,12 +456,20 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 			return struct{}{}, ctx.Err()
 		case err != nil:
 			if failure, ok := errors.AsType[*PlacementFailure](err); ok {
+				// A run whose runner went away ends interrupted, whoever asked
+				// for it: its next run resumes the work.
+				if failure.Code == RunnerInterrupted {
+					answer = refused(503, "execution_interrupted")
+					answer.FailureCategory = failure.Code
+					return struct{}{}, &failed{errorType: failure.ErrorType, code: failure.Code, deferred: true}
+				}
 				if failure.Deferred && s.record.Source != "manual" {
 					answer = refused(503, "execution_deferred")
 					return struct{}{}, &failed{errorType: failure.ErrorType, code: failure.Code, deferred: true}
 				}
 				message := failure.Say(s.language)
 				answer = s.failed(message, traced)
+				answer.FailureCategory = failure.Code
 				masked := s.mask.Text(message)
 				return struct{}{}, &failed{errorType: failure.ErrorType, code: failure.Code, message: &masked}
 			}

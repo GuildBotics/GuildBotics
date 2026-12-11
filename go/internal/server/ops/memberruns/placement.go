@@ -79,7 +79,7 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 			Say: commands.Said("cli.server.member_runners_disabled"), Deferred: true}
 	case err != nil:
 		if refusal, ok := errors.AsType[*CapacityRefusal](err); ok {
-			return nil, &commands.PlacementFailure{Code: "member_runner_capacity", ErrorType: "CommandError", Say: refusal.Render}
+			return nil, &commands.PlacementFailure{Code: commands.RunnerCapacity, ErrorType: "CommandError", Say: refusal.Render}
 		}
 		return nil, &commands.PlacementFailure{ErrorType: "CommandError", Say: func(string) string { return err.Error() }}
 	}

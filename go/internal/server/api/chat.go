@@ -204,6 +204,9 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 		if refusal != nil {
 			failure = chat.Failure{Deferred: refusal.Code == "execution_deferred" || refusal.Code == "execution_interrupted",
 				Category: refusal.FailureCategory, At: refusal.RetryAt, Hint: refusal.RetryText}
+			if refusal.FailureCategory == commands.RunnerCapacity {
+				failure.Notice = refusal.Reason
+			}
 		}
 		return dispatch.Complete(ctx, batch, record, ids, failure, s.setting.Now())
 	}

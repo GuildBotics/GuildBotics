@@ -177,6 +177,10 @@ func (c *CapacityRefusal) Render(language string) string {
 // Hub is the Hub's queue of member runs and where each work item's
 // checkout is.
 type Hub struct {
+	// Clock is the time of the queue and its leases; the system's when nil.
+	// Set it before the queue is used.
+	Clock Clock
+
 	file string
 	log  *slog.Logger
 
@@ -240,6 +244,13 @@ func Open(file string, log *slog.Logger) (*Hub, error) {
 		h.save()
 	}
 	return h, nil
+}
+
+func (h *Hub) clock() Clock {
+	if h.Clock == nil {
+		return systemClock{}
+	}
+	return h.Clock
 }
 
 // notify wakes whoever waits for a change; h.mu is held.
@@ -313,7 +324,7 @@ func (h *Hub) Enqueue(work *Work) *Wait {
 	defer h.mu.Unlock()
 	if work.checkout != nil {
 		if place := h.locations[work.checkout.Key]; place != nil {
-			place.waitingSince = time.Now()
+			place.waitingSince = h.clock().Now()
 		}
 	}
 	h.waiting = append(h.waiting, &waiter{work: work, reply: reply, queuedAt: time.Now()})
@@ -602,7 +613,7 @@ func (h *Hub) observe(name string, inventory *ci.MemberInventory) {
 	if len(h.locations) != count {
 		h.save()
 	}
-	h.runnerSeen[name] = time.Now()
+	h.runnerSeen[name] = h.clock().Now()
 	h.notify()
 }
 
@@ -681,7 +692,7 @@ func (h *Hub) placeCheckout(id string, checkout Checkout, runner, snapshot strin
 	lost := false
 	if previous != nil && previous.Runner != HubRunner && previous.Runner != runner {
 		seen, ok := h.runnerSeen[previous.Runner]
-		lost = !ok || time.Since(seen) >= ci.MemberLeaseSecs*time.Second
+		lost = !ok || h.clock().Now().Sub(seen) >= ci.MemberLeaseSecs*time.Second
 	}
 	reusedKey, reusedSlot := "", ""
 	for _, key := range slices.Sorted(maps.Keys(h.locations)) {
@@ -709,7 +720,7 @@ func (h *Hub) placeCheckout(id string, checkout Checkout, runner, snapshot strin
 			place.checkout = slot
 		}
 	} else {
-		place.lease = NewLease(id, runner, slot, snapshot)
+		place.lease = newLease(h.clock(), id, runner, slot, snapshot)
 	}
 	subject := checkout.Subject
 	return place, &location{Runner: runner, Slot: slot, Repository: checkout.Repository, Subject: &subject,
@@ -829,7 +840,7 @@ func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branv
 	if !slices.ContainsFunc(candidates, func(c *candidate) bool { return c.name == requesting }) {
 		return 0, "", false
 	}
-	now := time.Now()
+	now := h.clock().Now()
 	type ranked struct {
 		rank  rank
 		index int
