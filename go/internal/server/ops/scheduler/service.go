@@ -80,6 +80,8 @@ type running struct {
 	lock        *base.FileLock
 	members     []*member
 	events      execution.EventBus
+	// place is the manual slot a manual ticket run holds.
+	place *commands.Place
 }
 
 type AlreadyRunning struct{ Owner map[string]any }

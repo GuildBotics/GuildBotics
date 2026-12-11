@@ -40,19 +40,24 @@ func fail(w http.ResponseWriter, r *http.Request, status int, code string, conte
 // refuse answers an error whose message is its reason as it was said, or
 // else its key's sentence in the language the request asked for.
 func refuse(w http.ResponseWriter, r *http.Request, f *commands.Refusal) {
+	reply(w, f.Status, refusalBody(language(r), f))
+}
+
+// refusalBody is what refuse answers, in language.
+func refusalBody(language string, f *commands.Refusal) map[string]any {
 	message := f.Reason
 	if message == "" {
 		key := f.Key
 		if key == "" {
 			key = "app_api.errors." + f.Code
 		}
-		message = base.T(language(r), key, f.Params...)
+		message = base.T(language, key, f.Params...)
 	}
 	context := f.Context
 	if context == nil {
 		context = map[string]any{}
 	}
-	reply(w, f.Status, map[string]any{"code": f.Code, "message": message, "context": context})
+	return map[string]any{"code": f.Code, "message": message, "context": context}
 }
 
 // invalid answers a request that does not match what its route reads.

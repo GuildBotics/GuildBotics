@@ -247,8 +247,8 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 	routes, _ := f.API.Routes()
 	for _, route := range routes {
 		// Local CLI and scheduler routes were added after the golden was captured.
-		if route.Method == "GET" && (route.Path == "/member/redaction-keys" || route.Path == "/service/member-ticket-load") ||
-			route.Method == "POST" && route.Path == "/git-credentials" {
+		if route.Method == "GET" && (route.Path == "/member/redaction-keys" || route.Path == "/service/member-ticket-load" || route.Path == "/commands/runs/{id}") ||
+			route.Method == "POST" && (route.Path == "/git-credentials" || route.Path == "/commands/runs/{id}/cancel") {
 			continue
 		}
 		found := slices.ContainsFunc(frozen, func(e [2]string) bool {
@@ -277,6 +277,12 @@ func TestEveryMutatingRouteIsClassifiedForAStoppingServer(t *testing.T) {
 		"POST /git-credentials":                                 "rotates a code host token without writing shared configuration",
 		"POST /local-api/proof":                                 "computes a proof without writing",
 		"PUT /config/intelligences":                             "writes shared and local settings synchronously",
+		"POST /commands/files":                                  "writes a command file synchronously",
+		"PUT /commands/files/{id}":                              "writes a command file synchronously",
+		"DELETE /commands/files/{id}":                           "deletes a command file synchronously",
+		"POST /commands/author/apply":                           "writes command files synchronously",
+		"POST /commands/runs/{id}/cancel":                       "cancels a run the server holds already, starting none",
+		"POST /commands/input-files":                            "keeps an upload synchronously, starting no work",
 		"POST /intelligences/decisions/credential":              "writes the workspace secret synchronously",
 		"POST /intelligences/agent-environment/ci-images":       "loads an image archive into Branvil's runner, without config writes",
 		"POST /intelligences/agent-environment/ci-images/state": "reads Branvil's CI settings",

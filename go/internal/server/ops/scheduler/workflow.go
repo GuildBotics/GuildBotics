@@ -127,6 +127,7 @@ func (m *member) runTicket(ctx context.Context, r *running, task *branvil.Task, 
 	if source == "routine" {
 		work.Interrupted = r.interrupted
 	}
+	work.Place = r.place
 	return m.runCommand(ctx, r, request, work)
 }
 
@@ -293,7 +294,7 @@ func rateLimitNotice(language, at, hint string) string {
 
 // ManualTicket selects a workflow on demand and executes it through the
 // same admission used by the periodic patrol.
-func ManualTicket(ctx context.Context, opts Options, request protocol.RunRequest, language string) (commands.Ran, *commands.Refusal) {
+func ManualTicket(ctx context.Context, opts Options, request protocol.RunRequest, language string, place *commands.Place) (commands.Ran, *commands.Refusal) {
 	setting := opts.Setting
 	if refusal := commands.ValidateRequest(setting, request); refusal != nil {
 		return commands.Ran{}, refusal
@@ -323,7 +324,7 @@ func ManualTicket(ctx context.Context, opts Options, request protocol.RunRequest
 		}
 		m.language = language
 		request.Person = &m.person
-		run := &running{opts: opts, members: members}
+		run := &running{opts: opts, members: members, place: place}
 		task, _, err := m.nextTask(ctx, run, "manual")
 		if err != nil {
 			return commands.Ran{}, commands.Defect(setting.Log, err, "ServiceError")

@@ -166,27 +166,38 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 }
 
 func (s *Started) inferenceSecret(name string) (string, error) {
-	if lookup := s.runner.Inherited; lookup != nil {
+	value, _, err := s.runner.hostSecret(s.setting, s.runner.ToolLogin.Keychain, name)
+	if err != nil {
+		return "", errors.New(base.T(s.language, turnKeys+"secret_unavailable"))
+	}
+	return value, nil
+}
+
+// hostSecret is the host's secret name: the server's environment's when it
+// is set, else the members' stores' (the workspace's over the identity's);
+// found is false for none.
+func (r *Runner) hostSecret(s Setting, keychain config.Keychain, name string) (value string, found bool, err error) {
+	if lookup := r.Inherited; lookup != nil {
 		if value, _ := lookup(name); value != "" {
-			return value, nil
+			return value, true, nil
 		}
 	}
-	set := s.setting
-	device := config.DeviceKey{MachineRoot: filepath.Dir(set.Data), Keychain: s.runner.ToolLogin.Keychain}
-	writes := base.NewSharedWrites(set.IdentityRoot, set.Workspace)
-	var token string
+	device := config.DeviceKey{MachineRoot: filepath.Dir(s.Data), Keychain: keychain}
+	writes := base.NewSharedWrites(s.IdentityRoot, s.Workspace)
 	for _, scope := range []config.Scope{config.IdentityScope, config.WorkspaceScope} {
 		store, err := config.NewSecretStore(writes, scope, device)
 		if err != nil {
-			return "", errors.New(base.T(s.language, turnKeys+"secret_unavailable"))
+			return "", false, err
 		}
-		if value, found, err := store.Get(name); err != nil {
-			return "", errors.New(base.T(s.language, turnKeys+"secret_unavailable"))
-		} else if found {
-			token = value
+		stored, ok, err := store.Get(name)
+		if err != nil {
+			return "", false, err
+		}
+		if ok {
+			value, found = stored, true
 		}
 	}
-	return token, nil
+	return value, found, nil
 }
 
 func inferencePolicy(brain wire.ResolvedBrain) (string, host.Policy, string, string, error) {

@@ -46,6 +46,11 @@ func invalidSource(message string) *InvalidSource {
 	return &InvalidSource{Code: "command_file_invalid_source", Message: message, Context: map[string]any{}}
 }
 
+// InvalidUTF8 is a source that is no text.
+func InvalidUTF8() *InvalidSource {
+	return invalidSource("Command source must be valid UTF-8.").with("reason", "invalid_utf8")
+}
+
 func (e *InvalidSource) with(key, value string) *InvalidSource {
 	e.Context[key] = value
 	return e
