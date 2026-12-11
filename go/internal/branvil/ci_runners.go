@@ -841,7 +841,6 @@ func (a *App) waitForSweep(ctx context.Context, observed time.Time, sweptAt stri
 // runCI is the sweep, the minute's reconciliation, the hourly retention and
 // the orphan collection at startup, until ctx ends.
 func (a *App) runCI(ctx context.Context) {
-	a.startVerification(ctx)
 	switch n, err := a.CollectOrphans(); {
 	case err != nil:
 		a.ci.log.Warn(fmt.Sprintf("CI: orphan collection failed: %s", appError(err).Message))

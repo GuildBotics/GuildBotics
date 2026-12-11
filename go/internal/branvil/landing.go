@@ -43,13 +43,19 @@ type landingView struct {
 	requiredChecks []CICheck
 }
 
+type heldView struct {
+	Number   uint64  `json:"number"`
+	Assignee *string `json:"assignee"`
+}
+
 type landingReason struct {
-	Count    *uint64  `json:"count,omitzero"`
-	Required *uint64  `json:"required,omitzero"`
-	Code     string   `json:"code"`
-	Message  string   `json:"message"`
-	Jobs     []string `json:"jobs"`
-	Files    []string `json:"files"`
+	Held     *heldView `json:"held"`
+	Count    *uint64   `json:"count,omitzero"`
+	Required *uint64   `json:"required,omitzero"`
+	Code     string    `json:"code"`
+	Message  string    `json:"message"`
+	Jobs     []string  `json:"jobs"`
+	Files    []string  `json:"files"`
 }
 
 func (v *landingView) condition(met bool, code, message string) *landingReason {
@@ -79,6 +85,42 @@ func (a *App) evaluateLanding(ctx context.Context, repo *Repo, p *Pull, tips map
 		if saved.Base == baseSHA && (saved.ErrorUpstream == nil ||
 			repo.Upstream != nil && p.Base == repo.DefaultBranch && *saved.ErrorUpstream == repo.Upstream.Repository) {
 			v.Error, v.errorUpstream = saved.Error, saved.ErrorUpstream
+		}
+	}
+	if repo.HoldWhileFailing {
+		held, err := read(a.Store, func(r *store.Reader) (*Ticket, error) { return heldRepair(r, repo, p) })
+		if err != nil {
+			return nil, err
+		}
+		if ticket := a.repairView(repo, held); ticket != nil {
+			assignee := "unassigned"
+			if ticket.Assignee != nil {
+				assignee = *ticket.Assignee
+			}
+			v.condition(false, "held", fmt.Sprintf("Repair #%d; assignee: %s.", ticket.Number, assignee)).Held = &heldView{ticket.Number, ticket.Assignee}
+		}
+		if p.Base != repo.DefaultBranch {
+			repair, err := read(a.Store, func(r *store.Reader) (bool, error) { return repairIsPull(r, p) })
+			if err != nil {
+				return nil, err
+			}
+			if !repair {
+				failure, err := a.baseFailure(ctx, repo, p.Base, baseSHA, tips[repo.DefaultBranch])
+				if err != nil {
+					return nil, err
+				}
+				if failure != nil {
+					var jobs []string
+					for _, job := range failure.FailedJobs {
+						jobs = append(jobs, job.Name)
+					}
+					reason := v.condition(false, "base_checks_failed", fmt.Sprintf("Required checks on %s failed: %s.", p.Base, strings.Join(jobs, ", ")))
+					reason.Jobs = jobs
+					if t := failure.Repair; t != nil {
+						reason.Held = &heldView{t.Number, t.Assignee}
+					}
+				}
+			}
 		}
 	}
 	switch {

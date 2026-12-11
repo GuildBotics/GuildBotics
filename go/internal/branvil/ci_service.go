@@ -223,9 +223,12 @@ var (
 
 // StopArchived ends the CI work of a repository being archived, in its
 // archiving transaction: unfinished attempts stop and waiting runs leave
-// the queue (#638 abandons its failure narrowings here too). Nothing new
+// the queue and failure narrowing ends. Nothing new
 // registers (register).
 func StopArchived(w *store.Writer, repo *Repo, at string) error {
+	if err := abandonNarrowings(w, repo.ID, at); err != nil {
+		return err
+	}
 	return StopRepo(w, repo.ID, "The repository was archived.", at)
 }
 

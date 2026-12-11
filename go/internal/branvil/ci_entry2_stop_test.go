@@ -72,8 +72,7 @@ func TestAnExpiredLeaseRequeuesOnceAndARestartHandlesOrphans(t *testing.T) {
 	w := bt.NewWorld(t, func(data string) { bt.SetCIConfig(t, data, map[string]any{"runner_absent_secs": 600}) })
 	runner := bt.NewRunner(w, "runner1")
 	w.Land("setup", []bt.File{{Path: ciPipelineFile, Content: bt.Pipeline("test")}}, nil)
-	// Rust also requires this drain to finish main's verification run,
-	// which #638 brings.
+	// Finish main's verification run before shortening the lease.
 	runner.Drain("success")
 
 	// Use the default lease for setup, then shorten it for the attempts

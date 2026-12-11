@@ -149,6 +149,15 @@ func Check(dataDir string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(out, "configuration: ok")
+	if err := s.Read(func(r *store.Reader) error {
+		_, verificationErr := store.PrefixAll[verification](r, store.CIVerifications, nil)
+		_, releaseErr := store.PrefixAll[releaseState](r, store.CIReleases, nil)
+		_, pointsErr := store.PrefixAll[[]releaseNote](r, store.CIReleasePoints, nil)
+		_, repairErr := store.PrefixAll[repairPending](r, store.RepairPending, nil)
+		return errors.Join(verificationErr, releaseErr, pointsErr, repairErr)
+	}); err != nil {
+		return err
+	}
 	problems, err := read(s, indexProblems)
 	if err != nil {
 		return err

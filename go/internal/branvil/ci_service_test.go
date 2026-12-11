@@ -606,8 +606,6 @@ func rawDigest(t *testing.T, a *App, repo *Repo, sha string, paths ...string) st
 	return hex.EncodeToString(sum[:])
 }
 
-// Rust's version also registers main's run, which verification (#638)
-// registers; this half is the pull request head's.
 func TestRegistrationsRecordTheInputsOfTheJobsWithPaths(t *testing.T) {
 	t.Parallel()
 	a, repo := ciServiceApp(t)
@@ -632,7 +630,11 @@ func TestRegistrationsRecordTheInputsOfTheJobsWithPaths(t *testing.T) {
 		}
 	}
 	lint := func(digest string) map[string]string { return map[string]string{"lint": digest} }
-	reconcile(1)
+	reconcile(2)
+	mainInputs := lint(rawDigest(t, a, repo, main, "src/**"))
+	if got := run(main).Inputs; !maps.Equal(got, mainInputs) {
+		t.Errorf("main: %v, want %v", got, mainInputs)
+	}
 	expected := lint(rawDigest(t, a, repo, head, "src/**"))
 	if got := run(head).Inputs; !maps.Equal(got, expected) || maps.Equal(lint(rawDigest(t, a, repo, main, "src/**")), expected) {
 		t.Errorf("%v %v", got, expected)
@@ -808,5 +810,111 @@ func TestWaitingRunsAndMissingJobsShowWhy(t *testing.T) {
 				t.Errorf("%+v", x)
 			}
 		}
+	}
+}
+
+func TestVerificationReconcileIsolatesUnreadableAndArchivedRepositories(t *testing.T) {
+	t.Parallel()
+	a, repo := ciServiceApp(t)
+	storedBare(t, a, repo, false)
+	work := newWorkTree(t, a, "main")
+	work.write(PipelinePath, inputsPipeline("'src/**'"))
+	work.write("src/one", "source")
+	sha := work.commit("main")
+	work.push(repo, sha+":refs/heads/main")
+	other := *repo
+	other.ID, other.Path = "a-missing", "acme/a-missing"
+	archived := *repo
+	archived.ID, archived.Path, archived.Archived = "repo_archived", "acme/archived", true
+	storedBare(t, a, &archived, false)
+	work.push(&archived, sha+":refs/heads/main")
+	if err := a.Store.Write(func(w *store.Writer) error { return w.Put(store.Repos, idKey(other.ID), &other) }); err != nil {
+		t.Fatal(err)
+	}
+	if got := must[int](t)(a.ReconcileCI(t.Context())); got != 1 {
+		t.Fatalf("reconciled %d repositories", got)
+	}
+	stale := archived
+	stale.Archived = false
+	must[int](t)(a.advanceVerification(t.Context(), &stale, true))
+	if err := a.Store.Read(func(r *store.Reader) error {
+		ok, err := verifyRunning(r, repo.ID, sha)
+		if err != nil || !ok {
+			t.Fatalf("healthy repository skipped verification: %v %v", ok, err)
+		}
+		if run, err := GetRun(r, archived.ID, sha); err != nil || run != nil {
+			t.Fatalf("archived repository registered a run: %v %v", run, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVerificationPromotionReplacesFailedHeadAttemptsAndKeepsSuccesses(t *testing.T) {
+	t.Parallel()
+	for _, conclusion := range []string{"failure", "cancelled", "timed_out", "startup_failure"} {
+		t.Run(conclusion, func(t *testing.T) {
+			a, repo := ciServiceApp(t)
+			storedBare(t, a, repo, false)
+			work := newWorkTree(t, a, "main")
+			work.write(PipelinePath, "[[jobs]]\nname='lint'\nimage='alpine'\ncommands=['true']\n"+
+				"[[jobs]]\nname='test'\nimage='alpine'\ncommands=['true']\n")
+			sha := work.commit("pipeline")
+			work.push(repo, sha+":refs/heads/main", sha+":refs/heads/feature")
+			ctx := t.Context()
+			reg := must[Registration](t)(a.registration(ctx, repo, "feature", sha))
+			registerIn(t, a.Store, reg, 10, ciT0)
+			failed := finishIn(t, a.Store, claimIn(t, a.Store, ciT0), conclusion, ciT0)
+			success := finishIn(t, a.Store, claimIn(t, a.Store, ciT0), "success", ciT0)
+			must[int](t)(a.advanceVerification(ctx, repo, false))
+			reg = must[Registration](t)(a.registration(ctx, repo, repo.DefaultBranch, sha))
+			current := latestIn(t, a.Store, sha)
+			if len(current) != 2 || !slices.ContainsFunc(current, func(at Attempt) bool {
+				return at.Job.Name == failed.Job.Name && at.Status == "queued" && at.Number == 2
+			}) || !slices.ContainsFunc(current, func(at Attempt) bool { return at.ID == success.ID && at.concluded("success") }) {
+				t.Fatalf("main promotion: %+v", current)
+			}
+			if registerIn(t, a.Store, reg, 10, ciT1) || len(attemptsIn(t, a.Store, sha)) != 3 {
+				t.Fatal("repeat registration created more attempts")
+			}
+			finishIn(t, a.Store, claimIn(t, a.Store, ciT1), "success", ciT1)
+			must[int](t)(a.advanceVerification(ctx, repo, false))
+			v := must[*verification](t)(read(a.Store, func(r *store.Reader) (*verification, error) { return verificationOf(r, repo.ID, "") }))
+			if v.State != "passed" || v.LastVerified == nil || v.LastVerified.SHA != sha {
+				t.Fatalf("main verification: %+v", v)
+			}
+		})
+	}
+}
+
+func TestPathsReuseBecomesPendingWhileProtectedWorkWaits(t *testing.T) {
+	t.Parallel()
+	a, repo := ciServiceApp(t)
+	initial := func(sha, branch string) Registration {
+		r := reuseHead(sha, branch, "d1")
+		r.Repo, r.RepoPath = repo.ID, repo.Path
+		return r
+	}
+	if err := a.Store.Write(func(w *store.Writer) error {
+		if err := w.Put(store.Repos, idKey(repo.ID), repo); err != nil {
+			return err
+		}
+		source := endReuse(t, w, offerReuse(t, w, initial("source", "feature"), ciT0), "success", nil, ciT0)
+		claim := offerReuse(t, w, initial("head", "feature"), ciT0)
+		endReuse(t, w, claim, "success", &source.ID, ciT0)
+		must[bool](t)(Register(w, initial("busy", "main"), 1, ciT0))
+		must[bool](t)(Register(w, initial("head", "main"), 1, ciT0))
+		run := must[*Run](t)(GetRun(&w.Reader, repo.ID, "head"))
+		if run == nil || !run.Waiting {
+			t.Fatalf("protected run did not wait: %+v", run)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	report := must[CIChecks](t)(a.HeadChecks(t.Context(), repo, "head"))
+	if len(report.Checks) != 1 || report.Checks[0].Status != "queued" || report.Checks[0].ReusedFrom != nil {
+		t.Fatalf("old paths reuse remained current: %+v", report)
 	}
 }

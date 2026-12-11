@@ -60,10 +60,6 @@ func landPipeline(w *branviltest.World) {
 
 // queuePipeline queues the job of `.guildbotics-ci.toml` on the head of a
 // pull request of branch, and returns the head and the pull request.
-//
-// Rust's tests queue it on main, whose run main's verification registers;
-// until that is ported (#638) the tests queue the same job on a pull
-// request's head, which this ticket registers.
 func queuePipeline(w *branviltest.World, branch string) (string, branviltest.J) {
 	w.T.Helper()
 	head := w.PushChange(branch, ".guildbotics-ci.toml", imagePipeline)

@@ -912,10 +912,11 @@ func ScheduledJobs(r *store.Reader, firstOnly bool) ([]QueuedJob, error) {
 		}
 		candidates = append(candidates, QueuedJob{Attempt: *a, class: p.Class})
 	}
+	sources := map[reuseSourceKey][]Attempt{}
 	for i := range candidates {
 		c := &candidates[i]
 		if c.Attempt.AllowReuse && c.Attempt.Purpose == PurposeCheck {
-			if c.Reuse, err = reuseOf(r, &c.Attempt); err != nil {
+			if c.Reuse, err = reuseOf(r, &c.Attempt, sources); err != nil {
 				return nil, err
 			}
 		}

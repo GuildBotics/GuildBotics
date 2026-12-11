@@ -652,7 +652,10 @@ func ciExpectedIndex(r *store.Reader, out *[]ixEntry) error {
 	if err := indexed(r, store.CIRuns, out, func(_ []byte, x *Run) []ixEntry { return runIndex(x) }); err != nil {
 		return err
 	}
-	return indexed(r, store.CIAttempts, out, func(_ []byte, x *Attempt) []ixEntry { return attemptIndex(x) })
+	if err := indexed(r, store.CIAttempts, out, func(_ []byte, x *Attempt) []ixEntry { return attemptIndex(x) }); err != nil {
+		return err
+	}
+	return indexed(r, store.CINarrowings, out, func(_ []byte, x *narrowing) []ixEntry { return narrowingIndex(x) })
 }
 
 // PutRun writes a run and its index entries, when it changed.

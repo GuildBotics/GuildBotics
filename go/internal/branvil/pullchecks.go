@@ -101,7 +101,7 @@ func (a *App) getPullChecks(ctx context.Context, c *caller, path string, number 
 		}
 	}
 	if pull.State == "open" {
-		if view.BaseFailure, err = a.baseFailure(ctx, repo, view.Base); err != nil {
+		if view.BaseFailure, err = a.baseFailure(ctx, repo, pull.Base, view.Base, tips[repo.DefaultBranch]); err != nil {
 			return nil, err
 		}
 	}
@@ -196,11 +196,11 @@ func (a *App) postMergeChecks(ctx context.Context, repo *Repo, p *Pull, tips map
 		ChecksExpected: report.ChecksExpected}, nil
 }
 
-// CommitChecksView are the checks of a commit, as a pull request's head has
-// them (#638 adds main's verification of it).
+// CommitChecksView combines the checks of a commit with its verification on main.
 type CommitChecksView struct {
-	SHA    string   `json:"sha"`
-	Checks CIChecks `json:",embed"`
+	Verification *commitVerification `json:"verification,omitzero"`
+	SHA          string              `json:"sha"`
+	Checks       CIChecks            `json:",embed"`
 }
 
 func (a *App) commitChecks(ctx context.Context, c *caller, path, sha string) (*CommitChecksView, error) {
@@ -219,7 +219,11 @@ func (a *App) commitChecks(ctx context.Context, c *caller, path, sha string) (*C
 			return err
 		}
 		a.Estimate(ctx, repo, commit.SHA, checks.Checks)
-		view = &CommitChecksView{SHA: commit.SHA, Checks: checks}
+		verification, err := a.verificationForCommit(ctx, repo, commit.SHA)
+		if err != nil {
+			return err
+		}
+		view = &CommitChecksView{SHA: commit.SHA, Checks: checks, Verification: verification}
 		return a.OrderChecks(checks.Checks)
 	})
 	return view, err

@@ -480,6 +480,26 @@ func (a *App) routes() []Route {
 		{"GET", "/repos/{repo}/branches/{branch}", member, ok(func(r *request) (BranchView, error) {
 			return a.branch(r.ctx(), r.caller, r.path("repo"), r.path("branch"))
 		})},
+		{"GET", "/repos/{repo}/verification", member, ok(func(r *request) (*mainState, error) {
+			return a.mainVerification(r.ctx(), r.caller, r.path("repo"))
+		})},
+		{"GET", "/repos/{repo}/verification/commits", member, ok(func(r *request) (Page[verificationCommit], error) {
+			page, err := r.paged("verification-commits", fold(r.path("repo")))
+			if err != nil {
+				return Page[verificationCommit]{}, err
+			}
+			return a.verificationCommits(r.ctx(), r.caller, r.path("repo"), page)
+		})},
+		{"GET", "/repos/{repo}/releases", member, ok(func(r *request) (*releaseView, error) {
+			return a.releases(r.ctx(), r.caller, r.path("repo"), r.get("since"), nil)
+		})},
+		{"POST", "/repos/{repo}/releases", owner, ok(func(r *request) (*releaseView, error) {
+			input, err := decode[releaseInput](r)
+			if err != nil {
+				return nil, err
+			}
+			return a.releases(r.ctx(), r.caller, r.path("repo"), nil, &input)
+		})},
 		{"GET", "/repos/{repo}/commits/{sha}", member, ok(func(r *request) (CommitView, error) {
 			return a.commit(r.ctx(), r.caller, r.path("repo"), r.path("sha"))
 		})},

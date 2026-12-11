@@ -58,9 +58,27 @@ func (a *App) sweepLanding(ctx context.Context, path string) {
 			}
 		}
 	}
+	if err := a.sweepRepairNotices(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("CI repair notice", "error", err)
+	}
 }
 
 func (a *App) sweepRepoLanding(ctx context.Context, repo *Repo, notify *bool) error {
+	if err := a.Locked(ctx, repo.ID, func(ctx context.Context) error {
+		current, err := read(a.Store, func(r *store.Reader) (*Repo, error) { return repoByID(r, repo.ID) })
+		if err != nil || current.Archived {
+			return err
+		}
+		if err := a.advanceCollections(ctx, current); err != nil {
+			slog.Warn("CI collection", "repository", repo.Path, "error", err)
+		}
+		if err := a.sweepRepairs(ctx, current); err != nil {
+			slog.Warn("CI repair sweep", "repository", repo.Path, "error", err)
+		}
+		return a.advanceRelease(ctx, current, time.Now())
+	}); err != nil && ctx.Err() == nil {
+		slog.Warn("CI release", "repository", repo.Path, "error", err)
+	}
 	pulls, err := read(a.Store, func(r *store.Reader) ([]Pull, error) {
 		return store.PrefixAll[Pull](r, store.Pulls, idKey(repo.ID))
 	})
@@ -146,8 +164,17 @@ func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64, no
 			record := landingRecord{view.landingState, view.errorUpstream}
 			var saved landingRecord
 			found, err := w.Get(store.Landing, itemKey(id, number), &saved)
-			if err != nil || code == "" && found && sameJSON(&saved, &record) {
+			if err != nil {
 				return err
+			}
+			if found && saved.Head == record.Head && saved.Base == record.Base {
+				// Upstream publication may clear its error while Git is
+				// evaluating landing. Keep the transaction's current value.
+				record.Error, record.ErrorUpstream = saved.Error, saved.ErrorUpstream
+				record.NotifiedAt = saved.NotifiedAt
+			}
+			if code == "" && found && sameJSON(&saved, &record) {
+				return nil
 			}
 			if code != "" {
 				c, err := insertComment(w, pullTarget(p), "branvil", body, nil)

@@ -1,0 +1,289 @@
+package branvil
+
+import (
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"guildbotics/go/internal/branvil/store"
+)
+
+func TestReleaseSectionDefaultsAndValidation(t *testing.T) {
+	t.Parallel()
+	job := "[[jobs]]\nname='test'\nimage='alpine'\ncommands=['true']\n"
+	for _, text := range []string{job, "[release]\n" + job} {
+		p, why := parsePipeline(text)
+		if why != "" || p.release.prefix != "release/" || p.release.zone != time.UTC || len(p.release.schedule) != 0 {
+			t.Fatalf("default rule: %v %s", p, why)
+		}
+	}
+	p, why := parsePipeline("[release]\ntag_prefix='v-'\nschedule=['12:00','*:05','12:00','00:00','23:59']\ntime_zone='Asia/Tokyo'\n" + job)
+	if why != "" || p.release.prefix != "v-" || p.release.zone.String() != "Asia/Tokyo" ||
+		!slices.Equal(p.release.schedule, []string{"12:00", "*:05", "00:00", "23:59"}) {
+		t.Fatalf("configured rule: %v %s", p, why)
+	}
+	for _, c := range [][2]string{
+		{"tag_prefix='release'", "tag_prefix"}, {"tag_prefix='rel..ease/'", "tag_prefix"},
+		{"tag_prefix='/x/'", "tag_prefix"}, {"tag_prefix='a b/'", "tag_prefix"},
+		{"tag_prefix='x.lock/'", "tag_prefix"}, {"tag_prefix=''", "tag_prefix"},
+		{"schedule=['24:00']", "'24:00'"}, {"schedule=['12:60']", "'12:60'"},
+		{"schedule=['9:00']", "'9:00'"}, {"schedule=['*:5']", "'*:5'"}, {"schedule=['noon']", "'noon'"},
+		{"schedule=[" + strings.Repeat("'*:00',", 25) + "]", "at most 24"},
+		{"time_zone='Mars/Base'", "time_zone"}, {"every='day'", "every"},
+	} {
+		if _, why := parsePipeline("[release]\n" + c[0] + "\n" + job); !strings.Contains(why, c[1]) {
+			t.Errorf("%s: %s, want %q", c[0], why, c[1])
+		}
+	}
+}
+
+func TestReleaseTagCharacters(t *testing.T) {
+	t.Parallel()
+	job := "[[jobs]]\nname='test'\nimage='alpine'\ncommands=['true']\n"
+	for _, name := range []string{"release/", "v-", "r.", "team/release/"} {
+		if _, why := parsePipeline("[release]\ntag_prefix='" + name + "'\n" + job); why != "" {
+			t.Errorf("%s: %s", name, why)
+		}
+	}
+	for _, name := range []string{"release", "-x/", "a//", ".x/", "a/.b/", "x.lock/", "a~/", strings.Repeat("a", 32) + "/"} {
+		if _, why := parsePipeline("[release]\ntag_prefix='" + name + "'\n" + job); why == "" {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	for _, name := range []string{"release/2026-11-26-1", "release/x_y.z"} {
+		if !validTagText(name) {
+			t.Errorf("rejected %s", name)
+		}
+	}
+	for _, name := range []string{"release/a b", "release/a..b", "release/.x", "release/-x", "release/a:b"} {
+		if validTagText(name) {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}
+
+func TestReleaseSlotsFollowTheRuleZoneDayAndHour(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		slot, zone, at, prev, next string
+	}{
+		{"12:00", "Asia/Tokyo", "2026-11-26T02:59:00Z", "2026-11-25T03:00:00Z", "2026-11-26T03:00:00Z"},
+		{"12:00", "Asia/Tokyo", "2026-11-26T03:00:00Z", "2026-11-26T03:00:00Z", "2026-11-27T03:00:00Z"},
+		{"*:30", "Asia/Kolkata", "2026-11-26T03:10:00Z", "2026-11-26T03:00:00Z", "2026-11-26T04:00:00Z"},
+		{"02:30", "America/New_York", "2026-03-08T12:00:00Z", "2026-03-07T07:30:00Z", "2026-03-09T06:30:00Z"},
+		{"01:30", "America/New_York", "2026-11-01T06:00:00Z", "2026-11-01T05:30:00Z", "2026-11-02T06:30:00Z"},
+	} {
+		zone := must[*time.Location](t)(time.LoadLocation(c.zone))
+		at := must[time.Time](t)(time.Parse(time.RFC3339, c.at))
+		prev, next := releaseSlots(releaseRule{"release/", []string{c.slot}, zone}, at)
+		if prev.Format(time.RFC3339) != c.prev || next.Format(time.RFC3339) != c.next {
+			t.Errorf("%s in %s at %s: %v %v", c.slot, c.zone, at, prev, next)
+		}
+	}
+	if prev, next := releaseSlots(defaultReleaseRule(), time.Date(2026, 3, 8, 12, 0, 0, 0, time.UTC)); !prev.IsZero() || !next.IsZero() {
+		t.Errorf("manual schedule has slots: %v %v", prev, next)
+	}
+}
+
+func TestReleaseScheduleWaitsForNextSlotAndReleasesPointsBeforeNewest(t *testing.T) {
+	t.Parallel()
+	a, repo := ciServiceApp(t)
+	storedBare(t, a, repo, true)
+	work := newWorkTree(t, a, "main")
+	pipeline := "[release]\ntag_prefix='release/'\nschedule=['12:00']\ntime_zone='Asia/Tokyo'\n" +
+		"[[jobs]]\nname='test'\nimage='alpine'\ncommands=['true']\n"
+	work.write(PipelinePath, pipeline)
+	first := work.commit("first point")
+	work.write("file", "next")
+	second := work.commit("second point")
+	work.write("file", "latest")
+	newest := work.commit("latest")
+	work.push(repo, newest+":refs/heads/main")
+	ctx := t.Context()
+	dir := a.Layout.RepoDir(repo.Path)
+	mark := func(sha string) {
+		t.Helper()
+		must[string](t)(a.git.runOK(ctx, dir, "update-ref", "refs/branvil/verified/"+sha, sha, zeroSHA))
+	}
+	mark(first)
+	mark(newest)
+	if err := a.Store.Write(func(w *store.Writer) error {
+		for _, point := range []string{first, second} {
+			if err := w.Put(store.CIReleasePoints, RunKey(repo.ID, point), []releaseNote{
+				{Job: "test", AttemptID: "att", Message: "release point"},
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	advance := func(day, hour, minute int, expected map[string]string) {
+		t.Helper()
+		at := time.Date(2026, 11, day, hour, minute, 0, 0, time.UTC)
+		if err := a.advanceRelease(ctx, repo, at); err != nil {
+			t.Fatal(err)
+		}
+		m := must[*releaseMain](t)(a.releaseMain(ctx, repo))
+		if !maps.Equal(m.state.Released, expected) {
+			t.Fatalf("%s: release records %v, want %v", at, m.state.Released, expected)
+		}
+		for name, sha := range expected {
+			if m.refs["refs/tags/"+name] != sha {
+				t.Fatalf("release record %s has no matching tag", name)
+			}
+		}
+	}
+	advance(25, 3, 1, nil)
+	advance(26, 2, 59, nil)
+	advance(26, 3, 0, map[string]string{"release/2026-11-26-1": first})
+	mark(second)
+	advance(26, 3, 1, map[string]string{
+		"release/2026-11-26-1": first, "release/2026-11-26-2": second, "release/2026-11-26-3": newest,
+	})
+	advance(26, 3, 2, map[string]string{
+		"release/2026-11-26-1": first, "release/2026-11-26-2": second, "release/2026-11-26-3": newest,
+	})
+}
+
+func TestNarrowingSearchBoundariesAndUnusableProbes(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		outcomes [][]string
+		state    string
+		probe    int
+	}{
+		{[][]string{{"failure", "failure"}, {"failure"}}, "outside", 0},
+		{[][]string{{"failure", "success"}, {"failure"}}, "inconsistent", 0},
+		{[][]string{{"success"}, {"failure", "success"}, {"failure"}}, "inconsistent", 0},
+		{[][]string{{"success"}, {"failure"}, {"success"}}, "inconsistent", 0},
+		{[][]string{{"not_run"}, {"failure", "timed_out"}}, "found", 0},
+		{[][]string{{"success"}, {}, {"failure"}}, "", 1},
+		{[][]string{{"success", "success"}, {"failure"}}, "", 1},
+		{[][]string{{"success", "success"}, {"failure", "failure"}}, "found", 0},
+		{[][]string{{"success"}, {"success", "success"}}, "not_reproduced", 0},
+		{[][]string{{"success"}, {"startup_failure", "cancelled"}}, "undetermined", 0},
+	}
+	for _, c := range cases {
+		n := narrowing{Commits: []string{"c0", "c1", "c2"}}
+		for _, outcomes := range c.outcomes {
+			results := []narrowResult{}
+			for _, outcome := range outcomes {
+				results = append(results, narrowResult{Outcome: outcome, Probe: true})
+			}
+			n.Results = append(n.Results, results)
+		}
+		got := decideNarrowing(&n)
+		if got.conclusion != c.state || got.probe != c.probe {
+			t.Errorf("%v: %+v, want %q at %d", c.outcomes, got, c.state, c.probe)
+		}
+		if c.state == "found" && (got.boundary == nil || *got.boundary != [2]string{"c0", "c1"}) {
+			t.Errorf("%v: boundary %v", c.outcomes, got.boundary)
+		}
+	}
+}
+
+func TestReleaseScheduleChangeAndRestorationWaitForTheNextTime(t *testing.T) {
+	t.Parallel()
+	a, repo := ciServiceApp(t)
+	storedBare(t, a, repo, true)
+	work := newWorkTree(t, a, "main")
+	ctx := t.Context()
+	dir := a.Layout.RepoDir(repo.Path)
+	job := "[[jobs]]\nname='test'\nimage='alpine'\ncommands=['true']\n"
+	commit := func(pipeline, title string) {
+		t.Helper()
+		work.write(PipelinePath, pipeline)
+		sha := work.commit(title)
+		work.push(repo, sha+":refs/heads/main")
+		must[string](t)(a.git.runOK(ctx, dir, "update-ref", "refs/branvil/verified/"+sha, sha, zeroSHA))
+	}
+	advance := func(day, hour, minute, count int) *releaseState {
+		t.Helper()
+		at := time.Date(2026, 11, day, hour, minute, 0, 0, time.UTC)
+		if err := a.advanceRelease(ctx, repo, at); err != nil {
+			t.Fatal(err)
+		}
+		state := must[*releaseState](t)(read(a.Store, func(r *store.Reader) (*releaseState, error) { return releasesOf(r, repo.ID) }))
+		if len(state.Released) != count {
+			t.Fatalf("%s has %d releases, want %d", at, len(state.Released), count)
+		}
+		return state
+	}
+	noon := "[release]\nschedule=['12:00']\ntime_zone='Asia/Tokyo'\n"
+	ten := "[release]\nschedule=['10:00']\ntime_zone='Asia/Tokyo'\n"
+	commit(noon+job, "noon")
+	if got := deref(advance(26, 3, 30, 0).LastSlot); got != "2026-11-26T03:00:00.000Z" {
+		t.Fatalf("first observed time = %s", got)
+	}
+	commit(ten+job, "ten")
+	advance(27, 2, 0, 0)
+	advance(28, 1, 0, 1)
+	commit(job, "remove")
+	if got := advance(28, 2, 0, 1).LastSlot; got != nil {
+		t.Fatalf("state retained last slot: %v", got)
+	}
+	commit(ten+job+"# back\n", "restore")
+	advance(29, 2, 0, 1)
+	advance(30, 1, 0, 2)
+}
+
+func TestReleaseScheduleResumesAfterRecordingATagThatCouldNotBeWritten(t *testing.T) {
+	t.Parallel()
+	a, repo := ciServiceApp(t)
+	storedBare(t, a, repo, false)
+	work := newWorkTree(t, a, "main")
+	pipeline := "[release]\nschedule=['12:00']\ntime_zone='Asia/Tokyo'\n" +
+		"[[jobs]]\nname='test'\nimage='alpine'\ncommands=['true']\n"
+	work.write(PipelinePath, pipeline)
+	first := work.commit("first")
+	work.write("file", "second")
+	second := work.commit("second")
+	work.push(repo, second+":refs/heads/main")
+	ctx := t.Context()
+	dir := a.Layout.RepoDir(repo.Path)
+	for _, sha := range []string{first, second} {
+		must[string](t)(a.git.runOK(ctx, dir, "update-ref", "refs/branvil/verified/"+sha, sha, zeroSHA))
+	}
+	if err := a.Store.Write(func(w *store.Writer) error {
+		return w.Put(store.CIReleasePoints, RunKey(repo.ID, first), []releaseNote{{Job: "test", Message: "point"}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 11, 26, 3, 0, 0, 0, time.UTC)
+	if err := a.advanceRelease(ctx, repo, at.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	one, two := "release/2026-11-26-1", "release/2026-11-26-2"
+	lock := filepath.Join(dir, "refs", "tags", two+".lock")
+	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.advanceRelease(ctx, repo, at); err == nil {
+		t.Fatal("the held tag lock did not interrupt the release")
+	}
+	m := must[*releaseMain](t)(a.releaseMain(ctx, repo))
+	if m.refs["refs/tags/"+one] != first || m.state.Released[two] != second ||
+		m.refs["refs/tags/"+two] != "" || len(m.tags()[second]) != 0 ||
+		deref(m.state.LastSlot) != "2026-11-25T03:00:00.000Z" {
+		t.Fatalf("partially completed slot: %v, refs %v", m.state, m.refs)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.advanceRelease(ctx, repo, at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	m = must[*releaseMain](t)(a.releaseMain(ctx, repo))
+	if len(m.tags()) != 2 || m.refs["refs/tags/"+two] != second || deref(m.state.LastSlot) != "2026-11-26T03:00:00.000Z" {
+		t.Fatalf("slot was not resumed: %v, refs %v", m.state, m.refs)
+	}
+}

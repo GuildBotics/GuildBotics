@@ -115,6 +115,8 @@ func prepare(cfg *Config, vault Vault, baseURL, gitPath string, s *store.Store) 
 		}
 	}
 	svc := &Service{App: app, ctx: ctx, stop: stop, gitLock: lock}
+	verificationEvents := app.Events.Subscribe()
+	svc.background.Go(func() { app.runVerification(ctx, verificationEvents) })
 	svc.background.Go(func() { app.runCI(ctx) })
 	svc.background.Go(func() { app.sweepAttachmentsHourly(ctx) })
 	events := app.Events.Subscribe()
