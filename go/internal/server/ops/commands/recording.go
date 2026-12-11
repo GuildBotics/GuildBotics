@@ -15,6 +15,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/server/ops/chat"
 	"guildbotics/go/internal/wire"
 )
 
@@ -109,7 +110,15 @@ func (t *turns) requiredIO(args jsontext.Value) (any, *host.CallError) {
 		if err != nil {
 			_ = os.Remove(path)
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if inv := s.command.Invocation; inv != nil && inv.Work != nil && inv.Work.Chat != nil {
+			payload := objectField(value.(map[string]any), "payload")
+			store := chat.Store{Writes: base.NewSharedWrites(s.setting.IdentityRoot, t.workspace)}
+			return store.AdoptEffort(inv.Work.Chat, s.command.PersonID, payload)
+		}
+		return nil
 	}
 	if do() != nil {
 		return nil, t.recordError("host_io_store_unavailable")

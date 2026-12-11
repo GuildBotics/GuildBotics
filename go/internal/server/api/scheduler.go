@@ -34,8 +34,12 @@ func (a *API) announceRun(record map[string]any) {
 
 func (a *API) schedulerOptions() scheduler.Options {
 	setting := a.commandSetting()
-	return scheduler.Options{Setting: setting, Runner: a.commands, Host: a.memberService(setting.Workspace).Branvil,
+	options := scheduler.Options{Setting: setting, Runner: a.commands, Host: a.memberService(setting.Workspace).Branvil,
 		AttemptLimit: a.attemptLimit}
+	if chat := a.serviceChat(setting); chat != nil {
+		options.Chat = chat
+	}
+	return options
 }
 
 func (a *API) schedulerStatus(w http.ResponseWriter, _ *http.Request) {

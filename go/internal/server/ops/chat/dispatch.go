@@ -1,0 +1,454 @@
+package chat
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"errors"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/integrations"
+	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/wire"
+)
+
+const Command = "workflows/chat_conversation_workflow"
+
+type Dispatcher struct {
+	Store           Store
+	Service, Person string
+	Client          integrations.ChatService
+	Ready           func(channel string) bool
+	People          []Person
+	Language        string
+	AttemptLimit    int
+}
+
+type Person struct {
+	ID, Name, Account string
+	Roles             map[string]any
+}
+
+type Batch struct {
+	Invocation     wire.CommandRequestJsonInvocation
+	IDs            []string
+	Attempt, Limit int
+}
+
+func (d Dispatcher) Next(ctx context.Context, now time.Time) (*Batch, error) {
+	root, err := d.Store.root(d.Service, d.Person, false)
+	if err != nil {
+		return nil, err
+	}
+	files, err := entries(filepath.Join(root, "pending_events"))
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range files {
+		if !file.Type().IsRegular() || filepath.Ext(file.Name()) != ".json" {
+			continue
+		}
+		channel := strings.TrimSuffix(file.Name(), ".json")
+		if !d.Ready(channel) {
+			continue
+		}
+		cursor, queue, err := d.Store.ReadQueue(d.Service, d.Person, channel)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := queuedRows(queue)
+		if err != nil {
+			return nil, err
+		}
+		seen := map[string]bool{}
+		for _, first := range rows {
+			id, thread := recordText(first, "event_id"), recordText(first, "thread_id")
+			if slices.Contains(processed(cursor), id) {
+				if err := d.Store.settle(d.Service, d.Person, channel, []string{id}, nil); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			if seen[thread] {
+				continue
+			}
+			seen[thread] = true
+			due, _ := time.Parse(time.RFC3339Nano, recordText(first, "next_attempt_at"))
+			if due.After(now) && !wakeRetry(first, rows) {
+				continue
+			}
+			batch, err := d.prepare(ctx, channel, thread, first, rows, processed(cursor))
+			if err != nil || batch != nil {
+				return batch, err
+			}
+		}
+	}
+	return nil, nil
+}
+
+func wakeRetry(first map[string]any, rows []map[string]any) bool {
+	if first["last_error_category"] != "failed" {
+		return false
+	}
+	thread := recordText(first, "thread_id")
+	wake := max(recordText(first, "wake_cursor"), position(first))
+	return slices.ContainsFunc(rows, func(row map[string]any) bool {
+		return recordText(row, "thread_id") == thread && position(row) > wake
+	})
+}
+
+func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first map[string]any, rows []map[string]any, handled []string) (*Batch, error) {
+	self, err := d.Client.BotIdentity(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id := recordText(first, "event_id")
+	if recordText(first, "author_id") == self.UserID || first["status"] != nil {
+		return nil, d.Store.settle(d.Service, d.Person, channel, []string{id}, nil)
+	}
+	if original := recordText(first, "channel_id"); original != "" {
+		channel = original
+	}
+	snapshot := []jsontext.Value{}
+	byID := map[string]map[string]any{}
+	for _, row := range rows {
+		if recordText(row, "thread_id") == thread && position(row) >= position(first) {
+			byID[recordText(row, "event_id")] = row
+		}
+	}
+	state, cached, err := d.Store.thread(d.Service, d.Person, channel, thread)
+	if err != nil {
+		return nil, err
+	}
+	mentioned := false
+	for _, row := range cached {
+		mentions, _ := row["mentions"].([]any)
+		mentioned = mentioned || slices.Contains(mentions, any(self.UserID))
+	}
+	previous := map[string]map[string]any{}
+	for _, row := range cached {
+		if position(row) < position(first) {
+			previous[position(row)] = row
+		}
+	}
+	var fetched []map[string]any
+	visited := map[string]bool{}
+	for cursor := ""; ; {
+		page, err := d.Client.ListThreadEvents(ctx, channel, thread, cursor, 100)
+		if err != nil {
+			return nil, err
+		}
+		for _, event := range page.Events {
+			payload := event.Payload()
+			snapshot = append(snapshot, payload)
+			var row map[string]any
+			if err := base.DecodeJSON(payload, &row); err != nil {
+				return nil, err
+			}
+			fetched = append(fetched, row)
+			mentioned = mentioned || slices.Contains(event.Mentions, self.UserID)
+			if position(row) >= position(first) && event.Status == nil {
+				byID[event.EventID] = row
+			} else {
+				previous[position(row)] = row
+			}
+		}
+		cursor = page.Cursor
+		if cursor == "" {
+			break
+		}
+		if visited[cursor] {
+			return nil, errors.New("repeated thread history cursor")
+		}
+		visited[cursor] = true
+	}
+	var batch []map[string]any
+	for id, row := range byID {
+		if !slices.Contains(handled, id) && row["status"] == nil {
+			batch = append(batch, row)
+		}
+	}
+	slices.SortFunc(batch, func(a, b map[string]any) int { return strings.Compare(position(a), position(b)) })
+	policy := recordText(first, "chat_participation")
+	if policy == "" {
+		policy = "strict"
+	}
+	var ids []string
+	respond := false
+	var target string
+	for _, row := range batch {
+		ids = append(ids, recordText(row, "event_id"))
+		if recordText(row, "author_id") == self.UserID {
+			continue
+		}
+		target = recordText(row, "message_id")
+		mentions, _ := row["mentions"].([]any)
+		addressed := slices.Contains(mentions, any(self.UserID))
+		respond = respond || addressed || policy != "muted" && len(mentions) == 0 && (policy == "social" || mentioned)
+	}
+	if !respond {
+		return nil, d.Store.settle(d.Service, d.Person, channel, ids, nil)
+	}
+	labels := map[string]string{self.UserID: d.Person}
+	candidates := []map[string]any{}
+	for _, person := range d.People {
+		labels[person.Account] = person.ID
+		if person.ID != d.Person && len(person.Roles) > 0 {
+			candidates = append(candidates, map[string]any{"person_id": person.ID, "name": person.Name, "mention": "@" + person.ID, "roles": person.Roles})
+		}
+	}
+	labels[self.UserID] = d.Person
+	user, agent := 0, 0
+	format := func(rows []map[string]any) []map[string]any {
+		out := make([]map[string]any, 0, len(rows))
+		for _, row := range rows {
+			author := recordText(row, "author_id")
+			label := labels[author]
+			if label == "" {
+				if row["is_bot_message"] == true {
+					agent++
+					label = fmt.Sprintf("agent_%d", agent)
+				} else {
+					user++
+					label = fmt.Sprintf("user_%d", user)
+				}
+				labels[author] = label
+			}
+			kind := "User"
+			if author == self.UserID && row["is_bot_message"] == true {
+				kind = "Assistant"
+			}
+			out = append(out, map[string]any{"content": d.Client.NormalizeParticipantText(recordText(row, "text"), labels), "author": label, "author_type": kind, "timestamp": position(row)})
+		}
+		return out
+	}
+	if err := d.Store.saveThread(d.Service, d.Person, channel, thread, append(fetched, batch...), nil); err != nil {
+		return nil, err
+	}
+	for _, row := range batch {
+		delete(previous, position(row))
+	}
+	prior := slices.Collect(maps.Values(previous))
+	slices.SortFunc(prior, func(a, b map[string]any) int { return strings.Compare(position(a), position(b)) })
+	history := format(prior[max(0, len(prior)-100):])
+	input := format(batch)
+	subject := &wire.ChatSubject{Service: d.Service, ChannelID: channel, ThreadID: thread, EventID: id, SelfUserID: self.UserID}
+	identity := strings.Join([]string{d.Service, self.UserID, channel, thread}, ":")
+	runID := recordText(first, "run_id")
+	if runID == "" {
+		runID = strings.ReplaceAll(uuid.NewString(), "-", "")
+	}
+	attempt := recordNumber(first["attempt_count"])
+	limit := recordNumber(first["max_attempts"])
+	if limit == 0 {
+		limit = 5
+	}
+	if attempt == 0 && d.AttemptLimit > 0 {
+		limit = d.AttemptLimit
+	}
+	handoffs, _ := state["handoffs"].([]any)
+	if handoffs == nil {
+		handoffs = []any{}
+	}
+	prompt := map[string]any{"unprocessed_messages": input, "participant_labels": labels, "handoff_candidates": candidates, "chat_participation": policy,
+		"previous_thread_context": map[string]any{"thread_topic": recordText(state, "thread_topic"), "latest_focus": recordText(state, "latest_focus"), "handoffs": handoffs}, "thread_context": history, "thread_context_complete": true,
+		"source_cursor": position(first), "source_snapshot": snapshot, "event_ids": ids}
+	payload := wire.WorkflowInvocationPayload{}
+	for key, value := range map[string]any{"attempt": attempt + 1, "subject": subject, "message_id": target, "context_cursor": position(batch[len(batch)-1]), "effort": recordText(state, "effort"), "prompt": prompt} {
+		raw, err := base.EncodeJSON(value)
+		if err != nil {
+			return nil, err
+		}
+		payload[key] = raw
+	}
+	if err := d.Store.settle(d.Service, d.Person, channel, []string{id}, map[string]any{"run_id": runID, "wake_cursor": position(batch[len(batch)-1]), "max_attempts": limit}); err != nil {
+		return nil, err
+	}
+	return &Batch{Invocation: wire.CommandRequestJsonInvocation{Command: Command, PersonID: d.Person, RunID: runID, Source: "event_queue", TriggerType: "chat",
+		Work: &wire.CommandRequestJsonInvocationWork{Kind: "chat", Identity: identity, Chat: (*wire.CommandRequestJsonInvocationWorkChat)(subject)}, Payload: payload}, IDs: ids, Attempt: attempt, Limit: limit}, nil
+}
+
+func recordNumber(value any) int {
+	if value == true {
+		return 1
+	}
+	n, _ := strconv.Atoi(fmt.Sprint(value))
+	return max(0, n)
+}
+
+type Failure struct {
+	Deferred           bool
+	Category, At, Hint string
+}
+
+func (d Dispatcher) Complete(ctx context.Context, batch *Batch, record *observability.RunRecord, ids []string, failure Failure, now time.Time) error {
+	subject := batch.Invocation.Work.Chat
+	if record != nil && record.Result != nil {
+		if err := d.saveActions(batch, record); err != nil {
+			return err
+		}
+		return d.Store.settle(d.Service, d.Person, subject.ChannelID, append(ids, subject.EventID), nil)
+	}
+	if failure.Deferred || ctx.Err() != nil {
+		return nil
+	}
+	attempt := batch.Attempt + 1
+	limited := failure.Category == "rate_limited"
+	if limited || attempt >= batch.Limit {
+		if err := d.notice(ctx, batch, failure, now); err != nil {
+			return err
+		}
+	}
+	if attempt >= batch.Limit {
+		return d.Store.settle(d.Service, d.Person, subject.ChannelID, []string{subject.EventID}, nil)
+	}
+	delay := []time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minute, 15 * time.Minute}[min(attempt-1, 3)]
+	category, at := "failed", base.FormatRFC3339(now.Add(delay).UTC())
+	if limited {
+		category = "rate_limited"
+		if failure.At != "" {
+			at = failure.At
+		}
+	}
+	return d.Store.settle(d.Service, d.Person, subject.ChannelID, []string{subject.EventID}, map[string]any{
+		"attempt_count": attempt, "last_error_category": category, "next_attempt_at": at,
+	})
+}
+
+func (d Dispatcher) notice(ctx context.Context, batch *Batch, failure Failure, now time.Time) error {
+	subject := batch.Invocation.Work.Chat
+	channel, thread := subject.ChannelID, subject.ThreadID
+	state, _, err := d.Store.thread(d.Service, d.Person, channel, thread)
+	if err != nil {
+		return err
+	}
+	notices, _ := state["system_notices"].([]any)
+	for _, raw := range notices {
+		row, _ := raw.(map[string]any)
+		if row["kind"] == "workflow_error" && row["source_event_id"] == subject.EventID {
+			return nil
+		}
+	}
+	if !d.Ready(channel) {
+		return nil
+	}
+	// A failed guest may have been overtaken by another participant.
+	var cursor string
+	seen := map[string]bool{}
+	var lastPosition string
+	if err := base.DecodeJSON(batch.Invocation.Payload["context_cursor"], &lastPosition); err != nil {
+		return err
+	}
+	for {
+		page, err := d.Client.ListThreadEvents(ctx, channel, thread, cursor, 100)
+		if err != nil {
+			return nil
+		}
+		for _, event := range page.Events {
+			if event.Status == nil && event.AuthorID != subject.SelfUserID && event.Position() > lastPosition {
+				return nil
+			}
+		}
+		cursor = page.Cursor
+		if cursor == "" {
+			break
+		}
+		if seen[cursor] {
+			return nil
+		}
+		seen[cursor] = true
+	}
+	reason := base.ReasonFailed
+	body := base.T(d.Language, "commands.workflows.chat_conversation_workflow.incomplete_escalation")
+	if failure.Category == "rate_limited" {
+		reason = base.ReasonRateLimited
+		const key = "commands.workflows.common."
+		message, guidance, retry := "rate_limited_escalation", "rate_limited_retry_chat", failure.Hint
+		if at, err := time.Parse(time.RFC3339, strings.TrimSpace(failure.At)); err == nil {
+			message, guidance, retry = message+"_with_reset", "rate_limited_retry_at", at.Local().Format("2006-01-02 15:04:05-07:00")
+		} else if retry != "" {
+			message += "_with_hint"
+		}
+		body = base.T(d.Language, key+message, "retry_after", retry, "retry_guidance", base.T(d.Language, key+guidance))
+	}
+	status, err := base.NewWorkflowStatus(base.WorkflowStatusFields{Reason: reason, PersonID: d.Person, RunID: batch.Invocation.RunID,
+		Subject: subject.EventID, RetryAfterAt: failure.At, RetryAfterText: failure.Hint})
+	if err != nil {
+		return err
+	}
+	post, err := d.Client.PostMessage(ctx, channel, body, thread, &status)
+	if err != nil {
+		return nil
+	}
+	return d.Store.saveThread(d.Service, d.Person, channel, thread, nil, func(state map[string]any) {
+		entries, _ := state["system_notices"].([]any)
+		state["system_notices"] = append(entries, map[string]any{"kind": "workflow_error", "reason": reason, "person_id": d.Person,
+			"source_event_id": subject.EventID, "message_id": post.MessageID, "run_id": batch.Invocation.RunID,
+			"retry_after_at": failure.At, "retry_after_text": failure.Hint, "recorded_at": base.FormatRFC3339(now.UTC())})
+	})
+}
+
+func (d Dispatcher) saveActions(batch *Batch, record *observability.RunRecord) error {
+	subject := batch.Invocation.Work.Chat
+	var posted map[string]any
+	participated := false
+	for _, raw := range record.ProviderEvidence {
+		row, _ := raw.(map[string]any)
+		switch recordText(row, "type") {
+		case "chat_post", "chat_reply":
+			posted, _ = row["payload"].(map[string]any)
+			participated = true
+		case "chat_reaction":
+			participated = true
+		}
+	}
+	if !participated {
+		return nil
+	}
+	messageID := recordText(posted, "message_id")
+	text := strings.TrimSpace(recordText(posted, "text"))
+	var messages []map[string]any
+	mentions := d.Client.MentionedUserIDs(text)
+	if messageID != "" && text != "" && recordText(posted, "thread_id") == subject.ThreadID {
+		occurred := recordText(posted, "occurred_at")
+		if _, err := time.Parse(time.RFC3339Nano, occurred); err != nil {
+			return err
+		}
+		messages = append(messages, map[string]any{"channel_id": subject.ChannelID, "thread_id": subject.ThreadID, "message_id": messageID, "occurred_at": occurred, "author_id": subject.SelfUserID, "text": text, "mentions": mentions, "is_bot_message": true})
+	}
+	return d.Store.saveThread(d.Service, d.Person, subject.ChannelID, subject.ThreadID, messages, func(state map[string]any) {
+		participants, _ := state["participants"].([]any)
+		if !slices.Contains(participants, any(d.Person)) {
+			state["participants"] = append(participants, d.Person)
+		}
+		handoffs, _ := state["handoffs"].([]any)
+		for _, person := range d.People {
+			if person.ID == d.Person || !slices.Contains(mentions, person.Account) || messageID == "" {
+				continue
+			}
+			if slices.ContainsFunc(handoffs, func(raw any) bool {
+				handoff, _ := raw.(map[string]any)
+				return recordText(handoff, "person_id") == person.ID && recordText(handoff, "message_id") == messageID
+			}) {
+				continue
+			}
+			normalized := []rune(strings.Join(strings.Fields(text), " "))
+			if len(normalized) > 240 {
+				normalized = []rune(strings.TrimSpace(string(normalized[:239])) + "...")
+			}
+			handoffs = append(handoffs, map[string]any{"person_id": person.ID, "roles": slices.Sorted(maps.Keys(person.Roles)),
+				"message_id": messageID, "text": string(normalized), "thread_topic": recordText(state, "thread_topic"), "latest_focus": recordText(state, "latest_focus")})
+		}
+		if handoffs != nil {
+			state["handoffs"] = handoffs
+		}
+	})
+}

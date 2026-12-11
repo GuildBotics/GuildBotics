@@ -60,12 +60,16 @@ type Options struct {
 
 type ChatReceiver interface {
 	Next(context.Context, string) (*ChatWork, error)
+	Receive(context.Context, string) error
+	Status(map[string]any)
 }
 
 // ChatWork is a receiving provider's next workflow, admitted by this scheduler.
 type ChatWork struct {
-	Request protocol.RunRequest
-	Work    commands.Work
+	Request  protocol.RunRequest
+	Work     commands.Work
+	EventIDs []string
+	Settle   func(context.Context, *commands.Refusal) error
 }
 
 type running struct {
@@ -233,6 +237,13 @@ func (s *Service) serve(run *running, stop, ctx context.Context, subscription *b
 		followAwake(stop, run.opts.Setting.Workspace, run.settings.KeepAwake, run.opts.Runner.KeepAwake)
 	})
 	for _, member := range run.members {
+		if run.settings.EventQueue && run.opts.Chat != nil {
+			reception.Go(func() {
+				if err := run.opts.Chat.Receive(stop, member.person); err != nil && stop.Err() == nil {
+					run.opts.Setting.Log.Warn("chat receiver stopped", "person", member.person, "error", err)
+				}
+			})
+		}
 		workers.Go(func() {
 			defer func() {
 				if recover() != nil {
@@ -382,6 +393,9 @@ func (r *running) announce(status Status) {
 
 func (r *running) announceEvents(phase string, status Status) {
 	payload := eventStatus(status, phase)
+	if r.opts.Chat != nil {
+		r.opts.Chat.Status(payload)
+	}
 	r.events.Publish("events."+phase, payload, execution.Origin{Source: "events", Attributes: map[string]any{"service_run_id": r.id}})
 }
 
@@ -420,7 +434,12 @@ func (s *Service) View() map[string]any {
 		}
 	}
 	scheduled["member_routines"] = routines
-	return map[string]any{"scheduler": scheduled, "events": eventStatus(status, phase),
+	events := eventStatus(status, phase)
+	if run := s.current; run != nil && run.opts.Chat != nil {
+		run.opts.Chat.Status(events)
+	}
+
+	return map[string]any{"scheduler": scheduled, "events": events,
 		"active_works": s.boundary.Active(), "has_active_work": status.Running || s.boundary.Busy()}
 }
 
@@ -468,3 +487,15 @@ func wakesPatrol(notice branvil.Notice) bool {
 		return false
 	}
 }
+
+// WhileStopped excludes starting the service while its receive state is reset.
+func (s *Service) WhileStopped(apply func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current != nil {
+		return ErrRunning
+	}
+	return apply()
+}
+
+var ErrRunning = errors.New("runtime_running")
