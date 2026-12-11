@@ -1032,8 +1032,8 @@ func (a *App) FinishAttempt(ctx context.Context, c *caller, id string, input Fin
 	return a.attemptView(finished)
 }
 
-// ciRoutes are the CI's member and runner routes. `/runner/clients/*` and
-// `/runner/member-runs/*` are #649's.
+// ciRoutes are the CI's member and runner routes. `/runner/member-runs/*`
+// are #649's; `/runner/clients/*` are runnerClientRoutes.
 func (a *App) ciRoutes() []Route {
 	member := loopbackauth.MemberSession
 	return []Route{

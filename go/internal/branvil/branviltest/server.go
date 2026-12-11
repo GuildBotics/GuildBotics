@@ -50,6 +50,12 @@ func (Host) CheckSession(cookie string, csrf *string) (string, error) {
 // OwnerToken is whether token is OwnerToken.
 func (Host) OwnerToken(token string) bool { return token == OwnerToken }
 
+// RunnerClient echoes what reached the host, so tests see the delegation.
+func (Host) RunnerClient(w http.ResponseWriter, _ *http.Request, target string, binary bool) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"target": target, "binary": binary})
+}
+
 // Initialize creates the data directory dataDir with owner as its owner, as
 // the server's first start does with its own name, and an empty
 // configuration for the tests to extend.

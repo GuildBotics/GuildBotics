@@ -246,8 +246,9 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
 	routes, _ := f.API.Routes()
 	for _, route := range routes {
-		// Local CLI and scheduler routes were added after the golden was captured.
-		if route.Method == "GET" && (route.Path == "/member/redaction-keys" || route.Path == "/service/member-ticket-load" || route.Path == "/commands/runs/{id}") ||
+		// Local CLI, client release and scheduler routes were added after the golden was captured.
+		if route.Method == "GET" && (route.Path == "/member/redaction-keys" || route.Path == "/service/member-ticket-load" || route.Path == "/commands/runs/{id}" ||
+			route.Path == "/clients/{target}" || route.Path == "/clients/{target}/binary") ||
 			route.Method == "POST" && (route.Path == "/git-credentials" || route.Path == "/commands/runs/{id}/cancel") {
 			continue
 		}

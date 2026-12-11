@@ -25,6 +25,9 @@ type ownerHost string
 
 func (h ownerHost) CheckSession(string, *string) (string, error) { return "", ErrUnauthorized }
 func (h ownerHost) OwnerToken(token string) bool                 { return token == string(h) }
+func (ownerHost) RunnerClient(http.ResponseWriter, *http.Request, string, bool) {
+	panic("this fixture does not serve client releases")
+}
 
 func TestASessionNeedsAHostAndBearerTokensDoNotFallBack(t *testing.T) {
 	t.Parallel()

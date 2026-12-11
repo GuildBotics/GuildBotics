@@ -69,9 +69,10 @@ type CodeHost struct {
 	// HookPaths are called by the code host's Git hooks with their own
 	// secret, so they skip the Host and Origin checks.
 	HookPaths []string
-	// Prepare readies the code host; its routes answer 503 meanwhile, and
-	// no switch of the workspace happens.
-	Prepare func(ctx context.Context, credentials *auth.Auth) (Embedded, error)
+	// Prepare readies the code host, given the server's credentials and
+	// its machine records data; its routes answer 503 meanwhile, and no
+	// switch of the workspace happens.
+	Prepare func(ctx context.Context, credentials *auth.Auth, data string) (Embedded, error)
 }
 
 // Embedded is a code host ready on the listener. One that runs CI also
@@ -313,7 +314,7 @@ func (s *Server) prepare() (<-chan prepared, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		defer release()
-		embedded, err := s.opts.CodeHost.Prepare(ctx, s.credentials)
+		embedded, err := s.opts.CodeHost.Prepare(ctx, s.credentials, s.opts.Data)
 		if err == nil && ctx.Err() != nil {
 			embedded.CloseEvents()
 			embedded.Close()

@@ -26,6 +26,9 @@ type Host interface {
 	CheckSession(cookie string, csrf *string) (string, error)
 	// OwnerToken is whether token is the host owner's Bearer token.
 	OwnerToken(token string) bool
+	// RunnerClient answers the host's client release for target to a
+	// runner: the manifest, or with binary the executable.
+	RunnerClient(w http.ResponseWriter, r *http.Request, target string, binary bool)
 }
 
 // The ways a host refuses a session.
