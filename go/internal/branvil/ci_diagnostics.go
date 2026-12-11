@@ -135,3 +135,16 @@ func encodeSegment(value string) string {
 	}
 	return b.String()
 }
+
+// RunningCIJobs is the number of leased CI jobs the Hub would wait for.
+func (a *App) RunningCIJobs() (*int, error) {
+	counts, err := read(a.Store, RunningByRunner)
+	if err != nil {
+		return nil, err
+	}
+	count := 0
+	for _, jobs := range counts {
+		count += jobs
+	}
+	return &count, nil
+}

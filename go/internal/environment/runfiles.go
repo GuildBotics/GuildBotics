@@ -2,9 +2,11 @@ package environment
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,7 +18,7 @@ const RunFilesRetention = 7 * 24 * time.Hour
 
 var (
 	errInvalidRun  = errors.New("invalid run ID")
-	errRunActive   = errors.New("the run is active")
+	ErrRunActive   = errors.New("the run is active")
 	errNotRegular  = errors.New("not a regular file")
 	errInvalidPath = errors.New("invalid artifact path")
 )
@@ -82,7 +84,7 @@ func PrepareRunFiles(data, id string) (*RunLease, error) {
 	if held == nil {
 		parent.Close()
 		if err == nil {
-			err = errRunActive
+			err = ErrRunActive
 		}
 		return nil, err
 	}
@@ -131,7 +133,7 @@ func CompletedRunFiles(data, id string) (*RunFiles, error) {
 	if held == nil {
 		parent.Close()
 		if err == nil {
-			err = errRunActive
+			err = ErrRunActive
 		}
 		return nil, err
 	}
@@ -266,4 +268,56 @@ func (r *RunFiles) Regular(name string) (*os.File, error) {
 		return nil, errors.Join(errNotRegular, err)
 	}
 	return file, nil
+}
+
+// List indexes regular artifacts without following links. Large files are
+// listed separately so the client can explain why they cannot be downloaded.
+func (r *RunFiles) List(limit int64) (files, oversized []string, err error) {
+	files, oversized = []string{}, []string{}
+	var walk func(*base.Dir, string, int) error
+	walk = func(dir *base.Dir, prefix string, depth int) error {
+		if depth > 32 {
+			return nil
+		}
+		for len(files)+len(oversized) < 1000 {
+			entries, err := dir.File().ReadDir(1)
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			entry := entries[0]
+			name := entry.Name()
+			switch {
+			case entry.Type().IsRegular():
+				file, err := dir.OpenRegular(name)
+				if err != nil {
+					continue
+				}
+				info, err := file.Stat()
+				_ = file.Close()
+				if err != nil {
+					return err
+				}
+				if info.Size() > limit {
+					oversized = append(oversized, prefix+name)
+				} else {
+					files = append(files, prefix+name)
+				}
+			case entry.IsDir():
+				if child, err := dir.OpenDir(name); err == nil {
+					err := walk(child, prefix+name+"/", depth+1)
+					child.Close()
+					if err != nil {
+						return err
+					}
+				}
+			}
+		}
+		return nil
+	}
+	err = walk(r.dir, "", 0)
+	slices.Sort(files)
+	return
 }

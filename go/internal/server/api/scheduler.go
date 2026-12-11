@@ -25,7 +25,7 @@ func (a *API) announceRun(record map[string]any) {
 		(*watch)(record)
 	}
 	kind, _ := record["type"].(string)
-	if record["source"] == "manual" && strings.HasPrefix(kind, "command.") {
+	if record["source"] == "manual" && strings.HasPrefix(kind, "command.") && jsonObject(record["attributes"])["run.entry"] == "command" {
 		if app := a.memberService(a.Selected().Workspace).Branvil; app != nil {
 			app.Events.Publish("command", "commands", "")
 		}

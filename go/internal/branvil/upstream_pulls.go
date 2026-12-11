@@ -31,8 +31,8 @@ type publishedPull struct {
 	SentTitle          string                          `json:"sent_title"`
 	SentBody           string                          `json:"sent_body"`
 	SentState          string                          `json:"sent_state"`
-	Checks             []hostCheck                     `json:"checks"`
-	CheckHistory       map[string]map[string]hostCheck `json:"check_history"`
+	Checks             []HostCheck                     `json:"checks"`
+	CheckHistory       map[string]map[string]HostCheck `json:"check_history"`
 	MergedAt           *string                         `json:"merged_at"`
 	MergedHead         *string                         `json:"merged_head"`
 	ChecksRegisteredBy *string                         `json:"checks_registered_by"`
@@ -52,10 +52,10 @@ func publication(p *Pull) (*publishedPull, error) {
 		return nil, errInternal("invalid upstream pull record")
 	}
 	if x.CheckHistory == nil {
-		x.CheckHistory = make(map[string]map[string]hostCheck)
+		x.CheckHistory = make(map[string]map[string]HostCheck)
 	}
 	if x.Checks == nil {
-		x.Checks = []hostCheck{}
+		x.Checks = []HostCheck{}
 	}
 	return &x, nil
 }
@@ -296,7 +296,7 @@ func (a *App) publishUpstreamLocked(ctx context.Context, repo *Repo, number uint
 	}
 	if x == nil || !x.matches(repo.Upstream) {
 		x = &publishedPull{Provider: "github", Repository: repo.Upstream.Repository, Account: p.Author, State: "none", SentState: "open",
-			PublishedAt: now(), Checks: []hostCheck{}, CheckHistory: make(map[string]map[string]hostCheck)}
+			PublishedAt: now(), Checks: []HostCheck{}, CheckHistory: make(map[string]map[string]HostCheck)}
 	}
 	v, err := func() (*PullView, error) {
 		defer a.LockRepo(ctx, repo.ID)()
@@ -359,7 +359,7 @@ func (a *App) publishUpstreamLocked(ctx context.Context, repo *Repo, number uint
 			evidence := jsontext.Value(mustJSON(map[string]any{"source": "publication", "snapshot": snapshot}))
 			x.PushedChecks = &evidence
 			x.Pushed = &input.Head
-			x.Checks = []hostCheck{}
+			x.Checks = []HostCheck{}
 			x.ChecksSettled = false
 			x.register(a.Config.Upstream.ChecksRegistrationSecs)
 		}
@@ -569,7 +569,7 @@ func (a *App) sendUpstreamChanges(ctx context.Context, repo *Repo, p *Pull, x *p
 		forwarded := jsontext.Value(mustJSON(map[string]any{"source": "forwarded", "base_sha": tips[p.Base]}))
 		a.rememberGitHubHistory(ctx, reader, x, *x.Pushed)
 		x.Pushed, x.PushedChecks = &head, &forwarded
-		x.Checks = []hostCheck{}
+		x.Checks = []HostCheck{}
 		x.ChecksSettled = false
 		x.register(a.Config.Upstream.ChecksRegistrationSecs)
 		if _, err = a.savePublication(repo, p.Number, x, nil); err != nil {
@@ -668,10 +668,10 @@ func (a *App) acceptUpstreamMerge(ctx context.Context, repo *Repo, p *Pull, x *p
 	return a.recordRefs(ctx, repo, nil)
 }
 
-type publishedView struct {
+type PublishedView struct {
 	Provider       string      `json:"provider"`
 	Host           string      `json:"host"`
-	Checks         []hostCheck `json:"checks"`
+	Checks         []HostCheck `json:"checks"`
 	ChecksPassedAt *string     `json:"checks_passed_at"`
 	MergedAt       *string     `json:"merged_at"`
 	Repository     string      `json:"repository"`
@@ -686,8 +686,8 @@ type publishedView struct {
 	Auto           bool        `json:"auto"`
 }
 
-func (p *publishedPull) view() *publishedView {
-	v := &publishedView{Provider: p.Provider, Host: "GitHub", Checks: []hostCheck{}, MergedAt: p.MergedAt, Repository: p.Repository,
+func (p *publishedPull) view() *PublishedView {
+	v := &PublishedView{Provider: p.Provider, Host: "GitHub", Checks: []HostCheck{}, MergedAt: p.MergedAt, Repository: p.Repository,
 		Account: p.Account, Number: p.Number, URL: p.URL, State: p.State, Pushed: p.Pushed, PublishedAt: p.PublishedAt, Error: p.Error, Stopped: p.Stopped, Auto: p.Auto}
 	for _, head := range slices.Sorted(maps.Keys(p.CheckHistory)) {
 		runs := p.CheckHistory[head]

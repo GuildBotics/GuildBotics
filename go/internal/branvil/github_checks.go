@@ -8,7 +8,7 @@ import (
 	"strconv"
 )
 
-type hostCheck struct {
+type HostCheck struct {
 	ID          string  `json:"id"`
 	Name        string  `json:"name"`
 	Status      string  `json:"status"`
@@ -19,7 +19,7 @@ type hostCheck struct {
 	CompletedAt *string `json:"completed_at"`
 }
 
-func (c hostCheck) succeeded() bool {
+func (c HostCheck) succeeded() bool {
 	return c.Status == "completed" && c.Conclusion != nil && (*c.Conclusion == "success" || *c.Conclusion == "neutral" || *c.Conclusion == "skipped")
 }
 
@@ -35,12 +35,12 @@ type githubCheckRun struct {
 	Suite       struct{ ID uint64 } `json:"check_suite"`
 }
 
-func (r githubCheckRun) check() hostCheck {
+func (r githubCheckRun) check() HostCheck {
 	status := r.Status
 	if status == "" {
 		status = "queued"
 	}
-	return hostCheck{strconv.FormatUint(r.ID, 10), r.Name, status, r.Conclusion, r.URL, r.Output.Title, r.StartedAt, r.CompletedAt}
+	return HostCheck{strconv.FormatUint(r.ID, 10), r.Name, status, r.Conclusion, r.URL, r.Output.Title, r.StartedAt, r.CompletedAt}
 }
 
 type githubWorkflow struct {
@@ -109,7 +109,7 @@ func (a *App) readGitHubChecks(ctx context.Context, who upstreamUser, x *publish
 		failure(err)
 	}
 	present := map[uint64]bool{}
-	checks := []hostCheck{}
+	checks := []HostCheck{}
 	for _, run := range runs {
 		if run.ID == 0 || run.Name == "" {
 			continue
@@ -128,7 +128,7 @@ func (a *App) readGitHubChecks(ctx context.Context, who upstreamUser, x *publish
 		if name == "" {
 			name = "workflow"
 		}
-		c := hostCheck{ID: fmt.Sprintf("run-%d", wf.ID), Name: name, Status: wf.Status, Conclusion: wf.Conclusion, URL: wf.URL, Summary: &summary}
+		c := HostCheck{ID: fmt.Sprintf("run-%d", wf.ID), Name: name, Status: wf.Status, Conclusion: wf.Conclusion, URL: wf.URL, Summary: &summary}
 		if !c.succeeded() {
 			checks = append(checks, c)
 		}
@@ -163,9 +163,9 @@ func (a *App) readGitHubChecks(ctx context.Context, who upstreamUser, x *publish
 	}
 }
 
-func (p *publishedPull) rememberCheck(head string, check hostCheck) {
+func (p *publishedPull) rememberCheck(head string, check HostCheck) {
 	if p.CheckHistory[head] == nil {
-		p.CheckHistory[head] = make(map[string]hostCheck)
+		p.CheckHistory[head] = make(map[string]HostCheck)
 	}
 	p.CheckHistory[head][check.ID] = check
 }

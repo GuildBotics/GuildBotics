@@ -183,7 +183,8 @@ func TestRoutersRegisterRoutesOnlyThroughTheClassifiedCatalogs(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, match := range direct.FindAllIndex(source, -1) {
-			if !strings.HasSuffix(string(source[:match[0]]), "loopbackauth") {
+			receiver := string(source[:match[0]])
+			if !strings.HasSuffix(receiver, "loopbackauth") && !(filepath.Base(file) == "diagnostic_logging.go" && strings.HasSuffix(receiver, "l.output")) {
 				count++
 			}
 		}
@@ -247,6 +248,10 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 	routes, _ := f.API.Routes()
 	for _, route := range routes {
 		// These endpoints were added after the golden was captured.
+		if strings.HasPrefix(route.Path, "/hub-status") || route.Path == "/ticket-timeline" ||
+			route.Path == "/diagnostics/traces/{id}/files" || route.Path == "/diagnostics/traces/{id}/file" {
+			continue
+		}
 		if route.Method == "GET" && (route.Path == "/member/redaction-keys" || route.Path == "/service/member-ticket-load" || route.Path == "/commands/runs/{id}") ||
 			route.Method == "POST" && (route.Path == "/git-credentials" || route.Path == "/commands/runs/{id}/cancel" || strings.HasPrefix(route.Path, "/config/providers/")) {
 			continue
@@ -265,17 +270,21 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 func TestEveryMutatingRouteIsClassifiedForAStoppingServer(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]string{
-		"POST /scheduler/stop":      "asks for the service to stop",
-		"POST /shutdown":            "asks for the stop itself",
-		"POST /apps/authorizations": "a consent code held in memory",
-		"POST /apps/token":          "a machine-local app token digest",
-		"POST /session":             "machine-local authentication records",
-		"POST /session/links":       "an entry code held in memory",
-		"POST /member/run":          "member work stays available during graceful drain until Work closes",
-		"POST /member/git":          "a transfer stays available during graceful drain until Work closes",
-		"POST /member/plan":         "validates and describes arguments without writing",
-		"POST /git-credentials":     "rotates a code host token without writing shared configuration",
-		"POST /local-api/proof":     "computes a proof without writing",
+		"POST /hub-status":            "updates the device-local maintenance phase",
+		"POST /hub-status/confirm":    "writes a device-local confirmation for the displayed update",
+		"POST /system-alerts/dismiss": "dismisses a device-local alert",
+		"PUT /runtime/debug":          "writes device-local debug settings",
+		"POST /scheduler/stop":        "asks for the service to stop",
+		"POST /shutdown":              "asks for the stop itself",
+		"POST /apps/authorizations":   "a consent code held in memory",
+		"POST /apps/token":            "a machine-local app token digest",
+		"POST /session":               "machine-local authentication records",
+		"POST /session/links":         "an entry code held in memory",
+		"POST /member/run":            "member work stays available during graceful drain until Work closes",
+		"POST /member/git":            "a transfer stays available during graceful drain until Work closes",
+		"POST /member/plan":           "validates and describes arguments without writing",
+		"POST /git-credentials":       "rotates a code host token without writing shared configuration",
+		"POST /local-api/proof":       "computes a proof without writing",
 
 		"DELETE /device/workspaces": "updates the device-local workspace registry",
 

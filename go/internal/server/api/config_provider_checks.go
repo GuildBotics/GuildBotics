@@ -97,7 +97,7 @@ func checkSlackBot(ctx context.Context, probe integrations.SlackProbe, member se
 	if code != "" {
 		return []setup.ProviderCheck{failedSlackCheck(lang, "slack_access", "bot_failed", member.ID, method, code)}
 	}
-	botID := withoutSlackSecrets(slackText(identity, "user_id"), token)
+	botID := withoutSlackSecrets(jsonTextField(identity, "user_id"), token)
 	auth := slackCheck(lang, "slack_bot_auth", "ok", "bot_valid", member.ID, true)
 	auth.Context["bot_user_id"] = botID
 	rows := []setup.ProviderCheck{auth}
@@ -119,7 +119,7 @@ func checkSlackBot(ctx context.Context, probe integrations.SlackProbe, member se
 			if name == "" {
 				name = target
 			}
-			botName := withoutSlackSecrets(slackText(identity, "user"), token)
+			botName := withoutSlackSecrets(jsonTextField(identity, "user"), token)
 			if botName == "" {
 				botName = botID
 			}

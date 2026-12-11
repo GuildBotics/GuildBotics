@@ -1,0 +1,131 @@
+package base
+
+import (
+	"encoding/json/v2"
+	"fmt"
+	"path/filepath"
+	"slices"
+)
+
+const (
+	HubUpdateStateFile        = "auto-update.json"
+	HubUpdateStatusKey        = "status"
+	HubUpdateFailureKey       = "update_failure"
+	hubUpdateConfirmationFile = "auto-update-confirmed.json"
+)
+
+type HubManualStep struct {
+	Version uint64 `json:"version"`
+	Ticket  string `json:"ticket"`
+}
+
+type HubManualUpdate struct {
+	SHA     string          `json:"sha"`
+	Release string          `json:"release"`
+	Steps   []HubManualStep `json:"steps"`
+}
+
+type HubUpdateFailure struct {
+	SHA    string `json:"sha"`
+	Stage  string `json:"stage"`
+	Reason string `json:"reason"`
+	Next   string `json:"next"`
+}
+
+type HubUpdateStatus struct {
+	Kind    string            `json:"kind"`
+	Manual  *HubManualUpdate  `json:"-"`
+	Failure *HubUpdateFailure `json:"-"`
+}
+
+func (s *HubUpdateStatus) UnmarshalJSON(data []byte) error {
+	var tag struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal(data, &tag); err != nil {
+		return err
+	}
+	*s = HubUpdateStatus{Kind: tag.Kind}
+	switch tag.Kind {
+	case "manual":
+		var value struct {
+			SHA     *string          `json:"sha"`
+			Release *string          `json:"release"`
+			Steps   *[]HubManualStep `json:"steps"`
+		}
+		if err := DecodeJSON(data, &value); err != nil {
+			return err
+		}
+		if value.SHA != nil && value.Release != nil && value.Steps != nil {
+			s.Manual = &HubManualUpdate{SHA: *value.SHA, Release: *value.Release, Steps: *value.Steps}
+			return nil
+		}
+	case "failed":
+		var value struct {
+			SHA    *string `json:"sha"`
+			Stage  *string `json:"stage"`
+			Reason *string `json:"reason"`
+			Next   *string `json:"next"`
+		}
+		if err := DecodeJSON(data, &value); err != nil {
+			return err
+		}
+		if value.SHA != nil && value.Stage != nil && value.Reason != nil && value.Next != nil {
+			s.Failure = &HubUpdateFailure{SHA: *value.SHA, Stage: *value.Stage, Reason: *value.Reason, Next: *value.Next}
+			return nil
+		}
+	}
+	return fmt.Errorf("invalid Hub update status %q", tag.Kind)
+}
+
+func ReadHubUpdateStatus(directory string) (*HubUpdateStatus, error) {
+	data, found, err := ReadIfPresent(filepath.Join(directory, HubUpdateStateFile))
+	if !found || err != nil {
+		return nil, err
+	}
+	var state struct {
+		Status  *HubUpdateStatus `json:"status"`
+		Failure *HubUpdateStatus `json:"update_failure"`
+	}
+	if err := DecodeJSON(data, &state); err != nil {
+		return nil, err
+	}
+	if state.Status != nil {
+		return state.Status, nil
+	}
+	return state.Failure, nil
+}
+
+// Confirmed matches the recorded steps even if a newer release requires the same steps.
+func (m HubManualUpdate) Confirmed(directory string) (bool, error) {
+	data, found, err := ReadIfPresent(filepath.Join(directory, hubUpdateConfirmationFile))
+	if !found || err != nil {
+		return false, err
+	}
+	var steps []HubManualStep
+	return DecodeJSON(data, &steps) == nil && steps != nil && slices.Equal(m.Steps, steps), nil
+}
+
+func (m HubManualUpdate) Confirm(directory string) error {
+	data, err := json.Marshal(m.Steps)
+	if err != nil {
+		return err
+	}
+	return AtomicWriteMode(filepath.Join(directory, hubUpdateConfirmationFile), data, 0o600)
+}
+
+func (s HubUpdateStatus) MarshalJSON() ([]byte, error) {
+	if s.Manual != nil {
+		return json.Marshal(struct {
+			Kind string `json:"kind"`
+			HubManualUpdate
+		}{s.Kind, *s.Manual})
+	}
+	if s.Failure != nil {
+		return json.Marshal(struct {
+			Kind string `json:"kind"`
+			HubUpdateFailure
+		}{s.Kind, *s.Failure})
+	}
+	return nil, fmt.Errorf("missing Hub update status data")
+}

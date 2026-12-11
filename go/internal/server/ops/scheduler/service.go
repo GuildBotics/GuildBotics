@@ -515,3 +515,6 @@ func (s *Service) WhileStopped(apply func() error) error {
 }
 
 var ErrRunning = errors.New("runtime_running")
+
+// ActiveCount counts the runs that are still holding an execution lease.
+func (s *Service) ActiveCount() int { return len(s.boundary.Active()) }

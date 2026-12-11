@@ -1,0 +1,156 @@
+package api_test
+
+import (
+	"context"
+	"encoding/base64"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sync/atomic"
+	"testing"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/server/api"
+	"guildbotics/go/internal/server/ops/toollogin"
+	"guildbotics/go/internal/server/servertest"
+	"guildbotics/go/internal/vm"
+)
+
+func seedDiagnosticTool(t *testing.T, f setupFixture, name string) (*toollogin.Service, toollogin.Tool) {
+	t.Helper()
+	tool, found := toollogin.Find(name)
+	if !found {
+		t.Fatal(name)
+	}
+	record := `{"claudeAiOauth":{"accessToken":"synthetic","refreshToken":"synthetic","expiresAt":4102444800000}}`
+	switch name {
+	case "grok":
+		record = `{"default":{"key":"synthetic","refresh_token":"synthetic","expires_at":"2100-01-01T00:00:00Z"}}`
+	case "codex":
+		token := "test." + base64.RawURLEncoding.EncodeToString([]byte(`{"exp":4102444800}`)) + ".synthetic"
+		record = `{"tokens":{"access_token":"` + token + `","refresh_token":"synthetic"}}`
+	}
+	device := config.DeviceKey{MachineRoot: filepath.Dir(f.Data()), Keychain: f.Keys}
+	file := filepath.Join(f.Data(), "agent_environment", name, "login.sealed")
+	if err := config.SealCredentials(device, file, name+":default:"+tool.Provision.Broker.Format, config.CredentialFiles{tool.Provision.Auth: []byte(record)}); err != nil {
+		t.Fatal(err)
+	}
+	return &toollogin.Service{Data: f.Data(), Keychain: f.Keys}, tool
+}
+
+func TestEnvironmentAlertsUseTheToolCardProblemAndOnlyActiveAgentSlots(t *testing.T) {
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, nil)
+	f.add(t, agentSetup("alice"))
+	f.add(t, map[string]any{"person_id": "human", "person_name": "Human", "person_type": "human", "is_active": false})
+	inactive := agentSetup("inactive")
+	inactive["is_active"] = false
+	f.add(t, inactive)
+	replaceFixtureFile(t, filepath.Join(f.config(), "team", "members", "human", "member.yml"), "is_active: true\n")
+	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "brain_mapping.yml"), "default: {kind: ai_cli, cli_agent: default}\n")
+	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "cli_agent_mapping.yml"), "default: cli_agents/claude/default.yml\n")
+	service, tool := seedDiagnosticTool(t, f, "claude")
+	for _, lang := range []string{"en", "ja"} {
+		for _, failed := range []bool{true, false} {
+			if err := service.Outcome(tool, failed); err != nil {
+				t.Fatal(err)
+			}
+			header := []string{"X-GuildBotics-Language", lang}
+			env := f.request(t, "GET", "/intelligences/agent-environment", nil, 200, header...).JSON(t)
+			card := diagnosticRow(t, env["tools"], "name", "claude")
+			expected := []any{map[string]any{"person_id": "alice", "name": "Test", "slot": "default"}}
+			if card["credentials_saved"] != true || card["authentication_failed"] != failed || !reflect.DeepEqual(card["members"], expected) {
+				t.Fatalf("tool %v", card)
+			}
+			state := f.request(t, "GET", "/system-alerts", nil, 200, header...).JSON(t)
+			count := 0
+			for _, raw := range diagnosticRows(t, state["alerts"]) {
+				alert := diagnosticFields(t, raw)
+				if alert["setting"] == "tool" {
+					count++
+					if !failed || alert["code"] != "agent_environment_tool_unavailable" || alert["command"] != "claude" ||
+						alert["person_id"] != "" || alert["reason"] != card["problem"] || alert["dismissible"] != false ||
+						!reflect.DeepEqual(alert["actions"], []any{"setup"}) {
+						t.Fatal(alert)
+					}
+				}
+			}
+			if failed && (count != 1 || card["problem"] != base.T(lang, "intelligences.agent_environment.tool.authentication_failed_browser", "tool", "Claude Code")) ||
+				!failed && (count != 0 || card["problem"] != "") {
+				t.Fatalf("card %v alerts %v", card, state)
+			}
+		}
+	}
+}
+
+func TestUsageProbeOutlivesItsReaderAndDoesNotRestoreLoggedOutUsage(t *testing.T) {
+	f := newSetupFixture(t, servertest.Options{})
+	service, _ := seedDiagnosticTool(t, f, "claude")
+	started := make(chan int, 2)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	service.Prepare = func(context.Context, string) (vm.Boot, toollogin.Private, error) {
+		return vm.Boot{}, func(ctx context.Context, _ vm.Boot, _ vm.Process, files map[string][]byte, _ []string, _ vm.Dialogue) (vm.PrivateSession, error) {
+			next := int(calls.Add(1))
+			started <- next
+			if next == 1 {
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return vm.PrivateSession{}, ctx.Err()
+				}
+				return vm.PrivateSession{Files: files, Ended: vm.Ended{Reply: []byte(`{"account":"same","windows":[{"name":"primary","used_percent":12}]}`)}}, nil
+			}
+			<-ctx.Done()
+			return vm.PrivateSession{}, ctx.Err()
+		}, nil
+	}
+	// Install the fake private microVM before accepting any calls.
+	f.API.SetDiagnosticToolService(service)
+	t.Cleanup(func() { f.API.Work.Cancel(); f.API.Work.Close(); f.API.Work.Wait() })
+	const path = api.Prefix + "/intelligences/cli-agents/claude/usage"
+	begin := func() (context.CancelFunc, <-chan error) {
+		ctx, cancel := context.WithCancel(t.Context())
+		req := f.Request(t, "GET", path+"?refresh=true", nil, "Authorization", "Bearer "+f.Token).WithContext(ctx)
+		done := make(chan error, 1)
+		go func() {
+			response, err := f.Client.Do(req)
+			if response != nil {
+				_ = response.Body.Close()
+			}
+			done <- err
+		}()
+		return cancel, done
+	}
+	cancel, done := begin()
+	if <-started != 1 {
+		t.Fatal("probe did not start")
+	}
+	cancel()
+	<-done
+	close(release)
+	first := f.Call(t, "GET", path, nil)
+	if first.Status != http.StatusOK || diagnosticFields(t, first.JSON(t)["usage"])["account"] != "same" || calls.Load() != 1 {
+		t.Fatalf("usage %d %s", first.Status, first.Body)
+	}
+	cancel, done = begin()
+	if <-started != 2 {
+		t.Fatal("refresh did not start")
+	}
+	cancel()
+	<-done
+	if err := os.Remove(filepath.Join(f.Data(), "agent_environment", "claude", "login.sealed")); err != nil {
+		t.Fatal(err)
+	}
+	if loggedOut := f.Call(t, "GET", path, nil).JSON(t); loggedOut["usage"] != nil {
+		t.Fatal(loggedOut)
+	}
+	f.API.Work.Cancel()
+	f.API.Work.Close()
+	f.API.Work.Wait()
+	if loggedOut := f.Call(t, "GET", path, nil).JSON(t); loggedOut["usage"] != nil {
+		t.Fatal(loggedOut)
+	}
+}

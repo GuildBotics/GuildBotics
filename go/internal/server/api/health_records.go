@@ -1,0 +1,163 @@
+package api
+
+import (
+	"net/http"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/observability"
+)
+
+func (a *API) lastTurns(w http.ResponseWriter, _ *http.Request) {
+	value := any([]any{})
+	if root := a.Selected().Workspace; root != "" {
+		value = a.recorder.Diagnostics(root).LastCLIAgentTurns()
+	}
+	reply(w, 200, value)
+}
+
+func (a *API) inferenceFailures(w http.ResponseWriter, _ *http.Request) {
+	value := any(map[string]any{"llm": map[string]any{}, "jev": nil})
+	if root := a.Selected().Workspace; root != "" {
+		value = a.recorder.Diagnostics(root).InferenceFailures()
+	}
+	reply(w, 200, value)
+}
+
+func (a *API) systemAlerts(w http.ResponseWriter, r *http.Request) {
+	var dismiss struct {
+		ID string `json:"alert_id"`
+	}
+	if r.Method == http.MethodPost {
+		if !decode(w, r, &dismiss) {
+			return
+		}
+		if dismiss.ID == "" {
+			fail(w, r, 422, "validation_error", nil)
+			return
+		}
+	}
+	root := a.Selected().Workspace
+	if root == "" {
+		reply(w, 200, map[string]any{"alerts": []any{}})
+		return
+	}
+	conditions := a.environmentProblems(r, root)
+	a.healthMu.Lock()
+	runtime, _ := base.ParseJSON([]byte(diagnosticJSON(a.scheduler.View())))
+	alerts := observability.ListSystemAlerts(a.recorder.Diagnostics(root), runtime, conditions, dismiss.ID)
+	a.healthMu.Unlock()
+	reply(w, 200, alerts)
+}
+
+func (a *API) environmentProblems(r *http.Request, root string) []map[string]any {
+	if a.environment == nil {
+		return nil
+	}
+	lang := language(r)
+	view, err := a.environment.Status(r.Context(), root, lang)
+	if err != nil {
+		return nil
+	}
+	var problems []map[string]any
+	add := func(person, slot, setting, reason string) {
+		if reason == "" {
+			return
+		}
+		id, code := "agent-environment:device", "agent_environment_unavailable"
+		switch setting {
+		case "image_differs":
+			id, code = "agent-environment:image", "agent_environment_image_differs"
+		case "tool":
+			id, code = "agent-environment:tool:"+slot, "agent_environment_tool_unavailable"
+		case "grants":
+			id, code = "agent-environment:"+person+":"+slot, "agent_environment_slot_blocked"
+		}
+		problems = append(problems, map[string]any{"id": id, "code": code, "severity": "warning",
+			"opened_at": "", "updated_at": "", "occurrence_count": 1, "person_id": person, "command": slot,
+			"provider": "", "trace_id": "", "setting": setting, "reason": reason, "actions": []any{"setup"}})
+	}
+	add("", "", view.ProblemSetting, view.Problem)
+	add("", "", "image_differs", view.Warning)
+	for _, tool := range a.environmentTools(view.Members, lang) {
+		if len(tool.Members) != 0 {
+			add("", tool.Name, "tool", tool.Problem)
+		}
+	}
+	for _, member := range view.Members {
+		for _, slot := range member.Slots {
+			for _, problem := range slot.Problems {
+				add(member.PersonID, slot.Slot, problem.Setting, problem.Reason)
+			}
+		}
+	}
+	return problems
+}
+
+func (a *API) memberStatus(w http.ResponseWriter, r *http.Request) {
+	root, ok := a.requestedWorkspace(w, r)
+	if !ok {
+		return
+	}
+	if root == "" {
+		fail(w, r, 400, "config_not_found", nil)
+		return
+	}
+	now := a.now()
+	start := now.Add(-24 * time.Hour)
+	events, err := observability.OpenActivityEvents(root).ListBetween(start, now)
+	if err != nil {
+		a.diagnosticResult(w, r, nil, err)
+		return
+	}
+	type rate struct {
+		at, retry time.Time
+		fields    map[string]string
+	}
+	current := map[string]rate{}
+	for _, raw := range events {
+		event := jsonObject(raw)
+		person := jsonTextField(event, "member_id")
+		if person == "" || event["kind"] != "workflow.rate_limited" {
+			continue
+		}
+		field := func(key string) string {
+			if value := jsonTextField(jsonObject(event["attributes"]), "rate_limit."+key); value != "" {
+				return value
+			}
+			return jsonTextField(jsonObject(event["payload"]), key)
+		}
+		at, timeOK := observability.ParseTimestamp(jsonTextField(event, "occurred_at"))
+		retry, retryOK := observability.ParseTimestamp(field("retry_after_at"))
+		if timeOK && retryOK && retry.After(now) && !retry.Before(current[person].retry) {
+			current[person] = rate{at, retry, map[string]string{
+				"retry_after_at": field("retry_after_at"), "retry_after_text": field("retry_after_text"),
+			}}
+		}
+	}
+	if len(current) > 0 {
+		runs, err := observability.OpenRunStore(root).RecordsBetween(start, now)
+		if err != nil {
+			a.diagnosticResult(w, r, nil, err)
+			return
+		}
+		for _, run := range runs {
+			if limit, ok := current[run.MemberID]; ok && run.Source != "manual" && run.Status == observability.Succeeded {
+				if at, ok := observability.ParseTimestamp(run.StartedAt); ok && at.After(limit.at) {
+					delete(current, run.MemberID)
+				}
+			}
+		}
+	}
+	limits := make(map[string]map[string]string, len(current))
+	for person, limit := range current {
+		limits[person] = limit.fields
+	}
+	result := map[string]any{"active_works": []any{}, "member_routines": []any{}, "rate_limits": limits}
+	if root == a.Selected().Workspace {
+		view := a.scheduler.View()
+		result["active_works"] = view["active_works"]
+		result["member_routines"] = jsonObject(view["scheduler"])["member_routines"]
+	}
+	reply(w, 200, result)
+}

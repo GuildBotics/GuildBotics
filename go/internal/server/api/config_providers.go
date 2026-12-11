@@ -203,12 +203,12 @@ func effectiveSlackToken(input, stored string) (string, string) {
 	return "", "none"
 }
 
-func slackText(row map[string]any, key string) string {
+func jsonTextField(row map[string]any, key string) string {
 	value, _ := row[key].(string)
 	return value
 }
 
-func slackObject(value any) map[string]any {
+func jsonObject(value any) map[string]any {
 	row, _ := value.(map[string]any)
 	return row
 }
@@ -237,7 +237,7 @@ check:
 				continue check
 			}
 			for _, pair := range [][2]string{{"bot_user_id", "user_id"}, {"bot_display_name", "user"}, {"workspace", "team"}} {
-				result[pair[0]] = withoutSlackSecrets(slackText(answer, pair[1]), bot, app)
+				result[pair[0]] = withoutSlackSecrets(jsonTextField(answer, pair[1]), bot, app)
 			}
 			_, code, needed := probe.Call(ctx, "conversations.list", bot, map[string]string{"limit": "1", "exclude_archived": "true", "types": "public_channel,private_channel"})
 			result["scopes_ok"], result["scope_error"], result["scope_needed"] = code == "", code, needed
@@ -280,16 +280,16 @@ func slackChannelHistory(ctx context.Context, probe integrations.SlackProbe, tok
 			}
 			channels, _ := answer["channels"].([]any)
 			for _, value := range channels {
-				channel := slackObject(value)
-				if slackText(channel, "name") == reference {
-					id = slackText(channel, "id")
+				channel := jsonObject(value)
+				if jsonTextField(channel, "name") == reference {
+					id = jsonTextField(channel, "id")
 					break
 				}
 			}
 			if id != "" {
 				break
 			}
-			next := slackText(slackObject(answer["response_metadata"]), "next_cursor")
+			next := jsonTextField(jsonObject(answer["response_metadata"]), "next_cursor")
 			if next == "" || seen[next] {
 				return "", "not_found", "conversations.list"
 			}
@@ -353,7 +353,7 @@ func (a *API) slackAvatar(w http.ResponseWriter, r *http.Request) {
 			slackAvatarFailed(w, r)
 			return
 		}
-		member.User = slackText(identity, "user_id")
+		member.User = jsonTextField(identity, "user_id")
 	}
 	answer, code, _ := probe.Call(r.Context(), "users.info", token, map[string]string{"user": member.User})
 	switch code {
@@ -365,9 +365,9 @@ func (a *API) slackAvatar(w http.ResponseWriter, r *http.Request) {
 		slackAvatarFailed(w, r)
 		return
 	}
-	profile := slackObject(slackObject(answer["user"])["profile"])
+	profile := jsonObject(jsonObject(answer["user"])["profile"])
 	for _, key := range []string{"image_512", "image_192", "image_72", "image_original"} {
-		if address := slackText(profile, key); address != "" {
+		if address := jsonTextField(profile, key); address != "" {
 			a.downloadSlackAvatar(w, r, service, root, id, address)
 			return
 		}
