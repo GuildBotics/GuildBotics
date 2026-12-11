@@ -142,7 +142,7 @@ func TestACancelledBootKeepsTheImageLockUntilCreationEnds(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		r := &Runtime{home: t.TempDir()}
-		path := filepath.Join(r.home, imageLock)
+		path := filepath.Join(r.home, ImageLock)
 		free := func() bool {
 			lock, err := base.TryLock(path)
 			if err != nil {

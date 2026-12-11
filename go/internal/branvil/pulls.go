@@ -723,7 +723,7 @@ func setOpenIn(w *store.Writer, repo *Repo, number uint64, open bool) (*Pull, er
 
 // PatrolEntry is an open pull request of a member's patrol with its activity.
 type PatrolEntry struct {
-	PullView `json:",inline"`
+	PullView `json:",embed"`
 	Activity Activity `json:"activity"`
 }
 

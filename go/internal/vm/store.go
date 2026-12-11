@@ -30,7 +30,7 @@ const captureDir = ".capture"
 // leaves everything as it is while an image load or a boot is starting,
 // and keeps the rows of a directory whose build is running.
 func (r *Runtime) SweepImages(ctx context.Context, indexed []string) error {
-	lock, err := base.TryLock(filepath.Join(r.home, imageLock))
+	lock, err := base.TryLock(filepath.Join(r.home, ImageLock))
 	if err != nil {
 		return err
 	}
@@ -132,12 +132,12 @@ func collectImages(ctx context.Context, keep map[string]bool) error {
 		return err
 	}
 	for _, image := range images {
-		if !digestReference(image.Reference()) && image.ManifestDigest() != "" {
+		if !DigestReference(image.Reference()) && image.ManifestDigest() != "" {
 			keep[image.ManifestDigest()] = true
 		}
 	}
 	for _, image := range images {
-		if !digestReference(image.Reference()) || image.ManifestDigest() == "" || keep[image.ManifestDigest()] {
+		if !DigestReference(image.Reference()) || image.ManifestDigest() == "" || keep[image.ManifestDigest()] {
 			continue
 		}
 		if err := msb.Image.Remove(ctx, image.Reference(), false); err != nil && !msb.IsKind(err, msb.ErrImageInUse) {

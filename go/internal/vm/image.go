@@ -22,16 +22,18 @@ import (
 	msb "github.com/superradcompany/microsandbox/sdk/go"
 )
 
-// imageLock is held while an image is loaded, or until a microVM holds the
-// image it boots on, so that a sweep removes neither meanwhile.
-const imageLock = "images.lock"
+// ImageLock, a file of the runtime home, is held while an image is loaded,
+// or until a microVM holds the image it boots on, so that a sweep removes
+// neither meanwhile. A CI job holds it shared, from checking its image
+// until its microVM boots, so that no load re-points the tag meanwhile.
+const ImageLock = "images.lock"
 
-// imageLockWait is how long an image load or a boot waits for imageLock.
+// imageLockWait is how long an image load or a boot waits for ImageLock.
 const imageLockWait = 10 * time.Minute
 
-// holdImages waits for imageLock while ctx lasts, imageLockWait at most.
+// holdImages waits for ImageLock while ctx lasts, imageLockWait at most.
 func (r *Runtime) holdImages(ctx context.Context) (*base.FileLock, error) {
-	path := filepath.Join(r.home, imageLock)
+	path := filepath.Join(r.home, ImageLock)
 	deadline := time.Now().Add(imageLockWait)
 	for {
 		lock, err := base.TryLock(path)
@@ -49,7 +51,7 @@ func (r *Runtime) holdImages(ctx context.Context) (*base.FileLock, error) {
 	}
 }
 
-// bootHoldingImages boots m by create while holding imageLock, until the
+// bootHoldingImages boots m by create while holding ImageLock, until the
 // microVM holds its image: a sweep could otherwise remove it. The lock goes
 // with the boot, which outlives ctx, so a caller that leaves once create
 // started does not release it, and one that leaves before boots nothing.
@@ -64,9 +66,9 @@ func (r *Runtime) bootHoldingImages(ctx context.Context, m *Machine, create func
 	})
 }
 
-// digestReference is whether reference pins a manifest digest rather than
+// DigestReference is whether reference pins a manifest digest rather than
 // naming a tag.
-func digestReference(reference string) bool { return strings.Contains(reference, "@sha256:") }
+func DigestReference(reference string) bool { return strings.Contains(reference, "@sha256:") }
 
 // HeldImage is an image this device holds: its reference, the digest of
 // its configuration, and its size when the runtime knows it.
@@ -79,7 +81,7 @@ type HeldImage struct {
 // eligibleImage is whether an image a workspace may declare: named, not the
 // default one, and for this device's architecture.
 func eligibleImage(reference, defaultImage, architecture, device string) bool {
-	return reference != defaultImage && !digestReference(reference) && architecture == device
+	return reference != defaultImage && !DigestReference(reference) && architecture == device
 }
 
 // Images are the images for architecture this device holds that a workspace
@@ -127,7 +129,7 @@ func (r *Runtime) HeldImageDigest(ctx context.Context, reference, defaultImage, 
 // keeps it removable once the tag moves on, and the other spellings of the
 // tag, which the runtime keeps apart but boots alike.
 func unregistered(ctx context.Context, reference string, held []*msb.ImageHandle) ([]string, error) {
-	if digestReference(reference) {
+	if DigestReference(reference) {
 		return nil, nil
 	}
 	tag, err := name.ParseReference(reference)
@@ -152,7 +154,7 @@ func unregistered(ctx context.Context, reference string, held []*msb.ImageHandle
 		extra = append(extra, pin)
 	}
 	for alias, at := range holds {
-		if alias == reference || digestReference(alias) || at == manifest {
+		if alias == reference || DigestReference(alias) || at == manifest {
 			continue
 		}
 		if spelled, err := name.ParseReference(alias); err == nil && spelled.Name() == tag.Name() {
@@ -171,13 +173,13 @@ func (r *Runtime) PullImage(ctx context.Context, reference string) error {
 		return failure("pull_failed", err, "reference", reference)
 	}
 	defer lock.Release()
-	return r.pullHeld(ctx, reference)
+	return r.PullImageHeld(ctx, reference)
 }
 
-// pullHeld pulls reference as PullImage does, under imageLock, which the
-// caller holds. The image goes through an OCI layout, which keeps the
+// PullImageHeld pulls reference as PullImage does, under ImageLock, which the
+// caller holds exclusively. The image goes through an OCI layout, which keeps the
 // registry's manifest, named by the reference.
-func (r *Runtime) pullHeld(ctx context.Context, reference string) error {
+func (r *Runtime) PullImageHeld(ctx context.Context, reference string) error {
 	pulled := func(err error) error { return failure("pull_failed", err, "reference", reference) }
 	ref, err := name.ParseReference(reference)
 	if err != nil {
@@ -188,7 +190,7 @@ func (r *Runtime) pullHeld(ctx context.Context, reference string) error {
 	if err != nil {
 		return pulled(err)
 	}
-	// Under imageLock, what is here is what a stopped pull left.
+	// Under ImageLock, what is here is what a stopped pull left.
 	dir := filepath.Join(r.home, "pull")
 	if err := os.RemoveAll(dir); err != nil {
 		return pulled(err)
@@ -201,7 +203,7 @@ func (r *Runtime) pullHeld(ctx context.Context, reference string) error {
 	if err := writeLayout(archive, reference, image); err != nil {
 		return pulled(err)
 	}
-	if _, err := r.loadHeld(ctx, archive, nil); err != nil {
+	if _, err := r.LoadImageHeld(ctx, archive, nil); err != nil {
 		return pulled(err)
 	}
 	return nil
@@ -317,14 +319,14 @@ func (r *Runtime) LoadImage(ctx context.Context, path string, tags []string) ([]
 		return nil, failure("load_failed", err, "path", path)
 	}
 	defer lock.Release()
-	return r.loadHeld(ctx, path, tags)
+	return r.LoadImageHeld(ctx, path, tags)
 }
 
-// loadHeld loads as LoadImage does, under imageLock, which the caller
-// holds, and registers each reference the first image loads under the
+// LoadImageHeld loads as LoadImage does, under ImageLock, which the caller
+// holds exclusively, and registers each reference the first image loads under the
 // references it is yet to be held under: extra tags go on the first image
 // only.
-func (r *Runtime) loadHeld(ctx context.Context, path string, tags []string) ([]LoadedImage, error) {
+func (r *Runtime) LoadImageHeld(ctx context.Context, path string, tags []string) ([]LoadedImage, error) {
 	loadFailed := func(err error) error { return failure("load_failed", err, "path", path) }
 	handles, err := msb.Image.Load(ctx, path, tags...)
 	if err != nil {
@@ -369,4 +371,48 @@ func (r *Runtime) loadHeld(ctx context.Context, path string, tags []string) ([]L
 		loaded = append(loaded, LoadedImage{handle.Reference(), detail.Config.Digest})
 	}
 	return loaded, nil
+}
+
+// ImageDetail is an image the runtime holds: the reference it holds it
+// under, its CPU, the digests of its manifest and of its configuration
+// (empty when it has none), its size when the runtime knows it, and when
+// it was first held.
+type ImageDetail struct {
+	Reference      string
+	Architecture   string
+	ManifestDigest string
+	ConfigDigest   string
+	SizeBytes      *int64
+	CreatedAt      time.Time
+}
+
+// ImageReferences are the references the runtime holds images under, its
+// pins by digest included.
+func (r *Runtime) ImageReferences(ctx context.Context) ([]string, error) {
+	handles, err := msb.Image.List(ctx)
+	references := make([]string, len(handles))
+	for i, handle := range handles {
+		references[i] = handle.Reference()
+	}
+	return references, err
+}
+
+// InspectImage is the image the runtime holds as reference, nil when it
+// holds none by that spelling.
+func (r *Runtime) InspectImage(ctx context.Context, reference string) (*ImageDetail, error) {
+	detail, err := msb.Image.Inspect(ctx, reference)
+	if msb.IsKind(err, msb.ErrImageNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	held := &ImageDetail{
+		Reference: detail.Reference(), Architecture: detail.Architecture(),
+		ManifestDigest: detail.ManifestDigest(), SizeBytes: detail.SizeBytes(), CreatedAt: detail.CreatedAt(),
+	}
+	if detail.Config != nil {
+		held.ConfigDigest = detail.Config.Digest
+	}
+	return held, nil
 }
