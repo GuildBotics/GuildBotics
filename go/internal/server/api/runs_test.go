@@ -666,3 +666,56 @@ func TestAPreflightNamesTheRemotesTheMembersCodeHostHolds(t *testing.T) {
 		t.Errorf("preflight %d %s", preflight.Status, preflight.Body)
 	}
 }
+
+// The ticket workflow asked for by name alone, by the owner or a CLI
+// authorization, runs the next ticket of the member's patrol, its start and
+// failure published under the trace it answers; asked with arguments it is
+// a command as any other, and picks no ticket.
+func TestTheTicketWorkflowByNameAloneRunsTheNextTicketAndWithArgumentsACommand(t *testing.T) {
+	t.Parallel()
+	var given []environment.Entry
+	var mu sync.Mutex
+	f, _ := runFixture(t, func(_ context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		mu.Lock()
+		given = append(given, e)
+		mu.Unlock()
+		return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{Command: true, Type: "ValueError", Message: "Cannot fix it."}}, nil
+	})
+	s, path := patrolFixture(t, f)
+	url := readyFixtureTicket(t, s, path, "Manual")
+	app := "Bearer " + f.AppToken(t, "Laptop")
+	response := f.Do(t, f.Request(t, "POST", runPath, map[string]any{"command": patrol, "person": member,
+		"client_cwd": filepath.Join(f.Root, "client")}, "Authorization", app))
+	answer := response.JSON(t)
+	trace, _ := answer["context"].(map[string]any)["trace_id"].(string)
+	if response.Status != http.StatusBadRequest || answer["code"] != "command_error" || trace == "" {
+		t.Fatalf("%d %s", response.Status, response.Body)
+	}
+	var streamed []string
+	for _, record := range append(diagnostics(t, f, "command.started"), diagnostics(t, f, "command.failed")...) {
+		if record["trace_id"] == trace {
+			streamed = append(streamed, record["type"].(string))
+		}
+	}
+	if !slices.Equal(streamed, []string{"command.started", "command.failed"}) {
+		t.Errorf("streamed %v", streamed)
+	}
+	record := must(observability.OpenRunStore(f.Workspace()).Read(trace))
+	workflow, facts := must(envtest.Request(given[0])), must(envtest.Facts(given[0]))
+	// The ticket's run works where the patrol's would, not in the client's
+	// directory.
+	if record == nil || record.Source != "manual" || workflow.Name != patrol || workflow.Invocation == nil ||
+		facts.RunID != trace || facts.WorkIdentity != url || strings.Contains(workflow.Cwd, "client") {
+		t.Errorf("record %+v, request %+v, facts %+v", record, workflow, facts)
+	}
+	// With arguments, the workflow's file runs as asked, for no ticket.
+	before := len(given)
+	ran := f.Call(t, "POST", runPath, map[string]any{"command": patrol, "person": member, "args": []string{"--dry-run"}})
+	if ran.Status != http.StatusBadRequest || ran.JSON(t)["code"] != "command_error" || len(given) != before+1 {
+		t.Fatalf("with arguments %d %s, %d runs", ran.Status, ran.Body, len(given)-before)
+	}
+	request, facts := must(envtest.Request(given[before])), must(envtest.Facts(given[before]))
+	if request.Name != patrol || !slices.Equal(request.Args, []string{"--dry-run"}) || request.Invocation != nil || facts.WorkKind != "manual" {
+		t.Errorf("request %+v facts %+v", request, facts)
+	}
+}

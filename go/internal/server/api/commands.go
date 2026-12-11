@@ -104,9 +104,16 @@ func (a *API) runOnce(run asked) commands.Answer {
 		}
 	}
 	stopping := &commands.Refusal{Status: http.StatusServiceUnavailable, Code: "command_cancelled"}
-	if request.Command == scheduler.TicketCommand && run.consent == "" && !request.Preflight {
-		// A stop that does not wait for the work refuses work not started
-		// yet, before the run takes the manual slot.
+	// The ticket workflow asked for by name alone runs the next ticket the
+	// member's patrol would pick; asked with arguments, or as a preflight,
+	// it is a command as any other.
+	if request.Command == scheduler.TicketCommand && len(request.Args) == 0 && !request.Preflight {
+		// What the request itself gets wrong is refused before the run takes
+		// the manual slot, and so is work a stop that does not wait refuses.
+		if refusal := commands.ValidateRequest(a.commandSetting(), request); refusal != nil {
+			release()
+			return refusalAnswer(lang, refusal)
+		}
 		if cancelled() {
 			release()
 			return refusalAnswer(lang, stopping)

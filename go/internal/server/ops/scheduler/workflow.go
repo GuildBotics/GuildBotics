@@ -323,7 +323,6 @@ func ManualTicket(ctx context.Context, opts Options, request protocol.RunRequest
 			continue
 		}
 		m.language = language
-		request.Person = &m.person
 		run := &running{opts: opts, members: members, place: place}
 		task, _, err := m.nextTask(ctx, run, "manual")
 		if err != nil {
@@ -332,7 +331,12 @@ func ManualTicket(ctx context.Context, opts Options, request protocol.RunRequest
 		if task == nil {
 			return commands.Ran{}, nil
 		}
-		return m.runTicket(ctx, run, task, "manual", wallTime(setting.Now().Local()), request)
+		// The ticket's run works as the patrol's does: where and on what the
+		// request would have a command work is not the ticket's.
+		return m.runTicket(ctx, run, task, "manual", wallTime(setting.Now().Local()), protocol.RunRequest{
+			Command: TicketCommand, Person: &m.person, ExpectedWorkspace: request.ExpectedWorkspace,
+			ExpectedCommandFileID: request.ExpectedCommandFileID, ExpectedCommandFileRevision: request.ExpectedCommandFileRevision,
+		})
 	}
 	return commands.Ran{}, &commands.Refusal{Status: 400, Code: "person_not_found"}
 }
