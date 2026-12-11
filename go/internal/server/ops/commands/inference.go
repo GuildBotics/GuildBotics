@@ -47,13 +47,14 @@ func (s *Started) commandSession(ctx context.Context, resolved *wire.ResolvedGue
 	r := s.runner
 	t := &turns{ctx: ctx, workspace: c.Workspace, lang: resolved.Language, loans: make(map[string]*toollogin.Loan),
 		limits: make(map[string]int), released: make(chan struct{})}
-	if r.MemberProgram != "" {
-		t.broker = host.NewBroker(ctx, r.MemberProgram, append([]string{}, r.MemberEnv...), host.Invocation{
+	var session environment.Session
+	if r.MemberHandler != nil {
+		session.Processes = environment.NewGuestProcesses()
+		t.broker = host.NewNativeBroker(ctx, host.Invocation{
 			PersonID: c.PersonID, RunID: c.RunID, TraceID: c.TraceID, WorkKind: c.WorkKind, WorkIdentity: c.WorkIdentity,
 			Cwd: c.Cwd, Access: c.Access,
-		})
+		}, r.MemberHandler(c.Workspace, session.Processes), nil)
 	}
-	var session environment.Session
 	var gateways []*host.Gateway
 	closeSession := func() {
 		if t.broker != nil {

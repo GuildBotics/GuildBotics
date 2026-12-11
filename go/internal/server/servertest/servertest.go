@@ -87,7 +87,8 @@ type Options struct {
 	CodeHost  bool
 	HookPaths []string
 	// Now is the server's clock; time.Now by default.
-	Now func() time.Time
+	Now           func() time.Time
+	MemberTimeout time.Duration
 	// Guest stands in for the microVM commands run in, such as an
 	// envtest.Guest; without one, a run fails as a microVM that cannot
 	// start. Package is the Python package the runs use.
@@ -148,7 +149,7 @@ func New(t *testing.T, opts Options) *Fixture {
 	f.API = api.New(api.Options{
 		Auth: f.Auth, Data: data, IdentityRoot: filepath.Join(root, "identity"), MachineName: MachineName, UI: opts.UI,
 		InstanceID: "instance", Keychain: f.Keys, Workspace: workspace,
-		CodeHost: opts.CodeHost, HookPaths: opts.HookPaths, Now: now,
+		CodeHost: opts.CodeHost, HookPaths: opts.HookPaths, Now: now, MemberTimeout: opts.MemberTimeout,
 		Commands: &commands.Runner{
 			Guest: func(context.Context) (environment.Guest, error) {
 				if opts.Guest == nil {

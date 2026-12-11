@@ -9,7 +9,8 @@ import "embed"
 //
 //go:embed skills/guildbotics/SKILL.md
 //go:embed guildbotics/templates/locales
-//go:embed guildbotics/templates/member/reference.md guildbotics/templates/member/catalog.json
+//go:embed guildbotics/templates/member/reference.md guildbotics/templates/member/catalog.json guildbotics/templates/member/grammar.json
+//go:embed crates/gb-member/src/baseline-policy.txt
 //go:embed guildbotics/templates/environment/cli_provision.json
 //go:embed hub-update.json
 //go:embed crates/gb-server/src/client/runner-loop.ps1 crates/gb-server/src/client/runner-service.ps1

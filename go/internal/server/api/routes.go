@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"guildbotics/go/internal/loopbackauth"
+	"guildbotics/go/internal/protocol"
 )
 
 // Prefix is where the API's routes are.
@@ -26,6 +27,10 @@ type route struct {
 // routes is the API's one table, which registers and lists its routes.
 func (a *API) routes() []route {
 	return []route{
+		{Route: loopbackauth.Route{Method: "POST", Path: "/member/run", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.memberRun)}, limit: protocol.MaxMemberRequest + protocol.MaxMemberBundle + 1},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/member/git", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.memberGit)}, limit: protocol.MaxMemberRequest + protocol.MaxMemberBundle + 1},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/member/plan", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.memberPlan)}, limit: protocol.MaxMemberRequest + 1},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/member/redaction-keys", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.memberRedactionKeys)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/health", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.health)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/shutdown", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.shutdown)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/apps/authorizations", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.authorizeApp)}},

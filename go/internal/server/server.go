@@ -55,9 +55,10 @@ type Options struct {
 	// Environment is the device's agent environment, which the API's
 	// environment routes read and whose selected workspace's snapshot the
 	// server keeps built; without one, nothing is kept built.
-	Environment *environment.Service
-	Logger      *slog.Logger
-	Now         func() time.Time
+	Environment     *environment.Service
+	Logger          *slog.Logger
+	Now             func() time.Time
+	MemberLocalTime func() *time.Location
 }
 
 // CodeHost is a code host the server embeds on its listener.
@@ -67,7 +68,7 @@ type CodeHost struct {
 	HookPaths []string
 	// Prepare readies the code host; its routes answer 503 meanwhile, and
 	// no switch of the workspace happens.
-	Prepare func(ctx context.Context) (Embedded, error)
+	Prepare func(ctx context.Context, credentials *auth.Auth) (Embedded, error)
 }
 
 // Embedded is a code host ready on the listener. One that runs CI also
@@ -84,10 +85,11 @@ type Embedded interface {
 
 // Server holds the machine's lock and listens on its port.
 type Server struct {
-	opts     Options
-	lock     *base.FileLock
-	listener net.Listener
-	api      *api.API
+	opts        Options
+	lock        *base.FileLock
+	listener    net.Listener
+	api         *api.API
+	credentials *auth.Auth
 }
 
 // Held is the machine's lock, which the process keeps until everything it
@@ -145,23 +147,24 @@ func start(opts Options, lock *base.FileLock) (*Server, error) {
 		opts.Logger.Error("cannot open the workspace", "error", err)
 	}
 	options := api.Options{
-		Auth:         credentials,
-		Data:         opts.Data,
-		IdentityRoot: opts.IdentityRoot,
-		MachineName:  opts.MachineName,
-		UI:           opts.UI,
-		InstanceID:   instanceID(),
-		Keychain:     opts.Keychain,
-		Workspace:    selected,
-		Commands:     opts.Commands,
-		Environment:  opts.Environment,
-		Logger:       opts.Logger,
-		Now:          opts.Now,
+		Auth:            credentials,
+		Data:            opts.Data,
+		IdentityRoot:    opts.IdentityRoot,
+		MachineName:     opts.MachineName,
+		UI:              opts.UI,
+		InstanceID:      instanceID(),
+		Keychain:        opts.Keychain,
+		Workspace:       selected,
+		Commands:        opts.Commands,
+		Environment:     opts.Environment,
+		Logger:          opts.Logger,
+		Now:             opts.Now,
+		MemberLocalTime: opts.MemberLocalTime,
 	}
 	if opts.CodeHost != nil {
 		options.CodeHost, options.HookPaths = true, opts.CodeHost.HookPaths
 	}
-	return &Server{opts, lock, listener, api.New(options)}, nil
+	return &Server{opts, lock, listener, api.New(options), credentials}, nil
 }
 
 func instanceID() string {
@@ -294,7 +297,7 @@ func (s *Server) prepare() (<-chan prepared, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		defer release()
-		embedded, err := s.opts.CodeHost.Prepare(ctx)
+		embedded, err := s.opts.CodeHost.Prepare(ctx, s.credentials)
 		if err == nil && ctx.Err() != nil {
 			embedded.CloseEvents()
 			embedded.Close()

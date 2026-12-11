@@ -1,0 +1,68 @@
+package server
+
+import (
+	"context"
+	"net/http"
+
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/loopbackauth"
+	"guildbotics/go/internal/server/ops/auth"
+)
+
+// Branvil embeds the code host with the same owner and session credentials
+// as the Hub. ready configures the prepared app before it serves traffic.
+func Branvil(data, git string, vault branvil.Vault, ready func(*branvil.App) error) *CodeHost {
+	return &CodeHost{
+		HookPaths: []string{"/-/hooks/pre-receive", "/-/hooks/post-receive"},
+		Prepare: func(ctx context.Context, credentials *auth.Auth) (Embedded, error) {
+			cfg, err := branvil.LoadConfig("", data)
+			if err != nil {
+				return nil, err
+			}
+			service, err := branvil.Open(cfg, vault, credentials.BaseURL(), git)
+			if err != nil {
+				return nil, err
+			}
+			service.SetHost(branvilOwner{credentials})
+			if ready != nil {
+				err = ready(service.App)
+			}
+			if err == nil {
+				err = ctx.Err()
+			}
+			if err != nil {
+				_ = service.Close()
+				return nil, err
+			}
+			return branvilEmbedded{service.Handler(), service}, nil
+		},
+	}
+}
+
+type branvilEmbedded struct {
+	http.Handler
+	service *branvil.Service
+}
+
+func (b branvilEmbedded) MemberApp() *branvil.App         { return b.service.App }
+func (b branvilEmbedded) Drain(ctx context.Context) error { _, err := b.service.Drain(ctx); return err }
+func (b branvilEmbedded) CloseEvents()                    { b.service.Events.Close() }
+func (b branvilEmbedded) Close()                          { _ = b.service.Close() }
+
+type branvilOwner struct{ auth *auth.Auth }
+
+func (b branvilOwner) OwnerToken(token string) bool {
+	header := http.Header{"Authorization": []string{"Bearer " + token}}
+	return b.auth.Authenticate(http.MethodGet, header, false) == 0
+}
+
+func (b branvilOwner) CheckSession(cookie string, csrf *string) (string, error) {
+	known, ok := b.auth.SessionCSRF(http.Header{"Cookie": []string{cookie}})
+	if !ok {
+		return "", branvil.ErrUnauthorized
+	}
+	if csrf != nil && !loopbackauth.CSRFMatches(*csrf, known) {
+		return "", branvil.ErrCSRFMismatch
+	}
+	return known, nil
+}

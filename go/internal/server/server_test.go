@@ -21,6 +21,7 @@ import (
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/api"
+	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/ops/commands"
 )
 
@@ -360,7 +361,7 @@ func TestEmbeddedRoutesAreUnavailableUntilPreparationFinishes(t *testing.T) {
 		opts := options(t, freePort(t))
 		prepared := make(chan struct{})
 		host := &embedded{}
-		opts.CodeHost = &CodeHost{Prepare: func(ctx context.Context) (Embedded, error) {
+		opts.CodeHost = &CodeHost{Prepare: func(ctx context.Context, _ *auth.Auth) (Embedded, error) {
 			<-prepared
 			if fails {
 				return nil, errors.New("fixture preparation failed")
