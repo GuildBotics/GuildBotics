@@ -129,12 +129,14 @@ func TestTheRegistryKeepsWhatThePythonVersionWroteAndAddsOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if text, _ := os.ReadFile(registry); string(text) != `["`+earlier+`", "`+added+`"]`+"\n" {
+	earlierJSON := inJSON(t, earlier)
+	addedJSON := inJSON(t, added)
+	if text, err := os.ReadFile(registry); err != nil || string(text) != `["`+earlierJSON+`", "`+addedJSON+`"]`+"\n" {
 		t.Errorf("registry %s", text)
 	}
 	// A registry that does not read as the list of workspaces is refused,
 	// not replaced: null reads as no list, as it does to the Rust version.
-	for _, broken := range []string{`{"a": 1}`, `null`, `["` + earlier + `", null]`} {
+	for _, broken := range []string{`{"a": 1}`, `null`, `["` + earlierJSON + `", null]`} {
 		write(t, registry, broken)
 		if _, err := Registered(data); err == nil {
 			t.Errorf("%s is read", broken)

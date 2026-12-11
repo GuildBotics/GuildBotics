@@ -9,9 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"sync"
 
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/hubcli"
 	"guildbotics/go/internal/server"
 )
@@ -39,6 +42,9 @@ func (v *vault) Create(key string) error {
 }
 
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "member" || os.Args[1] == "server") {
+		os.Exit(hubcli.Run(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -56,6 +62,17 @@ func run() error {
 		return err
 	}
 	opts.Keychain = &vault{}
+	app := make(chan *branvil.App, 1)
+	if os.Getenv("GUILDBOTICS_BROWSER_TEST_BRANVIL") != "" {
+		gitPath, err := exec.LookPath("git")
+		if err != nil {
+			return err
+		}
+		opts.CodeHost = server.Branvil(os.Getenv("GUILDBOTICS_CODE_HOST_DATA_DIR"), gitPath, &branvil.MemoryVault{}, func(ready *branvil.App) error {
+			app <- ready
+			return nil
+		})
+	}
 	s, err := server.Start(opts)
 	if err != nil {
 		return err
@@ -65,7 +82,7 @@ func run() error {
 		s.Stop(false)
 	}()
 	if _, ok := os.LookupEnv("GUILDBOTICS_BLACKBOX_CONTROL"); ok {
-		go controls()
+		go controls(app, opts.WorkspaceRoot)
 	}
 	held, err := s.Serve()
 	held.Release()
@@ -74,10 +91,19 @@ func run() error {
 
 // controls are this process's own protocol on stdin, never the product
 // router's: a JSON request a line, each acknowledged on stdout, which is
-// stderr once the server listens. Its actions (a CI check, a merge) need
-// the embedded code host, which is not ported yet.
-func controls() {
-	actions := map[string]func(request map[string]any) error{}
+// stderr once the server listens.
+func controls(ready chan *branvil.App, root string) {
+	actions := map[string]func(request map[string]any) error{
+		"bind_workspace": func(request map[string]any) error {
+			app := <-ready
+			defer func() { ready <- app }()
+			return app.Store.Write(func(w *store.Writer) error {
+				name, _ := request["name"].(string)
+				_, err := branvil.InsertWorkspace(w, name, &root)
+				return err
+			})
+		},
+	}
 	lines := bufio.NewScanner(os.Stdin)
 	for lines.Scan() {
 		var request map[string]any

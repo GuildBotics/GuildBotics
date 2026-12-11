@@ -1,6 +1,11 @@
 """Representative member journeys through the installed CLI and real HTTP API."""
 
-from tests.blackbox.harness import REPOSITORY, TRACKER
+import os
+import shlex
+import subprocess
+from pathlib import Path
+
+from tests.blackbox.harness import PERSON, REPOSITORY, TRACKER
 
 
 def test_ticket_create_read_and_comment(stack):
@@ -90,3 +95,72 @@ def test_memory_record_and_search(stack):
     assert any(hit["doc_id"] == recorded["doc_id"] for hit in recalled["results"])
     document = stack.member("memory", "get", "--id", recorded["doc_id"], "--team")
     assert document["body"] == "blackbox-search-marker: 引き継ぐ設計判断。"
+
+
+def test_member_markdown_output_and_usage_exit_code(stack):
+    output = stack.cli(
+        "member", "chat", "identity", "--person", PERSON, "--format", "markdown"
+    )
+    assert "- **person_id**: blackbox" in output
+    assert "- **user_id**: local-blackbox" in output
+
+    command = os.environ.get(
+        "GUILDBOTICS_BLACKBOX_MEMBER_CLI", os.environ["GUILDBOTICS_BLACKBOX_CLI"]
+    )
+    result = subprocess.run(
+        [
+            *shlex.split(command),
+            "member",
+            "memory",
+            "recall",
+            "--person",
+            PERSON,
+            "--limit",
+            "0",
+        ],
+        cwd=stack.workspace,
+        env=stack.env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=10,
+    )
+    usage_error = 2
+    assert result.returncode == usage_error
+    assert result.stdout == ""
+    assert "--limit" in result.stderr
+
+
+def test_ticket_attachment_transfers_the_callers_file(stack, tmp_path):
+    image = b"\x89PNG\r\n\x1a\nraw\0\xff"
+    source = tmp_path / "画面 [1].png"
+    source.write_bytes(image)
+    attachment = stack.member(
+        "ticket", "attachment", "upload", "--repo", REPOSITORY, "--file", str(source)
+    )
+    assert attachment["name"] == source.name
+    created = stack.member(
+        "ticket",
+        "create",
+        "--tracker",
+        TRACKER,
+        "--title",
+        "添付付きのチケット",
+        "--human-approved",
+        content=attachment["markdown"],
+    )
+    destination = tmp_path / "downloads"
+    downloaded = stack.member(
+        "ticket",
+        "attachment",
+        "download",
+        "--url",
+        created["url"],
+        "--id",
+        attachment["id"],
+        "--dest",
+        str(destination),
+    )
+    (saved,) = downloaded["files"]
+    assert Path(saved) == destination / source.name
+    assert Path(saved).read_bytes() == image

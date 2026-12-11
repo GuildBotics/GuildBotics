@@ -18,6 +18,7 @@ import (
 	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/server/ops/environment"
+	memberops "guildbotics/go/internal/server/ops/member"
 	"guildbotics/go/internal/server/ops/toollogin"
 )
 
@@ -49,10 +50,12 @@ type Options struct {
 	// Commands runs the commands the API is asked to run.
 	Commands *commands.Runner
 	// Environment is the device's agent environment.
-	Environment *environment.Service
-	ToolLogin   *toollogin.Service
-	Logger      *slog.Logger
-	Now         func() time.Time
+	Environment     *environment.Service
+	ToolLogin       *toollogin.Service
+	Logger          *slog.Logger
+	Now             func() time.Time
+	MemberTimeout   time.Duration
+	MemberLocalTime func() *time.Location
 }
 
 // Selected is the workspace the server opened, if any, replaced whole when
@@ -73,6 +76,8 @@ type API struct {
 	commands               *commands.Runner
 	environment            *environment.Service
 	toolLogin              *toollogin.Service
+	memberTimeout          time.Duration
+	memberLocalTime        func() *time.Location
 	usageMu                sync.Mutex
 	usage                  map[string]*usageProbe
 	probeSlots             chan struct{}
@@ -89,27 +94,32 @@ type API struct {
 // New is the API of opts.
 func New(opts Options) *API {
 	a := &API{
-		auth:         opts.Auth,
-		data:         opts.Data,
-		identityRoot: opts.IdentityRoot,
-		machineName:  opts.MachineName,
-		ui:           opts.UI,
-		instanceID:   opts.InstanceID,
-		keychain:     opts.Keychain,
-		codeHost:     opts.CodeHost,
-		hookPaths:    opts.HookPaths,
-		commands:     opts.Commands,
-		environment:  opts.Environment,
-		toolLogin:    opts.ToolLogin,
-		usage:        make(map[string]*usageProbe),
-		probeSlots:   make(chan struct{}, 2),
-		log:          opts.Logger,
-		now:          opts.Now,
-		Shutdown:     newShutdown(),
-		Work:         newWork(),
+		auth:            opts.Auth,
+		data:            opts.Data,
+		identityRoot:    opts.IdentityRoot,
+		machineName:     opts.MachineName,
+		ui:              opts.UI,
+		instanceID:      opts.InstanceID,
+		keychain:        opts.Keychain,
+		codeHost:        opts.CodeHost,
+		hookPaths:       opts.HookPaths,
+		commands:        opts.Commands,
+		environment:     opts.Environment,
+		toolLogin:       opts.ToolLogin,
+		memberTimeout:   opts.MemberTimeout,
+		memberLocalTime: opts.MemberLocalTime,
+		usage:           make(map[string]*usageProbe),
+		probeSlots:      make(chan struct{}, 2),
+		log:             opts.Logger,
+		now:             opts.Now,
+		Shutdown:        newShutdown(),
+		Work:            newWork(),
 	}
 	if a.log == nil {
 		a.log = slog.New(slog.DiscardHandler)
+	}
+	if a.memberTimeout <= 0 {
+		a.memberTimeout = memberops.Timeout
 	}
 	if a.now == nil {
 		a.now = time.Now
@@ -120,6 +130,7 @@ func New(opts Options) *API {
 	if a.commands != nil {
 		commandRunner := *a.commands
 		commandRunner.ToolLogin = a.toolLogin
+		commandRunner.MemberHandler = a.memberHandler
 		a.commands = &commandRunner
 	}
 	a.recorder = observability.NewRecorder(a.log)

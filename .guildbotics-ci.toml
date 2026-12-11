@@ -327,6 +327,7 @@ paths = [
   # assets.go embeds them.
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
   "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",
+  "crates/gb-member/src/baseline-policy.txt",
   "hub-update.json", "crates/gb-server/src/client/*.ps1",
 ]
 image = "guildbotics/agent-environment:dev"
@@ -358,10 +359,12 @@ cache = { paths = [".ci/go"], key_files = ["go.sum"] }
 name = "go-test"
 required = true
 paths = [
-  "go/**", "go.mod", "go.sum", "assets.go",
+  "go/**", "go.mod", "go.sum", "assets.go", "tests/blackbox/**",
+  "scripts/go-build.sh", "pyproject.toml", "uv.lock",
   # assets.go embeds them.
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
   "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",
+  "crates/gb-member/src/baseline-policy.txt",
   "hub-update.json", "crates/gb-server/src/client/*.ps1",
   # The Go tests read the Rust build's store from it.
   "crates/branvil/tests/fixtures/schema-58/**",
@@ -371,9 +374,20 @@ commands = ['''
 set -eu
 export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
 go test -race -count=1 ./go/... .
+export UV_CACHE_DIR=/work/.ci/uv UV_LOCKED=1 CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER=
+uv sync --extra test
+build="$(mktemp -d)"
+trap 'rm -rf "$build"' EXIT
+scripts/go-build.sh -o "$build/browser-test-server" ./go/cmd/browser-test-server
+scripts/go-build.sh -o "$build/guildbotics" ./go/cmd/guildbotics
+export GUILDBOTICS_BLACKBOX_GO_MEMBER=1
+export GUILDBOTICS_BLACKBOX_SERVER="$build/browser-test-server"
+export GUILDBOTICS_BLACKBOX_MEMBER_CLI="$build/browser-test-server"
+export GUILDBOTICS_BLACKBOX_CLI="$build/guildbotics"
+uv run --no-sync python -m pytest --noconftest -p tests.blackbox.conftest tests/blackbox/test_member.py tests/blackbox/test_harness.py::test_product_member_cli_accepts_server_from_the_same_commit
 ''']
 timeout_secs = 1800
-cache = { paths = [".ci/go"], key_files = ["go.sum"] }
+cache = { paths = [".ci/go", ".ci/uv"], key_files = ["go.sum", "uv.lock"] }
 
 # Duplicated Go code, by the same jscpd and limits as rust-duplicates.
 [[jobs]]

@@ -1,8 +1,10 @@
 """Embedded Branvil setup and human/CI controls outside the member interface."""
 
 import base64
+import os
 import time
 from dataclasses import dataclass
+from http import HTTPStatus
 
 import httpx
 
@@ -30,7 +32,7 @@ class BranvilProvider:
         entered = stack.api.post(
             "session", json={"code": link.json()["url"].split("#")[1]}
         )
-        assert entered.status_code == 200, entered.text
+        assert entered.status_code == HTTPStatus.OK, entered.text
         self.api = httpx.Client(
             base_url=str(stack.api.base_url).split("/-/")[0] + "/api/v1/",
             cookies=entered.cookies,
@@ -43,20 +45,26 @@ class BranvilProvider:
             ready = self.api.get("workspaces")
             if ready.is_success:
                 break
-            assert ready.status_code == 503 and time.monotonic() < deadline, ready.text
+            assert (
+                ready.status_code == HTTPStatus.SERVICE_UNAVAILABLE
+                and time.monotonic() < deadline
+            ), ready.text
             time.sleep(0.05)
-        # As the setup screen does: creating the project binds this workspace
-        # to the code host's workspace the header names.
-        created = stack.api.post(
-            "config/init",
-            json={
-                "config_dir": stack.config_dir,
-                "language": "en",
-                "services": self.services,
-            },
-            headers={"X-GuildBotics-Workspace": "acme"},
-        )
-        assert created.is_success, (created.status_code, created.text)
+        if os.environ.get("GUILDBOTICS_BLACKBOX_GO_MEMBER"):
+            control(action="bind_workspace", name="acme")
+        else:
+            # As the setup screen does: creating the project binds this workspace
+            # to the code host's workspace the header names.
+            created = stack.api.post(
+                "config/init",
+                json={
+                    "config_dir": stack.config_dir,
+                    "language": "en",
+                    "services": self.services,
+                },
+                headers={"X-GuildBotics-Workspace": "acme"},
+            )
+            assert created.is_success, (created.status_code, created.text)
         repo = self.post("repos", {"path": self.repository})
         self.clone_url = repo["clone_url"]
         owner = self.api.get("me").json()["name"]

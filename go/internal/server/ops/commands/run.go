@@ -20,6 +20,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/ops/toollogin"
@@ -53,8 +54,7 @@ type Runner struct {
 	// LocalAppData is Windows' %LOCALAPPDATA%; "" elsewhere.
 	LocalAppData  string
 	ToolLogin     *toollogin.Service
-	MemberProgram string
-	MemberEnv     []string
+	MemberHandler func(workspace string, processes *environment.GuestProcesses) host.Handler
 }
 
 // Setting is where the server runs a command: the machine's data, the
