@@ -201,8 +201,8 @@ func (s *Server) Serve() (*Held, error) {
 		ErrorLog: slog.NewLogLogger(s.opts.Logger.Handler(), slog.LevelWarn),
 	}
 	served := make(chan error, 1)
-	go func() { served <- network.Serve(s.listener) }()
 	s.api.StartSystemSession()
+	go func() { served <- network.Serve(s.listener) }()
 	startup, abortStartup := s.prepare()
 	if startup == nil {
 		s.api.StartService(context.Background())

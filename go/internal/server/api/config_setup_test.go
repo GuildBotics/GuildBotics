@@ -3,11 +3,13 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
 	"maps"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,6 +24,7 @@ import (
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/setup"
+	"guildbotics/go/internal/workspace"
 )
 
 type setupFixture struct{ *servertest.Fixture }
@@ -157,6 +160,82 @@ func TestConfigProjectRoundTripRevisionsAndWorkspaceSecrets(t *testing.T) {
 	f.request(t, "PUT", "/config/project", update, 200)
 }
 
+func TestConfigProjectRejectsUnavailableSecretStore(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []string{"en", "ja"} {
+		t.Run(lang, func(t *testing.T) {
+			f := newSetupFixture(t, servertest.Options{})
+			f.init(t, map[string]any{"provider_api_keys": map[string]string{"openai": "sk-synthetic"}})
+			f.Keys.Set(servertest.Locked)
+			check := func(f setupFixture, method, path string, body any) {
+				t.Helper()
+				response := f.request(t, method, path, body, 503, "X-GuildBotics-Language", lang)
+				answer := response.JSON(t)
+				wantConfigCode(t, answer, "secret_store_unavailable")
+				msg, _ := answer["message"].(string)
+				prefix := strings.TrimSpace(base.T(lang, "app_api.errors.secret_store_unavailable", "reason", ""))
+				if !strings.HasPrefix(msg, prefix) || strings.TrimSpace(msg) == prefix ||
+					strings.Contains(msg, "%{") || strings.Contains(msg, "sk-synthetic") || strings.Contains(msg, "sk-replacement") ||
+					!reflect.DeepEqual(answer["context"], map[string]any{}) {
+					t.Fatalf("%s %s: invalid secret-store response", method, path)
+				}
+			}
+			cipher := filepath.Join(f.Workspace(), ".guildbotics", "local", "secrets.enc.json")
+			before := configBytes(t, f.config(), cipher)
+			check(f, "GET", "/config/project", nil)
+			check(f, "PUT", "/config/project", map[string]any{"config_dir": f.config(), "language": "en",
+				"description": "refused update", "provider_api_keys": map[string]string{"openai": "sk-replacement"}})
+			if !reflect.DeepEqual(configBytes(t, f.config(), cipher), before) {
+				t.Fatal("locked store changed project files")
+			}
+			other := newSetupFixture(t, servertest.Options{})
+			other.Keys.Set(servertest.Locked)
+			check(other, "POST", "/config/init", map[string]any{"config_dir": other.config(), "language": "en",
+				"provider_api_keys": map[string]string{"openai": "sk-replacement"}})
+			assertMissing(t, other.config())
+			assertMissing(t, filepath.Join(other.Workspace(), ".guildbotics", "local", "secrets.enc.json"))
+		})
+	}
+}
+
+func TestConfigProjectRejectsInvalidServiceUpdates(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, map[string]any{"services": map[string]any{"ticket_service": map[string]any{"name": "branvil"}}})
+	for _, id := range []string{"alice", "bob"} {
+		f.add(t, agentSetup(id))
+	}
+	project := filepath.Join(f.config(), "team", "project.yml")
+	if got := configValue(t, filepath.Join(f.config(), "team", "members", "alice", "member.yml"))["routine_commands"]; !reflect.DeepEqual(got, []any{"workflows/ticket_driven_workflow"}) {
+		t.Fatalf("new member routine commands: %v", got)
+	}
+	f.request(t, "PUT", "/config/project/default-person", map[string]any{"person_id": "alice"}, 200)
+	f.request(t, "DELETE", "/config/members/bob", nil, 200)
+	if configValue(t, project)["default_person_id"] != "alice" {
+		t.Fatal("removing another member cleared the default")
+	}
+	f.request(t, "DELETE", "/config/members/alice", nil, 200)
+	if configValue(t, project)["default_person_id"] != nil {
+		t.Fatal("removed default member remained selected")
+	}
+	if got := configValue(t, filepath.Join(f.config(), "team", "project.yml"))["services"]; !reflect.DeepEqual(got, map[string]any{"ticket_service": map[string]any{"name": "branvil"}}) {
+		t.Fatalf("ticket service: %v", got)
+	}
+	before := configBytes(t, f.config())
+	for _, services := range []map[string]any{
+		{"ticket_service": map[string]any{"name": "beta"}},
+		{"ticket_service": map[string]any{"name": "jira"}},
+		{"ticket_service": map[string]any{}},
+		{"wiki_service": map[string]any{"name": "alpha"}},
+	} {
+		form := map[string]any{"config_dir": f.config(), "language": "en", "description": "refused update", "services": services}
+		wantConfigCode(t, f.result(t, "PUT", "/config/project", form, 422), "validation_error")
+		if !reflect.DeepEqual(configBytes(t, f.config()), before) {
+			t.Fatalf("refused services changed configuration: %v", services)
+		}
+	}
+}
+
 func TestConfigProjectPreservesUneditedFieldsAndRefusesStaleOrMalformedFiles(t *testing.T) {
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{})
@@ -231,8 +310,12 @@ func TestConfigInitValidatesLocationAndServicesAndCopiesTemplates(t *testing.T) 
 func TestConfigMemberFormsWriteSeparateFilesAndKeepUneditedIdentity(t *testing.T) {
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{})
-	f.init(t, map[string]any{"services": map[string]any{"ticket_service": map[string]any{"name": "branvil"}, "chat_service": map[string]any{"name": "slack"}}})
+	f.init(t, map[string]any{"provider_api_keys": map[string]string{"openai": "synthetic-model-key"}, "services": map[string]any{"ticket_service": map[string]any{"name": "branvil"}, "chat_service": map[string]any{"name": "slack"}}})
 	form := agentSetup("alice")
+	otherMember := agentSetup("bob")
+	otherMember["accounts"] = map[string]any{"slack": map[string]string{"bot_token": "xoxb-bob"}}
+	f.add(t, otherMember)
+	form["character"] = map[string]any{"archetype": "calm"}
 	form["roles"] = []string{"reviewer", "architect:", "developer"}
 	form["chat_channels"] = []string{"  #general ", "C01234567"}
 	form["chat_channel_participation"] = map[string]string{" #general ": "SOCIAL", "C01234567": " muted "}
@@ -272,13 +355,24 @@ func TestConfigMemberFormsWriteSeparateFilesAndKeepUneditedIdentity(t *testing.T
 	if team["default_person_id"] != "alice" || !reflect.DeepEqual(team["members"].([]any)[0].(map[string]any)["roles"], []any{"architect", "developer", "reviewer"}) {
 		t.Fatalf("team %v", team)
 	}
-	f.request(t, "PUT", "/config/project/default-person", map[string]any{"person_id": "alice"}, 200)
+	chosen := f.result(t, "PUT", "/config/project/default-person", map[string]any{"person_id": "alice"}, 200)
+	if read := f.result(t, "GET", "/config/project", nil, 200); !reflect.DeepEqual(chosen["revisions"], read["revisions"]) {
+		t.Fatal("default-person receipt differs from persisted revisions")
+	}
 	form["config_dir"] = f.config()
 	form["expected_revisions"] = view["revisions"]
 	form["accounts"] = map[string]any{"slack": map[string]any{"bot_token": " ", "app_token": " "}}
+	form["person_name"], form["git_email"], form["character"] = "Alice B", "a@example.com", map[string]any{"archetype": "bold"}
 	f.request(t, "PUT", "/config/members/alice", form, 200)
+	if got := configValue(t, identity); !reflect.DeepEqual(got["account_info"], map[string]any{"git_user": "Alice B", "git_email": "a@example.com"}) ||
+		!reflect.DeepEqual(got["profile"], map[string]any{"character": form["character"]}) {
+		t.Fatalf("member update stored %v", got)
+	}
 	wantConfigCode(t, f.result(t, "PUT", "/config/members/alice", form, 409), "config_changed")
-	f.request(t, "DELETE", "/config/members/alice", nil, 200)
+	removed := f.result(t, "DELETE", "/config/members/alice", nil, 200)
+	if !reflect.DeepEqual(removed["revisions"], map[string]any{"team/members/alice/member.yml": ""}) {
+		t.Fatal(removed)
+	}
 	assertMissing(t, filepath.Dir(member))
 	if string(fileBytes(t, filepath.Join(outside, "keep"))) != "unrelated" {
 		t.Fatal("member removal followed a symbolic link")
@@ -288,7 +382,22 @@ func TestConfigMemberFormsWriteSeparateFilesAndKeepUneditedIdentity(t *testing.T
 	if account["has_bot_token"] != true || view["participating"] != false || configValue(t, filepath.Join(f.config(), "team", "project.yml"))["default_person_id"] != nil {
 		t.Fatal("removal changed identity or kept its default")
 	}
-	f.request(t, "DELETE", "/identities/alice", nil, 200)
+	deleted := f.result(t, "DELETE", "/identities/alice", nil, 200)
+	if !reflect.DeepEqual(deleted["revisions"], map[string]any{"team/members/alice/identity.yml": ""}) {
+		t.Fatal(deleted)
+	}
+	repo := must(config.NewRepository(base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace())))
+	device := config.DeviceKey{Keychain: f.Keys, MachineRoot: filepath.Dir(f.Data())}
+	if keys := must(repo.Secrets(config.IdentityScope, device).Values()); !maps.Equal(keys, map[string]string{"BOB_SLACK_BOT_TOKEN": "xoxb-bob"}) {
+		t.Fatal("identity deletion did not remove only Alice's tokens")
+	}
+	if keys := must(repo.Secrets(config.WorkspaceScope, device).Values()); !maps.Equal(keys, map[string]string{"OPENAI_API_KEY": "synthetic-model-key"}) {
+		t.Fatal("identity deletion changed workspace credentials")
+	}
+	deleted = f.result(t, "DELETE", "/identities/bob", nil, 200)
+	if !reflect.DeepEqual(deleted["revisions"], map[string]any{"team/members/bob/identity.yml": "", "team/members/bob/member.yml": ""}) {
+		t.Fatal(deleted)
+	}
 	assertMissing(t, filepath.Dir(identity))
 	wantConfigCode(t, f.result(t, "GET", "/config/members/alice", nil, 400), "person_not_found")
 }
@@ -325,6 +434,65 @@ func TestConfigMemberRefusalsPreserveFilesAndSecrets(t *testing.T) {
 	assertMissing(t, filepath.Join(f.identity(), "team", "members", "same_one"))
 }
 
+func TestConfigMemberIdentityAndParticipationRoundTripAndOmitClearedFields(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, nil)
+	const memberPath = "/config/members/alice"
+	person := agentSetup("alice")
+	person["config_dir"], person["person_name"], person["git_email"] = f.config(), "{Ann}", "a@example.com"
+	person["speaking_style"], person["relationships"] = "{calm}", "{peers}"
+	character := map[string]any{"archetype": "x", "nested": map[string]any{"traits": []any{"kind"}}}
+	person["character"], person["chat_channels"] = character, []string{"room"}
+	person["routine_commands"] = []string{"workflows/x", " check --all ", " "}
+	person["task_schedules"] = []map[string]any{
+		{"command": " report --daily ", "schedules": []string{"0 9 * * 1", " 30 17 * * 5 ", ""}},
+		{"command": "weekly", "schedules": []string{"0 0 * * 0"}},
+	}
+	f.add(t, person)
+	identity := filepath.Join(f.identity(), "team", "members", "alice", "identity.yml")
+	participation := filepath.Join(f.config(), "team", "members", "alice", "member.yml")
+	savedIdentity := configValue(t, identity)
+	wantIdentity := map[string]any{
+		"account_info": map[string]any{"git_user": "{Ann}", "git_email": "a@example.com"},
+		"name":         "{Ann}", "person_id": "alice", "person_type": "agent", "profile": map[string]any{"character": character},
+		"relationships": "{peers}", "speaking_style": "{calm}",
+	}
+	if !reflect.DeepEqual(savedIdentity, wantIdentity) {
+		t.Fatalf("identity = %v, want %v", savedIdentity, wantIdentity)
+	}
+	savedMember := configValue(t, participation)
+	wantKeys := []string{"is_active", "message_channels", "profile", "routine_commands", "task_schedules"}
+	if got := slices.Sorted(maps.Keys(savedMember)); !slices.Equal(got, wantKeys) {
+		t.Fatalf("participation fields = %v, want %v", got, wantKeys)
+	}
+	routine := []any{"workflows/x", "check --all"}
+	schedules := []any{
+		map[string]any{"command": "report --daily", "schedules": []any{"0 9 * * 1", "30 17 * * 5"}},
+		map[string]any{"command": "weekly", "schedules": []any{"0 0 * * 0"}},
+	}
+	if !reflect.DeepEqual(savedMember["routine_commands"], routine) || !reflect.DeepEqual(savedMember["task_schedules"], schedules) {
+		t.Fatal(savedMember)
+	}
+	got := f.result(t, "GET", memberPath, nil, 200)
+	for key, want := range map[string]any{"person_name": "{Ann}", "git_email": "a@example.com", "speaking_style": "{calm}", "relationships": "{peers}", "character": character,
+		"routine_commands": routine, "task_schedules": schedules,
+	} {
+		if !reflect.DeepEqual(got[key], want) {
+			t.Fatalf("member %s = %v, want %v", key, got[key], want)
+		}
+	}
+	cleared := map[string]any{"config_dir": f.config(), "person_id": "alice", "person_name": "Ann", "person_type": "agent", "is_active": false, "expected_revisions": got["revisions"]}
+	f.request(t, "PUT", memberPath, cleared, 200)
+	if fields := slices.Sorted(maps.Keys(configValue(t, participation))); !slices.Equal(fields, []string{"is_active", "profile"}) {
+		t.Fatalf("cleared participation fields: %v", fields)
+	}
+	wantCleared := map[string]any{"account_info": map[string]any{"git_user": "Ann"}, "name": "Ann", "person_id": "alice", "person_type": "agent"}
+	if got := configValue(t, identity); !reflect.DeepEqual(got, wantCleared) {
+		t.Fatalf("cleared identity %v", got)
+	}
+}
+
 func TestConfigMemberOrphansCanBeReadAndRemoved(t *testing.T) {
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{})
@@ -352,25 +520,131 @@ func TestConfigMemberOrphansCanBeReadAndRemoved(t *testing.T) {
 	}
 }
 
+// sharedConfigRequests names each shared configuration writer and produces
+// the request its screen sends. The route catalog test accounts for every
+// mutation using this list and the other write destinations.
+type configWriteRequest struct {
+	body    any
+	headers []string
+}
+
+func sharedConfigRequests(t *testing.T, configDir string) map[string]configWriteRequest {
+	t.Helper()
+	picture, mime := avatarForm(t, "a.png", "png")
+	member := agentSetup("agent1")
+	member["config_dir"], member["person_name"] = configDir, "Changed Name"
+	member["is_active"] = false
+	return map[string]configWriteRequest{
+		"PUT /config/intelligences":                     {body: map[string]any{"config_dir": configDir, "model_mapping": map[string]any{"default": "models/openai/default.yml"}}},
+		"POST /config/init":                             {body: map[string]any{"language": "en", "config_dir": configDir}},
+		"PUT /config/project":                           {body: map[string]any{"language": "ja", "config_dir": configDir}},
+		"PUT /config/project/default-person":            {body: map[string]any{"person_id": "agent1"}},
+		"POST /config/members":                          {body: maps.Clone(member)},
+		"PUT /config/members/{name}":                    {body: member},
+		"DELETE /config/members/{name}":                 {},
+		"POST /config/members/{name}/avatar":            {body: picture, headers: []string{"Content-Type", mime}},
+		"POST /config/members/{name}/avatar/{provider}": {},
+		"DELETE /identities/{name}":                     {},
+		"PUT /transcripts/settings":                     {body: map[string]any{"detail": "full", "retention_days": 7}},
+	}
+}
+
+func configBytes(t *testing.T, roots ...string) map[string][32]byte {
+	t.Helper()
+	files := map[string][32]byte{}
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.Type().IsRegular() {
+				files[path] = sha256.Sum256(fileBytes(t, path))
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return files
+}
+
 func TestConfigWritesUseTheSharedLocksAndReadOnlyListsRemainAvailable(t *testing.T) {
+	t.Parallel()
+	f, slack := slackSetupFixture(t)
+	requests := sharedConfigRequests(t, f.config())
+	// Use an existing member and both current revisions, as the editor does.
+	requests["POST /config/members"].body.(map[string]any)["expected_revisions"] =
+		f.result(t, "GET", "/config/members/agent1", nil, 200)["revisions"]
+	for _, root := range []string{filepath.Join(f.Root, "identity"), f.Workspace()} {
+		t.Run(filepath.Base(root), func(t *testing.T) {
+			lock, err := base.AcquireIdentityLock(root, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Release()
+			roots := []string{f.config(), f.identity(), filepath.Join(filepath.Dir(f.identity()), "local", "secrets.enc.json")}
+			before := configBytes(t, roots...)
+			for _, route := range slices.Sorted(maps.Keys(requests)) {
+				t.Run(route, func(t *testing.T) {
+					method, path, _ := strings.Cut(route, " ")
+					path = strings.NewReplacer("{name}", "agent1", "{provider}", "slack").Replace(path)
+					request := requests[route]
+					answer := f.request(t, method, path, request.body, 503, request.headers...).JSON(t)
+					wantConfigCode(t, answer, "config_busy")
+					if !reflect.DeepEqual(configBytes(t, roots...), before) {
+						t.Fatal("refused writer changed shared configuration")
+					}
+				})
+			}
+			wantConfigCode(t, f.result(t, "GET", "/config/project", nil, 503), "config_busy")
+			wantConfigCode(t, f.result(t, "GET", "/config/members/agent1", nil, 503), "config_busy")
+			f.request(t, "GET", "/team", nil, 200)
+			f.request(t, "GET", "/identities", nil, 200)
+		})
+	}
+	if len(slack.methods()) != 0 {
+		t.Fatal("refused avatar import contacted Slack")
+	}
+}
+
+func TestConfigDefaultPersonRefusesLockBeforeReadingBrokenSettings(t *testing.T) {
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{ConfigWriteTimeout: time.Millisecond})
 	f.init(t, nil)
 	f.add(t, agentSetup("alice"))
-	for _, root := range []string{filepath.Join(f.Root, "identity"), f.Workspace()} {
-		lock, err := base.AcquireIdentityLock(root, time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, method := range []string{"GET", "PUT"} {
-			body := map[string]any{"language": "en", "config_dir": f.config()}
-			wantConfigCode(t, f.result(t, method, "/config/project", body, 503), "config_busy")
-		}
-		wantConfigCode(t, f.result(t, "GET", "/config/members/alice", nil, 503), "config_busy")
-		f.request(t, "GET", "/team", nil, 200)
-		f.request(t, "GET", "/identities", nil, 200)
-		lock.Release()
+	lock, err := base.AcquireIdentityLock(filepath.Join(f.Root, "identity"), time.Second)
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer lock.Release()
+	if err := os.Remove(filepath.Join(f.config(), "team", "members", "alice", "member.yml")); err != nil {
+		t.Fatal(err)
+	}
+	replaceFixtureFile(t, filepath.Join(f.config(), "team", "project.yml"), "[")
+	replaceFixtureFile(t, filepath.Join(f.identity(), "team", "members", "alice", "identity.yml"), "person_type: human\n")
+	before := configBytes(t, f.config(), f.identity())
+	wantConfigCode(t, f.result(t, "PUT", "/config/project/default-person", map[string]any{"person_id": "alice"}, 503), "config_busy")
+	if !reflect.DeepEqual(configBytes(t, f.config(), f.identity()), before) {
+		t.Fatal("refused default-person save changed configuration")
+	}
+}
+
+func avatarForm(t *testing.T, name, body string) (string, string) {
+	t.Helper()
+	var content bytes.Buffer
+	writer := multipart.NewWriter(&content)
+	file, err := writer.CreateFormFile("file", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = file.Write([]byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return content.String(), writer.FormDataContentType()
 }
 
 func TestConfigMemberAvatarReplacesItsFileAndRequiresOwnerOrSession(t *testing.T) {
@@ -379,36 +653,36 @@ func TestConfigMemberAvatarReplacesItsFileAndRequiresOwnerOrSession(t *testing.T
 	f.init(t, nil)
 	f.add(t, agentSetup("alice"))
 	const path = "/config/members/alice/avatar"
+	if got := f.result(t, "GET", "/config/members/alice", nil, 200)["avatar_timestamp"]; got != float64(0) {
+		t.Fatalf("missing avatar timestamp = %v", got)
+	}
 	wantConfigCode(t, f.result(t, "GET", path, nil, 404), "avatar_not_found")
 	dir := filepath.Join(f.identity(), "team", "members", "alice")
 	replaceFixtureFile(t, filepath.Join(dir, "AVATAR.JPG"), "old")
 	upload := func(name, body string, want int) servertest.Response {
 		t.Helper()
-		var content bytes.Buffer
-		writer := multipart.NewWriter(&content)
-		file, err := writer.CreateFormFile("file", name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = file.Write([]byte(body)); err != nil {
-			t.Fatal(err)
-		}
-		if err = writer.Close(); err != nil {
-			t.Fatal(err)
-		}
-		return f.request(t, "POST", path, content.String(), want, "Content-Type", writer.FormDataContentType())
+		content, mime := avatarForm(t, name, body)
+		return f.request(t, "POST", path, content, want, "Content-Type", mime)
 	}
 	uploaded := upload("picture.PNG", "new", 200).JSON(t)
-	if uploaded["avatar_timestamp"].(float64) <= 0 {
-		t.Fatal("missing picture mtime")
+	picture := filepath.Join(dir, "avatar.png")
+	if want := float64(must(os.Stat(picture)).ModTime().Unix()); uploaded["avatar_timestamp"] != want {
+		t.Fatalf("avatar_timestamp = %v, file mtime = %v", uploaded["avatar_timestamp"], want)
 	}
 	assertMissing(t, filepath.Join(dir, "AVATAR.JPG"))
+	mtime := time.Unix(1700000000, 0)
+	if err := os.Chtimes(picture, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.result(t, "GET", "/config/members/alice", nil, 200)["avatar_timestamp"]; got != float64(mtime.Unix()) {
+		t.Fatalf("member avatar timestamp = %v, want %d", got, mtime.Unix())
+	}
 	cookie, _ := sessionOf(t, f.Fixture)
 	response := f.Do(t, f.Request(t, "GET", api.Prefix+path, nil, "Cookie", cookie))
 	if response.Status != 200 || string(response.Body) != "new" || response.Header.Get("Cache-Control") != "no-cache" || response.Header.Get("Content-Type") != "image/png" {
 		t.Fatalf("avatar response %d %s %v", response.Status, response.Body, response.Header)
 	}
-	if response := f.Do(t, f.Request(t, "GET", api.Prefix+path+"?token=ignored", nil)); response.Status != 401 {
+	if response := f.Do(t, f.Request(t, "GET", api.Prefix+path+"?token="+url.QueryEscape(f.Token), nil)); response.Status != 401 {
 		t.Fatalf("unauthenticated avatar %d", response.Status)
 	}
 	wantConfigCode(t, upload("picture.png", strings.Repeat("a", setup.AvatarLimit+1), 400).JSON(t), "avatar_invalid")
@@ -460,6 +734,21 @@ func TestConfigWorkspaceStatusSwitchHealthAndRegistry(t *testing.T) {
 		t.Fatalf("registry %s (%v)", left.Body, err)
 	}
 	fileBytes(t, filepath.Join(f.config(), "team", "project.yml"))
+	obsolete := filepath.Join(f.Root, "gone")
+	if err := os.Mkdir(obsolete, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.Register(f.Data(), obsolete); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(obsolete); err != nil {
+		t.Fatal(err)
+	}
+	left = f.request(t, "DELETE", "/device/workspaces", map[string]any{"workspace_dir": obsolete}, 200)
+	if err := json.Unmarshal(left.Body, &paths); err != nil || !slices.Equal(paths, []string{other}) {
+		t.Fatalf("registry after forgetting missing workspace %s (%v)", left.Body, err)
+	}
+
 }
 
 func TestConfigWorkspaceRefusesActiveWorkAndInvalidOrStalePaths(t *testing.T) {
@@ -493,6 +782,105 @@ func TestConfigWorkspaceRefusesActiveWorkAndInvalidOrStalePaths(t *testing.T) {
 	form := agentSetup("alice")
 	form["config_dir"] = f.config()
 	wantConfigCode(t, f.result(t, "POST", "/config/members", form, 409), "config_changed")
+}
+
+func TestConfigComposedSavesRequireTheSelectedDirectory(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, nil)
+	f.add(t, agentSetup("agent1"))
+	other := filepath.Join(f.Root, "other", ".guildbotics", "config")
+	for path := range configBytes(t, f.config()) {
+		rel := must(filepath.Rel(f.config(), path))
+		replaceFixtureFile(t, filepath.Join(other, rel), string(fileBytes(t, path)))
+	}
+	before := configBytes(t, f.config(), other, f.identity())
+	requests := sharedConfigRequests(t, f.config())
+	paths := strings.NewReplacer("{name}", "agent1")
+	for _, route := range []string{"PUT /config/intelligences", "PUT /config/project", "POST /config/members", "PUT /config/members/{name}"} {
+		t.Run(route, func(t *testing.T) {
+			method, path, _ := strings.Cut(route, " ")
+			path = paths.Replace(path)
+			get := path
+			if method == "POST" {
+				get += "/agent1"
+			}
+			form := maps.Clone(requests[route].body.(map[string]any))
+			form["expected_revisions"] = f.result(t, "GET", get, nil, 200)["revisions"]
+			form["config_dir"] = other
+			wantConfigCode(t, f.result(t, method, path, form, 409), "config_changed")
+			delete(form, "config_dir")
+			wantConfigCode(t, f.result(t, method, path, form, 422), "validation_error")
+		})
+	}
+	if !reflect.DeepEqual(configBytes(t, f.config(), other, f.identity()), before) {
+		t.Fatal("refused saves changed shared configuration")
+	}
+}
+
+func TestConfigWorkspaceSwitchRefusesRunningServiceUntilStopped(t *testing.T) {
+	t.Parallel()
+	fixture, _ := runFixture(t, nil)
+	f := setupFixture{fixture}
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics", "local", "service.yml"), "scheduled: true\nroutine: false\nevent_queue: false\n")
+	state := func() map[string]any { return f.result(t, "GET", "/scheduler/status", nil, 200) }
+	if state()["has_active_work"] != false {
+		t.Fatal("initial work status was active")
+	}
+	f.API.StartSystemSession()
+	f.RunService(t)
+	other := filepath.Join(f.Root, "other")
+	third := filepath.Join(f.Root, "third")
+	replaceFixtureFile(t, filepath.Join(other, ".env"), "")
+	replaceFixtureFile(t, filepath.Join(third, ".env"), "HOME=/elsewhere\nUSERPROFILE=x\n")
+	selection := filepath.Join(f.Data(), "active-workspace.json")
+	form := map[string]any{"workspace_dir": other}
+	if state()["has_active_work"] != true {
+		t.Fatal("running service was never reported active")
+	}
+	refused := f.result(t, "POST", "/workspace", form, 409)
+	wantConfigCode(t, refused, "workspace_switch_blocked_by_active_work")
+	want := map[string]any{"active_work_count": float64(0), "scheduler_state": "running", "events_state": "stopped"}
+	if !reflect.DeepEqual(refused["context"], want) {
+		t.Fatalf("switch context = %v, want %v", refused["context"], want)
+	}
+	assertMissing(t, selection)
+	if got := f.result(t, "GET", "/health", nil, 200)["workspace"]; got != f.Workspace() {
+		t.Fatalf("refused switch selected %v", got)
+	}
+	if state()["scheduler"].(map[string]any)["running"] != true {
+		t.Fatal("refused switch stopped the scheduler")
+	}
+	assertMissing(t, filepath.Join(other, ".guildbotics", "local", "run"))
+	if registered := must(workspace.Registered(f.Data())); slices.Contains(registered, other) {
+		t.Fatal("refused switch registered the destination")
+	}
+	if got := stopScheduler(t, fixture, true)["has_active_work"]; got != false {
+		t.Fatalf("stopped work status = %v", got)
+	}
+	sessions := filepath.Join(f.Workspace(), ".guildbotics", "local", "run", "sessions")
+	entries := must(os.ReadDir(sessions))
+	if len(entries) != 1 || bytes.Contains(fileBytes(t, filepath.Join(sessions, entries[0].Name())), []byte("system.finished")) {
+		t.Fatal("stopping the scheduler ended the server transcript")
+	}
+	for _, root := range []string{other, third} {
+		switched := f.result(t, "POST", "/workspace", map[string]any{"workspace_dir": root}, 200)
+		if switched["workspace"] != root || switched["cwd"] != "" || switched["machine_state_dir"] != f.Data() || switched["project_file_exists"] != false {
+			t.Fatal(switched)
+		}
+		if got := configValue(t, selection); !reflect.DeepEqual(got, map[string]any{"workspace": root, "config_dir": filepath.Join(root, ".guildbotics", "config")}) {
+			t.Fatal(got)
+		}
+		if got := f.result(t, "GET", "/health", nil, 200)["workspace"]; got != root {
+			t.Fatalf("persisted workspace = %v", got)
+		}
+		if got := f.result(t, "GET", "/team", nil, 200)["members"]; !reflect.DeepEqual(got, []any{}) {
+			t.Fatalf("uninitialized team = %v", got)
+		}
+		if got := state()["has_active_work"]; got != false {
+			t.Fatalf("idle switch started work: %v", got)
+		}
+	}
 }
 
 func TestConfigServiceSettingsMergeAndPreserveLegacyRecordsOnRefusal(t *testing.T) {
@@ -557,7 +945,7 @@ func TestConfigTranscriptSettingsDefaultsUsageAndRetentionValidation(t *testing.
 	for _, test := range []struct {
 		stored string
 		days   float64
-	}{{"\" 7 \"", 7}, {"\"0\"", 1}, {"0", 30}, {"-2", 1}, {"invalid", 30}, {"null", 30}} {
+	}{{"\" 7 \"", 7}, {"\"0\"", 1}, {"0", 30}, {"-2", 1}, {"invalid", 30}, {"null", 30}, {"7.0", 30}} {
 		replaceFixtureFile(t, file, "retention_days: "+test.stored+"\n")
 		if got := f.result(t, "GET", path, nil, 200)["retention_days"]; got != test.days {
 			t.Errorf("%s: %v", test.stored, got)
@@ -754,20 +1142,7 @@ func TestConfigWorkspaceSwitchFinishesAfterTheRequestIsCancelled(t *testing.T) {
 		}
 		reply <- err
 	}()
-	wait := time.NewTicker(time.Millisecond)
-	defer wait.Stop()
-	for {
-		release, ok := f.API.Admit()
-		if !ok {
-			break
-		}
-		release()
-		select {
-		case <-wait.C:
-		case <-t.Context().Done():
-			t.Fatal(t.Context().Err())
-		}
-	}
+	waitForConfigSwitch(t, f)
 	cancel()
 	if err := <-reply; !errors.Is(err, context.Canceled) {
 		t.Fatalf("abandoned request error %v", err)
@@ -776,6 +1151,7 @@ func TestConfigWorkspaceSwitchFinishesAfterTheRequestIsCancelled(t *testing.T) {
 		t.Fatal("switch published before persisting registry")
 	}
 	wantConfigCode(t, f.result(t, "POST", "/scheduler/start", nil, 409), "command_workspace_changing")
+	wantConfigCode(t, f.result(t, "POST", "/member/run", map[string]any{"version": "x", "workspace_id": "x", "arguments": []string{"help"}}, 409), "command_workspace_changing")
 	f.API.Work.Close()
 	lock.Release()
 	f.API.Work.Wait()
@@ -849,5 +1225,59 @@ func TestConfigEmptyWorkspaceModelRetainsTheTemplateKey(t *testing.T) {
 	values, err := repository.Secrets(config.WorkspaceScope, config.DeviceKey{Keychain: f.Keys, MachineRoot: filepath.Dir(f.Data())}).Values()
 	if err != nil || values["OPENAI_API_KEY"] != "o" || values["CUSTOM_KEY"] != "c" {
 		t.Fatal("model keys were not saved and trimmed")
+	}
+}
+
+func TestConfigForgettingAWorkspaceWaitsForItsSelection(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, nil)
+	other := filepath.Join(f.Root, "other")
+	if err := os.Mkdir(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lock := must(base.HoldLock(filepath.Join(f.Data(), "workspaces.lock"), time.Second))
+	defer lock.Release()
+	form := map[string]any{"workspace_dir": other}
+	switched, forgotten := make(chan servertest.Response, 1), make(chan servertest.Response, 1)
+	go func() { switched <- f.Call(t, "POST", api.Prefix+"/workspace", form) }()
+	waitForConfigSwitch(t, f)
+	go func() { forgotten <- f.Call(t, "DELETE", api.Prefix+"/device/workspaces", form) }()
+	lock.Release()
+	if got := <-switched; got.Status != 200 {
+		t.Fatalf("switch: %d %s", got.Status, got.Body)
+	}
+	denied := <-forgotten
+	if denied.Status != 400 {
+		t.Fatalf("forget selected workspace: %d %s", denied.Status, denied.Body)
+	}
+	wantConfigCode(t, denied.JSON(t), "unsafe_host_path")
+	if selected := configValue(t, filepath.Join(f.Data(), "active-workspace.json")); selected["workspace"] != other {
+		t.Fatal(selected)
+	}
+	registry := f.request(t, "GET", "/device/workspaces", nil, 200)
+	var paths []string
+	if err := json.Unmarshal(registry.Body, &paths); err != nil || !slices.Contains(paths, other) {
+		t.Fatalf("workspace registry %s (%v)", registry.Body, err)
+	}
+}
+
+func waitForConfigSwitch(t *testing.T, f setupFixture) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	wait := time.NewTicker(time.Millisecond)
+	defer wait.Stop()
+	for {
+		release, ok := f.API.Admit()
+		if !ok {
+			return
+		}
+		release()
+		select {
+		case <-wait.C:
+		case <-ctx.Done():
+			t.Fatal("workspace switch did not acquire its admission lock")
+		}
 	}
 }

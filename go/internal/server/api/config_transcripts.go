@@ -36,20 +36,12 @@ func transcriptRetention(value any) int64 {
 		if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
 			days = n
 		}
-	case int:
-		if v != 0 {
-			days = int64(v)
-		}
-	case uint64:
-		if v > 0 && uint64(int64(v)) == v && int64(v) > 0 {
-			days = int64(v)
-		}
 	case int64:
 		if v != 0 {
 			days = v
 		}
-	case float64:
-		if v != 0 && float64(int64(v)) == v {
+	case uint64:
+		if v > 0 && v <= 1<<63-1 {
 			days = int64(v)
 		}
 	}

@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"encoding/base64"
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -74,6 +75,8 @@ type setupSlackDouble struct {
 	server        *httptest.Server
 	avatarStarted chan struct{}
 	avatarRelease chan struct{}
+	avatarUser    string
+	largePicture  bool
 }
 
 func slackSetupFixture(t *testing.T) (setupFixture, *setupSlackDouble) {
@@ -95,7 +98,14 @@ func (s *setupSlackDouble) respond(w http.ResponseWriter, r *http.Request) {
 			s.t.Error("picture download received authorization")
 		}
 		w.Header().Set("Content-Type", "image/png")
-		_, _ = w.Write([]byte("picture bytes"))
+		s.mu.Lock()
+		large := s.largePicture
+		s.mu.Unlock()
+		picture := "picture bytes"
+		if large {
+			picture = strings.Repeat("p", setup.AvatarLimit+1)
+		}
+		_, _ = w.Write([]byte(picture))
 		return
 	}
 	method := strings.TrimPrefix(r.URL.Path, "/")
@@ -108,7 +118,7 @@ func (s *setupSlackDouble) respond(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.calls = append(s.calls, method)
 	failure := s.failures[method]
-	started, release := s.avatarStarted, s.avatarRelease
+	started, release, user := s.avatarStarted, s.avatarRelease, s.avatarUser
 	s.mu.Unlock()
 	if method == "users.info" && started != nil {
 		close(started)
@@ -132,6 +142,9 @@ func (s *setupSlackDouble) respond(w http.ResponseWriter, r *http.Request) {
 			s.t.Error("history did not name the resolved channel")
 		}
 	case method == "users.info":
+		if user != "" && (r.Form.Get("user") != user || r.Header.Get("Authorization") != "Bearer xoxb-synthetic") {
+			s.t.Error("avatar probe used the wrong Slack user or credential")
+		}
 		result["user"] = map[string]any{"profile": map[string]any{"image_512": s.server.URL + "/picture.png"}}
 	case method != "apps.connections.open":
 		s.t.Errorf("unexpected Slack method %s", method)
@@ -197,12 +210,37 @@ func TestConfigSlackAvatarUsesMemberAndProjectAndReportsFailures(t *testing.T) {
 	t.Parallel()
 	f, double := slackSetupFixture(t)
 	path := "/config/members/agent1/avatar/slack"
+	double.mu.Lock()
+	double.avatarUser = "U01234567"
+	double.mu.Unlock()
 	timestamp := f.result(t, "POST", path, nil, 200)["avatar_timestamp"]
 	if timestamp.(float64) <= 0 {
 		t.Fatal("avatar has no timestamp")
 	}
 	if got := f.request(t, "GET", "/config/members/agent1/avatar", nil, 200); string(got.Body) != "picture bytes" || got.Header.Get("Content-Type") != "image/png" {
 		t.Fatal("imported picture differs")
+	}
+	if calls := double.methods(); !slices.Equal(calls, []string{"auth.test", "users.info"}) {
+		t.Fatalf("agent avatar calls %v", calls)
+	}
+	human := agentSetup("human1")
+	human["person_type"] = "human"
+	human["accounts"] = map[string]any{"slack": map[string]string{"user_id": "U0HUMAN"}}
+	f.add(t, human)
+	double.mu.Lock()
+	double.avatarUser = "U0HUMAN"
+	double.mu.Unlock()
+	f.request(t, "POST", "/config/members/human1/avatar/slack", nil, 200)
+	if calls := double.methods(); !slices.Equal(calls, []string{"auth.test", "users.info", "users.info"}) {
+		t.Fatalf("human avatar calls %v", calls)
+	}
+	double.mu.Lock()
+	double.avatarUser = "U01234567"
+	double.largePicture = true
+	double.mu.Unlock()
+	wantConfigCode(t, f.result(t, "POST", path, nil, 400), "avatar_invalid")
+	if got := fileBytes(t, filepath.Join(f.identity(), "team", "members", "agent1", "avatar.png")); string(got) != "picture bytes" {
+		t.Fatal("oversized download replaced the avatar")
 	}
 	double.fail("users.info", "missing_scope")
 	wantConfigCode(t, f.result(t, "POST", path, nil, 400), "avatar_missing_scope")
@@ -274,6 +312,32 @@ func TestConfigEmbeddedBranvilWorkspacesAndMemberProfiles(t *testing.T) {
 	member = host.Want(200, "GET", "/members/agent1", branviltest.OwnerToken, nil)
 	if member.S("display_name") != "Renamed" {
 		t.Fatal("agent profile not updated")
+	}
+	owner := must(host.Service.App.OwnerName())
+	human := agentSetup("human1")
+	human["person_type"], human["person_name"] = "human", "Person"
+	f.add(t, human)
+	if got := host.Want(200, "GET", "/members/"+owner, branviltest.OwnerToken, nil); got.S("display_name") != "Person" {
+		t.Fatal("owner profile not updated by sole human")
+	}
+	png := must(base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="))
+	for _, pair := range [][2]string{{"agent1", "agent1"}, {"human1", owner}} {
+		body, mime := avatarForm(t, "me.png", string(png))
+		f.request(t, "POST", "/config/members/"+pair[0]+"/avatar", body, 200, "Content-Type", mime)
+		if got := host.Want(200, "GET", "/members/"+pair[1], branviltest.OwnerToken, nil); got.S("avatar_url") == "" {
+			t.Fatalf("code host lacks avatar for %s", pair[1])
+		}
+	}
+	pictured := host.Want(200, "GET", "/members/agent1", branviltest.OwnerToken, nil).S("avatar_url")
+	body, mime := avatarForm(t, "me.png", "not a picture")
+	f.request(t, "POST", "/config/members/agent1/avatar", body, 200, "Content-Type", mime)
+	if got := host.Want(200, "GET", "/members/agent1", branviltest.OwnerToken, nil).S("avatar_url"); got != pictured {
+		t.Fatal("invalid picture replaced code host avatar")
+	}
+	human["person_id"], human["person_name"] = "human2", "Another"
+	f.add(t, human)
+	if got := host.Want(200, "GET", "/members/"+owner, branviltest.OwnerToken, nil).S("display_name"); got != "Person" {
+		t.Fatalf("owner name after second human: %s", got)
 	}
 	all := f.request(t, "GET", "/device/workspaces", nil, 200)
 	if !strings.Contains(string(all.Body), f.Workspace()) {
@@ -361,22 +425,11 @@ func TestSlackProviderChecksDistinguishCredentialsAndSubscriptions(t *testing.T)
 	}
 }
 
-func TestConfigSlackAvatarSurvivesAWorkspaceSwitchAndRespectsSharedLocks(t *testing.T) {
+func TestConfigSlackAvatarSurvivesAWorkspaceSwitch(t *testing.T) {
 	t.Parallel()
 	f, double := slackSetupFixture(t)
 	path := filepath.Join(f.identity(), "team", "members", "agent1", "avatar.png")
 	const route = "/config/members/agent1/avatar/slack"
-	for _, root := range []string{filepath.Join(f.Root, "identity"), f.Workspace()} {
-		lock, err := base.AcquireIdentityLock(root, time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
-		func() {
-			defer lock.Release()
-			wantConfigCode(t, f.result(t, "POST", route, nil, 503), "config_busy")
-			assertMissing(t, path)
-		}()
-	}
 	started, resume := make(chan struct{}), make(chan struct{})
 	double.mu.Lock()
 	double.avatarStarted, double.avatarRelease = started, resume

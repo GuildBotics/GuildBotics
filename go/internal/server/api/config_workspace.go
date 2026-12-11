@@ -221,10 +221,9 @@ func (a *API) selectWorkspace(requested, lang string) switchResult {
 	if err != nil {
 		return switchResult{refused: &commands.Refusal{Status: 400, Code: "unsafe_host_path", Reason: environment.Spoken(err, lang)}}
 	}
-	a.scheduler.Stop(true, false)
-	if refused := a.activeSwitchRefusal(false); refused != nil {
-		return switchResult{refused: refused}
-	}
+	// The caller holds the exclusive selection lock. The initial check
+	// established that no scheduler or admitted execution was still running,
+	// and neither can start while the selection is locked.
 	if err := execution.Recover(a.identityRoot, root); err != nil {
 		return switchResult{err: err}
 	}

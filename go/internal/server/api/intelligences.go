@@ -46,12 +46,12 @@ func (a *API) projectIntelligence(w http.ResponseWriter, r *http.Request) (setup
 		fail(w, r, http.StatusBadRequest, "project_not_found", nil)
 		return setup.IntelligenceConfig{}, "", false
 	}
-	repo, err := config.NewRepository(base.NewSharedWrites(a.identityRoot, root))
+	service, err := a.setupAt(root)
 	if err != nil {
 		a.intelligenceError(w, r, err)
 		return setup.IntelligenceConfig{}, "", false
 	}
-	return setup.IntelligenceConfig{Repository: repo, Templates: a.intelligenceTemplates()}, root, true
+	return setup.IntelligenceConfig{Repository: service.Repository, Templates: service.Templates}, root, true
 }
 
 func (a *API) intelligenceError(w http.ResponseWriter, r *http.Request, err error) {
