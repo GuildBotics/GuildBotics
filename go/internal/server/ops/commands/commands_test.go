@@ -67,7 +67,7 @@ func TestRunMemberSelectionPreservesTheExplicitConfiguredAndImplicitOrder(t *tes
 	}
 	selected := func(tm config.Team, named *string) string {
 		t.Helper()
-		m, refusal := selectPerson(tm, named)
+		m, refusal := SelectPerson(tm, named)
 		if refusal != nil {
 			t.Fatalf("%v: %+v", named, refusal)
 		}
@@ -92,17 +92,17 @@ func TestRunMemberSelectionPreservesTheExplicitConfiguredAndImplicitOrder(t *tes
 	if selected(tm, nil) != "mika" {
 		t.Error("the next active agent")
 	}
-	if _, refusal := selectPerson(without(tm, "mika"), nil); refusal == nil || refusal.Code != "person_selection_required" {
+	if _, refusal := SelectPerson(without(tm, "mika"), nil); refusal == nil || refusal.Code != "person_selection_required" {
 		t.Errorf("no active agent: %+v", refusal)
 	}
 	tm = load("mika")
 	if selected(tm, nil) != "mika" || selected(tm, name("haru")) != "haru" {
 		t.Error("the configured default, unless one is named")
 	}
-	if _, refusal := selectPerson(tm, name("unknown")); refusal == nil || refusal.Code != "person_not_found" {
+	if _, refusal := SelectPerson(tm, name("unknown")); refusal == nil || refusal.Code != "person_not_found" {
 		t.Errorf("unknown: %+v", refusal)
 	}
-	if _, refusal := selectPerson(load("removed"), nil); refusal == nil || refusal.Code != "person_not_found" {
+	if _, refusal := SelectPerson(load("removed"), nil); refusal == nil || refusal.Code != "person_not_found" {
 		t.Errorf("removed default: %+v", refusal)
 	}
 	// Names match in lowercase as Rust's to_lowercase has it: a final sigma
@@ -113,7 +113,7 @@ func TestRunMemberSelectionPreservesTheExplicitConfiguredAndImplicitOrder(t *tes
 	if selected(tm, name("μικας")) != "mika" {
 		t.Error("a final sigma")
 	}
-	if _, refusal := selectPerson(tm, name("μικασ")); refusal == nil || refusal.Code != "person_not_found" {
+	if _, refusal := SelectPerson(tm, name("μικασ")); refusal == nil || refusal.Code != "person_not_found" {
 		t.Errorf("a sigma that is not final: %+v", refusal)
 	}
 }

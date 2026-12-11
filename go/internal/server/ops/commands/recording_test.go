@@ -1,0 +1,97 @@
+package commands
+
+import (
+	"context"
+	"encoding/json/v2"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/host"
+	"guildbotics/go/internal/observability"
+)
+
+func TestHostConversationWritesAndRotatesOnlyItsBoundWork(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	now := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	settings := Setting{Workspace: root, Now: func() time.Time { return now }, Recorder: observability.NewRecorder(slog.New(slog.DiscardHandler))}
+	command := environment.Command{PersonID: "mira", WorkKind: "ticket", WorkIdentity: "ticket-a", Name: "fixture"}
+	started := &Started{setting: settings, command: command}
+	state := &turns{started: started, command: command, workspace: root, lang: "en", tools: map[string]bool{"codex": true}}
+	window, err := host.OpenWindow(state.call, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = window.Close() })
+	call := func(op string, data map[string]any) (int, map[string]any) {
+		t.Helper()
+		body, err := base.CompactJSON(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(context.Background(), "POST", fmt.Sprintf("http://127.0.0.1:%d/host/%s", window.Guest().Port, op), strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+window.Guest().Token)
+		req.Header.Set("Content-Type", "application/json")
+		reply, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reply.Body.Close()
+		var payload struct{ Result map[string]any }
+		if err := json.UnmarshalRead(reply.Body, &payload, json.MatchCaseInsensitiveNames(true)); err != nil {
+			t.Fatal(err)
+		}
+		return reply.StatusCode, payload.Result
+	}
+	key := map[string]any{"person_id": "mira", "work_kind": "ticket", "work_identity": "ticket-a", "adapter": "codex"}
+	code, record := call("resolve", map[string]any{"key": key, "policy": "auto", "model": "fixture-model"})
+	if code != 200 || record["provider_session_id"] != "" || record["generation"] != float64(0) || record["model"] != "fixture-model" {
+		t.Fatal(code, record)
+	}
+	record["provider_session_id"] = "provider-session"
+	if code, _ := call("save", map[string]any{"record": record}); code != 200 {
+		t.Fatal(code)
+	}
+	code, record = call("resolve", map[string]any{"key": key, "policy": "resume", "model": ""})
+	if code != 200 || record["provider_session_id"] != "provider-session" {
+		t.Fatal(code, record)
+	}
+	if code, _ := call("mark_unhealthy", map[string]any{"record": record, "reason": "turn_failed"}); code != 200 {
+		t.Fatal(code)
+	}
+	if code, _ := call("resolve", map[string]any{"key": key, "policy": "resume", "model": ""}); code == 200 {
+		t.Fatal("an unhealthy conversation resumed")
+	}
+	code, fresh := call("resolve", map[string]any{"key": key, "policy": "auto", "model": ""})
+	if code != 200 || fresh["generation"] != float64(1) || fresh["provider_session_id"] != "" || fresh["rotation_reason"] != "turn_failed" {
+		t.Fatal(code, fresh)
+	}
+	key["adapter"] = "another-adapter"
+	if code, _ := call("resolve", map[string]any{"key": key, "policy": "auto", "model": ""}); code == 200 {
+		t.Fatal("an unconfigured adapter was accepted")
+	}
+	key["adapter"] = "codex"
+	key["work_identity"] = "another-ticket"
+	if code, _ := call("resolve", map[string]any{"key": key, "policy": "auto", "model": ""}); code == 200 {
+		t.Fatal("another conversation was accepted")
+	}
+	files, err := filepath.Glob(filepath.Join(root, ".guildbotics/local/agent-runtime/conversations/mira/codex/*.json"))
+	if err != nil || len(files) != 1 {
+		t.Fatal(files, err)
+	}
+	raw, err := os.ReadFile(files[0])
+	if err != nil || !strings.Contains(string(raw), `"version":1`) {
+		t.Fatal("missing persisted conversation version")
+	}
+}

@@ -1,0 +1,492 @@
+package api_test
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/branvil/store"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/envtest"
+	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/server/api"
+	"guildbotics/go/internal/server/servertest"
+	"guildbotics/go/internal/wire"
+)
+
+func awaitRun(t *testing.T, f *servertest.Fixture, person string) observability.RunRecord {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, record := range must(observability.OpenRunStore(f.Workspace()).Records()) {
+			if record.MemberID == person && record.FinishedAt != nil {
+				return record
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("no settled run for %s: %v", person, serviceState(t, f))
+	return observability.RunRecord{}
+}
+
+func TestManualPatrolUsesTheSameTicketRunAndMemberLease(t *testing.T) {
+	t.Parallel()
+	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		facts, err := envtest.Facts(e)
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		if err = hostMember(ctx, e, "Fixed.", "ticket", "comment", "--url", facts.WorkIdentity); err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		err = hostMember(ctx, e, "Done.", "task", "complete", "--status", "done")
+		return wire.CommandReplyJson{TextOutput: "Fixed."}, err
+	})
+	s, path := patrolFixture(t, f)
+	url := readyFixtureTicket(t, s, path, "Manual")
+	r := f.Call(t, "POST", runPath, map[string]any{"command": patrol, "person": member})
+	if r.Status != http.StatusOK {
+		t.Fatalf("%d %s", r.Status, r.Body)
+	}
+	record := awaitRun(t, f, member)
+	if record.Status != observability.Succeeded || record.Source != "manual" || record.ExecutionMode != observability.UserInitiated ||
+		record.Result == nil || record.Result.SubjectURL != url || r.JSON(t)["trace_id"] != record.RunID {
+		t.Fatal(record)
+	}
+	r = f.Call(t, "POST", runPath, map[string]any{"command": patrol, "person": member})
+	if r.Status != 200 || r.JSON(t)["trace_id"] != "" || len(must(observability.OpenRunStore(f.Workspace()).Records())) != 1 {
+		t.Fatalf("idle command: %d %s", r.Status, r.Body)
+	}
+}
+
+func TestSchedulerNotifiesOwnerFromBlockedRunAndSuppressesWaitForActiveAgent(t *testing.T) {
+	for _, asking := range []bool{false, true} {
+		t.Run(fmt.Sprint(asking), func(t *testing.T) {
+			t.Parallel()
+			hookCalls := make(chan string, 4)
+			hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var message map[string]any
+				if json.UnmarshalRead(r.Body, &message) != nil {
+					w.WriteHeader(400)
+					return
+				}
+				text, _ := message["text"].(string)
+				hookCalls <- text
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			t.Cleanup(hook.Close)
+			f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+				facts, err := envtest.Facts(e)
+				if err != nil {
+					return wire.CommandReplyJson{}, err
+				}
+				comment := "Waiting for details."
+				status := []string{"task", "complete", "--status", "blocked"}
+				if asking && facts.PersonID == member {
+					comment = "@rowan can you check?"
+					status = []string{"task", "complete", "--status", "asking", "--waiting-for", "rowan"}
+				}
+				if facts.PersonID != "fixture-member" {
+					status = []string{"task", "complete", "--status", "done"}
+				}
+				if err = hostMember(ctx, e, comment, "ticket", "comment", "--url", facts.WorkIdentity); err != nil {
+					return wire.CommandReplyJson{}, err
+				}
+				err = hostMember(ctx, e, "Waiting.", status...)
+				return wire.CommandReplyJson{}, err
+			})
+			s, path := patrolFixture(t, f)
+			s.Want(200, "PUT", "/admin/webhook", branviltest.OwnerToken, map[string]any{"url": hook.URL})
+			setRoutine(t, f, patrol, 3)
+			if asking {
+				root := filepath.Join(f.Workspace(), ".guildbotics", "config", "team", "members", "rowan")
+				identity := filepath.Join(f.Root, "identity", ".guildbotics", "config", "team", "members", "rowan")
+				replaceFixtureFile(t, filepath.Join(root, "member.yml"), "is_active: true\nroutine_commands: [workflows/ticket_driven_workflow]\n")
+				replaceFixtureFile(t, filepath.Join(identity, "identity.yml"), "person_id: rowan\nname: Rowan\nperson_type: agent\n")
+				s.Member(branviltest.OwnerToken, "rowan", "agent")
+				replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/local/service.yml"),
+					"scheduled: false\nevent_queue: false\nmax_in_progress_tickets: 1\n")
+				s.Want(201, "POST", path, branviltest.OwnerToken, map[string]any{"title": "Review", "assignee": "rowan", "lane": "ready"})
+			}
+			lane := "ready"
+			if asking {
+				lane = "in_progress"
+			}
+			url := s.Want(201, "POST", path, branviltest.OwnerToken, map[string]any{"title": "Fix login", "assignee": member, "lane": lane}).S("url")
+			f.RunService(t)
+			run := awaitRun(t, f, member)
+			stopScheduler(t, f, false)
+			trace := observability.NewRecorder(nil).Diagnostics(f.Workspace())
+			if asking {
+				if run.Result == nil || run.Result.Status != observability.Asking || len(run.Result.WaitingFor) != 1 || run.Result.WaitingFor[0] != "rowan" {
+					t.Fatal(run)
+				}
+				record, err := trace.Event(run.RunID, "work_stop.suppressed")
+				if err != nil || record == nil {
+					t.Fatalf("suppression evidence: %v %v", record, err)
+				}
+				select {
+				case <-hookCalls:
+					t.Fatal("an agent-only wait notified the owner")
+				default:
+				}
+			} else {
+				if run.Result == nil || run.Result.Status != observability.Blocked {
+					t.Fatal(run)
+				}
+				select {
+				case text := <-hookCalls:
+					if !strings.Contains(text, url) {
+						t.Errorf("webhook did not name its ticket: %q", text)
+					}
+				default:
+					t.Fatal("blocked run did not notify the owner")
+				}
+			}
+		})
+	}
+}
+
+func TestSchedulerFailureSpeechUsesTheBoundRunAndFallsBackToNotice(t *testing.T) {
+	for _, speech := range []string{"  I will check the run.  ", ""} {
+		t.Run(fmt.Sprint(speech != ""), func(t *testing.T) {
+			t.Parallel()
+			var held atomic.Bool
+			var f *servertest.Fixture
+			f, _ = runFixture(t, func(_ context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+				req, err := envtest.Request(e)
+				if err != nil {
+					return wire.CommandReplyJson{}, err
+				}
+				if req.Name == patrol {
+					return wire.CommandReplyJson{}, errors.New("synthetic ticket failure")
+				}
+				if req.Name != "functions/talk_as" || req.Invocation != nil || !req.WantsResult {
+					t.Errorf("unexpected speech helper: %s (workflow: %t, result: %t)", req.Name, req.Invocation != nil, req.WantsResult)
+					return wire.CommandReplyJson{}, errors.New("unexpected helper")
+				}
+				facts, err := envtest.Facts(e)
+				if err != nil {
+					return wire.CommandReplyJson{}, err
+				}
+				record, err := observability.OpenRunStore(f.Workspace()).Read(facts.RunID)
+				if err != nil || record == nil || record.Status != observability.Running {
+					return wire.CommandReplyJson{}, fmt.Errorf("missing held record: %v", err)
+				}
+				held.Store(true)
+				if speech == "" {
+					return wire.CommandReplyJson{}, errors.New("synthetic talk_as failure")
+				}
+				return wire.CommandReplyJson{Result: jsontext.Value(must(json.Marshal(map[string]any{"content": speech})))}, nil
+			})
+			s, path := patrolFixture(t, f)
+			setRoutine(t, f, patrol, 1)
+			url := readyFixtureTicket(t, s, path, "Needs attention")
+			f.RunService(t)
+			run := awaitRun(t, f, member)
+			stopScheduler(t, f, false)
+			if run.Status != observability.Failed || !held.Load() {
+				t.Fatalf("status %s; helper observed: %t", run.Status, held.Load())
+			}
+			a := s.Service.Agent("testing", member, "Fixture", nil)
+			defer a.Close()
+			page := must(a.Read(t.Context(), branvil.TicketComments, url, nil, ""))
+			var comment branvil.CommentView
+			if len(page.Items) != 1 || json.Unmarshal(page.Items[0], &comment) != nil {
+				t.Fatalf("failure comments %d", len(page.Items))
+			}
+			want := strings.TrimSpace(speech)
+			if want == "" {
+				want = base.T("en", "drivers.task_scheduler.task_error")
+			}
+			if comment.Body != want {
+				t.Fatalf("comment %q, want %q", comment.Body, want)
+			}
+		})
+	}
+}
+
+func TestSchedulerDraftsPullPastItsReviewLimitWithoutStartingGuest(t *testing.T) {
+	t.Parallel()
+	var guests atomic.Int32
+	f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+		guests.Add(1)
+		return wire.CommandReplyJson{}, nil
+	})
+	w := branviltest.NewWorld(t, nil)
+	ws := f.Workspace()
+	if err := w.Service.Store.Write(func(writer *store.Writer) error {
+		workspaces, err := store.PrefixAll[branvil.Workspace](&writer.Reader, store.Workspaces, nil)
+		if err != nil {
+			return err
+		}
+		for _, entry := range workspaces {
+			if entry.Name == branviltest.WS {
+				entry.ExecutionRoot = &ws
+				return writer.Put(store.Workspaces, store.Key{}.S(entry.ID), &entry)
+			}
+		}
+		return errors.New("workspace not found")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.API.AttachCodeHost(schedulerBranvil{w.Service})
+	replaceFixtureFile(t, filepath.Join(ws, ".guildbotics/config/team/project.yml"),
+		"language: en\nservices:\n  ticket_service: {name: branvil}\n  code_hosting_service: {name: branvil}\n")
+	setRoutine(t, f, patrol, 3)
+	w.Member(w.Owner, member, "agent")
+	_, repo := w.Get(w.RepoPath(), w.Owner)
+	revision := repo.(map[string]any)["revision"]
+	w.Want(200, "PATCH", w.RepoPath(), w.Owner, map[string]any{"revision": revision, "review_rounds": 1})
+	sha := w.PushChange("fix", "README.md", "first")
+	author := w.Service.Agent(branviltest.WS, "mira", "Mira", nil)
+	defer author.Close()
+	url := must(author.CreatePull(t.Context(), branviltest.Repo, branvil.NewPull{Head: "fix", Title: "Review limit"})).View.URL
+	agent := w.Service.Agent(branviltest.WS, member, "Fixture Member", nil)
+	defer agent.Close()
+	_, err := agent.Review(t.Context(), url, branvil.NewReview{Verdict: "request_changes", Commit: sha, Body: "Please fix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.PushChange("fix", "README.md", "fixed")
+	f.RunService(t)
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		got := must(agent.PullView(t.Context(), url))
+		page := must(agent.Read(t.Context(), branvil.PullRequestComments, url, nil, ""))
+		if got.Draft && len(page.Items) > 0 {
+			var comment branvil.CommentView
+			if json.Unmarshal(page.Items[0], &comment) != nil || comment.Meta == nil || !strings.Contains(string(*comment.Meta), `"reason":"review_limit"`) {
+				t.Fatal("no review limit notice")
+			}
+			if guests.Load() != 0 || len(must(observability.OpenRunStore(ws).Records())) != 0 {
+				t.Fatal("a guest ran for the review limit")
+			}
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatal("review limit did not draft the pull")
+}
+
+func waitForScheduler(t *testing.T, f *servertest.Fixture, what string, ready func(map[string]any) bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if ready(serviceState(t, f)) {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("scheduler did not %s: %v", what, serviceState(t, f))
+}
+
+func TestSchedulerOwnerTicketChangeWakesPatrolBeforeItsInterval(t *testing.T) {
+	t.Parallel()
+	seen := make(chan string, 2)
+	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		facts, err := envtest.Facts(e)
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		if err := hostMember(ctx, e, "Fixed.", "ticket", "comment", "--url", facts.WorkIdentity); err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		if err := hostMember(ctx, e, "Done.", "task", "complete", "--status", "done"); err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		seen <- facts.WorkIdentity
+		return wire.CommandReplyJson{}, nil
+	})
+	s, path := patrolFixture(t, f)
+	setRoutine(t, f, patrol, 3)
+	first := readyFixtureTicket(t, s, path, "First")
+	f.RunService(t)
+	waitForScheduler(t, f, "finish its initial patrol", func(status map[string]any) bool { return status["cycle_count"].(float64) >= 1 })
+	second := readyFixtureTicket(t, s, path, "Second")
+	for _, want := range []string{first, second} {
+		select {
+		case got := <-seen:
+			if got != want {
+				t.Fatalf("work target %s, want %s", got, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the owner change did not wake patrol")
+		}
+	}
+	stopScheduler(t, f, false)
+	if runs := must(observability.OpenRunStore(f.Workspace()).Records()); len(runs) != 2 {
+		t.Fatal(runs)
+	}
+}
+
+func TestSchedulerPatrolDefersWhileHubMemberRunsAreDisabled(t *testing.T) {
+	t.Parallel()
+	var runs atomic.Int32
+	f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+		runs.Add(1)
+		return wire.CommandReplyJson{}, nil
+	})
+	s, path := patrolFixture(t, f)
+	setRoutine(t, f, patrol, 1)
+	readyFixtureTicket(t, s, path, "Waiting")
+	if err := s.Service.App.SetRunnerMemberRuns("hub-runner", false); err != nil {
+		t.Fatal(err)
+	}
+	f.RunService(t)
+	waitForScheduler(t, f, "defer twice", func(status map[string]any) bool { return status["cycle_count"].(float64) >= 2 })
+	view := stopScheduler(t, f, false)["scheduler"].(map[string]any)
+	if view["cycle_failure_count"] != float64(0) || runs.Load() != 0 || len(must(observability.OpenRunStore(f.Workspace()).Records())) != 0 {
+		t.Fatal(view)
+	}
+}
+
+func TestSchedulerUnavailableEnvironmentLeavesTicketReadyUntilItReturns(t *testing.T) {
+	t.Parallel()
+	var ready atomic.Bool
+	guest := readinessGuest{ready: &ready, run: func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		facts, err := envtest.Facts(e)
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		if err := hostMember(ctx, e, "Fixed.", "ticket", "comment", "--url", facts.WorkIdentity); err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		return wire.CommandReplyJson{}, hostMember(ctx, e, "Done.", "task", "complete", "--status", "done")
+	}}
+	f, _ := runFixtureGuest(t, guest)
+	s, path := patrolFixture(t, f)
+	setRoutine(t, f, patrol, 1)
+	url := readyFixtureTicket(t, s, path, "Waiting")
+	agent := s.Service.Agent("testing", member, "Fixture Member", nil)
+	defer agent.Close()
+	f.RunService(t)
+	waitForScheduler(t, f, "defer the first cycle", func(status map[string]any) bool { return status["cycle_count"].(float64) >= 1 })
+	view := serviceState(t, f)
+	if view["cycle_failure_count"] != float64(0) || must(agent.TicketView(t.Context(), url)).Lane != "ready" ||
+		len(must(observability.OpenRunStore(f.Workspace()).Records())) != 0 {
+		t.Fatal(view)
+	}
+	ready.Store(true)
+	run := awaitRun(t, f, member)
+	if run.Result == nil || run.Result.SubjectURL != url {
+		t.Fatal(run)
+	}
+	stopScheduler(t, f, false)
+}
+
+type readinessGuest struct {
+	ready *atomic.Bool
+	run   envtest.Guest
+}
+
+func (g readinessGuest) Machine() environment.Machine {
+	if g.ready.Load() {
+		return g.run.Machine()
+	}
+	return environment.Machine{Open: func(context.Context) (environment.ImageStore, error) {
+		return nil, errors.New("fixture runtime unavailable")
+	}}
+}
+
+func (g readinessGuest) Run(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+	return g.run.Run(ctx, e)
+}
+
+func TestInterruptingShutdownLeavesPatrolledWorkToBeResumed(t *testing.T) {
+	t.Parallel()
+	entered := make(chan struct{})
+	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		close(entered)
+		select {
+		case <-ctx.Done():
+			return wire.CommandReplyJson{}, ctx.Err()
+		case <-e.Stop.Interrupted:
+			return wire.CommandReplyJson{}, errors.New("fixture turn interrupted")
+		}
+	})
+	s, path := patrolFixture(t, f)
+	setRoutine(t, f, patrol, 3)
+	url := readyFixtureTicket(t, s, path, "Long work")
+	f.RunService(t)
+	select {
+	case <-entered:
+	case <-time.After(7 * time.Second):
+		t.Fatal("patrol did not enter")
+	}
+	stopped := make(chan struct{})
+	go func() {
+		<-f.API.Shutdown.Stopped()
+		f.API.StopService(false, f.API.Shutdown.Interrupting())
+		close(stopped)
+	}()
+	reply := f.Call(t, "POST", api.Prefix+"/shutdown", map[string]any{"interrupt": true})
+	if reply.Status != http.StatusAccepted {
+		t.Fatalf("%d %s", reply.Status, reply.Body)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(7 * time.Second):
+		t.Fatal("interrupting stop did not settle")
+	}
+	record := awaitRun(t, f, member)
+	if record.Status != observability.Interrupted || record.Attributes["interrupted_for"] != "server_stop" ||
+		!record.LeftWorkUndone() || len(record.ProviderEvidence) != 0 {
+		t.Fatal(record)
+	}
+	agent := s.Service.Agent("testing", member, "Fixture Member", nil)
+	defer agent.Close()
+	if page := must(agent.Read(t.Context(), branvil.TicketComments, url, nil, "")); len(page.Items) != 0 {
+		t.Fatal("interrupted work produced a failure notice")
+	}
+}
+
+func TestPatrolRateLimitKeepsResetEvidenceWithoutFailingItsWorker(t *testing.T) {
+	t.Parallel()
+	const reset = "2099-01-01T00:00:00+00:00"
+	f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+		details := wire.CommandReplyJsonFailureCliAgentResult{
+			"error_category": jsontext.Value(`"rate_limited"`),
+			"error_details":  jsontext.Value(`{"retry_after_at":"` + reset + `","retry_after_text":"in a while"}`),
+		}
+		return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{
+			Type: "CliAgentExecutionError", Message: "synthetic rate limit", CliAgentResult: &details,
+		}}, nil
+	})
+	s, path := patrolFixture(t, f)
+	setRoutine(t, f, patrol, 1)
+	url := readyFixtureTicket(t, s, path, "Check the reset")
+	f.RunService(t)
+	record := awaitRun(t, f, member)
+	view := stopScheduler(t, f, false)["scheduler"].(map[string]any)
+	if view["cycle_failure_count"] != float64(0) || record.Status != observability.Succeeded || record.Result != nil {
+		t.Fatalf("%v %v", view, record)
+	}
+	a := s.Service.Agent("testing", member, "Fixture", nil)
+	defer a.Close()
+	page := must(a.Read(t.Context(), branvil.TicketComments, url, nil, ""))
+	var comment branvil.CommentView
+	if len(page.Items) != 1 || json.Unmarshal(page.Items[0], &comment) != nil ||
+		comment.Meta == nil || !strings.Contains(string(*comment.Meta), reset) || !strings.Contains(comment.Body, "Reset time:") {
+		t.Fatal("rate limit did not preserve its reset in the ticket notice")
+	}
+	trace := observability.NewRecorder(nil).Diagnostics(f.Workspace())
+	if fact, err := trace.Event(record.RunID, "workflow.rate_limited"); err != nil || fact == nil {
+		t.Fatalf("rate limit trace: %v %v", fact, err)
+	}
+	if fact, err := trace.Event(record.RunID, "work_stop.notified"); err != nil || fact != nil {
+		t.Fatalf("rate limit work stop: %v %v", fact, err)
+	}
+}

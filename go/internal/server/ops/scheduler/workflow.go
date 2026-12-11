@@ -1,0 +1,337 @@
+package scheduler
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"guildbotics/go/internal/config"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/wire"
+)
+
+func (m *member) runTicket(ctx context.Context, r *running, task *branvil.Task, source string, at time.Time, request protocol.RunRequest) (commands.Ran, *commands.Refusal) {
+	store := observability.OpenRunStore(r.opts.Setting.Workspace)
+
+	kind, target, subject := "ticket", "ticket", task.URL
+	pullURL := ""
+	if task.PullRequestURL != nil {
+		kind, target, pullURL = "pull_request_review", "pull_request", *task.PullRequestURL
+		if task.TriggerReason == "pull_request_feedback" {
+			kind = "pull_request"
+			if url := m.authorTicket(ctx, pullURL); url != "" {
+				kind, subject = "ticket", url
+			}
+		}
+	} else if task.TriggerReason == "issue_mention" && (task.Assignee == nil || *task.Assignee != m.person) {
+		kind = "ticket_mention"
+	}
+	awaitedID, summary := "", ""
+	if awaited := task.Resumes; awaited != nil {
+		kind, subject, awaitedID = awaited.WorkKind, awaited.WorkIdentity, awaited.RunID
+		record, err := store.Read(awaitedID)
+		if err != nil {
+			r.opts.Setting.Log.Warn("cannot read awaited run", "error", err)
+		}
+		if record != nil {
+			summary = record.SafeSummary
+		}
+	}
+	payload := wire.WorkflowInvocationPayload{}
+	for key, raw := range map[string]any{
+		"task": task, "ticket_url": task.URL, "pull_request_url": pullURL, "trigger_reason": task.TriggerReason,
+		"awaited_run_id": awaitedID, "awaited_summary": summary, "max_completion_attempts": max(1, r.opts.AttemptLimit),
+	} {
+		value, err := json.Marshal(raw)
+		if err != nil {
+			return commands.Ran{}, commands.Defect(r.opts.Setting.Log, err, "RuntimeError")
+		}
+		payload[key] = jsontext.Value(value)
+	}
+	slot := m.slot(source, TicketCommand, at)
+	slot["ticket_url"], slot["trigger_reason"] = task.URL, task.TriggerReason
+	if pullURL != "" {
+		slot["pull_request_url"] = pullURL
+	}
+	invocation := &wire.CommandRequestJsonInvocation{
+		Command: TicketCommand, PersonID: m.person, Payload: payload, Source: wire.WorkflowInvocationSource(source),
+		TriggerType: wire.WorkflowInvocationTriggerTypeTicket, Work: &wire.CommandRequestJsonInvocationWork{Kind: kind, Identity: subject},
+	}
+	before := func(ctx context.Context) error {
+		if kind != "ticket_mention" && task.Status == "ready" && task.ID != "" {
+			if _, err := m.tickets.MoveTicket(ctx, task.URL, "in_progress"); err != nil {
+				return err
+			}
+		}
+		if awaitedID != "" {
+			if err := r.appendEvidence(store, invocation.RunID, "checks_resumed", map[string]any{"target": map[string]any{"kind": target, "url": task.URL}}); err != nil {
+				return err
+			}
+		}
+		if task.TriggerReason == "pull_request_feedback" {
+			count, err := m.code.YieldPullRequestChecks(ctx, pullURL)
+			payload := map[string]any{"target": map[string]any{"kind": target, "url": task.URL}}
+			switch {
+			case err == nil && count != 0:
+				payload["count"] = count
+				_ = r.appendEvidence(store, invocation.RunID, "checks_yielded", payload)
+			case err != nil && !errors.Is(err, base.ErrServiceUnsupported):
+				payload["error"] = err.Error()
+				_ = r.appendEvidence(store, invocation.RunID, "checks_yield_failed", payload)
+			}
+		}
+		return nil
+	}
+	after := func(ctx context.Context, execution *commands.Started, refusal *commands.Refusal) *commands.Refusal {
+		id := execution.ID()
+		if ctx.Err() != nil || refusal != nil && (refusal.Code == "execution_deferred" || refusal.Code == "execution_interrupted") {
+			return refusal
+		}
+		record, err := store.Read(id)
+		if err != nil {
+			r.opts.Setting.Log.Warn("cannot read workflow completion", "error", err)
+		}
+		if refusal == nil && record != nil && record.Result != nil {
+			if source != "manual" {
+				m.notifyCompletion(ctx, r, task, record)
+			}
+			return nil
+		}
+		if execution.Interrupted() {
+			return &commands.Refusal{Status: 503, Code: "execution_interrupted"}
+		}
+		if refusal == nil {
+			refusal = &commands.Refusal{Status: 400, Code: "run_completion_missing"}
+		}
+		m.holdFailure(ctx, r, store, task, execution, target, source, refusal)
+		if refusal.FailureCategory == "rate_limited" {
+			execution.RecordWorkflowEvent("workflow.rate_limited", map[string]any{"category": "rate_limited", "retry_after_at": refusal.RetryAt,
+				"retry_after_text": refusal.RetryText, "subject_id": task.URL, "source_event_id": ""})
+			return nil
+		}
+		return refusal
+	}
+	work := commands.Work{
+		Source: source, Kind: kind, Subject: subject, Identity: slot, Invocation: invocation, Repair: task.Repair, Before: before, After: after,
+		Attributes: map[string]string{"target.kind": target, "target.url": task.URL, "target.label": task.Label, "target.title": task.Title,
+			"target.provider": task.Provider, "service_run_id": r.id},
+	}
+	if source == "routine" {
+		work.Interrupted = r.interrupted
+	}
+	return m.runCommand(ctx, r, request, work)
+}
+
+func (m *member) authorTicket(ctx context.Context, url string) string {
+	pr, err := m.code.PullView(ctx, url)
+	if err != nil || pr == nil {
+		return ""
+	}
+	links, err := m.code.LinkedTickets(ctx, url)
+	if err != nil {
+		return ""
+	}
+	matched := ""
+	for _, link := range links {
+		ticket, err := m.tickets.TicketView(ctx, link.URL)
+		if err != nil || ticket == nil {
+			return ""
+		}
+		if ticket.State == "open" && ticket.Assignee != nil && ticket.Assignee.Name == pr.Author {
+			if matched != "" && matched != ticket.URL {
+				return ""
+			}
+			matched = ticket.URL
+		}
+	}
+	return matched
+}
+
+func (r *running) appendEvidence(store observability.RunStore, id, kind string, payload any) error {
+	s := r.opts.Setting
+	return base.NewSharedWrites(s.IdentityRoot, s.Workspace).Transaction(func(writer *base.Writer) error {
+		record, err := store.Read(id)
+		if err != nil {
+			return err
+		}
+		if record == nil {
+			return errors.New("run must start before evidence")
+		}
+		_, err = store.Append(writer, *record, map[string]any{"kind": "evidence", "evidence_type": kind, "payload": payload},
+			base.FormatRFC3339(s.Now().UTC()), observability.NewRedactor(nil))
+		return err
+	})
+}
+
+func (m *member) holdFailure(ctx context.Context, r *running, store observability.RunStore, task *branvil.Task, execution *commands.Started, target, source string, refusal *commands.Refusal) {
+	id := execution.ID()
+	key := "drivers.task_scheduler.task_error"
+	if refusal.FailureCategory == "timeout" {
+		key = "drivers.task_scheduler.turn_timeout"
+	}
+	fields := base.WorkflowStatusFields{Reason: base.ReasonFailed, PersonID: m.person, RunID: id, Subject: task.URL}
+	if refusal.FailureCategory == "rate_limited" {
+		fields.Reason = base.ReasonRateLimited
+		fields.RetryAfterAt, fields.RetryAfterText = refusal.RetryAt, refusal.RetryText
+	}
+	status, _ := base.NewWorkflowStatus(fields)
+	body := base.T(m.language, key, "hours", "3")
+	if fields.Reason == base.ReasonRateLimited {
+		body = rateLimitNotice(m.language, fields.RetryAfterAt, fields.RetryAfterText)
+	} else if spoken := execution.Speak(ctx, body); spoken != "" {
+		body = spoken
+	}
+	if ctx.Err() != nil || execution.Interrupted() {
+		return
+	}
+	var result branvil.Written[*branvil.CommentView]
+	var err error
+	if task.PullRequestURL != nil {
+		result, err = m.code.CommentPull(ctx, task.URL, body, &status)
+	} else {
+		result, err = m.tickets.CommentTicket(ctx, task.URL, body, &status)
+	}
+	payload := map[string]any{"target": map[string]any{"kind": target, "url": task.URL}, "status": status.Payload()}
+	if err == nil && result.View != nil {
+		payload["url"] = result.View.URL
+	}
+	if err := r.appendEvidence(store, id, "work_held", payload); err != nil {
+		r.opts.Setting.Log.Warn("cannot record the failed run's hold", "error", err)
+	}
+	if err == nil && result.View != nil && fields.Reason == base.ReasonFailed && !task.Repair && source != "manual" {
+		m.notify(ctx, r, task, id, "failed", result.View.URL)
+	}
+}
+
+func (m *member) notifyCompletion(ctx context.Context, r *running, task *branvil.Task, record *observability.RunRecord) {
+	completion := record.Result.Status
+	if completion != observability.Asking && completion != observability.Blocked {
+		return
+	}
+	onlyAgents := len(record.Result.WaitingFor) != 0
+	for _, person := range record.Result.WaitingFor {
+		active := false
+		for _, worker := range r.members {
+			active = active || worker.person == person
+		}
+		onlyAgents = onlyAgents && active
+	}
+	if onlyAgents {
+		trace, err := observability.ResumeTrace(r.opts.Setting.Recorder.Diagnostics(r.opts.Setting.Workspace), record.Source, record.RunID)
+		if err == nil {
+			url := task.URL
+			if task.PullRequestURL != nil {
+				url = *task.PullRequestURL
+			}
+			trace.Event("work_stop.suppressed", map[string]any{"run_id": record.RunID, "reason": completion, "url": url, "waiting_for": record.Result.WaitingFor})
+		}
+		return
+	}
+	comment, latest := "", ""
+	for _, raw := range record.ProviderEvidence {
+		item, _ := raw.(map[string]any)
+		switch item["type"] {
+		case "issue_comment", "pr_comment", "pr_review", "pr_review_comment", "pr_reply":
+			payload, _ := item["payload"].(map[string]any)
+			url, _ := payload["url"].(string)
+			if url == "" {
+				continue
+			}
+			target, _ := payload["target"].(map[string]any)
+			latest = url
+			if target["url"] == task.URL {
+				comment = url
+			}
+		}
+	}
+	if comment == "" {
+		comment = latest
+	}
+	m.notify(ctx, r, task, record.RunID, string(completion), comment)
+}
+
+func (m *member) notify(ctx context.Context, r *running, task *branvil.Task, id, reason, comment string) {
+	if r.opts.Host == nil {
+		return
+	}
+	url := task.URL
+	if task.PullRequestURL != nil {
+		url = *task.PullRequestURL
+	}
+	message := base.T(m.language, "capabilities.work_stops."+reason, "name", m.name, "item", strings.TrimSpace(task.Label+" "+task.Title), "url", url)
+	if comment != "" {
+		message += "\n" + base.T(m.language, "capabilities.work_stops.comment", "url", comment)
+	}
+	delivered, err := r.opts.Host.SendWebhook(ctx, message)
+	if err != nil {
+		r.opts.Setting.Log.Warn("work stop notification failed", "person", m.person)
+	}
+	trace, err := observability.ResumeTrace(r.opts.Setting.Recorder.Diagnostics(r.opts.Setting.Workspace), "routine", id)
+	if err == nil {
+		trace.Event("work_stop.notified", map[string]any{"run_id": id, "reason": reason, "url": url, "comment_url": comment, "delivered": delivered})
+	}
+}
+
+func rateLimitNotice(language, at, hint string) string {
+	const prefix = "commands.workflows.common."
+	key, guidance, retry := "rate_limited_escalation", "rate_limited_retry_ticket", hint
+	if reset, err := time.Parse(time.RFC3339, strings.TrimSpace(at)); err == nil {
+		key, guidance, retry = key+"_with_reset", "rate_limited_retry_at", reset.Local().Format("2006-01-02 15:04:05-07:00")
+	} else if hint != "" {
+		key += "_with_hint"
+	}
+	return base.T(language, prefix+key, "retry_after", retry, "retry_guidance", base.T(language, prefix+guidance))
+}
+
+// ManualTicket selects a workflow on demand and executes it through the
+// same admission used by the periodic patrol.
+func ManualTicket(ctx context.Context, opts Options, request protocol.RunRequest, language string) (commands.Ran, *commands.Refusal) {
+	setting := opts.Setting
+	if refusal := commands.ValidateRequest(setting, request); refusal != nil {
+		return commands.Ran{}, refusal
+	}
+	if setting.Workspace == "" {
+		return commands.Ran{}, &commands.Refusal{Status: 400, Code: "config_not_found"}
+	}
+	root := filepath.Join(setting.Workspace, ".guildbotics", "config")
+	team, err := config.LoadTeam(root, setting.IdentityRoot)
+	if err != nil {
+		return commands.Ran{}, commands.Defect(setting.Log, err, "ValueError")
+	}
+	person, refusal := commands.SelectPerson(team, request.Person)
+	if refusal != nil {
+		return commands.Ran{}, refusal
+	}
+	if person.PersonType != "agent" {
+		return commands.Ran{}, &commands.Refusal{Status: 400, Code: "human_subject", Reason: base.T(language, "cli.member.human_subject")}
+	}
+	members, err := makeMembers(opts, wallTime(setting.Now().Local()), person.PersonID)
+	if err != nil {
+		return commands.Ran{}, commands.Defect(setting.Log, err, "ValueError")
+	}
+	for _, m := range members {
+		if m.person != person.PersonID {
+			continue
+		}
+		m.language = language
+		request.Person = &m.person
+		run := &running{opts: opts, members: members}
+		task, _, err := m.nextTask(ctx, run, "manual")
+		if err != nil {
+			return commands.Ran{}, commands.Defect(setting.Log, err, "ServiceError")
+		}
+		if task == nil {
+			return commands.Ran{}, nil
+		}
+		return m.runTicket(ctx, run, task, "manual", wallTime(setting.Now().Local()), request)
+	}
+	return commands.Ran{}, &commands.Refusal{Status: 400, Code: "person_not_found"}
+}

@@ -1,0 +1,491 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/runhistory"
+	"guildbotics/go/internal/wire"
+)
+
+// TicketCommand is the only manual command whose target is selected by patrol.
+const TicketCommand = "workflows/ticket_driven_workflow"
+
+type outcome uint8
+
+const (
+	deferred outcome = iota
+	succeeded
+	failed
+)
+
+type heartbeat struct {
+	Person string `json:"person_id"`
+	Last   string `json:"last_routine_at"`
+	Next   string `json:"next_routine_at"`
+}
+
+type pendingSchedule struct {
+	index int
+	at    time.Time
+}
+
+type member struct {
+	lastSource                                            string
+	environmentProblem                                    string
+	person, name, language                                string
+	tickets, code                                         branvil.PatrolSource
+	scheduled                                             []scheduled
+	routines                                              []string
+	pending                                               []pendingSchedule
+	routineIndex                                          int
+	nextCheck, nextRoutine, nextRoutineCheck, patrolRetry time.Time
+	patrol, woken                                         bool
+	attempted                                             map[string]bool
+	heartbeat                                             atomic.Pointer[heartbeat]
+}
+
+func makeMembers(opts Options, now time.Time, only string) ([]*member, error) {
+	root := filepath.Join(opts.Setting.Workspace, ".guildbotics", "config")
+	team, err := config.LoadTeam(root, opts.Setting.IdentityRoot)
+	if err != nil {
+		return nil, err
+	}
+	projectBytes, err := os.ReadFile(filepath.Join(root, "team", "project.yml"))
+	if err != nil {
+		return nil, err
+	}
+	project, err := config.ParseYAML(string(projectBytes))
+	if err != nil {
+		return nil, err
+	}
+	object := func(v any) map[string]any { val, _ := v.(map[string]any); return val }
+	services := object(object(project)["services"])
+	branvilConfigured := func(kind string) bool {
+		name, _ := object(services[kind])["name"].(string)
+		return strings.EqualFold(name, "branvil")
+	}
+	var hostWorkspace string
+	if opts.Host != nil && (branvilConfigured("ticket_service") || branvilConfigured("code_hosting_service")) {
+		hostWorkspace, err = opts.Host.AgentWorkspace(opts.Setting.Workspace)
+		if err != nil {
+			return nil, err
+		}
+	}
+	roster := make(map[string]string)
+	for _, p := range team.Members {
+		if p.PersonType == "agent" {
+			roster[p.PersonID] = p.Name
+		}
+	}
+	var members []*member
+	for _, p := range team.Members {
+		if p.PersonType != "agent" || only != "" && p.PersonID != only || only == "" && !p.IsActive {
+			continue
+		}
+		m := &member{person: p.PersonID, name: p.Name, language: team.Language, attempted: make(map[string]bool)}
+		if hostWorkspace != "" {
+			agent := opts.Host.Agent(hostWorkspace, p.PersonID, p.Name, roster)
+			if branvilConfigured("ticket_service") {
+				m.tickets = agent
+			}
+			if branvilConfigured("code_hosting_service") {
+				m.code = agent
+			}
+		}
+		if only == "" {
+			path := filepath.Join(root, "team", "members", p.PersonID, "member.yml")
+			metadata, err := config.GuestMember(config.CommandRoots{Config: root, Templates: filepath.Join(base.PythonPackage(), "templates")}, opts.Setting.IdentityRoot, p.PersonID)
+			if err == nil {
+				err = m.readSchedules(metadata, now)
+			}
+			if err != nil {
+				return nil, config.WrapFile(path, err)
+			}
+		}
+		members = append(members, m)
+	}
+	return members, nil
+}
+
+func (m *member) readSchedules(metadata map[string]any, now time.Time) error {
+	if raw, exists := metadata["routine_commands"]; exists {
+		rows, ok := raw.([]any)
+		if !ok {
+			return errors.New("routine_commands must be a list")
+		}
+		for _, row := range rows {
+			line, ok := row.(string)
+			if !ok {
+				return errors.New("routine command must be a string")
+			}
+			m.routines = append(m.routines, line)
+		}
+	}
+	if raw, exists := metadata["task_schedules"]; exists {
+		rows, ok := raw.([]any)
+		if !ok {
+			return errors.New("task_schedules must be a list")
+		}
+		for _, raw := range rows {
+			row, _ := raw.(map[string]any)
+			line, ok := row["command"].(string)
+			if !ok {
+				return errors.New("schedule command must be a string")
+			}
+			rules, ok := row["schedules"].([]any)
+			if !ok {
+				return errors.New("schedules must be a list")
+			}
+			for _, rule := range rules {
+				spec, ok := rule.(string)
+				if !ok {
+					return errors.New("schedule must be a string")
+				}
+				s, err := parseSchedule(line, spec, now)
+				if err != nil {
+					return err
+				}
+				m.scheduled = append(m.scheduled, s)
+			}
+		}
+	}
+	return nil
+}
+
+func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Time) outcome {
+	m.woken = m.woken || wake
+	if r.opts.Host != nil && !r.opts.Host.HubMemberRunsEnabled() {
+		return deferred
+	}
+	if err := r.opts.Runner.Available(ctx, r.opts.Setting); err != nil {
+		reason := err.Error()
+		if reason != m.environmentProblem {
+			r.opts.Setting.Log.Warn(base.T(m.language, "drivers.task_scheduler.environment_deferred", "reason", reason), "person", m.person)
+			m.environmentProblem = reason
+		}
+		return deferred
+	}
+	if m.environmentProblem != "" {
+		r.opts.Setting.Log.Info(base.T(m.language, "drivers.task_scheduler.environment_resumed"), "person", m.person)
+		m.environmentProblem = ""
+	}
+	now := wallTime(local)
+	started := r.opts.Setting.Now()
+	settings := r.settings
+	if settings.Scheduled && !now.Before(m.nextCheck) && len(m.pending) == 0 {
+		m.nextCheck = now.Add(time.Minute)
+		for i := range m.scheduled {
+			ready, err := m.scheduled[i].ready(now)
+			if err != nil {
+				return failed
+			}
+			if ready {
+				m.pending = append(m.pending, pendingSchedule{i, now})
+			}
+		}
+	}
+	if settings.Scheduled && len(m.pending) > 0 {
+		pending := m.pending[0]
+		m.pending = m.pending[1:]
+		s := &m.scheduled[pending.index]
+		m.lastSource = "scheduled"
+		result := m.runLine(ctx, r, s.line, "scheduled", pending.at)
+		if result == deferred {
+			s.executed = false
+		}
+		return result
+	}
+	routineDue := !now.Before(m.nextRoutineCheck) && (m.patrol || !now.Before(m.nextRoutine))
+	woken := !routineDue && m.woken && slices.Contains(m.routines, TicketCommand)
+	if settings.Routine && (routineDue || woken) && len(m.routines) > 0 {
+		line := m.routines[m.routineIndex%len(m.routines)]
+		if woken || m.patrol {
+			line = TicketCommand
+		}
+		patrol := line == TicketCommand
+		if line != "" && (!patrol || !now.Before(m.patrolRetry)) {
+			if !woken && !m.patrol {
+				m.routineIndex++
+			}
+			if !woken {
+				m.nextRoutineCheck = now.Add(time.Minute)
+			}
+			m.lastSource = "routine"
+			result, exhausted := deferred, true
+			if patrol {
+				m.woken = false
+				result, exhausted = m.patrolCycle(ctx, r, "routine", now, nil)
+				m.patrolRetry = time.Time{}
+				if result != succeeded || !exhausted {
+					m.patrolRetry = now.Add(time.Minute)
+				}
+			} else {
+				result = m.runLine(ctx, r, line, "routine", now)
+			}
+			if woken {
+				m.woken = !exhausted
+			} else {
+				m.patrol = !exhausted
+			}
+			if exhausted && !woken {
+				done := now.Add(r.opts.Setting.Now().Sub(started))
+				m.nextRoutine = done.Add(time.Duration(settings.RoutineInterval) * time.Minute)
+				stamp := func(at time.Time) string { return base.FormatRFC3339(localTime(at, local.Location())) }
+				m.heartbeat.Store(&heartbeat{Person: m.person, Last: stamp(done), Next: stamp(m.nextRoutine)})
+			}
+			return result
+		}
+	}
+	if settings.EventQueue && r.opts.Chat != nil {
+		m.lastSource = "event_queue"
+		work, err := r.opts.Chat.Next(ctx, m.person)
+		if err != nil {
+			r.opts.Setting.Log.Warn("chat work could not be received", "person", m.person, "error", err)
+		}
+		if work != nil && err == nil {
+			work.Work.Source = "event_queue"
+			_ = m.run(ctx, r, work.Request.Command, work.Request.Args, work.Work)
+		}
+	}
+	return deferred
+}
+
+func (m *member) runLine(ctx context.Context, r *running, line, source string, at time.Time) outcome {
+	words, err := splitCommand(line)
+	if err != nil || len(words) == 0 {
+		name := "command"
+		if raw := strings.Fields(line); len(raw) > 0 {
+			name = raw[0]
+		}
+		return m.run(ctx, r, name, nil, commands.Work{Source: source, Kind: line, Identity: m.slot(source, line, at), InvalidLine: true})
+	}
+	if words[0] == TicketCommand {
+		result, _ := m.patrolCycle(ctx, r, source, at, words[1:])
+		return result
+	}
+	trigger := wire.WorkflowInvocationTriggerTypeGeneric
+	if source == "scheduled" {
+		trigger = wire.WorkflowInvocationTriggerTypeScheduled
+	}
+	work := commands.Work{Source: source, Kind: line, Identity: m.slot(source, line, at),
+		Attributes: map[string]string{"service_run_id": r.id},
+		Invocation: &wire.CommandRequestJsonInvocation{Command: words[0], PersonID: m.person,
+			Source: wire.WorkflowInvocationSource(source), TriggerType: trigger}}
+	return m.run(ctx, r, words[0], words[1:], work)
+}
+
+func (m *member) run(ctx context.Context, r *running, name string, args []string, work commands.Work) outcome {
+	if r.opts.Runner == nil || r.opts.Runner.Guest == nil {
+		return deferred
+	}
+	_, refusal := m.runCommand(ctx, r, protocol.RunRequest{Command: name, Person: &m.person, Args: args}, work)
+	return m.disposition(ctx, r, name, refusal)
+}
+
+func (m *member) runCommand(ctx context.Context, r *running, request protocol.RunRequest, work commands.Work) (commands.Ran, *commands.Refusal) {
+	start, refusal := r.opts.Runner.StartWork(r.opts.Setting, request, m.language, work)
+	if refusal != nil {
+		return commands.Ran{}, refusal
+	}
+	return start.Run(ctx)
+}
+
+func (m *member) disposition(ctx context.Context, r *running, name string, refusal *commands.Refusal) outcome {
+	if refusal == nil || refusal.Code == "execution_duplicate" {
+		return succeeded
+	}
+	if refusal.Code == "execution_deferred" || refusal.Code == "execution_interrupted" || ctx.Err() != nil {
+		return deferred
+	}
+	r.opts.Setting.Log.Warn("member command failed", "person", m.person, "command", name, "code", refusal.Code)
+	return failed
+}
+
+func (m *member) slot(source, line string, at time.Time) observability.WorkIdentity {
+	return observability.WorkIdentity{"slot_kind": source, "person_id": m.person, "command": line, "slot": at.Truncate(time.Minute).Format("2006-01-02T15:04:05")}
+}
+
+func AttemptLimit(raw string) int {
+	number, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		return 5
+	}
+	return max(1, number)
+}
+
+func (m *member) patrolCycle(ctx context.Context, r *running, source string, at time.Time, args []string) (outcome, bool) {
+	if m.tickets == nil {
+		return deferred, true
+	}
+	task, exhausted, err := m.nextTask(ctx, r, source)
+	if err != nil {
+		return m.selectionFailed(ctx, r, source, err)
+	}
+	if task == nil {
+		clear(m.attempted)
+		return succeeded, true
+	}
+	_, refusal := m.runTicket(ctx, r, task, source, at, protocol.RunRequest{Command: TicketCommand, Person: &m.person, Args: args})
+	result := m.disposition(ctx, r, TicketCommand, refusal)
+	if result != deferred {
+		m.attempted[task.URL] = true
+	}
+	exhausted = exhausted && result != deferred
+	if exhausted {
+		clear(m.attempted)
+	}
+	if task.Repair && result == failed {
+		result = deferred
+	}
+	return result, exhausted
+}
+
+func (m *member) nextTask(ctx context.Context, r *running, source string) (*branvil.Task, bool, error) {
+	if m.tickets == nil {
+		return nil, true, base.ErrServiceUnsupported
+	}
+	store := observability.OpenRunStore(r.opts.Setting.Workspace)
+	records, err := store.MemberRecords(m.person)
+	if err != nil {
+		return nil, true, err
+	}
+	history := runhistory.Read(m.person, records)
+	var all []branvil.Task
+	if m.code != nil {
+		all, err = m.code.PullRequestCandidates(ctx, history)
+		if err != nil {
+			return nil, true, err
+		}
+	}
+	tickets, err := m.tickets.TicketCandidates(ctx, history)
+	if err != nil {
+		return nil, true, err
+	}
+	all = append(all, tickets...)
+	slices.SortStableFunc(all, func(a, b branvil.Task) int {
+		if a.Repair == b.Repair {
+			return 0
+		}
+		if a.Repair {
+			return -1
+		}
+		return 1
+	})
+	mentions := runhistory.Mentions(m.person, records)
+	all = slices.DeleteFunc(all, func(t branvil.Task) bool { return m.attempted[t.URL] || mentions.Processed(&t) })
+	for i, candidate := range all {
+		fresh, err := store.MemberRecords(m.person)
+		if err != nil {
+			return nil, true, err
+		}
+		history := runhistory.Read(m.person, fresh)
+		var task *branvil.Task
+		if candidate.PullRequestURL == nil {
+			task, err = m.tickets.RefreshTicket(ctx, candidate.URL, history)
+		} else {
+			task, err = m.code.RefreshPullRequest(ctx, candidate.URL, history)
+		}
+		if err != nil {
+			if service, ok := errors.AsType[*base.ServiceError](err); ok && service.IsUnavailable() {
+				return nil, false, err
+			}
+			m.attempted[candidate.URL] = true
+			return nil, i == len(all)-1, err
+		}
+		if task == nil || runhistory.Mentions(m.person, fresh).Processed(task) {
+			continue
+		}
+		if task.TriggerReason == "pull_request_review_limit" {
+			m.reviewLimit(ctx, r, task)
+			continue
+		}
+		if !task.Repair && source != "manual" && task.TriggerReason == "ready_lane" {
+			count, err := m.tickets.InProgressTicketCount(ctx)
+			if err != nil {
+				r.opts.Setting.Log.Warn("cannot measure in-progress ticket load", "person", m.person, "error", err)
+				continue
+			}
+			if count >= int(r.settings.TicketLimit) {
+				continue
+			}
+		}
+		return task, i == len(all)-1, nil
+	}
+	return nil, true, nil
+}
+
+func (m *member) selectionFailed(ctx context.Context, r *running, source string, err error) (outcome, bool) {
+	r.opts.Setting.Log.Warn("could not select work", "person", m.person, "error", err)
+	trace := observability.OpenTrace(r.opts.Setting.Recorder.Diagnostics(r.opts.Setting.Workspace), source).
+		Attribute("service_run_id", r.id)
+	_, _ = observability.RunCommand(ctx, trace, TicketCommand, m.person, func(context.Context) (struct{}, error) {
+		return struct{}{}, err
+	})
+	if service, ok := errors.AsType[*base.ServiceError](err); ok && service.IsUnavailable() {
+		return deferred, true
+	}
+	return failed, true
+}
+
+func (m *member) reviewLimit(ctx context.Context, r *running, task *branvil.Task) {
+	trace := observability.OpenTrace(r.opts.Setting.Recorder.Diagnostics(r.opts.Setting.Workspace), "review_limit").
+		Person(m.person).Command("pull_request_review_limit").Attribute("target.url", task.URL).Attribute("target.kind", "pull_request")
+	count := uint32(0)
+	if task.ReviewRounds != nil {
+		count = *task.ReviewRounds
+	}
+	payload := map[string]any{"run_id": trace.ID(), "count": count,
+		"pull_request": map[string]any{"url": task.URL, "label": task.Label, "title": task.Title}}
+	trace.ReviewLimit(payload, func() {
+		changed, err := m.code.ConvertPullToDraft(ctx, task.URL)
+		if !changed && err == nil {
+			return
+		}
+		key, reason := "review_limit_reached", base.ReasonReviewLimit
+		if err != nil {
+			if service, ok := errors.AsType[*base.ServiceError](err); ok && service.IsUnavailable() {
+				trace.Event("review_limit.deferred", payload)
+				return
+			}
+			key, reason = "review_limit_draft_failed", base.ReasonFailed
+		}
+		status, _ := base.NewWorkflowStatus(base.WorkflowStatusFields{Reason: reason, PersonID: m.person, RunID: trace.ID(), Subject: task.URL})
+		body := base.T(m.language, "integrations.pull_request_patrol."+key, "count", fmt.Sprint(count))
+		notice, err := m.code.CommentPull(ctx, task.URL, body, &status)
+		comment := ""
+		if err != nil {
+			r.opts.Setting.Log.Warn("cannot report review limit", "error", err)
+		} else if notice.View != nil {
+			comment = notice.View.URL
+		}
+		if changed {
+			draft := map[string]any{"action": "draft", "reason": "review_limit", "count": count, "run_id": trace.ID(), "pull_request": payload["pull_request"], "comment_url": comment}
+			trace.Event("review_limit.drafted", draft)
+			setting := r.opts.Setting
+			record := trace.Correlation()
+			record["type"], record["payload"], record["timestamp"] = "review_limit.drafted", draft, base.FormatRFC3339(setting.Now().UTC())
+			if err := base.NewSharedWrites(setting.IdentityRoot, setting.Workspace).Transaction(func(writer *base.Writer) error {
+				_, err := observability.OpenActivityEvents(setting.Workspace).Record(writer, record, observability.Redactor{})
+				return err
+			}); err != nil {
+				setting.Log.Warn("cannot record review limit activity", "error", err)
+			}
+		}
+		m.notify(ctx, r, task, trace.ID(), "review_limit", comment)
+	})
+}

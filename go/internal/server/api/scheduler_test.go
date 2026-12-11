@@ -1,0 +1,594 @@
+package api_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/branvil/store"
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/envtest"
+	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/server/api"
+	"guildbotics/go/internal/server/servertest"
+	"guildbotics/go/internal/wire"
+)
+
+const schedulerURL = api.Prefix + "/scheduler"
+const patrol = "workflows/ticket_driven_workflow"
+
+func replaceFixtureFile(t *testing.T, path, contents string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setRoutine(t *testing.T, f *servertest.Fixture, line string, limit int) {
+	t.Helper()
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/local/service.yml"),
+		fmt.Sprintf("scheduled: false\nevent_queue: false\nmax_consecutive_errors: %d\nroutine_interval_minutes: 60\n", limit))
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/config/team/members", member, "member.yml"),
+		"is_active: true\nroutine_commands:\n  - "+line+"\n")
+}
+
+func serviceState(t *testing.T, f *servertest.Fixture) map[string]any {
+	t.Helper()
+	return f.Call(t, "GET", schedulerURL+"/status", nil).JSON(t)["scheduler"].(map[string]any)
+}
+
+func stopScheduler(t *testing.T, f *servertest.Fixture, force bool) map[string]any {
+	t.Helper()
+	r := f.Call(t, "POST", schedulerURL+"/stop", map[string]any{"force": force})
+	if r.Status != http.StatusOK {
+		t.Fatalf("scheduler stop: %d %s", r.Status, r.Body)
+	}
+	return r.JSON(t)
+}
+
+func TestSchedulerRejectsStartBeforeAdmissionWithoutChangingStatus(t *testing.T) {
+	t.Parallel()
+	f, _ := runFixture(t, nil)
+	before := must(json.Marshal(f.Call(t, "GET", schedulerURL+"/status", nil).JSON(t), json.Deterministic(true)))
+	unauthed := f.Do(t, f.Request(t, "POST", schedulerURL+"/start", map[string]any{}))
+	if unauthed.Status != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated start: %d", unauthed.Status)
+	}
+	lock := must(base.TryLock(filepath.Join(f.Data(), "run/service.lock")))
+	if lock == nil {
+		t.Fatal("service lock unavailable")
+	}
+	denied := f.Call(t, "POST", schedulerURL+"/start", map[string]any{})
+	lock.Release()
+	if denied.Status != http.StatusConflict || denied.JSON(t)["code"] != "service_already_running" {
+		t.Fatalf("%d %s", denied.Status, denied.Body)
+	}
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/local/service.yml"), "[invalid")
+	denied = f.Call(t, "POST", schedulerURL+"/start", map[string]any{})
+	if denied.Status != http.StatusBadRequest || denied.JSON(t)["code"] != "service_settings_invalid" {
+		t.Fatalf("%d %s", denied.Status, denied.Body)
+	}
+	after := must(json.Marshal(f.Call(t, "GET", schedulerURL+"/status", nil).JSON(t), json.Deterministic(true)))
+	if !bytes.Equal(before, after) {
+		t.Fatalf("status changed: %s -> %s", before, after)
+	}
+}
+
+func TestSchedulerStartWithoutWorkspaceAndWhileStopping(t *testing.T) {
+	t.Parallel()
+	f := servertest.New(t, servertest.Options{NoWorkspace: true})
+	denied := f.Call(t, "POST", schedulerURL+"/start", nil)
+	if denied.Status != http.StatusBadRequest || denied.JSON(t)["code"] != "config_not_found" {
+		t.Fatalf("%d %s", denied.Status, denied.Body)
+	}
+	f.API.Shutdown.Request(false)
+	denied = f.Call(t, "POST", schedulerURL+"/start", nil)
+	if denied.Status != http.StatusServiceUnavailable || denied.JSON(t)["code"] != "server_stopping" {
+		t.Fatalf("%d %s", denied.Status, denied.Body)
+	}
+}
+
+func TestSchedulerReportsBrokenMemberFileAndCanStartAfterItIsFixed(t *testing.T) {
+	t.Parallel()
+	f, _ := runFixture(t, nil)
+	path := filepath.Join(f.Workspace(), ".guildbotics/config/team/members", member, "member.yml")
+	for _, contents := range []string{"routine_commands: [unclosed", "is_active: true\ntask_schedules: [{command: functions/talk_as hi, schedules: [at noon]}]"} {
+		replaceFixtureFile(t, path, contents)
+		denied := f.Call(t, "POST", schedulerURL+"/start", map[string]any{})
+		body := denied.JSON(t)
+		if denied.Status != http.StatusBadRequest || body["code"] != "member_config_invalid" || body["context"].(map[string]any)["path"] != path {
+			t.Fatalf("%d %s", denied.Status, denied.Body)
+		}
+		if status := serviceState(t, f); status["state"] != "failed" || status["running"] != false {
+			t.Fatal(status)
+		}
+	}
+	replaceFixtureFile(t, path, "is_active: true\ntask_schedules: [{command: functions/talk_as hi, schedules: ['0 0 1 1 *']}]")
+	view := f.RunService(t)
+	if view["scheduler"].(map[string]any)["running"] != true {
+		t.Fatal(view)
+	}
+	_ = stopScheduler(t, f, false)
+	system, err := filepath.Glob(filepath.Join(f.Workspace(), ".guildbotics/local/run/sessions/system-*.jsonl"))
+	if err != nil || len(system) != 3 {
+		t.Fatalf("%v %v", system, err)
+	}
+	var transitions []string
+	var ids []any
+	for _, path := range system {
+		for line := range strings.Lines(string(must(os.ReadFile(path)))) {
+			var event map[string]any
+			if err := json.Unmarshal([]byte(line), &event); err != nil {
+				t.Fatal(err)
+			}
+			if typ, _ := event["type"].(string); strings.HasPrefix(typ, "scheduler.") {
+				transitions = append(transitions, typ)
+				ids = append(ids, event["attributes"].(map[string]any)["service_run_id"])
+			}
+		}
+	}
+	if !slices.Equal(transitions, []string{"scheduler.starting", "scheduler.failed", "scheduler.starting", "scheduler.failed", "scheduler.starting", "scheduler.running", "scheduler.stopping", "scheduler.stopped"}) ||
+		ids[0] != ids[1] || ids[0] == ids[4] {
+		t.Fatalf("%v %v", transitions, ids)
+	}
+}
+
+func TestSchedulerRecordsRoutineSlotAndStopsAfterRepeatedFailure(t *testing.T) {
+	for _, failure := range []bool{false, true} {
+		t.Run(fmt.Sprint(failure), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				given := make(chan environment.Entry, 1)
+				f, _ := runFixture(t, func(_ context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+					given <- e
+					if failure {
+						return wire.CommandReplyJson{}, errors.New("fixture failure")
+					}
+					return wire.CommandReplyJson{}, nil
+				})
+				setRoutine(t, f, "functions/talk_as hello", 1)
+				f.RunService(t)
+				entry := <-given
+				request := must(envtest.Request(entry))
+				synctest.Wait()
+				runs := must(observability.OpenRunStore(f.Workspace()).Records())
+				if request.Name != "functions/talk_as" || !slices.Equal(request.Args, []string{"hello"}) || len(runs) != 1 {
+					t.Fatalf("%+v %+v", request, runs)
+				}
+				run := runs[0]
+				if run.MemberID != member || run.Source != "routine" || run.WorkKind != "functions/talk_as hello" ||
+					run.WorkIdentity["slot_kind"] != "routine" || len(run.WorkIdentity["slot"]) != len("2006-01-02T15:04:05") {
+					t.Fatal(run)
+				}
+				state := serviceState(t, f)
+				if failure {
+					if run.Status != observability.Failed || state["cycle_failure_count"] != float64(1) || state["worker_count"] != float64(0) {
+						t.Fatalf("%+v %v", run, state)
+					}
+				} else if run.Status != observability.Succeeded || len(state["member_routines"].([]any)) != 1 {
+					t.Fatalf("%+v %v", run, state)
+				}
+				stopScheduler(t, f, false)
+			})
+		})
+	}
+}
+
+func TestSchedulerDrainsOrForcesTheSameRunningLease(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprint(force), func(t *testing.T) {
+			started, release := make(chan struct{}), make(chan struct{})
+			f, _ := runFixture(t, func(ctx context.Context, _ environment.Entry) (wire.CommandReplyJson, error) {
+				close(started)
+				select {
+				case <-release:
+					return wire.CommandReplyJson{}, nil
+				case <-ctx.Done():
+					return wire.CommandReplyJson{}, ctx.Err()
+				}
+			})
+			replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/config/commands/hold.en.md"),
+				"---\nname: hold\nread_only: false\n---\nHold for the fixture.\n")
+			setRoutine(t, f, "hold", 3)
+			f.RunService(t)
+			<-started
+			lease := filepath.Join(f.Workspace(), ".guildbotics/local/run/person-leases", member+".lock")
+			data := must(os.ReadFile(lease))
+			if len(data) == 0 || data[0] != ' ' || data[len(data)-1] != '\n' || !bytes.Contains(data, []byte(member)) {
+				t.Fatal("bad owner record")
+			}
+			if held := must(base.TryLock(lease)); held != nil {
+				held.Release()
+				t.Fatal("run lost its lease")
+			}
+			result := make(chan servertest.Response, 1)
+			go func() { result <- f.Call(t, "POST", schedulerURL+"/stop", map[string]any{"force": force}) }()
+			if !force {
+				deadline := time.Now().Add(5 * time.Second)
+				for serviceState(t, f)["state"] != "stopping" {
+					if time.Now().After(deadline) {
+						t.Fatal("service did not start draining")
+					}
+					time.Sleep(time.Millisecond)
+				}
+				select {
+				case <-result:
+					t.Fatal("stop returned while its worker was active")
+				default:
+				}
+				close(release)
+			}
+			stopped := (<-result).JSON(t)
+			if stopped["has_active_work"] != false {
+				t.Fatal(stopped)
+			}
+			runs := must(observability.OpenRunStore(f.Workspace()).Records())
+			want := observability.Succeeded
+			if force {
+				want = observability.Cancelled
+			}
+			if len(runs) != 1 || runs[0].Status != want {
+				t.Fatal(runs)
+			}
+			lock := must(base.TryLock(lease))
+			if lock == nil {
+				t.Fatal("lease was held after settlement")
+			}
+			lock.Release()
+		})
+	}
+}
+
+type schedulerBranvil struct{ *branvil.Service }
+
+func (h schedulerBranvil) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.Service.Handler().ServeHTTP(w, r)
+}
+func (h schedulerBranvil) MemberApp() *branvil.App { return h.App }
+
+func patrolFixture(t *testing.T, f *servertest.Fixture) (*branviltest.Server, string) {
+	t.Helper()
+	server := branviltest.Start(t, filepath.Join(t.TempDir(), "branvil"), &branvil.MemoryVault{})
+	ws := f.Workspace()
+	if err := server.Service.Store.Write(func(w *store.Writer) error {
+		_, err := branvil.InsertWorkspace(w, "testing", &ws)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	server.Member(branviltest.OwnerToken, member, "agent")
+	const repo = "testing/demo"
+	server.Want(201, "POST", "/repos", branviltest.OwnerToken, map[string]any{"path": repo})
+	f.API.AttachCodeHost(schedulerBranvil{server.Service})
+	replaceFixtureFile(t, filepath.Join(ws, ".guildbotics/config/team/project.yml"),
+		"language: en\nservices:\n  ticket_service: {name: branvil}\n  code_hosting_service: {name: branvil}\n  chat_service: {name: local}\n")
+	return server, "/repos/" + branviltest.Encode(repo) + "/tickets"
+}
+
+func readyFixtureTicket(t *testing.T, s *branviltest.Server, path, title string) string {
+	t.Helper()
+	return s.Want(201, "POST", path, branviltest.OwnerToken, map[string]any{"title": title, "lane": "ready", "assignee": member}).S("url")
+}
+
+func hostCall(ctx context.Context, entry environment.Entry, call string, payload any) (int, map[string]any, error) {
+	origin := strings.Replace(entry.Process.Env["GUILDBOTICS_HOST_URL"], "host.microsandbox.internal", "127.0.0.1", 1)
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return 0, nil, err
+	}
+	request, err := http.NewRequestWithContext(ctx, "POST", origin+"/"+call, bytes.NewReader(data))
+	if err != nil {
+		return 0, nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+entry.Process.Env["GUILDBOTICS_HOST_TOKEN"])
+	request.Header.Set("Content-Type", "application/json")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer response.Body.Close()
+	data, err = io.ReadAll(response.Body)
+	if err != nil {
+		return 0, nil, err
+	}
+	var answer map[string]any
+	if err := json.Unmarshal(data, &answer); err != nil {
+		return 0, nil, err
+	}
+	return response.StatusCode, answer, nil
+}
+
+func hostMember(ctx context.Context, e environment.Entry, stdin string, args ...string) error {
+	facts, err := envtest.Facts(e)
+	if err != nil {
+		return err
+	}
+	status, answer, err := hostCall(ctx, e, "member", map[string]any{"arguments": append(args, "--person", facts.PersonID, "--content-stdin"), "stdin": stdin})
+	if err != nil {
+		return err
+	}
+	result, _ := answer["result"].(map[string]any)
+	if status != 200 || result["exit_code"] != float64(0) {
+		return fmt.Errorf("%v %d %v", args, status, answer)
+	}
+	return nil
+}
+
+func TestSchedulerPatrolRunsTicketThroughGuestWindowAndRecordsCompletion(t *testing.T) {
+	t.Parallel()
+	entered := make(chan error, 1)
+	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		work := func() error {
+			facts, err := envtest.Facts(e)
+			if err != nil {
+				return err
+			}
+			request, err := envtest.Request(e)
+			if err != nil {
+				return err
+			}
+			if request.Invocation == nil || request.Invocation.TriggerType != "ticket" || !slices.Equal(request.Args, []string{"--quick"}) {
+				return fmt.Errorf("wrong workflow request: %s %v", request.Name, request.Args)
+			}
+			if status, _, err := hostCall(ctx, e, "require_completion", map[string]any{}); err != nil || status == 200 {
+				return fmt.Errorf("completion before member call: %d %v", status, err)
+			}
+			if err := hostMember(ctx, e, "Fixed.", "ticket", "comment", "--url", facts.WorkIdentity); err != nil {
+				return err
+			}
+			if err := hostMember(ctx, e, "Done.", "task", "complete", "--status", "done"); err != nil {
+				return err
+			}
+			if status, _, err := hostCall(ctx, e, "record_completed", map[string]any{"attempt": 1}); err != nil || status != 200 {
+				return fmt.Errorf("record_completed: %d %v", status, err)
+			}
+			return nil
+		}()
+		entered <- work
+		return wire.CommandReplyJson{}, work
+	})
+	s, path := patrolFixture(t, f)
+	setRoutine(t, f, patrol+" --quick", 3)
+	ticket := readyFixtureTicket(t, s, path, "Fix login")
+	f.RunService(t)
+	select {
+	case err := <-entered:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("patrol did not start")
+	}
+	load := f.Call(t, "GET", api.Prefix+"/service/member-ticket-load", nil)
+	if load.Header.Get("Cache-Control") != "no-store" {
+		t.Fatal(load.Header)
+	}
+	row, _ := load.JSON(t)[member].(map[string]any)
+	if row["count"] != float64(1) || row["limit"] != float64(2) || row["deferred"] != false {
+		t.Fatal(row)
+	}
+	stopScheduler(t, f, false)
+	runs := must(observability.OpenRunStore(f.Workspace()).Records())
+	if len(runs) != 1 {
+		t.Fatal(runs)
+	}
+	run := runs[0]
+	if run.Status != observability.Succeeded || run.SafeSummary != "Done." || run.Source != "routine" ||
+		run.MemberID != member || run.WorkIdentity["ticket_url"] != ticket || run.Result == nil || run.Result.SubjectURL != ticket {
+		t.Fatal(run)
+	}
+}
+
+func TestGuestRequiredIOStoresFullMaskedReplayAndRefusesDuplicateOrLockedRedaction(t *testing.T) {
+	t.Parallel()
+	const example = "synthetic-example-value"
+	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		input := strings.Repeat("α", 600) + example
+		payload := map[string]any{"record_id": "abcd", "payload": map[string]any{"prompt": input}}
+		if status, _, err := hostCall(ctx, e, "required_io", payload); status != 200 || err != nil {
+			return wire.CommandReplyJson{}, fmt.Errorf("required IO: %d %v", status, err)
+		}
+		if status, _, err := hostCall(ctx, e, "required_io", payload); status == 200 || err != nil {
+			return wire.CommandReplyJson{}, fmt.Errorf("duplicate IO: %d %v", status, err)
+		}
+		return wire.CommandReplyJson{}, nil
+	})
+	writes := base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace())
+	secret := must(config.NewSecretStore(writes, config.WorkspaceScope, config.DeviceKey{MachineRoot: filepath.Dir(f.Data()), Keychain: f.Keys}))
+	if err := secret.Set("SYNTHETIC_TEST_VALUE", example); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.Call(t, "POST", runPath, map[string]any{"command": probe}); r.Status != 200 {
+		t.Fatalf("%d %s", r.Status, r.Body)
+	}
+	path := filepath.Join(f.Workspace(), ".guildbotics/local/run/required-io/abcd.json")
+	data := must(os.ReadFile(path))
+	if bytes.Contains(data, []byte(example)) || !bytes.Contains(data, []byte(strings.Repeat("α", 600)+"***")) {
+		t.Fatal("the replay was truncated or did not mask the test value")
+	}
+	f.Keys.Set(servertest.Locked)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.Call(t, "POST", runPath, map[string]any{"command": probe}); r.Status == 200 {
+		t.Fatal("the guest accepted IO with an inaccessible redaction store")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+}
+
+func TestGuestTranscriptKeepsLocalIOAndBoundsDecisionMetadata(t *testing.T) {
+	t.Parallel()
+	const marker = "synthetic-recording-value"
+	long := strings.Repeat("あ", 900)
+	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		facts, err := envtest.Facts(e)
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		for _, call := range []struct {
+			name string
+			args any
+		}{
+			{"record", map[string]any{"entries": []any{map[string]any{
+				"type": "io", "io_type": "llm.response", "payload": map[string]any{"body": long + marker},
+				"span": map[string]any{"span_id": "fixture-span", "parent_id": "outer", "call_id": "call", "name": "inference"},
+			}}}},
+			{"decision_evaluated", map[string]any{"payload": map[string]any{
+				"evaluation_id": "fixture-evaluation", "reason": long + " api_key=" + marker,
+				"route": "agent", "response_effort": "high", "unneeded": "private",
+			}}},
+			{"record_completion_missing", map[string]any{"attempt": 1, "max_attempts": 3, "error": "sample " + marker}},
+		} {
+			code, _, err := hostCall(ctx, e, call.name, call.args)
+			if err != nil || code != 200 {
+				return wire.CommandReplyJson{}, fmt.Errorf("%s: %d %v", call.name, code, err)
+			}
+		}
+		return wire.CommandReplyJson{TextOutput: facts.TraceID}, nil
+	})
+	writes := base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace())
+	secret := must(config.NewSecretStore(writes, config.WorkspaceScope, config.DeviceKey{MachineRoot: filepath.Dir(f.Data()), Keychain: f.Keys}))
+	if err := secret.Set("TEST_RECORDING_VALUE", marker); err != nil {
+		t.Fatal(err)
+	}
+	reply := f.Call(t, "POST", runPath, map[string]any{"command": probe})
+	if reply.Status != 200 {
+		t.Fatalf("%d %s", reply.Status, reply.Body)
+	}
+	id := reply.JSON(t)["trace_id"].(string)
+	path := filepath.Join(f.Workspace(), ".guildbotics/local/run/sessions", id+".jsonl")
+	raw := must(os.ReadFile(path))
+	if bytes.Contains(raw, []byte(marker)) {
+		t.Fatal("transcript retained the synthetic secret")
+	}
+	var seenIO, seenDecision, seenLedger bool
+	for line := range strings.Lines(string(raw)) {
+		var row map[string]any
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			t.Fatal(err)
+		}
+		payload, _ := row["payload"].(map[string]any)
+		switch row["type"] {
+		case "llm.response":
+			seenIO = row["kind"] == "io" && row["span_id"] == "fixture-span" && payload["body"] == long+"***"
+		case "decision.evaluated":
+			seenDecision = row["trace_id"] == id && row["person_id"] == member && row["command"] == probe &&
+				payload["evaluation_id"] == "fixture-evaluation" && payload["unneeded"] == nil && payload["reason"] == long+" api_key=***"
+		case "workflow.completion_missing":
+			seenLedger = payload["attempt"] == float64(1) && payload["max_attempts"] == float64(3) && payload["error"] == "sample ***"
+		}
+	}
+	if !seenIO || !seenDecision || !seenLedger {
+		t.Fatalf("trace entries IO=%t decision=%t ledger=%t", seenIO, seenDecision, seenLedger)
+	}
+}
+
+func TestSchedulerRunsDueCommandsBeforeTheNextRoutine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		seen := make(chan string, 6)
+		f, _ := runFixture(t, func(_ context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+			r, err := envtest.Request(e)
+			if err != nil {
+				return wire.CommandReplyJson{}, err
+			}
+			seen <- r.Args[0]
+			return wire.CommandReplyJson{}, nil
+		})
+		replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/local/service.yml"),
+			"event_queue: false\nroutine_interval_minutes: 1\n")
+		replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/config/team/members", member, "member.yml"),
+			"is_active: true\nroutine_commands: [functions/talk_as first, functions/talk_as second]\ntask_schedules: [{command: functions/talk_as cron, schedules: ['* * * * *']}]\n")
+		f.RunService(t)
+		for _, want := range []string{"first", "cron", "second"} {
+			select {
+			case command := <-seen:
+				if command != want {
+					t.Fatalf("command %q, wanted %q", command, want)
+				}
+			case <-time.After(2 * time.Minute):
+				t.Fatal("command did not become due")
+			}
+		}
+		stopScheduler(t, f, false)
+		records := must(observability.OpenRunStore(f.Workspace()).Records())
+		if len(records) != 3 {
+			t.Fatal(records)
+		}
+		var cronRuns int
+		for _, record := range records {
+			if record.WorkKind == "functions/talk_as cron" {
+				cronRuns++
+				if record.Source != "scheduled" || record.WorkIdentity["slot_kind"] != "scheduled" {
+					t.Fatal(record)
+				}
+			}
+		}
+		if cronRuns != 1 {
+			t.Fatalf("cron ran %d times", cronRuns)
+		}
+	})
+}
+
+func TestSchedulerRecordsMalformedRoutineWithoutStartingTheGuest(t *testing.T) {
+	t.Parallel()
+	f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+		t.Error("malformed command started the guest")
+		return wire.CommandReplyJson{}, errors.New("unexpected guest")
+	})
+	setRoutine(t, f, "functions/talk_as \"unclosed", 1)
+	f.RunService(t)
+	record := awaitRun(t, f, member)
+	stopScheduler(t, f, false)
+	if record.Source != "routine" || record.Status != observability.Failed {
+		t.Fatal(record)
+	}
+	trace := observability.NewRecorder(nil).Diagnostics(f.Workspace())
+	if fact, err := trace.Event(record.RunID, "command.failed"); err != nil || fact == nil {
+		t.Fatalf("malformed command did not end its trace: %v %v", fact, err)
+	}
+}
+
+func TestSchedulerForceTimeoutKeepsItsLockUntilTheGuestSettles(t *testing.T) {
+	t.Parallel()
+	entered, release := make(chan struct{}), make(chan struct{})
+	f, _ := runFixture(t, func(_ context.Context, _ environment.Entry) (wire.CommandReplyJson, error) {
+		close(entered)
+		<-release
+		return wire.CommandReplyJson{}, nil
+	})
+	setRoutine(t, f, "functions/talk_as hello", 3)
+	f.RunService(t)
+	defer close(release)
+	select {
+	case <-entered:
+	case <-time.After(8 * time.Second):
+		t.Fatal("worker did not enter")
+	}
+	timeout := stopScheduler(t, f, true)["scheduler"].(map[string]any)
+	if timeout["state"] != "failed" || timeout["error"] != base.T("en", "app_api.errors.service_stop_timeout") || timeout["running"] != true {
+		t.Fatal(timeout)
+	}
+	if lock := must(base.TryLock(filepath.Join(f.Data(), "run/service.lock"))); lock != nil {
+		lock.Release()
+		t.Fatal("service let go of its machine lock before the guest settled")
+	}
+}

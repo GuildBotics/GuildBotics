@@ -246,8 +246,8 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
 	routes, _ := f.API.Routes()
 	for _, route := range routes {
-		// This local CLI discovery route returns only the names of redaction keys.
-		if route.Method == "GET" && route.Path == "/member/redaction-keys" {
+		// These read routes were added after the golden was captured.
+		if route.Method == "GET" && (route.Path == "/member/redaction-keys" || route.Path == "/service/member-ticket-load") {
 			continue
 		}
 		found := slices.ContainsFunc(frozen, func(e [2]string) bool {
@@ -264,6 +264,7 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 func TestEveryMutatingRouteIsClassifiedForAStoppingServer(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]string{
+		"POST /scheduler/stop":                                  "asks for the service to stop",
 		"POST /shutdown":                                        "asks for the stop itself",
 		"POST /apps/authorizations":                             "a consent code held in memory",
 		"POST /apps/token":                                      "a machine-local app token digest",

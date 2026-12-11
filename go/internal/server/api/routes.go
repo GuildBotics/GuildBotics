@@ -27,6 +27,10 @@ type route struct {
 // routes is the API's one table, which registers and lists its routes.
 func (a *API) routes() []route {
 	return []route{
+		{Route: loopbackauth.Route{Method: "GET", Path: "/scheduler/status", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.schedulerStatus)}},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/scheduler/start", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.schedulerStart)}, stopping: true},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/scheduler/stop", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.schedulerStop)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/service/member-ticket-load", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.memberTicketLoad)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/member/run", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.memberRun)}, limit: protocol.MaxMemberRequest + protocol.MaxMemberBundle + 1},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/member/git", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.memberGit)}, limit: protocol.MaxMemberRequest + protocol.MaxMemberBundle + 1},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/member/plan", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.memberPlan)}, limit: protocol.MaxMemberRequest + 1},

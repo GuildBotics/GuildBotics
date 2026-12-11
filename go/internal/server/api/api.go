@@ -18,7 +18,9 @@ import (
 	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/server/ops/environment"
+	"guildbotics/go/internal/server/ops/execution"
 	memberops "guildbotics/go/internal/server/ops/member"
+	"guildbotics/go/internal/server/ops/scheduler"
 	"guildbotics/go/internal/server/ops/toollogin"
 )
 
@@ -54,6 +56,7 @@ type Options struct {
 	ToolLogin       *toollogin.Service
 	Logger          *slog.Logger
 	Now             func() time.Time
+	AttemptLimit    int
 	MemberTimeout   time.Duration
 	MemberLocalTime func() *time.Location
 }
@@ -78,6 +81,8 @@ type API struct {
 	toolLogin              *toollogin.Service
 	memberTimeout          time.Duration
 	memberLocalTime        func() *time.Location
+	attemptLimit           int
+	scheduler              *scheduler.Service
 	usageMu                sync.Mutex
 	usage                  map[string]*usageProbe
 	probeSlots             chan struct{}
@@ -107,6 +112,7 @@ func New(opts Options) *API {
 		environment:     opts.Environment,
 		toolLogin:       opts.ToolLogin,
 		memberTimeout:   opts.MemberTimeout,
+		attemptLimit:    opts.AttemptLimit,
 		memberLocalTime: opts.MemberLocalTime,
 		usage:           make(map[string]*usageProbe),
 		probeSlots:      make(chan struct{}, 2),
@@ -127,9 +133,16 @@ func New(opts Options) *API {
 	if a.toolLogin == nil && a.environment != nil {
 		a.toolLogin = a.environment.ToolLogin(a.keychain)
 	}
+	if a.attemptLimit < 1 {
+		a.attemptLimit = scheduler.AttemptLimit("")
+	}
+	boundary := new(execution.Boundary)
+	a.scheduler = scheduler.New(boundary, a.now)
 	if a.commands != nil {
 		commandRunner := *a.commands
 		commandRunner.ToolLogin = a.toolLogin
+		commandRunner.Boundary = boundary
+		commandRunner.Keychain = a.keychain
 		commandRunner.MemberHandler = a.memberHandler
 		a.commands = &commandRunner
 	}
@@ -170,6 +183,7 @@ func (a *API) AttachCodeHost(handler http.Handler) { a.codeHostHandler.Store(&ha
 type Shutdown struct {
 	stop, cancel         chan struct{}
 	stopOnce, cancelOnce sync.Once
+	interrupt            atomic.Bool
 }
 
 func newShutdown() *Shutdown {
@@ -184,6 +198,11 @@ func (s *Shutdown) Request(force bool) {
 	}
 	s.stopOnce.Do(func() { close(s.stop) })
 }
+
+// InterruptPatrol asks restartable patrol work to save its turn and exit.
+func (s *Shutdown) InterruptPatrol() { s.interrupt.Store(true) }
+
+func (s *Shutdown) Interrupting() bool { return s.interrupt.Load() }
 
 // Stopping is whether the server is stopping: it then refuses what would
 // start more work for it to wait for.
