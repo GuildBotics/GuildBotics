@@ -355,7 +355,7 @@ func (a *App) publishUpstreamLocked(ctx context.Context, repo *Repo, number uint
 	}
 	if x.Stopped == nil {
 		if x.Pushed == nil || *x.Pushed != input.Head {
-			snapshot := mergeChecks{Source: "publication", RequiredChecks: "passed", Head: input.Head, Base: input.Base, Checks: []jsontext.Value{}}
+			snapshot := mergeChecks{Source: "publication", RequiredChecks: "passed", Head: input.Head, Base: input.Base, Checks: []MergeCheck{}}
 			evidence := jsontext.Value(mustJSON(map[string]any{"source": "publication", "snapshot": snapshot}))
 			x.PushedChecks = &evidence
 			x.Pushed = &input.Head
@@ -635,11 +635,9 @@ func (a *App) acceptUpstreamMerge(ctx context.Context, repo *Repo, p *Pull, x *p
 				checks = &evidence.Snapshot
 			}
 			if evidence.Base != "" {
-				required, err := a.landingChecks(ctx, repo, head, evidence.Base)
-				if err != nil {
+				if checks, err = a.importedMergeChecks(ctx, repo, p, head, evidence.Base); err != nil {
 					return err
 				}
-				checks = &mergeChecks{Source: "forwarded", RequiredChecks: string(required), Head: head, Base: evidence.Base, Checks: []jsontext.Value{}}
 			}
 		}
 	}

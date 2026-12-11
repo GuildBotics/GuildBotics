@@ -103,16 +103,28 @@ func GitPath(t testing.TB) string {
 // Start serves the service on dataDir with vault on a new loopback port.
 func Start(t testing.TB, dataDir string, vault branvil.Vault) *Server {
 	t.Helper()
+	return StartAs(t, dataDir, vault, "")
+}
+
+// StartAs is Start with the service's permanent base URL baseURL (the
+// listener's when empty), as a service restored on another machine keeps
+// its address: its links name it, and so do its Git hooks, so a push then
+// does not reach this server.
+func StartAs(t testing.TB, dataDir string, vault branvil.Vault, baseURL string) *Server {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	url := "http://" + listener.Addr().String()
+	if baseURL == "" {
+		baseURL = url
+	}
 	cfg, err := branvil.LoadConfig("", dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := branvil.Open(cfg, vault, url, GitPath(t))
+	svc, err := branvil.Open(cfg, vault, baseURL, GitPath(t))
 	if err != nil {
 		_ = listener.Close()
 		t.Fatal(err)
@@ -240,6 +252,7 @@ func init() {
 		os.Exit(code)
 	}
 	if len(os.Args) == 4 && os.Args[1] == "server" && os.Args[2] == "git-hook" {
+		withoutExitSleep()
 		os.Exit(branvil.RunHook(os.Args[3], os.Getenv, os.Stdin, os.Stderr))
 	}
 }

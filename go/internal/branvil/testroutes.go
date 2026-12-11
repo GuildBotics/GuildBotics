@@ -65,6 +65,9 @@ func (a *App) TestRoutes() []Route {
 			}
 			return a.listReviews(r.caller, r.path("repo"), n, page)
 		})},
+		{"POST", "/repos/{repo}/pulls/{number}/checks/yield", member, pullOK(func(r *request, n uint64) (*YieldChecksView, error) {
+			return a.YieldPullChecks(r.ctx(), r.caller, r.path("repo"), n)
+		})},
 		{"POST", "/repos/{repo}/pulls/{number}/inline-comments", member, created(func(r *request) (*ThreadCommentView, error) {
 			n, err := r.pullNumber()
 			if err != nil {

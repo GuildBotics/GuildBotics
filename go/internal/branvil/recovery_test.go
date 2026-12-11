@@ -21,7 +21,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	basetest.Main(m, map[string]func() int{"branvil-crash": serveCrashFixture})
+	basetest.Main(m, map[string]func() int{"branvil-crash": serveCrashFixture, "image-sync": syncImagesFixture})
 }
 
 func serveCrashFixture() int {

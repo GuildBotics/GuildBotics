@@ -603,7 +603,6 @@ func (a *App) runUpstream(ctx context.Context) {
 func (a *App) upstreamRoutes() []Route {
 	member, owner := loopbackauth.MemberSession, loopbackauth.OwnerSession
 	return []Route{
-		{"GET", "/repos/{repo}/jobs/{id}/log", member, ok(a.upstreamLog)},
 		{"PUT", "/members/{name}/accounts/{provider}", owner, ok(func(r *request) (MemberView, error) {
 			raw, err := jsonBody(r)
 			if err != nil {

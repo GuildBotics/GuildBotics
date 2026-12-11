@@ -68,6 +68,7 @@ func (a *App) recordRefs(ctx context.Context, repo *Repo, actor *MemberKind) err
 	changes, err := write(a.Store, func(w *store.Writer) ([]refChange, error) { return applySnapshot(w, repo, actual) })
 	if err == nil && len(changes) > 0 {
 		a.Events.PublishAs("repo", repo.Path, "", actor)
+		a.onRefChanges(ctx, repo, changes)
 		if repo.Upstream != nil && slices.ContainsFunc(changes, func(c refChange) bool {
 			return strings.HasPrefix(c.Ref, "refs/heads/") && c.Ref != "refs/heads/"+repo.DefaultBranch
 		}) {

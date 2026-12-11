@@ -9,6 +9,7 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/store"
+	"guildbotics/go/internal/runner/ci"
 )
 
 type landingState struct {
@@ -38,6 +39,8 @@ type landingView struct {
 	errorUpstream *string
 	tree          string
 	checks        HeadChecks
+	// requiredChecks are the required checks that decided checks.
+	requiredChecks []CICheck
 }
 
 type landingReason struct {
@@ -116,14 +119,33 @@ func (a *App) evaluateLanding(ctx context.Context, repo *Repo, p *Pull, tips map
 			}
 		}
 	}
-	v.checks, err = a.landingChecks(ctx, repo, head, baseSHA)
+	required, err := a.PullRequiredOf(ctx, repo, head, baseSHA)
 	if err != nil {
 		return nil, err
 	}
-	if v.checks == HeadChecksRunning {
-		v.condition(false, "head_checks", "Required head checks have not succeeded.")
+	// Kept even when a branch is gone, as the queue reads it: a gone base
+	// requires the unmet `pipeline` check.
+	v.RequiredJobs = required.Names
+	evaluated := evaluatedChecks{state: HeadChecksRunning, jobs: required.Names, names: required.Names}
+	if head != "" {
+		if evaluated, err = a.evaluateHeadChecks(ctx, repo, p, head, &required); err != nil {
+			return nil, err
+		}
+	}
+	v.checks, v.requiredChecks = evaluated.state, evaluated.checks
+	if passed := head != "" && evaluated.state == HeadChecksPassed; passed {
+		v.condition(true, "head_checks", "Required head checks succeeded.").Jobs = evaluated.jobs
 	} else {
-		v.condition(true, "head_checks", "Required head checks succeeded.")
+		v.condition(false, "head_checks", fmt.Sprintf("Required head checks have not succeeded: %s.",
+			strings.Join(evaluated.names, ", "))).Jobs = evaluated.jobs
+	}
+	unaccepted, err := a.unacceptedRemovals(p, head, required.Removed)
+	if err != nil {
+		return nil, err
+	}
+	if len(unaccepted) > 0 {
+		v.condition(false, "required_removal", fmt.Sprintf("Removing required checks needs the owner's approval of %s: %s.",
+			head, strings.Join(unaccepted, ", "))).Jobs = unaccepted
 	}
 	reason := v.condition(approvals >= repo.RequiredApprovals, "approvals",
 		fmt.Sprintf("Approvals of %s: %d / %d required.", head, approvals, repo.RequiredApprovals))
@@ -175,23 +197,174 @@ func (g *Git) mergeTree(ctx context.Context, dir, baseSHA, head string, inspectU
 	return "", nil, errInternal(fmt.Sprintf("git merge-tree failed: %s", result.Stderr))
 }
 
-func (a *App) landingChecks(ctx context.Context, repo *Repo, head, base string) (HeadChecks, error) {
-	if head == "" {
-		return HeadChecksRunning, nil
+// landingChecks is how the required checks of p's head stand against base.
+func (a *App) landingChecks(ctx context.Context, repo *Repo, p *Pull, head, base string) (HeadChecks, error) {
+	evaluated, err := a.pullHeadCheckDetails(ctx, repo, p, head, base)
+	return evaluated.state, err
+}
+
+// evaluatedChecks are the required checks of a head: how they stand, the
+// jobs still to pass, the required names and their checks.
+type evaluatedChecks struct {
+	state  HeadChecks
+	jobs   []string
+	names  []string
+	checks []CICheck
+}
+
+func (a *App) pullHeadCheckDetails(ctx context.Context, repo *Repo, p *Pull, head, base string) (evaluatedChecks, error) {
+	required, err := a.PullRequiredOf(ctx, repo, head, base)
+	if err != nil {
+		return evaluatedChecks{}, err
 	}
-	// A configured pipeline must be evaluated by the CI implementation
-	// before the service can admit a merge.
-	for _, sha := range []string{base, head} {
-		if sha == "" {
-			continue
+	return a.evaluateHeadChecks(ctx, repo, p, head, &required)
+}
+
+func (a *App) evaluateHeadChecks(ctx context.Context, repo *Repo, p *Pull, head string, required *PullRequired) (evaluatedChecks, error) {
+	checks := CIChecks{Checks: []CICheck{}}
+	if head != "" {
+		var err error
+		if checks, err = a.HeadChecks(ctx, repo, head); err != nil {
+			return evaluatedChecks{}, err
 		}
-		files, err := a.git.runOK(ctx, a.Layout.RepoDir(repo.Path), "ls-tree", sha, "--", ".guildbotics-ci.toml")
+	}
+	return a.evaluateChecks(ctx, repo, p, head, required, checks)
+}
+
+// importedMergeChecks are the forwarded head's checks when its merge on the
+// host is imported; nil when its checks from before main's verification
+// were not kept.
+func (a *App) importedMergeChecks(ctx context.Context, repo *Repo, p *Pull, head, base string) (*mergeChecks, error) {
+	checks, err := a.headChecksBeforeVerification(ctx, repo, head)
+	if err != nil || checks == nil {
+		return nil, err
+	}
+	required, err := a.PullRequiredOf(ctx, repo, head, base)
+	if err != nil {
+		return nil, err
+	}
+	evaluated, err := a.evaluateChecks(ctx, repo, p, head, &required, *checks)
+	if err != nil {
+		return nil, err
+	}
+	snapshot := []MergeCheck{}
+	for i := range evaluated.checks {
+		snapshot = append(snapshot, evaluated.checks[i].MergeCheck())
+	}
+	return &mergeChecks{Source: "upstream_merge", RequiredChecks: string(evaluated.state), Head: head, Base: base,
+		Checks: snapshot}, nil
+}
+
+func (a *App) evaluateChecks(ctx context.Context, repo *Repo, p *Pull, head string, required *PullRequired, checks CIChecks) (evaluatedChecks, error) {
+	repair, err := read(a.Store, func(r *store.Reader) (bool, error) { return repairIsPull(r, p) })
+	if err != nil {
+		return evaluatedChecks{}, err
+	}
+	if head != "" {
+		if err := a.Require(ctx, repo, head, &checks, required); err != nil {
+			return evaluatedChecks{}, err
+		}
+	}
+	names := append([]string{}, required.Names...)
+	if repair {
+		for _, c := range checks.Checks {
+			names = append(names, c.Name)
+		}
+	}
+	waiting := repair && (!checks.RunRegistered || slices.ContainsFunc(checks.Checks, func(c CICheck) bool { return byPaths(&c) }))
+	state := HeadChecksRunning
+	if !waiting {
+		state = headChecksOf(names, checks.Checks)
+	}
+	var kept []CICheck
+	for _, c := range checks.Checks {
+		if slices.Contains(names, c.Name) {
+			kept = append(kept, c)
+		}
+	}
+	return evaluatedChecks{state, missingHeadChecks(names, checks.Checks, repair), names, kept}, nil
+}
+
+// byPaths is whether c's result came from its paths: skipped by them or
+// reused by their contents.
+func byPaths(c *CICheck) bool {
+	return c.PathSkip != nil || c.ReusedFrom != nil && c.ReusedFrom.Basis == ci.BasisPaths
+}
+
+// missingHeadChecks are the names, each once, whose checks have not passed
+// on the head; a repair also runs those whose result came from paths.
+func missingHeadChecks(names []string, checks []CICheck, repair bool) []string {
+	jobs := []string{}
+	for _, name := range names {
+		i := slices.IndexFunc(checks, func(c CICheck) bool { return c.Name == name })
+		if (i < 0 || checks[i].Status != "completed" || !checks[i].HeadSatisfied() || repair && byPaths(&checks[i])) &&
+			!slices.Contains(jobs, name) {
+			jobs = append(jobs, name)
+		}
+	}
+	return jobs
+}
+
+// headChecksOf is how the checks named names stand.
+func headChecksOf(names []string, checks []CICheck) HeadChecks {
+	find := func(name string) *CICheck {
+		if i := slices.IndexFunc(checks, func(c CICheck) bool { return c.Name == name }); i >= 0 {
+			return &checks[i]
+		}
+		return nil
+	}
+	state := HeadChecksPassed
+	for _, name := range names {
+		switch c := find(name); {
+		case c != nil && c.Status == "completed" && !c.HeadSatisfied():
+			return HeadChecksFailed
+		case c == nil || c.Status != "completed":
+			state = HeadChecksRunning
+		}
+	}
+	return state
+}
+
+// unacceptedRemovals are the removals no owner accepted by approving
+// exactly this head. Only such an approval lets a pull request remove a
+// check its base requires, and only the checks it was removing then: the
+// base can make it remove more later.
+func (a *App) unacceptedRemovals(p *Pull, head string, removed []string) ([]string, error) {
+	if len(removed) == 0 {
+		return nil, nil
+	}
+	return read(a.Store, func(r *store.Reader) ([]string, error) {
+		reviews, err := reviewsOf(r, p)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		if files != "" {
-			return HeadChecksRunning, nil
+		var accepted []string
+		for _, state := range reviewStates(p, reviews, head) {
+			if !state.approves() {
+				continue
+			}
+			var m Member
+			found, err := r.Get(store.Members, memberKey(state.Member), &m)
+			if err != nil {
+				return nil, err
+			}
+			if !found || m.Kind != MemberOwner {
+				continue
+			}
+			for i := len(reviews) - 1; i >= 0; i-- {
+				x := reviews[i]
+				if fold(x.Author) == fold(state.Member) && x.Verdict == "approve" && x.Commit == head {
+					accepted = append(accepted, x.AcceptedRemovals...)
+					break
+				}
+			}
 		}
-	}
-	return HeadChecksPassed, nil
+		var out []string
+		for _, name := range removed {
+			if !slices.Contains(accepted, name) {
+				out = append(out, name)
+			}
+		}
+		return out, nil
+	})
 }

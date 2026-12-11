@@ -137,20 +137,29 @@ func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64, no
 				}
 			}
 		}
-		if code == "" {
-			return nil
+		if code != "" {
+			view.Told = append(view.Told, code)
 		}
-		view.Told = append(view.Told, code)
+		// The record keeps what the CI queue reads of the pair (the jobs
+		// the base requires of this head) as well as what was said.
 		return a.Store.Write(func(w *store.Writer) error {
-			c, err := insertComment(w, pullTarget(p), "branvil", body, nil)
-			if err != nil {
+			record := landingRecord{view.landingState, view.errorUpstream}
+			var saved landingRecord
+			found, err := w.Get(store.Landing, itemKey(id, number), &saved)
+			if err != nil || code == "" && found && sameJSON(&saved, &record) {
 				return err
 			}
-			if err := touchPull(w, repo, number, "", false, c.CreatedAt); err != nil {
-				return err
+			if code != "" {
+				c, err := insertComment(w, pullTarget(p), "branvil", body, nil)
+				if err != nil {
+					return err
+				}
+				if err := touchPull(w, repo, number, "", false, c.CreatedAt); err != nil {
+					return err
+				}
 			}
 			posted = true
-			return w.Put(store.Landing, itemKey(id, number), landingRecord{view.landingState, view.errorUpstream})
+			return w.Put(store.Landing, itemKey(id, number), record)
 		})
 	})
 	if err != nil {

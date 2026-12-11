@@ -249,39 +249,26 @@ func (a *App) dependencyAlert(ctx context.Context, c *caller, path, id string) (
 	return alert.view()
 }
 
-type githubLog struct {
-	Log       string `json:"log"`
-	Bytes     uint64 `json:"log_bytes"`
-	Truncated bool   `json:"truncated"`
-	Pruned    bool   `json:"pruned"`
-}
-
-func (a *App) upstreamLog(r *request) (*githubLog, error) {
-	id, ok := strings.CutPrefix(r.path("id"), "github-")
-	if !ok || githubNumber(id) == 0 {
-		return nil, errNotFound("No such check run.")
-	}
-	repo, err := a.visible(r.caller, r.path("repo"))
-	if err != nil {
-		return nil, err
-	}
+// upstreamCheckLog is the last tail bytes of the log of the host's check
+// run id (`github-<id>`, as a published pull request's checks name it);
+// nil when id names no check run of repo's upstream.
+func (a *App) upstreamCheckLog(ctx context.Context, repo *Repo, id string, tail int) (*JobLogView, error) {
 	if repo.Upstream == nil {
+		return nil, nil
+	}
+	id, ok := strings.CutPrefix(id, repo.Upstream.Provider+"-")
+	if !ok {
+		return nil, nil
+	}
+	if githubNumber(id) == 0 {
 		return nil, errNotFound("No such check run.")
 	}
-	tail := 64 << 10
-	if raw := r.get("tail_bytes"); raw != nil {
-		n, err := parseDecimal(*raw)
-		if err != nil {
-			return nil, errInvalid("tail_bytes must be a number.")
-		}
-		tail = int(max(1, min(n, 4<<20)))
-	}
-	who, err := a.upstreamUser(r.ctx(), repo.Upstream.Reader.Member)
+	who, err := a.upstreamUser(ctx, repo.Upstream.Reader.Member)
 	if err != nil {
 		return nil, err
 	}
 	path := "/repos/" + repo.Upstream.Repository + "/actions/jobs/" + id + "/logs"
-	resp, err := a.upstream.github.request(r.ctx(), http.MethodGet, who, path, "", nil)
+	resp, err := a.upstream.github.request(ctx, http.MethodGet, who, path, "", nil)
 	if err != nil {
 		return nil, upstreamReadError(err, "")
 	}
@@ -311,5 +298,5 @@ func (a *App) upstreamLog(r *request) (*githubLog, error) {
 	if who.token != "" {
 		log = strings.ReplaceAll(log, who.token, "***")
 	}
-	return &githubLog{Log: log, Bytes: size, Truncated: size > uint64(tail)}, nil
+	return &JobLogView{Log: log, LogBytes: size, Truncated: size > uint64(tail)}, nil
 }

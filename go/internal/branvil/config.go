@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"guildbotics/go/internal/runner/ci"
 )
 
 // ConfigFile is `config.toml`. Every member is optional; a missing file
@@ -109,19 +111,31 @@ func LoadConfig(configPath, dataDir string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", file, err)
 	}
+	if cfg.ConfigFile, err = ParseConfigText(text); err != nil {
+		return nil, fmt.Errorf("reading %s: %w", file, err)
+	}
+	return cfg, nil
+}
+
+// ParseConfigText reads a whole configuration text as LoadConfig reads its
+// file: unknown keys are refused, and so is a `[ci]` table the service could
+// not start with.
+func ParseConfigText(text []byte) (ConfigFile, error) {
+	file := defaultConfigFile()
 	dec := toml.NewDecoder(bytes.NewReader(text)).DisallowUnknownFields()
-	if err := dec.Decode(&cfg.ConfigFile); err != nil {
+	if err := dec.Decode(&file); err != nil {
 		var strict *toml.StrictMissingError
 		if errors.As(err, &strict) {
 			keys := make([]string, len(strict.Errors))
 			for i, e := range strict.Errors {
 				keys[i] = strings.Join(e.Key(), ".")
 			}
-			return nil, fmt.Errorf("reading %s: unknown field `%s`", file, strings.Join(keys, "`, `"))
+			return file, fmt.Errorf("unknown field `%s`", strings.Join(keys, "`, `"))
 		}
-		return nil, fmt.Errorf("reading %s: %w", file, err)
+		return file, err
 	}
-	return cfg, nil
+	_, err := ci.ParseConfig(file.CI)
+	return file, err
 }
 
 // Layout is the data directory: where everything lives inside it.

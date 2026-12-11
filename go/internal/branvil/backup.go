@@ -120,7 +120,7 @@ func (a *App) backup(ctx context.Context, c *caller, input backupInput) (*backup
 func (a *App) copyBackup(ctx context.Context, dest string, withoutCI bool, m *backupManifest) error {
 	a.FileDeletions.Lock()
 	defer a.FileDeletions.Unlock()
-	if err := a.backupRepos(ctx, dest, m); err != nil {
+	if err := a.backupRepos(ctx, dest, withoutCI, m); err != nil {
 		return err
 	}
 	if _, err := os.Stat(a.Config.File); err == nil {
@@ -145,7 +145,7 @@ func backupDirs(withoutCI bool) []string {
 	return []string{"attachments", "ci/logs", "ci/artifacts"}
 }
 
-func (a *App) backupRepos(ctx context.Context, dest string, m *backupManifest) error {
+func (a *App) backupRepos(ctx context.Context, dest string, withoutCI bool, m *backupManifest) error {
 	unlock := a.LockRepo(ctx, "<create>")
 	defer unlock()
 	repos, err := read(a.Store, func(r *store.Reader) ([]Repo, error) { return store.PrefixAll[Repo](r, store.Repos, nil) })
@@ -159,6 +159,9 @@ func (a *App) backupRepos(ctx context.Context, dest string, m *backupManifest) e
 		return err
 	}
 	m.Tables, err = a.Store.Export(Layout(dest).DB())
+	if err == nil && withoutCI {
+		m.Tables, err = pruneCIFiles(Layout(dest).DB())
+	}
 	if err != nil {
 		return err
 	}
@@ -467,4 +470,41 @@ func restoreRepos(ctx context.Context, git *Git, repos []backupRepo, bundles map
 		return err
 	}
 	return nil
+}
+
+// pruneCIFiles makes the database copy of a backup without CI files hold
+// what a service restored from it, by any build, can serve: the running
+// jobs are interrupted, as when the service stops (their runners' leases
+// end and the first interruption is queued again as a new job), and every
+// job that had started has its files pruned, as retention leaves it: the
+// logs read empty, the artifacts are gone, and no later check reuses them.
+// Returns the copy's table counts as they now are (the queued again add
+// entries).
+func pruneCIFiles(db string) (map[string]uint64, error) {
+	copied, err := store.Open(db, 1)
+	if err != nil {
+		return nil, err
+	}
+	defer copied.Close()
+	err = copied.Write(func(w *store.Writer) error {
+		if _, err := InterruptRunning(w, nil, "the backup left out CI files, so the restored service has no log or artifacts of this job", now()); err != nil {
+			return err
+		}
+		attempts, err := store.PrefixAll[Attempt](&w.Reader, store.CIAttempts, nil)
+		if err != nil {
+			return err
+		}
+		for _, x := range attempts {
+			if x.StartedAt != nil && !(x.LogsPruned && x.ArtifactsPruned) {
+				if err := MarkPruned(w, x.ID, true, true); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return read(copied, func(r *store.Reader) (map[string]uint64, error) { return r.Counts() })
 }

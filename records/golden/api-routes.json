@@ -225,6 +225,14 @@
   ],
   [
     "post",
+    "/intelligences/agent-environment/ci-images"
+  ],
+  [
+    "post",
+    "/intelligences/agent-environment/ci-images/state"
+  ],
+  [
+    "post",
     "/intelligences/decisions/credential"
   ],
   [

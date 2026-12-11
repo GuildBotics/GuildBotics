@@ -348,7 +348,7 @@ func (a *App) handler(route Route) http.Handler {
 
 func (a *App) routes() []Route {
 	member, owner := loopbackauth.MemberSession, loopbackauth.OwnerSession
-	return append(a.upstreamRoutes(), []Route{
+	return slices.Concat(a.upstreamRoutes(), []Route{
 		{"GET", "/me", member, ok(func(r *request) (MemberView, error) { return memberView(r.caller.member), nil })},
 		{"GET", "/session", loopbackauth.Session, ok(func(r *request) (SessionView, error) {
 			m, csrf, err := a.hostSession(r.Request)
@@ -482,6 +482,9 @@ func (a *App) routes() []Route {
 		})},
 		{"GET", "/repos/{repo}/commits/{sha}", member, ok(func(r *request) (CommitView, error) {
 			return a.commit(r.ctx(), r.caller, r.path("repo"), r.path("sha"))
+		})},
+		{"GET", "/repos/{repo}/commits/{sha}/checks", member, ok(func(r *request) (*CommitChecksView, error) {
+			return a.commitChecks(r.ctx(), r.caller, r.path("repo"), r.path("sha"))
 		})},
 		{"GET", "/repos/{repo}/pulls", member, ok(func(r *request) (Page[PullView], error) {
 			page, err := r.paged("pulls-updated-desc", fold(r.path("repo")))
@@ -734,7 +737,7 @@ func (a *App) routes() []Route {
 			}
 			return a.backup(r.ctx(), r.caller, input)
 		})},
-	}...)
+	}, a.ciRoutes(), a.ciAdminRoutes())
 }
 
 // events streams the changes of the service as server-sent events.
@@ -791,7 +794,7 @@ type Diagnostics struct {
 		Version      string `json:"version"`
 		Repositories int    `json:"repositories"`
 	} `json:"git"`
-	Runner   *struct{}           `json:"runner"`
+	Runner   any                 `json:"runner"`
 	Upstream upstreamDiagnostics `json:"upstream"`
 }
 
@@ -819,6 +822,7 @@ func (a *App) diagnostics(r *request) (*Diagnostics, error) {
 		d.Storage.FileBytes = info.Size()
 	}
 	d.Storage.Queues = a.Store.Stats().Snapshot()
+	d.Runner = a.CIDiagnostics()
 	if d.Git.Version, err = a.git.version(r.ctx()); err != nil {
 		d.Git.Version = "unavailable: " + appError(err).Message
 	}

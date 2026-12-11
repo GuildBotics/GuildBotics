@@ -299,6 +299,30 @@ func (a *App) issueMemberToken(c *caller, name string, input NewToken) (IssuedTo
 	})
 }
 
+// JoinRunner is a new token of the runner on device, the member
+// `runner-<device>` created when missing, as the owner's consent to the
+// runner issues it; it revokes the runner's previous join tokens.
+func (a *App) JoinRunner(device string) (string, error) {
+	name, label := "runner-"+device, "runner-join"
+	return write(a.Store, func(w *store.Writer) (string, error) {
+		m, err := memberByName(&w.Reader, name)
+		if err != nil && appError(err).Code == "not_found" {
+			m, err = InsertMember(w, NewMember{Name: name, Kind: MemberRunner})
+		}
+		if err != nil {
+			return "", err
+		}
+		if m.Kind != MemberRunner {
+			return "", errInternal("runner name occupied")
+		}
+		if err := revokeAll(w, name, &label); err != nil {
+			return "", err
+		}
+		_, text, err := issueToken(w, name, label)
+		return text, err
+	})
+}
+
 func (a *App) listTokens(c *caller, name string, page *pageReq) (Page[TokenView], error) {
 	if err := c.requireSelfOrOwner(name); err != nil {
 		return Page[TokenView]{}, err

@@ -21,6 +21,7 @@ const ownerName = "owner"
 // background until it is closed.
 type Service struct {
 	*App
+	ctx        context.Context
 	stop       context.CancelFunc
 	gitLock    *os.File
 	background sync.WaitGroup
@@ -113,12 +114,32 @@ func prepare(cfg *Config, vault Vault, baseURL, gitPath string, s *store.Store) 
 			return nil, err
 		}
 	}
-	svc := &Service{App: app, stop: stop, gitLock: lock}
+	svc := &Service{App: app, ctx: ctx, stop: stop, gitLock: lock}
+	svc.background.Go(func() { app.runCI(ctx) })
 	svc.background.Go(func() { app.sweepAttachmentsHourly(ctx) })
 	events := app.Events.Subscribe()
 	svc.background.Go(func() { app.runLanding(ctx, events) })
 	svc.background.Go(func() { app.runUpstream(ctx) })
 	return svc, nil
+}
+
+// Drain is the first part of a stop (StopCI): it gives out no more CI jobs
+// and waits for the running ones, at most `ci.stop_wait_secs`; ctx ending
+// (a second signal) ends the wait at once. It returns how many jobs were
+// cut at the deadline.
+func (s *Service) Drain(ctx context.Context) (int, error) {
+	cut, err := s.StopCI(ctx)
+	if cut > 0 {
+		s.ci.log.Warn(fmt.Sprintf("stopped with %d CI job(s) interrupted at the drain deadline", cut))
+	}
+	return cut, err
+}
+
+// SuperviseHubRunner runs the Hub's own runner (`<program> runner`, the
+// program SetHubRunner gave) against the service at url, restarting it
+// whenever it exits, until the service closes.
+func (s *Service) SuperviseHubRunner(url string) {
+	s.background.Go(func() { s.superviseHubRunner(s.ctx, url, sleepFor) })
 }
 
 // Close stops the background work and the operations, and closes the
