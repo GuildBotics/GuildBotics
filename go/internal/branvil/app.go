@@ -45,8 +45,10 @@ type App struct {
 	// operations is held (read) by every running operation; Close takes it
 	// for good, and none starts once it waits for it.
 	operations sync.RWMutex
-	closing    chan struct{}
-	closeOnce  sync.Once
+	// agentRequests keeps the store open for in-process member operations.
+	agentRequests sync.RWMutex
+	closing       chan struct{}
+	closeOnce     sync.Once
 	// FileDeletions is held (read) by whatever deletes files the database
 	// refers to (the attachment sweep), from its decision until the files are
 	// gone, and (write) by a backup from its database copy until it has
@@ -148,6 +150,7 @@ func (a *App) Close() {
 	a.closeOnce.Do(func() {
 		close(a.closing)
 		a.Events.Close()
+		a.agentRequests.Lock()
 		// Never released: the service is about to stop.
 		a.operations.Lock()
 	})

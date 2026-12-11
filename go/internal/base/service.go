@@ -192,6 +192,9 @@ func NewWorkflowStatus(fields WorkflowStatusFields) (WorkflowStatus, error) {
 
 func (s WorkflowStatus) Reason() WorkflowStatusReason { return s.fields.Reason }
 
+// Fields returns the workflow status fields as they were recorded.
+func (s WorkflowStatus) Fields() WorkflowStatusFields { return s.fields }
+
 // Payload is the status as the JSON object a carrier holds: its non-empty
 // fields, then "kind" and "routing", which keep it from being taken as work.
 func (s WorkflowStatus) Payload() jsontext.Value {
