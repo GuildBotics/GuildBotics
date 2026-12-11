@@ -41,6 +41,7 @@ func (s Service) Guest(ctx context.Context, args []string, stdin string, inv hos
 		incoming = bytes.NewReader(content.Stdout)
 		request.Data = map[string]any{"attachment_name": path.Base(file)}
 	}
+	s.processes = guest
 	response := s.Execute(ctx, request, false, incoming, &inv)
 	result := response.Result
 	if result.ExitCode != 0 || result.Metadata["download"] == nil {

@@ -15,6 +15,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
 	capability "guildbotics/go/internal/member"
 	"guildbotics/go/internal/observability"
@@ -30,6 +31,9 @@ type Service struct {
 	Branvil                                    *branvil.App
 	Now                                        func() time.Time
 	LocalTime                                  func() *time.Location
+	// processes run in the microVM of the command a guest request comes
+	// from.
+	processes *environment.GuestProcesses
 }
 
 type Response struct {
@@ -90,16 +94,18 @@ func (s Service) Execute(ctx context.Context, request protocol.MemberRequest, pl
 	if parsed.Name == "help" {
 		return Response{Result: protocol.MemberResult{Stdout: reference() + "\n"}}
 	}
-	if request.Phase != nil {
-		return Response{Result: renderError(capability.Refusal("cli.member.current_requires_exchange"), language, observability.Redactor{}, false)}
-	}
-	body, err := parsed.Content(request.Stdin)
-	if err != nil {
-		return Response{Result: renderError(err, language, observability.Redactor{}, false)}
+	var body *string
+	if request.Phase == nil {
+		if body, err = parsed.Content(request.Stdin); err != nil {
+			return Response{Result: renderError(err, language, observability.Redactor{}, false)}
+		}
 	}
 	call := session{service: s, ctx: ctx, invocation: invocation, command: parsed, body: body, project: project, language: language}
 	if err := call.load(path); err != nil {
 		return Response{Result: renderError(err, language, call.mask, false)}
+	}
+	if request.Phase != nil {
+		return call.exchange(request, incoming)
 	}
 	if invocation == nil {
 		call.startInteractive(request)
@@ -222,7 +228,7 @@ func (s *session) execute(request protocol.MemberRequest, incoming io.Reader) (a
 	case strings.HasPrefix(name, "chat "):
 		return s.chat()
 	case strings.HasPrefix(name, "git "):
-		return answer{}, capability.Refusal("capabilities.member_git.work_required")
+		return s.git()
 	default:
 		return s.repository(request, incoming)
 	}

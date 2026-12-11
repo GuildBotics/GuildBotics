@@ -23,10 +23,11 @@ import (
 )
 
 // Environment is the member CLI's process environment supplied at entry.
+// Git is the caller's Git, which current-workspace commands run.
 type Environment struct {
-	Lookup  base.LookupEnv
-	Entries []string
-	Cwd     string
+	Lookup   base.LookupEnv
+	Entries  []string
+	Cwd, Git string
 }
 
 func (env Environment) get(name string) string {
@@ -37,7 +38,7 @@ func (env Environment) get(name string) string {
 // RunMember executes the CLI side of the member transport.
 func RunMember(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, env Environment) int {
 	language := language(ctx, env.Lookup)
-	result, err := runMember(ctx, args, stdin, language, env)
+	result, err := runMember(ctx, args, stdin, stderr, language, env)
 	if err != nil {
 		message := err.Error()
 		if refusal, ok := errors.AsType[*member.Error](err); ok {
@@ -65,7 +66,7 @@ func language(ctx context.Context, lookup base.LookupEnv) string {
 	return base.Language(base.UILanguage(ctx, lookup))
 }
 
-func runMember(ctx context.Context, args []string, stdin io.Reader, language string, env Environment) (protocol.MemberResult, error) {
+func runMember(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer, language string, env Environment) (protocol.MemberResult, error) {
 	var none protocol.MemberResult
 	data, err := base.DataDir(env.Lookup)
 	if err != nil {
@@ -114,7 +115,7 @@ func runMember(ctx context.Context, args []string, stdin io.Reader, language str
 		request.Stdin = mask.Local(request.Stdin).(string)
 	}
 	if plan.Git != nil {
-		return none, member.Refusal("cli.member.current_requires_exchange")
+		return owner.runGit(ctx, request, *plan.Git, data, env, stderr)
 	}
 	if plan.Download {
 		request.Arguments = append(request.Arguments, "--format", "json")

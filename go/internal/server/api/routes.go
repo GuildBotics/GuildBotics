@@ -34,6 +34,7 @@ func (a *API) routes() []route {
 		{Route: loopbackauth.Route{Method: "POST", Path: "/member/run", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.memberRun)}, limit: protocol.MaxMemberRequest + protocol.MaxMemberBundle + 1},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/member/git", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.memberGit)}, limit: protocol.MaxMemberRequest + protocol.MaxMemberBundle + 1},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/member/plan", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.memberPlan)}, limit: protocol.MaxMemberRequest + 1},
+		{Route: loopbackauth.Route{Method: "POST", Path: "/git-credentials", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.gitCredentials)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/member/redaction-keys", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.memberRedactionKeys)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/health", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.health)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/shutdown", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.shutdown)}},
