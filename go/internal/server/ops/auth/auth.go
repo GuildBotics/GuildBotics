@@ -254,6 +254,28 @@ func (a *Auth) StartSession(code string) (cookie, csrf string, ok bool, err erro
 	return cookie, csrf, true, nil
 }
 
+// ConsentID is the public ID of the app token the request authenticates
+// with, "" for any other credential: the CLI authorization a run is asked
+// by, which only it or the owner cancels.
+func (a *Auth) ConsentID(header http.Header) string {
+	values := header.Values("Authorization")
+	if len(values) == 0 {
+		return ""
+	}
+	scheme, text, _ := strings.Cut(values[0], " ")
+	id, secret, ok := protocol.ParseToken(text)
+	if !ok || !asciiEqualFold(scheme, "bearer") {
+		return ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	t, ok := a.records.Tokens[id]
+	if !ok || !strings.HasPrefix(t.Label, appPrefix) || !loopbackauth.DigestMatches(secret, t.Digest) {
+		return ""
+	}
+	return id
+}
+
 func (a *Auth) knownToken(text string, allowApps bool) bool {
 	id, secret, ok := protocol.ParseToken(text)
 	if !ok {

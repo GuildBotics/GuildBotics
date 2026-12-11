@@ -526,6 +526,7 @@ func TestConfigMemberOrphansCanBeReadAndRemoved(t *testing.T) {
 type configWriteRequest struct {
 	body    any
 	headers []string
+	query   string
 }
 
 func sharedConfigRequests(t *testing.T, configDir string) map[string]configWriteRequest {
@@ -546,6 +547,13 @@ func sharedConfigRequests(t *testing.T, configDir string) map[string]configWrite
 		"POST /config/members/{name}/avatar/{provider}": {},
 		"DELETE /identities/{name}":                     {},
 		"PUT /transcripts/settings":                     {body: map[string]any{"detail": "full", "retention_days": 7}},
+		"POST /commands/files":                          {body: map[string]any{"command": "lock_create", "format": "markdown"}},
+		"PUT /commands/files/{id}":                      {body: map[string]any{"content": "Updated"}},
+		"DELETE /commands/files/{id}":                   {},
+		"POST /commands/author/apply": {body: map[string]any{"changes": []config.Change{{
+			Operation: config.OperationCreate, Command: "lock_apply", Format: "markdown",
+			RelativePath: "lock_apply.md", Content: "Proposed command",
+		}}}},
 	}
 }
 
@@ -576,6 +584,10 @@ func TestConfigWritesUseTheSharedLocksAndReadOnlyListsRemainAvailable(t *testing
 	// Use an existing member and both current revisions, as the editor does.
 	requests["POST /config/members"].body.(map[string]any)["expected_revisions"] =
 		f.result(t, "GET", "/config/members/agent1", nil, 200)["revisions"]
+	command := f.result(t, "POST", "/commands/files", map[string]any{"command": "lock_existing", "format": "markdown"}, 200)
+	commandID, revision := command["id"].(string), command["revision"].(string)
+	requests["PUT /commands/files/{id}"].body.(map[string]any)["expected_revision"] = revision
+	requests["DELETE /commands/files/{id}"] = configWriteRequest{query: "?expected_revision=" + url.QueryEscape(revision)}
 	for _, root := range []string{filepath.Join(f.Root, "identity"), f.Workspace()} {
 		t.Run(filepath.Base(root), func(t *testing.T) {
 			lock, err := base.AcquireIdentityLock(root, time.Second)
@@ -588,9 +600,9 @@ func TestConfigWritesUseTheSharedLocksAndReadOnlyListsRemainAvailable(t *testing
 			for _, route := range slices.Sorted(maps.Keys(requests)) {
 				t.Run(route, func(t *testing.T) {
 					method, path, _ := strings.Cut(route, " ")
-					path = strings.NewReplacer("{name}", "agent1", "{provider}", "slack").Replace(path)
+					path = strings.NewReplacer("{name}", "agent1", "{provider}", "slack", "{id}", commandID).Replace(path)
 					request := requests[route]
-					answer := f.request(t, method, path, request.body, 503, request.headers...).JSON(t)
+					answer := f.request(t, method, path+request.query, request.body, 503, request.headers...).JSON(t)
 					wantConfigCode(t, answer, "config_busy")
 					if !reflect.DeepEqual(configBytes(t, roots...), before) {
 						t.Fatal("refused writer changed shared configuration")

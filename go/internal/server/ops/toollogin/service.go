@@ -84,6 +84,25 @@ func (s *Service) Status(t Tool) Status {
 	}
 }
 
+// Refusal is why the tool cannot start a turn on this device, said in
+// lang: it is not provisioned, or its login is missing or unreadable; ""
+// when it can. A past turn's failed authentication only guides.
+func (s *Service) Refusal(t Tool, lang string) string {
+	status := s.Status(t)
+	reason := ""
+	switch {
+	case !status.Provisioned:
+		reason = "not_provisioned"
+	case status.Credentials == "locked", status.Credentials == "unavailable", status.Credentials == "corrupt":
+		reason = "credentials_" + status.Credentials
+	case !status.Saved:
+		reason = "credentials_missing"
+	default:
+		return ""
+	}
+	return s.problem(t, lang, reason).Error()
+}
+
 // Outcome updates the device-local refusal marker for the provisioned tool.
 func (s *Service) Outcome(t Tool, failed bool) error {
 	file := filepath.Join(s.toolDir(t), "authentication-failed")

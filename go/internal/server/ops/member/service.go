@@ -234,6 +234,28 @@ func (s *session) execute(request protocol.MemberRequest, incoming io.Reader) (a
 	}
 }
 
+// CodeAgent is the code host's agent of the workspace's active agent
+// person, as their member commands reach it: a client's run completes its
+// history and names its remotes through it, the credentials staying on the
+// host.
+func (s Service) CodeAgent(person string) (*branvil.Agent, error) {
+	path := filepath.Join(s.Workspace, ".guildbotics", "config")
+	project, err := readMapping(filepath.Join(path, "team", "project.yml"))
+	if err != nil {
+		return nil, err
+	}
+	team, err := config.LoadTeam(path, s.IdentityRoot)
+	if err != nil {
+		return nil, err
+	}
+	member, ok := team.Find(person)
+	if !ok || member.PersonID != person || !member.IsActive || member.PersonType != "agent" {
+		return nil, errors.New("inactive member")
+	}
+	call := session{service: s, project: project, person: member}
+	return call.agent("code_hosting_service")
+}
+
 func (s *session) serviceConfig(kind string) map[string]any {
 	return objectAt(objectAt(s.project, "services"), kind)
 }

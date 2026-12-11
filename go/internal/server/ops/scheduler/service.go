@@ -84,6 +84,8 @@ type running struct {
 	members     []*member
 	events      execution.EventBus
 	ownSession  bool
+	// place is the manual slot a manual ticket run holds.
+	place *commands.Place
 }
 
 var ErrServerStopping = errors.New("server is stopping")

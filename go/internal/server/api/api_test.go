@@ -246,9 +246,9 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
 	routes, _ := f.API.Routes()
 	for _, route := range routes {
-		// Local CLI, scheduler and provider setup routes were added after the golden was captured.
-		if route.Method == "GET" && (route.Path == "/member/redaction-keys" || route.Path == "/service/member-ticket-load") ||
-			route.Method == "POST" && (route.Path == "/git-credentials" || strings.HasPrefix(route.Path, "/config/providers/")) {
+		// These endpoints were added after the golden was captured.
+		if route.Method == "GET" && (route.Path == "/member/redaction-keys" || route.Path == "/service/member-ticket-load" || route.Path == "/commands/runs/{id}") ||
+			route.Method == "POST" && (route.Path == "/git-credentials" || route.Path == "/commands/runs/{id}/cancel" || strings.HasPrefix(route.Path, "/config/providers/")) {
 			continue
 		}
 		found := slices.ContainsFunc(frozen, func(e [2]string) bool {
@@ -286,6 +286,8 @@ func TestEveryMutatingRouteIsClassifiedForAStoppingServer(t *testing.T) {
 		"POST /config/providers/slack/app-registrations":   "builds a manifest link",
 		"POST /config/providers/slack/verify-tokens":       "checks Slack setup",
 
+		"POST /commands/runs/{id}/cancel":                       "cancels a run the server holds already, starting none",
+		"POST /commands/input-files":                            "keeps an upload synchronously, starting no work",
 		"POST /intelligences/decisions/credential":              "writes the workspace secret synchronously",
 		"POST /intelligences/agent-environment/ci-images":       "loads an image archive into Branvil's runner, without config writes",
 		"POST /intelligences/agent-environment/ci-images/state": "reads Branvil's CI settings",

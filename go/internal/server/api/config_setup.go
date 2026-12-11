@@ -21,12 +21,16 @@ import (
 
 func configDir(root string) string { return filepath.Join(root, ".guildbotics", "config") }
 
-func (a *API) setupAt(root string) (setup.Setup, error) {
+func (a *API) sharedConfigWrites(root string) *base.SharedWrites {
 	writes := base.NewSharedWrites(a.identityRoot, root)
 	if a.configWriteTimeout > 0 {
 		writes.Timeout = a.configWriteTimeout
 	}
-	repo, err := config.NewRepository(writes)
+	return writes
+}
+
+func (a *API) setupAt(root string) (setup.Setup, error) {
+	repo, err := config.NewRepository(a.sharedConfigWrites(root))
 	return setup.Setup{Repository: repo, Templates: a.intelligenceTemplates(), Device: config.DeviceKey{MachineRoot: filepath.Dir(a.data), Keychain: a.keychain}}, err
 }
 
