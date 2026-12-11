@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,11 +26,19 @@ func TestPortSettingsAllowOnlyDecimalTCPPorts(t *testing.T) {
 // read is the lock file's record after its first byte.
 func read(t *testing.T, data string) string {
 	t.Helper()
-	text, err := os.ReadFile(filepath.Join(data, LockFile))
+	file, err := os.Open(filepath.Join(data, LockFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(text[1:])
+	defer file.Close()
+	if _, err := file.Seek(1, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	text, err := io.ReadAll(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(text)
 }
 
 func TestTheLockNamesItsHolderAndRefusesASecondOne(t *testing.T) {
@@ -42,17 +51,23 @@ func TestTheLockNamesItsHolderAndRefusesASecondOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() {
+		if held != nil {
+			held.Release()
+		}
+	}()
 	pid := strconv.Itoa(os.Getpid())
 	if got := read(t, data); got != `{"pid":`+pid+`,"port":8765}`+"\n" {
 		t.Errorf("record %q", got)
 	}
-	if running, err := Running(data, "en"); err != nil || *running != (RunningServer{os.Getpid(), 8765}) {
+	if running, err := Running(data, "en"); err != nil || running == nil || *running != (RunningServer{os.Getpid(), 8765}) {
 		t.Errorf("running %v, %v", running, err)
 	}
 	if _, err := HoldLock(data, 8766, "en"); err == nil || err.Error() != "Another GuildBotics server is already running." {
 		t.Errorf("a second holder: %v", err)
 	}
 	held.Release()
+	held = nil
 	// A record on an unlocked file names no running server.
 	if running, err := Running(data, "en"); running != nil || err != nil {
 		t.Errorf("after release: %v, %v", running, err)
@@ -61,7 +76,6 @@ func TestTheLockNamesItsHolderAndRefusesASecondOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer held.Release()
 	if got := read(t, data); got != `{"pid":`+pid+`,"port":8766}`+"\n" {
 		t.Errorf("record %q", got)
 	}

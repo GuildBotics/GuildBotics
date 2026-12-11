@@ -78,7 +78,8 @@ func TestTheWorkspaceFilesAreWrittenAsTheFixtureHasThem(t *testing.T) {
 		}
 	}
 	registry, err := os.ReadFile(filepath.Join(data, registryFile))
-	if err != nil || spelled(t, string(registry), "root", root) != f.Registry.Text {
+	wantRegistry := strings.ReplaceAll(f.Registry.Text, "<root>/", inJSON(t, root+string(filepath.Separator)))
+	if err != nil || string(registry) != wantRegistry {
 		t.Errorf("registry %s: %v", registry, err)
 	}
 
@@ -110,7 +111,11 @@ func TestTheFixtureFilesAreRead(t *testing.T) {
 	selected := filepath.Join(root, "selected")
 	mkdir(t, selected)
 	mkdir(t, data)
-	write(t, filepath.Join(data, ActiveFile), strings.ReplaceAll(f.ActiveWorkspace, "<root>", inJSON(t, root)))
+	active := strings.NewReplacer(
+		"<root>/selected/.guildbotics/config", inJSON(t, filepath.Join(selected, ".guildbotics", "config")),
+		"<root>/selected", inJSON(t, selected),
+	).Replace(f.ActiveWorkspace)
+	write(t, filepath.Join(data, ActiveFile), active)
 	if opened, err := Restore(data, "", ""); err != nil || opened != selected {
 		t.Errorf("opened %q: %v", opened, err)
 	}
