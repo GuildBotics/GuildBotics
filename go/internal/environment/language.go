@@ -171,33 +171,16 @@ func asciiLower(s string) string {
 	}, s)
 }
 
-// zoneNames are the IANA time zone names, links included, as chrono-tz has
-// them: Go's lib/time/zoneinfo.zip without "Factory".
-//
-//go:embed language_zones.txt
-var zoneNames string
-
-var knownZones = sync.OnceValue(func() map[string]bool {
-	zones := map[string]bool{}
-	for _, name := range strings.Fields(zoneNames) {
-		zones[name] = true
-	}
-	return zones
-})
-
-// validZone is a name of the IANA database, spelled as it is there.
-func validZone(zone string) bool { return knownZones()[zone] }
-
 // TimeZone is the zone TZ names in env, else the zone the OS is set to
 // (osZone, read afresh); UTC when the one that decides is no IANA name.
 func TimeZone(env base.LookupEnv, osZone func() string) string {
 	if configured, ok := env("TZ"); ok {
-		if validZone(configured) {
+		if base.ValidTimeZone(configured) {
 			return configured
 		}
 		return "UTC"
 	}
-	if zone := osZone(); validZone(zone) {
+	if zone := osZone(); base.ValidTimeZone(zone) {
 		return zone
 	}
 	return "UTC"

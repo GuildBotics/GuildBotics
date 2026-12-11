@@ -3,7 +3,6 @@ package branvil
 import (
 	"context"
 	"slices"
-	"strconv"
 	"strings"
 
 	"guildbotics/go/internal/branvil/store"
@@ -28,8 +27,8 @@ func collecting(r *store.Reader, repo *Repo, p *Pull) (bool, error) {
 	if !p.Draft || !ok {
 		return false, nil
 	}
-	number, err := strconv.ParseUint(key, 10, 64)
-	if err != nil {
+	number, ok := parseNumber(key)
+	if !ok {
 		return false, nil
 	}
 	refs, err := r.PrefixRaw(store.IxTicketRefs, ticketRefsPrefix(ItemID{repo.ID, number}, "parent"), nil, 1)

@@ -115,6 +115,7 @@ func (a *App) runVerification(ctx context.Context, sub *Subscription) {
 			if err != nil && ctx.Err() == nil {
 				slog.Warn("CI verification", "repository", repo.Path, "error", err)
 			}
+			a.Events.Publish("verification", repo.Path, "")
 		}
 	}
 }

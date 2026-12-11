@@ -175,6 +175,26 @@ func TestVerificationBatchesMainKeepsFirstParentMarksAndPages(t *testing.T) {
 	}
 }
 
+func TestAHeadCheckNotifiesVerificationSubscribersWithoutAMainChange(t *testing.T) {
+	t.Parallel()
+	w := bt.NewWorld(t, nil)
+	runner := bt.NewRunner(w, "verification-events")
+	main := w.Land("setup", []bt.File{{Path: ciPipelineFile, Content: bt.Pipeline("test")}}, nil)
+	finishAs(runner, t, runner.ClaimHead(main), "success")
+	awaitVerification(w, main, "passed")
+	head := w.PushChange("feature", "feature.txt", "feature")
+	w.OpenPull("feature", []any{})
+	attempt := runner.ClaimHead(head)
+	events := w.Events(w.Rowan)
+	defer events.Close()
+	finishAs(runner, t, attempt, "success")
+	events.Expect(map[string]any{"kind": "check", "path": bt.Repo, "id": head},
+		map[string]any{"kind": "verification", "path": bt.Repo})
+	if got := w.OK(w.RepoPath()+"/verification", w.Rowan).S("latest_verified", "sha"); got != main {
+		t.Fatalf("verified commit after feature check = %s, want %s", got, main)
+	}
+}
+
 func TestMainFailureCreatesOneRepairAndManualRetryClosesIt(t *testing.T) {
 	t.Parallel()
 	w := bt.NewWorld(t, nil)
@@ -212,15 +232,45 @@ func TestMainFailureCreatesOneRepairAndManualRetryClosesIt(t *testing.T) {
 	if c.S("sha") != head || c.At("reuse").V != nil {
 		t.Fatalf("manual retry: %v", c)
 	}
-	finishAs(runner, t, c, "success")
+	finishAs(runner, t, c, "failure")
+	for _, worker := range []*bt.Runner{runners[1], runners[0], runners[1]} {
+		c = worker.ClaimHead(head)
+		finishAs(worker, t, c, "failure")
+	}
+	wantRepairFailureComment(w, ticket, "main", head, "Still failing after its failed jobs were retried", c)
+	w.Want(200, "POST", w.RepoPath()+"/jobs/"+c.S("attempt_id")+"/retry", w.Owner, map[string]any{})
+	finishAs(runner, t, runner.ClaimHead(head), "success")
 	awaitVerification(w, head, "passed")
 	if got := w.OK(ticket, w.Owner); got.S("state") != "closed" {
 		t.Fatalf("verification left repair open: %v", got)
 	}
 }
 
+func wantRepairFailureComment(w *bt.World, ticket, branch, sha, reason string, attempt bt.J) {
+	w.T.Helper()
+	want := fmt.Sprintf("Verification of %s failed again at %.7s.\n\n- %s: test — %s/workspaces/%s/jobs/%s\n\n### test\n",
+		branch, sha, reason, w.URL, strings.Replace(bt.Repo, "/", "/repos/", 1), attempt.S("attempt_id"))
+	bt.Eventually(w.T, "repair failure comment", func() bool {
+		for _, comment := range w.OK(ticket+"/comments", w.Owner).Items("items") {
+			if text := comment.S("body"); strings.HasPrefix(text, "Verification of ") {
+				if !strings.HasPrefix(text, want) {
+					w.T.Fatalf("repair comment: %q, want prefix %q", text, want)
+				}
+				return true
+			}
+		}
+		return false
+	})
+}
+
 func TestAHeadReusesMatchingPathsUntilMainVerification(t *testing.T) {
 	t.Parallel()
+	t.Run("fast-forward", func(t *testing.T) { testPathsReuseOnMain(t, false) })
+	t.Run("merge commit", func(t *testing.T) { testPathsReuseOnMain(t, true) })
+}
+
+func testPathsReuseOnMain(t *testing.T, diverge bool) {
+	t.Helper()
 	w := bt.NewWorld(t, nil)
 	runner := bt.NewRunner(w, "reuse-runner")
 	pipeline := ciMark(bt.Pipeline("lint"), "required", "lint") + "paths=['src/**']\n"
@@ -248,14 +298,59 @@ func TestAHeadReusesMatchingPathsUntilMainVerification(t *testing.T) {
 		check.S("reused_from", "basis") != "paths" {
 		t.Fatalf("reused check: %v", check)
 	}
+	if diverge {
+		base = w.Land("advance-main", []bt.File{{Path: "src/base.txt", Content: "main advanced"}}, runner)
+		awaitVerification(w, base, "passed")
+	}
 	w.Want(200, "POST", w.PullPath(n)+"/merge", w.Owner,
 		map[string]any{"expected_head": head, "expected_base": base})
-	real := runner.ClaimHead(head)
+	w.SyncMain()
+	main := w.Git("rev-parse", "main")
+	if (main != head) != diverge {
+		t.Fatalf("unexpected main commit %s for head %s", main, head)
+	}
+	real := runner.ClaimHead(main)
 	if real.S("attempt_id") == reused.S("attempt_id") || real.At("reuse").V != nil {
 		t.Fatalf("main accepted a paths reuse: %v", real)
 	}
-	finishAs(runner, t, real, "success")
-	awaitVerification(w, head, "passed")
+	if !diverge {
+		finishAs(runner, t, real, "success")
+		awaitVerification(w, main, "passed")
+		return
+	}
+	spare := bt.NewRunner(w, "reuse-spare")
+	finishAs(runner, t, real, "failure")
+	for _, worker := range []*bt.Runner{spare, runner, spare} {
+		real = worker.ClaimHead(main)
+		finishAs(worker, t, real, "failure")
+	}
+	var repair bt.J
+	var repairPath string
+	bt.Eventually(t, "repair for the paths reuse", func() bool {
+		verification := w.OK(w.RepoPath()+"/verification", w.Owner)
+		if n := int(verification.N("repair", "number")); n != 0 {
+			repairPath = fmt.Sprintf("%s/tickets/%d", w.RepoPath(), n)
+			repair = w.OK(repairPath, w.Owner)
+			return true
+		}
+		return false
+	})
+	body := repair.S("body")
+	if !strings.Contains(body, fmt.Sprintf("| reused %.7s (same contents of paths) |", source)) ||
+		!strings.Contains(body, "No pull request's head in the range ran lint:") {
+		t.Fatalf("repair range: %s", body)
+	}
+	w.Want(200, "POST", w.RepoPath()+"/jobs/"+real.S("attempt_id")+"/retry", w.Owner, map[string]any{})
+	finishAs(runner, t, runner.ClaimHead(main), "success")
+	awaitVerification(w, main, "passed")
+	if repair = w.OK(repairPath, w.Owner); repair.S("state") != "closed" {
+		t.Fatalf("passing main left repair open: %v", repair)
+	}
+	w.Stop()
+	narrowings := bt.Records(t, branvil.Layout(w.Data).DB(), store.CINarrowings)
+	if len(narrowings) != 1 || (bt.J{V: narrowings[0]}).S("conclusion") != "abandoned" {
+		t.Fatalf("passing main left diagnostic narrowing active: %v", narrowings)
+	}
 }
 
 func TestNarrowingFindsTheFirstFailureAndKeepsVerifiedChecks(t *testing.T) {
@@ -266,7 +361,17 @@ func TestNarrowingFindsTheFirstFailureAndKeepsVerifiedChecks(t *testing.T) {
 	old := runners[0].ClaimHead(base)
 	finishAs(runners[0], t, old, "success")
 	awaitVerification(w, base, "passed")
-	bad := w.Land("bad", []bt.File{{Path: "bad.txt", Content: "bad"}}, nil)
+	branch := "bad"
+	w.Git("checkout", "-qb", branch)
+	commits := []string{base}
+	for i := 1; i <= 3; i++ {
+		w.Git("commit", "--allow-empty", "-qm", fmt.Sprintf("intermediate %d", i))
+		commits = append(commits, w.Git("rev-parse", "HEAD"))
+	}
+	bad := w.PushChange(branch, "bad.txt", "bad")
+	pull := w.OpenPull(branch, []any{})
+	w.Want(200, "POST", w.PullPath(numberOf(pull))+"/merge", w.Owner,
+		map[string]any{"expected_head": bad, "expected_base": base})
 	for i := range 4 {
 		runner := runners[i%2]
 		attempt := runner.NextClaim()
@@ -276,19 +381,28 @@ func TestNarrowingFindsTheFirstFailureAndKeepsVerifiedChecks(t *testing.T) {
 		finishAs(runner, t, attempt, "failure")
 	}
 	awaitVerification(w, bad, "failed")
-	for range 2 {
-		probe := runners[0].NextClaim()
-		if probe.S("sha") != base || probe.S("attempt_id") == old.S("attempt_id") {
-			t.Fatalf("probe of verified boundary: %v", probe)
+	runner := runners[0]
+	for i, position := range []int{0, 2, 3, 2, 3} {
+		probe := runner.NextClaim()
+		if probe.S("sha") != commits[position] || probe.S("attempt_id") == old.S("attempt_id") || probe.At("reuse").V != nil {
+			t.Fatalf("probe of position %d (%s): %v", position, commits[position], probe)
 		}
-		finishAs(runners[0], t, probe, "success")
+		conclusion := "success"
+		if position == 3 {
+			conclusion = "failure"
+		}
+		finishAs(runner, t, probe, conclusion)
+		if i == 0 {
+			w.Restart()
+			runner = bt.RunnerAt(t, w.URL, runner.Token)
+		}
 	}
 	bt.Eventually(t, "narrowing hint on repair ticket", func() bool {
 		v := w.OK(w.RepoPath()+"/verification", w.Owner)
 		if number := int(v.N("repair", "number")); number != 0 {
 			comments := w.OK(fmt.Sprintf("%s/tickets/%d/comments", w.RepoPath(), number), w.Owner)
 			for _, comment := range comments.Items("items") {
-				if text := comment.S("body"); strings.Contains(text, "Hint: test passes") && strings.Contains(text, bad[:7]) {
+				if text := comment.S("body"); strings.Contains(text, fmt.Sprintf("Hint: test passes at %.7s and fails at %.7s", commits[2], commits[3])) {
 					return true
 				}
 			}
@@ -312,6 +426,22 @@ func TestCollectingBranchFailureBlocksChildUntilItsRepairPasses(t *testing.T) {
 	w.Want(200, "PATCH", w.RepoPath(), w.Owner, map[string]any{"revision": repo.N("revision"), "hold_while_failing": true})
 	parent := w.Ticket("Parent")
 	w.Want(201, "POST", w.RepoPath()+"/tickets", w.Mira, map[string]any{"title": "Child", "parent": parent.S("url")})
+	zeroBranch := "ticket/0" + parent.S("key")
+	zeroHead := w.PushChange(zeroBranch, "zero.txt", "zero")
+	w.Want(201, "POST", w.RepoPath()+"/pulls", w.Mira, map[string]any{
+		"head": zeroBranch, "base": "main", "draft": true, "title": "Ordinary draft",
+	})
+	finishAs(runner, t, runner.ClaimHead(zeroHead), "failure")
+	w.Git("checkout", "-q", "main")
+	zeroChild := w.PushChange("zero-child", "zero-child.txt", "child")
+	zeroPull := w.Want(201, "POST", w.RepoPath()+"/pulls", w.Mira, map[string]any{
+		"head": "zero-child", "base": zeroBranch, "title": "Child of ordinary draft",
+	}).At("pull")
+	finishAs(runner, t, runner.ClaimHead(zeroChild), "success")
+	if checks := w.Checks(numberOf(zeroPull)); !checks.Null("base_failure") {
+		t.Fatalf("ordinary draft reported a collection failure: %v", checks)
+	}
+	w.Git("checkout", "-q", "main")
 	branch := "ticket/" + parent.S("key")
 	head := w.PushChange(branch, "parent.txt", "parent")
 	w.Want(201, "POST", w.RepoPath()+"/pulls", w.Mira, map[string]any{
@@ -334,8 +464,16 @@ func TestCollectingBranchFailureBlocksChildUntilItsRepairPasses(t *testing.T) {
 	})
 	w.Want(409, "POST", w.PullPath(n)+"/merge", w.Owner, map[string]any{"expected_head": child, "expected_base": head})
 	w.Want(200, "POST", w.RepoPath()+"/jobs/"+collect.S("attempt_id")+"/retry", w.Owner, map[string]any{})
-	finishAs(runner, t, runner.ClaimHead(head), "success")
+	retried := runner.ClaimHead(head)
+	finishAs(runner, t, retried, "failure")
 	path := fmt.Sprintf("%s/tickets/%d", w.RepoPath(), repair)
+	if body := w.OK(path, w.Owner).S("body"); !strings.Contains(body, branch+" has not passed verification yet.") ||
+		!strings.Contains(body, "No default responder is chosen for this repository; mira authored its most recently merged pull request by a member.") {
+		t.Fatalf("collection repair body: %s", body)
+	}
+	wantRepairFailureComment(w, path, branch, head, "Still failing at this commit", retried)
+	w.Want(200, "POST", w.RepoPath()+"/jobs/"+retried.S("attempt_id")+"/retry", w.Owner, map[string]any{})
+	finishAs(runner, t, runner.ClaimHead(head), "success")
 	bt.Eventually(t, "collection repair to close", func() bool { return w.OK(path, w.Owner).S("state") == "closed" })
 	w.Want(200, "POST", w.PullPath(n)+"/merge", w.Owner, map[string]any{"expected_head": child, "expected_base": head})
 }

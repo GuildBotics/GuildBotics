@@ -226,10 +226,10 @@ var (
 // the queue and failure narrowing ends. Nothing new
 // registers (register).
 func StopArchived(w *store.Writer, repo *Repo, at string) error {
-	if err := abandonNarrowings(w, repo.ID, at); err != nil {
+	if err := StopRepo(w, repo.ID, "The repository was archived.", at); err != nil {
 		return err
 	}
-	return StopRepo(w, repo.ID, "The repository was archived.", at)
+	return abandonNarrowings(w, repo.ID, at)
 }
 
 // DefaultJobs are the jobs of the pipeline on the tip of repo's default

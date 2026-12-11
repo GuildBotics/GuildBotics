@@ -4,12 +4,13 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/store"
 )
 
@@ -42,28 +43,6 @@ func validTagText(name string) bool {
 	return name != ""
 }
 
-// loadReleaseZone reads the host's IANA database independently of the
-// process's time zone and confines lookups to the database directory.
-func loadReleaseZone(name string) (*time.Location, error) {
-	if name == "UTC" {
-		return time.UTC, nil
-	}
-	if name == "" || name == "Local" || name == "localtime" || name == "posixrules" ||
-		strings.HasPrefix(name, "posix/") || strings.HasPrefix(name, "right/") {
-		return nil, os.ErrNotExist
-	}
-	root, err := os.OpenRoot("/usr/share/zoneinfo")
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	data, err := root.ReadFile(name)
-	if err != nil {
-		return nil, err
-	}
-	return time.LoadLocationFromTZData(name, data)
-}
-
 func parseReleaseRule(table tomlTable) (releaseRule, string) {
 	rule := defaultReleaseRule()
 	prefix, zone, schedule := table.string("tag_prefix"), table.string("time_zone"), table.strings("schedule")
@@ -92,7 +71,10 @@ func parseReleaseRule(table tomlTable) (releaseRule, string) {
 		}
 	}
 	if zone != nil {
-		loc, err := loadReleaseZone(*zone)
+		if !base.ValidTimeZone(*zone) {
+			return rule, fmt.Sprintf("[release] time_zone '%s' is not an IANA time zone name.", *zone)
+		}
+		loc, err := time.LoadLocation(*zone)
 		if err != nil {
 			return rule, fmt.Sprintf("[release] time_zone '%s' is not an IANA time zone name.", *zone)
 		}

@@ -33,7 +33,8 @@ func TestReleaseSectionDefaultsAndValidation(t *testing.T) {
 		{"schedule=['24:00']", "'24:00'"}, {"schedule=['12:60']", "'12:60'"},
 		{"schedule=['9:00']", "'9:00'"}, {"schedule=['*:5']", "'*:5'"}, {"schedule=['noon']", "'noon'"},
 		{"schedule=[" + strings.Repeat("'*:00',", 25) + "]", "at most 24"},
-		{"time_zone='Mars/Base'", "time_zone"}, {"every='day'", "every"},
+		{"time_zone='Mars/Base'", "time_zone"}, {"time_zone='asia/tokyo'", "time_zone"},
+		{"time_zone='Factory'", "time_zone"}, {"every='day'", "every"},
 	} {
 		if _, why := parsePipeline("[release]\n" + c[0] + "\n" + job); !strings.Contains(why, c[1]) {
 			t.Errorf("%s: %s, want %q", c[0], why, c[1])

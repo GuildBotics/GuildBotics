@@ -233,19 +233,19 @@ func (a *App) repairEvidence(ctx context.Context, repo *Repo, p *repairPending, 
 	}
 	root := a.BaseURL + repositoryPage(repo.Path)
 	commitLink := func(sha string) string { return fmt.Sprintf("[%.7s](%s/commits/%s)", sha, root, sha) }
-	var body strings.Builder
+	var body, details strings.Builder
 	var jobs []string
 	if old == nil {
 		fmt.Fprintf(&body, "GuildBotics created this repair ticket because verification of %s failed at %s. Restore passing verification of %s, regardless of whose change caused the failure. GuildBotics will close this ticket when verification of %s passes.\n\n## Failed jobs\n", repairText(branch), commitLink(p.SHA), repairText(branch), repairText(branch))
 	} else {
-		fmt.Fprintf(&body, "Verification of %s failed again at %s.\n\n", repairText(branch), commitLink(p.SHA))
+		fmt.Fprintf(&body, "Verification of %s failed again at %.7s.\n\n", repairText(branch), p.SHA)
 	}
 	pulls, err := read(a.Store, func(r *store.Reader) ([]Pull, error) { return store.PrefixAll[Pull](r, store.Pulls, idKey(repo.ID)) })
 	if err != nil {
 		return repairEvidence{}, err
 	}
 	var included []uint64
-	changed := old == nil || old.Repair.Reported == p.SHA
+	changed := false
 	dir := a.Layout.RepoDir(repo.Path)
 	if old != nil {
 		for i := range pulls {
@@ -268,61 +268,39 @@ func (a *App) repairEvidence(ctx context.Context, repo *Repo, p *repairPending, 
 	}
 	for _, f := range p.Failures {
 		jobs = append(jobs, f.Name)
-		if old != nil && old.Repair.Reported != p.SHA && slices.Contains(old.Repair.Jobs, f.Name) && len(included) == 0 {
-			continue
+		link := root + "/commits/" + p.SHA
+		if f.AttemptID != nil {
+			link = root + "/jobs/" + *f.AttemptID
 		}
+		job := repairText(f.Name)
 		if old != nil {
-			changed = true
+			prior := body.Len()
 			if !slices.Contains(old.Repair.Jobs, f.Name) {
-				fmt.Fprintf(&body, "- New failing job: %s\n", repairText(f.Name))
+				fmt.Fprintf(&body, "- New failing job: %s — %s\n", job, link)
 			}
 			for _, number := range included {
-				fmt.Fprintf(&body, "- Still failing after !%d (linked here) was merged: %s\n", number, repairText(f.Name))
+				fmt.Fprintf(&body, "- Still failing after !%d (linked here) was merged: %s — %s\n", number, job, link)
 			}
 			if old.Repair.Reported == p.SHA {
-				fmt.Fprintf(&body, "- Still failing after its failed jobs were retried: %s\n", repairText(f.Name))
+				reason := "Still failing after its failed jobs were retried"
+				if p.Branch != nil {
+					reason = "Still failing at this commit"
+				}
+				fmt.Fprintf(&body, "- %s: %s — %s\n", reason, job, link)
+			}
+			if body.Len() == prior {
+				continue
+			}
+			changed = true
+			if f.AttemptID == nil {
+				continue
 			}
 		}
-		link := fmt.Sprintf("[Commit](%s/commits/%s)", root, p.SHA)
-		if f.AttemptID == nil {
-			detail := f.Details
-			if detail == nil {
-				detail = ptr("failure")
-			}
-			fmt.Fprintf(&body, "\n### %s\n\n%s: %s\n", repairText(f.Name), link, repairText(*detail))
-			continue
-		}
-		link = "[Job](" + root + "/jobs/" + *f.AttemptID + ")"
-		evidence, err := a.JobEvidence(ctx, repo.ID, *f.AttemptID)
-		if err != nil {
+		if err := a.writeFailedRepairJob(ctx, &details, repo, job, link, f); err != nil {
 			return repairEvidence{}, err
-		}
-		detail := f.Details
-		if detail == nil && evidence != nil {
-			detail = evidence.Conclusion
-		}
-		if detail == nil {
-			detail = ptr("failure")
-		}
-		fmt.Fprintf(&body, "\n### %s\n\n%s: %s\n", repairText(f.Name), link, repairText(*detail))
-		if evidence != nil {
-			if err := writeRepairEvidence(&body, evidence); err != nil {
-				return repairEvidence{}, err
-			}
-		}
-		log, _, err := a.LogTail(*f.AttemptID, 8192)
-		if err != nil {
-			return repairEvidence{}, err
-		}
-		if log != "" {
-			longest := 2
-			for _, run := range strings.FieldsFunc(log, func(r rune) bool { return r != '`' }) {
-				longest = max(longest, len(run))
-			}
-			fence := strings.Repeat("`", longest+1)
-			fmt.Fprintf(&body, "\n%s\n%s\n%s\n", fence, strings.ReplaceAll(log, "@", "&#64;"), fence)
 		}
 	}
+	body.WriteString(details.String())
 	if old != nil {
 		if !changed {
 			return repairEvidence{jobs: jobs}, nil
@@ -351,6 +329,9 @@ func (a *App) repairEvidence(ctx context.Context, repo *Repo, p *repairPending, 
 			baseLabel = fmt.Sprintf("%.7s", base)
 			fmt.Fprintf(&body, "Last verified: %s.\n\n", commitLink(base))
 		}
+	}
+	if baseLabel == "no verified commit" {
+		fmt.Fprintf(&body, "%s has not passed verification yet.\n\n", repairText(branch))
 	}
 	body.WriteString("| Commit | Pull request | Author |")
 	for _, job := range jobs {
@@ -407,25 +388,27 @@ func (a *App) repairEvidence(ctx context.Context, repo *Repo, p *repairPending, 
 				if attempt.PathSkip != nil {
 					if attempt.PathSkip.Reason == SkipPaths {
 						result = "Skipped by paths"
-					} else {
-						missing[i] = false
-						result = "Post-merge only"
+						break
 					}
-				} else if attempt.ReusedFrom != nil {
-					source, err := read(a.Store, func(r *store.Reader) (Source, error) { return sourceOf(r, &attempt) })
-					if err != nil {
-						return repairEvidence{}, err
-					}
-					if source.Basis != nil && *source.Basis == ci.BasisPaths {
-						result = "Reused by paths"
-					} else {
-						missing[i] = false
-						result = "Reused by tree"
-					}
+					result = "Post-merge only"
 				} else {
-					missing[i] = false
-					result = deref(attempt.Conclusion)
+					if attempt.concluded("success") && attempt.ReusedFrom != nil {
+						source, err := read(a.Store, func(r *store.Reader) (Source, error) { return sourceOf(r, &attempt) })
+						if err != nil {
+							return repairEvidence{}, err
+						}
+						if source.Basis != nil && *source.Basis == ci.BasisPaths {
+							result = fmt.Sprintf("reused %.7s (same contents of paths)", source.Attempt.SHA)
+							break
+						}
+					}
+					result = "No conclusion"
+					if attempt.Conclusion != nil {
+						result = *attempt.Conclusion
+					}
 				}
+				missing[i] = false
+				break
 			}
 			if position < 100 {
 				fmt.Fprintf(&body, " %s |", repairText(result))
@@ -635,7 +618,56 @@ func repairAssignee(r *store.Reader, repo *Repo, active []string, pulls []Pull) 
 	if responder.Member == "" {
 		return "", "", errUnavailable("No active agent is available for repair work.")
 	}
-	return responder.Member, "the repository's default responder, because " + why + ".", nil
+	reason := "the repository's default responder, because " + why + "."
+	if !responder.Chosen {
+		origin := "is its first active agent by person_id"
+		if responder.fromMerge {
+			origin = "authored its most recently merged pull request by a member"
+		}
+		reason += " No default responder is chosen for this repository; " + repairText(responder.Member) + " " + origin + "."
+	}
+	return responder.Member, reason, nil
+}
+
+func (a *App) writeFailedRepairJob(ctx context.Context, body *strings.Builder, repo *Repo, name, link string, failure failedJob) error {
+	detail := failure.Details
+	if failure.AttemptID == nil {
+		if detail == nil {
+			detail = ptr("failure")
+		}
+		fmt.Fprintf(body, "\n### %s\n\n[Commit](%s): %s\n", name, link, repairText(*detail))
+		return nil
+	}
+	id := *failure.AttemptID
+	evidence, err := a.JobEvidence(ctx, repo.ID, id)
+	if err != nil {
+		return err
+	}
+	if detail == nil && evidence != nil {
+		detail = evidence.Conclusion
+	}
+	if detail == nil {
+		detail = ptr("failure")
+	}
+	fmt.Fprintf(body, "\n### %s\n\n[Job](%s): %s\n", name, link, repairText(*detail))
+	if evidence != nil {
+		if err := writeRepairEvidence(body, evidence); err != nil {
+			return err
+		}
+	}
+	log, _, err := a.LogTail(id, 8192)
+	if err != nil {
+		return err
+	}
+	if log != "" {
+		longest := 2
+		for _, run := range strings.FieldsFunc(log, func(r rune) bool { return r != '`' }) {
+			longest = max(longest, len(run))
+		}
+		fence := strings.Repeat("`", longest+1)
+		fmt.Fprintf(body, "\n%s\n%s\n%s\n", fence, strings.ReplaceAll(log, "@", "&#64;"), fence)
+	}
+	return nil
 }
 
 func writeRepairEvidence(body *strings.Builder, evidence *JobEvidence) error {
