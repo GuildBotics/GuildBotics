@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -30,6 +29,7 @@ type Dispatcher struct {
 	Ready           func(channel string) bool
 	People          []Person
 	Language        string
+	AttemptLimit    int
 }
 
 type Person struct {
@@ -251,12 +251,8 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 	if limit == 0 {
 		limit = 5
 	}
-	if raw, ok := os.LookupEnv("GUILDBOTICS_CHAT_MAX_ATTEMPTS"); attempt == 0 && ok {
-		value, err := strconv.Atoi(strings.TrimSpace(raw))
-		limit = 5
-		if err == nil {
-			limit = max(1, value)
-		}
+	if attempt == 0 && d.AttemptLimit > 0 {
+		limit = d.AttemptLimit
 	}
 	handoffs, _ := state["handoffs"].([]any)
 	if handoffs == nil {

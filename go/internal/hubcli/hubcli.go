@@ -132,8 +132,13 @@ func ServerOptions(language string) (server.Options, error) {
 		}
 		codeHost = server.Branvil(dir, gitPath, branvilvault.New(identity, filepath.Dir(data), keychain.OS(config.KeyService, config.KeyAccount)), nil)
 	}
+	chatAttemptLimit := 0
+	if value, ok := os.LookupEnv("GUILDBOTICS_CHAT_MAX_ATTEMPTS"); ok {
+		chatAttemptLimit = scheduler.AttemptLimit(value)
+	}
 	return server.Options{
-		Data: data, IdentityRoot: identity, Port: port, Language: language,
+		ChatAttemptLimit: chatAttemptLimit,
+		Data:             data, IdentityRoot: identity, Port: port, Language: language,
 		Keychain:      keychain.OS(config.KeyService, config.KeyAccount),
 		WorkspaceRoot: os.Getenv(workspace.RootEnv), ConfigDir: os.Getenv(workspace.ConfigDirEnv),
 		MachineName:  workspace.MachineName(os.LookupEnv),

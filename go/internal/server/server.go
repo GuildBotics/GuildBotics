@@ -56,11 +56,12 @@ type Options struct {
 	// Environment is the device's agent environment, which the API's
 	// environment routes read and whose selected workspace's snapshot the
 	// server keeps built; without one, nothing is kept built.
-	Environment     *environment.Service
-	Logger          *slog.Logger
-	Now             func() time.Time
-	MemberLocalTime func() *time.Location
-	AttemptLimit    int
+	Environment      *environment.Service
+	Logger           *slog.Logger
+	Now              func() time.Time
+	MemberLocalTime  func() *time.Location
+	AttemptLimit     int
+	ChatAttemptLimit int
 }
 
 // CodeHost is a code host the server embeds on its listener.
@@ -154,20 +155,21 @@ func start(opts Options, lock *base.FileLock) (*Server, error) {
 		}
 	}
 	options := api.Options{
-		Auth:            credentials,
-		Data:            opts.Data,
-		IdentityRoot:    opts.IdentityRoot,
-		MachineName:     opts.MachineName,
-		UI:              opts.UI,
-		InstanceID:      instanceID(),
-		Keychain:        opts.Keychain,
-		Workspace:       selected,
-		Commands:        opts.Commands,
-		Environment:     opts.Environment,
-		Logger:          opts.Logger,
-		Now:             opts.Now,
-		MemberLocalTime: opts.MemberLocalTime,
-		AttemptLimit:    opts.AttemptLimit,
+		Auth:             credentials,
+		Data:             opts.Data,
+		IdentityRoot:     opts.IdentityRoot,
+		MachineName:      opts.MachineName,
+		UI:               opts.UI,
+		InstanceID:       instanceID(),
+		Keychain:         opts.Keychain,
+		Workspace:        selected,
+		Commands:         opts.Commands,
+		Environment:      opts.Environment,
+		Logger:           opts.Logger,
+		Now:              opts.Now,
+		MemberLocalTime:  opts.MemberLocalTime,
+		AttemptLimit:     opts.AttemptLimit,
+		ChatAttemptLimit: opts.ChatAttemptLimit,
 	}
 	if opts.CodeHost != nil {
 		options.CodeHost, options.HookPaths = true, opts.CodeHost.HookPaths

@@ -110,20 +110,21 @@ func chatSubscribers(workspace, identities string) (string, []string, error) {
 }
 
 type serviceChat struct {
-	setting     commands.Setting
-	keychain    config.Keychain
-	templates   string
-	heartbeat   *member.ReceiverHeartbeat
-	reception   sync.Map
-	connections chat.Connections
-	transport   http.RoundTripper
+	setting      commands.Setting
+	keychain     config.Keychain
+	templates    string
+	heartbeat    *member.ReceiverHeartbeat
+	reception    sync.Map
+	connections  chat.Connections
+	transport    http.RoundTripper
+	attemptLimit int
 }
 
 func (a *API) serviceChat(setting commands.Setting) *serviceChat {
 	if a.commands == nil {
 		return nil
 	}
-	return &serviceChat{setting: setting, keychain: a.keychain, transport: a.chatTransport, templates: filepath.Join(a.commands.Package, "templates"), heartbeat: member.NewReceiverHeartbeat(setting.Workspace)}
+	return &serviceChat{attemptLimit: a.chatAttemptLimit, setting: setting, keychain: a.keychain, transport: a.chatTransport, templates: filepath.Join(a.commands.Package, "templates"), heartbeat: member.NewReceiverHeartbeat(setting.Workspace)}
 }
 
 func (s *serviceChat) member(person string) (string, map[string]any, *integrations.Factory, error) {
@@ -179,7 +180,7 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 	if err != nil {
 		return nil, err
 	}
-	dispatch := chat.Dispatcher{People: people, Language: language, Store: chat.Store{Writes: base.NewSharedWrites(s.setting.IdentityRoot, s.setting.Workspace)},
+	dispatch := chat.Dispatcher{AttemptLimit: s.attemptLimit, People: people, Language: language, Store: chat.Store{Writes: base.NewSharedWrites(s.setting.IdentityRoot, s.setting.Workspace)},
 		Service: provider, Person: person, Client: client, Ready: func(channel string) bool {
 			return s.heartbeat.State(provider, person, channel, s.setting.Now()) == "ready"
 		}}
