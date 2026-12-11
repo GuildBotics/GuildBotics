@@ -109,3 +109,8 @@ en:
   host_conversation_scope: "The conversation is not this work's."
   host_conversation_unavailable: "Conversation unavailable."
   host_conversation_not_resumable: "The conversation has no healthy provider session to resume."
+  host_session_id_invalid: "Invalid provider session ID."
+  host_runner_session_interrupted: "The runner session transfer was interrupted."
+  host_runner_session_mount_missing: "The runner has no session mount for this tool."
+  host_runner_session_unsaved: "The runner session could not be saved."
+  host_runner_assignment_expired: "The member assignment expired."

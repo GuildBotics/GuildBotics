@@ -21,6 +21,7 @@ import (
 	"guildbotics/go/internal/server/ops/environment"
 	"guildbotics/go/internal/server/ops/execution"
 	memberops "guildbotics/go/internal/server/ops/member"
+	"guildbotics/go/internal/server/ops/memberruns"
 	"guildbotics/go/internal/server/ops/scheduler"
 	"guildbotics/go/internal/server/ops/toollogin"
 )
@@ -66,6 +67,10 @@ type Options struct {
 	MemberLocalTime    func() *time.Location
 	ChatTransport      http.RoundTripper
 	DiagnosticLog      string
+	// MemberRuns is the Hub's member-run queue, which places each run on
+	// the Hub's machine or a runner's once a code host is attached; nil
+	// runs every one on the Hub's machine.
+	MemberRuns *memberruns.Hub
 }
 
 // Selected is the workspace the server opened, if any, replaced whole when
@@ -175,6 +180,9 @@ func New(opts Options) *API {
 		commandRunner.Boundary = boundary
 		commandRunner.Keychain = a.keychain
 		commandRunner.MemberHandler = a.memberHandler
+		if opts.MemberRuns != nil {
+			commandRunner.Placement = &memberruns.Placer{Hub: opts.MemberRuns, App: a.memberApp}
+		}
 		a.commands = &commandRunner
 	}
 	a.recorder = observability.NewRecorder(a.log)

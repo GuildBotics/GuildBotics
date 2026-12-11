@@ -115,6 +115,13 @@ type Entry struct {
 	BeginWriteBack func() bool
 	// Settle takes the reply before the microVM stops; nil answers it.
 	Settle Settle
+	// Lent is what the host session lends the microVM, which a guest on
+	// another machine reaches only through the host: its ports and the
+	// guest paths of its mounts. Shareable are the guest paths of the
+	// read-only mounts another machine may be given a copy of.
+	LentPorts  []uint16
+	LentMounts []string
+	Shareable  []string
 }
 
 func (e Entry) settle() Settle {
@@ -183,8 +190,19 @@ func Run(ctx context.Context, guest Guest, host Host, c Command, s Session, warn
 		},
 		// The microVM goes on running the member window's processes until
 		// the writes it accepted before the entry ended have settled.
-		Settle: s.Settle,
+		Settle:     s.Settle,
+		LentPorts:  s.Ports,
+		LentMounts: lentMounts(s.Mounts),
+		Shareable:  l.ShareableReadonly,
 	})
+}
+
+func lentMounts(mounts []vm.Mount) []string {
+	guests := make([]string, len(mounts))
+	for i, m := range mounts {
+		guests[i] = m.Guest
+	}
+	return guests
 }
 
 // Machine is m's runtime as the preflight reads it.

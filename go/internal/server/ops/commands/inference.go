@@ -48,15 +48,26 @@ type turns struct {
 	released chan struct{}
 	grant    string
 	active   *toollogin.Loan
+	// checkpoint saves a session on the machine of a run placed on another
+	// one; nil on the Hub's.
+	checkpoint Checkpoint
 }
 
-func (s *Started) commandSession(ctx context.Context, c environment.Command, resolved *wire.ResolvedGuestJson) (environment.Session, func(), error) {
+func (s *Started) commandSession(ctx context.Context, c environment.Command, resolved *wire.ResolvedGuestJson, placed *Placed) (environment.Session, func(), error) {
 	r := s.runner
 	t := &turns{started: s, command: c, tools: make(map[string]bool), summaryTools: make(map[string]bool), ctx: ctx, workspace: c.Workspace, lang: resolved.Language, loans: make(map[string]*toollogin.Loan),
 		limits: make(map[string]int), released: make(chan struct{})}
+	if placed != nil {
+		t.checkpoint = placed.Checkpoint
+	}
 	var session environment.Session
 	if r.MemberHandler != nil {
 		session.Processes = environment.NewGuestProcesses()
+		// The member window works in the checkout of the machine the run
+		// was placed on.
+		if placed != nil && placed.Slot != "" {
+			session.Processes.SetLocation(placed.Runner, placed.Slot)
+		}
 		var subject *wire.ChatSubject
 		if c.Invocation != nil && c.Invocation.Work != nil {
 			subject = (*wire.ChatSubject)(c.Invocation.Work.Chat)
@@ -286,7 +297,12 @@ func (t *turns) call(ctx context.Context, call string, args jsontext.Value) (any
 		return t.record(args)
 	case "evidence", "require_completion", "record_completed", "record_completion_missing":
 		return t.ledger(call, args)
-	case "resolve", "save", "mark_unhealthy":
+	case "save":
+		if t.checkpoint != nil {
+			return t.saveOnRunner(ctx, args)
+		}
+		return t.conversation(call, args)
+	case "resolve", "mark_unhealthy":
 		return t.conversation(call, args)
 	case "required_io":
 		return t.requiredIO(args)
@@ -367,7 +383,16 @@ func (t *turns) begin(ctx context.Context, tool, cwd string) (any, *host.CallErr
 	if !admits(t.work, cwd) {
 		return nil, t.fail("turn_directory")
 	}
-	env, err := loan.Begin(ctx, t.workspace, t.lang)
+	// A microVM on another machine mounts none of the loan's files: the
+	// turn writes them there.
+	files := map[string]string{}
+	var env map[string]string
+	var err error
+	if t.checkpoint != nil {
+		env, files, err = loan.BeginRemote(ctx, t.workspace, t.lang)
+	} else {
+		env, err = loan.Begin(ctx, t.workspace, t.lang)
+	}
 	if err != nil {
 		return nil, host.Refused(err.Error())
 	}
@@ -376,7 +401,7 @@ func (t *turns) begin(ctx context.Context, tool, cwd string) (any, *host.CallErr
 	env["GUILDBOTICS_MEMBER_BROKER_TOKEN"] = token
 	return map[string]any{
 		"turn_grant": t.grant, "env": env, "cwd": cwd, "home": environment.GuestHome,
-		"mounts": t.mounts, "turn_files": map[string]string{},
+		"mounts": t.mounts, "turn_files": files,
 		"member": map[string]string{"name": "guildbotics_member", "url": t.window.MCPURL(), "authorization": "Bearer " + token},
 	}, nil
 }

@@ -578,20 +578,17 @@ type ClaimView struct {
 	// QueuedSecs is how long the attempt waited in the queue.
 	QueuedSecs uint64    `json:"queued_secs"`
 	Reuse      *ci.Reuse `json:"reuse"`
-	// MemberKeep is the member runs' checkouts to keep (#649).
+	// MemberKeep is the member runs' checkouts to keep.
 	MemberKeep *[]string `json:"member_keep,omitzero"`
 }
 
-// memberUsage is what the member runs on runner hold of its slots (#649:
-// the host's member_usage, Rust api.rs:685-686). Until then none runs.
-func (a *App) memberUsage(string) ci.Usage { return ci.Usage{} }
-
-// memberRunWork is the member-run part of a claim (#649: the host's
-// member_subject_closed, member_run_capacity_locked, place_hub_member_run
-// and member_runs_for_runner, Rust api.rs:690-736), given whether runner
-// accepts work. Until then no member work is waiting: nil. A Member work
-// answers the claim; an Idle one gives the checkouts to keep.
-func (a *App) memberRunWork(string, *ci.RunnerReport, bool) *ci.ClaimedWork { return nil }
+// memberUsage is what the member runs placed on runner hold of its slots.
+func (a *App) memberUsage(runner string) ci.Usage {
+	if host := a.memberRuns(); host != nil {
+		return host.MemberUsage(runner)
+	}
+	return ci.Usage{}
+}
 
 // Claim reports the runner c and gives it the next job it can run: nil when
 // there is none (204).
@@ -610,7 +607,10 @@ func (a *App) Claim(ctx context.Context, c *caller, report ci.RunnerReport) (any
 	memberUsage := a.memberUsage(runner)
 	accept := acceptsWork(&report, limits, memberUsage)
 	reportedAt := a.ReportRunner(runner, c.member.DisplayName, report)
-	work := a.memberRunWork(runner, &report, accept)
+	work, hubPlaced, err := a.memberRunWork(ctx, runner, &report, accept)
+	if err != nil || hubPlaced {
+		return nil, err
+	}
 	var memberKeep *[]string
 	if work != nil {
 		if work.Work == ci.WorkMember {
@@ -1033,7 +1033,7 @@ func (a *App) FinishAttempt(ctx context.Context, c *caller, id string, input Fin
 }
 
 // ciRoutes are the CI's member and runner routes. `/runner/member-runs/*`
-// are #649's; `/runner/clients/*` are runnerClientRoutes.
+// are memberRunnerRoutes; `/runner/clients/*` are runnerClientRoutes.
 func (a *App) ciRoutes() []Route {
 	member := loopbackauth.MemberSession
 	return []Route{

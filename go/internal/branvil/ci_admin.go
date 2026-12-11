@@ -195,11 +195,11 @@ func (a *App) ciAdminRoutes() []Route {
 			}
 			return err
 		})},
-		// Deletes a stopped runner member (DeleteRunner). #649 takes the
-		// machine admission around it and tells the host, which collects the
-		// deleted runner's member-run records.
+		// Deletes a stopped runner member (DeleteRunner) in the machine
+		// admission, and tells the host, which collects the deleted runner's
+		// member-run records.
 		{"DELETE", "/admin/ci/runners/{name}", owner, change(func(r *request) error {
-			return a.DeleteRunner(r.path("name"))
+			return a.deleteRunnerAndMemberRuns(r.path("name"))
 		})},
 		{"POST", "/admin/ci/images/pull", owner, reply(http.StatusAccepted, func(r *request) (*CISettingsView, error) {
 			if err := r.caller.requireOwner(); err != nil {

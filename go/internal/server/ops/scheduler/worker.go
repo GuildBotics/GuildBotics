@@ -169,7 +169,7 @@ func (m *member) readSchedules(metadata map[string]any, now time.Time) error {
 
 func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Time) outcome {
 	m.woken = m.woken || wake
-	if r.opts.Host != nil && !r.opts.Host.HubMemberRunsEnabled() {
+	if r.opts.Host != nil && !r.opts.Host.MemberRunsEnabled() {
 		return deferred
 	}
 	if err := r.opts.Runner.Available(ctx, r.opts.Setting); err != nil {

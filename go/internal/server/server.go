@@ -8,10 +8,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/api"
@@ -19,6 +22,8 @@ import (
 	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/server/ops/environment"
 	"guildbotics/go/internal/server/ops/execution"
+	"guildbotics/go/internal/server/ops/membergit"
+	"guildbotics/go/internal/server/ops/memberruns"
 	"guildbotics/go/internal/workspace"
 )
 
@@ -70,10 +75,10 @@ type CodeHost struct {
 	// HookPaths are called by the code host's Git hooks with their own
 	// secret, so they skip the Host and Origin checks.
 	HookPaths []string
-	// Prepare readies the code host, given the server's credentials and
-	// its machine records data; its routes answer 503 meanwhile, and no
-	// switch of the workspace happens.
-	Prepare func(ctx context.Context, credentials *auth.Auth, data string) (Embedded, error)
+	// Prepare readies the code host, given the server's credentials, its
+	// machine records data and its member-run queue; its routes answer 503
+	// meanwhile, and no switch of the workspace happens.
+	Prepare func(ctx context.Context, credentials *auth.Auth, data string, runs *MemberRuns) (Embedded, error)
 }
 
 // Embedded is a code host ready on the listener. One that runs CI also
@@ -95,6 +100,7 @@ type Server struct {
 	listener    net.Listener
 	api         *api.API
 	credentials *auth.Auth
+	runs        *MemberRuns
 }
 
 // Held is the machine's lock, which the process keeps until everything it
@@ -137,6 +143,15 @@ func start(opts Options, lock *base.FileLock) (*Server, error) {
 	if unreadable, ok := errors.AsType[*auth.UnreadableRecordsError](err); ok {
 		err = errors.New(unreadable.Sentence(opts.Language))
 	}
+	var runs *MemberRuns
+	if err == nil {
+		var hub *memberruns.Hub
+		hub, err = memberruns.Open(filepath.Join(opts.Data, memberruns.PlacementsFile), opts.Logger)
+		runs = &MemberRuns{Hub: hub, Machine: memberruns.Machine{Data: opts.Data, IdentityRoot: opts.IdentityRoot}}
+		if opts.Commands != nil {
+			runs.Machine.Package = opts.Commands.Package
+		}
+	}
 	// Before the notice: the launcher reads the owner token once told.
 	if err == nil && opts.Announce != nil {
 		err = opts.Announce(opts.Port)
@@ -173,11 +188,12 @@ func start(opts Options, lock *base.FileLock) (*Server, error) {
 		MemberLocalTime:  opts.MemberLocalTime,
 		AttemptLimit:     opts.AttemptLimit,
 		ChatAttemptLimit: opts.ChatAttemptLimit,
+		MemberRuns:       runs.Hub,
 	}
 	if opts.CodeHost != nil {
 		options.CodeHost, options.HookPaths = true, opts.CodeHost.HookPaths
 	}
-	return &Server{opts, lock, listener, api.New(options), credentials}, nil
+	return &Server{opts, lock, listener, api.New(options), credentials, runs}, nil
 }
 
 func instanceID() string {
@@ -218,18 +234,13 @@ func (s *Server) Serve() (*Held, error) {
 	// The selected workspace's snapshot is kept built until a stop is
 	// asked for.
 	upkeep, stopUpkeep := context.WithCancel(context.Background())
-	upkept := make(chan struct{})
-	maintained := make(chan struct{})
-	go func() {
-		defer close(maintained)
-		s.api.MaintainDiagnostics(upkeep)
-	}()
-	go func() {
-		defer close(upkept)
+	upkept := new(sync.WaitGroup)
+	upkept.Go(func() { s.api.MaintainDiagnostics(upkeep) })
+	upkept.Go(func() {
 		if s.opts.Environment != nil {
 			s.opts.Environment.Upkeep(upkeep, func() string { return s.api.Selected().Workspace })
 		}
-	}()
+	})
 	cancelled := make(chan struct{})
 	go func() {
 		select {
@@ -247,6 +258,7 @@ func (s *Server) Serve() (*Held, error) {
 		embedded, failure = result.embedded, result.err
 		startup = nil
 		if failure == nil {
+			s.keepMemberRuns(upkeep, embedded, upkept)
 			s.api.StartService(context.Background())
 			select {
 			case <-shutdown.Stopped():
@@ -259,8 +271,7 @@ func (s *Server) Serve() (*Held, error) {
 	}
 	shutdown.Request(false)
 	stopUpkeep()
-	<-upkept
-	<-maintained
+	upkept.Wait()
 	if startup != nil {
 		// A preparation that finished keeps its code host for the drain.
 		abortStartup()
@@ -311,6 +322,24 @@ func (s *Server) Serve() (*Held, error) {
 	return &Held{s.lock}, failure
 }
 
+// keepMemberRuns, until ctx ends, lets go of the member-run checkouts of
+// closed work and of deleted runners, from now on: what the Hub left behind
+// while it was down is collected at once.
+func (s *Server) keepMemberRuns(ctx context.Context, embedded Embedded, upkept *sync.WaitGroup) {
+	provider, ok := embedded.(interface{ MemberApp() *branvil.App })
+	if !ok || provider.MemberApp() == nil {
+		return
+	}
+	app := provider.MemberApp()
+	var volumes func(context.Context) (membergit.Volumes, error)
+	if environment := s.opts.Environment; environment != nil && environment.Runtime != nil {
+		volumes = func(ctx context.Context) (membergit.Volumes, error) { return environment.Runtime(ctx) }
+	}
+	upkept.Go(func() {
+		s.runs.Hub.Upkeep(ctx, app, func() string { return s.api.Selected().Workspace }, volumes)
+	})
+}
+
 type prepared struct {
 	embedded Embedded
 	err      error
@@ -327,7 +356,7 @@ func (s *Server) prepare() (<-chan prepared, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		defer release()
-		embedded, err := s.opts.CodeHost.Prepare(ctx, s.credentials, s.opts.Data)
+		embedded, err := s.opts.CodeHost.Prepare(ctx, s.credentials, s.opts.Data, s.runs)
 		if err == nil && ctx.Err() != nil {
 			embedded.CloseEvents()
 			embedded.Close()

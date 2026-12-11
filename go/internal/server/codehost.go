@@ -6,8 +6,10 @@ import (
 
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/loopbackauth"
+	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/ops/auth"
+	"guildbotics/go/internal/server/ops/memberruns"
 )
 
 // Branvil embeds the code host with the same owner and session credentials
@@ -15,7 +17,7 @@ import (
 func Branvil(data, git string, vault branvil.Vault, ready func(*branvil.App) error) *CodeHost {
 	return &CodeHost{
 		HookPaths: []string{"/-/hooks/pre-receive", "/-/hooks/post-receive"},
-		Prepare: func(ctx context.Context, credentials *auth.Auth, hubData string) (Embedded, error) {
+		Prepare: func(ctx context.Context, credentials *auth.Auth, hubData string, runs *MemberRuns) (Embedded, error) {
 			cfg, err := branvil.LoadConfig("", data)
 			if err != nil {
 				return nil, err
@@ -24,7 +26,12 @@ func Branvil(data, git string, vault branvil.Vault, ready func(*branvil.App) err
 			if err != nil {
 				return nil, err
 			}
-			service.SetHost(branvilOwner{credentials, hubData})
+			owner := branvilOwner{credentials, hubData}
+			if runs != nil {
+				service.SetHost(memberRunOwner{owner, runs})
+			} else {
+				service.SetHost(owner)
+			}
 			if ready != nil {
 				err = ready(service.App)
 			}
@@ -75,4 +82,37 @@ func (b branvilOwner) CheckSession(cookie string, csrf *string) (string, error) 
 		return "", branvil.ErrCSRFMismatch
 	}
 	return known, nil
+}
+
+// MemberRuns is the Hub's member-run queue, and its machine as a runner's
+// requests read it.
+type MemberRuns struct {
+	Hub     *memberruns.Hub
+	Machine memberruns.Machine
+}
+
+// memberRunOwner is the Hub as Branvil's host that places member runs on
+// its machine and on runners.
+type memberRunOwner struct {
+	branvil.Host
+	runs *MemberRuns
+}
+
+func (m memberRunOwner) MemberUsage(runner string) ci.Usage { return m.runs.Hub.Usage(runner) }
+func (m memberRunOwner) MemberWorkWaiting() bool            { return m.runs.Hub.Waiting() }
+func (m memberRunOwner) MemberSubjects(runner string) []string {
+	return m.runs.Hub.Subjects(runner)
+}
+func (m memberRunOwner) MemberSubjectClosed(subject string) { m.runs.Hub.CloseSubject(subject) }
+func (m memberRunOwner) MemberRunnerDeleted(runner string, workspaces []string) {
+	m.runs.Hub.ForgetRunner(runner, workspaces)
+}
+func (m memberRunOwner) PlaceHubMemberRun(capacity *branvil.MemberRunCapacity) bool {
+	return m.runs.Hub.FillLocalCapacity(capacity)
+}
+func (m memberRunOwner) MemberRunsForRunner(runner string, report *ci.RunnerReport, capacity *branvil.MemberRunCapacity) *ci.ClaimedWork {
+	return m.runs.Hub.RemoteClaim(runner, report, capacity)
+}
+func (m memberRunOwner) MemberRunnerRequest(w http.ResponseWriter, r *http.Request, runner string, route branvil.MemberRunnerRoute) {
+	m.runs.Hub.Request(w, r, m.runs.Machine, runner, route)
 }
