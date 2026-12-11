@@ -105,3 +105,55 @@ func TestGitHubPublicTextOnlyRejectsHubLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestLandingActionUsesThisPullAndItsConditions(t *testing.T) {
+	t.Parallel()
+	r := Repo{DefaultBranch: "main", AutoLand: true}
+	p := Pull{Base: "main"}
+	v := landingView{landingState: landingState{Head: "head"}}
+	var f followingView
+	var x *publishedPull
+	check := func(want string) {
+		t.Helper()
+		if got, _ := nextLanding(&r, &p, &v, x, f); got != want {
+			t.Errorf("action = %s, want %s", got, want)
+		}
+	}
+	check("auto_merge")
+	r.AutoLand = false
+	check("owner_merge")
+	r.Upstream = &Upstream{Provider: "github", Repository: "octo/demo"}
+	check("owner_publish")
+	p.Base = "ticket/parent"
+	check("owner_merge")
+	r.AutoLand = true
+	check("auto_merge")
+	p.Base = "main"
+	check("publishing")
+	problem := "failed"
+	v.Error = &problem
+	check("owner_fix_auto")
+	v.Blockers = []landingReason{{Code: "unanswered"}}
+	check("conditions")
+	v.Blockers = nil
+	n, head := uint64(2), "head"
+	x = &publishedPull{Number: &n, State: "open", Pushed: &head}
+	check("host_checks")
+	x.MergeableHead = &head
+	check("owner_merge_host")
+	f.Error = &problem
+	check("host_checks")
+	f.Error = nil
+	x.register(60)
+	check("host_checks")
+	x.Stopped = &problem
+	check("owner_publish")
+	x.State = "closed"
+	v.Blockers = []landingReason{{Code: "host_failed"}}
+	check("host_closed")
+	x.State = "merged"
+	v.Blockers = []landingReason{{Code: "already_in_base"}}
+	check("following")
+	f.Stopped = &problem
+	check("owner_fix_following")
+}

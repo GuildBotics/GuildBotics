@@ -222,6 +222,20 @@ func (a *App) savePublication(repo *Repo, number uint64, x *publishedPull, open 
 			return old, nil
 		}
 		p.Upstream = &encoded
+		if x.Number != nil && x.Error == nil && x.Stopped == nil {
+			key := itemKey(repo.ID, number)
+			var entry landingRecord
+			found, err := w.Get(store.Landing, key, &entry)
+			if err != nil {
+				return nil, err
+			}
+			if found && entry.Error != nil && entry.Head == deref(x.Pushed) {
+				entry.Error, entry.ErrorUpstream = nil, nil
+				if err = w.Put(store.Landing, key, entry); err != nil {
+					return nil, err
+				}
+			}
+		}
 		p.UpdatedAt = now()
 		p.Revision++
 		changed = true
@@ -241,11 +255,18 @@ func (a *App) publishUpstream(ctx context.Context, repo *Repo, number uint64, in
 		if err := writable(repo); err != nil {
 			return err
 		}
-		var err error
+		unlock, err := a.upstream.pulls.lock(ctx, upstreamPullKey(repo.ID, number))
+		if err != nil {
+			return err
+		}
+		defer unlock()
 		p, err = a.publishUpstreamLocked(ctx, repo, number, input, auto)
+		if auto && err != nil && repo.Upstream != nil && repo.AutoLand {
+			return a.rememberAutoPublishError(ctx, repo, number, input, err)
+		}
 		return err
 	})
-	if err != nil {
+	if err != nil || auto {
 		return nil, err
 	}
 	a.upstream.signal()
@@ -253,11 +274,6 @@ func (a *App) publishUpstream(ctx context.Context, repo *Repo, number uint64, in
 }
 
 func (a *App) publishUpstreamLocked(ctx context.Context, repo *Repo, number uint64, input mergeInput, auto bool) (*Pull, error) {
-	unlock, err := a.upstream.pulls.lock(ctx, upstreamPullKey(repo.ID, number))
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
 	if repo.Upstream == nil {
 		return nil, errConflict("%s has no upstream; merge instead.", repo.Path)
 	}
@@ -737,7 +753,7 @@ func (a *App) upstreamLanding(repo *Repo, p *Pull, v *landingView) error {
 	v.condition(hasAccount, "publish_requirements", "Publishing requires the default base and an author account on the host.")
 	following := a.upstreamView(repo).Following
 	if x != nil {
-		v.HostURL, v.NextDetail = x.URL, x.Error
+		v.HostURL = x.URL
 		if deref(x.Pushed) == v.Head && x.MergeableHead == nil {
 			var failed []string
 			for _, c := range x.Checks {
@@ -750,35 +766,48 @@ func (a *App) upstreamLanding(repo *Repo, p *Pull, v *landingView) error {
 			}
 		}
 	}
+	v.Next, v.NextDetail = nextLanding(repo, p, v, x, following)
+	return nil
+}
+
+// nextLanding derives the displayed action from this pull's conditions and
+// its publication at the current destination.
+func nextLanding(repo *Repo, p *Pull, v *landingView, x *publishedPull, following followingView) (string, *string) {
+	var detail *string
+	if x != nil {
+		detail = x.Error
+	}
+	local := repo.Upstream == nil || p.Base != repo.DefaultBranch
 	switch {
 	case x != nil && x.State == "merged":
-		v.Next = "following"
 		if issue := cmpFollowingError(following); issue != nil {
-			v.Next, v.NextDetail = "owner_fix_following", issue
+			return "owner_fix_following", issue
 		}
+		return "following", nil
 	case x != nil && x.State == "closed":
-		v.Next = "host_closed"
+		return "host_closed", detail
 	case len(v.Blockers) != 0:
-		v.NextDetail = nil
-	case x != nil && x.Stopped != nil:
-		v.Next, v.NextDetail = "owner_publish", x.Stopped
-	case x == nil && (!repo.AutoLand || p.Upstream != nil):
-		v.Next = "owner_publish"
-	case x == nil && v.Error != nil:
-		v.Next, v.NextDetail = "owner_fix_auto", v.Error
-	case x == nil:
-		v.Next = "auto_publish"
-	case x.Number == nil || x.Pushed == nil || *x.Pushed != v.Head:
-		v.Next = "publishing"
-	case x.MergeableHead != nil && *x.MergeableHead == v.Head && following.Error == nil:
-		v.Next = "owner_merge_host"
+		return "conditions", nil
+	case !local && x != nil && x.Stopped != nil:
+		return "owner_publish", x.Stopped
+	case !local && x == nil && (!repo.AutoLand || p.Upstream != nil):
+		return "owner_publish", nil
+	case repo.AutoLand && v.Error != nil && (local || x == nil):
+		return "owner_fix_auto", v.Error
+	case local && repo.AutoLand:
+		return "auto_merge", nil
+	case local:
+		return "owner_merge", nil
+	case x == nil || x.Number == nil || deref(x.Pushed) != v.Head:
+		return "publishing", detail
+	case deref(x.MergeableHead) == v.Head && following.Error == nil:
+		return "owner_merge_host", detail
 	default:
-		v.Next = "host_checks"
-		if v.NextDetail == nil {
-			v.NextDetail = following.Error
+		if detail == nil {
+			detail = following.Error
 		}
+		return "host_checks", detail
 	}
-	return nil
 }
 
 func cmpFollowingError(view followingView) *string {
@@ -788,31 +817,40 @@ func cmpFollowingError(view followingView) *string {
 	return view.Error
 }
 
+// rememberAutoPublishError runs with the setting and pull locked by the
+// publication. This prevents a delayed write after a close or destination change.
 func (a *App) rememberAutoPublishError(ctx context.Context, repo *Repo, number uint64, input mergeInput, reason error) error {
-	code := appError(reason).Code
-	if slices.Contains([]string{"head_moved", "base_moved", "not_mergeable", "repo_archived"}, code) {
+	failure := appError(reason)
+	if slices.Contains([]string{"head_moved", "base_moved", "not_mergeable", "repo_archived"}, failure.Code) {
 		return nil
 	}
-	return a.Locked(ctx, repo.ID, func(ctx context.Context) error {
-		tips, err := a.tips(ctx, repo)
-		if err != nil {
-			return err
+	defer a.LockRepo(ctx, repo.ID)()
+	tips, err := a.tips(ctx, repo)
+	if err != nil {
+		return err
+	}
+	message := failure.Error()
+	changed, err := write(a.Store, func(w *store.Writer) (bool, error) {
+		p, err := loadPull(&w.Reader, repo, number)
+		if err != nil || p.State != "open" || p.Upstream != nil || tips[p.Head] != input.Head || tips[p.Base] != input.Base {
+			return false, err
 		}
-		message := appError(reason).Message
-		return a.Store.Write(func(w *store.Writer) error {
-			p, err := loadPull(&w.Reader, repo, number)
-			if err != nil || p.Upstream != nil || tips[p.Head] != input.Head || tips[p.Base] != input.Base {
-				return err
-			}
-			var v landingState
-			key := itemKey(repo.ID, number)
-			if _, err = w.Get(store.Landing, key, &v); err != nil {
-				return err
-			}
-			v.Repo, v.Number, v.Head, v.Base, v.Error = repo.ID, number, input.Head, input.Base, &message
-			return w.Put(store.Landing, key, v)
-		})
+		var v landingRecord
+		key := itemKey(repo.ID, number)
+		if _, err = w.Get(store.Landing, key, &v); err != nil {
+			return false, err
+		}
+		if v.Head != input.Head {
+			v = landingRecord{landingState: landingState{Conflicts: []string{}, RequiredJobs: []string{}, Told: []string{}}}
+		}
+		v.Repo, v.Number, v.Head, v.Base, v.Error = repo.ID, number, input.Head, input.Base, &message
+		v.ErrorUpstream = &repo.Upstream.Repository
+		return true, w.Put(store.Landing, key, v)
 	})
+	if changed && err == nil {
+		a.Events.Publish("pull", repo.Path, strconv.FormatUint(number, 10))
+	}
+	return err
 }
 
 func (a *App) notifyUpstreamMerge(ctx context.Context, repo *Repo, number uint64, input mergeInput, notify *bool) error {
@@ -854,7 +892,11 @@ func (a *App) notifyUpstreamMerge(ctx context.Context, repo *Repo, number uint64
 		at := now()
 		v := view.Landing.landingState
 		v.NotifiedAt = &at
-		return a.Store.Write(func(w *store.Writer) error { return w.Put(store.Landing, itemKey(repo.ID, number), v) })
+		if err = a.Store.Write(func(w *store.Writer) error { return w.Put(store.Landing, itemKey(repo.ID, number), v) }); err != nil {
+			return err
+		}
+		a.Events.Publish("pull", repo.Path, strconv.FormatUint(number, 10))
+		return nil
 	})
 }
 

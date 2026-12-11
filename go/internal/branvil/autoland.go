@@ -118,7 +118,7 @@ func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64, no
 		if err != nil {
 			return err
 		}
-		if view.Next == "auto_merge" || view.Next == "auto_publish" || view.Next == "owner_merge_host" {
+		if view.Next == "auto_merge" || view.Next == "publishing" && p.Upstream == nil || view.Next == "owner_merge_host" {
 			action = view.Next
 			upstreamRepo = repo
 			input = &mergeInput{Head: view.Head, Base: view.Base}
@@ -150,7 +150,7 @@ func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64, no
 				return err
 			}
 			posted = true
-			return w.Put(store.Landing, itemKey(id, number), view.landingState)
+			return w.Put(store.Landing, itemKey(id, number), landingRecord{view.landingState, view.errorUpstream})
 		})
 	})
 	if err != nil {
@@ -163,11 +163,8 @@ func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64, no
 		return nil
 	}
 	switch action {
-	case "auto_publish":
+	case "publishing":
 		_, err = a.publishUpstream(ctx, upstreamRepo, number, *input, true)
-		if err != nil {
-			err = a.rememberAutoPublishError(ctx, upstreamRepo, number, *input, err)
-		}
 	case "owner_merge_host":
 		if *notify {
 			err = a.notifyUpstreamMerge(ctx, upstreamRepo, number, *input, notify)

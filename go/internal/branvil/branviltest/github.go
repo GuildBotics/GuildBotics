@@ -328,6 +328,10 @@ func (g *GitHub) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		pull := g.pulls[repo][n-1]
+		if status, ok := g.checks["pull_read_status"].(int); ok && r.Method == http.MethodGet {
+			write(status, map[string]string{"message": "pull read refused"})
+			return
+		}
 		if r.Method == http.MethodPatch {
 			var input map[string]string
 			if json.NewDecoder(r.Body).Decode(&input) != nil {
@@ -392,6 +396,10 @@ func (g *GitHub) serve(w http.ResponseWriter, r *http.Request) {
 
 func (g *GitHub) readPullHead(repo string, pull map[string]any) {
 	if pull["state"] == "closed" && pull["merged"] == true {
+		return
+	}
+	if sha, ok := pull["reported_sha"].(string); ok && sha != "" {
+		pull["head"] = map[string]string{"sha": sha}
 		return
 	}
 	branch, _ := pull["branch"].(string)
