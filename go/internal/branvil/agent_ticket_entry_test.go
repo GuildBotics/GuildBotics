@@ -194,6 +194,11 @@ func TestAgentTicketPatrolOrdersWorkAndRereadsTheBoard(t *testing.T) {
 	mine := stringPtr("rowan")
 	ready := create("Ready", "ready", mine, nil)
 	working := create("Working", "in_progress", mine, nil)
+	otherOwner := create("Other assignee", "ready", stringPtr("mira"), nil)
+	newLane := create("New", "new", mine, nil)
+	closed := create("Closed", "in_progress", mine, nil)
+	update := agentResult[branvil.Written[*branvil.TicketView]](t)
+	update(a.UpdateTicket(ctx, closed.URL, branvil.AgentTicketUpdate{Patch: branvil.TicketPatch{State: stringPtr("closed")}}))
 	parent := create("Interactive", "ready", mine, func(t *branvil.NewTicket) { t.Interactive = true })
 	create("Interactive child", "ready", mine, func(t *branvil.NewTicket) { t.Parent = &parent.URL })
 	blocked := create("Blocked ticket", "ready", mine, func(t *branvil.NewTicket) { t.BlockedBy = []string{ready.URL} })
@@ -205,6 +210,12 @@ func TestAgentTicketPatrolOrdersWorkAndRereadsTheBoard(t *testing.T) {
 	if len(tasks) != 3 || tasks[0].URL != working.URL || tasks[1].URL != ready.URL || tasks[2].URL != mention.URL {
 		t.Fatalf("candidates %+v", tasks)
 	}
+	refresh := agentResult[*branvil.Task](t)
+	for _, ignored := range []*branvil.TicketView{otherOwner, newLane, closed} {
+		if got := refresh(a.RefreshTicket(ctx, ignored.URL, empty)); got != nil {
+			t.Errorf("refresh selected %q: %+v", ignored.Title, got)
+		}
+	}
 	if tasks[2].Assignee != nil || tasks[2].TriggerReason != "issue_mention" ||
 		tasks[2].Comments[0].Author != "Mira Review" || tasks[2].MentionAt == nil {
 		t.Fatalf("mention candidate %+v", tasks[2])
@@ -215,13 +226,20 @@ func TestAgentTicketPatrolOrdersWorkAndRereadsTheBoard(t *testing.T) {
 	}
 	_, err := a.MoveTicket(ctx, blocked.URL, "in_progress")
 	requireAgentKey(t, err, "integrations.branvil.api.refused")
-	w.Want(200, "PATCH", fmt.Sprintf("%s/tickets/%s/comments/%s", w.RepoPath(), mention.Key, comment.View.ID),
-		w.Mira, map[string]any{"body": "mention edited away"})
+	commentPath := fmt.Sprintf("%s/tickets/%s/comments/%s", w.RepoPath(), mention.Key, comment.View.ID)
+	w.Want(200, "PATCH", commentPath, w.Mira, map[string]any{"body": "mention edited away"})
 	agentResult[branvil.Written[*branvil.TicketView]](t)(other.UpdateTicket(ctx, mention.URL,
 		branvil.AgentTicketUpdate{Patch: branvil.TicketPatch{Body: stringPtr("ordinary body")}}))
-	got := agentResult[*branvil.Task](t)(a.RefreshTicket(ctx, mention.URL, empty))
-	if got != nil {
+	if got := refresh(a.RefreshTicket(ctx, mention.URL, empty)); got != nil {
 		t.Fatalf("edited mention still selected %+v", got)
+	}
+	w.Want(200, "PATCH", commentPath, w.Mira, map[string]any{"body": "again @rowan"})
+	if got := refresh(a.RefreshTicket(ctx, mention.URL, empty)); got == nil || got.TriggerReason != "issue_mention" {
+		t.Fatalf("restored mention was not selected %+v", got)
+	}
+	w.Want(204, "DELETE", commentPath, w.Mira, nil)
+	if got := refresh(a.RefreshTicket(ctx, mention.URL, empty)); got != nil {
+		t.Fatalf("deleted mention still selected %+v", got)
 	}
 	if !agentResult[bool](t)(a.MoveTicket(ctx, ready.URL, "in_progress")) {
 		t.Fatal("ready ticket did not move")
@@ -434,5 +452,84 @@ func TestAgentLinksCloseTheirTicketAndUnblockTheBoard(t *testing.T) {
 	}
 	if got := candidates(b.TicketCandidates(ctx, branvil.RunHistory{})); len(got) != 1 || got[0].URL != two.URL || got[0].TriggerReason != "ready_lane" {
 		t.Fatalf("after merge candidates %+v", got)
+	}
+}
+
+func TestAgentTicketPatrolFiltersCommentsBeforeAssignment(t *testing.T) {
+	t.Parallel()
+	_, a, b := agentFixture(t)
+	ctx := t.Context()
+	write := agentResult[branvil.Written[*branvil.TicketView]](t)
+	p := write(a.CreateTicket(ctx, agentRepo, branvil.NewTicket{Title: "Assignment", Lane: stringPtr("in_progress")})).View
+	comment := agentResult[branvil.Written[*branvil.CommentView]](t)
+	old := comment(b.CommentTicket(ctx, p.URL, "@rowan Before assignment", nil)).View
+	at := agentResult[time.Time](t)(time.Parse(time.RFC3339Nano, old.CreatedAt))
+	waitPastAgentTimestamp(at)
+	assigned := write(a.UpdateTicket(ctx, p.URL, branvil.AgentTicketUpdate{Assignee: stringPtr("rowan")})).View
+	assignedAt := agentResult[time.Time](t)(time.Parse(time.RFC3339Nano, assigned.Assignee.AssignedAt))
+	history := branvil.RunHistory{}
+	refresh := agentResult[*branvil.Task](t)
+	list := agentResult[[]branvil.Task](t)
+	assertTask := func(reason string, wantComments int) {
+		t.Helper()
+		all := list(a.TicketCandidates(ctx, history))
+		refreshed := refresh(a.RefreshTicket(ctx, p.URL, history))
+		if len(all) != 1 || refreshed == nil || !reflect.DeepEqual(all[0], *refreshed) {
+			t.Fatalf("candidate %+v and refresh %+v disagree", all, refreshed)
+		}
+		if refreshed.TriggerReason != reason || len(refreshed.Comments) != wantComments || refreshed.Comments[0].Content != old.Body {
+			t.Fatalf("expected %s with %d visible comments, got %+v", reason, wantComments, refreshed)
+		}
+	}
+	assertTask("working_lane", 1)
+	waitPastAgentTimestamp(assignedAt)
+	comment(b.CommentTicket(ctx, p.URL, "After assignment", nil))
+	assertTask("issue_comment", 2)
+}
+
+func TestAgentTicketRelationsReadBothDirectionsAndRemoveLinks(t *testing.T) {
+	t.Parallel()
+	_, a, _ := agentFixture(t)
+	ctx := t.Context()
+	write := agentResult[branvil.Written[*branvil.TicketView]](t)
+	create := func(title string) string {
+		return write(a.CreateTicket(ctx, agentRepo, branvil.NewTicket{Title: title})).View.URL
+	}
+	parent, blocker, child := create("Parent"), create("Blocker"), create("Child")
+	patch := func(parent string, add, remove []string) {
+		write(a.UpdateTicket(ctx, child, branvil.AgentTicketUpdate{Patch: branvil.TicketPatch{
+			Parent: base.Maybe[string]{Set: true, Value: &parent}, AddBlockedBy: add, RemoveBlockedBy: remove,
+		}}))
+	}
+	read := agentResult[branvil.ReadPage](t)
+	view := func(url string) branvil.TicketView {
+		return decodeAgent[branvil.TicketView](t, read(a.Read(ctx, branvil.Tickets, url, nil, "")).Items[0])
+	}
+	patch(parent, []string{blocker}, nil)
+	p, b, c := view(parent), view(blocker), view(child)
+	if len(p.Children) != 1 || p.Children[0].URL != child || len(b.Blocks) != 1 || b.Blocks[0].URL != child ||
+		c.Parent == nil || c.Parent.URL != parent || len(c.BlockedBy) != 1 || c.BlockedBy[0].URL != blocker {
+		t.Fatalf("child links not read in both directions: %+v %+v %+v", p, b, c)
+	}
+	patch("", nil, []string{blocker})
+	p, b, c = view(parent), view(blocker), view(child)
+	if len(p.Children) != 0 || len(b.Blocks) != 0 || c.Parent != nil || len(c.BlockedBy) != 0 {
+		t.Fatalf("cleared parent and blocker still present: %+v %+v %+v", p, b, c)
+	}
+}
+
+func TestAgentTrackerSearchExcludesPullTitleMatch(t *testing.T) {
+	t.Parallel()
+	w, a, _ := agentFixture(t)
+	ctx := t.Context()
+	const title = "Contractneedle-PR-only-match"
+	w.PushChange("ticket-search-decoy", "feature.txt", "feature\n")
+	p := agentResult[branvil.AgentPullCreated](t)(a.CreatePull(ctx, agentRepo, branvil.NewPull{Head: "ticket-search-decoy", Title: title}))
+	if p.Target.Title != title {
+		t.Fatalf("decoy PR title %q", p.Target.Title)
+	}
+	page := agentResult[branvil.ReadPage](t)(a.Read(ctx, branvil.TrackerTickets, agentRepo, jsontext.Value(`{"text":"Contractneedle-PR-only-match","state":"all"}`), ""))
+	if len(page.Items) != 0 {
+		t.Fatalf("PR title matched a ticket search: %+v", page)
 	}
 }

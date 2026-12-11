@@ -103,6 +103,42 @@ func agentReadConditions(resource Resource, parameters jsontext.Value, cursor st
 	return c, nil
 }
 
+// operation names the Branvil call used in service refusals.
+func (q readConditions) operation(resource Resource) string {
+	switch resource {
+	case TrackerTickets:
+		if q.lane != "" {
+			return "list_tickets"
+		}
+		return "tickets_list_tickets"
+	case DependencyAlerts:
+		if q.id != "" {
+			return "upstream_dependency_alert"
+		}
+		return "upstream_dependency_alerts"
+	case Tickets:
+		return "tickets_get_ticket"
+	case TicketComments:
+		return "tickets_list_comments"
+	case TicketAttachments:
+		return "attachments_of_ticket"
+	case TicketPullRequests:
+		return "tickets_ticket_pulls"
+	case PullRequests:
+		return "pulls_get"
+	case PullRequestComments:
+		return "pulls_list_comments"
+	case PullRequestReviews:
+		return "pulls_list_reviews"
+	case PullRequestThreads:
+		return "pulls_list_threads"
+	case PullRequestFiles:
+		return "pulls_files"
+	default:
+		return ""
+	}
+}
+
 func (a *Agent) page(c *caller, binding string, limit int, cursor string) (*pageReq, error) {
 	return newPageReq(a.app.cursorKey, "agent:"+c.name()+":"+binding, limit, true, cursor)
 }
@@ -163,7 +199,7 @@ func (a *Agent) Read(ctx context.Context, resource Resource, subject string, par
 	if resource == TicketPullRequests && !strings.HasPrefix(subject, a.app.BaseURL+"/") {
 		return ReadPage{}, agentDiagnostic(base.ServiceUnsupported, "foreign_ticket", "url", subject)
 	}
-	return agentCall(ctx, a, "read", func(c *caller) (ReadPage, error) {
+	return agentCall(ctx, a, q.operation(resource), func(c *caller) (ReadPage, error) {
 		binding, err := json.Marshal([]string{string(resource), subject, q.text, q.state, q.label, q.lane, strconv.Itoa(q.limit)})
 		if err != nil {
 			return ReadPage{}, base.ErrServiceInvalidParameters

@@ -185,9 +185,8 @@ func pullWork(p *PullView, activity *Activity, me string, limit uint32, latest *
 			lifted = lifted || agentFold(r.Author) != me && after(r.SubmittedAt)
 		}
 		for _, thread := range activity.Threads {
-			if n := len(thread.Comments); n > 0 {
-				last := thread.Comments[n-1]
-				lifted = lifted || agentFold(last.Author) != me && after(last.CreatedAt)
+			for _, c := range thread.Comments {
+				lifted = lifted || agentFold(c.Author) != me && after(c.CreatedAt)
 			}
 		}
 		if !lifted {
