@@ -5,18 +5,20 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io"
 	"log/slog"
 	"maps"
 	"net/http"
-	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/store"
@@ -82,7 +84,7 @@ func (r *request) get(name string) *string {
 func (r *request) page(collection string) (*pageReq, error) {
 	limit, hasLimit := 0, false
 	if l := r.get("limit"); l != nil {
-		n, err := strconv.ParseUint(*l, 10, 64)
+		n, err := parseDecimal(*l)
 		if err != nil {
 			return nil, errInvalid("limit must be a number.")
 		}
@@ -111,10 +113,16 @@ func (r *request) paged(name string, values ...string) (*pageReq, error) {
 	return r.page(name)
 }
 
+// parseDecimal reads a decimal number as Rust's FromStr does, which allows
+// one leading "+".
+func parseDecimal(text string) (uint64, error) {
+	return strconv.ParseUint(strings.TrimPrefix(text, "+"), 10, 64)
+}
+
 // pullNumber is the pull request number of the path.
 func (r *request) pullNumber() (uint64, error) {
 	text := r.path("number")
-	n, err := strconv.ParseUint(text, 10, 64)
+	n, err := parseDecimal(text)
 	if err != nil || n < 1 {
 		return 0, errNotFound("No pull request numbered %s.", text)
 	}
@@ -135,10 +143,28 @@ func decode[T any](r *request) (T, error) {
 	if len(body) == 0 {
 		body = []byte("{}")
 	}
+	if tooDeep(body) {
+		return v, errInvalid("Invalid JSON body: recursion limit exceeded.")
+	}
 	if err := base.DecodeJSON(body, &v, json.RejectUnknownMembers(true)); err != nil {
 		return v, errInvalid("Invalid JSON body: %v", err)
 	}
 	return v, nil
+}
+
+// jsonDepthLimit is serde_json's recursion limit: a value nested this deep
+// is refused.
+const jsonDepthLimit = 128
+
+// tooDeep is whether body nests jsonDepthLimit deep.
+func tooDeep(body []byte) bool {
+	dec := jsontext.NewDecoder(bytes.NewReader(body))
+	for dec.StackDepth() < jsonDepthLimit {
+		if _, err := dec.ReadToken(); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // bytesUpTo reads a raw body of at most limit bytes and one more, which is
@@ -219,18 +245,55 @@ type Route struct {
 	handle       func(*request, http.ResponseWriter)
 }
 
+// formValues reads a query string as form_urlencoded does: a "+" is a
+// space, a malformed percent escape stays as it is, the bytes are read as
+// lossy UTF-8, and a repeated name keeps its last value.
+func formValues(raw string) map[string]string {
+	values := map[string]string{}
+	for pair := range strings.SplitSeq(raw, "&") {
+		if pair != "" {
+			name, value, _ := strings.Cut(pair, "=")
+			values[formDecode(name)] = formDecode(value)
+		}
+	}
+	return values
+}
+
+func formDecode(s string) string {
+	b := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '+':
+			b = append(b, ' ')
+		case s[i] == '%' && i+2 < len(s) && isHex(s[i+1]) && isHex(s[i+2]):
+			v, _ := strconv.ParseUint(s[i+1:i+3], 16, 8)
+			b, i = append(b, byte(v)), i+2
+		default:
+			b = append(b, s[i])
+		}
+	}
+	return base.UTF8Lossy(b)
+}
+
+func isHex(c byte) bool {
+	return strings.IndexByte("0123456789abcdefABCDEF", c) >= 0
+}
+
+// pathNames finds the names of a route path's values.
+var pathNames = regexp.MustCompile(`\{([a-z]+)\}`)
+
 // handler authenticates a route's caller and runs it.
 func (a *App) handler(route Route) http.Handler {
+	names := pathNames.FindAllStringSubmatch(route.Path, -1)
 	return http.HandlerFunc(func(w http.ResponseWriter, hr *http.Request) {
-		values, err := url.ParseQuery(hr.URL.RawQuery)
-		if err != nil {
-			writeError(w, errInvalid("Invalid query string."))
-			return
+		for _, name := range names {
+			if !utf8.ValidString(hr.PathValue(name[1])) {
+				writeError(w, errNotFound("No such path (Invalid URL: Invalid UTF-8 in `%s`).", name[1]))
+				return
+			}
 		}
-		r := &request{Request: hr, app: a, query: map[string]string{}}
-		for k, v := range values {
-			r.query[k] = v[len(v)-1]
-		}
+		r := &request{Request: hr, app: a, query: formValues(hr.URL.RawQuery)}
+		var err error
 		if route.Auth == loopbackauth.MemberSession || route.Auth == loopbackauth.OwnerSession {
 			r.caller, _ = hr.Context().Value(callerKey{}).(*caller)
 			if r.caller == nil {
@@ -733,7 +796,7 @@ func (a *App) replayIdempotent(next http.Handler) http.Handler {
 			writeError(w, errTooLarge("The request body is too large."))
 			return
 		}
-		hashed := sha256.Sum256(append(append([]byte(req.URL.EscapedPath()), 0), body...))
+		hashed := sha256.Sum256(append(append([]byte(strings.TrimPrefix(req.URL.EscapedPath(), APIPrefix)), 0), body...))
 		bodyHash := hex.EncodeToString(hashed[:])
 		member := fold(c.name())
 		recordKey := store.Key{}.S(member).S(k)

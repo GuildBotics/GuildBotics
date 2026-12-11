@@ -262,7 +262,9 @@ func checkTitle(title string) error {
 	return checkText("title", title, maxTitle)
 }
 
-// normalMeta checks a comment's meta and gives it as serde_json writes it.
+// normalMeta checks a comment's meta and gives it as serde_json writes it
+// in the hub, where its preserve_order feature keeps the members in their
+// order.
 func normalMeta(meta *jsontext.Value) (*jsontext.Value, error) {
 	if meta == nil || meta.Kind() == 'n' {
 		return nil, nil
@@ -270,19 +272,57 @@ func normalMeta(meta *jsontext.Value) (*jsontext.Value, error) {
 	if meta.Kind() != '{' {
 		return nil, errInvalid("meta must be a JSON object.")
 	}
-	tree, err := base.ParseJSON(*meta)
+	text, err := orderedJSON(jsontext.NewDecoder(bytes.NewReader(*meta)))
 	if err != nil {
 		return nil, errInvalid("meta must be a JSON object.")
-	}
-	text, err := base.CompactJSON(tree)
-	if err != nil {
-		return nil, errInternal(err)
 	}
 	if len(text) > maxMeta {
 		return nil, errTooLarge("meta is larger than 4 KiB.")
 	}
 	v := jsontext.Value(text)
 	return &v, nil
+}
+
+// orderedJSON writes the next value as serde_json with preserve_order does:
+// members keep their order.
+func orderedJSON(dec *jsontext.Decoder) ([]byte, error) {
+	kind := dec.PeekKind()
+	if kind != '{' && kind != '[' {
+		raw, err := dec.ReadValue()
+		if err != nil {
+			return nil, err
+		}
+		tree, err := base.ParseJSON(raw)
+		if err != nil {
+			return nil, err
+		}
+		text, err := base.CompactJSON(tree)
+		return []byte(text), err
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, err
+	}
+	text := []byte{byte(kind)}
+	for dec.PeekKind() != '}' && dec.PeekKind() != ']' {
+		if len(text) > 1 {
+			text = append(text, ',')
+		}
+		if kind == '{' {
+			name, err := dec.ReadToken()
+			if err != nil {
+				return nil, err
+			}
+			key, _ := base.CompactJSON(name.String())
+			text = append(append(text, key...), ':')
+		}
+		value, err := orderedJSON(dec)
+		if err != nil {
+			return nil, err
+		}
+		text = append(text, value...)
+	}
+	end, err := dec.ReadToken()
+	return append(text, byte(end.Kind())), err
 }
 
 var reactions = []string{"ack", "agree", "celebrate", "support"}
