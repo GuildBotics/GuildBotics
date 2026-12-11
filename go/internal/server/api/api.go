@@ -59,6 +59,7 @@ type Options struct {
 	AttemptLimit    int
 	MemberTimeout   time.Duration
 	MemberLocalTime func() *time.Location
+	ChatTransport   http.RoundTripper
 }
 
 // Selected is the workspace the server opened, if any, replaced whole when
@@ -81,6 +82,7 @@ type API struct {
 	toolLogin              *toollogin.Service
 	memberTimeout          time.Duration
 	memberLocalTime        func() *time.Location
+	chatTransport          http.RoundTripper
 	attemptLimit           int
 	scheduler              *scheduler.Service
 	usageMu                sync.Mutex
@@ -114,6 +116,7 @@ func New(opts Options) *API {
 		memberTimeout:   opts.MemberTimeout,
 		attemptLimit:    opts.AttemptLimit,
 		memberLocalTime: opts.MemberLocalTime,
+		chatTransport:   opts.ChatTransport,
 		usage:           make(map[string]*usageProbe),
 		probeSlots:      make(chan struct{}, 2),
 		log:             opts.Logger,

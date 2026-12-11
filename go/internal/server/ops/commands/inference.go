@@ -57,9 +57,13 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 	var session environment.Session
 	if r.MemberHandler != nil {
 		session.Processes = environment.NewGuestProcesses()
+		var subject *wire.ChatSubject
+		if c.Invocation != nil && c.Invocation.Work != nil {
+			subject = (*wire.ChatSubject)(c.Invocation.Work.Chat)
+		}
 		t.broker = host.NewNativeBroker(ctx, host.Invocation{
 			PersonID: c.PersonID, RunID: c.RunID, TraceID: c.TraceID, WorkKind: c.WorkKind, WorkIdentity: c.WorkIdentity,
-			Cwd: c.Cwd, Access: c.Access, Repair: s.repair,
+			Cwd: c.Cwd, Access: c.Access, Repair: s.repair, ChatSubject: subject,
 		}, r.MemberHandler(c.Workspace, session.Processes), nil)
 	}
 	var gateways []*host.Gateway
