@@ -384,7 +384,7 @@ export GUILDBOTICS_BLACKBOX_GO_MEMBER=1
 export GUILDBOTICS_BLACKBOX_SERVER="$build/browser-test-server"
 export GUILDBOTICS_BLACKBOX_MEMBER_CLI="$build/browser-test-server"
 export GUILDBOTICS_BLACKBOX_CLI="$build/guildbotics"
-uv run --no-sync python -m pytest --noconftest -p tests.blackbox.conftest tests/blackbox/test_member.py tests/blackbox/test_current_git.py tests/blackbox/test_code_host.py tests/blackbox/test_harness.py::test_product_member_cli_accepts_server_from_the_same_commit
+uv run --no-sync python -m pytest --noconftest -p tests.blackbox.conftest tests/blackbox/test_member.py tests/blackbox/test_current_git.py tests/blackbox/test_code_host.py tests/blackbox/test_harness.py::test_product_member_cli_accepts_server_from_the_same_commit tests/blackbox/test_harness.py::test_server_round_trips_secrets_in_its_isolated_vault
 ''']
 timeout_secs = 1800
 cache = { paths = [".ci/go", ".ci/uv"], key_files = ["go.sum", "uv.lock"] }

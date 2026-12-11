@@ -202,6 +202,7 @@ func (s *Server) Serve() (*Held, error) {
 	}
 	served := make(chan error, 1)
 	go func() { served <- network.Serve(s.listener) }()
+	s.api.StartSystemSession()
 	startup, abortStartup := s.prepare()
 	if startup == nil {
 		s.api.StartService(context.Background())
@@ -256,6 +257,7 @@ func (s *Server) Serve() (*Held, error) {
 	s.api.StopService(false, shutdown.Interrupting())
 	work.Close()
 	work.Wait()
+	s.api.FinishSystemSession()
 	if s.opts.Commands != nil && s.opts.Commands.Drain != nil {
 		s.opts.Commands.Drain(context.Background())
 	}

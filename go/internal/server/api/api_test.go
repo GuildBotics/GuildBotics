@@ -246,9 +246,9 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
 	routes, _ := f.API.Routes()
 	for _, route := range routes {
-		// Local CLI and scheduler routes were added after the golden was captured.
+		// Local CLI, scheduler and provider setup routes were added after the golden was captured.
 		if route.Method == "GET" && (route.Path == "/member/redaction-keys" || route.Path == "/service/member-ticket-load") ||
-			route.Method == "POST" && route.Path == "/git-credentials" {
+			route.Method == "POST" && (route.Path == "/git-credentials" || strings.HasPrefix(route.Path, "/config/providers/")) {
 			continue
 		}
 		found := slices.ContainsFunc(frozen, func(e [2]string) bool {
@@ -276,6 +276,23 @@ func TestEveryMutatingRouteIsClassifiedForAStoppingServer(t *testing.T) {
 		"POST /member/plan":                                     "validates and describes arguments without writing",
 		"POST /git-credentials":                                 "rotates a code host token without writing shared configuration",
 		"POST /local-api/proof":                                 "computes a proof without writing",
+		"POST /config/init":                                     "writes the project and registers its workspace",
+		"PUT /config/project":                                   "writes the project configuration",
+		"PUT /config/project/default-person":                    "writes the project's default member",
+		"POST /config/members":                                  "writes the identity and participation",
+		"PUT /config/members/{name}":                            "writes the identity and participation",
+		"DELETE /config/members/{name}":                         "removes workspace participation",
+		"POST /config/members/{name}/avatar":                    "writes the identity's picture",
+		"POST /config/members/{name}/avatar/{provider}":         "imports the identity's picture",
+		"DELETE /identities/{name}":                             "removes a shared identity",
+		"DELETE /device/workspaces":                             "updates the device-local workspace registry",
+		"PUT /transcripts/settings":                             "writes transcript settings",
+		"PATCH /service/settings":                               "writes device-local service settings",
+		"POST /config/providers/branvil/workspaces":             "lists code host workspaces",
+		"POST /config/providers/branvil/workspaces/create":      "creates a code host namespace",
+		"POST /config/providers/branvil/git_config":             "returns Git configuration",
+		"POST /config/providers/slack/app-registrations":        "builds a manifest link",
+		"POST /config/providers/slack/verify-tokens":            "checks Slack setup",
 		"PUT /config/intelligences":                             "writes shared and local settings synchronously",
 		"POST /intelligences/decisions/credential":              "writes the workspace secret synchronously",
 		"POST /intelligences/agent-environment/ci-images":       "loads an image archive into Branvil's runner, without config writes",

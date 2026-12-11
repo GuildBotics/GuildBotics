@@ -122,6 +122,11 @@ func (a *API) StartService(ctx context.Context) {
 	if a.Selected().Workspace == "" || a.Shutdown.Stopping() {
 		return
 	}
+	release, ok := a.Admit()
+	if !ok {
+		return
+	}
+	defer release()
 	settings, err := scheduler.ReadSettings(a.Selected().Workspace)
 	if err == nil && settings.StartWithServer {
 		err = a.scheduler.Start(ctx, a.schedulerOptions())
