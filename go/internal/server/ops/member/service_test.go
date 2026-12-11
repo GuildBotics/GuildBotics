@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -140,13 +141,35 @@ func TestTicketCommandsUseApprovalAndRecordOnlySuccessfulWrites(t *testing.T) {
 		args = append(args, "--person", "alex", "--format", "json", "--content-stdin")
 		return broker.Execute(t.Context(), host.MemberRequest{Arguments: args, Stdin: body, TurnGrant: grant})
 	}
-	without := call("Waiting", "task", "complete", "--status", "asking")
-	if without.ExitCode != 1 || !strings.Contains(without.Stderr, base.T("en", "capabilities.task_runs.comment_required", "run_id", inv.RunID, "status", "asking")) {
-		t.Fatalf("%#v", without)
+	for _, status := range []string{"asking", "blocked"} {
+		without := call("Waiting", "task", "complete", "--status", status)
+		if without.ExitCode != 1 || without.Stdout != "" || !strings.Contains(without.Stderr, base.T("en", "capabilities.task_runs.comment_required", "run_id", inv.RunID, "status", status)) {
+			t.Fatalf("%s without a comment: %#v", status, without)
+		}
 	}
 	comment := call("Could you check?", "ticket", "comment", "--url", url)
 	if comment.ExitCode != 0 {
 		t.Fatal(comment.Stderr)
+	}
+	foreign := inv
+	foreign.PersonID = "ben"
+	foreignBroker := host.NewNativeBroker(t.Context(), foreign, func(ctx context.Context, args []string, body string, inv host.Invocation) host.MemberResult {
+		return s.Guest(ctx, args, body, inv, nil)
+	}, nil)
+	t.Cleanup(foreignBroker.Settle)
+	wrongMember := foreignBroker.Execute(t.Context(), host.MemberRequest{
+		Arguments: []string{"task", "complete", "--status", "blocked", "--person", "ben", "--format", "json", "--content-stdin"},
+		Stdin:     "Waiting", TurnGrant: foreignBroker.Activate(),
+	})
+	if wrongMember.ExitCode != 1 || wrongMember.Stdout != "" || !strings.Contains(wrongMember.Stderr, base.T("en", "capabilities.task_runs.identity_changed")) {
+		t.Fatalf("completion by another member: %#v", wrongMember)
+	}
+	open, err := observability.OpenRunStore(s.Workspace).Read(inv.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if open == nil || open.MemberID != inv.PersonID || open.Result != nil || open.FinishedAt != nil || open.SafeSummary != "" || len(open.ProviderEvidence) != 1 {
+		t.Fatalf("run after the refused completion: %#v", open)
 	}
 	completed := call("Waiting", "task", "complete", "--status", "asking", "--waiting-for", "casey")
 	value := memberObject(t, completed.ExitCode, completed.Stdout, completed.Stderr)
@@ -242,6 +265,15 @@ func TestTicketCompletionAndCheckWaitSeeTheirLinkedPullRequest(t *testing.T) {
 	}
 	ticket := responseObject(t, ownerMember(t, s, "body", "ticket", "create", "--tracker", branviltest.Repo, "--title", "New", "--human-approved"))
 	url := ticket["url"].(string)
+	// The ticket's default first page consists entirely of closed PRs.
+	const firstPageSize = 30
+	world.PushChange("closed", "closed.txt", "closed")
+	for range firstPageSize {
+		pull := responseObject(t, ownerMember(t, s, "body", "pr", "create", "--repo", branviltest.Repo, "--head", "closed", "--title", "Closed", "--issue-url", url))
+		world.Want(http.StatusOK, "POST", world.PullPath(uint64(pull["number"].(float64)))+"/close", world.Owner, nil)
+	}
+	world.PushChange("unrelated", "unrelated.txt", "unrelated")
+	responseObject(t, ownerMember(t, s, "body", "pr", "create", "--repo", branviltest.Repo, "--head", "unrelated", "--title", "Unrelated"))
 	runner := branviltest.NewRunner(world, "member-fixture")
 	world.Land("setup", []branviltest.File{{Path: ".guildbotics-ci.toml", Content: branviltest.RequiredPipeline("unit")}}, runner)
 	sha := world.PushChange("feature", "change.txt", "change")
@@ -253,7 +285,19 @@ func TestTicketCompletionAndCheckWaitSeeTheirLinkedPullRequest(t *testing.T) {
 		}
 		return s.Execute(t.Context(), protocol.MemberRequest{Arguments: args, Stdin: body}, false, nil, &inv).Result
 	}
+	command := host.Invocation{PersonID: "alex", RunID: "command-run", WorkKind: "command", WorkIdentity: "fixture"}
+	wrongKind := s.Execute(t.Context(), protocol.MemberRequest{
+		Arguments: []string{"task", "complete", "--status", "done", "--work-remains", "--person", "alex", "--format", "json", "--content-stdin"},
+		Stdin:     "Part one",
+	}, false, nil, &command).Result
+	if wrongKind.ExitCode != 1 || !strings.Contains(wrongKind.Stderr, base.T("en", "capabilities.task_runs.work_remains_status")) {
+		t.Fatalf("work remains in a command run: %#v", wrongKind)
+	}
 	responseObject(t, call("Progress", "ticket", "comment", "--url", url))
+	wrongStatus := call("Part one", "task", "complete", "--status", "asking", "--work-remains")
+	if wrongStatus.ExitCode != 1 || !strings.Contains(wrongStatus.Stderr, base.T("en", "capabilities.task_runs.work_remains_status")) {
+		t.Fatalf("work remains with asking status: %#v", wrongStatus)
+	}
 	noOpen := call("Part one", "task", "complete", "--status", "done", "--work-remains")
 	if noOpen.ExitCode != 1 || !strings.Contains(noOpen.Stderr, base.T("en", "capabilities.task_runs.work_remains_open_pr")) {
 		t.Fatalf("%#v", noOpen)
@@ -280,10 +324,27 @@ func TestTicketCompletionAndCheckWaitSeeTheirLinkedPullRequest(t *testing.T) {
 		t.Fatal(read)
 	}
 	runner.Drain("success")
+	first := responseObject(t, ownerMember(t, s, "", "ticket", "read", "--resource", "ticket_pull_requests", "--subject", url))
+	items := first["items"].([]any)
+	cursor, _ := first["continuation"].(string)
+	if len(items) != firstPageSize || cursor == "" {
+		t.Fatalf("first linked PR page: %d items, continuation present: %v", len(items), cursor != "")
+	}
+	for _, item := range items {
+		if asObject(item)["state"] != "closed" {
+			t.Fatalf("first page contains a nonclosed PR: %v", item)
+		}
+	}
+	second := responseObject(t, ownerMember(t, s, "", "ticket", "read", "--resource", "ticket_pull_requests", "--subject", url, "--continuation", cursor))
+	last := second["items"].([]any)
+	if len(last) != 1 || asObject(last[0])["url"] != pr["url"] || asObject(last[0])["state"] != "open" || second["continuation"] != nil {
+		t.Fatalf("second linked PR page: %v", second)
+	}
 	inv.RunID = "next-run"
 	responseObject(t, call("Part one", "ticket", "comment", "--url", url))
 	partial := responseObject(t, call("Part one", "task", "complete", "--status", "done", "--work-remains"))
-	if partial["status"] != "done" {
+	readiness := partial["pr_readiness"].([]any)
+	if partial["status"] != "done" || len(readiness) != 1 || asObject(readiness[0])["url"] != pr["url"] {
 		t.Fatal(partial)
 	}
 	record, err := observability.OpenRunStore(s.Workspace).Read(inv.RunID)
@@ -298,10 +359,19 @@ func TestTicketCompletionAndCheckWaitSeeTheirLinkedPullRequest(t *testing.T) {
 
 func TestChatUpdatesDeliverSortedInputBeforeWritesWithoutConsumingIt(t *testing.T) {
 	s := memberFixture(t, false)
+	s.Keychain = &memoryKey{}
+	const summaryMarker = "secret-sentinel"
 	now := s.Now()
 	subject := &wire.ChatSubject{Service: "local", ChannelID: "general", ThreadID: "thread", EventID: "original", SelfUserID: "local-alex"}
 	inv := host.Invocation{PersonID: "alex", RunID: "chat-run", WorkKind: "chat", ChatSubject: subject}
 	writes := base.NewSharedWrites(s.IdentityRoot, s.Workspace)
+	secrets, err := config.NewSecretStore(writes, config.WorkspaceScope, config.DeviceKey{MachineRoot: filepath.Dir(s.Data), Keychain: s.Keychain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := secrets.Set("TEST_SENTINEL", summaryMarker); err != nil {
+		t.Fatal(err)
+	}
 	if err := writes.Transaction(func(w *base.Writer) error {
 		record := observability.RunRecord{RunID: inv.RunID, WorkKind: inv.WorkKind, MemberID: inv.PersonID,
 			StartedAt: base.FormatRFC3339(now), ExecutionMode: observability.Autonomous, Status: observability.Running, DeviceID: "test-device"}
@@ -341,8 +411,9 @@ func TestChatUpdatesDeliverSortedInputBeforeWritesWithoutConsumingIt(t *testing.
 		t.Fatalf("%#v", refused)
 	}
 	posted := responseObject(t, call("after checking", "chat", "post", "--channel-id", "general"))
-	for range 2 {
-		responseObject(t, call("", "chat", "reaction", "add", "--channel-id", "general", "--message-id", posted["message_id"].(string), "--reaction", "ack"))
+	secondPost := responseObject(t, call("another message", "chat", "post", "--channel-id", "general"))
+	for _, id := range []any{posted["message_id"], posted["message_id"], secondPost["message_id"]} {
+		responseObject(t, call("", "chat", "reaction", "add", "--channel-id", "general", "--message-id", id.(string), "--reaction", "ack"))
 	}
 	record, err := observability.OpenRunStore(s.Workspace).Read(inv.RunID)
 	if err != nil {
@@ -354,12 +425,20 @@ func TestChatUpdatesDeliverSortedInputBeforeWritesWithoutConsumingIt(t *testing.
 			reactions++
 		}
 	}
-	if reactions != 1 {
-		t.Fatal("repeated reaction made duplicate evidence")
+	if reactions != 2 {
+		t.Fatalf("got %d reaction receipts for two distinct messages", reactions)
 	}
-	done := responseObject(t, call("Done", "chat", "complete", "--status", "done"))
-	if done["status"] != "done" || done["subject_type"] != "chat" {
-		t.Fatal(done)
+	done := call("Done "+summaryMarker, "chat", "complete", "--status", "done")
+	completed, err := observability.OpenRunStore(s.Workspace).Read(inv.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if completed == nil || completed.SafeSummary != "Done ***" {
+		t.Fatal("the run's stored summary does not contain the expected redaction")
+	}
+	receipt := responseObject(t, done)
+	if receipt["status"] != "done" || receipt["subject_type"] != "chat" || receipt["summary"] != "Done ***" {
+		t.Fatal("unexpected completion receipt")
 	}
 }
 

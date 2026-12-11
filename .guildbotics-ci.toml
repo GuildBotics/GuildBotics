@@ -372,7 +372,7 @@ commands = ['''
 set -eu
 export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
 go test -race -count=1 ./go/... .
-export UV_CACHE_DIR=/work/.ci/uv UV_LOCKED=1
+export UV_CACHE_DIR=/work/.ci/uv UV_LOCKED=1 CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER=
 uv sync --extra test
 build="$(mktemp -d)"
 trap 'rm -rf "$build"' EXIT
