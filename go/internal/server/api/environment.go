@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/server/ops/commands"
+	env "guildbotics/go/internal/server/ops/environment"
 	"guildbotics/go/internal/server/ops/toollogin"
 )
 
@@ -21,16 +23,10 @@ func (a *API) environmentStatus(w http.ResponseWriter, r *http.Request) {
 		refuse(w, r, &commands.Refusal{Status: http.StatusInternalServerError, Code: "internal_error", Reason: err.Error()})
 		return
 	}
-	tools, err := toollogin.Catalog()
-	if err != nil {
-		fail(w, r, http.StatusInternalServerError, "internal_error", nil)
-		return
-	}
-	loans := a.toolLogin
-	for _, tool := range tools {
-		status.Tools = append(status.Tools, loans.Status(tool))
-	}
-	reply(w, http.StatusOK, status)
+	reply(w, http.StatusOK, struct {
+		env.Status
+		Tools []environmentTool `json:"tools"`
+	}{status, a.environmentTools(status.Members, language(r))})
 }
 
 // environmentImages answers the images the runtime holds for the picker
@@ -65,4 +61,57 @@ func (a *API) buildEnvironment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, map[string]any{"state": "building", "output": []string{}})
+}
+
+type environmentToolMember struct {
+	PersonID string `json:"person_id"`
+	Name     string `json:"name"`
+	Slot     string `json:"slot"`
+}
+
+type environmentTool struct {
+	toollogin.Status
+	Label            string                  `json:"label"`
+	ConfigReference  string                  `json:"config_reference"`
+	CredentialsSaved bool                    `json:"credentials_saved"`
+	Problem          string                  `json:"problem"`
+	UsageSupported   bool                    `json:"usage_supported"`
+	UsageCheck       any                     `json:"usage_check"`
+	Members          []environmentToolMember `json:"members"`
+}
+
+func (a *API) environmentTools(members []env.Member, lang string) []environmentTool {
+	result := []environmentTool{}
+	if a.toolLogin == nil {
+		return result
+	}
+	tools, _ := toollogin.Catalog()
+	for _, tool := range tools {
+		status := a.toolLogin.Status(tool)
+		row := environmentTool{Status: status, Label: tool.Label, ConfigReference: "cli_agents/" + tool.Name + "/default.yml",
+			CredentialsSaved: status.Saved, Problem: a.toolLogin.DisplayProblem(tool, status, lang),
+			UsageSupported: tool.Name == "codex" || tool.Name == "claude" || tool.Name == "grok",
+			Members:        []environmentToolMember{}}
+		if status.Saved {
+			probe := a.probe(tool.Name)
+			probe.mu.Lock()
+			check := probe.check
+			probe.mu.Unlock()
+			if check != nil {
+				row.UsageCheck = check
+			}
+			if row.Problem == "" && check["status"] == "failed" {
+				row.Problem = base.T(lang, "app_api.errors.cli_agent_usage_failed", "label", tool.Label)
+			}
+		}
+		for _, member := range members {
+			for _, slot := range member.Slots {
+				if slot.Tool == tool.Name {
+					row.Members = append(row.Members, environmentToolMember{member.PersonID, member.Name, slot.Slot})
+				}
+			}
+		}
+		result = append(result, row)
+	}
+	return result
 }

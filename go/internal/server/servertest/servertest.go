@@ -83,6 +83,8 @@ func (k *TestKeychain) Create(string) error {
 type Options struct {
 	// NoWorkspace selects no workspace.
 	NoWorkspace bool
+	// HubUpdateDir holds the fixture's updater records.
+	HubUpdateDir string
 	// UI is the build of the screens, "" for none.
 	UI string
 	// CodeHost embeds a code host whose Git hooks call HookPaths.
@@ -98,6 +100,10 @@ type Options struct {
 	// start. Package is the Python package the runs use.
 	Guest   environment.Guest
 	Package string
+	// NoEnvironmentStandIn lets workspace preflight report an unavailable runtime.
+	NoEnvironmentStandIn bool
+	// Inherited supplies the fixture server’s environment for configured keys.
+	Inherited func(string) (string, bool)
 	// HoldAwake keeps the machine awake while a command runs; nothing by
 	// default.
 	HoldAwake func() func()
@@ -159,7 +165,7 @@ func New(t *testing.T, opts Options) *Fixture {
 	}
 	f.API = api.New(api.Options{
 		Auth: f.Auth, Data: data, IdentityRoot: filepath.Join(root, "identity"), MachineName: MachineName, UI: opts.UI,
-		InstanceID: "instance", Keychain: f.Keys, Workspace: workspace,
+		InstanceID: "instance", HubUpdateDir: opts.HubUpdateDir, Keychain: f.Keys, Workspace: workspace,
 		CodeHost: opts.CodeHost, HookPaths: opts.HookPaths, Now: now, MemberTimeout: opts.MemberTimeout, ChatTransport: opts.ChatTransport,
 		ConfigWriteTimeout: opts.ConfigWriteTimeout,
 		Commands: &commands.Runner{
@@ -169,15 +175,15 @@ func New(t *testing.T, opts Options) *Fixture {
 				}
 				return opts.Guest, nil
 			},
-			HoldAwake: holdAwake,
-			Package:   opts.Package, Home: filepath.Join(root, "home"),
+			HoldAwake: holdAwake, Inherited: opts.Inherited,
+			Package: opts.Package, Home: filepath.Join(root, "home"),
 			HostLocale: func(context.Context) (string, string) { return HostLanguage, HostTimeZone },
 		},
 		// The runtime is the guest's stand-in, ready and holding the
 		// workspace's snapshot; it holds no image.
 		Environment: &opsenvironment.Service{
 			Data: data, IdentityRoot: filepath.Join(root, "identity"), Home: filepath.Join(root, "home"),
-			Package: opts.Package, StandIn: true,
+			Package: opts.Package, StandIn: !opts.NoEnvironmentStandIn,
 			Runtime: func(context.Context) (*vm.Runtime, error) { return nil, ErrNoRuntime },
 			Log:     slog.New(slog.DiscardHandler),
 		},

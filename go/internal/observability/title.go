@@ -67,7 +67,7 @@ func ResolveTraceTitle(records []any, attributes map[string]any, command, workfl
 	if value := firstNonEmpty(attr("memory.title"), payloadTitle, reference); value != "" {
 		return value
 	}
-	if provider := strings.TrimSpace(attr("chat.provider")); provider != "" {
+	if provider := strings.TrimSpace(attr("chat.provider")); provider != "" && chatTrigger != nil {
 		if label := chatTrigger(provider); label != "" {
 			return label
 		}

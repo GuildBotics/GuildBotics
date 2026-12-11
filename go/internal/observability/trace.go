@@ -193,6 +193,19 @@ func (t Trace) Event(eventType string, payload map[string]any) {
 	t.record(eventType, "", "", payload)
 }
 
+// DiagnosticTerminal records the outcome of a diagnostic scenario once it
+// returns, including when the request is cancelled before a result exists.
+func (t Trace) DiagnosticTerminal(ctx context.Context, result *map[string]any, cancelledMessage string) func() {
+	return func() {
+		if ctx.Err() != nil || *result == nil {
+			t.Event("command.failed", map[string]any{"command": "diagnostics", "error_type": "CancelledError",
+				"code": "command_cancelled", "message": cancelledMessage})
+			return
+		}
+		t.Event("diagnostics.completed", *result)
+	}
+}
+
 // ReviewLimit records the terminal fact even when conversion is interrupted.
 func (t Trace) ReviewLimit(payload map[string]any, convert func()) {
 	t.Event("review_limit.started", payload)

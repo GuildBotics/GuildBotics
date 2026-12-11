@@ -630,41 +630,49 @@ func (s Setup) SlackMembers() ([]SlackMember, error) {
 	}
 	members := make([]SlackMember, 0, len(rows))
 	for _, row := range rows {
-		id := row["person_id"].(string)
-		identity, err := s.checkedMemberFile(s.Repository.IdentityView(), memberPath(id, "identity"))
+		member, err := s.SlackMember(row["person_id"].(string))
 		if err != nil {
 			return nil, err
 		}
-		member, err := s.checkedMemberFile(s.Repository.View(), memberPath(id, "member"))
-		if err != nil {
-			return nil, err
-		}
-		if _, err := config.PersonSecretPrefix(s.Repository.IdentityRoot(), id); err != nil {
-			path, pathErr := s.Repository.IdentityView().Path(memberPath(id, "identity"))
-			if pathErr != nil {
-				return nil, pathErr
-			}
-			return nil, &config.FileError{Path: path, Err: err}
-		}
-		var channels []SlackSubscription
-		if values, ok := member["message_channels"].([]any); ok {
-			for _, value := range values {
-				item := mappingValue(value)
-				chat := mappingValue(item["chat"])
-				if chat["enabled"] == false {
-					continue
-				}
-				name := textAt(chat, "channel_name", textAt(item, "name", ""))
-				channelID := textAt(chat, "channel_id", textAt(mappingValue(item["channel_info"]), "channel_id", ""))
-				if name != "" || channelID != "" {
-					channels = append(channels, SlackSubscription{channelID, name})
-				}
-			}
-		}
-		members = append(members, SlackMember{ID: id, Human: identity["person_type"] == "human",
-			User: textAt(mappingValue(identity["account_info"]), "slack_user_id", ""), Channels: channels})
+		members = append(members, member)
 	}
 	return members, nil
+}
+
+// SlackMember reads the identity and enabled subscriptions of one member.
+func (s Setup) SlackMember(id string) (SlackMember, error) {
+	identity, err := s.checkedMemberFile(s.Repository.IdentityView(), memberPath(id, "identity"))
+	if err != nil {
+		return SlackMember{}, err
+	}
+	member, err := s.checkedMemberFile(s.Repository.View(), memberPath(id, "member"))
+	if err != nil {
+		return SlackMember{}, err
+	}
+	if _, err := config.PersonSecretPrefix(s.Repository.IdentityRoot(), id); err != nil {
+		path, pathErr := s.Repository.IdentityView().Path(memberPath(id, "identity"))
+		if pathErr != nil {
+			return SlackMember{}, pathErr
+		}
+		return SlackMember{}, &config.FileError{Path: path, Err: err}
+	}
+	var channels []SlackSubscription
+	if values, ok := member["message_channels"].([]any); ok {
+		for _, value := range values {
+			item := mappingValue(value)
+			chat := mappingValue(item["chat"])
+			if chat["enabled"] == false {
+				continue
+			}
+			name := textAt(chat, "channel_name", textAt(item, "name", ""))
+			channelID := textAt(chat, "channel_id", textAt(mappingValue(item["channel_info"]), "channel_id", ""))
+			if name != "" || channelID != "" {
+				channels = append(channels, SlackSubscription{channelID, name})
+			}
+		}
+	}
+	return SlackMember{ID: id, Human: identity["person_type"] == "human",
+		User: textAt(mappingValue(identity["account_info"]), "slack_user_id", ""), Channels: channels}, nil
 }
 
 func (s Setup) checkedMemberFile(view config.View, name string) (map[string]any, error) {

@@ -78,6 +78,9 @@ func serverStart(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	previousLog := slog.Default()
+	slog.SetDefault(s.Logger())
+	defer slog.SetDefault(previousLog)
 	go func() {
 		stopping, cancelling := false, false
 		for received := range signals {
@@ -120,7 +123,7 @@ func ServerOptions(language string) (server.Options, error) {
 	if root := base.SourceRoot(); root != "" {
 		ui = filepath.Join(root, "desktop", "dist")
 	}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug - 4}))
 	awakeProgram := awakeExecutable()
 	runtime := &microVMs{home: filepath.Join(data, "msb")}
 	home := base.UserHome(os.LookupEnv)
@@ -153,7 +156,8 @@ func ServerOptions(language string) (server.Options, error) {
 			Data: data, IdentityRoot: identity, Home: home, Package: base.PythonPackage(),
 			Runtime: runtime.open, Resolvers: deviceResolvers, Log: logger,
 		},
-		Logger: logger,
+		Logger:        logger,
+		DiagnosticLog: os.Getenv("GUILDBOTICS_LOG"),
 		MemberLocalTime: func() *time.Location {
 			name := environment.TimeZone(os.LookupEnv, environment.OSTimeZone)
 			if location, err := time.LoadLocation(name); err == nil {

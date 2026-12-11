@@ -2,7 +2,9 @@ package api
 
 import (
 	"guildbotics/go/internal/loopbackauth"
+	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/ops/toollogin"
 )
 
 // Routes are the API's registered routes and whether a stopping server
@@ -39,3 +41,11 @@ func (a *API) Watch(watch func(map[string]any)) { a.watch.Store(&watch) }
 
 // Refuse answers an error.
 var Refuse = refuse
+
+// DiagnosticRecords supplies the selected workspace's diagnostic recorder to tests.
+func (a *API) DiagnosticRecords() observability.Diagnostics {
+	return a.recorder.Diagnostics(a.Selected().Workspace)
+}
+
+// SetDiagnosticToolService installs the fake private runtime before a test's calls.
+func (a *API) SetDiagnosticToolService(service *toollogin.Service) { a.toolLogin = service }

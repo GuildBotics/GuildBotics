@@ -151,9 +151,11 @@ type ending struct {
 func TestEveryRootDeclaresItsTerminalEventAndUsesTheCancellationSafeBoundary(t *testing.T) {
 	// A root either runs a command, or hands its trace to a type that runs it.
 	declared := map[[2]string]ending{
-		{"go/internal/server/ops/commands/run.go", "Runner.start"}:               {"Started", "Started.runTraced", "command.finished"},
-		{"go/internal/server/ops/scheduler/worker.go", "member.reviewLimit"}:     {"ReviewLimit", "", "review_limit.finished"},
-		{"go/internal/server/ops/scheduler/worker.go", "member.selectionFailed"}: {"RunCommand", "", "command.finished"},
+		{"go/internal/server/api/diagnostic_scenario.go", "API.diagnosticScenario"}: {"DiagnosticTerminal", "", "diagnostics.completed"},
+		{"go/internal/server/api/verify.go", "API.verify"}:                          {"Event", "", "verify.completed"},
+		{"go/internal/server/ops/commands/run.go", "Runner.start"}:                  {"Started", "Started.runTraced", "command.finished"},
+		{"go/internal/server/ops/scheduler/worker.go", "member.reviewLimit"}:        {"ReviewLimit", "", "review_limit.finished"},
+		{"go/internal/server/ops/scheduler/worker.go", "member.selectionFailed"}:    {"RunCommand", "", "command.finished"},
 	}
 	const tree = ".."
 	fset := token.NewFileSet()

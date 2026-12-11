@@ -236,6 +236,9 @@ func (a *API) selectWorkspace(requested, lang string) switchResult {
 		return switchResult{err: err}
 	}
 	a.selection.Store(&Selected{Workspace: root})
+	a.setDiagnosticLevel(a.debugSettings(root))
+	a.pruneDiagnostics(root)
+	a.pruneDeviceArtifacts()
 	a.ensureCodeHostAgents(root)
 	a.StartSystemSession()
 	diagnostics := a.recorder.Diagnostics(root)
