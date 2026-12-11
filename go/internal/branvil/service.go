@@ -52,15 +52,18 @@ func Open(cfg *Config, vault Vault, baseURL, gitPath string) (*Service, error) {
 func prepare(cfg *Config, vault Vault, baseURL, gitPath string, s *store.Store) (*Service, error) {
 	err := s.Write(func(w *store.Writer) error {
 		members, err := store.PrefixAll[Member](&w.Reader, store.Members, nil)
+		if err != nil {
+			return err
+		}
 		for _, m := range members {
 			if m.Kind == MemberOwner {
-				return err
+				return revokeRunGitTokens(w)
 			}
 		}
-		if err == nil {
-			_, err = InsertMember(w, NewMember{Name: ownerName, Kind: MemberOwner})
+		if _, err := InsertMember(w, NewMember{Name: ownerName, Kind: MemberOwner}); err != nil {
+			return err
 		}
-		return err
+		return revokeRunGitTokens(w)
 	})
 	if err != nil {
 		return nil, err

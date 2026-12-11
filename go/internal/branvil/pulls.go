@@ -321,13 +321,14 @@ func resolveLinks(r *store.Reader, baseURL string, repo *Repo, links []LinkInput
 
 // NewPull is a pull request to open.
 type NewPull struct {
-	Head       string          `json:"head"`
-	Base       string          `json:"base,omitzero"`
-	Title      string          `json:"title"`
-	Body       string          `json:"body,omitzero"`
-	PublicText *PublicPullText `json:"public_text"`
-	Draft      bool            `json:"draft,omitzero"`
-	Tickets    []LinkInput     `json:"tickets,omitzero"`
+	Head              string          `json:"head"`
+	Base              string          `json:"base,omitzero"`
+	Title             string          `json:"title"`
+	Body              string          `json:"body,omitzero"`
+	PublicText        *PublicPullText `json:"public_text"`
+	Draft             bool            `json:"draft,omitzero"`
+	Tickets           []LinkInput     `json:"tickets,omitzero"`
+	requirePublicText bool
 }
 
 // PullCreated is an opened pull request, or the open one of the same head and
@@ -384,11 +385,15 @@ func (a *App) createPull(ctx context.Context, c *caller, repoPath string, input 
 			// The open (head, base) lookup and the insert share one write
 			// transaction, and the store has one writer: concurrent creates of
 			// the same head and base produce one pull request.
-			if _, err := writableByID(r, repo.ID); err != nil {
+			current, err := writableByID(r, repo.ID)
+			if err != nil {
 				return nil, err
 			}
 			if p, err := openPull(r, repo, input.Head, base); err != nil || p != nil {
 				return p, err
+			}
+			if input.requirePublicText && input.PublicText == nil && current.Upstream != nil {
+				return nil, errPublicTextMissing()
 			}
 			links, err := resolveLinks(r, a.BaseURL, repo, input.Tickets)
 			if err != nil {

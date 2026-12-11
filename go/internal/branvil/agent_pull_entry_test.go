@@ -1,0 +1,513 @@
+package branvil_test
+
+import (
+	"encoding/json/jsontext"
+	"errors"
+	"fmt"
+	"net/http"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/branviltest"
+)
+
+func TestAgentPullCoordinatesReviewReplyAndFeedback(t *testing.T) {
+	t.Parallel()
+	w, author, reviewer := agentFixture(t)
+	ctx := t.Context()
+	head := w.PushChange("feature", "README.md", "changed\nsecond line\n")
+	create := agentResult[branvil.AgentPullCreated](t)
+	opened := create(author.CreatePull(ctx, agentRepo, branvil.NewPull{Head: "feature", Title: "Change"}))
+	p := opened.View
+	if !opened.Created || p.Author != "rowan" || p.HeadSHA != head || p.Base != "main" || opened.Target.Label != "!1" {
+		t.Fatalf("created %+v, view %+v", opened, p)
+	}
+	if duplicate := create(author.CreatePull(ctx, agentRepo, branvil.NewPull{Head: "feature", Title: "Changed name"})); duplicate.Created || duplicate.View.URL != p.URL || duplicate.View.Title != "Change" {
+		t.Fatalf("create did not reuse the PR %+v", duplicate)
+	}
+	read := agentResult[branvil.ReadPage](t)
+	page := read(reviewer.Read(ctx, branvil.PullRequestFiles, p.URL, nil, ""))
+	file := decodeAgent[branvil.AgentFileChange](t, page.Items[0])
+	if file.Path != "README.md" || !file.PatchComplete || len(file.CommentableLines) != 3 {
+		t.Fatalf("file coordinates %+v", file)
+	}
+	left, right := file.CommentableLines[0], file.CommentableLines[2]
+	if left.Side != "LEFT" || left.LeftLine == nil || *left.LeftLine != 1 || left.RightLine != nil ||
+		right.Side != "RIGHT" || right.RightLine == nil || *right.RightLine != 2 || right.LeftLine != nil {
+		t.Fatalf("line coordinates %+v %+v", left, right)
+	}
+	_, err := author.Review(ctx, p.URL, branvil.NewReview{Commit: head, Verdict: "approve"})
+	requireAgentKey(t, err, "integrations.branvil.api.refused")
+	_, err = reviewer.Review(ctx, p.URL, branvil.NewReview{Commit: strings.Repeat("0", 40), Verdict: "approve"})
+	requireAgentKey(t, err, "integrations.branvil.api.head_moved")
+	approved := agentResult[branvil.Written[*branvil.ReviewSubmitted]](t)(reviewer.Review(ctx, p.URL,
+		branvil.NewReview{Commit: head, Verdict: "approve", Body: "looks good  "}))
+	thread := agentResult[branvil.Written[*branvil.ThreadCommentView]](t)(reviewer.ReviewComment(ctx, p.URL, branvil.NewInline{
+		Commit: head, Path: file.Path, Line: right.Line, Side: right.Side, Body: "Clarify this", StartLine: nil,
+	}))
+	comment := agentResult[branvil.Written[*branvil.CommentView]](t)(reviewer.CommentPull(ctx, p.URL, "One more question", nil))
+	status := statusReason(t, base.WorkflowStatusFields{Reason: base.ReasonNotice, PersonID: "mira"})
+	agentResult[branvil.Written[*branvil.CommentView]](t)(reviewer.CommentPull(ctx, p.URL, "internal status", &status))
+	reply := agentResult[branvil.Written[*branvil.ThreadCommentView]](t)(author.Reply(ctx, p.URL, thread.View.ID, "Addressed\n"))
+	if reply.View.ReplyToID == nil || *reply.View.ReplyToID != thread.View.ID || reply.View.Body != "Addressed" {
+		t.Fatalf("reply %+v", reply.View)
+	}
+	report := agentResult[*branvil.Readiness](t)(author.Readiness(ctx, p.URL, false, branvil.MaxAgentLogTail))
+	if report.Feedback.Reviews.Count != 1 || report.Feedback.Reviews.Latest.ID != approved.View.ID ||
+		report.Feedback.Comments.Count != 1 || report.Feedback.Comments.Latest.ID != comment.View.ID ||
+		report.Feedback.ThreadComments.Count != 1 || report.Feedback.ThreadComments.Latest.ID != thread.View.ID {
+		t.Fatalf("feedback %+v", report.Feedback)
+	}
+	wire := read(author.Read(ctx, branvil.PullRequestReadiness, p.URL, jsontext.Value(`{"failed_logs":true}`), ""))
+	flattened := decodeAgent[struct {
+		HeadSHA    string              `json:"head_sha"`
+		Feedback   branvil.Feedback    `json:"feedback"`
+		FailedLogs []branvil.FailedLog `json:"failed_logs"`
+	}](t, wire.Items[0])
+	if flattened.HeadSHA != head || !reflect.DeepEqual(flattened.Feedback, report.Feedback) || flattened.FailedLogs == nil || wire.Target.URL != p.URL {
+		t.Fatalf("wire readiness %s", wire.Items[0])
+	}
+	for _, id := range []string{approved.View.ID, comment.View.ID, thread.View.ID} {
+		result := agentResult[*branvil.ReactionAdded](t)(author.ReactPull(ctx, p.URL, id, base.ReactionAck))
+		if result.ID != id {
+			t.Fatalf("reaction target %+v", result)
+		}
+	}
+	updated := agentResult[*branvil.PullView](t)(author.PullView(ctx, p.URL))
+	if len(updated.Unanswered) != 0 {
+		t.Fatalf("author's reactions did not clear feedback: %v", updated.Unanswered)
+	}
+}
+
+func TestAgentPullPatrolLimitsNewHeadsAndRespectsDraftAndRequests(t *testing.T) {
+	t.Parallel()
+	w, a, b := agentFixture(t)
+	ctx := t.Context()
+	head := w.PushChange("feature", "feature.txt", "one")
+	p := agentResult[branvil.AgentPullCreated](t)(a.CreatePull(ctx, agentRepo, branvil.NewPull{Head: "feature", Title: "Feature"})).View
+	pullPath := w.PullPath(p.Number)
+	repo := w.OK(w.RepoPath(), w.Owner)
+	w.Want(200, "PATCH", w.RepoPath(), w.Owner, map[string]any{"revision": repo.N("revision"), "review_rounds": 1})
+	history := branvil.RunHistory{}
+	list := agentResult[[]branvil.Task](t)
+	if got := list(b.PullRequestCandidates(ctx, history)); len(got) != 0 {
+		t.Fatalf("unrelated reviewer candidates %+v", got)
+	}
+	// Requests are consumed by a submitted review. A later head then uses the configured limit.
+	w.Want(200, "PUT", pullPath+"/reviewers/mira", w.Rowan, nil)
+	if got := list(b.PullRequestCandidates(ctx, history)); len(got) != 1 || got[0].TriggerReason != "pull_request_review" {
+		t.Fatalf("requested reviewer candidates %+v", got)
+	}
+	agentResult[branvil.Written[*branvil.ReviewSubmitted]](t)(b.Review(ctx, p.URL,
+		branvil.NewReview{Commit: head, Verdict: "comment"}))
+	w.PushChange("feature", "feature.txt", "two")
+	got := list(b.PullRequestCandidates(ctx, history))
+	if len(got) != 1 || got[0].TriggerReason != "pull_request_review_limit" || *got[0].ReviewRounds != 1 {
+		t.Fatalf("limited reviewer candidates %+v", got)
+	}
+	before := agentResult[*branvil.PullView](t)(a.PullView(ctx, p.URL))
+	if before.Draft {
+		t.Fatal("listing review limit drafted the PR")
+	}
+	w.Want(200, "PUT", pullPath+"/reviewers/mira", w.Rowan, nil)
+	refresh := agentResult[*branvil.Task](t)
+	if got := refresh(b.RefreshPullRequest(ctx, p.URL, history)); got == nil || got.TriggerReason != "pull_request_review" {
+		t.Fatalf("renewed review request candidate %+v", got)
+	}
+
+	var outcomes [2]bool
+	var errs [2]error
+	var group sync.WaitGroup
+	for i := range outcomes {
+		group.Go(func() { outcomes[i], errs[i] = b.ConvertPullToDraft(ctx, p.URL) })
+	}
+	group.Wait()
+	if errs[0] != nil || errs[1] != nil || outcomes[0] == outcomes[1] {
+		t.Fatalf("concurrent draft transitions %v, %v", outcomes, errs)
+	}
+	if got := refresh(b.RefreshPullRequest(ctx, p.URL, history)); got != nil {
+		t.Fatalf("draft candidate %+v", got)
+	}
+}
+
+func TestAgentAwaitedChecksResumeAfterFailureOrNewHead(t *testing.T) {
+	t.Parallel()
+	w, a, reviewer := agentFixture(t)
+	ctx := t.Context()
+	r := branviltest.NewRunner(w, "agent-ci")
+	w.Land("pipeline", []branviltest.File{{Path: ".guildbotics-ci.toml", Content: branviltest.RequiredPipeline("check")}}, r)
+	head := w.PushChange("feature", "feature.txt", "one")
+	p := agentResult[branvil.AgentPullCreated](t)(a.CreatePull(ctx, agentRepo, branvil.NewPull{Head: "feature", Title: "Checked"})).View
+	wait := statusReason(t, base.WorkflowStatusFields{Reason: base.ReasonAwaitingChecks, PersonID: "rowan",
+		RunID: "id", Head: head, WorkKind: "ticket", WorkIdentity: "ticket-url"})
+	run := branvil.RecordedRun{URL: p.URL, Completed: true, States: []branvil.RecordedState{{URL: p.URL, Status: wait}}}
+	history := branvil.NewRunHistory([]branvil.RecordedRun{run})
+	refresh := agentResult[*branvil.Task](t)
+	claim := r.NextClaim()
+	if got := refresh(a.RefreshPullRequest(ctx, p.URL, history)); got != nil {
+		t.Fatalf("required checks still running %+v", got)
+	}
+	if got := refresh(reviewer.RefreshPullRequest(ctx, p.URL, history)); got != nil {
+		t.Fatalf("another member resumed author's work %+v", got)
+	}
+	finishOK(t, r, claim, "failure")
+	got := refresh(a.RefreshPullRequest(ctx, p.URL, history))
+	if got == nil || got.TriggerReason != "pull_request_checks" || got.Resumes == nil || got.Resumes.RunID != "id" ||
+		got.Resumes.WorkKind != "ticket" || got.Resumes.WorkIdentity != "ticket-url" {
+		t.Fatalf("failed checks wait result %+v", got)
+	}
+	readiness := agentResult[*branvil.Readiness](t)(a.Readiness(ctx, p.URL, true, 32))
+	if readiness.RequiredChecks() == nil || *readiness.RequiredChecks() != branvil.HeadChecksFailed ||
+		readiness.FailedLogs == nil || len(*readiness.FailedLogs) != 1 || (*readiness.FailedLogs)[0].Conclusion != "failure" ||
+		(*readiness.FailedLogs)[0].Evidence == nil || (*readiness.FailedLogs)[0].Evidence.SHA != head {
+		t.Fatalf("failure readiness %+v", readiness)
+	}
+	status := w.Checks(p.Number).S("required_checks")
+	if status != string(*readiness.RequiredChecks()) {
+		t.Fatalf("HTTP required checks %s versus agent %s", status, *readiness.RequiredChecks())
+	}
+	w.PushChange("feature", "feature.txt", "two")
+	got = refresh(a.RefreshPullRequest(ctx, p.URL, history))
+	if got == nil || got.TriggerReason != "pull_request_checks" {
+		t.Fatalf("new head did not resume %+v", got)
+	}
+	after := time.Now()
+	newHistory := branvil.NewRunHistory([]branvil.RecordedRun{run, {URL: p.URL, StartedAt: &after, Completed: true}})
+	if got := refresh(a.RefreshPullRequest(ctx, p.URL, newHistory)); got != nil {
+		t.Fatalf("later completed run did not consume wait %+v", got)
+	}
+	w.Want(http.StatusOK, "POST", w.PullPath(p.Number)+"/close", w.Rowan, nil)
+	if got := refresh(a.RefreshPullRequest(ctx, p.URL, history)); got != nil {
+		t.Fatalf("closed PR resumes work %+v", got)
+	}
+}
+
+func TestAgentUsesNearestCollectingDraftAndResumesWorkRemainingAfterMerge(t *testing.T) {
+	t.Parallel()
+	w, a, b := agentFixture(t)
+	ctx := t.Context()
+	ticket := agentResult[branvil.Written[*branvil.TicketView]](t)
+	parent := ticket(a.CreateTicket(ctx, agentRepo, branvil.NewTicket{Title: "Parent"})).View
+	child := ticket(a.CreateTicket(ctx, agentRepo, branvil.NewTicket{Title: "Child", Parent: &parent.URL,
+		Assignee: stringPtr("rowan"), Lane: stringPtr("in_progress")})).View
+	parentBranch := "ticket/" + parent.Key
+	w.PushChange(parentBranch, "parent.txt", "parent")
+	create := agentResult[branvil.AgentPullCreated](t)
+	collecting := create(a.CreatePull(ctx, agentRepo, branvil.NewPull{Head: parentBranch, Title: "Collect", Draft: true}))
+	if !collecting.View.Draft || collecting.View.Base != "main" {
+		t.Fatalf("collecting draft %+v", collecting.View)
+	}
+	baseBranch := agentResult[string](t)(a.TicketBase(ctx, agentRepo, child.Key))
+	if baseBranch != parentBranch {
+		t.Fatalf("child base %s, want %s", baseBranch, parentBranch)
+	}
+	w.PushChange("ticket/"+child.Key, "child.txt", "child")
+	p := create(a.CreatePull(ctx, agentRepo, branvil.NewPull{Head: "ticket/" + child.Key, Title: "Child",
+		Tickets: []branvil.LinkInput{{URL: child.URL}}})).View
+	if p.Base != parentBranch {
+		t.Fatalf("child created into %s, want %s", p.Base, parentBranch)
+	}
+	open := agentResult[[]string](t)(a.OpenPullRequests(ctx, agentRepo, p.Head))
+	if !slices.Equal(open, []string{p.URL}) {
+		t.Fatalf("open pulls %v", open)
+	}
+	links := agentResult[[]branvil.LinkView](t)(a.LinkedTickets(ctx, p.URL))
+	if len(links) != 1 || links[0].URL != child.URL || links[0].Closes {
+		t.Fatalf("links %v", links)
+	}
+	status := statusReason(t, base.WorkflowStatusFields{Reason: base.ReasonWorkRemaining,
+		PersonID: "rowan", WorkKind: "ticket", WorkIdentity: child.URL})
+	at := time.Now()
+	run := branvil.RecordedRun{URL: child.URL, StartedAt: &at, Completed: true,
+		States: []branvil.RecordedState{{URL: child.URL, Status: status}}}
+	history := branvil.NewRunHistory([]branvil.RecordedRun{run})
+	refresh := agentResult[*branvil.Task](t)
+	if got := refresh(a.RefreshTicket(ctx, child.URL, history)); got != nil {
+		t.Fatalf("open PR did not pause work remainder %+v", got)
+	}
+	w.Want(200, "POST", w.PullPath(p.Number)+"/close", w.Rowan, nil)
+	if got := refresh(a.RefreshTicket(ctx, child.URL, history)); got == nil || got.TriggerReason != "working_lane" {
+		t.Fatalf("closed PR did not resume remainder %+v", got)
+	}
+	agentResult[branvil.Written[*branvil.CommentView]](t)(b.CommentTicket(ctx, child.URL, "comment", nil))
+	if got := refresh(a.RefreshTicket(ctx, child.URL, history)); got == nil || got.TriggerReason != "issue_comment" {
+		t.Fatalf("comment did not take precedence %+v", got)
+	}
+	closed := agentResult[[]branvil.ClosedItem](t)(a.ClosedSince(ctx, at.Add(-time.Second), time.Now().Add(time.Second)))
+	if !slices.ContainsFunc(closed, func(item branvil.ClosedItem) bool { return item.URL == p.URL && item.Kind == "pull_request" }) {
+		t.Fatalf("closed items %+v", closed)
+	}
+}
+
+func TestAgentPullUpdateLinksAndInteractiveAuthorBoundary(t *testing.T) {
+	t.Parallel()
+	w, a, b := agentFixture(t)
+	ctx := t.Context()
+	ticket := agentResult[branvil.Written[*branvil.TicketView]](t)
+	parent := ticket(a.CreateTicket(ctx, agentRepo, branvil.NewTicket{Title: "Human work", Interactive: true})).View
+	child := ticket(a.CreateTicket(ctx, agentRepo, branvil.NewTicket{Title: "Child", Parent: &parent.URL})).View
+	head := w.PushChange("feature", "f", "f")
+	p := agentResult[branvil.AgentPullCreated](t)(a.CreatePull(ctx, agentRepo, branvil.NewPull{Head: "feature", Title: "Pull",
+		Tickets: []branvil.LinkInput{{URL: child.URL, Closes: true}}})).View
+	agentResult[branvil.Written[*branvil.ReviewSubmitted]](t)(b.Review(ctx, p.URL,
+		branvil.NewReview{Commit: head, Verdict: "comment", Body: "feedback"}))
+	history := branvil.RunHistory{}
+	refresh := agentResult[*branvil.Task](t)
+	if got := refresh(a.RefreshPullRequest(ctx, p.URL, history)); got != nil {
+		t.Fatalf("interactive author task %+v", got)
+	}
+	update := agentResult[branvil.Written[*branvil.PullView]](t)
+	body := "New body"
+	updated := update(a.UpdatePull(ctx, p.URL, branvil.AgentPullUpdate{Body: &body})).View
+	if len(updated.Tickets) != 1 || updated.Body != body {
+		t.Fatalf("body change removed links %+v", updated)
+	}
+	_, err := a.UpdatePull(ctx, p.URL, branvil.AgentPullUpdate{
+		Tickets: &[]branvil.LinkInput{{URL: "https://example.invalid/tickets/2", Closes: true}}})
+	failure := requireAgentKey(t, err, "integrations.branvil.api.closes_foreign")
+	if failure.Args()["repository"] != agentRepo || failure.Args()["url"] != "https://example.invalid/tickets/2" || !failure.IsUnsupported() {
+		t.Fatalf("closing failure context %v", failure.Args())
+	}
+	update(a.UpdatePull(ctx, p.URL, branvil.AgentPullUpdate{Tickets: &[]branvil.LinkInput{}}))
+	if got := refresh(a.RefreshPullRequest(ctx, p.URL, history)); got == nil || got.TriggerReason != "pull_request_feedback" {
+		t.Fatalf("author task after unlink %+v", got)
+	}
+	outside := w.Service.Agent("outside", "rowan", "", nil)
+	if got := refresh(outside.RefreshPullRequest(ctx, p.URL, history)); got != nil {
+		t.Fatalf("outside scope candidate %+v", got)
+	}
+	_, err = outside.CommentPull(ctx, p.URL, "outside", nil)
+	if !errors.Is(err, base.ErrServiceOutOfScope) {
+		t.Fatalf("outside comment %v", err)
+	}
+	for _, key := range []string{"", "01", "0", "+1", "١", "12345678901"} {
+		url := fmt.Sprintf("%s/workspaces/acme/repos/demo/pulls/%s", w.URL, key)
+		_, err := a.PullView(ctx, url)
+		requireAgentKey(t, err, "integrations.branvil.api.not_pull_request")
+	}
+}
+
+func TestAgentUpstreamCreationNeedsPublicTextAndAlertsKeepTheirCursor(t *testing.T) {
+	t.Parallel()
+	w, gh := githubWorld(t)
+	configureUpstream(w)
+	w.Want(200, "PUT", "/members/mira/accounts/github", w.Owner, map[string]string{"token": fixtureWriter})
+	a := w.Service.Agent(branviltest.WS, "mira", "", nil)
+	ctx := t.Context()
+	w.PushChange("feature", "f", "f")
+	input := branvil.NewPull{Head: "feature", Title: "Private title", Body: "Private body"}
+	_, err := a.CreatePull(ctx, agentRepo, input)
+	requireAgentKey(t, err, "integrations.branvil.api.public_text_missing")
+	if open := agentResult[[]string](t)(a.OpenPullRequests(ctx, agentRepo, input.Head)); len(open) != 0 {
+		t.Fatalf("refused creation left %v", open)
+	}
+	input.PublicText = &branvil.PublicPullText{Title: "Public title", Body: "Public body"}
+	create := agentResult[branvil.AgentPullCreated](t)
+	p := create(a.CreatePull(ctx, agentRepo, input))
+	input.PublicText = nil
+	if reused := create(a.CreatePull(ctx, agentRepo, input)); reused.Created || reused.View.URL != p.View.URL {
+		t.Fatalf("existing upstream pull was not reused %+v", reused)
+	}
+	endpoint := "/repos/octo/demo/dependabot/alerts"
+	alert := func(id int) map[string]any {
+		return map[string]any{"number": id, "state": "open", "created_at": "2026-10-20T08:00:00Z",
+			"dependency":             map[string]any{"package": map[string]string{"name": "pkg-1", "ecosystem": "npm"}, "manifest_path": "package-lock.json"},
+			"security_vulnerability": map[string]any{"severity": "high", "first_patched_version": map[string]string{"identifier": "2.0.0"}}}
+	}
+	gh.Checks(endpoint+"?state=open&per_page=2", struct {
+		Body any
+		Link string
+	}{[]any{alert(1), alert(3)}, "<https://github.test/dependabot/alerts?after=cursor%2B1>; rel=\"next\""})
+	gh.Checks(endpoint+"?state=open&per_page=2&after=cursor%2B1", []any{alert(5)})
+	gh.Checks(endpoint+"/1?", alert(1))
+	read := agentResult[branvil.ReadPage](t)
+	params := jsontext.Value(`{"page_size":2}`)
+	page := read(a.Read(ctx, branvil.DependencyAlerts, agentRepo, params, ""))
+	if page.Continuation == nil || len(page.Items) != 2 {
+		t.Fatalf("first alerts page %+v", page)
+	}
+	second := read(a.Read(ctx, branvil.DependencyAlerts, agentRepo, params, *page.Continuation))
+	if len(second.Items) != 1 || decodeAgent[map[string]any](t, second.Items[0])["id"] != "5" || second.Continuation != nil {
+		t.Fatalf("last alerts page %+v", second)
+	}
+	item := read(a.Read(ctx, branvil.DependencyAlerts, agentRepo, jsontext.Value(`{"id":"1"}`), ""))
+	if len(item.Items) != 1 || decodeAgent[map[string]any](t, item.Items[0])["package"] != "pkg-1" {
+		t.Fatalf("alert detail %+v", item)
+	}
+	_, err = a.Read(ctx, branvil.DependencyAlerts, agentRepo, jsontext.Value(`{"id":"99"}`), "")
+	requireAgentKey(t, err, "integrations.branvil.api.refused")
+	_, err = a.Read(ctx, branvil.DependencyAlerts, agentRepo, jsontext.Value(`{"id":"1","page_size":2}`), "")
+	if !errors.Is(err, base.ErrServiceInvalidParameters) {
+		t.Fatalf("alert ID with page size %v", err)
+	}
+}
+
+func TestAgentReadsArtifactAndRetryFromTheCurrentPullHead(t *testing.T) {
+	t.Parallel()
+	w, a, _ := agentFixture(t)
+	ctx := t.Context()
+	r := branviltest.NewRunner(w, "agent-artifacts")
+	w.Land("setup", []branviltest.File{{Path: ciPipelineFile, Content: branviltest.ArtifactPipeline("test")}}, r)
+	head := w.PushChange("feature", "f.txt", "one")
+	p := agentResult[branvil.AgentPullCreated](t)(a.CreatePull(ctx, agentRepo, branvil.NewPull{Head: "feature", Title: "Pull"})).View
+	claim := r.ClaimHead(head)
+	if code, _ := r.Raw("POST", claim, "log", []byte("before\nlog tail")); code != 200 {
+		t.Fatalf("log append status %d", code)
+	}
+	if code, _ := r.Raw("PUT", claim, "artifacts/report", ciZip()); code != 200 {
+		t.Fatalf("artifact upload status %d", code)
+	}
+	finishOK(t, r, claim, "failure")
+	dl := agentResult[branvil.Download[branvil.ArtifactRef]](t)(a.Artifact(ctx, p.URL, "report", len(ciZip())))
+	if dl.Metadata.ID != head+"/report" || !slices.Equal(dl.Content, ciZip()) {
+		t.Fatal("artifact did not come from the selected head")
+	}
+	_, err := a.Artifact(ctx, p.URL, "report", len(ciZip())-1)
+	requireAgentKey(t, err, "integrations.branvil.api.artifact_too_large")
+	report := agentResult[*branvil.Readiness](t)(a.Readiness(ctx, p.URL, true, 8))
+	if report.FailedLogs == nil || len(*report.FailedLogs) != 1 || (*report.FailedLogs)[0].Log != "log tail" || !(*report.FailedLogs)[0].Truncated {
+		t.Fatalf("job tail %+v", report.FailedLogs)
+	}
+	job := (*report.FailedLogs)[0]
+	next := agentResult[string](t)(a.RetryJob(ctx, job.URL, branvil.RunnerSelection{}))
+	if next == job.URL || !strings.HasPrefix(next, w.URL+"/workspaces/") {
+		t.Fatalf("retry URL %q", next)
+	}
+	w.PushChange("feature", "f.txt", "two")
+	_, err = a.Artifact(ctx, p.URL, "report", len(ciZip()))
+	requireAgentKey(t, err, "integrations.branvil.api.not_found")
+}
+
+func TestAgentReadinessSurvivesMissingBaseAndIgnoresDraftOrClosedPulls(t *testing.T) {
+	t.Parallel()
+	w, a, reviewer := agentFixture(t)
+	ctx := t.Context()
+	w.PushChange("release", "release.txt", "release")
+	w.Git("checkout", "-q", "main")
+	head := w.PushChange("feature", "f.txt", "head")
+	p := agentResult[branvil.AgentPullCreated](t)(a.CreatePull(ctx, agentRepo, branvil.NewPull{Head: "feature", Base: "release", Title: "Feature"})).View
+	w.PushTo(agentRepo, ":refs/heads/release")
+	read := agentResult[branvil.ReadPage](t)
+	page := read(a.Read(ctx, branvil.PullRequestReadiness, p.URL, nil, ""))
+	got := decodeAgent[map[string]any](t, page.Items[0])
+	if got["base_sha"] != "" || got["head_sha"] != head || got["required_checks"] == nil {
+		t.Fatalf("readiness after base deletion %v", got)
+	}
+	_, err := a.Read(ctx, branvil.TicketPullRequests, "https://example.invalid/tickets/1", nil, "")
+	failure := requireAgentKey(t, err, "integrations.branvil.api.foreign_ticket")
+	if !failure.IsUnsupported() {
+		t.Fatal("foreign ticket read classification")
+	}
+	w.Want(200, "POST", w.PullPath(p.Number)+"/close", w.Rowan, nil)
+	if agentResult[bool](t)(reviewer.ConvertPullToDraft(ctx, p.URL)) {
+		t.Fatal("closed PR changed to draft")
+	}
+}
+
+func TestAgentPullPatrolAnswersEachStatementAndLiftsOnlyItsHolds(t *testing.T) {
+	t.Parallel()
+	w, a, b := agentFixture(t)
+	ctx := t.Context()
+	head := w.PushChange("work", "f.txt", "a\n")
+	p := agentResult[branvil.AgentPullCreated](t)(a.CreatePull(ctx, agentRepo, branvil.NewPull{Head: "work", Title: "Pull"})).View
+	refresh := agentResult[*branvil.Task](t)
+	comment := agentResult[branvil.Written[*branvil.CommentView]](t)
+	review := agentResult[branvil.Written[*branvil.ReviewSubmitted]](t)
+	review(b.Review(ctx, p.URL, branvil.NewReview{Commit: head, Verdict: "comment"}))
+	if got := refresh(a.RefreshPullRequest(ctx, p.URL, branvil.RunHistory{})); got != nil {
+		t.Fatalf("an empty review triggered feedback %+v", got)
+	}
+	thread := agentResult[branvil.Written[*branvil.ThreadCommentView]](t)(b.ReviewComment(ctx, p.URL,
+		branvil.NewInline{Commit: head, Path: "f.txt", Side: "RIGHT", Line: 1, Body: "line question"}))
+	if got := refresh(a.RefreshPullRequest(ctx, p.URL, branvil.RunHistory{})); got == nil || got.TriggerReason != "pull_request_feedback" {
+		t.Fatalf("author's unresolved thread %+v", got)
+	}
+	hold := statusReason(t, base.WorkflowStatusFields{Reason: base.ReasonFailed, PersonID: "rowan"})
+	now := time.Now().Truncate(time.Millisecond)
+	run := branvil.RecordedRun{URL: p.URL, StartedAt: &now, States: []branvil.RecordedState{{URL: p.URL, Status: hold}}}
+	history := branvil.NewRunHistory([]branvil.RecordedRun{run})
+	notice := statusReason(t, base.WorkflowStatusFields{Reason: base.ReasonNotice, PersonID: "mira"})
+	comment(b.CommentPull(ctx, p.URL, "notice", &notice))
+	if got := refresh(a.RefreshPullRequest(ctx, p.URL, history)); got != nil {
+		t.Fatalf("notice lifted failed run %+v", got)
+	}
+	// The host begins a run before this new ordinary message.
+	for !time.Now().Truncate(time.Millisecond).After(now) {
+		time.Sleep(time.Millisecond)
+	}
+	statement := comment(b.CommentPull(ctx, p.URL, "another question", nil))
+	if got := refresh(a.RefreshPullRequest(ctx, p.URL, history)); got == nil || got.TriggerReason != "pull_request_feedback" {
+		t.Fatalf("ordinary comment did not lift failed run %+v", got)
+	}
+	react := agentResult[*branvil.ReactionAdded](t)
+	react(a.ReactPull(ctx, p.URL, statement.View.ID, base.ReactionAck))
+	if got := refresh(a.RefreshPullRequest(ctx, p.URL, history)); got == nil || got.TriggerReason != "pull_request_feedback" {
+		t.Fatalf("a reaction on another statement cleared the thread %+v", got)
+	}
+	reply := agentResult[branvil.Written[*branvil.ThreadCommentView]](t)(a.Reply(ctx, p.URL, thread.View.ID, "line answer"))
+	if got := refresh(a.RefreshPullRequest(ctx, p.URL, history)); got != nil {
+		t.Fatalf("answered author's thread %+v", got)
+	}
+	if got := refresh(b.RefreshPullRequest(ctx, p.URL, branvil.RunHistory{})); got == nil || got.TriggerReason != "pull_request_review" {
+		t.Fatalf("reviewer's participated thread reply %+v", got)
+	}
+	react(b.ReactPull(ctx, p.URL, reply.View.ID, base.ReactionAck))
+	if got := refresh(b.RefreshPullRequest(ctx, p.URL, branvil.RunHistory{})); got != nil {
+		t.Fatalf("acknowledged review thread %+v", got)
+	}
+}
+
+func TestAgentPrimaryLogFailuresTakePrecedenceOverCancelledAttempts(t *testing.T) {
+	t.Parallel()
+	w, a, _ := agentFixture(t)
+	r := branviltest.NewRunner(w, "agent-log-fallback")
+	ctx := t.Context()
+	w.Land("jobs", []branviltest.File{{Path: ciPipelineFile, Content: branviltest.Pipeline("a", "b")}}, r)
+	head := w.PushChange("branch", "f.txt", "one")
+	p := agentResult[branvil.AgentPullCreated](t)(a.CreatePull(ctx, agentRepo, branvil.NewPull{Head: "branch", Title: "Checks"})).View
+	one := r.ClaimHead(head)
+	finishOK(t, r, one, "cancelled")
+	read := agentResult[*branvil.Readiness](t)
+	cancelled := read(a.Readiness(ctx, p.URL, true, branvil.MaxAgentLogTail)).FailedLogs
+	if cancelled == nil || len(*cancelled) != 1 || (*cancelled)[0].Conclusion != "cancelled" {
+		t.Fatalf("cancelled fallback %+v", cancelled)
+	}
+	two := r.ClaimHead(head)
+	finishOK(t, r, two, "failure")
+	failed := read(a.Readiness(ctx, p.URL, true, branvil.MaxAgentLogTail)).FailedLogs
+	if failed == nil || len(*failed) != 1 || (*failed)[0].Conclusion != "failure" || (*failed)[0].JobID != two.S("attempt_id") {
+		t.Fatalf("primary failed log %+v", failed)
+	}
+}
+
+func TestAgentAwaitsOnlyRequiredChecks(t *testing.T) {
+	t.Parallel()
+	w, a, _ := agentFixture(t)
+	ctx := t.Context()
+	r := branviltest.NewRunner(w, "agent-optional")
+	if attempt := r.Claim(); attempt != nil {
+		t.Fatal("empty repository queued work")
+	}
+	w.Land("pipeline", []branviltest.File{{Path: ciPipelineFile, Content: branviltest.Pipeline("optional")}}, r)
+	head := w.PushChange("branch", "f.txt", "one")
+	p := agentResult[branvil.AgentPullCreated](t)(a.CreatePull(ctx, agentRepo, branvil.NewPull{Head: "branch", Title: "Optional"})).View
+	wait := statusReason(t, base.WorkflowStatusFields{Reason: base.ReasonAwaitingChecks, PersonID: "rowan", RunID: "original",
+		Head: head, WorkKind: "ticket", WorkIdentity: "ticket-url"})
+	history := branvil.NewRunHistory([]branvil.RecordedRun{{URL: p.URL, Completed: true, States: []branvil.RecordedState{{URL: p.URL, Status: wait}}}})
+	claim := r.ClaimHead(head)
+	finishOK(t, r, claim, "failure")
+	report := agentResult[*branvil.Readiness](t)(a.Readiness(ctx, p.URL, true, branvil.MaxAgentLogTail))
+	if report.RequiredChecks() == nil || *report.RequiredChecks() != branvil.HeadChecksPassed ||
+		report.FailedLogs == nil || len(*report.FailedLogs) != 1 {
+		t.Fatalf("optional required checks %+v", report)
+	}
+	if task := agentResult[*branvil.Task](t)(a.RefreshPullRequest(ctx, p.URL, history)); task == nil || task.TriggerReason != "pull_request_checks" {
+		t.Fatalf("optional failure held the PR %+v", task)
+	}
+}
