@@ -119,7 +119,7 @@ func (a *App) evaluateLanding(ctx context.Context, repo *Repo, p *Pull, tips map
 		v.condition(true, "head_checks", "Required head checks succeeded.")
 	}
 	reason := v.condition(approvals >= repo.RequiredApprovals, "approvals",
-		fmt.Sprintf("Approvals of %s: %d / %d required", head, approvals, repo.RequiredApprovals))
+		fmt.Sprintf("Approvals of %s: %d / %d required.", head, approvals, repo.RequiredApprovals))
 	reason.Count, reason.Required = &approvals, &repo.RequiredApprovals
 	if unanswered {
 		v.condition(false, "unanswered", "A statement awaits the author's answer.")

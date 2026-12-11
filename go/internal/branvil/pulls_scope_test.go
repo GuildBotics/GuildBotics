@@ -1,46 +1,31 @@
 package branvil_test
 
 import (
-	"bytes"
 	"cmp"
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
-	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
-	"guildbotics/go/internal/branvil/store"
 )
 
 func TestRepositoryPagesPutRecentUpdatesFirstAndVisitEveryMatchingPull(t *testing.T) {
 	t.Parallel()
 	w := branviltest.NewWorld(t, nil)
-	head := w.PushChange("feature", "f.txt", "one")
+	w.PushChange("feature", "f.txt", "one")
 	pulls := prPulls(w)
 	var closed []branviltest.J
-	for range 32 {
+	for i := range 32 {
 		p := w.OpenPull("feature", []any{})
-		closed = append(closed, w.Want(200, "POST", fmt.Sprintf("%s/%d/close", pulls, int(p.N("number"))), w.Mira, map[string]any{}))
-	}
-	// Merging is #634's: the last pull request is merged in its record, as a
-	// fast-forward merge leaves it; its close stands in for the merge's
-	// update (one revision, its time).
-	base := w.Git("rev-parse", "main")
-	w.Stop()
-	db := branvil.Layout(w.Data).DB()
-	branviltest.EditRecords(t, db, store.Pulls, func(p map[string]any) {
-		if p["number"] == json.Number("32") {
-			p["merged"], p["merged_at"], p["closed_at"] = true, p["updated_at"], p["updated_at"]
-			p["merge_sha"], p["merged_head"], p["merged_base"] = head, head, base
+		path := fmt.Sprintf("%s/%d", pulls, int(p.N("number")))
+		if i == 31 {
+			closed = append(closed, w.Want(200, "POST", path+"/merge", w.Owner, mergeInputFor(p)))
+		} else {
+			closed = append(closed, w.Want(200, "POST", path+"/close", w.Mira, map[string]any{}))
 		}
-	})
-	if err := branvil.Reindex(w.Data, &bytes.Buffer{}); err != nil {
-		t.Fatal(err)
 	}
-	w.Restart()
 
 	w.PushChange("feature", "f.txt", "two")
 	open := w.OpenPull("feature", []any{})
@@ -194,9 +179,18 @@ func TestReviewerStatesDecideTheApprovals(t *testing.T) {
 	if _, n := reviewerStates(w, pull); n != 1 {
 		t.Errorf("after a thread reply: %v approvals", n)
 	}
-	// The author answers the reply. (Rust then merges, refused with 1 of 2
-	// approvals: merging is #634's.)
+	// The author answers the reply, leaving the approval count as the only blocker.
 	w.Want(200, "POST", pull+"/reactions", w.Mira, map[string]any{"target_id": reply.At("id").V, "reaction": "ack"})
+	refused := func(path, commit string, count, required int) {
+		t.Helper()
+		p := w.OK(path, w.Owner)
+		result := w.Want(409, "POST", path+"/merge", w.Owner, mergeInputFor(p))
+		want := fmt.Sprintf("approvals: Approvals of %s: %d / %d required.", commit, count, required)
+		if result.S("error", "code") != "not_mergeable" || result.S("error", "message") != want {
+			t.Errorf("approval refusal: %v, want not_mergeable with %q", result, want)
+		}
+	}
+	refused(pull, head, 1, 2)
 	review(w.Owner, "approve", head)
 	if _, n := reviewerStates(w, pull); n != 2 {
 		t.Errorf("after the owner's approval: %v approvals", n)
@@ -210,6 +204,7 @@ func TestReviewerStatesDecideTheApprovals(t *testing.T) {
 	// A comment on the new head keeps the approval on the old one.
 	review(w.Owner, "comment", head2)
 	wantReviewerStates(w, pull, outdated, 0)
+	refused(pull, head2, 0, 2)
 	for _, token := range []string{w.Rowan, w.Owner} {
 		review(token, "approve", head2)
 	}
@@ -217,8 +212,20 @@ func TestReviewerStatesDecideTheApprovals(t *testing.T) {
 		t.Errorf("after approvals of the new head: %v approvals", n)
 	}
 
-	// 0 asks for none. (Rust merges a second pull request refused with 1
-	// and accepted with 0: merging is #634's.)
+	merged := w.Want(200, "POST", pull+"/merge", w.Owner, mergeInputFor(w.OK(pull, w.Owner)))
+	if !merged.B("merged") || merged.S("head_sha") != head2 {
+		t.Errorf("merge of the reviewed head: %v", merged)
+	}
+
+	// A second pull request needs one approval until the owner sets the count to zero.
 	needApprovals(w, 1)
+	head3 := w.PushChange("second", "g.txt", "two\n")
+	second := w.OpenPull("second", []any{})
+	pull = fmt.Sprintf("%s/%d", prPulls(w), int(second.N("number")))
+	refused(pull, head3, 0, 1)
 	needApprovals(w, 0)
+	merged = w.Want(200, "POST", pull+"/merge", w.Owner, mergeInputFor(w.OK(pull, w.Owner)))
+	if !merged.B("merged") {
+		t.Errorf("merge without approvals: %v", merged)
+	}
 }
