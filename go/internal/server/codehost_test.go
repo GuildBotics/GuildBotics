@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json/v2"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -33,9 +34,10 @@ func TestTheRunnerHostServesTheHubsClientRelease(t *testing.T) {
 	if err := clientrelease.Publish(data, base.BuildVersion(), [2][]byte{[]byte("windows"), []byte("linux")}); err != nil {
 		t.Fatal(err)
 	}
+	// The manifest the Hub's own /clients answers.
+	want := map[string]string{"version": base.BuildVersion(), "target": windows.Triple, "sha256": protocol.ClientDigest([]byte("windows"))}
 	var manifest map[string]string
-	if w := serve(false); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &manifest) != nil ||
-		manifest["version"] != base.BuildVersion() || manifest["sha256"] != protocol.ClientDigest([]byte("windows")) {
+	if w := serve(false); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &manifest) != nil || !maps.Equal(manifest, want) {
 		t.Errorf("manifest: %d %s", w.Code, w.Body)
 	}
 	if w := serve(true); w.Code != http.StatusOK || w.Body.String() != "windows" {

@@ -15,7 +15,9 @@ func TestOnlyARunnerReachesTheHostsClientRelease(t *testing.T) {
 	t.Parallel()
 	w := branviltest.NewWorld(t, nil)
 	runner := w.Member(w.Owner, "client-runner", "runner")
-	status, body := w.Post("/runner/cache", runner, []string{"invalid-id"})
+	status, body := w.Get("/runner/member-runs/package", runner)
+	branviltest.WantError(t, status, body, http.StatusForbidden, "forbidden", "runner with member runs disabled")
+	status, body = w.Post("/runner/cache", runner, []string{"invalid-id"})
 	branviltest.WantError(t, status, body, http.StatusBadRequest, "invalid", "malformed cache attempt ID")
 	for _, c := range []struct {
 		path   string

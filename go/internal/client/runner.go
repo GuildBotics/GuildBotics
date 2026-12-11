@@ -7,6 +7,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -394,12 +396,13 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 			return "", errors.New(base.T(language, "cli.server.runner_join_required"))
 		},
 		func(ctx context.Context, s *runner.Settings) error {
+			var opened *vm.Runtime
 			if needsRuntime && joinable {
 				files, err := prepareRuntime(ctx, filepath.Join(root, "runtime"), language, m.Transport)
 				if err != nil {
 					return err
 				}
-				if _, err := vm.Open(ctx, s.MsbHome, files); err != nil {
+				if opened, err = vm.Open(ctx, s.MsbHome, files); err != nil {
 					if failure, ok := errors.AsType[*vm.Failure](err); ok {
 						return errors.New(failure.Text(language))
 					}
@@ -409,7 +412,7 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 			}
 			s.MemberSnapshots = environment.SnapshotsDir(s.MsbHome)
 			if joinable {
-				s.MemberRuns = memberWorker(filepath.Join(root, "member-runs"), s.MsbHome)
+				s.MemberRuns = memberWorker(filepath.Join(root, "member-runs"), s.MsbHome, opened, s.Transport, s.Log)
 			}
 			return nil
 		})
@@ -420,9 +423,15 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 }
 
 // memberWorker is the runner's member-run worker over its work directory
-// and the runtime home CI uses. The worker (runner_member/worker.rs) is not
-// ported yet: nil takes no member runs.
-func memberWorker(work, msbHome string) runner.MemberRuns { return nil }
+// and the runtime home CI uses, on runtime as the runner opened it (nil
+// when the command opened none).
+func memberWorker(work, msbHome string, runtime *vm.Runtime, transport http.RoundTripper, log *slog.Logger) runner.MemberRuns {
+	var unavailable error
+	if runtime == nil {
+		unavailable = errors.New("the microVM runtime is not open")
+	}
+	return NewWorker(work, msbHome, runtime, unavailable, transport, log)
+}
 
 // RunnerUpdateServer is the server a serving runner checks for an update
 // at: the one it claims from, refused before any request as claiming would

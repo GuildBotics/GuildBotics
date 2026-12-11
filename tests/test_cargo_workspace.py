@@ -663,7 +663,9 @@ def test_repo_policy_runs_all_repository_wide_checks() -> None:
     } <= set(words)
 
 
-@pytest.mark.parametrize("name", ["client-windows", "client-linux"])
+@pytest.mark.parametrize(
+    "name", ["client-windows", "client-linux", "go-client-windows", "go-client-linux"]
+)
 def test_client_release_jobs_fail_before_packaging_an_oversized_client(
     name: str, tmp_path: Path
 ) -> None:
@@ -704,4 +706,9 @@ def test_every_client_release_artifact_has_the_size_check() -> None:
         for artifact in job.get("artifacts", [])
         if any(path.startswith("client-release/") for path in artifact["paths"])
     }
-    assert packaged == {"client-windows", "client-linux"}
+    assert packaged == {
+        "client-windows",
+        "client-linux",
+        "go-client-windows",
+        "go-client-linux",
+    }

@@ -1,0 +1,952 @@
+package client
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/protocol/memberrun"
+	"guildbotics/go/internal/runner"
+	"guildbotics/go/internal/runner/ci"
+	"guildbotics/go/internal/runner/executor"
+	"guildbotics/go/internal/vm"
+	"guildbotics/go/internal/wire"
+)
+
+// Runner-side staging of member runs and the microVM lifecycle they share
+// with CI.
+
+// checkEvery is how long a finished preparation stands before the next
+// inventory checks again.
+const checkEvery = 20 * time.Second
+
+// Worker runs the member runs an enrolled runner claims, in microVMs of the
+// runtime CI uses, with its files under root.
+type Worker struct {
+	root, vmHome string
+	// runtime is the runtime CI uses, nil when it cannot run here (why is
+	// unavailable).
+	runtime     *vm.Runtime
+	unavailable error
+	// guest runs a member's entry; a test stands in for the microVM.
+	guest     environment.Guest
+	transport http.RoundTripper
+	log       *slog.Logger
+	// active is held shared by every run, and taken whole by a preparation
+	// only to remove what no run may use.
+	active sync.RWMutex
+	mu     sync.Mutex
+	state  workerState
+}
+
+type workerState struct {
+	updating bool
+	// nextCheck is when the next inventory checks; zero before the first.
+	nextCheck   time.Time
+	snapshots   []string
+	pruneDue    bool
+	preparation *ci.PreparationState
+}
+
+// NewWorker is the member-run worker under root, booting on the runtime
+// home vmHome that CI uses: runtime, or why it is unavailable. Requests go
+// through transport (nil is the default one).
+func NewWorker(root, vmHome string, runtime *vm.Runtime, unavailable error, transport http.RoundTripper, log *slog.Logger) *Worker {
+	return &Worker{
+		root: root, vmHome: vmHome, runtime: runtime, unavailable: unavailable, transport: transport, log: log,
+		guest: environment.MicroVM{Runtime: runtime, Unavailable: unavailable, Log: log},
+	}
+}
+
+func (w *Worker) finish(preparation *ci.PreparationState, snapshots []string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.state.preparation, w.state.snapshots = preparation, snapshots
+	w.state.updating = false
+	w.state.nextCheck = time.Now().Add(checkEvery)
+}
+
+func (w *Worker) setPreparing() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.state.preparation = &ci.PreparationState{State: ci.PreparationPreparing}
+}
+
+// Inventory is what the worker holds; it starts a preparation in the
+// background when one is due, reporting the last one's state meanwhile.
+func (w *Worker) Inventory(ctx context.Context, api *runner.API) ci.MemberInventory {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.state.updating && !time.Now().Before(w.state.nextCheck) {
+		if w.state.nextCheck.IsZero() {
+			if err := os.RemoveAll(filepath.Join(w.root, "runs")); err != nil {
+				w.log.Warn("cannot remove abandoned member run files: " + err.Error())
+			}
+		}
+		w.state.updating = true
+		go func() {
+			stage := ci.FailureCheck
+			var snapshots []string
+			result, err := w.prepare(ctx, api, &stage, &snapshots)
+			if err != nil {
+				w.log.Warn("cannot prepare member VM: "+err.Error(), "stage", stage)
+				result = &ci.PreparationState{State: ci.PreparationFailed, Reason: stage}
+			}
+			slices.Sort(snapshots)
+			w.finish(result, snapshots)
+		}()
+	}
+	var preparation *ci.PreparationState
+	if w.state.preparation != nil {
+		copied := *w.state.preparation
+		preparation = &copied
+	}
+	return ci.MemberInventory{
+		Snapshots:   slices.Clone(w.state.snapshots),
+		Checkouts:   slots(filepath.Join(w.root, "work")),
+		Preparation: preparation,
+	}
+}
+
+// Retain removes the checkouts not in keys: a checkout's directory marks its
+// clones' disk, and goes after it.
+func (w *Worker) Retain(keys []string) {
+	work := filepath.Join(w.root, "work")
+	var gone []string
+	for _, key := range slots(work) {
+		if !slices.Contains(keys, key) {
+			gone = append(gone, key)
+		}
+	}
+	if len(gone) == 0 {
+		return
+	}
+	go func() {
+		for _, key := range gone {
+			if err := w.removeVolume(context.Background(), environment.CloneVolume(key)); err != nil {
+				w.log.Warn("cannot remove unused member clones: " + err.Error())
+				continue
+			}
+			w.removeStorage(filepath.Join(work, key))
+		}
+	}()
+}
+
+// Run runs a claimed member run.
+func (w *Worker) Run(ctx context.Context, api *runner.API, claim ci.MemberClaim) error {
+	w.active.RLock()
+	defer w.active.RUnlock()
+	return w.runClaim(ctx, api, claim)
+}
+
+func (w *Worker) removeVolume(ctx context.Context, name string) error {
+	if w.runtime == nil {
+		return w.unavailable
+	}
+	return w.runtime.RemoveVolume(ctx, name)
+}
+
+// slots are the checkout keys with a directory under root.
+func slots(root string) []string {
+	entries, _ := os.ReadDir(root)
+	keys := []string{}
+	for _, entry := range entries {
+		if validKey(entry.Name()) {
+			keys = append(keys, entry.Name())
+		}
+	}
+	return keys
+}
+
+func (w *Worker) removeStorage(path string) {
+	if err := os.RemoveAll(path); err != nil {
+		w.log.Warn("cannot remove unused member storage: " + err.Error())
+	}
+}
+
+func validKey(key string) bool {
+	if len(key) != 64 {
+		return false
+	}
+	for _, b := range []byte(key) {
+		if !('0' <= b && b <= '9' || 'a' <= b && b <= 'f' || 'A' <= b && b <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+// memberGet is the member-run API's reply to GET path, which succeeded.
+func memberGet(ctx context.Context, api *runner.API, path string) (*http.Response, error) {
+	req, err := api.MemberRequest(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := api.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	return runner.MemberResponse(resp)
+}
+
+// packageAt is where the member VM's package of this build is kept.
+func packageAt(root string) string { return filepath.Join(root, "package", base.BuildVersion()) }
+
+// prepare makes ready what the Hub asks the runner to hold for member runs:
+// the package of this build, the default snapshot and those of the images
+// it names. It names the stage that failed, and the snapshots it holds.
+func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.PreparationFailure, snapshots *[]string) (*ci.PreparationState, error) {
+	// A cache made after this listing belongs to a member the status may not name yet.
+	var existing []string
+	listed := w.unavailable
+	if w.runtime != nil {
+		existing, listed = w.runtime.VolumeKeys(ctx, environment.SccacheVolumePrefix)
+	}
+	resp, err := memberGet(ctx, api, "preparation")
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	var status ci.MemberPreparation
+	if err := base.DecodeJSON(data, &status); err != nil {
+		return nil, err
+	}
+	if status.Version != base.BuildVersion() {
+		return nil, errors.New("member VM package version differs from runner")
+	}
+	if w.active.TryLock() {
+		switch {
+		case status.BuildCaches != nil && listed == nil:
+			for _, key := range existing {
+				if !slices.Contains(*status.BuildCaches, key) {
+					if err := w.runtime.RemoveVolume(ctx, environment.SccacheVolume(key)); err != nil {
+						w.log.Warn("cannot remove unused member build cache: " + err.Error())
+					}
+				}
+			}
+		case status.BuildCaches != nil:
+			w.log.Warn("cannot list member build caches: " + listed.Error())
+		}
+		// The build caches from before they moved to disks.
+		w.removeStorage(filepath.Join(w.root, "build-cache"))
+		w.active.Unlock()
+	}
+	if !status.Enabled {
+		return nil, nil
+	}
+	if status.Snapshot == nil {
+		return nil, errors.New("hub did not provide a member snapshot recipe")
+	}
+	name := *status.Snapshot
+	*stage = ci.FailureRuntime
+	if w.runtime == nil {
+		return nil, w.unavailable
+	}
+	if err := os.MkdirAll(w.root, 0o755); err != nil {
+		return nil, err
+	}
+	*stage = ci.FailurePackage
+	pkg := packageAt(w.root)
+	if info, err := os.Stat(pkg); err != nil || !info.IsDir() {
+		w.setPreparing()
+		if err := w.fetchPackage(ctx, api, pkg); err != nil {
+			return nil, err
+		}
+	}
+	recipe, err := environment.LoadRecipe(filepath.Join(pkg, "templates"))
+	if err != nil {
+		return nil, err
+	}
+	if recipe.Name("") != name {
+		return nil, errors.New("member snapshot recipe differs from Hub")
+	}
+	var failure ci.PreparationFailure
+	fail := func(reason ci.PreparationFailure) {
+		if failure == "" {
+			failure = reason
+		}
+	}
+	built := false
+	if created, err := w.prepareSnapshot(ctx, recipe, name, recipe.Image, ""); err != nil {
+		w.log.Warn("cannot prepare the default member snapshot: " + err.Error())
+		fail(ci.FailureSnapshot)
+	} else {
+		*snapshots = append(*snapshots, name)
+		built = built || created
+	}
+	sdk := executor.NewMicrosandbox(executor.Options{Home: w.vmHome, Runtime: w.runtime, Runner: "member-runs", Log: w.log})
+	cpu := ci.Architecture()
+	keep := []string{name}
+	for _, image := range status.Images {
+		if image.Architecture != cpu {
+			continue
+		}
+		snapshot := recipe.Name(image.Digest)
+		keep = append(keep, snapshot)
+		info, err := sdk.Inspect(ctx, image.Reference)
+		held, reason := w.matchingImage(info, err, cpu, image.Digest)
+		if reason != "" {
+			w.log.Warn("member image is unavailable", "reference", image.Reference, "cpu", cpu, "reason", reason)
+			fail(reason)
+			continue
+		}
+		created, err := w.prepareSnapshot(ctx, recipe, snapshot, held.Reference, image.Digest)
+		if err != nil {
+			w.log.Warn("cannot prepare member snapshot: "+err.Error(), "reference", image.Reference)
+			fail(ci.FailureSnapshot)
+			continue
+		}
+		*snapshots = append(*snapshots, snapshot)
+		built = built || created
+	}
+	for _, image := range status.Images {
+		if !slices.ContainsFunc(status.Images, func(candidate ci.Image) bool {
+			return candidate.Reference == image.Reference && candidate.Architecture == cpu
+		}) {
+			fail(ci.FailureImageArchitecture)
+			break
+		}
+	}
+	w.mu.Lock()
+	w.state.pruneDue = w.state.pruneDue || built
+	pruneDue := w.state.pruneDue
+	// Keep the snapshots still being advertised until this refresh publishes
+	// its results. They can be pruned on the next refresh.
+	deferred := slices.ContainsFunc(w.state.snapshots, func(name string) bool { return !slices.Contains(keep, name) })
+	keep = append(keep, w.state.snapshots...)
+	w.mu.Unlock()
+	if pruneDue && w.active.TryLock() {
+		if _, err := environment.ReadySnapshot(w.vmHome, name); err == nil {
+			_, err := environment.PruneSnapshots(w.vmHome, name, func(recipe string) bool {
+				return slices.Contains(keep, recipe)
+			}, func(path string) (bool, error) { return true, w.runtime.RemoveSnapshot(ctx, path) })
+			if err != nil {
+				w.log.Warn("cannot prune member snapshots: " + err.Error())
+				fail(ci.FailureSnapshot)
+			} else {
+				w.mu.Lock()
+				w.state.pruneDue = deferred
+				w.mu.Unlock()
+			}
+		}
+		w.active.Unlock()
+	}
+	if failure != "" {
+		return &ci.PreparationState{State: ci.PreparationFailed, Reason: failure}, nil
+	}
+	return &ci.PreparationState{State: ci.PreparationReady}, nil
+}
+
+// fetchPackage places the Hub's member VM package of this build at pkg.
+func (w *Worker) fetchPackage(ctx context.Context, api *runner.API, pkg string) error {
+	resp, err := memberGet(ctx, api, "package")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.Header.Get("x-guildbotics-version") != base.BuildVersion() {
+		return errors.New("member VM package version changed during preparation")
+	}
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+	temp, err := os.MkdirTemp(w.root, ".package-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(temp)
+	if err := memberrun.Unpack(data, temp, 128<<20); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(pkg), 0o755); err != nil {
+		return err
+	}
+	return os.Rename(temp, pkg)
+}
+
+// matchingImage is the image held for a member image of digest on cpu, or
+// why there is none to build on.
+func (w *Worker) matchingImage(held *executor.ImageInfo, err error, cpu, digest string) (*executor.ImageInfo, ci.PreparationFailure) {
+	switch {
+	case err != nil:
+		w.log.Warn("cannot inspect the cached member image: " + err.Error())
+		return nil, ci.FailureCheck
+	case held == nil:
+		return nil, ci.FailureImageMissing
+	case held.Architecture != cpu || held.ConfigDigest != digest:
+		return nil, ci.FailureImageMismatch
+	}
+	return held, ""
+}
+
+// prepareSnapshot builds the snapshot name of recipe on the image reference
+// (of configuration digest, or pulled when ""), unless it is ready: whether
+// it built one. A snapshot of a held image waits for its retry.
+func (w *Worker) prepareSnapshot(ctx context.Context, recipe environment.Recipe, name, reference, digest string) (bool, error) {
+	status, err := environment.ReadSnapshotStatus(w.vmHome, name)
+	if err != nil {
+		return false, err
+	}
+	if status.State == environment.SnapshotReady {
+		return false, nil
+	}
+	if digest != "" && !status.NeedsBuild(time.Now()) {
+		return false, errors.New("member snapshot is waiting for a rebuild")
+	}
+	resources := config.DefaultResources()
+	if _, err := environment.BuildSnapshot(ctx, w.vmHome, name, "en", func(ctx context.Context, dir string) (string, error) {
+		w.setPreparing()
+		return w.runtime.BuildSnapshot(ctx, vm.Build{
+			Dir: dir, Steps: recipe.Steps, Name: recipe.Name, Image: reference, Digest: digest, Pull: digest == "",
+			MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs, Home: environment.GuestHome, Log: w.log,
+		})
+	}); err != nil {
+		return false, err
+	}
+	if _, err := environment.ReadySnapshot(w.vmHome, name); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// heartbeatEvery is how often a claimed member run's lease is renewed.
+const heartbeatEvery = 10 * time.Second
+
+// runClaim joins the Hub's relay of the claimed run, renewing its lease,
+// and runs the run the Hub offers there.
+func (w *Worker) runClaim(ctx context.Context, api *runner.API, claim ci.MemberClaim) error {
+	req, err := api.MemberRequest(ctx, http.MethodGet, claim.ID+"/stream", nil)
+	if err != nil {
+		return err
+	}
+	address := *req.URL
+	switch address.Scheme {
+	case "https":
+		address.Scheme = "wss"
+	default:
+		address.Scheme = "ws"
+	}
+	header := http.Header{}
+	header.Set("Authorization", req.Header.Get("Authorization"))
+	header.Set(ci.LeaseHeader, claim.Lease)
+	conn, _, err := websocket.Dial(ctx, address.String(), &websocket.DialOptions{
+		HTTPClient: &http.Client{Transport: w.transport}, HTTPHeader: header,
+		CompressionMode: websocket.CompressionDisabled,
+	})
+	if err != nil {
+		return err
+	}
+	runCtx, stopRun := context.WithCancel(ctx)
+	defer stopRun()
+	relay := memberrun.NewRelay(runCtx, nil)
+	incoming := make(chan []byte, 2)
+	connected, beating := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(connected)
+		relay.Connect(conn, incoming)
+	}()
+	go func() {
+		defer close(beating)
+		defer relay.Stop()
+		w.heartbeat(runCtx, api, claim)
+	}()
+	ended := make(chan struct{})
+	go func() {
+		<-connected
+		<-beating
+		close(ended)
+	}()
+	vmCtx, stopVM := context.WithCancel(runCtx)
+	defer stopVM()
+	result := make(chan error, 1)
+	go func() { result <- w.offered(vmCtx, relay, incoming) }()
+	select {
+	case err = <-result:
+	case <-ended:
+		stopVM()
+		<-result
+		err = errors.New("member assignment ended while connecting")
+	}
+	stopRun()
+	relay.Stop()
+	<-connected
+	<-beating
+	return err
+}
+
+// heartbeat renews the lease until a renewal is refused or none succeeded
+// within the lease, or ctx ends.
+func (w *Worker) heartbeat(ctx context.Context, api *runner.API, claim ci.MemberClaim) {
+	lease := time.Duration(claim.LeaseSecs) * time.Second
+	last := time.Now()
+	for {
+		renewal, cancel := context.WithDeadline(ctx, last.Add(lease))
+		sentAt, status := w.renew(renewal, api, claim)
+		cancel()
+		switch {
+		case renewal.Err() != nil && status == 0:
+			return
+		case status >= 200 && status < 300:
+			last = sentAt
+		case status >= 400 && status < 500:
+			return
+		}
+	}
+}
+
+// renew waits, then renews the lease: when it was sent and the reply's
+// status, 0 without one.
+func (w *Worker) renew(ctx context.Context, api *runner.API, claim ci.MemberClaim) (time.Time, int) {
+	timer := time.NewTimer(heartbeatEvery)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return time.Time{}, 0
+	case <-timer.C:
+	}
+	sentAt := time.Now()
+	limited, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := api.MemberRequest(limited, http.MethodPost, claim.ID+"/heartbeat", nil)
+	if err != nil {
+		return sentAt, 0
+	}
+	req.Header.Set(ci.LeaseHeader, claim.Lease)
+	resp, err := api.Do(req)
+	if err != nil {
+		return sentAt, 0
+	}
+	resp.Body.Close()
+	return sentAt, resp.StatusCode
+}
+
+// offered runs the run the Hub offers on the relay. A run that could not be
+// set up, or whose files could not be exchanged, is answered as the
+// runtime's failure, which the Hub acknowledges.
+func (w *Worker) offered(ctx context.Context, relay *memberrun.Relay, incoming <-chan []byte) error {
+	packet, ok := <-incoming
+	if !ok {
+		return errors.New("member relay closed")
+	}
+	control, files, err := memberrun.Decode(packet)
+	if err != nil {
+		return err
+	}
+	if control.Kind != memberrun.ControlStart {
+		return errors.New("member relay did not offer a run")
+	}
+	language := runLanguage(control.Start.Env)
+	err = w.execute(ctx, control.Start, files, relay, incoming)
+	if err == nil {
+		return nil
+	}
+	w.log.Warn("member VM setup or state transfer failed: " + err.Error())
+	failure := &memberrun.RemoteFailure{Runtime: true, Text: base.T(language, "cli.server.member_runner_transfer_failed")}
+	packet, err = memberrun.Encode(memberrun.Control{Kind: memberrun.ControlFinish,
+		Finish: memberrun.Finish{Reply: memberrun.MemberReply{Failure: failure}}}, nil)
+	if err == nil {
+		err = relay.SendControl(packet)
+	}
+	if err != nil {
+		return err
+	}
+	if packet, ok = <-incoming; !ok {
+		return errors.New("member result was not acknowledged")
+	}
+	if control, payload, err := memberrun.Decode(packet); err != nil || control.Kind != memberrun.ControlFinished || len(payload) > 0 {
+		return errors.New("member result was not acknowledged")
+	}
+	return nil
+}
+
+// execute stages the run's files, boots the member's microVM on them and
+// serves the Hub's commands until the Hub has the result.
+func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byte, relay *memberrun.Relay, incoming <-chan []byte) error {
+	files, err := ReceiveMemberRunFiles(w.root, archive)
+	if err != nil {
+		return err
+	}
+	defer files.Close()
+	persistent := filepath.Join(w.root, "work", plan.Key)
+	var mounts []vm.Mount
+	var generated [][2]string
+	sessionDirs := map[uint64]string{}
+	for index, mount := range plan.Mounts {
+		src := filepath.Join(files.Staged, strconv.Itoa(index))
+		capture := filepath.Join(files.Returned, strconv.Itoa(index))
+		var path, volume string
+		readonly := false
+		switch mount.Source {
+		case memberrun.SourceCode:
+			path, readonly = packageAt(w.root), true
+		case memberrun.SourceCheckout:
+			// The checkout's directory marks its clones' disk.
+			if err := os.MkdirAll(persistent, 0o755); err != nil {
+				return err
+			}
+			volume = environment.CloneVolume(plan.Key)
+		case memberrun.SourceBuildCache:
+			volume = environment.SccacheVolume(plan.BuildCache)
+		case memberrun.SourceArtifacts, memberrun.SourceSessionDir, memberrun.SourceSessionFile:
+			if _, err := os.Lstat(src); err == nil {
+				if err := os.Rename(src, capture); err != nil {
+					return err
+				}
+			}
+			if mount.Source == memberrun.SourceSessionDir {
+				sessionDirs[uint64(index)] = capture
+			}
+			path = capture
+		case memberrun.SourceReadOnly:
+			path, readonly = src, true
+		case memberrun.SourceStandIn:
+			path = src
+		}
+		if path != "" {
+			if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+				if err := os.MkdirAll(path, 0o755); err != nil {
+					return err
+				}
+			}
+		}
+		for _, state := range mount.Generated {
+			if path == "" {
+				return errors.New("generated tool state outside a directory")
+			}
+			generated = append(generated, [2]string{filepath.Join(path, state.Leaf),
+				filepath.Join(files.Returned, strconv.FormatUint(state.Index, 10))})
+		}
+		quota := uint32(0)
+		if mount.QuotaMiB != nil {
+			quota = *mount.QuotaMiB
+		}
+		mounts = append(mounts, vm.Mount{Guest: mount.At, Host: path, Readonly: readonly, QuotaMiB: quota, Volume: volume})
+	}
+	for _, port := range plan.ConnectionPorts {
+		ln, err := relayListener(port)
+		if err != nil {
+			return err
+		}
+		defer ln.Close()
+		go func() { _ = relay.Listen(ln, port) }()
+	}
+	snapshot, err := environment.PreparedSnapshot(w.vmHome, plan.Snapshot)
+	if err != nil {
+		return err
+	}
+	env := make(map[string]string, len(plan.Env))
+	for _, pair := range plan.Env {
+		env[pair[0]] = pair[1]
+	}
+	language := runLanguage(plan.Env)
+	commands := environment.NewGuestProcesses()
+	stop := NewMemberStop(relay.Context())
+	defer stop.Cancel()
+	acknowledged := make(chan struct{})
+	type ran struct {
+		reply wire.CommandReplyJson
+		err   error
+	}
+	vmDone := make(chan ran, 1)
+	go func() {
+		reply, err := w.guest.Run(ctx, environment.Entry{
+			Boot: vm.Boot{Snapshot: snapshot, MemoryMiB: plan.MemoryMiB, CPUs: plan.CPUs, Mounts: mounts,
+				Network: vm.Network{Unrestricted: plan.Unrestricted, Domains: plan.Domains,
+					HostPorts: plan.ConnectionPorts, LocalNetwork: plan.LocalNetwork, Nameservers: plan.Nameservers}},
+			Process:   vm.Process{Argv: environment.EntryArgv, Cwd: plan.Cwd, Env: env, Stdin: plan.Request},
+			Stop:      stop.VM(),
+			Processes: commands,
+			Settle: func(reply wire.CommandReplyJson, err error) (wire.CommandReplyJson, error) {
+				// The Hub has the reply, a failure included, once it acknowledged it.
+				if files.SendResult(generated, reply, err, language, relay, acknowledged, relay.Context().Done()) != nil {
+					return wire.CommandReplyJson{}, &vm.Failure{Key: "cli.server.member_runner_interrupted", Runtime: true}
+				}
+				return reply, nil
+			},
+		})
+		vmDone <- ran{reply, err}
+	}()
+	bridged := make(chan struct{})
+	go func() {
+		defer close(bridged)
+		ServeUntilFinished(commands, relay, incoming, stop, language, acknowledged, sessionDirs, files.Dir)
+	}()
+	var result ran
+	select {
+	case result = <-vmDone:
+	case <-bridged:
+		result = <-vmDone
+	}
+	if result.err != nil {
+		return result.err
+	}
+	return nil
+}
+
+// MemberStop stops a member's command on the runner: cancelled at once
+// (also when the relay stops), or interrupted so that a later run resumes it.
+type MemberStop struct {
+	cancelled, interrupted    context.Context
+	cancelFunc, interruptFunc context.CancelFunc
+}
+
+// NewMemberStop is a stop cancelled when relay ends.
+func NewMemberStop(relay context.Context) *MemberStop {
+	cancelled, cancel := context.WithCancel(relay)
+	interrupted, interrupt := context.WithCancel(context.Background())
+	return &MemberStop{cancelled, interrupted, cancel, interrupt}
+}
+
+// Cancel cancels the command.
+func (s *MemberStop) Cancel() { s.cancelFunc() }
+
+// Interrupt asks the entry to interrupt its turn.
+func (s *MemberStop) Interrupt() { s.interruptFunc() }
+
+// Cancelled is whether the command was cancelled.
+func (s *MemberStop) Cancelled() bool { return s.cancelled.Err() != nil }
+
+// VM is the stop as the microVM's entry waits on it.
+func (s *MemberStop) VM() vm.Stop {
+	return vm.Stop{Cancelled: s.cancelled.Done(), Interrupted: s.interrupted.Done()}
+}
+
+// MemberRunFiles are a member run's files on the runner: those the Hub
+// staged (Staged) and those returned with the result (Returned), under Dir,
+// which Close removes.
+type MemberRunFiles struct {
+	Dir, Staged, Returned string
+}
+
+// ReceiveMemberRunFiles unpacks the run's staged files under root/runs.
+func ReceiveMemberRunFiles(root string, archive []byte) (*MemberRunFiles, error) {
+	runs := filepath.Join(root, "runs")
+	if err := os.MkdirAll(runs, 0o755); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(runs, ".run-")
+	if err != nil {
+		return nil, err
+	}
+	f := &MemberRunFiles{Dir: dir, Staged: filepath.Join(dir, "inputs"), Returned: filepath.Join(dir, "return")}
+	for _, sub := range []string{f.Staged, f.Returned} {
+		if err = os.Mkdir(sub, 0o755); err != nil {
+			break
+		}
+	}
+	if err == nil {
+		err = memberrun.Unpack(archive, f.Staged, 256<<20)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// Close removes the run's files.
+func (f *MemberRunFiles) Close() { _ = os.RemoveAll(f.Dir) }
+
+// SendResult copies each generated tool state (source, target) into the
+// returned files and sends the run's result with them, then waits until the
+// Hub acknowledged it or stop closes.
+func (f *MemberRunFiles) SendResult(generated [][2]string, reply wire.CommandReplyJson, failed error, language string,
+	relay *memberrun.Relay, acknowledged, stop <-chan struct{}) error {
+	for _, pair := range generated {
+		if err := memberrun.CopyStateFile(pair[0], pair[1]); err != nil {
+			return err
+		}
+	}
+	archive, err := memberrun.Pack(f.Returned)
+	if err != nil {
+		return err
+	}
+	var result memberrun.MemberReply
+	if failed != nil {
+		failure := RemoteFailureOf(failed, language)
+		result.Failure = &failure
+	} else if result.Reply, err = json.Marshal(reply); err != nil {
+		return err
+	}
+	packet, err := memberrun.Encode(memberrun.Control{Kind: memberrun.ControlFinish,
+		Finish: memberrun.Finish{Reply: result}}, archive)
+	if err != nil {
+		return err
+	}
+	if err := relay.SendControl(packet); err != nil {
+		return err
+	}
+	// The acknowledgement comes first when both are there.
+	select {
+	case <-acknowledged:
+		return nil
+	default:
+	}
+	select {
+	case <-acknowledged:
+		return nil
+	case <-stop:
+		return errors.New("member result was not acknowledged")
+	}
+}
+
+// RemoteFailureOf is the failure sent to the Hub for err, in language: the
+// runtime's own failure, or the command's.
+func RemoteFailureOf(err error, language string) memberrun.RemoteFailure {
+	if failure, ok := errors.AsType[*vm.Failure](err); ok {
+		return memberrun.RemoteFailure{Runtime: failure.Runtime, Text: failure.Text(language)}
+	}
+	return memberrun.RemoteFailure{Runtime: true, Text: err.Error()}
+}
+
+// relayListener listens for the run's connections to port on IPv4 loopback
+// only.
+func relayListener(port uint16) (net.Listener, error) {
+	return net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))))
+}
+
+// runLanguage is the language the run's LANGUAGE names, English by default.
+func runLanguage(env [][2]string) string {
+	for _, pair := range env {
+		if pair[0] == "LANGUAGE" {
+			return base.Language(pair[1])
+		}
+	}
+	return "en"
+}
+
+// ServeUntilFinished serves the Hub's commands (ServeMemberCommands); it
+// closes acknowledged once the Hub acknowledged the result, and otherwise
+// cancels the command.
+func ServeUntilFinished(commands *environment.GuestProcesses, relay *memberrun.Relay, incoming <-chan []byte,
+	stop *MemberStop, language string, acknowledged chan<- struct{}, sessionDirs map[uint64]string, scratch string) {
+	if ServeMemberCommands(commands, relay, incoming, stop, language, sessionDirs, scratch) == nil {
+		close(acknowledged)
+	} else {
+		stop.Cancel()
+	}
+}
+
+// ServeMemberCommands serves the Hub's controls one at a time: the
+// processes it runs in the microVM, the session captures (made under
+// scratch), the stop and the interrupt, until the Hub acknowledges the
+// result (nil) or something else comes.
+func ServeMemberCommands(commands *environment.GuestProcesses, relay *memberrun.Relay, incoming <-chan []byte,
+	stop *MemberStop, language string, sessionDirs map[uint64]string, scratch string) error {
+	type answer struct {
+		packet []byte
+		err    error
+	}
+	var pending chan answer
+	for {
+		var packet []byte
+		select {
+		case done := <-pending:
+			pending = nil
+			if done.err != nil {
+				return done.err
+			}
+			if err := relay.SendControl(done.packet); err != nil {
+				return err
+			}
+			continue
+		case received, ok := <-incoming:
+			if !ok {
+				return errors.New("member relay closed")
+			}
+			packet = received
+		}
+		control, payload, err := memberrun.Decode(packet)
+		if err != nil {
+			return err
+		}
+		idle := pending == nil && !stop.Cancelled()
+		switch {
+		case control.Kind == memberrun.ControlFinished && len(payload) == 0:
+			return nil
+		case control.Kind == memberrun.ControlStop && len(payload) == 0:
+			stop.Cancel()
+		case control.Kind == memberrun.ControlInterrupt && len(payload) == 0:
+			// The entry interrupts its turn; the microVM goes on serving the
+			// host's processes and session captures until the Hub has the
+			// result.
+			stop.Interrupt()
+		case control.Kind == memberrun.ControlCaptureSession && len(payload) == 0 && idle:
+			request := control.CaptureSession
+			source, ok := sessionDirs[request.Index]
+			if !ok {
+				return errors.New("invalid session mount index")
+			}
+			pending = make(chan answer, 1)
+			go func() {
+				archive, err := captureSession(source, scratch, request.Patterns, request.ID)
+				if err != nil {
+					slog.Warn("cannot capture member session: " + err.Error())
+					archive = nil
+				}
+				packet, err := memberrun.Encode(memberrun.Control{Kind: memberrun.ControlSessionCaptured}, archive)
+				pending <- answer{packet, err}
+			}()
+		case control.Kind == memberrun.ControlRun && idle:
+			run := control.Run
+			env := make(map[string]string, len(run.Environment))
+			for _, pair := range run.Environment {
+				env[pair[0]] = pair[1]
+			}
+			process := vm.GuestProcess{Argv: run.Argv, Cwd: run.Cwd, Env: env, Stdin: payload, Limit: int(min(run.Limit, 1<<62))}
+			deadline := time.Now().Add(time.Duration(min(run.TimeoutMS, 300_000)) * time.Millisecond)
+			done := make(chan answer, 1)
+			pending = done
+			go func() {
+				output, err := commands.ExecuteUntil(context.Background(), process, deadline)
+				var packet []byte
+				if err != nil {
+					packet, err = memberrun.Encode(memberrun.Control{Kind: memberrun.ControlError,
+						Error: RemoteFailureOf(err, language)}, nil)
+				} else {
+					packet, err = memberrun.Encode(memberrun.Control{Kind: memberrun.ControlOutput,
+						Output: memberrun.Output{Code: int32(output.Code), StdoutLen: uint64(len(output.Stdout))}},
+						append(output.Stdout, output.Stderr...))
+				}
+				done <- answer{packet, err}
+			}()
+		default:
+			return errors.New("unexpected runner member command")
+		}
+	}
+}
+
+// captureSession is the archive of session id's files under source that
+// match patterns, copied under scratch first; none when nothing matched.
+func captureSession(source, scratch string, patterns []string, id string) ([]byte, error) {
+	captured, err := os.MkdirTemp(scratch, ".session-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(captured)
+	copied, err := memberrun.CopySession(source, captured, patterns, id)
+	if err != nil || !copied {
+		return nil, err
+	}
+	return memberrun.Pack(captured)
+}
