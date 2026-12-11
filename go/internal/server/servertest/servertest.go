@@ -157,7 +157,8 @@ func New(t *testing.T, opts Options) *Fixture {
 				}
 				return opts.Guest, nil
 			},
-			Package: opts.Package, Home: filepath.Join(root, "home"),
+			HoldAwake: func() func() { return func() {} },
+			Package:   opts.Package, Home: filepath.Join(root, "home"),
 			HostLocale: func(context.Context) (string, string) { return HostLanguage, HostTimeZone },
 		},
 		// The runtime is the guest's stand-in, ready and holding the
@@ -246,4 +247,16 @@ func (f *Fixture) Do(t *testing.T, request *http.Request) Response {
 func (f *Fixture) Call(t *testing.T, method, path string, body any, headers ...string) Response {
 	t.Helper()
 	return f.Do(t, f.Request(t, method, path, body, append([]string{"Authorization", "Bearer " + f.Token}, headers...)...))
+}
+
+// RunService starts the scheduler through its owner API and makes sure
+// its workers are drained before the fixture and its code host close.
+func (f *Fixture) RunService(t *testing.T) map[string]any {
+	t.Helper()
+	t.Cleanup(func() { f.API.StopService(true, false) })
+	started := f.Call(t, "POST", api.Prefix+"/scheduler/start", map[string]any{})
+	if started.Status != http.StatusOK {
+		t.Fatalf("scheduler start: %d %s", started.Status, started.Body)
+	}
+	return started.JSON(t)
 }

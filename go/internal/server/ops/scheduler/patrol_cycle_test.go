@@ -1,0 +1,384 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/branvil/store"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/envtest"
+	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/wire"
+	"guildbotics/go/internal/workspace"
+)
+
+const patrolPerson = "mira"
+
+type patrolFixture struct {
+	t      *testing.T
+	world  *branviltest.World
+	faults *branviltest.Faults
+	member *member
+	run    *running
+	now    time.Time
+	guest  func(wire.CommandFactsJson) error
+	calls  []string
+}
+
+func newPatrolFixture(t *testing.T, w *branviltest.World) *patrolFixture {
+	t.Helper()
+	dir := t.TempDir()
+	identity, ws, data := filepath.Join(dir, "identity"), filepath.Join(dir, "workspace"), filepath.Join(dir, "machine", "data")
+	project := filepath.Join(ws, ".guildbotics", "config", "team")
+	profile := filepath.Join(identity, ".guildbotics", "config", "team", "members", patrolPerson)
+	for path, contents := range map[string]string{
+		filepath.Join(project, "project.yml"):                         "name: Fixture\nlanguage: en\n",
+		filepath.Join(project, "members", patrolPerson, "member.yml"): "is_active: true\n",
+		filepath.Join(profile, "identity.yml"):                        "person_id: mira\nname: Mira\nperson_type: agent\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pkg, err := filepath.Abs("../../../../../guildbotics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipe, err := environment.LoadRecipe(filepath.Join(pkg, "templates"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(ws), recipe.Name("")), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := &patrolFixture{t: t, world: w, now: time.Now().UTC().Truncate(time.Minute).Add(time.Minute)}
+	if _, err := workspace.EnsureWorkspaceIdentity(identity, ws, f.now); err != nil {
+		t.Fatal(err)
+	}
+	agent := w.Service.Agent(branviltest.WS, patrolPerson, "Mira", nil)
+	t.Cleanup(agent.Close)
+	f.faults = &branviltest.Faults{PatrolSource: agent}
+	f.member = &member{person: patrolPerson, language: "en", tickets: f.faults, code: f.faults,
+		routines: []string{TicketCommand}, attempted: make(map[string]bool)}
+	f.run = &running{
+		id:       "fixture",
+		settings: Settings{TicketLimit: 10, Routine: true, RoutineInterval: 30},
+		opts: Options{
+			Setting: commands.Setting{Workspace: ws, IdentityRoot: identity, Data: data, Log: slog.New(slog.DiscardHandler),
+				Recorder: observability.NewRecorder(nil), Now: func() time.Time { return f.now }},
+			Runner: &commands.Runner{Package: pkg, Home: dir, Guest: func(context.Context) (environment.Guest, error) {
+				return envtest.Guest(f.runGuest), nil
+			}},
+		},
+	}
+	return f
+}
+
+func (f *patrolFixture) runGuest(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+	req, err := envtest.Request(entry)
+	if err != nil {
+		return wire.CommandReplyJson{}, err
+	}
+	if req.Name != TicketCommand {
+		// The optional failure notice can use its default wording.
+		return wire.CommandReplyJson{}, nil
+	}
+	facts, err := envtest.Facts(entry)
+	if err != nil {
+		return wire.CommandReplyJson{}, err
+	}
+	f.calls = append(f.calls, facts.WorkIdentity)
+	if f.guest != nil {
+		if err := f.guest(facts); err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+	}
+	s := f.run.opts.Setting
+	err = base.NewSharedWrites(s.IdentityRoot, s.Workspace).Transaction(func(writer *base.Writer) error {
+		_, err := observability.OpenRunStore(s.Workspace).RecordCompletion(writer, facts.RunID, observability.RunCompletion{
+			MemberID: patrolPerson, Now: base.FormatRFC3339(f.now),
+			Result: observability.RunResult{SubjectType: "ticket", SubjectURL: facts.WorkIdentity, Status: observability.Done},
+		}, observability.Redactor{})
+		return err
+	})
+	return wire.CommandReplyJson{}, err
+}
+
+func (f *patrolFixture) ticket(title string) branviltest.J {
+	f.t.Helper()
+	return f.world.Want(201, "POST", f.world.RepoPath()+"/tickets", f.world.Owner,
+		map[string]any{"title": title, "assignee": patrolPerson, "lane": "ready"})
+}
+
+func (f *patrolFixture) cycle(ctx context.Context, want outcome, exhausted bool, selected string) {
+	f.t.Helper()
+	before := len(f.calls)
+	got, done := f.member.patrolCycle(ctx, f.run, "routine", f.now, nil)
+	f.now = f.now.Add(time.Minute)
+	var calls []string
+	if selected != "" {
+		calls = []string{selected}
+	}
+	if got != want || done != exhausted || !slices.Equal(f.calls[before:], calls) {
+		f.t.Fatalf("patrol = (%v, %t, %v), want (%v, %t, %v)", got, done, f.calls[before:], want, exhausted, calls)
+	}
+}
+
+func (f *patrolFixture) records() []observability.RunRecord {
+	f.t.Helper()
+	records, err := observability.OpenRunStore(f.run.opts.Setting.Workspace).MemberRecords(patrolPerson)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return records
+}
+
+func TestPatrolRunsTicketAtNextPollAfterPullRefreshFails(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	ticket := f.ticket("Ticket after pull").S("url")
+	w.PushChange("feature", "feature.txt", "feature")
+	pull := w.OpenPull("feature", nil)
+	reviewer := w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
+	t.Cleanup(reviewer.Close)
+	if _, err := reviewer.CommentPull(t.Context(), pull.S("url"), "Please check.", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.faults.Fail("refresh_pull_request", base.ErrServiceUnsupported)
+	if got := f.member.cycle(t.Context(), f.run, false, f.now); got != failed || len(f.records()) != 0 {
+		t.Fatalf("failed pull refresh = %v, runs = %v", got, f.records())
+	}
+	f.now = f.now.Add(time.Minute)
+	if got := f.member.cycle(t.Context(), f.run, false, f.now); got != succeeded || !slices.Equal(f.calls, []string{ticket}) {
+		t.Fatalf("next poll = %v, guest calls = %v, faults = %v", got, f.calls, f.faults.Calls())
+	}
+	f.now = f.now.Add(time.Minute)
+	if got := f.member.cycle(t.Context(), f.run, false, f.now); got != deferred || len(f.calls) != 1 {
+		t.Fatalf("exhausted batch ran before the routine interval: %v %v", got, f.calls)
+	}
+}
+
+func TestPatrolConsumesFailedRefreshesAndRetriesUnavailableOnes(t *testing.T) {
+	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
+	firstTicket := f.ticket("First ticket")
+	first := firstTicket.S("url")
+	second := f.ticket("Second ticket").S("url")
+	f.faults.Fail("refresh", base.ErrServiceUnavailable)
+	for range 2 {
+		f.cycle(t.Context(), deferred, false, "")
+	}
+	f.faults.Fail("refresh", base.ErrServiceFailed)
+	f.cycle(t.Context(), failed, false, "")
+	var refreshed []string
+	for _, call := range f.faults.Calls() {
+		if call.Operation == "refresh" {
+			refreshed = append(refreshed, call.Subject)
+		}
+	}
+	if !slices.Equal(refreshed, []string{first, first, first}) || len(f.records()) != 0 {
+		t.Fatalf("refreshes = %v, runs = %v", refreshed, f.records())
+	}
+	f.faults.Clear()
+	f.cycle(t.Context(), succeeded, true, second)
+	f.faults.Fail("refresh", base.ErrServiceFailed)
+	f.cycle(t.Context(), failed, true, "")
+	f.faults.Clear()
+	f.cycle(t.Context(), succeeded, true, first)
+}
+
+func TestPatrolCandidateFetchErrorsEndTheBatchAndKeepTheirClass(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+		want outcome
+	}{
+		{"failure", base.ErrServiceFailed, failed},
+		{"unavailable", base.ErrServiceUnavailable, deferred},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
+			first := f.ticket("First ticket").S("url")
+			f.ticket("Second ticket")
+			f.faults.Fail("refresh", base.ErrServiceFailed)
+			f.cycle(t.Context(), failed, false, "")
+			f.faults.Clear()
+			f.faults.Fail("candidates", test.err)
+			f.cycle(t.Context(), test.want, true, "")
+			if len(f.records()) != 0 {
+				t.Fatalf("selection errors admitted a run: %v", f.records())
+			}
+			f.faults.Clear()
+			f.cycle(t.Context(), succeeded, false, first)
+		})
+	}
+}
+
+type patrolCandidateRead struct {
+	branvil.PatrolSource
+	afterList func()
+}
+
+func (p patrolCandidateRead) TicketCandidates(ctx context.Context, history branvil.RunHistory) ([]branvil.Task, error) {
+	tasks, err := p.PatrolSource.TicketCandidates(ctx, history)
+	p.afterList()
+	return tasks, err
+}
+
+func TestPatrolRunHistoryFailureDuringRefreshOnlyConsumesThatCandidate(t *testing.T) {
+	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
+	completed := f.ticket("Previous work").S("url")
+	f.cycle(t.Context(), succeeded, true, completed)
+	f.ticket("First candidate")
+	last := f.ticket("Remaining candidate").S("url")
+	records := f.records()
+	if len(records) != 1 {
+		t.Fatalf("previous work records = %v", records)
+	}
+	path := filepath.Join(f.run.opts.Setting.Workspace, ".guildbotics/state/task-runs", records[0].RunID, "result.json")
+	record, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.member.tickets = patrolCandidateRead{PatrolSource: f.faults, afterList: func() {
+		if err := os.WriteFile(path, []byte("invalid record"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	f.cycle(t.Context(), failed, false, "")
+	if err := os.WriteFile(path, record, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.member.tickets = f.faults
+	f.cycle(t.Context(), succeeded, true, last)
+}
+
+func TestPatrolLeaseAndCancellationLeaveTheCandidateAvailable(t *testing.T) {
+	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
+	firstTicket := f.ticket("First ticket")
+	first := firstTicket.S("url")
+	second := f.ticket("Second ticket")
+	leasePath := filepath.Join(f.run.opts.Setting.Workspace, ".guildbotics", "local", "run", "person-leases", patrolPerson+".lock")
+	lease, err := base.TryLock(leasePath)
+	if err != nil || lease == nil {
+		t.Fatalf("hold the member lease: %v", err)
+	}
+	func() {
+		defer lease.Release()
+		f.cycle(t.Context(), deferred, false, "")
+	}()
+	if len(f.records()) != 0 {
+		t.Fatalf("lease conflict admitted a run: %v", f.records())
+	}
+	// Make a new comment eligible after the failed run without advancing a wall clock.
+	assigned, ok := base.ParseTimestamp(firstTicket.S("assignee", "assigned_at"))
+	if !ok {
+		t.Fatal("first ticket has no assignment timestamp")
+	}
+	clock := f.run.opts.Setting.Now
+	f.run.opts.Setting.Now = func() time.Time { return assigned }
+	f.guest = func(wire.CommandFactsJson) error { return errors.New("guest failure") }
+	f.cycle(t.Context(), failed, false, first)
+	f.run.opts.Setting.Now = clock
+	reviewer := f.world.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
+	t.Cleanup(reviewer.Close)
+	if _, err := reviewer.CommentTicket(t.Context(), first, "New details for the next attempt.", nil); err != nil {
+		t.Fatal(err)
+	}
+	// Update the remaining candidate between scans as an owner would.
+	f.world.Want(200, "PATCH", f.world.RepoPath()+"/tickets/"+second.S("key"), f.world.Owner,
+		map[string]any{"title": "Updated second ticket", "revision": second.N("revision")})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.guest = func(wire.CommandFactsJson) error {
+		cancel()
+		return context.Canceled
+	}
+	f.cycle(ctx, deferred, false, second.S("url"))
+	f.guest = nil
+	f.cycle(t.Context(), succeeded, true, second.S("url"))
+	want := map[observability.RunState]string{
+		observability.Failed: first, observability.Cancelled: second.S("url"), observability.Succeeded: second.S("url"),
+	}
+	records := f.records()
+	if len(records) != len(want) {
+		t.Fatalf("run records %v", records)
+	}
+	for _, record := range records {
+		if record.FinishedAt == nil || record.Source != "routine" || record.WorkIdentity["ticket_url"] != want[record.Status] ||
+			record.Status != observability.Failed && record.Attributes["target.title"] != "Updated second ticket" {
+			t.Fatalf("run record %+v", record)
+		}
+		delete(want, record.Status)
+	}
+	f.cycle(t.Context(), succeeded, true, first)
+
+	const command = "functions/talk_as"
+	for _, source := range []string{"scheduled", "routine"} {
+		t.Run(source, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var invoked string
+			f.run.opts.Runner.Guest = func(context.Context) (environment.Guest, error) {
+				return envtest.Guest(func(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+					facts, err := envtest.Facts(entry)
+					invoked = facts.RunID
+					cancel()
+					return wire.CommandReplyJson{}, err
+				}), nil
+			}
+			if result := f.member.runLine(ctx, f.run, command, source, f.now); result != deferred {
+				t.Fatalf("%s command returned %v", source, result)
+			}
+			record, err := observability.OpenRunStore(f.run.opts.Setting.Workspace).Read(invoked)
+			if err != nil || record == nil || record.Status != observability.Cancelled || record.Source != source || record.FinishedAt == nil {
+				t.Fatalf("%s cancellation record = %+v, %v", source, record, err)
+			}
+		})
+	}
+}
+
+func TestPatrolFailedRepairDoesNotStarveLaterWork(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	// Seed the repair CI leaves before making it ready during a patrol batch.
+	repair := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner,
+		map[string]any{"title": "Repair main", "assignee": patrolPerson, "lane": "new"})
+	head := w.Git("rev-parse", "main")
+	w.Stop()
+	branviltest.EditRecords(t, branvil.Layout(w.Data).DB(), store.Tickets, func(v map[string]any) {
+		v["repair"] = map[string]any{"jobs": []any{"test"}, "reported": head}
+	})
+	if err := branvil.Reindex(w.Data, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	w.Restart()
+	f := newPatrolFixture(t, w)
+	first := f.ticket("First ordinary ticket")
+	ticket := f.ticket("Remaining ordinary ticket")
+	for _, item := range []branviltest.J{first, ticket} {
+		w.Want(200, "PUT", w.RepoPath()+"/tickets/"+item.S("key")+"/board", w.Owner, map[string]any{"lane": "in_progress"})
+	}
+	f.cycle(t.Context(), succeeded, false, first.S("url"))
+	repairURL := w.Want(200, "PUT", w.RepoPath()+"/tickets/"+repair.S("key")+"/board", w.Owner, map[string]any{"lane": "ready"}).S("url")
+	f.guest = func(wire.CommandFactsJson) error { return errors.New("repair guest failure") }
+	f.cycle(t.Context(), deferred, false, repairURL)
+	f.guest = nil
+	f.cycle(t.Context(), succeeded, true, ticket.S("url"))
+	f.faults.Fail("refresh", base.ErrServiceFailed)
+	f.cycle(t.Context(), failed, true, "")
+	f.faults.Clear()
+	f.cycle(t.Context(), succeeded, true, repairURL)
+}

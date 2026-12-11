@@ -8,6 +8,7 @@ import (
 
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/ops/scheduler"
 )
 
 // runCommand runs a command synchronously and answers its output once it
@@ -29,15 +30,21 @@ func (a *API) runCommand(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, http.StatusConflict, "command_workspace_changing", nil)
 		return
 	}
-	setting := commands.Setting{
-		Data: a.data, IdentityRoot: a.identityRoot, Workspace: a.Selected().Workspace,
-		InstanceID: a.instanceID, Log: a.log, Recorder: a.recorder,
-	}
-	started, refusal := a.commands.Start(setting, request, language(r))
-	if refusal != nil {
-		release()
-		refuse(w, r, refusal)
-		return
+	setting := a.commandSetting()
+	var execute func(context.Context) (commands.Ran, *commands.Refusal)
+	if request.Command == scheduler.TicketCommand && a.auth.Authenticate(r.Method, r.Header, false) == 0 {
+		opts, lang := a.schedulerOptions(), language(r)
+		execute = func(ctx context.Context) (commands.Ran, *commands.Refusal) {
+			return scheduler.ManualTicket(ctx, opts, request, lang)
+		}
+	} else {
+		started, refusal := a.commands.Start(setting, request, language(r))
+		if refusal != nil {
+			release()
+			refuse(w, r, refusal)
+			return
+		}
+		execute = started.Run
 	}
 	// A stop that does not wait for the work refuses work not started yet.
 	select {
@@ -55,17 +62,18 @@ func (a *API) runCommand(w http.ResponseWriter, r *http.Request) {
 	// The run is the server's work before the selection is let go, so a
 	// switch of the workspace waits for it.
 	running := a.Work.Go(func(ctx context.Context) {
+		defer release()
 		defer func() {
 			if p := recover(); p != nil {
 				done <- ended{refusal: commands.Defect(a.log, panicked{p}, "RuntimeError")}
 			}
 		}()
-		ran, refusal := started.Run(ctx)
+		ran, refusal := execute(ctx)
 		done <- ended{ran, refusal}
 	})
-	release()
 	// A stop that closed the work meanwhile starts none.
 	if !running {
+		release()
 		fail(w, r, http.StatusServiceUnavailable, "server_stopping", nil)
 		return
 	}

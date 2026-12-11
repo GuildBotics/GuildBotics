@@ -81,8 +81,11 @@ func (a *API) shutdown(w http.ResponseWriter, r *http.Request) {
 		invalid(w, r, "unknown reason "+*reason)
 		return
 	}
+	if request.Interrupt {
+		a.Shutdown.InterruptPatrol()
+	}
 	a.Shutdown.Request(request.Force)
-	reply(w, http.StatusAccepted, map[string]any{"service_running": false})
+	reply(w, http.StatusAccepted, map[string]any{"service_running": a.scheduler.Running()})
 }
 
 func lowerHex(value string, length int) bool {

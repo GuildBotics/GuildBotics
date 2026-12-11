@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -28,6 +29,8 @@ import (
 	"guildbotics/go/internal/server/branvilvault"
 	"guildbotics/go/internal/server/ops/commands"
 	opsenvironment "guildbotics/go/internal/server/ops/environment"
+	"guildbotics/go/internal/server/ops/execution"
+	"guildbotics/go/internal/server/ops/scheduler"
 	"guildbotics/go/internal/vm"
 	"guildbotics/go/internal/workspace"
 )
@@ -118,6 +121,7 @@ func ServerOptions(language string) (server.Options, error) {
 		ui = filepath.Join(root, "desktop", "dist")
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	awakeProgram := awakeExecutable()
 	runtime := &microVMs{home: filepath.Join(data, "msb")}
 	home := base.UserHome(os.LookupEnv)
 	var codeHost *server.CodeHost
@@ -132,11 +136,13 @@ func ServerOptions(language string) (server.Options, error) {
 		Data: data, IdentityRoot: identity, Port: port, Language: language,
 		Keychain:      keychain.OS(config.KeyService, config.KeyAccount),
 		WorkspaceRoot: os.Getenv(workspace.RootEnv), ConfigDir: os.Getenv(workspace.ConfigDirEnv),
-		MachineName: workspace.MachineName(os.LookupEnv),
-		UI:          ui, Announce: server.AnnounceOnStdout, CodeHost: codeHost,
+		MachineName:  workspace.MachineName(os.LookupEnv),
+		AttemptLimit: scheduler.AttemptLimit(os.Getenv("GUILDBOTICS_TICKET_MAX_ATTEMPTS")),
+		UI:           ui, Announce: server.AnnounceOnStdout, CodeHost: codeHost,
 		Commands: runtime.runs(logger, &commands.Runner{
 			Package: base.PythonPackage(), Home: home, HostLocale: hostLocale,
-			Inherited: os.LookupEnv, Resolvers: deviceResolvers, LocalAppData: os.Getenv("LOCALAPPDATA"),
+			HoldAwake: func() func() { return execution.HoldAwake(awakeProgram, data, logger) },
+			Inherited: captureEnvironment(os.Environ()), Resolvers: deviceResolvers, LocalAppData: os.Getenv("LOCALAPPDATA"),
 		}),
 		Environment: &opsenvironment.Service{
 			Data: data, IdentityRoot: identity, Home: home, Package: base.PythonPackage(),
@@ -216,4 +222,29 @@ func deviceResolvers() []string {
 		powershell = path
 	}
 	return environment.DeviceResolvers(context.Background(), powershell)
+}
+
+// captureEnvironment gives runs a stable host view while the guest's own
+// environment is constructed independently from its access policy.
+func captureEnvironment(values []string) base.LookupEnv {
+	env := make(map[string]string, len(values))
+	for _, value := range values {
+		if name, value, ok := strings.Cut(value, "="); ok {
+			env[name] = value
+		}
+	}
+	return func(name string) (string, bool) { value, ok := env[name]; return value, ok }
+}
+
+func awakeExecutable() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "/usr/bin/caffeinate"
+	case "linux":
+		program, err := exec.LookPath("systemd-inhibit")
+		if err == nil && filepath.IsAbs(program) {
+			return program
+		}
+	}
+	return ""
 }

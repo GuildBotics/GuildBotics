@@ -1,0 +1,468 @@
+// Package scheduler runs one serial worker per active member.
+package scheduler
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"github.com/google/uuid"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/ops/execution"
+)
+
+type Service struct {
+	mu       sync.Mutex
+	state    Status
+	current  *running
+	boundary *execution.Boundary
+	now      func() time.Time
+}
+
+func New(boundary *execution.Boundary, now func() time.Time) *Service {
+	return &Service{state: Status{State: "stopped"}, boundary: boundary, now: now}
+}
+
+type Status struct {
+	State           string  `json:"state"`
+	Running         bool    `json:"running"`
+	Started         *string `json:"started_at"`
+	Stopped         *string `json:"stopped_at"`
+	Workers         *int    `json:"worker_count"`
+	Members         *int    `json:"active_member_count"`
+	Cycles          *int    `json:"cycle_count"`
+	Failures        *int    `json:"cycle_failure_count"`
+	ErrorLimit      *uint8  `json:"max_consecutive_errors"`
+	RoutineInterval *uint16 `json:"routine_interval_minutes"`
+	Scheduled       *bool   `json:"scheduled_source_enabled"`
+	Routine         *bool   `json:"routine_source_enabled"`
+	EventQueue      *bool   `json:"event_queue_source_enabled"`
+	Error           *string `json:"error"`
+}
+
+type Options struct {
+	Setting      commands.Setting
+	Runner       *commands.Runner
+	Host         *branvil.App
+	AttemptLimit int
+	Chat         ChatReceiver
+}
+
+type ChatReceiver interface {
+	Next(context.Context, string) (*ChatWork, error)
+}
+
+// ChatWork is a receiving provider's next workflow, admitted by this scheduler.
+type ChatWork struct {
+	Request protocol.RunRequest
+	Work    commands.Work
+}
+
+type running struct {
+	id          string
+	settings    Settings
+	opts        Options
+	stop        context.CancelFunc
+	cancel      context.CancelCauseFunc
+	interrupt   context.CancelFunc
+	interrupted <-chan struct{}
+	done        chan struct{}
+	lock        *base.FileLock
+	members     []*member
+	events      execution.EventBus
+}
+
+type AlreadyRunning struct{ Owner map[string]any }
+
+func (e *AlreadyRunning) Error() string { return "service_already_running" }
+
+type StartError struct {
+	Code string
+	Err  error
+}
+
+func (e *StartError) Error() string { return e.Err.Error() }
+func (e *StartError) Unwrap() error { return e.Err }
+
+func (s *Service) Start(ctx context.Context, opts Options) error {
+	for {
+		s.mu.Lock()
+		drained := s.boundary.Drained()
+		if drained == nil {
+			break
+		}
+		done := drained
+		if s.current != nil {
+			done = s.current.done
+		}
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-drained:
+		}
+		s.boundary.Reopen(drained)
+	}
+	defer s.mu.Unlock()
+	if s.current != nil {
+		return nil
+	}
+	ws := opts.Setting.Workspace
+	if ws == "" {
+		stamp := base.FormatRFC3339(s.now().UTC())
+		message := base.T("en", "app_api.errors.service_start_failed")
+		s.state = Status{State: "failed", Started: &stamp, Stopped: &stamp, Error: &message}
+		return &StartError{Code: "config_not_found", Err: errors.New("no workspace selected")}
+	}
+	settings, err := ReadSettings(ws)
+	if err != nil {
+		return &StartError{Code: "service_settings_invalid", Err: err}
+	}
+	path := filepath.Join(opts.Setting.Data, "run", "service.lock")
+	lock, err := execution.TakeLock(ctx, path)
+	if err != nil {
+		return err
+	}
+	if lock == nil {
+		var owner map[string]any
+		if data, err := os.ReadFile(path); err == nil {
+			_ = json.Unmarshal(data, &owner)
+		}
+		return &AlreadyRunning{Owner: owner}
+	}
+	keepLock := false
+	defer func() {
+		if !keepLock {
+			lock.Release()
+		}
+	}()
+	id := strings.ReplaceAll(uuid.NewString(), "-", "")
+	started := base.FormatRFC3339(s.now().UTC())
+	canonical, err := filepath.EvalSymlinks(ws)
+	if err != nil {
+		return err
+	}
+	if err := execution.WriteOwner(lock, map[string]any{
+		"pid": os.Getpid(), "service_instance_id": id, "workspace": canonical, "started_at": started,
+	}); err != nil {
+		return err
+	}
+	diagnostics := opts.Setting.Recorder.Diagnostics(ws)
+	if err := diagnostics.StartSystemSession(id); err != nil {
+		return err
+	}
+	run := &running{id: id, settings: settings, opts: opts, lock: lock, done: make(chan struct{}),
+		events: execution.EventBus{Diagnostics: diagnostics, Now: s.now}}
+	s.state = Status{State: "starting", Running: true, Started: &started}
+	run.announce(s.state)
+	members, err := makeMembers(opts, wallTime(s.now().Local()), "")
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		s.state.State, s.state.Running = "failed", false
+		message := base.T("en", "app_api.errors.service_start_failed")
+		s.state.Error = &message
+		run.announce(s.state)
+		_ = diagnostics.FinishSystemSession()
+		return err
+	}
+	workerCtx, cancel := context.WithCancelCause(context.Background())
+	stopCtx, stop := context.WithCancel(workerCtx)
+	patrolCtx, interrupt := context.WithCancel(context.Background())
+	run.interrupted = patrolCtx.Done()
+	run.members, run.stop, run.cancel, run.interrupt = members, stop, cancel, interrupt
+	people := make([]string, 0, len(members))
+	for _, worker := range members {
+		people = append(people, worker.person)
+	}
+	s.boundary.Members(people)
+	zero, count := 0, len(members)
+	s.state = Status{State: "running", Running: true, Started: &started, Workers: &count, Members: &count,
+		Cycles: &zero, Failures: &zero, ErrorLimit: &settings.ErrorLimit, RoutineInterval: &settings.RoutineInterval,
+		Scheduled: &settings.Scheduled, Routine: &settings.Routine, EventQueue: &settings.EventQueue}
+	s.current, keepLock = run, true
+	run.announce(s.state)
+	if settings.EventQueue {
+		run.announceEvents("starting", s.state)
+		run.announceEvents("running", s.state)
+	}
+	var subscription *branvil.Subscription
+	if opts.Host != nil {
+		subscription = opts.Host.Events.Subscribe()
+	}
+	go s.serve(run, stopCtx, workerCtx, subscription)
+	return nil
+}
+
+func (s *Service) serve(run *running, stop, ctx context.Context, subscription *branvil.Subscription) {
+	var workers, reception sync.WaitGroup
+	var panicked atomic.Bool
+	if subscription != nil {
+		reception.Go(func() {
+			defer subscription.Cancel()
+			for {
+				notice, ok := subscription.Next(stop)
+				if !ok {
+					return
+				}
+				if wakesPatrol(notice) {
+					s.boundary.Wake("")
+				}
+			}
+		})
+	}
+	reception.Go(func() {
+		followAwake(stop, run.opts.Setting.Workspace, run.settings.KeepAwake, run.opts.Runner.KeepAwake)
+	})
+	for _, member := range run.members {
+		workers.Go(func() {
+			defer func() {
+				if recover() != nil {
+					panicked.Store(true)
+				}
+				s.mu.Lock()
+				count := *s.state.Workers - 1
+				s.state.Workers = &count
+				s.mu.Unlock()
+			}()
+			consecutive := uint8(0)
+			for stop.Err() == nil {
+				outcome := member.cycle(ctx, run, s.boundary.TakeWake(member.person), s.now().Local())
+				s.mu.Lock()
+				cycles := *s.state.Cycles + 1
+				s.state.Cycles = &cycles
+				switch outcome {
+				case failed:
+					failures := *s.state.Failures + 1
+					s.state.Failures = &failures
+					consecutive++
+				case succeeded:
+					consecutive = 0
+				}
+				s.mu.Unlock()
+				if consecutive >= run.settings.ErrorLimit {
+					run.events.Publish("scheduler.worker.failed", map[string]any{
+						"source": member.lastSource, "consecutive_errors": consecutive, "consecutive_error_limit": run.settings.ErrorLimit,
+					}, execution.Origin{Source: "scheduler", Person: member.person, Attributes: map[string]any{"service_run_id": run.id}})
+					break
+				}
+				timer := time.NewTimer(5 * time.Second)
+				select {
+				case <-timer.C:
+				case <-stop.Done():
+				}
+				timer.Stop()
+			}
+		})
+	}
+	workers.Wait()
+	run.stop()
+	reception.Wait()
+	run.interrupt()
+	run.cancel(nil)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stopped := base.FormatRFC3339(s.now().UTC())
+	s.state.Stopped, s.state.Running = &stopped, false
+	s.state.State, s.state.Error = "stopped", nil
+	if panicked.Load() {
+		message := base.T("en", "app_api.errors.service_worker_failed")
+		s.state.State, s.state.Error = "failed", &message
+	}
+	run.announce(s.state)
+	if run.settings.EventQueue {
+		run.announceEvents("stopped", s.state)
+	}
+	if err := run.events.Diagnostics.FinishSystemSession(); err != nil {
+		run.opts.Setting.Log.Warn("cannot finish system transcript", "error", err)
+	}
+	run.lock.Release()
+	s.current = nil
+	close(run.done)
+}
+
+func (s *Service) Stop(force, interrupt bool) {
+	s.mu.Lock()
+	drainedSignal := s.boundary.Drain()
+	idle := drainedSignal
+	if force {
+		s.boundary.Cancel()
+	}
+	run := s.current
+	var stopped <-chan struct{}
+	if run != nil {
+		run.stop()
+		if force {
+			run.cancel(context.Canceled)
+		} else if interrupt {
+			run.interrupt()
+		}
+		if s.state.State != "stopping" {
+			s.state.State = "stopping"
+			run.announce(s.state)
+			if run.settings.EventQueue {
+				run.announceEvents("stopping", s.state)
+			}
+		}
+		stopped = run.done
+	}
+	s.mu.Unlock()
+	drained := func() {
+		if stopped != nil {
+			<-stopped
+		}
+		<-idle
+		s.boundary.Reopen(drainedSignal)
+	}
+	if !force {
+		drained()
+		return
+	}
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for stopped != nil || idle != nil {
+		select {
+		case <-stopped:
+			stopped = nil
+		case <-idle:
+			idle = nil
+		case <-timer.C:
+			s.mu.Lock()
+			if run != nil && s.current == run {
+				message := base.T("en", "app_api.errors.service_stop_timeout")
+				s.state.State, s.state.Error = "failed", &message
+				run.announce(s.state)
+			}
+			s.mu.Unlock()
+			go func(stopped, idle <-chan struct{}) {
+				if stopped != nil {
+					<-stopped
+				}
+				if idle != nil {
+					<-idle
+				}
+				s.boundary.Reopen(drainedSignal)
+			}(stopped, idle)
+			return
+		}
+	}
+	s.boundary.Reopen(drainedSignal)
+}
+
+func statusObject(status Status) map[string]any {
+	raw, _ := json.Marshal(status)
+	var m map[string]any
+	_ = json.Unmarshal(raw, &m)
+	return m
+}
+
+func (r *running) announce(status Status) {
+	payload := statusObject(status)
+	payload["target"] = "scheduler"
+	r.events.Publish("scheduler."+status.State, payload, execution.Origin{Source: "scheduler", Attributes: map[string]any{"service_run_id": r.id}})
+}
+
+func (r *running) announceEvents(phase string, status Status) {
+	payload := eventStatus(status, phase)
+	r.events.Publish("events."+phase, payload, execution.Origin{Source: "events", Attributes: map[string]any{"service_run_id": r.id}})
+}
+
+func eventStatus(status Status, phase string) map[string]any {
+	m := statusObject(Status{State: phase, Running: phase != "stopped"})
+	if phase != "stopped" || status.EventQueue != nil && *status.EventQueue {
+		m["started_at"], m["stopped_at"], m["cycle_count"] = status.Started, status.Stopped, status.Cycles
+	}
+	m["target"], m["subscription_count"], m["listener_count"], m["events_drained_count"] = "events", 0, 0, 0
+	m["events_auth_failed_count"], m["events_auth_failed_persons"], m["events_chat_provider"] = 0, []string{}, ""
+	m["events_missing_credential_count"], m["events_missing_credential_persons"] = 0, []string{}
+	m["events_missing_channel_count"], m["events_missing_channel_persons"], m["events_error_count"] = 0, []string{}, 0
+	return m
+}
+
+func (s *Service) View() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	status := s.state
+	scheduled := statusObject(status)
+	scheduled["target"] = "scheduler"
+	for _, key := range []string{"subscription_count", "listener_count", "events_drained_count", "events_auth_failed_count", "events_missing_credential_count"} {
+		scheduled[key] = nil
+	}
+	scheduled["events_auth_failed_persons"], scheduled["events_missing_credential_persons"], scheduled["events_chat_provider"] = []string{}, []string{}, ""
+	routines := make([]heartbeat, 0)
+	phase := "stopped"
+	if run := s.current; run != nil {
+		if run.settings.EventQueue && status.State == "running" {
+			phase = "running"
+		}
+		for _, m := range run.members {
+			if row := m.heartbeat.Load(); row != nil {
+				routines = append(routines, *row)
+			}
+		}
+	}
+	scheduled["member_routines"] = routines
+	return map[string]any{"scheduler": scheduled, "events": eventStatus(status, phase),
+		"active_works": s.boundary.Active(), "has_active_work": status.Running || s.boundary.Busy()}
+}
+
+func (s *Service) Running() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.State == "running" || s.state.State == "starting"
+}
+
+func (s *Service) TicketLoad(ctx context.Context, language string) map[string]any {
+	s.mu.Lock()
+	run := s.current
+	s.mu.Unlock()
+	rows := make(map[string]any)
+	if run == nil {
+		return rows
+	}
+	for _, m := range run.members {
+		if m.tickets == nil {
+			rows[m.person] = map[string]any{"error": base.T(language, "app_api.errors.code_host_not_configured")}
+			continue
+		}
+		count, err := m.tickets.InProgressTicketCount(ctx)
+		if err != nil {
+			rows[m.person] = map[string]any{"error": fmt.Sprint(err)}
+		} else {
+			limit := int(run.settings.TicketLimit)
+			rows[m.person] = map[string]any{"count": count, "limit": limit, "deferred": count >= limit}
+		}
+	}
+	return rows
+}
+
+func wakesPatrol(notice branvil.Notice) bool {
+	if notice.Reset {
+		return true
+	}
+	if notice.Change.Actor != nil && string(*notice.Change.Actor) == "agent" {
+		return false
+	}
+	switch notice.Change.Kind {
+	case "ticket", "pull", "repo", "check", "verification", "upstream":
+		return true
+	default:
+		return false
+	}
+}

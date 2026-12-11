@@ -1,0 +1,162 @@
+package commands
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/wire"
+)
+
+// Work describes an autonomous run at the same boundary as a manual command.
+type Work struct {
+	Source, Kind, Subject, RunID string
+	Interrupted                  <-chan struct{}
+	Identity                     observability.WorkIdentity
+	Attributes                   map[string]string
+	Invocation                   *wire.CommandRequestJsonInvocation
+	Repair                       bool
+	InvalidLine                  bool
+	After                        func(context.Context, *Started, *Refusal) *Refusal
+	Before                       func(context.Context) error
+}
+
+func (r *Runner) StartWork(s Setting, request protocol.RunRequest, language string, work Work) (*Started, *Refusal) {
+	return r.start(s, request, language, work)
+}
+
+func (s Setting) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func (s *Started) recordingMasks(required bool) (observability.Redactor, error) {
+	r := s.runner
+	device := config.DeviceKey{MachineRoot: filepath.Dir(s.setting.Data), Keychain: r.Keychain}
+	writes := base.NewSharedWrites(s.setting.IdentityRoot, s.setting.Workspace)
+	names := []string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "JEV_API_KEY", "TYPESAFE_API_KEY"}
+	var values []string
+	var failure error
+	for _, scope := range []config.Scope{config.IdentityScope, config.WorkspaceScope} {
+		root := s.setting.Workspace
+		if scope == config.IdentityScope {
+			root = s.setting.IdentityRoot
+		}
+		indexed, err := config.ReadSecretIndex(filepath.Join(root, ".guildbotics", "config"))
+		if err != nil {
+			failure = err
+		}
+		names = append(names, indexed...)
+		store, err := config.NewSecretStore(writes, scope, device)
+		if err != nil {
+			failure = err
+			continue
+		}
+		if device.Keychain == nil && len(indexed) > 0 {
+			failure = errors.New("redaction keychain unavailable")
+			continue
+		}
+		stored, err := store.Values()
+		if err != nil {
+			failure = err
+		}
+		for name, value := range stored {
+			names = append(names, name)
+			values = append(values, value)
+		}
+	}
+	if r.Inherited != nil {
+		for _, name := range names {
+			if value, ok := r.Inherited(name); ok {
+				values = append(values, value)
+			}
+		}
+	}
+	minimum := 8
+	if required {
+		minimum = 4
+	}
+	return observability.RedactorWithMinLength(values, minimum), failure
+}
+
+// Available checks whether the selected workspace can run a command on this Hub.
+func (r *Runner) Available(ctx context.Context, s Setting) error {
+	if r == nil || r.Guest == nil {
+		return errors.New("command runtime unavailable")
+	}
+	guest, err := r.Guest(ctx)
+	if err != nil {
+		return err
+	}
+	device := environment.Host{Data: s.Data, Home: r.Home, Package: r.Package, IdentityRoot: s.IdentityRoot,
+		Inherited: r.Inherited, Resolvers: r.Resolvers, LocalAppData: r.LocalAppData}
+	return environment.ReadDevice(ctx, device, s.Workspace, guest.Machine()).Refusal
+}
+
+func originalConfigError(copied *environment.Configuration, err error) error {
+	if file, ok := errors.AsType[*config.FileError](err); ok {
+		if path, ok := copied.Original(file.Path); ok {
+			return config.WrapFile(path, file.Err)
+		}
+	}
+	return err
+}
+
+func (r *Runner) KeepAwake() func() {
+	if r != nil && r.HoldAwake != nil {
+		return r.HoldAwake()
+	}
+	return func() {}
+}
+
+// ID returns the run admitted for this command.
+func (s *Started) ID() string { return s.record.RunID }
+
+// Speak runs the read-only failure message helper in the admitted run.
+// It has no workflow invocation and cannot finish the parent run.
+func (s *Started) Speak(ctx context.Context, message string) string {
+	name := "functions/talk_as"
+	person := s.record.MemberID
+	helper, refusal := s.runner.StartWork(s.setting, protocol.RunRequest{Command: name, Person: &person,
+		Args: []string{"topic=" + message, "context_location=Ticket"}}, s.language, Work{Source: s.record.Source,
+		Kind: s.command.WorkKind, Subject: s.command.WorkIdentity, RunID: s.record.RunID})
+	if refusal != nil {
+		s.setting.Log.Warn("failure message helper could not be prepared", "code", refusal.Code)
+		return ""
+	}
+	if helper.preparation != nil {
+		s.setting.Log.Warn("failure message helper could not be prepared", "code", helper.preparation.Code)
+		return ""
+	}
+	if !helper.command.Access.ReadOnly {
+		return ""
+	}
+	helper.mask, helper.maskComplete = s.mask, s.maskComplete
+	helper.command.WantsResult = true
+	helper.trace = s.trace
+	reply, err := helper.run(ctx)
+	if err != nil {
+		s.setting.Log.Warn("failure message helper could not run", "error", s.mask.Text(err.Error()))
+		return ""
+	}
+	if reply.Failure != nil {
+		return ""
+	}
+	var speech struct {
+		Content string `json:"content"`
+	}
+	if json.Unmarshal(reply.Result, &speech) != nil {
+		return ""
+	}
+	return strings.TrimSpace(s.mask.Local(speech.Content).(string))
+}

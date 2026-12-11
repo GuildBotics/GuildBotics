@@ -1,0 +1,135 @@
+package api
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/ops/scheduler"
+)
+
+func (a *API) commandSetting() commands.Setting {
+	return commands.Setting{Data: a.data, IdentityRoot: a.identityRoot, Workspace: a.Selected().Workspace,
+		InstanceID: a.instanceID, MachineName: a.machineName, Log: a.log, Recorder: a.recorder, Now: a.now,
+		Announce: a.announceRun}
+}
+
+func (a *API) announceRun(record map[string]any) {
+	kind, _ := record["type"].(string)
+	if record["source"] == "manual" && strings.HasPrefix(kind, "command.") {
+		if app := a.memberService(a.Selected().Workspace).Branvil; app != nil {
+			app.Events.Publish("command", "commands", "")
+		}
+	}
+}
+
+func (a *API) schedulerOptions() scheduler.Options {
+	setting := a.commandSetting()
+	return scheduler.Options{Setting: setting, Runner: a.commands, Host: a.memberService(setting.Workspace).Branvil,
+		AttemptLimit: a.attemptLimit}
+}
+
+func (a *API) schedulerStatus(w http.ResponseWriter, _ *http.Request) {
+	reply(w, http.StatusOK, a.scheduler.View())
+}
+
+func (a *API) schedulerStart(w http.ResponseWriter, r *http.Request) {
+	release, ok := a.Admit()
+	if !ok {
+		fail(w, r, http.StatusConflict, "command_workspace_changing", nil)
+		return
+	}
+	result := make(chan error, 1)
+	if !a.Work.Go(func(ctx context.Context) {
+		defer release()
+		if a.Shutdown.Stopping() {
+			result <- errStopping
+			return
+		}
+		result <- a.scheduler.Start(ctx, a.schedulerOptions())
+	}) {
+		release()
+		fail(w, r, http.StatusServiceUnavailable, "server_stopping", nil)
+		return
+	}
+	err := <-result
+	if err == nil {
+		reply(w, http.StatusOK, a.scheduler.View())
+		return
+	}
+	if errors.Is(err, errStopping) {
+		fail(w, r, http.StatusServiceUnavailable, "server_stopping", nil)
+		return
+	}
+	a.log.Error("cannot start service", "error", err)
+	a.schedulerStartError(w, r, err)
+}
+
+var errStopping = errors.New("server is stopping")
+
+func (a *API) schedulerStartError(w http.ResponseWriter, r *http.Request, err error) {
+	if file, ok := errors.AsType[*config.FileError](err); ok {
+		refuse(w, r, &commands.Refusal{Status: 400, Code: "member_config_invalid", Reason: file.Error(), Context: map[string]any{"path": file.Path}})
+		return
+	}
+
+	if owner, ok := errors.AsType[*scheduler.AlreadyRunning](err); ok {
+		fail(w, r, http.StatusConflict, "service_already_running", owner.Owner)
+		return
+	}
+	if start, ok := errors.AsType[*scheduler.StartError](err); ok {
+		switch start.Code {
+		case "service_settings_invalid":
+			path := filepath.Join(a.Selected().Workspace, ".guildbotics", "local", "service.yml")
+			refuse(w, r, &commands.Refusal{Status: 400, Code: start.Code, Params: []string{"path", path, "reason", start.Error()},
+				Context: map[string]any{"path": path}})
+		default:
+			fail(w, r, http.StatusBadRequest, start.Code, nil)
+		}
+		return
+	}
+	if _, ok := errors.AsType[*os.PathError](err); ok {
+		fail(w, r, http.StatusServiceUnavailable, "service_path_unavailable", nil)
+		return
+	}
+	fail(w, r, http.StatusInternalServerError, "internal_error", nil)
+}
+
+func (a *API) schedulerStop(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Force bool `json:"force"`
+	}
+	if !decode(w, r, &request, json.RejectUnknownMembers(true)) {
+		return
+	}
+	a.scheduler.Stop(request.Force, false)
+	reply(w, http.StatusOK, a.scheduler.View())
+}
+
+func (a *API) memberTicketLoad(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	reply(w, http.StatusOK, a.scheduler.TicketLoad(r.Context(), language(r)))
+}
+
+// StartService starts the selected workspace's configured service on startup.
+func (a *API) StartService(ctx context.Context) {
+	if a.Selected().Workspace == "" || a.Shutdown.Stopping() {
+		return
+	}
+	settings, err := scheduler.ReadSettings(a.Selected().Workspace)
+	if err == nil && settings.StartWithServer {
+		err = a.scheduler.Start(ctx, a.schedulerOptions())
+	}
+	if err != nil {
+		a.log.Error("cannot start configured service", "error", err)
+	}
+}
+
+// StopService drains the selected workspace's service before closing Branvil.
+func (a *API) StopService(force, interrupt bool) { a.scheduler.Stop(force, interrupt) }

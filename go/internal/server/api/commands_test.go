@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+
 	"net/http"
 	"os"
 	"path/filepath"
@@ -32,6 +33,14 @@ const (
 // runFixture is a server whose workspace has a team of one member, a
 // built snapshot, and guest as its microVM; and the workspace's ID.
 func runFixture(t *testing.T, guest envtest.Guest) (*servertest.Fixture, string) {
+	t.Helper()
+	if guest == nil {
+		return runFixtureGuest(t, nil)
+	}
+	return runFixtureGuest(t, guest)
+}
+
+func runFixtureGuest(t *testing.T, guest environment.Guest) (*servertest.Fixture, string) {
 	t.Helper()
 	pkg := must(filepath.Abs("../../../../guildbotics"))
 	f := servertest.New(t, servertest.Options{Guest: guest, Package: pkg})

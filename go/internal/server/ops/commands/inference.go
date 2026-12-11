@@ -18,6 +18,7 @@ import (
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
+	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/ops/toollogin"
 	"guildbotics/go/internal/wire"
 )
@@ -25,6 +26,13 @@ import (
 const turnKeys = "intelligences.inference."
 
 type turns struct {
+	started             *Started
+	command             environment.Command
+	tools, summaryTools map[string]bool
+	requiredOnce        sync.Once
+	requiredMask        observability.Redactor
+	requiredErr         error
+
 	ctx       context.Context
 	workspace string
 	lang      string
@@ -42,17 +50,16 @@ type turns struct {
 	active   *toollogin.Loan
 }
 
-func (s *Started) commandSession(ctx context.Context, resolved *wire.ResolvedGuestJson) (environment.Session, func(), error) {
-	c := s.command
+func (s *Started) commandSession(ctx context.Context, c environment.Command, resolved *wire.ResolvedGuestJson) (environment.Session, func(), error) {
 	r := s.runner
-	t := &turns{ctx: ctx, workspace: c.Workspace, lang: resolved.Language, loans: make(map[string]*toollogin.Loan),
+	t := &turns{started: s, command: c, tools: make(map[string]bool), summaryTools: make(map[string]bool), ctx: ctx, workspace: c.Workspace, lang: resolved.Language, loans: make(map[string]*toollogin.Loan),
 		limits: make(map[string]int), released: make(chan struct{})}
 	var session environment.Session
 	if r.MemberHandler != nil {
 		session.Processes = environment.NewGuestProcesses()
 		t.broker = host.NewNativeBroker(ctx, host.Invocation{
 			PersonID: c.PersonID, RunID: c.RunID, TraceID: c.TraceID, WorkKind: c.WorkKind, WorkIdentity: c.WorkIdentity,
-			Cwd: c.Cwd, Access: c.Access,
+			Cwd: c.Cwd, Access: c.Access, Repair: s.repair,
 		}, r.MemberHandler(c.Workspace, session.Processes), nil)
 	}
 	var gateways []*host.Gateway
@@ -84,6 +91,7 @@ func (s *Started) commandSession(ctx context.Context, resolved *wire.ResolvedGue
 		case wire.ResolvedBrainKindAiCli:
 			var name string
 			_ = json.Unmarshal(brain.Definition["name"], &name)
+			t.tools[name], t.summaryTools[name] = name != "", name != ""
 			if t.loans[name] == nil && r.ToolLogin != nil {
 				tool, found := toollogin.Find(name)
 				if !found {
@@ -114,6 +122,9 @@ func (s *Started) commandSession(ctx context.Context, resolved *wire.ResolvedGue
 			provider, policy, env, suffix, err := inferencePolicy(brain)
 			if err != nil {
 				return environment.Session{}, nil, err
+			}
+			if provider != "" {
+				t.summaryTools[provider] = true
 			}
 			if provider == "" || resolved.InferenceKeys[provider] != "" || r.ToolLogin == nil {
 				continue
@@ -257,7 +268,21 @@ func (t *turns) call(ctx context.Context, call string, args jsontext.Value) (any
 		}
 		return t.broker.Execute(ctx, req), nil
 	case "record":
-		return t.credentialOutcomes(args)
+		return t.record(args)
+	case "evidence", "require_completion", "record_completed", "record_completion_missing":
+		return t.ledger(call, args)
+	case "resolve", "save", "mark_unhealthy":
+		return t.conversation(call, args)
+	case "required_io":
+		return t.requiredIO(args)
+	case "decision_evaluated":
+		var req map[string]any
+		if json.Unmarshal(args, &req) != nil || objectField(req, "payload") == nil {
+			return nil, t.recordError("host_record_invalid")
+		}
+		req["type"] = call
+		t.transcript(req)
+		return nil, nil
 	case "acquire_inference":
 		var req struct {
 			Name string `json:"model_name"`
@@ -298,8 +323,10 @@ func (t *turns) credentialOutcomes(args jsontext.Value) (any, *host.CallError) {
 		}
 	}
 	for _, entry := range changes {
-		if err := t.loans[entry.Tool].Outcome(entry.Failed); err != nil {
-			return nil, t.fail("secret_unavailable")
+		if loan := t.loans[entry.Tool]; loan != nil {
+			if err := loan.Outcome(entry.Failed); err != nil {
+				return nil, t.fail("secret_unavailable")
+			}
 		}
 	}
 	return nil, nil

@@ -18,6 +18,7 @@ import (
 	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/server/ops/environment"
+	"guildbotics/go/internal/server/ops/execution"
 	"guildbotics/go/internal/workspace"
 )
 
@@ -59,6 +60,7 @@ type Options struct {
 	Logger          *slog.Logger
 	Now             func() time.Time
 	MemberLocalTime func() *time.Location
+	AttemptLimit    int
 }
 
 // CodeHost is a code host the server embeds on its listener.
@@ -146,6 +148,11 @@ func start(opts Options, lock *base.FileLock) (*Server, error) {
 	if err != nil {
 		opts.Logger.Error("cannot open the workspace", "error", err)
 	}
+	if selected != "" {
+		if err := execution.Recover(opts.IdentityRoot, selected); err != nil {
+			opts.Logger.Error("cannot recover interrupted runs", "error", err)
+		}
+	}
 	options := api.Options{
 		Auth:            credentials,
 		Data:            opts.Data,
@@ -160,6 +167,7 @@ func start(opts Options, lock *base.FileLock) (*Server, error) {
 		Logger:          opts.Logger,
 		Now:             opts.Now,
 		MemberLocalTime: opts.MemberLocalTime,
+		AttemptLimit:    opts.AttemptLimit,
 	}
 	if opts.CodeHost != nil {
 		options.CodeHost, options.HookPaths = true, opts.CodeHost.HookPaths
@@ -195,6 +203,9 @@ func (s *Server) Serve() (*Held, error) {
 	served := make(chan error, 1)
 	go func() { served <- network.Serve(s.listener) }()
 	startup, abortStartup := s.prepare()
+	if startup == nil {
+		s.api.StartService(context.Background())
+	}
 	// The selected workspace's snapshot is kept built until a stop is
 	// asked for.
 	upkeep, stopUpkeep := context.WithCancel(context.Background())
@@ -210,6 +221,7 @@ func (s *Server) Serve() (*Held, error) {
 		select {
 		case <-shutdown.Cancelled():
 			work.Cancel()
+			s.api.StopService(true, false)
 		case <-cancelled:
 		}
 	}()
@@ -221,6 +233,7 @@ func (s *Server) Serve() (*Held, error) {
 		embedded, failure = result.embedded, result.err
 		startup = nil
 		if failure == nil {
+			s.api.StartService(context.Background())
 			select {
 			case <-shutdown.Stopped():
 			case err := <-served:
@@ -240,6 +253,7 @@ func (s *Server) Serve() (*Held, error) {
 			embedded = result.embedded
 		}
 	}
+	s.api.StopService(false, shutdown.Interrupting())
 	work.Close()
 	work.Wait()
 	if s.opts.Commands != nil && s.opts.Commands.Drain != nil {

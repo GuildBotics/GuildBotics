@@ -193,6 +193,13 @@ func (t Trace) Event(eventType string, payload map[string]any) {
 	t.record(eventType, "", "", payload)
 }
 
+// ReviewLimit records the terminal fact even when conversion is interrupted.
+func (t Trace) ReviewLimit(payload map[string]any, convert func()) {
+	t.Event("review_limit.started", payload)
+	defer t.Event("review_limit.finished", payload)
+	convert()
+}
+
 // RunCommand runs run, the command `command` of the member personID, between
 // the records that say it started and how it ended. Only the layer that
 // opens a trace can say that the whole execution ended, and it says so
