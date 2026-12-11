@@ -96,6 +96,8 @@ type API struct {
 	manual commands.Slot
 	// receipts are the runs clients asked for under IDs of their own.
 	receipts commands.Receipts
+	// watch, when set, is told of every event a run announces, in order.
+	watch    atomic.Pointer[func(map[string]any)]
 	Shutdown *Shutdown
 	Work     *Work
 }

@@ -674,6 +674,7 @@ func TestAPreflightNamesTheRemotesTheMembersCodeHostHolds(t *testing.T) {
 func TestTheTicketWorkflowByNameAloneRunsTheNextTicketAndWithArgumentsACommand(t *testing.T) {
 	t.Parallel()
 	var given []environment.Entry
+	var announced []map[string]any
 	var mu sync.Mutex
 	f, _ := runFixture(t, func(_ context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
 		mu.Lock()
@@ -683,6 +684,12 @@ func TestTheTicketWorkflowByNameAloneRunsTheNextTicketAndWithArgumentsACommand(t
 	})
 	s, path := patrolFixture(t, f)
 	url := readyFixtureTicket(t, s, path, "Manual")
+	// What the screens are told of the runs, in the order it is told.
+	f.API.Watch(func(event map[string]any) {
+		mu.Lock()
+		announced = append(announced, event)
+		mu.Unlock()
+	})
 	app := "Bearer " + f.AppToken(t, "Laptop")
 	response := f.Do(t, f.Request(t, "POST", runPath, map[string]any{"command": patrol, "person": member,
 		"client_cwd": filepath.Join(f.Root, "client")}, "Authorization", app))
@@ -691,12 +698,14 @@ func TestTheTicketWorkflowByNameAloneRunsTheNextTicketAndWithArgumentsACommand(t
 	if response.Status != http.StatusBadRequest || answer["code"] != "command_error" || trace == "" {
 		t.Fatalf("%d %s", response.Status, response.Body)
 	}
+	mu.Lock()
 	var streamed []string
-	for _, record := range append(diagnostics(t, f, "command.started"), diagnostics(t, f, "command.failed")...) {
-		if record["trace_id"] == trace {
-			streamed = append(streamed, record["type"].(string))
+	for _, event := range announced {
+		if event["trace_id"] == trace {
+			streamed = append(streamed, event["type"].(string))
 		}
 	}
+	mu.Unlock()
 	if !slices.Equal(streamed, []string{"command.started", "command.failed"}) {
 		t.Errorf("streamed %v", streamed)
 	}

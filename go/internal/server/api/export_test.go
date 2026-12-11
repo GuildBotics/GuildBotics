@@ -34,5 +34,8 @@ func (a *API) OccupyManual(trace string) (release func()) {
 	return place.Release
 }
 
+// Watch tells watch of every event a run announces from now on, in order.
+func (a *API) Watch(watch func(map[string]any)) { a.watch.Store(&watch) }
+
 // Refuse answers an error.
 var Refuse = refuse
