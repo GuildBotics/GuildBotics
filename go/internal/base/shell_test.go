@@ -23,7 +23,7 @@ func TestManagedCLIMatchesFrozenShlexForPlainSpacesQuotesAndMetacharacters(t *te
 			}
 		}
 	}
-	if got := shellJoin([]string{"", "a b", "ok"}); got != "'' 'a b' ok" {
+	if got := ShellJoin("", "a b", "ok"); got != "'' 'a b' ok" {
 		t.Errorf("got %s", got)
 	}
 }

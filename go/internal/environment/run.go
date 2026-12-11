@@ -3,14 +3,7 @@ package environment
 import (
 	"context"
 	"encoding/json/v2"
-	"errors"
-	"io/fs"
 	"log/slog"
-	"os"
-	"path/filepath"
-	"slices"
-	"strconv"
-	"strings"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/vm"
@@ -22,49 +15,76 @@ type Host struct {
 	// Data is the machine's data directory; the files a command's microVM
 	// is given are made under its run directory.
 	Data string
+	// Home is the person's home directory on the host, which grants are
+	// relative to. The microVM's home is GuestHome.
+	Home string
 	// Package is the Python package the microVM runs, at CodeRoot.
 	Package string
 	// IdentityRoot is the root of the members' identities.
 	IdentityRoot string
+	// Registered are the device's registered workspaces, whose state no
+	// grant reaches.
+	Registered []string
+	// Inherited is the entry's environment, which the workspace's debug
+	// settings fall back to; nil for none.
+	Inherited base.LookupEnv
+	// Resolvers are the device's IPv4 nameservers, read when the workspace
+	// declares the host's.
+	Resolvers func() []string
+	// LocalAppData is Windows' %LOCALAPPDATA%, whose temporary directories
+	// are never mounted; "" elsewhere.
+	LocalAppData string
 }
 
 // Command is one command to run: who runs it as which run and work, the
-// command's file, what it declared, its arguments, working directory (as
-// the host spells it) and input, and what its guest is told.
+// file the host resolved for it in the run's copy of the configuration,
+// what it declared, and its arguments, working directory (as the host
+// spells it) and input.
 type Command struct {
 	Workspace string
-	// ConfigDir is the configuration the run reads.
-	ConfigDir string
-	Name      string
+	// Config is the configuration the run reads, once: its file is in it.
+	Config *Configuration
+	// ClientCopy is a working directory a client sends a copy of, and
+	// RemoteCopy one whose guest names are the client's own.
+	ClientCopy, RemoteCopy bool
+	Upload                 *WorktreeUpload
+	Returned               *WorktreeReturned
+	WantsResult            bool
+	Invocation             *wire.CommandRequestJsonInvocation
+	Name                   string
 	// Path is the command's file.
 	Path         string
 	Args         []string
 	Cwd          string
 	Pipe         string
-	WantsResult  bool
 	Access       wire.CommandAccess
 	PersonID     string
 	RunID        string
 	TraceID      string
 	WorkKind     string
 	WorkIdentity string
-	// Resolved is what the host resolved for the guest.
-	Resolved wire.ResolvedGuestJson
 	// Language is the host's UI language, empty when it names none.
 	Language string
 	// TimeZone is the host's IANA time zone.
 	TimeZone string
-	// LogLevel is the guest's log level: DEBUG, INFO, WARNING, ERROR or CRITICAL.
-	LogLevel  string
-	AgnoDebug bool
-	// Network is what the workspace declares the command may reach; the
-	// window's port is added.
-	Network vm.Network
-	// MemoryMiB and CPUs are the microVM's resources.
-	MemoryMiB uint32
-	CPUs      uint8
-	Window    Window
-	Stop      vm.Stop
+	Stop     vm.Stop
+}
+
+// Session is a command's host windows and non-secret data, owned until its
+// microVM stops.
+type Session struct {
+	// Processes are the host's processes the microVM runs for the member
+	// window; nil for none.
+	Processes *GuestProcesses
+	// Settle takes the reply once the entry ends, before the microVM stops:
+	// the member window's accepted writes settle; nil answers it.
+	Settle Settle
+	Window Window
+	// Resolved is what the host resolved for the guest.
+	Resolved wire.ResolvedGuestJson
+	Mounts   []vm.Mount
+	Env      map[string]string
+	Ports    []uint16
 }
 
 // Window is the host window the guest calls the host through.
@@ -72,7 +92,8 @@ type Window struct {
 	// URL is the window as the guest reaches it.
 	URL   string
 	Token string
-	Port  uint16
+	// Port is the window's port on the host, which the network reaches.
+	Port uint16
 }
 
 // Entry is the guest entry to run: the microVM it runs in, and the process.
@@ -80,218 +101,102 @@ type Entry struct {
 	Boot    vm.Boot
 	Process vm.Process
 	Stop    vm.Stop
+	// Links are made in the microVM's home before the entry runs.
+	Links []Link
+	// Worktree is the working directory copied in, nil for none.
+	Worktree *WorktreeCopy
+	// Processes are the host's processes the microVM runs while the entry
+	// runs and its reply settles, nil for none.
+	Processes *GuestProcesses
+	// BeginWriteBack says whether the worktree may still be returned:
+	// false once the run was cancelled. Nil always returns it.
+	BeginWriteBack func() bool
+	// Settle takes the reply before the microVM stops; nil answers it.
+	Settle Settle
+}
+
+func (e Entry) settle() Settle {
+	if e.Settle == nil {
+		return func(reply wire.CommandReplyJson, err error) (wire.CommandReplyJson, error) { return reply, err }
+	}
+	return e.Settle
 }
 
 // Guest runs the guest entry: in a microVM, or a test's stand-in for one.
 type Guest interface {
 	Run(ctx context.Context, entry Entry) (wire.CommandReplyJson, error)
+	// Machine is the runtime as the preflight reads it.
+	Machine() Machine
 }
 
 // MicroVM runs the guest entry in a microVM of its own, gone once it ends.
 type MicroVM struct {
-	Runtime *vm.Runtime
-	Log     *slog.Logger
+	// Runtime is the microVM runtime, nil when Unavailable says why it
+	// cannot run here.
+	Runtime     *vm.Runtime
+	Unavailable error
+	// Git lists the host's worktree for a copy.
+	Git base.IsolatedGit
+	Log *slog.Logger
 }
 
-// Run boots the microVM, runs the entry and reads its reply.
-func (g MicroVM) Run(ctx context.Context, entry Entry) (wire.CommandReplyJson, error) {
-	entry.Boot.Log = g.Log
-	machine, err := g.Runtime.Start(ctx, entry.Boot)
+// Run runs command c of host in a microVM of its own with session s, which
+// is gone when this returns, and says how the command ended. A
+// cancellation, when given, decides against the worktree's write-back. A
+// command refused by the device's preflight does not start; warn, when
+// given, is told what it runs on that the workspace does not declare.
+func Run(ctx context.Context, guest Guest, host Host, c Command, s Session, warn func(error), cancellation *RunCancellation) (wire.CommandReplyJson, error) {
+	device := ReadDevice(ctx, host, c.Workspace, guest.Machine())
+	if device.Refusal != nil {
+		return wire.CommandReplyJson{}, device.Refusal
+	}
+	if device.Warning != nil && warn != nil {
+		warn(device.Warning)
+	}
+	resources := device.Resources
+	l, err := launch(host, c, s)
 	if err != nil {
 		return wire.CommandReplyJson{}, err
 	}
-	defer machine.Close()
-	ended, err := machine.Exec(ctx, entry.Process, entry.Stop)
+	defer l.Close()
+	stdin, err := json.Marshal(l.Shape.Request)
 	if err != nil {
 		return wire.CommandReplyJson{}, err
 	}
-	var reply wire.CommandReplyJson
-	if wire.Read(ended.Reply, &reply) != nil {
-		return wire.CommandReplyJson{}, &vm.Failure{
-			Key: "intelligences.agent_environment.runtime.no_reply", Params: []string{"code", strconv.Itoa(ended.Code)},
-		}
-	}
-	return reply, nil
-}
-
-// Run runs the read-only command c through guest, in a microVM of its own
-// booted from the workspace's current snapshot, and returns its reply.
-func Run(ctx context.Context, guest Guest, host Host, c Command) (wire.CommandReplyJson, error) {
-	recipe, err := LoadRecipe(filepath.Join(host.Package, "templates"))
-	if err != nil {
-		return wire.CommandReplyJson{}, err
-	}
-	snapshot, err := ReadySnapshot(c.Workspace, recipe.Name(""))
-	if err != nil {
-		return wire.CommandReplyJson{}, err
-	}
-	run := filepath.Join(host.Data, "run")
-	if err := os.MkdirAll(run, 0o700); err != nil {
-		return wire.CommandReplyJson{}, unwritable(run, err)
-	}
-	resolved, err := os.MkdirTemp(run, "resolved-")
-	if err != nil {
-		return wire.CommandReplyJson{}, unwritable(run, err)
-	}
-	defer os.RemoveAll(resolved)
-	entry, err := shape(host, c, resolved)
-	if err != nil {
-		return wire.CommandReplyJson{}, err
-	}
-	entry.Boot.Snapshot = snapshot
-	return guest.Run(ctx, entry)
-}
-
-// shape is the microVM c runs in and what its entry is given, the resolved
-// guest written into the host directory resolved. Every host path is taken
-// as the host spells it (macOS's /tmp is /private/tmp), and so is it inside
-// the microVM.
-func shape(host Host, c Command, resolved string) (Entry, error) {
-	pkg, err := base.HostDirectory(host.Package, false)
-	if err != nil {
-		return Entry{}, err
-	}
-	// Each path as the host spells it, and where it is in the microVM.
-	guest := map[*string]string{}
-	for _, path := range []*string{&c.Workspace, &c.Cwd, &c.ConfigDir, &c.Path, &host.IdentityRoot} {
-		if *path, err = base.NormalizePath(*path, ""); err != nil {
-			return Entry{}, err
-		}
-		if guest[path], err = GuestPath(*path); err != nil {
-			return Entry{}, err
-		}
-	}
-	cwd := guest[&c.Cwd]
-	// The working directory is the microVM's own; the command reads the
-	// configuration, as it would on the host, and is told of it only when
-	// it inspects it.
-	mounts := []vm.Mount{{Guest: CodeRoot, Host: pkg, Readonly: true}}
-	if c.Access.ReadOnly {
-		mounts = append(mounts, vm.Mount{Guest: cwd})
-	}
-	read := append([]wire.CommandAccessInspectsElem{wire.CommandAccessInspectsElemConfig}, c.Access.Inspects...)
-	readMounts, err := inspectedMounts(host, c, read)
-	if err != nil {
-		return Entry{}, err
-	}
-	for _, inspected := range readMounts {
-		// What GuildBotics binds over the working directory is what is there.
-		if i := slices.IndexFunc(mounts, func(m vm.Mount) bool { return m.Guest == inspected.mount.Guest }); i >= 0 {
-			mounts[i] = inspected.mount
-		} else {
-			mounts = append(mounts, inspected.mount)
-		}
-	}
-	inspectedOnly, err := inspectedMounts(host, c, c.Access.Inspects)
-	if err != nil {
-		return Entry{}, err
-	}
-	inspected := wire.CommandFactsJsonInspected{}
-	for _, m := range inspectedOnly {
-		inspected[m.name] = m.mount.Guest
-	}
-	if slices.Contains(c.Access.Inspects, wire.CommandAccessInspectsElemConfig) {
-		inspected["templates"] = CodeRoot + "/templates"
-	}
-	data, err := json.Marshal(c.Resolved)
-	if err == nil {
-		err = os.WriteFile(filepath.Join(resolved, "resolved.json"), data, 0o600)
-	}
-	if err != nil {
-		return Entry{}, unwritable(resolved, err)
-	}
-	if resolved, err = base.HostDirectory(resolved, false); err != nil {
-		return Entry{}, err
-	}
-	mounts = append(mounts, vm.Mount{Guest: resolvedDir, Host: resolved, Readonly: true})
-	open := wire.CommandFactsJsonMounts{}
-	for _, m := range mounts {
-		open[m.Guest] = m.Host == "" && m.Guest == cwd
-	}
-	facts, err := json.Marshal(wire.CommandFactsJson{
-		Access: c.Access, Inspected: inspected, Mounts: open, PersonID: c.PersonID, RunID: c.RunID,
-		TraceID: c.TraceID, WorkIdentity: c.WorkIdentity, WorkKind: c.WorkKind,
-	}, json.Deterministic(true))
-	if err != nil {
-		return Entry{}, err
-	}
-	env := map[string]string{
-		"HOME": GuestHome, "TZ": c.TimeZone, "AGNO_TELEMETRY": "false",
-		"LOG_LEVEL": c.LogLevel, "AGNO_DEBUG": strconv.FormatBool(c.AgnoDebug),
-		"GUILDBOTICS_COMMAND":        string(facts),
-		"GUILDBOTICS_WORKSPACE_ROOT": guest[&c.Workspace],
-		"GUILDBOTICS_CONFIG_DIR":     guest[&c.ConfigDir],
-		"GUILDBOTICS_IDENTITY_ROOT":  guest[&host.IdentityRoot],
-		"GUILDBOTICS_HOST_URL":       c.Window.URL,
-		"GUILDBOTICS_HOST_TOKEN":     c.Window.Token,
-		"GUILDBOTICS_RESOLVED_GUEST": resolvedDir + "/resolved.json",
-	}
-	if c.Language != "" {
-		env["LANGUAGE"] = c.Language
-	}
-	path := guest[&c.Path]
-	if rel, ok := strings.CutPrefix(c.Path, pkg+string(filepath.Separator)); ok {
-		path = CodeRoot + "/" + filepath.ToSlash(rel)
-	}
-	stdin, err := json.Marshal(wire.CommandRequestJson{
-		Args: c.Args, Cwd: cwd, Name: c.Name, Path: path, Pipe: c.Pipe, WantsResult: c.WantsResult,
+	return guest.Run(ctx, Entry{
+		Boot: vm.Boot{
+			Snapshot: device.Snapshot, MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs,
+			Mounts: l.Shape.Mounts, Network: l.Network,
+		},
+		Process:   vm.Process{Argv: EntryArgv, Cwd: l.Shape.Cwd, Env: l.Shape.Env, Stdin: stdin},
+		Stop:      c.Stop,
+		Links:     l.Shape.Links,
+		Worktree:  l.Shape.Copy,
+		Processes: s.Processes,
+		BeginWriteBack: func() bool {
+			return cancellation == nil || cancellation.Finish()
+		},
+		// The microVM goes on running the member window's processes until
+		// the writes it accepted before the entry ended have settled.
+		Settle: s.Settle,
 	})
-	if err != nil {
-		return Entry{}, err
-	}
-	network := c.Network
-	network.HostPorts = append(slices.Clip(network.HostPorts), c.Window.Port)
-	return Entry{
-		Boot:    vm.Boot{MemoryMiB: c.MemoryMiB, CPUs: c.CPUs, Mounts: mounts, Network: network},
-		Process: vm.Process{Argv: EntryArgv, Cwd: cwd, Env: env, Stdin: stdin},
-		Stop:    c.Stop,
-	}, nil
 }
 
-type namedMount struct {
-	name  string
-	mount vm.Mount
-}
-
-// inspectedMounts are the directories a command inspecting scopes mounts
-// read-only at their own paths, by name: those that exist.
-func inspectedMounts(host Host, c Command, scopes []wire.CommandAccessInspectsElem) ([]namedMount, error) {
-	sorted := slices.Clone(scopes)
-	slices.Sort(sorted)
-	var mounts []namedMount
-	for _, scope := range slices.Compact(sorted) {
-		var dirs []namedMount
-		switch scope {
-		case wire.CommandAccessInspectsElemConfig:
-			dirs = []namedMount{
-				{"config", vm.Mount{Host: c.ConfigDir}},
-				// The members' identities, which every workspace shares:
-				// their directory, not the identities' Secrets index.
-				{"identities", vm.Mount{Host: filepath.Join(host.IdentityRoot, ".guildbotics", "config", "team", "members")}},
-			}
-		case wire.CommandAccessInspectsElemDiagnostics:
-			dirs = []namedMount{{"diagnostics", vm.Mount{Host: filepath.Join(c.Workspace, ".guildbotics", "local", "run")}}}
+// Machine is m's runtime as the preflight reads it.
+func (m MicroVM) Machine() Machine {
+	return Machine{Version: vm.Version(), Open: func(context.Context) (ImageStore, error) {
+		if m.Runtime == nil {
+			return nil, m.Unavailable
 		}
-		for _, dir := range dirs {
-			if _, err := os.Stat(dir.mount.Host); errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			checked, err := base.HostDirectory(dir.mount.Host, false)
-			if err != nil {
-				return nil, err
-			}
-			guest, err := GuestPath(checked)
-			if err != nil {
-				return nil, err
-			}
-			mounts = append(mounts, namedMount{dir.name, vm.Mount{Guest: guest, Host: checked, Readonly: true}})
-		}
-	}
-	return mounts, nil
+		return m.Runtime, nil
+	}}
 }
 
-// unwritable is a failure of the runtime to write what the host gives the
-// guest under dir.
-func unwritable(dir string, err error) error {
-	return &vm.Failure{Key: "intelligences.agent_environment.filesystem.unavailable", Params: []string{"path", dir}, Cause: err, Runtime: true}
+// resolvers are the device's nameservers as h reads them, none without a
+// reader.
+func (h Host) resolvers() func() []string {
+	if h.Resolvers == nil {
+		return func() []string { return nil }
+	}
+	return h.Resolvers
 }

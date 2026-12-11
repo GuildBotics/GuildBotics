@@ -206,6 +206,35 @@ func OpenHostDirectory(path string, create bool) (*Dir, error) {
 	return dir, nil
 }
 
+// OpenRegular opens the regular file name under d for reading, refusing a
+// link, and anything else, without blocking on it.
+func (d *Dir) OpenRegular(name string) (*os.File, error) {
+	path := filepath.Join(d.path, name)
+	mode, err := d.Lstat(name)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, err
+	case err != nil:
+		return nil, unavailable(path, err)
+	case mode&fs.ModeSymlink != 0:
+		return nil, &PathProblem{Kind: PathLink, Path: path}
+	case !mode.IsRegular():
+		return nil, unavailable(path, errNotRegular)
+	}
+	file, err := d.OpenFile(name, os.O_RDONLY|readFlags, 0)
+	if err != nil {
+		return nil, unavailable(path, err)
+	}
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		file.Close()
+		if err == nil {
+			err = errNotRegular
+		}
+		return nil, unavailable(path, err)
+	}
+	return file, nil
+}
+
 // ReadHostFileIfPresent reads a regular host file without following a link
 // at its name or any parent; false when it or a parent does not exist.
 func ReadHostFileIfPresent(path string) ([]byte, bool, error) {
@@ -225,27 +254,14 @@ func ReadHostFileIfPresent(path string) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	defer dir.Close()
-	mode, err := dir.Lstat(name)
+	file, err := dir.OpenRegular(name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, false, nil
 	case err != nil:
-		return nil, false, unavailable(path, err)
-	case mode&fs.ModeSymlink != 0:
-		return nil, false, &PathProblem{Kind: PathLink, Path: path}
-	case !mode.IsRegular():
-		return nil, false, unavailable(path, errNotRegular)
-	}
-	file, err := dir.OpenFile(name, os.O_RDONLY|readFlags, 0)
-	if err != nil {
-		return nil, false, unavailable(path, err)
+		return nil, false, err
 	}
 	defer file.Close()
-	if info, err := file.Stat(); err != nil {
-		return nil, false, unavailable(path, err)
-	} else if !info.Mode().IsRegular() {
-		return nil, false, unavailable(path, errNotRegular)
-	}
 	data, err := io.ReadAll(file)
 	if err != nil {
 		return nil, false, unavailable(path, err)

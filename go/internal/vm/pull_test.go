@@ -1,0 +1,117 @@
+package vm
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"guildbotics/go/internal/vm/vmtest"
+
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/registry"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
+)
+
+// pullImages pulls a tag from a registry, then the tag's next version, the
+// first by its digest, and has a build pull its image; then loads an image
+// held under two spellings of its tag again.
+func pullImages(ctx context.Context, c *vmtest.Checks, home, root string) {
+	server := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
+	defer server.Close()
+	r, err := Open(ctx, home, vmtest.Bundle)
+	c.Expect(err == nil, "opening: %v", err)
+	if err != nil {
+		return
+	}
+	at := strings.TrimPrefix(server.URL, "http://")
+	reference := at + "/test/pulled:1"
+	// push puts a version at reference and tells the registry's digest of
+	// its manifest.
+	push := func(file, content string) (string, string) {
+		layer, err := vmtest.ImageArchive(filepath.Join(root, file), "test/pushed:1", content)
+		image, _ := tarball.ImageFromPath(filepath.Join(root, file), nil)
+		tag, _ := name.ParseReference(reference)
+		if err == nil {
+			err = remote.Write(tag, image)
+		}
+		var digest string
+		if err == nil {
+			head, headErr := remote.Head(tag)
+			if err = headErr; err == nil {
+				digest = head.Digest.String()
+			}
+		}
+		c.Expect(err == nil, "pushing %s: %v", file, err)
+		return layer, digest
+	}
+	held := func(what string) map[string]string {
+		images, err := vmtest.Images(ctx)
+		c.Expect(err == nil, "%s: %v", what, err)
+		return images
+	}
+	repository := at + "/test/pulled"
+
+	first, d1 := push("v1.tar", "one\n")
+	c.Expect(r.PullImage(ctx, reference) == nil, "pulling the first version")
+	images := held("first")
+	c.Expect(images[reference] == d1 && images[repository+"@"+d1] == d1, "the first version is not held at the registry's manifest %s: %v", d1, images)
+	second, d2 := push("v2.tar", "two\n")
+	c.Expect(r.PullImage(ctx, reference) == nil, "pulling the next version")
+	images = held("next")
+	c.Expect(images[reference] == d2 && images[repository+"@"+d2] == d2, "the tag is not on the next version %s: %v", d2, images)
+	// The tag moved on: nothing holds the first version but its digest.
+	c.Expect(r.SweepImages(ctx, nil) == nil, "sweeping")
+	c.Expect(!vmtest.Layer(home, first) && vmtest.Layer(home, second), "the sweep kept the wrong version")
+	// A version pulled by its digest is held as that digest names it.
+	c.Expect(r.PullImage(ctx, repository+"@"+d1) == nil, "pulling the first version by its digest")
+	c.Expect(held("by digest")[repository+"@"+d1] == d1, "the first version is not held by its digest: %v", held("by digest"))
+
+	// A build pulls an image this device does not hold before its microVM
+	// boots, which the runtime here, a stand-in, cannot.
+	dir := filepath.Join(root, "snapshots")
+	c.Expect(os.MkdirAll(dir, 0o700) == nil, "no directory")
+	built := at + "/test/built:1"
+	_, err = vmtest.ImageArchive(filepath.Join(root, "built.tar"), "test/pushed:1", "built\n")
+	if err == nil {
+		image, _ := tarball.ImageFromPath(filepath.Join(root, "built.tar"), nil)
+		tag, _ := name.ParseReference(built)
+		err = remote.Write(tag, image)
+	}
+	c.Expect(err == nil, "pushing the built image: %v", err)
+	for _, image := range []string{built, at + "/test/absent:1"} {
+		_, err = r.BuildSnapshot(ctx, Build{Dir: dir, Image: image, Pull: true, MemoryMiB: 512, CPUs: 1, Log: discard(),
+			Name: func(string) string { return "unused" }, Output: func(string) {}})
+		failure, _ := errors.AsType[*Failure](err)
+		c.Expect(failure != nil && failure.Key == runtimeKeys+"build_start_failed", "building on %s: %v", image, err)
+	}
+	c.Expect(held("built")[built] != "", "the build did not pull its image: %v", held("built"))
+	c.Expect(strings.Contains(err.Error(), at+"/test/absent:1"), "a failed pull does not name the image: %v", err)
+
+	// A load moves every spelling of the tag it loads, and no other tag.
+	for i, file := range []string{"alias-1.tar", "alias-2.tar"} {
+		_, err := vmtest.ImageArchive(filepath.Join(root, file), "test/alias:1", file)
+		c.Expect(err == nil, "%s: %v", file, err)
+		var tags []string
+		if i == 0 {
+			tags = []string{"docker.io/test/alias:1"}
+		}
+		_, err = r.LoadImage(ctx, filepath.Join(root, file), tags)
+		c.Expect(err == nil, "loading %s: %v", file, err)
+		images := held(file)
+		c.Expect(images["test/alias:1"] != "" && images["docker.io/test/alias:1"] == images["test/alias:1"],
+			"loading %s left the spellings apart: %v", file, images)
+		c.Expect(images[reference] == d2, "loading %s moved another tag: %v", file, images)
+	}
+}
+
+func TestAPulledOrLoadedImageIsHeldByItsDigestAndEverySpellingOfItsTag(t *testing.T) {
+	t.Parallel()
+	vmtest.InRole(t, "pull")
+}

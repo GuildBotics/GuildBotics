@@ -11,13 +11,11 @@ import (
 	"unicode"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/vm"
 )
 
 // Step is one script a snapshot is built with.
-type Step struct {
-	Label  string `json:"label"`
-	Script string `json:"script"`
-}
+type Step = vm.BuildStep
 
 // Recipe is everything that changes a snapshot's contents, in order.
 type Recipe struct {
@@ -58,11 +56,11 @@ func LoadRecipe(templates string) (Recipe, error) {
 		return Recipe{}, err
 	}
 	var steps []Step
-	step := func(label, script string) { steps = append(steps, Step{label, script}) }
+	step := func(label, script string) { steps = append(steps, Step{Label: label, Script: script}) }
 	// The home is in the recipe, so a snapshot names the home it was built with.
 	step("home", "install -d -m 0700 "+GuestHome)
 	step("uv", fmt.Sprintf("arch=\"$(uname -m)\"\ncurl -fsSL \"https://github.com/astral-sh/uv/releases/download/%s/uv-${arch}-unknown-linux-gnu.tar.gz\" | tar -xz -C /usr/local/bin --strip-components=1 \"uv-${arch}-unknown-linux-gnu/uv\" \"uv-${arch}-unknown-linux-gnu/uvx\"\nuv --version", pins.UVVersion))
-	step("pdf", "apt-get update\napt-get install -y --no-install-recommends "+shellJoin(pins.PDFPackages)+"\nrm -rf /var/lib/apt/lists/*")
+	step("pdf", "apt-get update\napt-get install -y --no-install-recommends "+base.ShellJoin(pins.PDFPackages...)+"\nrm -rf /var/lib/apt/lists/*")
 	venv, python := pins.Venv, pins.PythonVersion
 	step("python", fmt.Sprintf("export UV_PYTHON_INSTALL_DIR=/opt/uv/python\nuv venv --no-cache --python %[2]s %[1]s\ncat > %[1]s/requirements.txt <<'REQUIREMENTS'\n%[3]s\nREQUIREMENTS\nuv pip install --no-cache --python %[1]s -r %[1]s/requirements.txt\necho %[4]s > %[1]s/lib/python%[2]s/site-packages/guildbotics.pth\n%[1]s/bin/python -c 'import weasyprint'",
 		venv, python, strings.TrimRightFunc(string(requirements), unicode.IsSpace), pins.CodeRoot))
@@ -82,7 +80,7 @@ func LoadRecipe(templates string) (Recipe, error) {
 			packages = append(packages, p.Package)
 		}
 	}
-	step("npm", "npm install -g "+shellJoin(packages)+"\nnpm cache clean --force")
+	step("npm", "npm install -g "+base.ShellJoin(packages...)+"\nnpm cache clean --force")
 	for _, p := range provision {
 		if p.Install != "" {
 			step(p.Name, p.Install)
@@ -113,13 +111,4 @@ func (r Recipe) Name(held string) string {
 	}
 	digest := sha256.Sum256(data)
 	return snapshotPrefix + hex.EncodeToString(digest[:8])
-}
-
-// shellJoin is the values as one POSIX shell command line, quoted as Python's
-// shlex.join quotes them.
-func shellJoin(values []string) string {
-	if len(values) == 0 {
-		return ""
-	}
-	return base.ManagedCLICommand(values[0], values[1:]...)
 }
