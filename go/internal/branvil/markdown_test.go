@@ -51,10 +51,9 @@ func TestResolvedMarkdownMatchesTheSharedGuiExamplesAndTracksState(t *testing.T)
 	const other = "acme/other"
 	otherPath := "/repos/" + branviltest.Encode(other)
 	w.Want(201, "POST", "/repos", w.Owner, map[string]any{"path": other, "default_branch": "main"})
-	otherBare := branvil.Layout(w.Data).RepoDir(other)
-	w.Git("push", "-q", otherBare, "main:refs/heads/main")
+	w.PushTo(other, "main:refs/heads/main")
 	w.PushChange("other-change", "other.txt", "other\n")
-	w.Git("push", "-q", otherBare, "HEAD:refs/heads/other-change")
+	w.PushTo(other, "HEAD:refs/heads/other-change")
 	w.Want(201, "POST", otherPath+"/tickets", w.Mira, map[string]any{"title": targets[5].Title})
 	w.Want(201, "POST", otherPath+"/pulls", w.Mira, map[string]any{"head": "other-change", "title": targets[6].Title})
 	// Merging is #634's: the third pull request is merged in its record, as

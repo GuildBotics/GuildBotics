@@ -1,0 +1,312 @@
+package branvil_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/branvil/store"
+)
+
+func TestMain(m *testing.M) {
+	basetest.Main(m, map[string]func() int{"branvil-crash": serveCrashFixture})
+}
+
+func serveCrashFixture() int {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		panic(err)
+	}
+	baseURL := "http://" + ln.Addr().String()
+	cfg, err := branvil.LoadConfig("", os.Args[1])
+	if err != nil {
+		panic(err)
+	}
+	cfg.Failpoint = os.Getenv("GUILDBOTICS_FAILPOINT")
+	svc, err := branvil.Open(cfg, &branvil.MemoryVault{}, baseURL, os.Args[2])
+	if err != nil {
+		panic(err)
+	}
+	svc.SetHost(branviltest.Host{})
+	fmt.Println(baseURL)
+	if err := http.Serve(ln, svc.HandlerWith(svc.TestRoutes())); err != nil {
+		panic(err)
+	}
+	return 0
+}
+
+func startCrashFixture(t *testing.T, w *branviltest.World, failpoint string) (string, func()) {
+	t.Helper()
+	env := basetest.NewEnv(t).With("GUILDBOTICS_FAILPOINT", failpoint)
+	cmd := basetest.Command(t, "branvil-crash", env, w.Data, branviltest.GitPath(t))
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(line), func() {
+		t.Helper()
+		if err := cmd.Wait(); err == nil {
+			t.Fatal("failpoint did not stop the service")
+		}
+	}
+}
+
+func TestStartupCompletesOrDropsTheJournaledMerge(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"before", "after"} {
+		t.Run(phase, func(t *testing.T) {
+			w := branviltest.NewWorld(t, nil)
+			ticket := w.Ticket("Recover")
+			w.PushChange("feature", "f.txt", "one")
+			w.OpenPull("feature", []any{map[string]any{"url": ticket.S("url"), "closes": true}})
+			path := landPath(w, 1)
+			pull := w.OK(path, w.Mira)
+			w.Stop()
+			url, wait := startCrashFixture(t, w, "merge_"+phase+"_update_ref")
+			payload, err := json.Marshal(mergeInputFor(pull))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url+branvil.APIPrefix+path+"/merge", bytes.NewReader(payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+w.Owner)
+			req.Header.Set("Content-Type", "application/json")
+			if resp, err := http.DefaultClient.Do(req); err == nil {
+				resp.Body.Close()
+				t.Fatalf("merge returned an HTTP response despite the crash: %d", resp.StatusCode)
+			}
+			wait()
+			bare := branvil.Layout(w.Data).RepoDir(branviltest.Repo)
+			main, err := branviltest.Git(t, bare, "rev-parse", "refs/heads/main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := pull.S("base_sha")
+			if phase == "after" {
+				want = pull.S("head_sha")
+			}
+			if main != want {
+				t.Fatalf("Git main at %s, want %s", main, want)
+			}
+			w.Restart()
+			after := w.OK(path, w.Mira)
+			closed := w.OK(w.RepoPath()+"/tickets/1", w.Mira).S("state") == "closed"
+			if after.B("merged") != (phase == "after") || closed != (phase == "after") {
+				t.Fatalf("phase %s: pull %s, ticket closed=%v", phase, after.String(), closed)
+			}
+			if phase == "after" {
+				checks := w.OK(path+"/checks", w.Mira).At("merge_checks")
+				if checks.S("source") != "merge" || checks.S("required_checks") != "passed" ||
+					checks.S("head_sha") != pull.S("head_sha") || checks.S("base_sha") != pull.S("base_sha") ||
+					len(checks.Items("checks")) != 0 {
+					t.Fatalf("recovered merge evidence: %s", checks.String())
+				}
+			}
+			if n := w.OK("/admin/diagnostics", w.Owner).N("storage", "pending_ref_operations"); n != 0 {
+				t.Fatalf("pending operations after restart: %v", n)
+			}
+		})
+	}
+}
+
+func TestStartupRecordsPushWhenPostReceiveCrashes(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	w.PushChange("feature", "f.txt", "one")
+	w.OpenPull("feature", []any{})
+	path := landPath(w, 1)
+	before := w.OK(path, w.Mira)
+	w.Stop()
+	url, wait := startCrashFixture(t, w, "post_receive_before_record")
+	if err := os.WriteFile(filepath.Join(w.Work, "f.txt"), []byte("one\ntwo\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.Git("commit", "-qam", "unrecorded")
+	head := w.Git("rev-parse", "HEAD")
+	_, _ = branviltest.GitHTTP(t, w.Work, "mira", w.Mira, "push", "-q", url+"/git/acme/demo.git", "HEAD:refs/heads/feature")
+	wait()
+	w.Restart()
+	after := w.OK(path, w.Mira)
+	if after.S("head_sha") != head || after.S("updated_at") <= before.S("updated_at") {
+		t.Fatalf("updated pull after rescan: %s", after.String())
+	}
+}
+
+func TestStartupRemovesStaleGitLocks(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	w.PushChange("feature", "f.txt", "one")
+	w.OpenPull("feature", []any{})
+	w.Stop()
+	bare := branvil.Layout(w.Data).RepoDir(branviltest.Repo)
+	for _, rel := range []string{"refs/heads/feature.lock", "config.lock", "objects/info/commit-graphs/commit-graph-chain.lock"} {
+		path := filepath.Join(bare, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.Restart()
+	w.PushChange("feature", "f.txt", "two")
+	path := landPath(w, 1)
+	w.Want(200, "POST", path+"/merge", w.Owner, mergeInputFor(w.OK(path, w.Owner)))
+}
+
+func TestMaintenanceRefusesToOpenTheRunningService(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	for name, check := range map[string]func(string, io.Writer) error{"check": branvil.Check, "reindex": branvil.Reindex} {
+		if err := check(w.Data, io.Discard); err == nil {
+			t.Errorf("%s accepted a live database", name)
+		}
+	}
+	runner := w.Member(w.Owner, "builder", "runner")
+	w.Want(403, "GET", w.RepoPath(), runner, nil)
+	w.Stop()
+	if err := branvil.Reindex(w.Data, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err := branvil.Check(w.Data, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRunningBackupRestoresGitAndLinkedRecords(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	ticket := w.Ticket("Back me up")
+	image := pngOf(32)
+	attachment := upload(t, w.Server, w.Mira, "fixture.png", "image/png", image)
+	if attachment.status != 201 {
+		t.Fatalf("attachment upload: %d", attachment.status)
+	}
+	imageURL := attachment.json().S("url")
+	w.Want(200, "PATCH", w.RepoPath()+"/tickets/1", w.Mira, map[string]any{"body": "![fixture](" + imageURL + ")"})
+	head := w.PushChange("ticket/1", "f.txt", "one")
+	w.OpenPull("ticket/1", []any{map[string]any{"url": ticket.S("url"), "closes": true}})
+	path := landPath(w, 1)
+	w.Want(201, "POST", path+"/reviews", w.Rowan, map[string]any{"verdict": "approve", "commit": head})
+	w.Want(201, "POST", path+"/comments", w.Mira, map[string]any{"body": "ready"})
+	w.Want(200, "PUT", "/admin/webhook", w.Owner, map[string]any{"url": "http://127.0.0.1:9001/fixture-credential"})
+	w.Stop()
+	branviltest.EditRecords(t, branvil.Layout(w.Data).DB(), store.Members, func(member map[string]any) {
+		if member["name"] == "alice" {
+			member["accounts"] = []any{map[string]any{"provider": "github", "login": "fixture", "kind": "token", "set_at": "2000-01-01T00:00:00Z"}}
+		}
+	})
+	source := branvil.NewSecrets(w.Vault, w.Data)
+	if err := w.Vault.Set(source.Account("alice", "github"), "fixture-account-credential"); err != nil {
+		t.Fatal(err)
+	}
+	w.Restart()
+	from := filepath.Join(w.Dir, "backup")
+	if err := branvil.RequestBackup(t.Context(), w.URL, w.Owner, from, false); err != nil {
+		t.Fatal(err)
+	}
+	w.Want(400, "POST", "/admin/backup", w.Owner, map[string]any{"to": filepath.Join(w.Data, "inside")})
+	dest := filepath.Join(w.Dir, "restored")
+	var out strings.Builder
+	if err := branvil.Restore(t.Context(), from, dest, branviltest.GitPath(t), &out); err != nil {
+		t.Fatalf("restore: %v, %s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "set the github credential of alice again") {
+		t.Errorf("missing credential warning: %s", out.String())
+	}
+	restored := branvil.NewSecrets(w.Vault, dest)
+	if _, found, err := w.Vault.Get(restored.Account("alice", "github")); err != nil || found {
+		t.Errorf("an upstream credential crossed the restore, found=%t error=%v", found, err)
+	}
+	s := branviltest.Start(t, dest, w.Vault)
+	pull := s.OK(path, w.Mira)
+	if pull.S("head_sha") != head || !pull.B("tickets", 0, "closes") || pull.N("approvals") != 1 {
+		t.Fatalf("restored pull: %s", pull.String())
+	}
+	if got := s.OK(path+"/comments", w.Mira).S("items", 0, "body"); got != "ready" {
+		t.Errorf("restored comment: %q", got)
+	}
+	if got := s.OK(w.RepoPath()+"/tickets/1", w.Mira).S("title"); got != "Back me up" {
+		t.Errorf("restored ticket: %q", got)
+	}
+	if got := sendRaw(t, s, http.MethodGet, imageURL, w.Mira, nil, nil); got.status != 200 || !bytes.Equal(got.body, image) {
+		t.Errorf("restored attachment: %d", got.status)
+	}
+	if s.OK("/admin/webhook", w.Owner).B("set") {
+		t.Error("a vault credential crossed the restore")
+	}
+	manifest := filepath.Join(from, "manifest.json")
+	blob, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	altered := bytes.Replace(blob, []byte(`"path": "branvil.db"`), []byte(`"path": "../branvil.db"`), 1)
+	if bytes.Equal(blob, altered) {
+		t.Fatal("database path missing from manifest")
+	}
+	if err := os.WriteFile(manifest, altered, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	invalid := filepath.Join(w.Dir, "invalid")
+	if err := branvil.Restore(context.Background(), from, invalid, branviltest.GitPath(t), io.Discard); err == nil {
+		t.Error("accepted an escaping manifest path")
+	}
+	if err := os.WriteFile(manifest, blob, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(branvil.Layout(from).DB(), []byte("corrupt snapshot"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := branvil.Restore(t.Context(), from, invalid, branviltest.GitPath(t), io.Discard); err == nil {
+		t.Error("accepted a corrupted file")
+	}
+	if _, err := os.Stat(invalid); !os.IsNotExist(err) {
+		t.Errorf("failed restore created its destination: %v", err)
+	}
+}
+
+func TestPullsTicketsAndTokensSurviveRestart(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	ticket := w.Ticket("Persist")
+	head := w.PushChange("feature", "f.txt", "one")
+	w.OpenPull("feature", []any{map[string]any{"url": ticket.S("url"), "closes": true}})
+	path := landPath(w, 1)
+	w.Want(201, "POST", path+"/comments", w.Rowan, map[string]any{"body": "kept"})
+	w.Restart()
+	if got := w.OK(w.RepoPath()+"/tickets/1", w.Mira).S("title"); got != "Persist" {
+		t.Errorf("ticket: %s", got)
+	}
+	p := w.OK(path, w.Mira)
+	if p.S("head_sha") != head || !p.B("tickets", 0, "closes") {
+		t.Errorf("pull: %s", p.String())
+	}
+	if got := w.OK(path+"/comments", w.Rowan).S("items", 0, "body"); got != "kept" {
+		t.Errorf("comment: %s", got)
+	}
+	if got := w.Ticket("Next").S("key"); got != "2" {
+		t.Errorf("new ticket number: %s", got)
+	}
+}

@@ -676,9 +676,8 @@ func TestTheBoardListsTheClosedItemsOfItsWorkspace(t *testing.T) {
 	// The same in a repository of another workspace.
 	w.Want(201, "POST", "/workspaces", w.Owner, map[string]any{"name": "beta"})
 	w.Want(201, "POST", "/repos", w.Owner, map[string]any{"path": "beta/x"})
-	bare := branvil.Layout(w.Data).RepoDir("beta/x")
-	w.Git("push", "-q", bare, "main")
-	w.Git("push", "-q", bare, "feature")
+	w.PushTo("beta/x", "main")
+	w.PushTo("beta/x", "feature")
 	betaPulls := "/repos/" + branviltest.Encode("beta/x") + "/pulls"
 	w.Want(201, "POST", betaPulls, w.Mira, map[string]any{"head": "feature", "title": "There"})
 	w.Want(200, "POST", betaPulls+"/1/close", w.Mira, map[string]any{})

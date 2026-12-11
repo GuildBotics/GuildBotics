@@ -233,3 +233,10 @@ func WantError(t testing.TB, status int, body any, wantStatus int, wantCode, wha
 
 // Encode is a repository path as one path segment.
 func Encode(path string) string { return strings.ReplaceAll(path, "/", "%2F") }
+
+// Git re-executes the test executable when it invokes a service hook.
+func init() {
+	if len(os.Args) == 4 && os.Args[1] == "server" && os.Args[2] == "git-hook" {
+		os.Exit(branvil.RunHook(os.Args[3], os.Getenv, os.Stdin, os.Stderr))
+	}
+}

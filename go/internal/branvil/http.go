@@ -494,12 +494,29 @@ func (a *App) routes() []Route {
 		{"GET", "/repos/{repo}/pulls/{number}", member, pullOK(func(r *request, n uint64) (*PullView, error) {
 			return a.getPull(r.ctx(), r.caller, r.path("repo"), n)
 		})},
+		{"POST", "/repos/{repo}/pulls/{number}/merge", owner, pullOK(func(r *request, n uint64) (*PullView, error) {
+			if err := r.caller.requireOwner(); err != nil {
+				return nil, err
+			}
+			input, err := decode[mergeInput](r)
+			if err != nil {
+				return nil, err
+			}
+			repo, _, err := a.visiblePull(r.caller, r.path("repo"), n)
+			if err != nil {
+				return nil, err
+			}
+			return a.mergePull(r.ctx(), repo.ID, n, input, false)
+		})},
 		{"PATCH", "/repos/{repo}/pulls/{number}", member, pullOK(func(r *request, n uint64) (*PullView, error) {
 			patch, err := decode[PullPatch](r)
 			if err != nil {
 				return nil, err
 			}
 			return a.updatePull(r.ctx(), r.caller, r.path("repo"), n, patch)
+		})},
+		{"GET", "/repos/{repo}/pulls/{number}/checks", member, pullOK(func(r *request, n uint64) (*pullChecks, error) {
+			return a.getPullChecks(r.ctx(), r.caller, r.path("repo"), n)
 		})},
 		{"GET", "/repos/{repo}/pulls/{number}/activity", member, pullOK(func(r *request, n uint64) (*Activity, error) {
 			return a.pullActivity(r.ctx(), r.caller, r.path("repo"), n)
@@ -697,6 +714,26 @@ func (a *App) routes() []Route {
 		})},
 		{"GET", "/events", member, a.events},
 		{"GET", "/admin/diagnostics", owner, ok(a.diagnostics)},
+		{"GET", "/admin/webhook", owner, ok(func(r *request) (webhookView, error) {
+			return a.webhookStatus(r.caller)
+		})},
+		{"PUT", "/admin/webhook", owner, ok(func(r *request) (webhookView, error) {
+			input, err := decode[webhookInput](r)
+			if err != nil {
+				return webhookView{}, err
+			}
+			return a.updateWebhook(r.caller, &input)
+		})},
+		{"DELETE", "/admin/webhook", owner, ok(func(r *request) (webhookView, error) {
+			return a.updateWebhook(r.caller, nil)
+		})},
+		{"POST", "/admin/backup", owner, ok(func(r *request) (*backupManifest, error) {
+			input, err := decode[backupInput](r)
+			if err != nil {
+				return nil, err
+			}
+			return a.backup(r.ctx(), r.caller, input)
+		})},
 	}
 }
 
@@ -929,6 +966,14 @@ func (a *App) HandlerWith(extra []Route) http.Handler {
 	// methods it has.
 	routed := http.HandlerFunc(func(w http.ResponseWriter, hr *http.Request) {
 		raw := hr.URL.EscapedPath()
+		switch {
+		case strings.HasPrefix(raw, "/git/"):
+			a.smartHTTP(w, hr)
+			return
+		case raw == hookPrefix+"pre-receive" || raw == hookPrefix+"post-receive":
+			a.receiveHook(w, hr, raw == hookPrefix+"pre-receive")
+			return
+		}
 		if _, pattern := mux.Handler(hr); writtenAs(pattern, raw) {
 			mux.ServeHTTP(w, hr)
 			return

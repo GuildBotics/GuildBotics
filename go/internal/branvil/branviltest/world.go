@@ -1,6 +1,7 @@
 package branviltest
 
 import (
+	"encoding/base64"
 	"net/http"
 	"os"
 	"os/exec"
@@ -28,7 +29,7 @@ type World struct {
 	*Server
 	// Owner, Rowan and Mira are the tokens of the members.
 	Owner, Rowan, Mira string
-	// Work is a clone whose pushes go to the bare repository directly.
+	// Work is the local repository used for pushes over Smart HTTP.
 	Work string
 }
 
@@ -58,14 +59,23 @@ func NewWorld(t testing.TB, configure func(data string)) *World {
 	w.write("README.md", "demo\n")
 	w.Git("add", "README.md")
 	w.Git("commit", "-qm", "initial")
-	w.Git("push", "-q", w.bare(), "main")
+	w.PushTo(Repo, "main")
 	return w
 }
 
 // RepoPath is the API path of the world's repository.
 func (w *World) RepoPath() string { return "/repos/" + Encode(Repo) }
 
-func (w *World) bare() string { return branvil.Layout(w.Data).RepoDir(Repo) }
+// PushTo updates the given repository over HTTP as the owner.
+func (w *World) PushTo(repo, refspec string) {
+	w.T.Helper()
+	token := w.Want(201, "POST", "/members/alice/tokens", w.Owner, map[string]any{"label": "git-fixture"})
+	defer w.Want(204, "DELETE", "/members/alice/tokens/"+token.S("id"), w.Owner, nil)
+	out, err := GitHTTP(w.T, w.Work, "alice", token.S("token"), "push", "-q", w.URL+"/git/"+repo+".git", refspec)
+	if err != nil {
+		w.T.Fatalf("push %s: %v: %s", refspec, err, out)
+	}
+}
 
 func (w *World) write(file, content string) {
 	if err := os.WriteFile(filepath.Join(w.Work, file), []byte(content), 0o600); err != nil {
@@ -88,13 +98,25 @@ func (w *World) Git(args ...string) string {
 // configuration, a fixed identity) and returns its trimmed output.
 func Git(t testing.TB, dir string, args ...string) (string, error) {
 	t.Helper()
+	return git(t, dir, nil, args...)
+}
+
+// GitHTTP authenticates a Git request without putting credentials in its arguments.
+func GitHTTP(t testing.TB, dir, member, token string, args ...string) (string, error) {
+	t.Helper()
+	header := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(member+":"+token))
+	return git(t, dir, []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=" + header}, args...)
+}
+
+func git(t testing.TB, dir string, env []string, args ...string) (string, error) {
+	t.Helper()
 	global := filepath.Join(t.TempDir(), "gitconfig")
 	if err := os.WriteFile(global, []byte("[user]\n\tname = Test\n\temail = test@example.invalid\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(GitPath(t), args...)
 	cmd.Dir = dir
-	cmd.Env = runner.GitEnv(global, nil)
+	cmd.Env = runner.GitEnv(global, env)
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
@@ -111,7 +133,7 @@ func (w *World) PushChange(branch, file, content string) string {
 	w.write(file, content)
 	w.Git("add", file)
 	w.Git("commit", "-qm", "change "+file)
-	w.Git("push", "-q", w.bare(), "+HEAD:refs/heads/"+branch)
+	w.PushTo(Repo, "+HEAD:refs/heads/"+branch)
 	return w.Git("rev-parse", "HEAD")
 }
 

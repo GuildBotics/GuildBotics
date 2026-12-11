@@ -42,6 +42,7 @@ func archiveClassification(head string) []archiveRoute {
 		{"DELETE", "/repos/{repo}/pulls/{number}/reactions", true, reaction},
 		{"PUT", "/repos/{repo}/pulls/{number}/reviewers/{name}", true, nil},
 		{"DELETE", "/repos/{repo}/pulls/{number}/reviewers/{name}", true, nil},
+		{"POST", "/repos/{repo}/pulls/{number}/merge", true, map[string]any{"expected_head": head, "expected_base": head}},
 		{"POST", "/repos/{repo}/pulls/{number}/close", true, nil},
 		{"POST", "/repos/{repo}/pulls/{number}/reopen", true, nil},
 		{"POST", "/repos/{repo}/tickets", true, map[string]any{"title": "t", "body": "b"}},

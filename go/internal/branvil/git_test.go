@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -72,5 +74,47 @@ func TestHunksStartAtTheFirstAtLine(t *testing.T) {
 	}
 	if got := hunksOf("diff --git a/x b/x\nrename from x\n"); got != "" {
 		t.Fatalf("hunks %q", got)
+	}
+}
+
+func TestUnrelatedConflictInspectionKeepsMergesStrict(t *testing.T) {
+	t.Parallel()
+	program, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout := Layout(t.TempDir())
+	if err := layout.Create(); err != nil {
+		t.Fatal(err)
+	}
+	git := newGit(layout, program, 1, 10*time.Second)
+	dir := layout.RepoDir("acme/demo")
+	if err := git.initBare(t.Context(), dir, "main"); err != nil {
+		t.Fatal(err)
+	}
+	commit := func(message string) string {
+		t.Helper()
+		out, err := git.runInput(t.Context(), dir, nil, strings.NewReader(message), "hash-object", "-w", "--stdin")
+		if err != nil || !out.ok() {
+			t.Fatalf("could not write blob: %v", err)
+		}
+		entry := "100644 blob " + strings.TrimSpace(out.text()) + "\ta.txt\n"
+		out, err = git.runInput(t.Context(), dir, nil, strings.NewReader(entry), "mktree")
+		if err != nil || !out.ok() {
+			t.Fatalf("could not write tree: %v", err)
+		}
+		env := []string{"GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@localhost", "GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@localhost"}
+		out, err = git.runEnv(t.Context(), dir, env, "commit-tree", strings.TrimSpace(out.text()), "-m", message)
+		if err != nil || !out.ok() {
+			t.Fatalf("could not write commit: %v", err)
+		}
+		return strings.TrimSpace(out.text())
+	}
+	one, two := commit("one"), commit("two")
+	if tree, _, err := git.mergeTree(t.Context(), dir, one, two, false); err != nil || tree != "" {
+		t.Fatalf("strict merge produced a tree %q: %v", tree, err)
+	}
+	if _, files, err := git.mergeTree(t.Context(), dir, one, two, true); err != nil || !slices.Equal(files, []string{"a.txt"}) {
+		t.Errorf("conflict preview: %v %v", files, err)
 	}
 }

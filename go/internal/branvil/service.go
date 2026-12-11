@@ -2,7 +2,9 @@ package branvil
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"sync"
 
 	"guildbotics/go/internal/branvil/store"
@@ -20,6 +22,7 @@ const ownerName = "owner"
 type Service struct {
 	*App
 	stop       context.CancelFunc
+	gitLock    *os.File
 	background sync.WaitGroup
 }
 
@@ -32,6 +35,7 @@ func Open(cfg *Config, vault Vault, baseURL, gitPath string) (*Service, error) {
 	if err := layout.Create(); err != nil {
 		return nil, err
 	}
+	// Check the database's own exclusivity before waiting for an old Git.
 	s, err := store.Open(layout.DB(), cfg.Storage.ReadConcurrency)
 	if err != nil {
 		return nil, err
@@ -67,14 +71,30 @@ func prepare(cfg *Config, vault Vault, baseURL, gitPath string, s *store.Store) 
 			stop()
 		}
 	}()
+	lock, err := app.Layout.gitLock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			_ = lock.Close()
+		}
+	}()
+	app.git.lock = lock
 	if _, err = app.git.version(ctx); err != nil {
 		return nil, fmt.Errorf("git is not usable: %s", appError(err).Message)
+	}
+	if err = installHooks(app.Layout); err != nil {
+		return nil, err
 	}
 	// Every managed repository carries Branvil's configuration even if it
 	// was changed on disk.
 	repos, err := read(s, func(r *store.Reader) ([]Repo, error) { return store.PrefixAll[Repo](r, store.Repos, nil) })
 	for _, repo := range repos {
 		dir := app.Layout.RepoDir(repo.Path)
+		if err == nil {
+			err = removeStaleLocks(dir)
+		}
 		if err == nil {
 			err = app.git.configure(ctx, dir)
 		}
@@ -85,8 +105,18 @@ func prepare(cfg *Config, vault Vault, baseURL, gitPath string, s *store.Store) 
 	if err != nil {
 		return nil, err
 	}
-	svc := &Service{App: app, stop: stop}
+	if err = app.recoverJournal(ctx); err != nil {
+		return nil, err
+	}
+	for _, repo := range repos {
+		if err = app.recordRefs(ctx, &repo, nil); err != nil {
+			return nil, err
+		}
+	}
+	svc := &Service{App: app, stop: stop, gitLock: lock}
 	svc.background.Go(func() { app.sweepAttachmentsHourly(ctx) })
+	events := app.Events.Subscribe()
+	svc.background.Go(func() { app.runLanding(ctx, events) })
 	return svc, nil
 }
 
@@ -96,5 +126,5 @@ func (s *Service) Close() error {
 	s.stop()
 	s.background.Wait()
 	s.App.Close()
-	return s.Store.Close()
+	return errors.Join(s.Store.Close(), s.gitLock.Close())
 }

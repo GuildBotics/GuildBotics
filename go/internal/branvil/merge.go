@@ -1,0 +1,330 @@
+package branvil
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"fmt"
+	"strings"
+
+	"guildbotics/go/internal/branvil/store"
+)
+
+type mergeInput struct {
+	Head string `json:"expected_head"`
+	Base string `json:"expected_base"`
+}
+
+type mergeChecks struct {
+	Source         string           `json:"source"`
+	RequiredChecks string           `json:"required_checks"`
+	Head           string           `json:"head_sha"`
+	Base           string           `json:"base_sha"`
+	Checks         []jsontext.Value `json:"checks"`
+}
+
+type journalEntry struct {
+	ID   string    `json:"id"`
+	Repo string    `json:"repo"`
+	Ref  string    `json:"refname"`
+	Old  string    `json:"old"`
+	New  string    `json:"new"`
+	Op   journalOp `json:"op"`
+	At   string    `json:"created_at"`
+}
+
+type journalOp struct {
+	Kind   string       `json:"kind"`
+	Number uint64       `json:"number"`
+	Checks *mergeChecks `json:"checks,omitzero"`
+}
+
+func (a *App) mergePull(ctx context.Context, id string, number uint64, input mergeInput, auto bool) (*PullView, error) {
+	var merged *Pull
+	var repo *Repo
+	err := a.Locked(ctx, id, func(ctx context.Context) (err error) {
+		repo, err = read(a.Store, func(r *store.Reader) (*Repo, error) { return repoByID(r, id) })
+		if err != nil {
+			return err
+		}
+		merged, err = a.mergeLocked(ctx, repo, number, input, auto)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	a.Events.Publish("pull", repo.Path, fmt.Sprint(number))
+	for _, link := range merged.Tickets {
+		if link.Closes && link.Local != nil {
+			a.Events.Publish("ticket", repo.Path, fmt.Sprint(link.Local.Number))
+		}
+	}
+	return a.currentView(ctx, repo, merged)
+}
+
+func (a *App) mergeLocked(ctx context.Context, repo *Repo, number uint64, input mergeInput, auto bool) (*Pull, error) {
+	if err := writable(repo); err != nil {
+		return nil, err
+	}
+	if auto && !repo.AutoLand {
+		return nil, errConflictCode("not_mergeable", "%s no longer lands its pull requests by itself.", repo.Path)
+	}
+	p, err := read(a.Store, func(r *store.Reader) (*Pull, error) { return loadPull(r, repo, number) })
+	if err != nil {
+		return nil, err
+	}
+	if p.State != "open" || p.Draft {
+		return nil, errConflictCode("not_mergeable", "!%d must be open and ready for review.", number)
+	}
+	if repo.Upstream != nil && p.Base == repo.DefaultBranch {
+		return nil, errConflictCode("not_mergeable", "%s merges on %s; publish !%d instead.", repo.Path, repo.Upstream.Provider, number)
+	}
+	tips, err := a.tips(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	head, base := tips[p.Head], tips[p.Base]
+	if head != input.Head {
+		return nil, errConflictCode("head_moved", "The head of !%d moved. Nothing was written.", number)
+	}
+	if base != input.Base {
+		return nil, errConflictCode("base_moved", "The base of !%d moved. Nothing was written.", number)
+	}
+	var approvalCount uint64
+	var awaiting bool
+	if err := a.Store.Read(func(r *store.Reader) error {
+		reviews, err := reviewsOf(r, p)
+		if err != nil {
+			return err
+		}
+		approvalCount = approvals(reviewStates(p, reviews, head))
+		messages, err := unanswered(r, p, a.pullURL(repo.Path, number))
+		awaiting = len(messages) > 0
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	view, err := a.evaluateLanding(ctx, repo, p, tips, approvalCount, awaiting)
+	if err != nil {
+		return nil, err
+	}
+	if len(view.Blockers) != 0 {
+		var blockers []string
+		for _, reason := range view.Blockers {
+			blockers = append(blockers, reason.Code+": "+reason.Message)
+		}
+		return nil, errConflictCode("not_mergeable", "%s", strings.Join(blockers, "; "))
+	}
+	dir := a.Layout.RepoDir(repo.Path)
+	sha, err := a.git.mergeCommit(ctx, dir, base, head, view.tree, fmt.Sprintf("Merge !%d: %s", number, p.Title))
+	if err != nil {
+		return nil, err
+	}
+	hidden := fmt.Sprintf("refs/branvil/merged/%d", number)
+	if _, err := a.git.runOK(ctx, dir, "update-ref", hidden, head); err != nil {
+		return nil, err
+	}
+	entry := journalEntry{ID: newID("jnl"), Repo: repo.ID, Ref: "refs/heads/" + p.Base, Old: base, New: sha, At: now(),
+		Op: journalOp{Kind: "merge", Number: number, Checks: &mergeChecks{
+			Source: "merge", RequiredChecks: "passed", Head: head, Base: base, Checks: []jsontext.Value{},
+		}},
+	}
+	if err := a.Store.Write(func(w *store.Writer) error { return w.Put(store.Journal, idKey(entry.ID), entry) }); err != nil {
+		return nil, err
+	}
+	a.failpoint("merge_before_update_ref")
+	cmd := fmt.Sprintf("verify refs/heads/%s %s\nupdate %s %s %s\n", p.Head, head, entry.Ref, sha, base)
+	out, err := a.git.runInput(ctx, dir, nil, strings.NewReader(cmd), "update-ref", "--stdin")
+	if err != nil {
+		return nil, err
+	}
+	if !out.ok() {
+		tips, err = a.tips(ctx, repo)
+		if err != nil {
+			return nil, err
+		}
+		if tips[p.Base] == sha {
+			return a.finishMerge(ctx, repo, entry)
+		}
+		if tips[p.Base] == base && tips[p.Head] == head {
+			return nil, errInternal("Git could not commit the ref update")
+		}
+		if err := a.clearJournal(entry.ID); err != nil {
+			return nil, err
+		}
+		if tips[p.Head] != head {
+			return nil, errConflictCode("head_moved", "The head of !%d moved. Nothing was written.", number)
+		}
+		return nil, errConflictCode("base_moved", "The base of !%d moved. Nothing was written.", number)
+	}
+	a.failpoint("merge_after_update_ref")
+	return a.finishMerge(ctx, repo, entry)
+}
+
+func (g *Git) mergeCommit(ctx context.Context, dir, base, head, tree, message string) (string, error) {
+	out, err := g.run(ctx, dir, "merge-base", "--is-ancestor", base, head)
+	if err != nil || out.ok() {
+		return head, err
+	}
+	if out.Status != 1 {
+		return "", errInternal("Git could not compare the merge parents")
+	}
+	env := []string{"GIT_AUTHOR_NAME=GuildBotics", "GIT_AUTHOR_EMAIL=guildbotics@localhost",
+		"GIT_COMMITTER_NAME=GuildBotics", "GIT_COMMITTER_EMAIL=guildbotics@localhost"}
+	out, err = g.runEnv(ctx, dir, env, "commit-tree", tree, "-p", base, "-p", head, "-m", message)
+	if err != nil {
+		return "", err
+	}
+	if !out.ok() {
+		return "", errInternal("Git could not create the merge commit")
+	}
+	return strings.TrimSpace(out.text()), nil
+}
+
+func (a *App) clearJournal(id string) error {
+	return a.Store.Write(func(w *store.Writer) error {
+		_, err := w.Del(store.Journal, idKey(id))
+		return err
+	})
+}
+
+func (a *App) finishMerge(ctx context.Context, repo *Repo, entry journalEntry) (*Pull, error) {
+	p, err := write(a.Store, func(w *store.Writer) (*Pull, error) { return applyMerge(w, repo, entry) })
+	if err != nil {
+		return nil, err
+	}
+	if err := a.retireMergedHead(ctx, repo, p); err != nil {
+		return nil, err
+	}
+	if err := a.recordRefs(ctx, repo, nil); err != nil {
+		return nil, err
+	}
+	return p, a.clearJournal(entry.ID)
+}
+
+func applyMerge(w *store.Writer, repo *Repo, entry journalEntry) (*Pull, error) {
+	if entry.Op.Kind != "merge" {
+		return nil, errInternal("unknown ref journal operation")
+	}
+	old, err := loadPull(&w.Reader, repo, entry.Op.Number)
+	if err != nil || old.Merged {
+		return old, err
+	}
+	p := clonePull(old)
+	at, head := now(), entry.New
+	if entry.Op.Checks != nil {
+		head = entry.Op.Checks.Head
+		checks := jsontext.Value(mustJSON(entry.Op.Checks))
+		p.MergeChecks = &checks
+	}
+	p.State, p.Merged, p.UpdatedAt = "closed", true, at
+	p.ClosedAt, p.MergedAt = &at, &at
+	p.MergeSHA, p.MergedHead, p.MergedBase = &entry.New, &head, &entry.Old
+	p.Revision++
+	if _, err := w.Del(store.Landing, itemKey(repo.ID, p.Number)); err != nil {
+		return nil, err
+	}
+	if err := writePull(w, old, p); err != nil {
+		return nil, err
+	}
+	var left []ItemID
+	for _, link := range p.Tickets {
+		if link.Closes && link.Local != nil {
+			left = append(left, *link.Local)
+		}
+	}
+	for len(left) > 0 {
+		remaining := left[:0]
+		for _, id := range left {
+			closed, err := closeByMerge(w, id, at)
+			if err != nil {
+				return nil, err
+			}
+			if !closed {
+				remaining = append(remaining, id)
+			}
+		}
+		if len(remaining) == len(left) {
+			break
+		}
+		left = remaining
+	}
+	return p, nil
+}
+
+func closeByMerge(w *store.Writer, id ItemID, at string) (bool, error) {
+	var old Ticket
+	found, err := w.Get(store.Tickets, itemKey(id.Repo, id.Number), &old)
+	if err != nil || !found {
+		return !found, err
+	}
+	open, err := hasOpenChildren(&w.Reader, id)
+	if err != nil || open || old.Repair != nil {
+		return false, err
+	}
+	t := old
+	if _, err := setState(&w.Reader, &t, "closed", nil, at); err != nil {
+		return false, err
+	}
+	t.UpdatedAt = at
+	t.Revision++
+	return true, writeTicket(w, &old, &t)
+}
+
+func (a *App) retireMergedHead(ctx context.Context, repo *Repo, p *Pull) error {
+	if repo.IsProtected(p.Head) || p.MergedHead == nil {
+		return nil
+	}
+	open, err := read(a.Store, func(r *store.Reader) ([][]byte, error) {
+		return r.PrefixKeys(store.IxOpenPulls, idKey(repo.ID))
+	})
+	if err != nil {
+		return err
+	}
+	for _, key := range open {
+		parts, ok := store.DecodeKey(key, "sss")
+		if !ok {
+			return errInternal("bad open pull key")
+		}
+		if parts[1].Str == p.Head || parts[2].Str == p.Head {
+			return nil
+		}
+	}
+	dir, ref := a.Layout.RepoDir(repo.Path), "refs/heads/"+p.Head
+	out, err := a.git.run(ctx, dir, "update-ref", "-d", ref, *p.MergedHead)
+	if err != nil || out.ok() {
+		return err
+	}
+	refs, err := a.git.allRefs(ctx, dir)
+	if err == nil && refs[ref] == *p.MergedHead {
+		return errInternal("Git could not delete the merged branch")
+	}
+	return err
+}
+
+func (a *App) recoverJournal(ctx context.Context) error {
+	pending, err := read(a.Store, func(r *store.Reader) ([]journalEntry, error) {
+		return store.PrefixAll[journalEntry](r, store.Journal, nil)
+	})
+	if err != nil {
+		return err
+	}
+	for _, entry := range pending {
+		repo, err := read(a.Store, func(r *store.Reader) (*Repo, error) { return repoByID(r, entry.Repo) })
+		if err != nil {
+			return err
+		}
+		refs, err := a.git.allRefs(ctx, a.Layout.RepoDir(repo.Path))
+		if err != nil {
+			return err
+		}
+		if refs[entry.Ref] == entry.New {
+			_, err = a.finishMerge(ctx, repo, entry)
+		} else {
+			err = a.clearJournal(entry.ID)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -16,6 +16,7 @@ import (
 	"syscall"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/cli"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/config/keychain"
@@ -31,6 +32,9 @@ import (
 
 // Run runs the command line args and returns the exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 3 && args[0] == "server" && args[1] == "git-hook" {
+		return branvil.RunHook(args[2], os.Getenv, os.Stdin, stderr)
+	}
 	if len(args) >= 2 && args[0] == "server" && args[1] == "start" {
 		return serverStart(args[2:], stderr)
 	}

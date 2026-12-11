@@ -256,7 +256,7 @@ func TestPatrolFilesLinksAndDraftRules(t *testing.T) {
 	}
 	w.Git("add", "bin.dat")
 	w.Git("commit", "-qm", "binary")
-	w.Git("push", "-q", branvil.Layout(w.Data).RepoDir(branviltest.Repo), "HEAD:refs/heads/feature")
+	w.PushTo(branviltest.Repo, "HEAD:refs/heads/feature")
 	collection := prPulls(w)
 	for _, c := range []struct {
 		head   string
@@ -421,10 +421,9 @@ func TestTheOwnerIsInvolvedInEveryOpenPullRequest(t *testing.T) {
 	mia := w.Member(w.Owner, "mia", "agent")
 	// A second repository with an agent's pull request in it.
 	w.Want(201, "POST", "/repos", w.Owner, map[string]any{"path": "acme/other"})
-	other := branvil.Layout(w.Data).RepoDir("acme/other")
-	w.Git("push", "-q", other, "main")
+	w.PushTo("acme/other", "main")
 	w.PushChange("elsewhere", "e.txt", "e\n")
-	w.Git("push", "-q", other, "+HEAD:refs/heads/elsewhere")
+	w.PushTo("acme/other", "+HEAD:refs/heads/elsewhere")
 	w.Want(201, "POST", "/repos/acme%2Fother/pulls", w.Mira,
 		map[string]any{"head": "elsewhere", "title": "Elsewhere", "body": "", "tickets": []any{}})
 	// In acme/demo: one open pull request with rowan as reviewer, one draft,
