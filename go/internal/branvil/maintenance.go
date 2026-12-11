@@ -45,6 +45,7 @@ func expectedIndex(r *store.Reader) ([]ixEntry, error) {
 			}
 			return idempotencyIndex(parts[0].Str, parts[1].Str, x)
 		}),
+		ciExpectedIndex(r, &out),
 	)
 }
 

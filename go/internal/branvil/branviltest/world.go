@@ -69,16 +69,26 @@ func (w *World) RepoPath() string { return "/repos/" + Encode(Repo) }
 // PushTo updates the given repository over HTTP as the owner.
 func (w *World) PushTo(repo, refspec string) {
 	w.T.Helper()
+	w.ownerGit("push", "-q", w.URL+"/git/"+repo+".git", refspec)
+}
+
+// ownerGit runs git over HTTP in the work clone as the owner, with a token
+// of its own.
+func (w *World) ownerGit(args ...string) {
+	w.T.Helper()
 	token := w.Want(201, "POST", "/members/alice/tokens", w.Owner, map[string]any{"label": "git-fixture"})
 	defer w.Want(204, "DELETE", "/members/alice/tokens/"+token.S("id"), w.Owner, nil)
-	out, err := GitHTTP(w.T, w.Work, "alice", token.S("token"), "push", "-q", w.URL+"/git/"+repo+".git", refspec)
-	if err != nil {
-		w.T.Fatalf("push %s: %v: %s", refspec, err, out)
+	if out, err := GitHTTP(w.T, w.Work, "alice", token.S("token"), args...); err != nil {
+		w.T.Fatalf("git %v: %v: %s", args, err, out)
 	}
 }
 
 func (w *World) write(file, content string) {
-	if err := os.WriteFile(filepath.Join(w.Work, file), []byte(content), 0o600); err != nil {
+	path := filepath.Join(w.Work, file)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		w.T.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		w.T.Fatal(err)
 	}
 }

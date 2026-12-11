@@ -27,6 +27,8 @@ type App struct {
 	transfers chan struct{}
 	hookKey   string
 	Events    *Events
+	// ci is the CI service's state.
+	ci *ciService
 	// cursorKey signs collection cursors; made per process, so a restart
 	// ends the cursors handed out before (invalid_cursor).
 	cursorKey []byte
@@ -80,6 +82,7 @@ func NewApp(cfg *Config, baseURL string, s *store.Store, vault Vault, gitPath st
 		webhookClient: webhookClient(time.Duration(cfg.Limits.WebhookTimeoutSecs) * time.Second),
 		closing:       make(chan struct{}),
 		tokenTouched:  map[string]time.Time{},
+		ci:            newCIService(cfg),
 	}
 }
 

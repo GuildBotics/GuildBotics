@@ -1,6 +1,9 @@
 package branvil
 
-import "slices"
+import (
+	"context"
+	"slices"
+)
 
 // The orders of pull requests: a member's patrol, and the display order by
 // remaining work with author replies breaking ties.
@@ -75,4 +78,49 @@ func readinessOrder(next string, blockers []string, required HeadChecks, ci uint
 		waits = 1
 	}
 	return [3]uint64{stage, waits, ci}
+}
+
+// readinessRank is p's readiness order: an open pull request's place by
+// what is left before it lands.
+func (a *App) readinessRank(ctx context.Context, repo *Repo, p *Pull, tips map[string]string) ([3]uint64, error) {
+	if p.State != "open" {
+		return [3]uint64{7, 0, 0}, nil
+	}
+	view, err := a.pullView(ctx, repo, p, tips)
+	if err != nil || view.Landing == nil {
+		return [3]uint64{7, 0, 0}, err
+	}
+	landing := view.Landing
+	head, base := headOf(p, tips), baseOf(p, tips)
+	checks, err := a.displayChecks(ctx, repo, head, base)
+	if err != nil {
+		return [3]uint64{}, err
+	}
+	required, err := a.PullRequiredOf(ctx, repo, head, base)
+	if err != nil {
+		return [3]uint64{}, err
+	}
+	codes := make([]string, len(landing.Blockers))
+	for i, b := range landing.Blockers {
+		codes[i] = b.Code
+	}
+	return readinessOrder(landing.Next, codes, headChecksOf(required.Names, checks.Checks), ciRank(&checks)), nil
+}
+
+// ciRank is how a pull request's checks stand in its readiness order: a
+// failure, checks expected and not there yet, checks running, or none of
+// these.
+func ciRank(checks *CIChecks) uint64 {
+	switch {
+	case slices.ContainsFunc(checks.Checks, func(c CICheck) bool {
+		return c.Status == "completed" && c.Conclusion != nil &&
+			slices.Contains([]string{"failure", "cancelled", "timed_out", "startup_failure"}, *c.Conclusion)
+	}):
+		return 3
+	case len(checks.Checks) == 0 && checks.ChecksExpected:
+		return 2
+	case slices.ContainsFunc(checks.Checks, func(c CICheck) bool { return c.Status != "completed" }):
+		return 1
+	}
+	return 0
 }

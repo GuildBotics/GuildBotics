@@ -58,6 +58,8 @@ func archiveClassification(head string) []archiveRoute {
 		{"DELETE", "/repos/{repo}/tickets/{number}/assignee", true, nil},
 		{"PUT", "/repos/{repo}/tickets/{number}/board", true, map[string]any{"lane": "ready"}},
 		{"PUT", "/repos/{repo}/tickets/{number}/repository", true, map[string]any{"repository": archiveOther}},
+		{"POST", "/repos/{repo}/jobs/{id}/retry", true, map[string]any{}},
+		{"POST", "/repos/{repo}/jobs/{id}/cancel", false, nil}, // stops CI work, starts none
 	}
 }
 
@@ -68,6 +70,7 @@ func archiveMemberOnly(head string) []archiveRoute {
 		{"POST", "/repos/{repo}/pulls", true, map[string]any{"head": "topic", "title": "t"}},
 		{"POST", "/repos/{repo}/pulls/{number}/inline-comments", true,
 			map[string]any{"body": "b", "commit": head, "path": "a.txt", "line": 1, "side": "RIGHT"}},
+		{"POST", "/repos/{repo}/pulls/{number}/checks/yield", false, nil}, // gives up CI work, starts none
 	}
 }
 
@@ -104,9 +107,15 @@ func TestEveryChangeRouteOfAnArchivedRepositoryIsRefusedAndWritesNothing(t *test
 	number := w.Ticket("Kept").S("key")
 	commentID := w.Want(201, "POST", w.RepoPath()+"/tickets/"+number+"/comments", w.Mira,
 		map[string]any{"body": "c"}).S("id")
+	// CI work, so that its retry is refused for the archiving alone.
+	w.PushChange("topic", ".guildbotics-ci.toml", branviltest.Pipeline("test"))
 	head := w.PushChange("topic", "a.txt", "a\n")
 	pullNumber := w.OpenPull("topic", []any{}).At("number").String()
 	archiveSet(w, branviltest.Repo, true)
+	attempt := w.Want(200, "GET", w.RepoPath()+"/pulls/"+pullNumber+"/checks", w.Owner, nil).S("checks", 0, "attempt_id")
+	if attempt == "" {
+		t.Fatal("no CI attempt to retry")
+	}
 
 	// The routes, as the server declares them, are exactly those classified.
 	table := archiveClassification(head)
@@ -139,8 +148,7 @@ func TestEveryChangeRouteOfAnArchivedRepositoryIsRefusedAndWritesNothing(t *test
 		if strings.Contains(r.path, "/pulls/") {
 			n = pullNumber
 		}
-		// Rust names a CI attempt here, which only has to be no thread.
-		id := "att_none"
+		id := attempt
 		if strings.Contains(r.path, "/comments/") {
 			id = commentID
 		}

@@ -261,6 +261,11 @@ func (a *App) updateRecord(id string, patch RepoPatch) (*Repo, error) {
 		}
 		if patch.Archived != nil {
 			r.Archived = *patch.Archived
+			if r.Archived {
+				if err := StopArchived(w, r, now()); err != nil {
+					return nil, err
+				}
+			}
 		}
 		if b := patch.DefaultBranch; b != nil && *b != r.DefaultBranch {
 			if r.Upstream != nil {

@@ -1,0 +1,600 @@
+package branvil_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil/branviltest"
+)
+
+// The owner's CI settings (`/api/v1/admin/ci`, Settings → CI) against a real
+// service: only the owner reads or changes them, the runner mode and the job
+// limits are written to `config.toml` and survive a restart, an image the
+// default branches' pipelines name and the cache lacks is listed with its
+// repositories, and image operations refuse what is not an image reference
+// or a regular file.
+
+const settingsLimits = `{"max_cpus": 8, "max_memory_mib": 8192, "work_quota_mib": 32768, "max_timeout_secs": 5400, "cache_max_mib": 4096, "max_jobs": 3, "memory_reserve_percent": 15, "cpu_multiplier_percent": 125}`
+
+// imagePipeline is the pipeline of one job, test, in RunnerImage.
+const imagePipeline = "[[jobs]]\nname = \"test\"\nimage = \"" + branviltest.RunnerImage + "\"\ncommands = [\"true\"]\n"
+
+// object is the JSON object text as a value to send.
+func object(t *testing.T, text string) map[string]any {
+	t.Helper()
+	var v map[string]any
+	if err := json.Unmarshal([]byte(text), &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// worldWithConfig is a world whose `config.toml` is text, with a runtime
+// home of the Hub's runner where none is installed.
+func worldWithConfig(t *testing.T, text string) *branviltest.World {
+	t.Helper()
+	return branviltest.NewWorld(t, func(data string) {
+		text += branviltest.IsolatedRuntime(filepath.Dir(data))
+		if err := os.WriteFile(filepath.Join(data, "config.toml"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// landPipeline lands `.guildbotics-ci.toml` on main through a merged pull
+// request.
+func landPipeline(w *branviltest.World) {
+	w.T.Helper()
+	head, p := queuePipeline(w, "ci")
+	w.Want(http.StatusOK, "POST", pullAt(w, uint64(p.N("number")))+"/merge", w.Owner,
+		map[string]any{"expected_head": head, "expected_base": p.S("base_sha")})
+	w.SyncMain()
+}
+
+// queuePipeline queues the job of `.guildbotics-ci.toml` on the head of a
+// pull request of branch, and returns the head and the pull request.
+//
+// Rust's tests queue it on main, whose run main's verification registers;
+// until that is ported (#638) the tests queue the same job on a pull
+// request's head, which this ticket registers.
+func queuePipeline(w *branviltest.World, branch string) (string, branviltest.J) {
+	w.T.Helper()
+	head := w.PushChange(branch, ".guildbotics-ci.toml", imagePipeline)
+	return head, w.OpenPull(branch, []any{})
+}
+
+// pullAt is the API path of pull request n.
+func pullAt(w *branviltest.World, n uint64) string { return landPath(w, int(n)) }
+
+func configText(t *testing.T, w *branviltest.World) string {
+	t.Helper()
+	text, err := os.ReadFile(filepath.Join(w.Data, "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(text)
+}
+
+// superviseRunner runs the Hub's runner and waits until it has contacted
+// the service.
+func superviseRunner(t *testing.T, w *branviltest.World) {
+	t.Helper()
+	w.SuperviseHubRunner(branviltest.HubRunnerChild(t))
+	branviltest.Eventually(t, "the supervised runner to contact the service", func() bool {
+		for _, row := range w.CISettings().Items("runner", "runners") {
+			if row.S("name") == "hub-runner" && row.S("connection") == "online" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestTheOwnerChangesTheRunnerAndLimitsAndTheySurviveARestart(t *testing.T) {
+	t.Parallel()
+	hubSwitch := "/admin/ci/runners/hub-runner/ci"
+	// A setting of the file before the owner changes any.
+	w := worldWithConfig(t, "# kept\n[limits]\ngit_concurrency = 8\n\n[ci]\nrunner = \"off\"\n")
+	superviseRunner(t, w)
+	landPipeline(w)
+
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{
+		{"GET", "/admin/ci", nil},
+		{"PUT", hubSwitch, map[string]any{"enabled": true}},
+		{"POST", "/admin/ci/images/pull", map[string]any{"reference": branviltest.RunnerImage}},
+	} {
+		if status, v := w.Call(c.method, c.path, w.Rowan, c.body); status != http.StatusForbidden {
+			t.Errorf("%s %s: %d %v", c.method, c.path, status, v)
+		}
+	}
+
+	v := w.CISettings()
+	if state := branviltest.RunnerRow(t, v, "hub-runner").S("ci_state"); state != "disabled" {
+		t.Errorf("hub-runner: %s", state)
+	}
+	if !branviltest.Same(v.At("limits"), `{"max_cpus": 4, "max_memory_mib": 4096, "work_quota_mib": 16384, "max_timeout_secs": 3600, "cache_max_mib": 16384, "max_jobs": 1, "memory_reserve_percent": 10, "cpu_multiplier_percent": 0}`) {
+		t.Errorf("limits %v", v.At("limits"))
+	}
+	if !branviltest.Same(v.At("repositories"), `[{"path": "acme/demo", "ci_network": false}]`) {
+		t.Errorf("repositories %v", v.At("repositories"))
+	}
+	// No runtime in the isolated home, so the image the pipeline names is
+	// missing.
+	if !branviltest.Same(v.At("images", "missing"), `[{"image": "`+branviltest.RunnerImage+`", "repositories": [{"repository": "acme/demo", "jobs": ["test"]}]}]`) ||
+		!branviltest.Same(v.At("images", "cached"), `[]`) || !v.Null("operation") {
+		t.Errorf("images %v, operation %v", v.At("images"), v.At("operation"))
+	}
+
+	v = w.Want(http.StatusOK, "PUT", hubSwitch, w.Owner, map[string]any{"enabled": true})
+	if state := branviltest.RunnerRow(t, v, "hub-runner").S("ci_state"); state != "enabled" {
+		t.Errorf("hub-runner after the switch: %s", state)
+	}
+	if text := configText(t, w); !strings.Contains(text, "ci_enabled = true") {
+		t.Errorf("config.toml:\n%s", text)
+	}
+
+	limits := object(t, `{"max_cpus": 8, "max_memory_mib": 8192, "work_quota_mib": 32768, "max_timeout_secs": 5400, "cache_max_mib": 4096, "max_jobs": 2, "memory_reserve_percent": 15, "cpu_multiplier_percent": 125}`)
+	limitsText, _ := json.Marshal(limits)
+	v = w.Want(http.StatusOK, "PUT", "/admin/ci/limits", w.Owner, limits)
+	if !branviltest.Same(v.At("limits"), string(limitsText)) {
+		t.Errorf("limits %v", v.At("limits"))
+	}
+	for _, bad := range []string{
+		`{"max_cpus": 0, "max_memory_mib": 8192, "work_quota_mib": 32768, "max_timeout_secs": 5400, "cache_max_mib": 4096, "max_jobs": 2}`,
+		`{"max_cpus": 8, "max_memory_mib": 64, "work_quota_mib": 32768, "max_timeout_secs": 5400, "cache_max_mib": 4096, "max_jobs": 2}`,
+		`{"max_cpus": 8, "max_memory_mib": 8192, "work_quota_mib": 512, "max_timeout_secs": 5400, "cache_max_mib": 4096, "max_jobs": 2}`,
+		`{"max_cpus": 8, "max_memory_mib": 8192, "work_quota_mib": 32768, "max_timeout_secs": 0, "cache_max_mib": 4096, "max_jobs": 2}`,
+		`{"max_cpus": 8, "max_memory_mib": 8192, "work_quota_mib": 32768, "max_timeout_secs": 5400, "cache_max_mib": 4096, "max_jobs": 0}`,
+		`{"max_cpus": 8, "max_memory_mib": 8192, "work_quota_mib": 32768, "max_timeout_secs": 5400, "cache_max_mib": 4096}`,
+		`{"max_cpus": 8, "max_memory_mib": 8192, "max_timeout_secs": 5400, "cache_max_mib": 4096, "max_jobs": 2}`,
+		`{"max_cpus": 8}`,
+	} {
+		if status, v := w.Put("/admin/ci/limits", w.Owner, object(t, bad)); status != http.StatusBadRequest {
+			t.Errorf("%s: %d %v", bad, status, v)
+		}
+	}
+
+	config := filepath.Join(w.Data, "config.toml")
+	saved := configText(t, w)
+	for _, invalid := range []string{"[broken", "unknown_setting = 1\n"} {
+		if err := os.WriteFile(config, []byte(invalid), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		updated := object(t, string(limitsText))
+		updated["max_cpus"] = 1
+		status, body := w.Put("/admin/ci/limits", w.Owner, updated)
+		branviltest.WantError(t, status, body, http.StatusConflict, "conflict", invalid)
+		if text := configText(t, w); text != invalid {
+			t.Errorf("%q was overwritten: %q", invalid, text)
+		}
+		if got := w.CISettings().At("limits"); !branviltest.Same(got, string(limitsText)) {
+			t.Errorf("limits after %q: %v", invalid, got)
+		}
+	}
+	// Keep comments and unrelated settings; the old runner key was migrated.
+	if !strings.Contains(saved, "# kept") || !strings.Contains(saved, "git_concurrency = 8") || strings.Contains(saved, "runner =") {
+		t.Errorf("saved:\n%s", saved)
+	}
+	if err := os.WriteFile(config, []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.Restart()
+	superviseRunner(t, w)
+	v = w.CISettings()
+	if state := branviltest.RunnerRow(t, v, "hub-runner").S("ci_state"); state != "enabled" || !branviltest.Same(v.At("limits"), string(limitsText)) {
+		t.Errorf("after the restart: %s %v", state, v.At("limits"))
+	}
+
+	v = w.Want(http.StatusOK, "PUT", hubSwitch, w.Owner, map[string]any{"enabled": false})
+	if row := branviltest.RunnerRow(t, v, "hub-runner"); row.S("ci_state") != "disabled" || row.S("connection") != "online" {
+		t.Errorf("hub-runner switched off: %v", row)
+	}
+	diagnostics := w.OK("/admin/diagnostics", w.Owner)
+	if state := branviltest.RunnerRow(t, diagnostics, "hub-runner").S("ci_state"); state != "disabled" {
+		t.Errorf("diagnostics: %s", state)
+	}
+	status, body := w.Delete("/admin/ci/runners/hub-runner", w.Owner)
+	branviltest.WantError(t, status, body, http.StatusConflict, "runner_builtin", "deleting the automatic runner")
+}
+
+func TestDisabledRunnerKeepsItsLeaseAndFailsNewPRAttemptsUntilEnabled(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	runner := branviltest.NewRunner(w, "worker")
+	if state := branviltest.RunnerRow(t, w.CISettings(), "worker").S("ci_state"); state != "enabled" {
+		t.Errorf("worker: %s", state)
+	}
+	queuePipeline(w, "setup")
+	held := runner.NextClaim()
+
+	path := "/admin/ci/runners/worker/ci"
+	view := w.Want(http.StatusOK, "PUT", path, w.Owner, map[string]any{"enabled": false})
+	if row := branviltest.RunnerRow(t, view, "worker"); row.S("ci_state") != "draining" || row.S("connection") != "online" {
+		t.Errorf("draining: %v", row)
+	}
+
+	head := w.PushChange("feature", "feature.txt", "changed\n")
+	w.OpenPull("feature", []any{})
+	checks := w.RepoPath() + "/commits/" + head + "/checks"
+	if c := runner.Claim(); c != nil {
+		t.Fatalf("a disabled runner claimed %v", c)
+	}
+	if status, v := runner.Heartbeat(held); status != http.StatusOK {
+		t.Errorf("heartbeat: %d %v", status, v)
+	}
+	if status, v := runner.Finish(held, "success"); status != http.StatusOK {
+		t.Errorf("finish: %d %v", status, v)
+	}
+	if row := branviltest.RunnerRow(t, w.CISettings(), "worker"); row.S("ci_state") != "disabled" || row.S("connection") != "online" {
+		t.Errorf("drained: %v", row)
+	}
+
+	// The polling limit is shorter than the default 120-second absence timeout.
+	branviltest.Eventually(t, "explicit CI shutdown failure", func() bool {
+		return w.OK(checks, w.Rowan).S("checks", 0, "conclusion") == "startup_failure"
+	})
+	failed := w.OK(checks, w.Rowan).At("checks", 0)
+	if !branviltest.Same(failed.At("ci_disabled_runners"), `["worker"]`) || !strings.Contains(failed.S("details"), "Settings → CI") {
+		t.Errorf("failed %v", failed)
+	}
+
+	w.Want(http.StatusOK, "PUT", path, w.Owner, map[string]any{"enabled": true})
+	if c := runner.Claim(); c != nil {
+		t.Errorf("PR heads require a manual retry: %v", c)
+	}
+	job := w.RepoPath() + "/jobs/" + failed.S("attempt_id")
+	if got := w.OK(job, w.Rowan).At("ci_disabled_runners"); !branviltest.Same(got, `["worker"]`) {
+		t.Errorf("job %v", got)
+	}
+	w.Want(http.StatusOK, "POST", job+"/retry", w.Rowan, map[string]any{})
+	retry := runner.ClaimHead(head)
+	if retry.N("attempt") != 2 {
+		t.Errorf("retry %v", retry)
+	}
+	if status, v := runner.Finish(retry, "success"); status != http.StatusOK {
+		t.Errorf("finish: %d %v", status, v)
+	}
+}
+
+func TestTheRunnerListCombinesMembersReportsAttemptsAndSavedLimits(t *testing.T) {
+	t.Parallel()
+	w := worldWithConfig(t, "[ci.executor]\nmax_cpus = 6\n")
+	remote := w.Member(w.Owner, "remote-runner", "runner")
+	idle := w.Member(w.Owner, "idle-runner", "runner")
+	landPipeline(w)
+	w.PushChange("change", "change.txt", "change\n")
+	w.OpenPull("change", []any{})
+
+	v := w.CISettings()
+	if n := len(v.Items("runner", "runners")); n != 2 {
+		t.Errorf("%d runners: %v", n, v.At("runner"))
+	}
+	if row := branviltest.RunnerRow(t, v, "idle-runner"); row.S("connection") != "never_seen" || !row.Null("last_seen_at") ||
+		row.N("limits", "max_cpus") != 6 {
+		t.Errorf("idle %v", row)
+	}
+
+	path := "/admin/ci/runners/idle-runner/limits"
+	limits := object(t, settingsLimits)
+	for _, token := range []string{w.Rowan, remote} {
+		if status, _ := w.Put(path, token, limits); status != http.StatusForbidden {
+			t.Errorf("a member set the limits: %d", status)
+		}
+	}
+	if status, _ := w.Put("/admin/ci/runners/rowan/limits", w.Owner, limits); status != http.StatusNotFound {
+		t.Errorf("an agent's limits: %d", status)
+	}
+	if status, _ := w.Get("/runner/health", w.Owner); status != http.StatusForbidden {
+		t.Errorf("the owner's runner health: %d", status)
+	}
+	// A member of another kind is refused before its body is read.
+	for _, path := range []string{"/runner/cache", "/runner/claim", "/runner/attempts/x/heartbeat", "/runner/attempts/x/finish"} {
+		if status, _ := w.Post(path, w.Rowan, map[string]any{}); status != http.StatusForbidden {
+			t.Errorf("an agent's empty body to %s: %d", path, status)
+		}
+	}
+	// Only an image for the reporting runner's CPU counts.
+	digest := "sha256:" + strings.Repeat("a", 64)
+	report := object(t, `{"executor": "fixture", "executor_state": "ready", "version": "older-build",
+		"max_jobs": 1, "running_jobs": 0, "accept": true, "architecture": "amd64",
+		"images": [{"reference": "`+branviltest.RunnerImage+`", "architecture": "arm64", "digest": "`+digest+`"}]}`)
+	claim := func(token string, report map[string]any) (int, branviltest.J) {
+		t.Helper()
+		status, v := w.Post("/runner/claim", token, report)
+		return status, branviltest.J{V: v}
+	}
+	if status, v := claim(remote, report); status != http.StatusNoContent {
+		t.Fatalf("claim: %d %v", status, v)
+	}
+	v = w.CISettings()
+	if row := branviltest.RunnerRow(t, v, "remote-runner"); row.S("connection") != "online" || row.S("last_seen_at") == "" ||
+		row.S("executor_state") != "ready" || row.At("version_matches").V != false ||
+		!branviltest.Same(row.At("missing_images"), `["`+branviltest.RunnerImage+`"]`) || row.N("running_jobs") != 0 {
+		t.Errorf("remote %v", row)
+	}
+	for _, info := range []branviltest.J{v.At("runner"), w.OK("/admin/diagnostics", w.Owner).At("runner")} {
+		detail := info.S("detail")
+		if info.S("state") != "executor_unavailable" ||
+			!branviltest.Same(info.At("version_mismatch"), `{"name": "remote-runner", "version": "older-build"}`) ||
+			!strings.Contains(detail, "remote-runner") || !strings.Contains(detail, "older-build") {
+			t.Errorf("runner info %v", info)
+		}
+	}
+
+	// Explicit settings remain an override even when they equal the defaults.
+	v = w.Want(http.StatusOK, "PUT", path, w.Owner, v.At("limits").V)
+	if source := branviltest.RunnerRow(t, v, "idle-runner").S("limits_source"); source != "runner" {
+		t.Errorf("source %s", source)
+	}
+	v = w.Want(http.StatusOK, "PUT", path, w.Owner, limits)
+	if row := branviltest.RunnerRow(t, v, "idle-runner"); !branviltest.Same(row.At("limits"), settingsLimits) || row.S("limits_source") != "runner" {
+		t.Errorf("idle %v", row)
+	}
+	if n := w.OK("/runner/health", idle).N("max_jobs"); n != 3 {
+		t.Errorf("idle's health: max_jobs %v", n)
+	}
+	if c := branviltest.RunnerRow(t, w.CISettings(), "idle-runner").S("connection"); c != "never_seen" {
+		t.Errorf("idle: %s", c)
+	}
+
+	// A usable runner takes precedence over a simultaneously online mismatch.
+	peer := object(t, mustJSON(t, report))
+	peer["accept"] = false
+	if status, v := claim(idle, peer); status != http.StatusNoContent {
+		t.Fatalf("peer claim: %d %v", status, v)
+	}
+	report["version"] = base.BuildVersion()
+	report["images"].([]any)[0].(map[string]any)["architecture"] = "amd64"
+	report["running_jobs"] = 1
+	if status, v := claim(remote, report); status != http.StatusNoContent {
+		t.Fatalf("busy claim: %d %v", status, v)
+	}
+	report["running_jobs"] = 0
+	report["machine"] = map[string]any{"logical_cpus": 4, "total_memory_mib": 10000, "available_memory_mib": 3000}
+	if status, v := claim(remote, report); status != http.StatusNoContent {
+		t.Fatalf("short claim: %d %v", status, v)
+	}
+	waiting := branviltest.RunnerRow(t, w.CISettings(), "remote-runner").At("resource_wait")
+	if waiting.S("job") != "test" || waiting.N("memory_shortfall_mib") != 2096 {
+		t.Errorf("resource wait %v", waiting)
+	}
+	report["machine"] = nil
+	status, claimed := claim(remote, report)
+	if status != http.StatusOK || claimed.N("limits", "max_cpus") != 6 || claimed.N("limits", "max_jobs") != 1 {
+		t.Fatalf("claim: %d %v", status, claimed)
+	}
+	v = w.CISettings()
+	if row := branviltest.RunnerRow(t, v, "remote-runner"); row.At("version_matches").V != true ||
+		!branviltest.Same(row.At("missing_images"), `[]`) || row.N("running_jobs") != 1 || !row.Null("machine") ||
+		!row.Null("resource_wait") {
+		t.Errorf("remote %v", row)
+	}
+	if v.S("runner", "state") != "ready" || !v.Null("runner", "version_mismatch") {
+		t.Errorf("runner %v", v.At("runner"))
+	}
+	if row := branviltest.RunnerRow(t, v, "idle-runner"); row.S("connection") != "online" || row.At("version_matches").V != false {
+		t.Errorf("idle %v", row)
+	}
+
+	phase := `{"disk_write_bytes": 0, "cpu_time_ms": 250, "host_cpu_average_bps": 2000, "host_cpu_peak_bps": 3500}`
+	resources := `{"restore": ` + phase + `, "commands": ` + phase + `, "save": ` + phase + `, "guest_peak_memory_mib": 1700}`
+	result := w.Want(http.StatusOK, "POST", "/runner/attempts/"+claimed.S("attempt_id")+"/finish", remote, map[string]any{
+		"lease": claimed.S("lease"), "conclusion": "success", "details": "finished", "image_digest": digest,
+		"peak_memory_mib": 5000, "resources": object(t, resources),
+	})
+	if !branviltest.Same(result.At("allocation"), `{"cpus": 6, "vm_memory_mib": 4096, "reserved_memory_mib": 4096}`) ||
+		result.N("peak_memory_mib") != 5000 || !branviltest.Same(result.At("resources"), resources) {
+		t.Errorf("result %v", result)
+	}
+	if saved := w.OK(w.RepoPath()+"/jobs/"+claimed.S("attempt_id"), w.Rowan); !branviltest.Same(saved.At("resources"), resources) {
+		t.Errorf("job %v", saved)
+	}
+	if n := branviltest.RunnerRow(t, w.CISettings(), "remote-runner").N("running_jobs"); n != 0 {
+		t.Errorf("running %v", n)
+	}
+
+	w.Restart()
+	v = w.CISettings()
+	if row := branviltest.RunnerRow(t, v, "remote-runner"); row.S("connection") != "never_seen" || row.S("limits_source") != "default" || !row.Null("version") {
+		t.Errorf("remote after a restart %v", row)
+	}
+	if row := branviltest.RunnerRow(t, v, "idle-runner"); !branviltest.Same(row.At("limits"), settingsLimits) || row.S("limits_source") != "runner" {
+		t.Errorf("idle after a restart %v", row)
+	}
+	if n := w.OK("/runner/health", idle).N("max_jobs"); n != 3 {
+		t.Errorf("idle's health after a restart: max_jobs %v", n)
+	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestJobDetailsKeepTheClaimAndTheOtherRunnersShortfall(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	small := w.Member(w.Owner, "small", "runner")
+	large := w.Member(w.Owner, "large", "runner")
+	queuePipeline(w, "ci")
+	report := object(t, `{"executor": "fixture", "executor_state": "ready", "version": "`+base.BuildVersion()+`",
+		"max_jobs": 1, "running_jobs": 0, "accept": true, "architecture": "amd64",
+		"images": [{"reference": "`+branviltest.RunnerImage+`", "architecture": "amd64", "digest": "sha256:`+strings.Repeat("a", 64)+`"}],
+		"machine": {"logical_cpus": 8, "total_memory_mib": 10000, "available_memory_mib": 3000}}`)
+	if status, v := w.Post("/runner/claim", small, report); status != http.StatusNoContent {
+		t.Fatalf("small: %d %v", status, v)
+	}
+	report["machine"].(map[string]any)["available_memory_mib"] = 8000
+	claim := w.Want(http.StatusOK, "POST", "/runner/claim", large, report)
+	id := claim.S("attempt_id")
+	job := w.OK(w.RepoPath()+"/jobs/"+id, w.Rowan)
+	if job.S("runner") != "large" || !branviltest.Same(job.At("runner_claim"), `{
+		"machine": {"logical_cpus": 8, "total_memory_mib": 10000, "available_memory_mib": 8000, "commit_available_mib": null},
+		"memory_samples": 0,
+		"budget": {"memory_reserve_mib": 1000, "remaining_cpus": 4, "remaining_memory_mib": 2904, "remaining_commit_mib": null}}`) {
+		t.Errorf("job %v", job)
+	}
+	deferrals, _ := job.At("runner_deferrals").V.(map[string]any)
+	wait := job.At("runner_deferrals", "small")
+	if len(deferrals) != 1 || wait.S("attempt_id") != id || wait.N("cpu_shortfall") != 0 || wait.N("memory_shortfall_mib") != 2096 ||
+		wait.N("machine", "available_memory_mib") != 3000 || wait.S("at") == "" {
+		t.Errorf("deferrals %v", job.At("runner_deferrals"))
+	}
+}
+
+func TestImageOperationsTakeOnlyImageReferencesAndRegularFiles(t *testing.T) {
+	t.Parallel()
+	w := worldWithConfig(t, "")
+	dir := w.Dir
+	if err := os.MkdirAll(filepath.Join(dir, "folder"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "image.tar"), []byte("not really"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{"image.tar", filepath.Join(dir, "missing.tar"), filepath.Join(dir, "folder")}
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(filepath.Join(dir, "image.tar"), filepath.Join(dir, "link.tar")); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, filepath.Join(dir, "link.tar"))
+	}
+
+	digest := "alpine@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8"
+	for _, reference := range []string{"", "-x", "alpine@sha256:short", digest, "a b"} {
+		if status, v := w.Post("/admin/ci/images/pull", w.Owner, map[string]any{"reference": reference}); status != http.StatusBadRequest {
+			t.Errorf("%q: %d %v", reference, status, v)
+		}
+	}
+	for _, path := range paths {
+		if status, v := w.Post("/admin/ci/images/load", w.Owner, map[string]any{"path": path}); status != http.StatusBadRequest {
+			t.Errorf("%s: %d %v", path, status, v)
+		}
+	}
+	if op := w.CISettings().At("operation"); op.V != nil {
+		t.Errorf("operation %v", op)
+	}
+
+	// A regular file is accepted and the operation reported; what the
+	// runtime makes of it (here: nothing, or no runtime at all) ends it as
+	// failed.
+	v := w.Want(http.StatusAccepted, "POST", "/admin/ci/images/load", w.Owner, map[string]any{"path": filepath.Join(dir, "image.tar")})
+	if v.S("operation", "kind") != "load" {
+		t.Errorf("operation %v", v.At("operation"))
+	}
+	op := v.At("operation")
+	branviltest.Eventually(t, "the load to end", func() bool {
+		op = w.CISettings().At("operation")
+		return op.S("state") != "running"
+	})
+	if op.S("state") != "failed" || op.S("detail") == "" {
+		t.Errorf("operation %v", op)
+	}
+}
+
+// A runner that is no longer used is deleted from Settings → CI once it
+// has stopped: its token stops working, it leaves the list and
+// `config.toml`, the jobs it ran keep its name, and it can join again.
+func TestTheOwnerDeletesAStoppedRunnerAndItCanJoinAgain(t *testing.T) {
+	t.Parallel()
+	w := worldWithConfig(t, "# kept\n[limits]\ngit_concurrency = 8\n\n[ci]\nrunner_absent_secs = 2\nlease_secs = 600\n")
+	token := w.Member(w.Owner, "old-runner", "runner")
+	other := w.Member(w.Owner, "kept-runner", "runner")
+	runner := branviltest.RunnerAt(t, w.URL, token)
+	for _, name := range []string{"old-runner", "kept-runner"} {
+		w.Want(http.StatusOK, "PUT", "/admin/ci/runners/"+name+"/limits", w.Owner, object(t, settingsLimits))
+	}
+	queuePipeline(w, "ci")
+	claim := runner.NextClaim()
+	path := "/admin/ci/runners/old-runner"
+	health := func(token string) int {
+		status, _ := w.Get("/runner/health", token)
+		return status
+	}
+
+	// Running: it reported a moment ago.
+	status, body := w.Delete(path, w.Owner)
+	branviltest.WantError(t, status, body, http.StatusConflict, "runner_online", "deleting a running runner")
+	// Stopped, but still holding the attempt it claimed.
+	branviltest.Eventually(t, "the runner to go offline", func() bool {
+		return branviltest.RunnerRow(t, w.CISettings(), "old-runner").S("connection") == "offline"
+	})
+	status, body = w.Delete(path, w.Owner)
+	branviltest.WantError(t, status, body, http.StatusConflict, "runner_holds_attempts", "deleting a runner holding work")
+	if s := health(token); s != http.StatusOK {
+		t.Errorf("health: %d", s)
+	}
+	if !strings.Contains(configText(t, w), "old-runner") {
+		t.Error("the refused deletion removed the runner's settings")
+	}
+	if status, v := runner.Finish(claim, "success"); status != http.StatusOK {
+		t.Fatalf("finish: %d %v", status, v)
+	}
+
+	// Only the owner deletes, and only runners.
+	for _, caller := range []string{w.Rowan, token, other} {
+		if status, _ := w.Delete(path, caller); status != http.StatusForbidden {
+			t.Errorf("a member deleted a runner: %d", status)
+		}
+	}
+	for _, name := range []string{"rowan", "missing"} {
+		if status, _ := w.Delete("/admin/ci/runners/"+name, w.Owner); status != http.StatusNotFound {
+			t.Errorf("%s: %d", name, status)
+		}
+	}
+
+	v := w.Want(http.StatusOK, "DELETE", path, w.Owner, nil)
+	var names []string
+	for _, row := range v.Items("runner", "runners") {
+		names = append(names, row.S("name"))
+	}
+	if !slices.Equal(names, []string{"kept-runner"}) {
+		t.Errorf("runners %v", names)
+	}
+	if s := health(token); s != http.StatusUnauthorized {
+		t.Errorf("the deleted runner's token: %d", s)
+	}
+	if text := configText(t, w); strings.Contains(text, "old-runner") || !strings.Contains(text, "# kept") ||
+		!strings.Contains(text, "git_concurrency = 8") || !strings.Contains(text, "[ci.runner_limits.kept-runner]") {
+		t.Errorf("config.toml:\n%s", text)
+	}
+	if status, _ := w.Delete(path, w.Owner); status != http.StatusNotFound {
+		t.Errorf("deleted twice: %d", status)
+	}
+
+	// The job it ran keeps its name, in the job and in the commit's checks.
+	if job := w.OK(w.RepoPath()+"/jobs/"+claim.S("attempt_id"), w.Rowan); job.S("runner") != "old-runner" {
+		t.Errorf("job %v", job)
+	}
+	checks := w.OK(w.RepoPath()+"/commits/"+claim.S("sha")+"/checks", w.Rowan)
+	if !slices.ContainsFunc(checks.Items("checks"), func(c branviltest.J) bool { return c.S("runner") == "old-runner" }) {
+		t.Errorf("checks %v", checks)
+	}
+
+	// The same name joins again, as a new runner with the Hub defaults; the
+	// old token stays revoked.
+	joined := w.Member(w.Owner, "old-runner", "runner")
+	if s := health(joined); s != http.StatusOK {
+		t.Errorf("the new token: %d", s)
+	}
+	if s := health(token); s != http.StatusUnauthorized {
+		t.Errorf("the old token: %d", s)
+	}
+	if again := branviltest.RunnerRow(t, w.CISettings(), "old-runner"); again.S("connection") != "never_seen" || again.S("limits_source") != "default" {
+		t.Errorf("joined again %v", again)
+	}
+}

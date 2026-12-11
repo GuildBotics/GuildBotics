@@ -118,19 +118,28 @@ func (a *App) sweepPullLanding(ctx context.Context, id string, number uint64) er
 		if view.Next == "auto_merge" {
 			input = &mergeInput{Head: view.Head, Base: view.Base}
 		}
-		if len(view.Conflicts) == 0 || slices.Contains(view.Told, "conflict") {
-			return nil
+		conflict := len(view.Conflicts) > 0 && !slices.Contains(view.Told, "conflict")
+		if conflict {
+			view.Told = append(view.Told, "conflict")
 		}
-		view.Told = append(view.Told, "conflict")
-		body := fmt.Sprintf("The head conflicts with the base.\n\nBase: %s (%s)\nHead: %s\n\n%s\n\nMerge %s into the head, resolve the conflicts, and push.",
-			p.Base, view.Base, view.Head, strings.Join(view.Conflicts, "\n"), p.Base)
+		// The record keeps what the CI queue reads of the pair (the jobs
+		// the base requires of this head) as well as what was said.
 		return a.Store.Write(func(w *store.Writer) error {
-			c, err := insertComment(w, pullTarget(p), "branvil", body, nil)
-			if err != nil {
+			var saved landingState
+			found, err := w.Get(store.Landing, itemKey(id, number), &saved)
+			if err != nil || !conflict && found && sameJSON(&saved, &view.landingState) {
 				return err
 			}
-			if err := touchPull(w, repo, number, "", false, c.CreatedAt); err != nil {
-				return err
+			if conflict {
+				body := fmt.Sprintf("The head conflicts with the base.\n\nBase: %s (%s)\nHead: %s\n\n%s\n\nMerge %s into the head, resolve the conflicts, and push.",
+					p.Base, view.Base, view.Head, strings.Join(view.Conflicts, "\n"), p.Base)
+				c, err := insertComment(w, pullTarget(p), "branvil", body, nil)
+				if err != nil {
+					return err
+				}
+				if err := touchPull(w, repo, number, "", false, c.CreatedAt); err != nil {
+					return err
+				}
 			}
 			posted = true
 			return w.Put(store.Landing, itemKey(id, number), view.landingState)

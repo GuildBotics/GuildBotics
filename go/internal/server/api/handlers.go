@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -207,9 +208,30 @@ func (a *API) appToken(w http.ResponseWriter, r *http.Request) {
 	case !ok:
 		fail(w, r, http.StatusBadRequest, "invalid", nil)
 	case issued.Runner != "":
-		// The code host issues a runner's token; none is attached to ask.
-		fail(w, r, http.StatusInternalServerError, "internal_error", nil)
+		// The code host issues a runner's token, as its owner.
+		var host RunnerJoin
+		if handler := a.codeHostHandler.Load(); handler != nil {
+			host, _ = (*handler).(RunnerJoin)
+		}
+		token, err := "", errors.New("code host unavailable")
+		if host != nil {
+			token, err = host.JoinRunner(issued.Runner)
+		}
+		if err != nil {
+			a.log.Error("cannot issue the runner's token", "error", err)
+			fail(w, r, http.StatusInternalServerError, "internal_error", nil)
+			return
+		}
+		reply(w, http.StatusCreated, map[string]string{"token": token})
 	default:
 		reply(w, http.StatusCreated, issued)
 	}
+}
+
+// RunnerJoin is the embedded code host as the owner's consent to a runner
+// reaches it (*branvil.Service offers it).
+type RunnerJoin interface {
+	// JoinRunner is a new token of the runner on device; it revokes the
+	// runner's previous one.
+	JoinRunner(device string) (string, error)
 }

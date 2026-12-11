@@ -15,11 +15,11 @@ type mergeInput struct {
 }
 
 type mergeChecks struct {
-	Source         string           `json:"source"`
-	RequiredChecks string           `json:"required_checks"`
-	Head           string           `json:"head_sha"`
-	Base           string           `json:"base_sha"`
-	Checks         []jsontext.Value `json:"checks"`
+	Source         string       `json:"source"`
+	RequiredChecks string       `json:"required_checks"`
+	Head           string       `json:"head_sha"`
+	Base           string       `json:"base_sha"`
+	Checks         []MergeCheck `json:"checks"`
 }
 
 type journalEntry struct {
@@ -123,9 +123,13 @@ func (a *App) mergeLocked(ctx context.Context, repo *Repo, number uint64, input 
 	if _, err := a.git.runOK(ctx, dir, "update-ref", hidden, head); err != nil {
 		return nil, err
 	}
+	snapshot := []MergeCheck{}
+	for i := range view.requiredChecks {
+		snapshot = append(snapshot, view.requiredChecks[i].MergeCheck())
+	}
 	entry := journalEntry{ID: newID("jnl"), Repo: repo.ID, Ref: "refs/heads/" + p.Base, Old: base, New: sha, At: now(),
 		Op: journalOp{Kind: "merge", Number: number, Checks: &mergeChecks{
-			Source: "merge", RequiredChecks: "passed", Head: head, Base: base, Checks: []jsontext.Value{},
+			Source: "merge", RequiredChecks: "passed", Head: head, Base: base, Checks: snapshot,
 		}},
 	}
 	if err := a.Store.Write(func(w *store.Writer) error { return w.Put(store.Journal, idKey(entry.ID), entry) }); err != nil {

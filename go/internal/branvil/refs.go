@@ -68,6 +68,7 @@ func (a *App) recordRefs(ctx context.Context, repo *Repo, actor *MemberKind) err
 	changes, err := write(a.Store, func(w *store.Writer) ([]refChange, error) { return applySnapshot(w, repo, actual) })
 	if err == nil && len(changes) > 0 {
 		a.Events.PublishAs("repo", repo.Path, "", actor)
+		a.onRefChanges(ctx, repo, changes)
 	}
 	return err
 }

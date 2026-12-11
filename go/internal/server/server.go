@@ -70,7 +70,8 @@ type CodeHost struct {
 	Prepare func(ctx context.Context) (Embedded, error)
 }
 
-// Embedded is a code host ready on the listener.
+// Embedded is a code host ready on the listener. One that runs CI also
+// offers api.CIImages, which the owner's CI image routes act through.
 type Embedded interface {
 	http.Handler
 	// Drain waits for the CI jobs it gave out, until ctx ends.

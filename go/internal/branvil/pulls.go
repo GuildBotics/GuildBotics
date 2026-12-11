@@ -26,13 +26,19 @@ type LinkView struct {
 
 // PullView is a pull request as the API shows it.
 type PullView struct {
-	Repair     bool   `json:"repair"`
-	URL        string `json:"url"`
-	Repository string `json:"repository"`
-	Number     uint64 `json:"number"`
-	Label      string `json:"label"`
-	Title      string `json:"title"`
-	Body       string `json:"body"`
+	Repair bool `json:"repair"`
+	// MergeOrder is on lists requested with sort=readiness; compared
+	// lexicographically.
+	MergeOrder *[3]uint64 `json:"merge_order,omitzero"`
+	// PostMergeStatus is on the merged pull requests a post_merge=active
+	// list adds: pending or failing.
+	PostMergeStatus *string `json:"post_merge_status,omitzero"`
+	URL             string  `json:"url"`
+	Repository      string  `json:"repository"`
+	Number          uint64  `json:"number"`
+	Label           string  `json:"label"`
+	Title           string  `json:"title"`
+	Body            string  `json:"body"`
 	// PublicText is nil until a public title and description have been saved.
 	PublicText     *PublicPullText `json:"public_text"`
 	State          string          `json:"state"`
@@ -409,6 +415,7 @@ func (a *App) createPull(ctx context.Context, c *caller, repoPath string, input 
 	}
 	if created {
 		a.Events.PublishAs("pull", repo.Path, strconv.FormatUint(p.Number, 10), actor)
+		a.onPullOpened(ctx, repo, p.Head)
 	}
 	view, err := a.pullView(ctx, repo, p, tips)
 	if err != nil {
@@ -423,14 +430,15 @@ type PullQuery struct {
 }
 
 func (a *App) listPulls(ctx context.Context, c *caller, repoPath string, q PullQuery, page *pageReq) (Page[PullView], error) {
-	// post_merge=active adds the merged pull requests whose verification is
-	// pending or failing: none in this build.
+	// post_merge=active adds, first, the merged pull requests whose checks on
+	// the receiving branch's current tip are pending or failing.
 	if q.PostMerge != nil && *q.PostMerge != "active" {
 		return Page[PullView]{}, errInvalid("unknown variant `%s`, expected `active`", *q.PostMerge)
 	}
-	if q.Sort != nil && *q.Sort != "updated" {
-		return Page[PullView]{}, errInvalid("unknown variant `%s`, expected `updated`", *q.Sort)
+	if q.Sort != nil && *q.Sort != "updated" && *q.Sort != "readiness" {
+		return Page[PullView]{}, errInvalid("unknown variant `%s`, expected `updated` or `readiness`", *q.Sort)
 	}
+	readiness := q.Sort != nil && *q.Sort == "readiness"
 	if q.State == nil {
 		open := "open"
 		q.State = &open
@@ -448,21 +456,58 @@ func (a *App) listPulls(ctx context.Context, c *caller, repoPath string, q PullQ
 	if err != nil {
 		return Page[PullView]{}, err
 	}
+	active := *q.State == "open" && q.PostMerge != nil
+	var tips map[string]string
+	if active || readiness {
+		if tips, err = a.tips(ctx, repo); err != nil {
+			return Page[PullView]{}, err
+		}
+	}
 	var items []positioned[*Pull]
+	statuses := map[uint64]*string{}
+	orders := map[uint64]*[3]uint64{}
 	for i := range pulls {
 		p := &pulls[i]
-		if *q.State != "all" && p.State != *q.State || q.Head != nil && p.Head != *q.Head || q.Base != nil && p.Base != *q.Base {
+		merged := active && p.Merged
+		if *q.State != "all" && p.State != *q.State && !merged || q.Head != nil && p.Head != *q.Head || q.Base != nil && p.Base != *q.Base {
 			continue
 		}
-		// The most recently updated first, then the highest number.
-		pos := store.Key{}.S(p.UpdatedAt).U(p.Number)
-		for j := range pos {
-			pos[j] = ^pos[j]
+		var pos []byte
+		if merged {
+			checks, err := a.postMergeChecks(ctx, repo, p, tips)
+			if err != nil {
+				return Page[PullView]{}, err
+			}
+			if checks == nil || checks.Status == nil || *checks.Status == "passing" {
+				continue
+			}
+			statuses[p.Number] = checks.Status
 		}
-		items = append(items, positioned[*Pull]{pos, p})
+		if active {
+			pos = append(pos, map[bool]byte{true: 0, false: 1}[merged])
+		}
+		if readiness {
+			order, err := a.readinessRank(ctx, repo, p, tips)
+			if err != nil {
+				return Page[PullView]{}, err
+			}
+			orders[p.Number] = &order
+			pos = append(pos, store.Key{}.U(order[0]).U(order[1]).U(order[2])...)
+		}
+		// The most recently updated first, then the highest number.
+		updated := store.Key{}.S(p.UpdatedAt).U(p.Number)
+		for j := range updated {
+			updated[j] = ^updated[j]
+		}
+		items = append(items, positioned[*Pull]{append(pos, updated...), p})
 	}
 	slices.SortFunc(items, func(x, y positioned[*Pull]) int { return bytes.Compare(x.pos, y.pos) })
-	return a.pullPage(ctx, repo, slicePage(page, items))
+	out, err := a.pullPage(ctx, repo, slicePage(page, items))
+	for i := range out.Items {
+		out.Items[i].PostMergeStatus = statuses[out.Items[i].Number]
+		out.Items[i].MergeOrder = orders[out.Items[i].Number]
+	}
+	return out, err
 }
 
 // pullPage is the views of a page of repo's pull requests.
@@ -620,6 +665,9 @@ func (a *App) updatePull(ctx context.Context, c *caller, repoPath string, number
 	if err != nil {
 		return nil, err
 	}
+	if patch.Tickets != nil || patch.DropTicketLinks {
+		a.onPullOpened(ctx, repo, p.Head)
+	}
 	a.Events.PublishAs("pull", repo.Path, strconv.FormatUint(number, 10), actor)
 	return a.currentView(ctx, repo, p)
 }
@@ -686,6 +734,9 @@ func (a *App) setPullOpen(ctx context.Context, c *caller, repoPath string, numbe
 		return nil, err
 	}
 	a.Events.PublishAs("pull", repo.Path, strconv.FormatUint(number, 10), actor)
+	if open && p.State == "open" {
+		a.onPullOpened(ctx, repo, p.Head)
+	}
 	return a.currentView(ctx, repo, p)
 }
 
@@ -802,9 +853,21 @@ func (a *App) patrol(ctx context.Context, c *caller, draft *bool, page *pageReq)
 		}
 		pair := tips[f.repo.ID]
 		approved := approvals(reviewStates(f.pull, f.reviews, pair[f.pull.Head])) >= f.repo.RequiredApprovals
-		checks, err := a.landingChecks(ctx, f.repo, pair[f.pull.Head], pair[f.pull.Base])
+		checks, err := a.landingChecks(ctx, f.repo, f.pull, pair[f.pull.Head], pair[f.pull.Base])
 		if err != nil {
 			return Page[PatrolEntry]{}, err
+		}
+		// A conflict on the current head and base needs the author's fix as a
+		// failed check does.
+		var landing landingState
+		found, err := read(a.Store, func(r *store.Reader) (bool, error) {
+			return r.Get(store.Landing, itemKey(f.repo.ID, f.pull.Number), &landing)
+		})
+		if err != nil {
+			return Page[PatrolEntry]{}, err
+		}
+		if found && landing.Head == pair[f.pull.Head] && landing.Base == pair[f.pull.Base] && len(landing.Conflicts) > 0 {
+			checks = HeadChecksFailed
 		}
 		rank := patrolOrder(fold(f.pull.Author) == me, approved, checks)
 		items = append(items, positioned[involved]{store.Key{}.U(rank).S(f.pull.UpdatedAt).S(f.repo.ID).U(f.pull.Number), f})
