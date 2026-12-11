@@ -1,0 +1,139 @@
+package branviltest
+
+import (
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/runner"
+)
+
+// WS and Repo are the world's workspace and repository.
+const (
+	WS   = "acme"
+	Repo = "acme/demo"
+)
+
+// World is a seeded service: the workspace acme with acme/demo, which has an
+// initial main and the labels bug, feature, docs and ui, and needs no
+// approval for a merge, and the members alice (the owner) and the agents
+// rowan and mira.
+type World struct {
+	T   testing.TB
+	Dir string
+	*Server
+	// Owner, Rowan and Mira are the tokens of the members.
+	Owner, Rowan, Mira string
+	// Work is a clone whose pushes go to the bare repository directly.
+	Work string
+}
+
+// NewWorld seeds a world; configure edits the initialized data directory
+// before the service reads it.
+func NewWorld(t testing.TB, configure func(data string)) *World {
+	t.Helper()
+	dir := t.TempDir()
+	data := filepath.Join(dir, "data")
+	Initialize(t, data, "alice")
+	if configure != nil {
+		configure(data)
+	}
+	s := Start(t, data, &branvil.MemoryVault{})
+	w := &World{T: t, Dir: dir, Server: s, Owner: OwnerToken}
+	s.Want(http.StatusCreated, "POST", "/workspaces", w.Owner, map[string]any{"name": WS})
+	s.Want(http.StatusCreated, "POST", "/repos", w.Owner,
+		map[string]any{"path": Repo, "default_branch": "main", "labels": []string{"bug", "feature", "docs", "ui"}})
+	s.Want(http.StatusOK, "PATCH", w.RepoPath(), w.Owner, map[string]any{"revision": 1, "required_approvals": 0})
+	w.Rowan = s.Member(w.Owner, "rowan", "agent")
+	w.Mira = s.Member(w.Owner, "mira", "agent")
+	w.Work = filepath.Join(dir, "work")
+	if err := os.MkdirAll(w.Work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w.Git("init", "-q", "-b", "main")
+	w.write("README.md", "demo\n")
+	w.Git("add", "README.md")
+	w.Git("commit", "-qm", "initial")
+	w.Git("push", "-q", w.bare(), "main")
+	return w
+}
+
+// RepoPath is the API path of the world's repository.
+func (w *World) RepoPath() string { return "/repos/" + Encode(Repo) }
+
+func (w *World) bare() string { return branvil.Layout(w.Data).RepoDir(Repo) }
+
+func (w *World) write(file, content string) {
+	if err := os.WriteFile(filepath.Join(w.Work, file), []byte(content), 0o600); err != nil {
+		w.T.Fatal(err)
+	}
+}
+
+// Git runs git in the work clone without the machine's configuration and
+// returns its trimmed output.
+func (w *World) Git(args ...string) string {
+	w.T.Helper()
+	out, err := Git(w.T, w.Work, args...)
+	if err != nil {
+		w.T.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return out
+}
+
+// Git runs git in dir without the machine's configuration (an empty global
+// configuration, a fixed identity) and returns its trimmed output.
+func Git(t testing.TB, dir string, args ...string) (string, error) {
+	t.Helper()
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(global, []byte("[user]\n\tname = Test\n\temail = test@example.invalid\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(GitPath(t), args...)
+	cmd.Dir = dir
+	cmd.Env = runner.GitEnv(global, nil)
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+// PushChange commits a file change on branch (created from the current HEAD
+// when missing) and pushes it to the bare repository. Returns the new tip.
+func (w *World) PushChange(branch, file, content string) string {
+	w.T.Helper()
+	if _, err := Git(w.T, w.Work, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+		w.Git("checkout", "-q", branch)
+	} else {
+		w.Git("checkout", "-q", "-b", branch)
+	}
+	w.write(file, content)
+	w.Git("add", file)
+	w.Git("commit", "-qm", "change "+file)
+	w.Git("push", "-q", w.bare(), "+HEAD:refs/heads/"+branch)
+	return w.Git("rev-parse", "HEAD")
+}
+
+// Restart stops the service and starts it again on its data directory and
+// vault, on a new port.
+func (w *World) Restart() {
+	w.T.Helper()
+	w.Server.Stop()
+	w.Server = Start(w.T, w.Data, w.Vault)
+}
+
+// Ticket creates a ticket titled title as mira.
+func (w *World) Ticket(title string) J {
+	w.T.Helper()
+	return w.Want(http.StatusCreated, "POST", w.RepoPath()+"/tickets", w.Mira, map[string]any{"title": title, "body": "b"})
+}
+
+// OpenPull opens a pull request of head as mira, linking tickets.
+func (w *World) OpenPull(head string, tickets any) J {
+	w.T.Helper()
+	return w.Want(http.StatusCreated, "POST", w.RepoPath()+"/pulls", w.Mira, map[string]any{
+		"head": head, "title": "PR " + head, "body": "body", "tickets": tickets,
+		"public_text": map[string]any{"title": "PR " + head, "body": "body"},
+	}).At("pull")
+}
