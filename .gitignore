@@ -191,3 +191,6 @@ node_modules/
 
 # The microVM runtime scripts/go-build.sh copies in for the Hub build to embed
 go/internal/environment/host/runtime/
+
+# The schema-58 fixture is a whole backup, CI job logs included.
+!crates/branvil/tests/fixtures/schema-58/backup/ci/logs/*.log

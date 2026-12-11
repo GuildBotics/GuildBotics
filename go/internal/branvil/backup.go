@@ -340,7 +340,11 @@ func Restore(ctx context.Context, from, dataDir, gitPath string, out io.Writer) 
 		return err
 	}
 	if m.SchemaVersion == store.RedbSchemaVersion {
-		if _, err := upgradeRedb(layout); err != nil {
+		_, config, err := upgradeRedb(layout)
+		if err == nil {
+			err = config.write()
+		}
+		if err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "upgraded the backup from schema version %d to %d\n", store.RedbSchemaVersion, store.SchemaVersion)

@@ -92,9 +92,13 @@ func Upgrade(dataDir string, out io.Writer) error {
 		fmt.Fprintf(out, "%s already has schema version %d\n", layout.DB(), store.SchemaVersion)
 		return nil
 	}
-	report, err := upgradeRedb(layout)
+	report, config, err := upgradeRedb(layout)
 	if err != nil {
 		return fmt.Errorf("upgrading %s failed, and the server still reads it with the Rust build: %w", layout.Redb(), err)
+	}
+	if err := config.write(); err != nil {
+		return fmt.Errorf("the store moved to %s, but writing %s failed: %w; run the upgrade again to finish it",
+			layout.DB(), config.path, err)
 	}
 	fmt.Fprint(out, report)
 	return nil
@@ -102,41 +106,38 @@ func Upgrade(dataDir string, out io.Writer) error {
 
 // upgradeRedb moves the store and reports what it did. Until it replaces
 // `branvil.redb`, the Rust store and its configuration stay the ones in use;
-// the configuration follows last.
-func upgradeRedb(layout Layout) (string, error) {
+// the caller writes the returned configuration once the store has moved.
+func upgradeRedb(layout Layout) (string, configEdit, error) {
 	config, err := upgradedConfig(layout)
 	if err != nil {
-		return "", err
+		return "", config, err
 	}
 	partial := layout.DB() + ".partial"
 	if err := os.Remove(partial); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", err
+		return "", config, err
 	}
 	dropped, err := store.FromRedb(layout.Redb(), partial)
 	if err != nil {
-		return "", err
+		return "", config, err
 	}
 	if err := os.Rename(partial, layout.DB()); err != nil {
-		return "", err
+		return "", config, err
 	}
 	kept := layout.path(fmt.Sprintf("branvil-schema-%d-%s.redb", store.RedbSchemaVersion,
 		time.Now().UTC().Format("20060102T150405.000Z")))
 	// The copy is the same file under a name of its own.
 	if err := os.Link(layout.Redb(), kept); err != nil {
-		return "", err
+		return "", config, err
 	}
 	if err := base.AtomicWriteMode(layout.Redb(), []byte(redbMoved), 0o600); err != nil {
-		return "", err
-	}
-	if err := config.write(); err != nil {
-		return "", fmt.Errorf("the store moved, but its configuration was not written (%w); run the upgrade again", err)
+		return "", config, err
 	}
 	summary := "copied every table, entry by entry, from the Rust build's store"
 	if len(dropped) > 0 {
 		summary += fmt.Sprintf(", except the tables no build reads any more: %s", strings.Join(dropped, ", "))
 	}
 	return fmt.Sprintf("upgraded %s from schema version %d to %d: %s\nthe database as it was: %s\n%s\n",
-		layout.DB(), store.RedbSchemaVersion, store.SchemaVersion, summary, kept, checkStep(layout)), nil
+		layout.DB(), store.RedbSchemaVersion, store.SchemaVersion, summary, kept, checkStep(layout)), config, nil
 }
 
 // configEdit is the configuration file without the setting only the Rust
