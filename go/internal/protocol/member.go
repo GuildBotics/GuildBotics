@@ -162,3 +162,17 @@ func ValidateMemberRequest(r MemberRequest, version, workspace string, exchange 
 	}
 	return ""
 }
+
+// GitObject is whether name is a full object name as Git spells it: 40 or 64
+// lowercase hexadecimal digits, never a revision expression or an option.
+func GitObject(name string) bool {
+	if len(name) != 40 && len(name) != 64 {
+		return false
+	}
+	for _, c := range []byte(name) {
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}

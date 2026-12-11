@@ -103,3 +103,7 @@ func revokeRunGitTokens(w *store.Writer) error {
 	}
 	return nil
 }
+
+// GitProgram is the Git the service runs, which the member Git of its host
+// runs too.
+func (a *App) GitProgram() string { return a.git.program }

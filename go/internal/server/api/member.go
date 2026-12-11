@@ -197,14 +197,18 @@ func refuseMemberWorkspace(w http.ResponseWriter, r *http.Request, selected stri
 	refuse(w, r, &commands.Refusal{Status: http.StatusConflict, Code: "member_workspace_mismatch", Params: []string{"workspace", selected}})
 }
 
-func (a *API) memberService(selected string) memberops.Service {
-	var app *branvil.App
+// memberApp is the embedded code host the member operations use, if any.
+func (a *API) memberApp() *branvil.App {
 	if handler := a.codeHostHandler.Load(); handler != nil {
 		if provider, ok := (*handler).(interface{ MemberApp() *branvil.App }); ok {
-			app = provider.MemberApp()
+			return provider.MemberApp()
 		}
 	}
-	return memberops.Service{Workspace: selected, IdentityRoot: a.identityRoot, Data: a.data, MachineName: a.machineName, Keychain: a.keychain, Recorder: a.recorder, Branvil: app, Now: a.now, LocalTime: a.memberLocalTime}
+	return nil
+}
+
+func (a *API) memberService(selected string) memberops.Service {
+	return memberops.Service{Workspace: selected, IdentityRoot: a.identityRoot, Data: a.data, MachineName: a.machineName, Keychain: a.keychain, Recorder: a.recorder, Branvil: a.memberApp(), Now: a.now, LocalTime: a.memberLocalTime}
 }
 
 func (a *API) memberHandler(selected string, processes *environment.GuestProcesses) host.Handler {

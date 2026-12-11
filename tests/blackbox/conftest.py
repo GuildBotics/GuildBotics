@@ -100,8 +100,5 @@ def checkout(stack, tmp_path: Path):
 @pytest.fixture
 def repository(stack, checkout):
     """A real feature commit, pushed through the public member interface."""
-    if os.environ.get("GUILDBOTICS_BLACKBOX_GO_MEMBER"):
-        checkout.git("push", "-q", "origin", "HEAD:feature")
-    else:
-        checkout.push(stack)
+    checkout.push(stack)
     return checkout.git("rev-parse", "HEAD")

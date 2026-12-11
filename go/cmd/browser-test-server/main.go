@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -93,7 +94,32 @@ func run() error {
 // router's: a JSON request a line, each acknowledged on stdout, which is
 // stderr once the server listens.
 func controls(ready chan *branvil.App, root string) {
+	// on runs op on the code host once it is ready.
+	on := func(op func(app *branvil.App) error) error {
+		app := <-ready
+		defer func() { ready <- app }()
+		return op(app)
+	}
+	text := func(request map[string]any, key string) string { value, _ := request[key].(string); return value }
 	actions := map[string]func(request map[string]any) error{
+		// check queues the commit's single CI job anew and, with a
+		// conclusion, finishes it without a runner.
+		"check": func(request map[string]any) error {
+			var conclusion *string
+			if value, ok := request["conclusion"].(string); ok {
+				conclusion = &value
+			}
+			return on(func(app *branvil.App) error {
+				return app.FixtureCheck(context.Background(), text(request, "repo"), text(request, "branch"), text(request, "sha"), conclusion)
+			})
+		},
+		// merge approves the pull request as the owner and merges it.
+		"merge": func(request map[string]any) error {
+			number, _ := request["number"].(float64)
+			return on(func(app *branvil.App) error {
+				return app.FixtureMerge(context.Background(), text(request, "repo"), uint64(number), text(request, "head"), text(request, "base"))
+			})
+		},
 		"bind_workspace": func(request map[string]any) error {
 			app := <-ready
 			defer func() { ready <- app }()

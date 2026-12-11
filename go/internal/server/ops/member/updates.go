@@ -1,11 +1,8 @@
 package member
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,6 +13,7 @@ import (
 	"guildbotics/go/internal/base"
 	capability "guildbotics/go/internal/member"
 	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/server/ops/membergit"
 	"guildbotics/go/internal/wire"
 )
 
@@ -26,25 +24,7 @@ func chatSubjectID(subject *wire.ChatSubject) string {
 // receiverKey keeps the same JSON code points and separators as the local
 // heartbeat writer used by the Rust host.
 func receiverKey(service, person, channel string) string {
-	parts := make([]string, 0, 3)
-	for _, value := range []string{service, person, channel} {
-		encoded, _ := base.CompactJSON(value)
-		var ascii strings.Builder
-		for _, r := range encoded {
-			switch {
-			case r < 128:
-				ascii.WriteRune(r)
-			case r <= 0xffff:
-				fmt.Fprintf(&ascii, `\u%04x`, r)
-			default:
-				r -= 0x10000
-				fmt.Fprintf(&ascii, `\u%04x\u%04x`, 0xd800+(r>>10), 0xdc00+(r&0x3ff))
-			}
-		}
-		parts = append(parts, ascii.String())
-	}
-	sum := sha256.Sum256([]byte("[" + strings.Join(parts, ", ") + "]"))
-	return hex.EncodeToString(sum[:])
+	return membergit.Digest(service, person, channel)
 }
 
 func chatSegment(value string) string {

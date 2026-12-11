@@ -30,6 +30,14 @@ import (
 
 func memberFixture(t *testing.T, code bool) Service {
 	t.Helper()
+	s, _ := memberServer(t, code)
+	return s
+}
+
+// memberServer is memberFixture with its code host's server, if any.
+func memberServer(t *testing.T, code bool) (Service, *branviltest.Server) {
+	t.Helper()
+	var server *branviltest.Server
 	root := t.TempDir()
 	s := Service{
 		Workspace: filepath.Join(root, "workspace"), IdentityRoot: filepath.Join(root, "identity"), Data: filepath.Join(root, "data"),
@@ -45,7 +53,7 @@ func memberFixture(t *testing.T, code bool) Service {
 			"person_id: "+p.id+"\nname: "+p.name+"\nperson_type: "+p.kind+"\naccount_info: {"+p.account+"}\n")
 	}
 	if code {
-		server := branviltest.Start(t, filepath.Join(root, "branvil"), &branvil.MemoryVault{})
+		server = branviltest.Start(t, filepath.Join(root, "branvil"), &branvil.MemoryVault{})
 		s.Branvil = server.Service.App
 		if err := s.Branvil.Store.Write(func(w *store.Writer) error {
 			_, err := branvil.InsertWorkspace(w, "acme", &s.Workspace)
@@ -57,7 +65,7 @@ func memberFixture(t *testing.T, code bool) Service {
 			t.Fatalf("fixture repository: %d %v", status, reply)
 		}
 	}
-	return s
+	return s, server
 }
 
 func memberFile(t *testing.T, path, content string) {
