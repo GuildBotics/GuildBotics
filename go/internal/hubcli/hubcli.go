@@ -17,6 +17,8 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/cli"
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/config/keychain"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/protocol"
@@ -90,8 +92,7 @@ func serverStart(args []string, stderr io.Writer) int {
 }
 
 // ServerOptions are the server's options as the process's environment
-// names them, with the sentences in language and no keychain: the OS
-// keychain is not ported yet.
+// names them, with the sentences in language and the machine keychain.
 func ServerOptions(language string) (server.Options, error) {
 	port, err := protocol.ParsePort(os.Getenv(protocol.PortEnv), language)
 	if err != nil {
@@ -112,14 +113,22 @@ func ServerOptions(language string) (server.Options, error) {
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	runtime := &microVMs{home: filepath.Join(data, "msb")}
-	home := base.UserHomeEnv()
+	home := base.UserHome(os.LookupEnv)
+	memberProgram := os.Getenv("GUILDBOTICS_MEMBER_CLI")
+	if memberProgram == "" {
+		memberProgram = base.ManagedCLI(filepath.Dir(data))
+	} else if memberProgram, err = filepath.Abs(memberProgram); err != nil {
+		return server.Options{}, err
+	}
 	return server.Options{
 		Data: data, IdentityRoot: identity, Port: port, Language: language,
+		Keychain:      keychain.OS(config.KeyService, config.KeyAccount),
 		WorkspaceRoot: os.Getenv(workspace.RootEnv), ConfigDir: os.Getenv(workspace.ConfigDirEnv),
 		MachineName: workspace.MachineName(os.LookupEnv),
 		UI:          ui, Announce: server.AnnounceOnStdout,
 		Commands: runtime.runs(logger, &commands.Runner{
 			Package: base.PythonPackage(), Home: home, HostLocale: hostLocale,
+			MemberProgram: memberProgram, MemberEnv: os.Environ(),
 			Inherited: os.LookupEnv, Resolvers: deviceResolvers, LocalAppData: os.Getenv("LOCALAPPDATA"),
 		}),
 		Environment: &opsenvironment.Service{

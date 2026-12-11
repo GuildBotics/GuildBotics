@@ -2,6 +2,7 @@ package host
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"guildbotics/go/internal/base"
 )
@@ -122,7 +124,11 @@ func (p Policy) Headers(supplied http.Header, token string) http.Header {
 	for name, values := range supplied {
 		name = http.CanonicalHeaderKey(name)
 		if !slices.Contains(droppedHeaders, name) {
-			headers[name] = append(headers[name], values...)
+			for _, value := range values {
+				if utf8.ValidString(value) {
+					headers.Set(name, value)
+				}
+			}
 		}
 	}
 	for name, values := range supplied {
@@ -155,6 +161,8 @@ type Leases struct {
 	generation uint64
 	current    uint64 // the generation lent; 0 when none
 	standIn    string
+	context    context.Context
+	cancel     context.CancelFunc
 }
 
 // Lease is one lending of a stand-in token.
@@ -175,6 +183,8 @@ func (l *Leases) Lend() *Lease {
 func (l *Leases) LendToken(standIn string) *Lease {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.revoke()
+	l.context, l.cancel = context.WithCancel(context.Background())
 	l.generation++
 	l.current, l.standIn = l.generation, standIn
 	return &Lease{Generation: l.generation, StandIn: standIn, owner: l}
@@ -183,18 +193,31 @@ func (l *Leases) LendToken(standIn string) *Lease {
 // Authorize is the generation presented is lent in; false when it is not
 // the token lent now.
 func (l *Leases) Authorize(presented string) (uint64, bool) {
+	generation, ctx := l.request(presented)
+	return generation, ctx != nil
+}
+
+func (l *Leases) request(presented string) (uint64, context.Context) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.current == 0 || !equalTokens(l.standIn, presented) {
-		return 0, false
+		return 0, nil
 	}
-	return l.current, true
+	return l.current, l.context
 }
 
 // Revoke ends the lease lent now.
 func (l *Leases) Revoke() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.revoke()
+}
+
+func (l *Leases) revoke() {
+	if l.cancel != nil {
+		l.cancel()
+		l.context, l.cancel = nil, nil
+	}
 	l.current, l.standIn = 0, ""
 }
 
@@ -213,7 +236,7 @@ func (l *Lease) Release() {
 	l.owner.mu.Lock()
 	defer l.owner.mu.Unlock()
 	if l.owner.current == l.Generation {
-		l.owner.current, l.owner.standIn = 0, ""
+		l.owner.revoke()
 	}
 }
 

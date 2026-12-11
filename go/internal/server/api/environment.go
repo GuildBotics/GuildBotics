@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/ops/toollogin"
 )
 
 // environmentStatus answers the selected workspace's preflight
@@ -19,6 +20,15 @@ func (a *API) environmentStatus(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		refuse(w, r, &commands.Refusal{Status: http.StatusInternalServerError, Code: "internal_error", Reason: err.Error()})
 		return
+	}
+	tools, err := toollogin.Catalog()
+	if err != nil {
+		fail(w, r, http.StatusInternalServerError, "internal_error", nil)
+		return
+	}
+	loans := a.toolLogin
+	for _, tool := range tools {
+		status.Tools = append(status.Tools, loans.Status(tool))
 	}
 	reply(w, http.StatusOK, status)
 }

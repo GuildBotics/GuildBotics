@@ -109,7 +109,15 @@
   ],
   [
     "get",
+    "/intelligences/cli-agents/{agent}/login"
+  ],
+  [
+    "get",
     "/intelligences/cli-agents/{agent}/usage"
+  ],
+  [
+    "get",
+    "/intelligences/decisions/options"
   ],
   [
     "get",
@@ -214,6 +222,10 @@
   [
     "post",
     "/intelligences/agent-environment/build"
+  ],
+  [
+    "post",
+    "/intelligences/decisions/credential"
   ],
   [
     "post",

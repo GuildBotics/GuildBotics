@@ -39,6 +39,14 @@ func ParseYAML(text string) (any, error) {
 	return plain(value), nil
 }
 
+// ParseMapping reads a YAML mapping in document order. A non-mapping
+// document is returned as an empty mapping.
+func ParseMapping(text string) (Mapping, error) {
+	value, err := parseYAMLOrdered(text)
+	data, _ := value.(Mapping)
+	return data, err
+}
+
 // FileError is the configuration file whose read or validation failed, and
 // why; it unwraps to the cause.
 type FileError struct {

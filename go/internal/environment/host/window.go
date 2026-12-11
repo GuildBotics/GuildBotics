@@ -7,6 +7,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"mime"
 	"net"
 	"net/http"
 	"slices"
@@ -46,7 +47,7 @@ var guestHosts = []string{"127.0.0.1", "localhost", "[::1]", "host.microsandbox.
 
 // OpenWindow opens a window on a loopback port of its own, answering with
 // calls one call at a time.
-func OpenWindow(calls Calls) (*Window, error) {
+func OpenWindow(calls Calls, broker *Broker) (*Window, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -54,9 +55,40 @@ func OpenWindow(calls Calls) (*Window, error) {
 	w := &Window{token: rand.Text(), port: uint16(listener.Addr().(*net.TCPAddr).Port)}
 	var serial sync.Mutex
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /host/{call}", func(rw http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /host/{call}", w.authorize(func(rw http.ResponseWriter, r *http.Request, args jsontext.Value) {
+		if args.Kind() != '{' {
+			reply(rw, nil, Refused("A call takes a JSON object."))
+			return
+		}
+		call := r.PathValue("call")
+		ctx := r.Context()
+		if call != "begin_turn" && call != "acquire_inference" {
+			serial.Lock()
+			defer serial.Unlock()
+			// Accepted writes settle even if the guest disconnects.
+			ctx = context.WithoutCancel(ctx)
+		}
+		result, failed := calls(ctx, call, args)
+		reply(rw, result, failed)
+	}))
+	mux.HandleFunc("POST /mcp", w.authorize(func(w http.ResponseWriter, r *http.Request, args jsontext.Value) {
+		mcp(w, r, args, broker)
+	}))
+	w.server = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = w.server.Serve(listener) }()
+	return w, nil
+}
+
+// authorize authenticates the command before reading its bounded JSON body.
+func (w *Window) authorize(call func(http.ResponseWriter, *http.Request, jsontext.Value)) http.HandlerFunc {
+	return func(rw http.ResponseWriter, r *http.Request) {
 		if !w.admitted(r) {
 			rw.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if media != "application/json" {
+			rw.WriteHeader(http.StatusUnsupportedMediaType)
 			return
 		}
 		var args jsontext.Value
@@ -68,19 +100,13 @@ func OpenWindow(calls Calls) (*Window, error) {
 			rw.WriteHeader(status)
 			return
 		}
-		if args.Kind() != '{' {
-			reply(rw, nil, Refused("A call takes a JSON object."))
-			return
-		}
-		serial.Lock()
-		defer serial.Unlock()
-		// A call the guest gives up on still ends, as the command does.
-		result, failed := calls(context.WithoutCancel(r.Context()), r.PathValue("call"), args)
-		reply(rw, result, failed)
-	})
-	w.server = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = w.server.Serve(listener) }()
-	return w, nil
+		call(rw, r, args)
+	}
+}
+
+// MCPURL is the member broker endpoint in the guest network.
+func (w *Window) MCPURL() string {
+	return "http://host.microsandbox.internal:" + strconv.Itoa(int(w.port)) + "/mcp"
 }
 
 // admitted is a request with the command's token, sent to a name the guest

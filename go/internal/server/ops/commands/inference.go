@@ -1,0 +1,406 @@
+package commands
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"maps"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/host"
+	"guildbotics/go/internal/server/ops/toollogin"
+	"guildbotics/go/internal/wire"
+)
+
+const turnKeys = "intelligences.inference."
+
+type turns struct {
+	ctx       context.Context
+	workspace string
+	lang      string
+	broker    *host.Broker
+	window    *host.Window
+	loans     map[string]*toollogin.Loan
+	limits    map[string]int
+
+	mu       sync.Mutex
+	ready    bool
+	work     map[string]bool
+	mounts   map[string]bool
+	released chan struct{}
+	grant    string
+	active   *toollogin.Loan
+}
+
+func (s *Started) commandSession(ctx context.Context, resolved *wire.ResolvedGuestJson) (environment.Session, func(), error) {
+	c := s.command
+	r := s.runner
+	t := &turns{ctx: ctx, workspace: c.Workspace, lang: resolved.Language, loans: make(map[string]*toollogin.Loan),
+		limits: make(map[string]int), released: make(chan struct{})}
+	if r.MemberProgram != "" {
+		t.broker = host.NewBroker(ctx, r.MemberProgram, append([]string{}, r.MemberEnv...), host.Invocation{
+			PersonID: c.PersonID, RunID: c.RunID, TraceID: c.TraceID, WorkKind: c.WorkKind, WorkIdentity: c.WorkIdentity,
+			Cwd: c.Cwd, Access: c.Access,
+		})
+	}
+	var session environment.Session
+	var gateways []*host.Gateway
+	closeSession := func() {
+		if t.broker != nil {
+			t.broker.Close()
+		}
+		if t.window != nil {
+			_ = t.window.Close()
+		}
+		for _, loan := range t.loans {
+			loan.Close()
+		}
+		for _, gateway := range gateways {
+			_ = gateway.Close()
+		}
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			closeSession()
+		}
+	}()
+
+	resolved.InferenceKeys, resolved.InferenceUrls = wire.ResolvedGuestJsonInferenceKeys{}, wire.ResolvedGuestJsonInferenceUrls{}
+	for _, slot := range slices.Sorted(maps.Keys(resolved.Brains)) {
+		brain := resolved.Brains[slot]
+		switch brain.Kind {
+		case wire.ResolvedBrainKindAiCli:
+			var name string
+			_ = json.Unmarshal(brain.Definition["name"], &name)
+			if t.loans[name] == nil && r.ToolLogin != nil {
+				tool, found := toollogin.Find(name)
+				if !found {
+					continue
+				}
+				loan, err := r.ToolLogin.OpenLoan(c.Workspace, tool, t.lang)
+				if err != nil {
+					return environment.Session{}, nil, err
+				}
+				t.loans[name] = loan
+				mounts, err := loan.Mounts(c.Access.ReadOnly)
+				if err != nil {
+					return environment.Session{}, nil, err
+				}
+				session.Mounts = append(session.Mounts, mounts...)
+				session.Ports = append(session.Ports, loan.Port())
+			}
+		case wire.ResolvedBrainKindModel, wire.ResolvedBrainKindJev:
+			var name string
+			var limits struct {
+				RPM int `json:"max_requests_per_minute"`
+			}
+			_ = json.Unmarshal(brain.Definition["name"], &name)
+			_ = json.Unmarshal(brain.Definition["rate_limit"], &limits)
+			if name != "" {
+				t.limits[name] = limits.RPM
+			}
+			provider, policy, env, suffix, err := inferencePolicy(brain)
+			if err != nil {
+				return environment.Session{}, nil, err
+			}
+			if provider == "" || resolved.InferenceKeys[provider] != "" || r.ToolLogin == nil {
+				continue
+			}
+			var override string
+			if json.Unmarshal(brain.Definition["api_key_env"], &override) == nil && override != "" {
+				env = override
+			}
+			token, err := s.inferenceSecret(env)
+			if err != nil {
+				return environment.Session{}, nil, err
+			}
+			gateway, err := host.OpenGateway(policy, func(context.Context, string) (string, error) { return token, nil }, nil, s.setting.Log)
+			if err != nil {
+				return environment.Session{}, nil, err
+			}
+			gateways = append(gateways, gateway)
+			session.Ports = append(session.Ports, gateway.Port)
+			resolved.InferenceKeys[provider] = gateway.Lend(rand.Text()).StandIn
+			resolved.InferenceUrls[provider] = gateway.URL() + suffix
+		}
+	}
+	var err error
+	t.window, err = host.OpenWindow(t.call, t.broker)
+	if err != nil {
+		return environment.Session{}, nil, err
+	}
+	session.Window, session.Resolved = t.window.Guest(), *resolved
+	session.Ports = append(session.Ports, session.Window.Port)
+	session.Prepared = t.prepare
+	if t.broker != nil {
+		session.Settle = func(reply wire.CommandReplyJson, err error) (wire.CommandReplyJson, error) {
+			t.broker.Settle()
+			return reply, err
+		}
+	}
+	ok = true
+	return session, closeSession, nil
+}
+
+func (s *Started) inferenceSecret(name string) (string, error) {
+	if lookup := s.runner.Inherited; lookup != nil {
+		if value, _ := lookup(name); value != "" {
+			return value, nil
+		}
+	}
+	set := s.setting
+	device := config.DeviceKey{MachineRoot: filepath.Dir(set.Data), Keychain: s.runner.ToolLogin.Keychain}
+	writes := base.NewSharedWrites(set.IdentityRoot, set.Workspace)
+	var token string
+	for _, scope := range []config.Scope{config.IdentityScope, config.WorkspaceScope} {
+		store, err := config.NewSecretStore(writes, scope, device)
+		if err != nil {
+			return "", errors.New(base.T(s.language, turnKeys+"secret_unavailable"))
+		}
+		if value, found, err := store.Get(name); err != nil {
+			return "", errors.New(base.T(s.language, turnKeys+"secret_unavailable"))
+		} else if found {
+			token = value
+		}
+	}
+	return token, nil
+}
+
+func inferencePolicy(brain wire.ResolvedBrain) (string, host.Policy, string, string, error) {
+	if brain.Kind == wire.ResolvedBrainKindJev {
+		var endpoint string
+		_ = json.Unmarshal(brain.Definition["base_url"], &endpoint)
+		u, err := base.ParseURL(endpoint)
+		if err != nil || u.Scheme() != "https" && u.Scheme() != "http" || u.Username() != "" || u.Password() != "" {
+			return "", host.Policy{}, "", "", errors.New(base.T("en", turnKeys+"invalid_endpoint"))
+		}
+		suffix := strings.TrimRight(u.Path(), "/")
+		return "jev", host.Policy{Provider: host.Jev, Origin: u.Origin(),
+			Routes: []host.Route{{Method: "POST", Path: suffix + "/systemone"}}}, "TYPESAFE_API_KEY", suffix, nil
+	}
+	var model string
+	_ = json.Unmarshal(brain.Definition["model_class"], &model)
+	for _, spec := range []struct {
+		name, origin, route, env, base string
+		header                         host.Provider
+	}{
+		{"openai", "https://api.openai.com", "/v1/*", "OPENAI_API_KEY", "/v1", host.OpenAI},
+		{"anthropic", "https://api.anthropic.com", "/v1/*", "ANTHROPIC_API_KEY", "", host.Anthropic},
+		{"gemini", "https://generativelanguage.googleapis.com", "/v1beta/*", "GOOGLE_API_KEY", "", host.Gemini},
+	} {
+		if strings.Contains(strings.ToLower(model), spec.name) {
+			return spec.name, host.Policy{Provider: spec.header, Origin: spec.origin,
+				Routes: []host.Route{{Method: "GET", Path: spec.route}, {Method: "POST", Path: spec.route}}}, spec.env, spec.base, nil
+		}
+	}
+	return "", host.Policy{}, "", "", nil
+}
+
+func (t *turns) prepare(shape *environment.Shape) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.work = shape.WorkMounts
+	t.mounts = make(map[string]bool, len(shape.Mounts))
+	for _, mount := range shape.Mounts {
+		t.mounts[mount.Guest] = mount.Readonly
+		if _, mentioned := t.work[mount.Guest]; !mentioned {
+			t.work[mount.Guest] = false
+		}
+	}
+	if shape.Copy != nil {
+		t.mounts[shape.Copy.Guest] = false
+	}
+	t.ready = true
+}
+
+func (t *turns) fail(name string) *host.CallError { return host.Refused(base.T(t.lang, turnKeys+name)) }
+
+func (t *turns) call(ctx context.Context, call string, args jsontext.Value) (any, *host.CallError) {
+	switch call {
+	case "begin_turn":
+		var req struct{ Tool, Cwd string }
+		if json.Unmarshal(args, &req, json.MatchCaseInsensitiveNames(true)) != nil {
+			return nil, t.fail("turn_invalid")
+		}
+		return t.begin(ctx, req.Tool, req.Cwd)
+	case "end_turn":
+		var req struct {
+			Grant string `json:"turn_grant"`
+		}
+		if json.Unmarshal(args, &req) != nil {
+			return nil, t.fail("turn_invalid")
+		}
+		return t.end(req.Grant)
+	case "member":
+		var req host.MemberRequest
+		if json.Unmarshal(args, &req) != nil || req.Arguments == nil || t.broker == nil {
+			return nil, t.fail("member_unavailable")
+		}
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		req.TurnGrant = t.grant
+		if req.TurnGrant == "" {
+			req.TurnGrant = t.broker.Activate()
+			defer t.broker.Deactivate()
+		}
+		return t.broker.Execute(ctx, req), nil
+	case "record":
+		return t.credentialOutcomes(args)
+	case "acquire_inference":
+		var req struct {
+			Name string `json:"model_name"`
+		}
+		_ = json.Unmarshal(args, &req)
+		if limit, found := t.limits[req.Name]; found && inferenceRates.acquire(ctx, req.Name, limit) {
+			return nil, nil
+		}
+		return nil, t.fail("model_unavailable")
+	default:
+		return nil, host.Refused(base.T(t.lang, "app_api.errors.host_call_unsupported"))
+	}
+}
+
+// credentialOutcomes applies the part of a guest's record batch that
+// changes this device's login status. The execution layer owns transcripts.
+func (t *turns) credentialOutcomes(args jsontext.Value) (any, *host.CallError) {
+	var request struct {
+		Entries []jsontext.Value `json:"entries"`
+	}
+	if err := wire.Read(args, &request); err != nil {
+		return nil, t.fail("turn_invalid")
+	}
+	var changes []wire.CredentialEntry
+	for _, raw := range request.Entries {
+		var kind struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(raw, &kind); err != nil {
+			return nil, t.fail("turn_invalid")
+		}
+		if kind.Type == "credential" {
+			var entry wire.CredentialEntry
+			if err := wire.Read(raw, &entry); err != nil || t.loans[entry.Tool] == nil {
+				return nil, t.fail("turn_invalid")
+			}
+			changes = append(changes, entry)
+		}
+	}
+	for _, entry := range changes {
+		if err := t.loans[entry.Tool].Outcome(entry.Failed); err != nil {
+			return nil, t.fail("secret_unavailable")
+		}
+	}
+	return nil, nil
+}
+
+func (t *turns) begin(ctx context.Context, tool, cwd string) (any, *host.CallError) {
+	t.mu.Lock()
+	for t.grant != "" && ctx.Err() == nil && t.ctx.Err() == nil {
+		released := t.released
+		t.mu.Unlock()
+		select {
+		case <-released:
+		case <-ctx.Done():
+		case <-t.ctx.Done():
+		}
+		t.mu.Lock()
+	}
+	defer t.mu.Unlock()
+	loan := t.loans[tool]
+	if !t.ready || ctx.Err() != nil || t.ctx.Err() != nil || loan == nil || t.broker == nil {
+		return nil, t.fail("turn_invalid")
+	}
+	if !admits(t.work, cwd) {
+		return nil, t.fail("turn_directory")
+	}
+	env, err := loan.Begin(ctx, t.workspace, t.lang)
+	if err != nil {
+		return nil, host.Refused(err.Error())
+	}
+	t.active, t.grant = loan, t.broker.Activate()
+	token := t.window.Guest().Token
+	env["GUILDBOTICS_MEMBER_BROKER_TOKEN"] = token
+	return map[string]any{
+		"turn_grant": t.grant, "env": env, "cwd": cwd, "home": environment.GuestHome,
+		"mounts": t.mounts, "turn_files": map[string]string{},
+		"member": map[string]string{"name": "guildbotics_member", "url": t.window.MCPURL(), "authorization": "Bearer " + token},
+	}, nil
+}
+
+func (t *turns) end(grant string) (any, *host.CallError) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.grant == "" || t.grant != grant {
+		return nil, t.fail("turn_invalid")
+	}
+	t.broker.Deactivate()
+	reason := t.active.End()
+	t.active, t.grant = nil, ""
+	close(t.released)
+	t.released = make(chan struct{})
+	return map[string]string{"refusal": reason}, nil
+}
+
+func admits(roots map[string]bool, cwd string) bool {
+	if !strings.HasPrefix(cwd, "/") || strings.HasPrefix(cwd, "//") || strings.ContainsRune(cwd, 0) ||
+		slices.Contains(strings.Split(cwd, "/"), "..") {
+		return false
+	}
+	actual := path.Clean(cwd)
+	best, permitted := "", false
+	for root, work := range roots {
+		if (actual == root || strings.HasPrefix(actual, strings.TrimSuffix(root, "/")+"/")) && len(root) > len(best) {
+			best, permitted = root, work
+		}
+	}
+	return permitted
+}
+
+type rateWindows struct {
+	mu    sync.Mutex
+	calls map[string][]time.Time
+}
+
+var inferenceRates = rateWindows{calls: map[string][]time.Time{}}
+
+func (l *rateWindows) acquire(ctx context.Context, model string, limit int) bool {
+	if limit <= 0 {
+		return ctx.Err() == nil
+	}
+	for ctx.Err() == nil {
+		l.mu.Lock()
+		now := time.Now()
+		queue := l.calls[model]
+		first := 0
+		for first < len(queue) && now.Sub(queue[first]) >= time.Minute {
+			first++
+		}
+		queue = queue[first:]
+		l.calls[model] = queue
+		if len(queue) < limit {
+			l.calls[model] = append(queue, now)
+			l.mu.Unlock()
+			return true
+		}
+		wait := queue[0].Add(time.Minute).Sub(now)
+		l.mu.Unlock()
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+		}
+	}
+	return false
+}

@@ -121,6 +121,11 @@ func ReadBaseImage(config, templates string) (*BaseImage, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ParseBaseImage(path, declared)
+}
+
+// ParseBaseImage validates the image in an environment declaration.
+func ParseBaseImage(path string, declared map[string]any) (*BaseImage, error) {
 	value := declared["image"]
 	if value == nil {
 		return nil, nil
@@ -167,6 +172,11 @@ func ReadResources(config, templates string) (Resources, error) {
 	if err != nil {
 		return Resources{}, err
 	}
+	return ParseResources(path, declared)
+}
+
+// ParseResources validates the resources in an environment declaration.
+func ParseResources(path string, declared map[string]any) (Resources, error) {
 	resources := DefaultResources()
 	value, found := declared["resources"]
 	if !found {

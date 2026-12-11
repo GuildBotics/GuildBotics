@@ -260,12 +260,14 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 func TestEveryMutatingRouteIsClassifiedForAStoppingServer(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]string{
-		"POST /shutdown":            "asks for the stop itself",
-		"POST /apps/authorizations": "a consent code held in memory",
-		"POST /apps/token":          "a machine-local app token digest",
-		"POST /session":             "machine-local authentication records",
-		"POST /session/links":       "an entry code held in memory",
-		"POST /local-api/proof":     "computes a proof without writing",
+		"POST /shutdown":                           "asks for the stop itself",
+		"POST /apps/authorizations":                "a consent code held in memory",
+		"POST /apps/token":                         "a machine-local app token digest",
+		"POST /session":                            "machine-local authentication records",
+		"POST /session/links":                      "an entry code held in memory",
+		"POST /local-api/proof":                    "computes a proof without writing",
+		"PUT /config/intelligences":                "writes shared and local settings synchronously",
+		"POST /intelligences/decisions/credential": "writes the workspace secret synchronously",
 	}
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
 	routes, stopping := f.API.Routes()
