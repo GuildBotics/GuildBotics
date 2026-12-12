@@ -240,7 +240,7 @@ def running_stack(tmp_path: Path, *, environment=None):
     _seed(workspace, home, provider)
     if environment is not None:
         environment.adopt(workspace, home)
-    with serving(tmp_path, workspace, home, provider) as stack:
+    with serving(tmp_path, workspace, home, provider, LANGUAGE="en") as stack:
         yield stack
 
 

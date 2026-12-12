@@ -21,6 +21,9 @@ import yaml
 # state no read serves, large or holding the owner's own files.
 EXCLUDED = {
     "local/secrets.json",
+    # An empty test vault needs neither encrypted values nor an index claiming they exist.
+    "local/secrets.enc.json",
+    "config/secrets.yml",
     "data",
     "local/clones",
     "local/member_git",

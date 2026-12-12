@@ -341,8 +341,8 @@ func TestDiagnosticsServiceSourceCombinationsPublishEachTransitionOnce(t *testin
 					t.Fatal(view)
 				}
 			}
-			for _, force := range []bool{false, true} {
-				view := diagnosticFields(t, f.result(t, "POST", "/scheduler/stop", map[string]any{"force": force}, 200)["scheduler"])
+			for _, body := range []any{nil, map[string]any{"force": false}, map[string]any{"force": true}} {
+				view := diagnosticFields(t, f.result(t, "POST", "/scheduler/stop", body, 200)["scheduler"])
 				if view["running"] != false {
 					t.Fatal(view)
 				}

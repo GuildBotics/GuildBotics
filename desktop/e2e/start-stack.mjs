@@ -229,7 +229,7 @@ async function startBackend() {
   const server = start(
     resolve(
       repoRoot,
-      "target/debug/examples/browser-test-server" + (process.platform === "win32" ? ".exe" : ""),
+      "target/e2e/browser-test-server" + (process.platform === "win32" ? ".exe" : ""),
     ),
     [],
     {

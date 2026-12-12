@@ -751,16 +751,16 @@ a.reference-badge:hover .mantine-Badge-label {
 }
 
 .list-line-group > .mantine-Badge-root {
-  max-width: 70%;
+  max-width: 75%;
 }
 
 .release-candidates {
-  grid-template-columns: 104px minmax(170px, 1fr) 205px 188px 110px 146px 128px;
+  grid-template-columns: 104px minmax(170px, 1fr) 205px 196px 110px 146px 128px;
   overflow-x: auto;
 }
 
 .release-history {
-  grid-template-columns: 104px minmax(0, 1fr) minmax(0, 188px) max-content max-content;
+  grid-template-columns: 104px minmax(0, 1fr) minmax(0, 196px) max-content max-content;
 }
 
 .test-failure-list {

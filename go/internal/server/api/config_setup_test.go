@@ -497,8 +497,8 @@ func TestConfigMemberOrphansCanBeReadAndRemoved(t *testing.T) {
 	t.Parallel()
 	f := newSetupFixture(t, servertest.Options{})
 	f.init(t, nil)
-	replaceFixtureFile(t, filepath.Join(f.config(), "team", "members", "old name", "member.yml"), "is_active: true\nprofile: {roles: {architect: {}}}\n")
-	if got := f.result(t, "GET", "/config/members/old%20name", nil, 200); got["participating"] != true {
+	replaceFixtureFile(t, filepath.Join(f.config(), "team", "members", "old name", "member.yml"), "is_active: true\nprofile: {roles: {reviewer: {}, architect: {}}}\n")
+	if got := f.result(t, "GET", "/config/members/old%20name", nil, 200); got["participating"] != true || !reflect.DeepEqual(got["roles"], []any{"reviewer", "architect"}) {
 		t.Fatalf("old member %v", got)
 	}
 	replaceFixtureFile(t, filepath.Join(f.config(), "team", "members", "broken", "member.yml"), "is_active: [\n")
@@ -1056,9 +1056,18 @@ func TestConfigRolesAndRefusedWorkspaceLocationUseTheRequestLanguage(t *testing.
 		if f.result(t, "GET", "/config/roles", nil, 200)["roles"] == nil {
 			t.Fatal("no default roles")
 		}
-		roles := configValue(t, filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates", "roles", "default."+code+".yml"))["roles"].(map[string]any)
+		template := filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates", "roles", "default."+code+".yml")
+		document := must(config.ParseMapping(string(fileBytes(t, template))))
+		roles := document.Values["roles"].(config.Mapping)
+		var ids []string
+		for _, row := range answer {
+			ids = append(ids, row.(map[string]any)["role_id"].(string))
+		}
+		if !slices.Equal(ids, roles.Keys) {
+			t.Errorf("role order %v, want %v", ids, roles.Keys)
+		}
 		first := answer[0].(map[string]any)
-		expected := roles[first["role_id"].(string)].(map[string]any)
+		expected := roles.Values[first["role_id"].(string)].(config.Mapping).Values
 		if first["summary"] != expected["summary"] || first["description"] != expected["description"] {
 			t.Fatalf("role template %s: %v", code, first)
 		}

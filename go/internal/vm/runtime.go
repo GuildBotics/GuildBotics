@@ -39,7 +39,7 @@ func Open(ctx context.Context, home string, files fs.FS) (*Runtime, error) {
 	defer opened.Unlock()
 	if opened.home == "" {
 		if err := os.Setenv("MSB_HOME", home); err != nil {
-			return nil, runtimeFailure("not_placed", err, "home", home)
+			return nil, failure("not_placed", err, "home", home)
 		}
 		opened.home = home
 	} else if opened.home != home {
@@ -51,17 +51,17 @@ func Open(ctx context.Context, home string, files fs.FS) (*Runtime, error) {
 	}
 	resolved, err := msb.ResolveRuntime(config)
 	if err != nil {
-		return nil, runtimeFailure("not_installed", nil)
+		return nil, failure("not_installed", nil)
 	}
 	if !strings.HasPrefix(resolved.MSBPath, home+string(filepath.Separator)) {
-		return nil, runtimeFailure("not_placed", failure("runtime_elsewhere", nil, "path", resolved.MSBPath), "home", home)
+		return nil, failure("not_placed", failure("runtime_elsewhere", nil, "path", resolved.MSBPath), "home", home)
 	}
 	info, err := msb.DefaultBackendInfo()
 	if err == nil && info.Kind != msb.BackendLocal {
 		err = failure("backend_not_local", nil, "kind", string(info.Kind))
 	}
 	if err != nil {
-		return nil, runtimeFailure("not_placed", err, "home", home)
+		return nil, failure("not_placed", err, "home", home)
 	}
 	r := &Runtime{home: home}
 	removeExecLogs(home, slog.Default())
@@ -75,12 +75,12 @@ func place(ctx context.Context, config msb.RuntimeConfig, files fs.FS) error {
 	version := filepath.Join(config.Home, "version")
 	placed, _, err := base.ReadIfPresent(version)
 	if err != nil {
-		return runtimeFailure("not_placed", err, "home", config.Home)
+		return failure("not_placed", err, "home", config.Home)
 	}
 	if files == nil || string(placed) == msb.SDKVersion() && msb.IsRuntimeInstalled(config) {
 		return nil
 	}
-	notPlaced := func(err error) error { return runtimeFailure("not_placed", err, "home", config.Home) }
+	notPlaced := func(err error) error { return failure("not_placed", err, "home", config.Home) }
 	if err := os.MkdirAll(config.Home, 0o700); err != nil {
 		return notPlaced(err)
 	}

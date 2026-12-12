@@ -107,7 +107,7 @@ func (a *API) schedulerStartError(w http.ResponseWriter, r *http.Request, err er
 
 func (a *API) schedulerStop(w http.ResponseWriter, r *http.Request) {
 	var request struct {
-		Force bool `json:"force"`
+		Force bool `json:"force,omitzero"`
 	}
 	if !decode(w, r, &request, json.RejectUnknownMembers(true)) {
 		return
