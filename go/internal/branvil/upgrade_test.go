@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
@@ -292,7 +293,28 @@ func TestRestoringABackupOfTheRustBuildKeepsEveryRecord(t *testing.T) {
 	fixtureJSON(t, "api.json", &answers)
 	s := branviltest.StartAs(t, data, &branvil.MemoryVault{}, manifest.BaseURL)
 	for path, answer := range answers {
-		if got := s.OK(path, branviltest.OwnerToken); !reflect.DeepEqual(got.V, answer) {
+		before := time.Now().UTC()
+		got := s.OK(path, branviltest.OwnerToken)
+		after := time.Now().UTC()
+		if path == "/repos/acme%2Fdemo/releases" {
+			// The next release's name is of the day it is asked on: it
+			// continues the restored tags of the backup's day, and starts
+			// at 1 on any other day, when no tag of that day was restored.
+			release := answer.(map[string]any)
+			taken := release["next_name"].(string)
+			named := func(day time.Time) string {
+				stem := "release/" + day.Format("2006-01-02") + "-"
+				if strings.HasPrefix(taken, stem) {
+					return taken
+				}
+				return stem + "1"
+			}
+			release["next_name"] = named(before)
+			if next, _ := got.V.(map[string]any)["next_name"].(string); next == named(after) {
+				release["next_name"] = next
+			}
+		}
+		if !reflect.DeepEqual(got.V, answer) {
 			t.Errorf("%s:\n%s\nwant\n%v", path, got.String(), answer)
 		}
 	}
