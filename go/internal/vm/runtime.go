@@ -30,6 +30,21 @@ var opened struct {
 	home string
 }
 
+// OpenBuilder opens a runtime for snapshot builds. The SDK's registry
+// client consults process proxy settings even for literal loopback IPs.
+func OpenBuilder(ctx context.Context, home string, files fs.FS, lookup base.LookupEnv) (*Runtime, error) {
+	if snapshotLayout == "flat" {
+		excluded, ok := lookup("NO_PROXY")
+		if !ok {
+			excluded, _ = lookup("no_proxy")
+		}
+		if err := os.Setenv("NO_PROXY", "127.0.0.1,"+excluded); err != nil {
+			return nil, failure("not_placed", err, "home", home)
+		}
+	}
+	return Open(ctx, home, files)
+}
+
 // Open binds this process to the runtime under home, placing it there from
 // files ("msb" and "libkrunfw") unless it is placed at this SDK's version,
 // and removes what microVMs no process removed left there. Nil files place

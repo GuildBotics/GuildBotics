@@ -231,7 +231,7 @@ func privateDisk(home, clones, canary string, logins []string) error {
 	if err != nil {
 		return err
 	}
-	if disk := filepath.Join(clones, filepath.Base(live[0])+".raw"); !slices.Equal(found, []string{disk}) {
+	if disk := filepath.Join(clones, filepath.Base(live[0])+cloneSuffix); !slices.Equal(found, []string{disk}) {
 		return fmt.Errorf("the disk canary is not on the VM's writable disk alone: %v", found)
 	}
 	leaked, err := scan([]string{home, clones}, logins...)
@@ -251,7 +251,7 @@ func TestTheDiskScanDetectsAPlantedLogin(t *testing.T) {
 	if err := os.MkdirAll(sandbox, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(clones, "guildbotics-probe.raw"), []byte(diskCanary), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(clones, "guildbotics-probe"+cloneSuffix), []byte(diskCanary), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := privateDisk(home, clones, diskCanary, []string{syntheticLogin}); err != nil {

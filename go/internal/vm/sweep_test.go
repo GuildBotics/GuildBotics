@@ -134,15 +134,16 @@ func TestOnlyStaleClonesThatNoMicroVMUsesAreRemoved(t *testing.T) {
 	old := now.Add(-staleAfter - time.Second)
 	const live = "guildbotics-0123456789ac"
 	for name, at := range map[string]time.Time{
-		"guildbotics-0123456789ab.raw": old, live + ".raw": old,
-		"guildbotics-0123456789ad.raw": now.Add(-time.Minute),
-		"guildbotics-shared.raw":       old, "guildbotics-0123456789ae.img": old,
+		"guildbotics-0123456789aa.raw":           old,
+		"guildbotics-0123456789ab" + cloneSuffix: old, live + cloneSuffix: old,
+		"guildbotics-0123456789ad" + cloneSuffix: now.Add(-time.Minute),
+		"guildbotics-shared" + cloneSuffix:       old, "guildbotics-0123456789ae.img": old,
 	} {
 		touch(t, filepath.Join(dir, name), at)
 	}
 	removeStaleClones(dir, func(name string) bool { return name == live }, now, discard())
-	want := []string{"guildbotics-0123456789ac.raw", "guildbotics-0123456789ad.raw",
-		"guildbotics-0123456789ae.img", "guildbotics-shared.raw"}
+	want := []string{"guildbotics-0123456789ac" + cloneSuffix, "guildbotics-0123456789ad" + cloneSuffix,
+		"guildbotics-0123456789ae.img", "guildbotics-shared" + cloneSuffix}
 	if got := names(t, dir); !slices.Equal(got, want) {
 		t.Errorf("left %q", got)
 	}

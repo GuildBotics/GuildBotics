@@ -46,8 +46,9 @@ func removeStaleClones(dir string, live func(name string) bool, now time.Time, l
 		log.Warn("the clones of the snapshot's disk could not be listed", "error", err)
 	}
 	for _, entry := range entries {
-		name, ok := strings.CutSuffix(entry.Name(), ".raw")
-		if !ok || !ownName(name) || live(name) {
+		// Linux can also have raw clones left by a previous build.
+		name, suffix, _ := strings.Cut(entry.Name(), ".")
+		if (suffix != "raw" && suffix != "qcow2") || !ownName(name) || live(name) {
 			continue
 		}
 		info, err := entry.Info()

@@ -261,7 +261,7 @@ func (m *microVMs) open(ctx context.Context) (*vm.Runtime, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.opened == nil {
-		runtime, err := vm.Open(ctx, m.home, host.RuntimeFiles())
+		runtime, err := vm.OpenBuilder(ctx, m.home, host.RuntimeFiles(), os.LookupEnv)
 		if err != nil {
 			return nil, err
 		}
