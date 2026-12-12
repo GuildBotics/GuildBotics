@@ -6,8 +6,6 @@ mod cli_transport;
 mod diagnostics_cli;
 mod git_credential_cli;
 #[cfg(feature = "hub")]
-mod hub_server;
-#[cfg(feature = "hub")]
 mod image_cli;
 mod install_cli;
 mod install_isolation;

@@ -409,7 +409,8 @@ func (r *running) announce(status Status) {
 
 func (r *running) announceEvents(phase string, status Status) {
 	payload := eventStatus(status, phase)
-	if r.opts.Chat != nil {
+	// Stopped, nothing is received any more.
+	if r.opts.Chat != nil && phase != "stopped" {
 		r.opts.Chat.Status(payload)
 	}
 	r.events.Publish("events."+phase, payload, execution.Origin{Source: "events", Attributes: map[string]any{"service_run_id": r.id}})

@@ -16,17 +16,24 @@ case "$name" in
         exec "$name" "$@"
         ;;
     node) printf 'v24.0.0\n' ;;
-    rustc) printf 'rustc %s (fixture)\n' "$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)" ;;
-    cargo)
-        if [ -f "$FAKE_ROOT/start-during-build" ]; then touch "$FAKE_ROOT/service-running"; fi
-        if [ -f "$FAKE_ROOT/stop-during-build" ]; then rm -f "$FAKE_ROOT/service-running"; fi
-        [ ! -f "$FAKE_ROOT/fail-build" ] || exit 1
-        while [ "$1" != --target-dir ]; do shift; done
-        mkdir -p "$2/release"
-        # A build is this stub marked with the commit's build-id and, like Cargo's
-        # CARGO_MANIFEST_DIR, the physical path of its source tree.
-        { cat "$0"; printf '# build: %s\n# source: %s\n' "$(cat build-id)" "$(pwd -P)"; } >"$2/release/guildbotics"
-        chmod +x "$2/release/guildbotics"
+    go)
+        case "$1" in
+            # GOTOOLCHAIN=local go list -m: this Go builds go.mod.
+            list) : ;;
+            env) printf 'darwin\n' ;;
+            build)
+                if [ -f "$FAKE_ROOT/start-during-build" ]; then touch "$FAKE_ROOT/service-running"; fi
+                if [ -f "$FAKE_ROOT/stop-during-build" ]; then rm -f "$FAKE_ROOT/service-running"; fi
+                [ ! -f "$FAKE_ROOT/fail-build" ] || exit 1
+                mkdir -p "$GOCACHE" "$GOMODCACHE"
+                while [ "$1" != -o ]; do shift; done
+                # A build is this stub marked with the commit's build-id and, like
+                # scripts/go-build.sh, the path of its source tree.
+                { cat "$0"; printf '# build: %s\n# source: %s\n' "$(cat build-id)" "$(pwd -P)"; } >"$2"
+                chmod +x "$2"
+                ;;
+            *) exit 2 ;;
+        esac
         ;;
     security) cat "$FAKE_ROOT/identities" ;;
     codesign)

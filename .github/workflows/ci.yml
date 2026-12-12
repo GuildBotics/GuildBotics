@@ -131,20 +131,20 @@ jobs:
         run: |
           packages=$(go list -deps -f '{{with .Module}}{{if eq .Path "guildbotics"}}{{$.ImportPath}}{{end}}{{end}}' ./go/cmd/guildbotics-client) || exit 1
           go test -count=1 $packages
-      # Branvil's go-client-windows job builds the distributed release binary
-      # with the same script; this runs the Rust client-windows job's contract.
+      # Branvil's client-windows job builds the distributed release binary
+      # with the same script.
       - name: Build the Windows client
         shell: msys2 {0}
         if: steps.changes.outputs.go == 'true'
         env:
           CGO_ENABLED: "1"
-        run: scripts/go-build.sh -o target/go-client/guildbotics.exe ./go/cmd/guildbotics-client
+        run: scripts/go-build.sh -o target/client/guildbotics.exe ./go/cmd/guildbotics-client
       - name: Run the client without the build checkout
         shell: msys2 {0}
         if: steps.changes.outputs.go == 'true'
         run: |
           scratch="$(mktemp -d)"
-          cp target/go-client/guildbotics.exe "$scratch/guildbotics.exe"
+          cp target/client/guildbotics.exe "$scratch/guildbotics.exe"
           source="$GITHUB_WORKSPACE"
           cd "$scratch"
           moved=()

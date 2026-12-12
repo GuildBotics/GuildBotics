@@ -202,8 +202,6 @@ paths = [
   # The nextest settings every run of the tests reads.
   ".config/nextest.toml",
   "scripts/ci-measure-tmp.py",
-  "scripts/hub-server.sh",
-  "tests/fixtures/hub-tools.sh",
   "clippy.toml",
   "rustfmt.toml",
 ]
@@ -357,7 +355,7 @@ required = true
 paths = [
   "go/**", "go.mod", "go.sum", "assets.go", "records/golden/api-routes.json",
   "scripts/go-build.sh", "pyproject.toml", "uv.lock",
-  "scripts/hub-server.sh", "tests/fixtures/hub-tools.sh", "rust-toolchain.toml",
+  "scripts/hub-server.sh", "tests/fixtures/hub-tools.sh",
   # assets.go embeds them.
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
   "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",
@@ -415,69 +413,11 @@ commands = ["npm_config_cache=/work/.ci/npm npx --yes jscpd@5.0.14 --config jscp
 timeout_secs = 300
 cache = { paths = [".ci/npm"], key_files = ["jscpd.go.json"] }
 
-[[jobs]]
-name = "client-windows"
-required = true
-# Leaves room above the 1.56 GiB restored target for dependency rebuilds.
-# With 1024 MiB of command headroom, it fits the Hub's 6144 MiB VM.
-ram_workspace = { paths = ["target"], max_mib = 3072 }
-image = "guildbotics/agent-environment:dev"
-commands = ['''
-set -eu
-export CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER= CARGO_INCREMENTAL=0
-find crates -exec touch -c {} +
-CARGO_PROFILE_RELEASE_OPT_LEVEL=s python3 .cargo/ci-cache.py run cargo rustc --locked -p guildbotics --bin guildbotics --no-default-features --target x86_64-pc-windows-gnu --release -- -C strip=symbols
-size=$(wc -c < target/x86_64-pc-windows-gnu/release/guildbotics.exe)
-# 1 MiB below the 64 MiB artifact limits, for the metadata and the zip.
-echo "Windows client size: $size bytes (limit: 66060288)"
-test "$size" -le 66060288
-mkdir -p client-release
-cp target/x86_64-pc-windows-gnu/release/guildbotics.exe client-release/guildbotics.exe
-sha256sum client-release/guildbotics.exe | cut -d ' ' -f 1 > client-release/sha256
-git rev-parse HEAD > client-release/commit
-cargo clean --workspace --offline --locked --target x86_64-pc-windows-gnu --release
-python3 .cargo/ci-cache.py prune
-''']
-artifacts = [{ name = "client-windows", paths = ["client-release/guildbotics.exe", "client-release/sha256", "client-release/commit"] }]
-timeout_secs = 1800
-cache = { paths = [".ci/cargo-home/registry", "target"], key_files = ["Cargo.lock"] }
-
-[[jobs]]
-name = "client-linux"
-post_merge = true
-# Leaves room above the 1.12 GiB restored target for dependency rebuilds.
-# With 1024 MiB of command headroom, it fits the Hub's 6144 MiB VM.
-ram_workspace = { paths = ["target"], max_mib = 3072 }
-image = "guildbotics/agent-environment:dev"
-commands = ['''
-set -eu
-export CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER= CARGO_INCREMENTAL=0
-if [ "$(uname -m)" != x86_64 ]; then
-    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc
-fi
-find crates -exec touch -c {} +
-CARGO_PROFILE_RELEASE_OPT_LEVEL=s python3 .cargo/ci-cache.py run cargo rustc --locked -p guildbotics --bin guildbotics --no-default-features --target x86_64-unknown-linux-gnu --release -- -C strip=symbols
-size=$(wc -c < target/x86_64-unknown-linux-gnu/release/guildbotics)
-# 1 MiB below the 64 MiB artifact limits, for the metadata and the zip.
-echo "Linux client size: $size bytes (limit: 66060288)"
-test "$size" -le 66060288
-mkdir -p client-release
-cp target/x86_64-unknown-linux-gnu/release/guildbotics client-release/guildbotics
-sha256sum client-release/guildbotics | cut -d ' ' -f 1 > client-release/sha256
-git rev-parse HEAD > client-release/commit
-cargo clean --workspace --offline --locked --target x86_64-unknown-linux-gnu --release
-python3 .cargo/ci-cache.py prune
-''']
-artifacts = [{ name = "client-linux", paths = ["client-release/guildbotics", "client-release/sha256", "client-release/commit"] }]
-timeout_secs = 1800
-cache = { paths = [".ci/cargo-home/registry", "target"], key_files = ["Cargo.lock"] }
-
-# The Go client (#649), built and packaged as client-windows and client-linux
-# are, under its own artifact names until it replaces the Rust client (#652).
+# The client, built for each system the Hub distributes it to.
 # go-test's go/internal/policy checks that the build leaves out Branvil, the
 # Hub and the embedded microVM runtime.
 [[jobs]]
-name = "go-client-windows"
+name = "client-windows"
 required = true
 paths = [
   "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh", ".guildbotics-ci.toml",
@@ -491,22 +431,22 @@ image = "guildbotics/agent-environment:dev"
 commands = ['''
 set -eu
 export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
-GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc scripts/go-build.sh -o target/go-client/guildbotics.exe ./go/cmd/guildbotics-client
-size=$(wc -c < target/go-client/guildbotics.exe)
+GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc scripts/go-build.sh -o target/client/guildbotics.exe ./go/cmd/guildbotics-client
+size=$(wc -c < target/client/guildbotics.exe)
 # 1 MiB below the 64 MiB artifact limits, for the metadata and the zip.
 echo "Windows client size: $size bytes (limit: 66060288)"
 test "$size" -le 66060288
 mkdir -p client-release
-cp target/go-client/guildbotics.exe client-release/guildbotics.exe
+cp target/client/guildbotics.exe client-release/guildbotics.exe
 sha256sum client-release/guildbotics.exe | cut -d ' ' -f 1 > client-release/sha256
 git rev-parse HEAD > client-release/commit
 ''']
-artifacts = [{ name = "go-client-windows", paths = ["client-release/guildbotics.exe", "client-release/sha256", "client-release/commit"] }]
+artifacts = [{ name = "client-windows", paths = ["client-release/guildbotics.exe", "client-release/sha256", "client-release/commit"] }]
 timeout_secs = 900
 cache = { paths = [".ci/go"], key_files = ["go.sum"] }
 
 [[jobs]]
-name = "go-client-linux"
+name = "client-linux"
 post_merge = true
 paths = [
   "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh", ".guildbotics-ci.toml",
@@ -523,16 +463,16 @@ export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacher
 if [ "$(uname -m)" != x86_64 ]; then
     export CC=x86_64-linux-gnu-gcc
 fi
-GOOS=linux GOARCH=amd64 CGO_ENABLED=1 scripts/go-build.sh -o target/go-client/guildbotics ./go/cmd/guildbotics-client
-size=$(wc -c < target/go-client/guildbotics)
+GOOS=linux GOARCH=amd64 CGO_ENABLED=1 scripts/go-build.sh -o target/client/guildbotics ./go/cmd/guildbotics-client
+size=$(wc -c < target/client/guildbotics)
 # 1 MiB below the 64 MiB artifact limits, for the metadata and the zip.
 echo "Linux client size: $size bytes (limit: 66060288)"
 test "$size" -le 66060288
 mkdir -p client-release
-cp target/go-client/guildbotics client-release/guildbotics
+cp target/client/guildbotics client-release/guildbotics
 sha256sum client-release/guildbotics | cut -d ' ' -f 1 > client-release/sha256
 git rev-parse HEAD > client-release/commit
 ''']
-artifacts = [{ name = "go-client-linux", paths = ["client-release/guildbotics", "client-release/sha256", "client-release/commit"] }]
+artifacts = [{ name = "client-linux", paths = ["client-release/guildbotics", "client-release/sha256", "client-release/commit"] }]
 timeout_secs = 900
 cache = { paths = [".ci/go"], key_files = ["go.sum"] }

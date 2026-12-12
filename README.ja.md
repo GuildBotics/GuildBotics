@@ -13,7 +13,7 @@ GuildBotics はリポジトリ・PR・CI・チケットを持つコードホス�
 
 ## 必要なもの
 
-- Hub（GuildBotics とメンバーが動くマシン）: Apple Silicon の Mac。Git、`rust-toolchain.toml` で固定した Rust、Node.js 24 と npm。
+- Hub（GuildBotics とメンバーが動くマシン）: Apple Silicon の Mac。Git、`rust-toolchain.toml` で固定した Rust、`go.mod` の版以上の Go（`scripts/hub-server.sh` のビルドに使います）、Node.js 24 と npm。
 - OpenAI・Anthropic・Google Gemini のいずれかの API キーと、Codex・Claude Code・Grok Build のいずれかのアカウント。
 - 他のマシン（Windows・Linux・macOS）に必要なのは OpenSSH クライアントだけです。Hub ではリモートログインを有効にします。
 

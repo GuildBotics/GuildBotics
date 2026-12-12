@@ -236,3 +236,23 @@ with sqlite3.connect(sys.argv[1]) as db:
 	}
 	return nil
 }
+
+// RunnerLeftovers are the microVMs labelled for runner and the job volumes
+// named for it that the runtime still holds.
+func RunnerLeftovers(ctx context.Context, runner string) ([]string, error) {
+	page, err := msb.ListSandboxesWith(ctx, msb.WithListLabels(map[string]string{"branvil.runner": runner}))
+	if err != nil {
+		return nil, err
+	}
+	var left []string
+	for _, sandbox := range page.Sandboxes {
+		left = append(left, fmt.Sprint(sandbox))
+	}
+	volumes, err := msb.ListVolumes(ctx)
+	for _, volume := range volumes {
+		if strings.HasPrefix(volume.Name(), "bv-tmp-"+runner+"-") || strings.HasPrefix(volume.Name(), "bv-work-"+runner+"-") {
+			left = append(left, volume.Name())
+		}
+	}
+	return left, err
+}

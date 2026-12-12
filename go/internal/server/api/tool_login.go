@@ -197,6 +197,7 @@ func (a *API) toolUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	probe.mu.Lock()
 	active := probe.active
+	joined := active != nil
 	ttl := 30 * time.Second
 	if probe.check["status"] == "succeeded" {
 		ttl = 5 * time.Minute
@@ -212,10 +213,13 @@ func (a *API) toolUsage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	hadUsage := probe.usage != nil
+	// A plain read answers at once with a reading; one that joins a probe
+	// running since a lost login does too, as that probe's result is
+	// discarded.
+	answerNow := probe.usage != nil || joined && probe.generation > 0
 	cached := probe.snapshot(tool.Name, active != nil)
 	probe.mu.Unlock()
-	if active == nil || !refresh && hadUsage {
+	if active == nil || !refresh && answerNow {
 		reply(w, http.StatusOK, cached)
 		return
 	}

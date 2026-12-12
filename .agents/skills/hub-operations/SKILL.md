@@ -23,7 +23,7 @@ Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.
 
 ## Install
 
-- Run `install` and `auto-install` from a plain shell (Terminal.app, no development venv): its `PATH` (Git, the `rust-toolchain.toml` Rust, Node.js 24, npm) is recorded and used by every later build.
+- Run `install` and `auto-install` from a plain shell (Terminal.app, no development venv): its `PATH` (Git, Go at the `go.mod` version or later, Node.js 24, npm) is recorded and used by every later build. The build embeds the microVM runtime from `~/.microsandbox`.
 - `GUILDBOTICS_HOME`, `GUILDBOTICS_SERVER_PORT` and `GUILDBOTICS_HUB_STORAGE` are fixed in the plist at `install`. Changing them or the signing team means `auto-uninstall`, `uninstall`, reinstall.
 - `install` neither backs up nor upgrades data, so reinstall from the running build's commit: `git switch --detach "$(basename "$("$HUB/builds/current" server hub-probe --source)")"`, reinstall, check the plist with `plutil -extract EnvironmentVariables.<KEY> raw`, then back to `main` and `auto-install`.
 - First start: the owner allows Keychain access to service `GuildBotics` / account `agent-environment-credentials` ("Always Allow") and Documents access when workspaces live under `~/Documents`.
@@ -35,7 +35,7 @@ Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.
 - A manual-step release stops automatic update until the owner does the listed tickets' work and presses the confirm button in the update banner.
 - A failed commit is not retried; a newer suitable release or a manual fix moves on. Look at the terminal, `$HUB/last-failure`, `~/Library/Logs/guildbotics.log` and `guildbotics-update.log`.
 - Previous build cannot check the upgraded data (LaunchAgent disabled): the owner decides what to restore, since writes after the backup may exist. For the code host, put the `branvil-schema-<version>-<time>.redb` copy in place of `branvil.redb`; `backups/` also holds repositories, logs and artifacts. Then `recover`.
-- Leftover `$HUB/operation`: remove it only after `ps` shows no `hub-server.sh`, `cargo` or `hub-auto-update` operation running.
+- Leftover `$HUB/operation`: remove it only after `ps` shows no `hub-server.sh`, `go` or `hub-auto-update` operation running.
 - To end a normal stop waiting for work or CI, find its process with `status` and send SIGTERM.
 - Recipe-changing PRs need no snapshot prebuilt before merge: the server rebuilds missing or stale snapshots itself.
 

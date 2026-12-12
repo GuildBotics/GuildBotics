@@ -78,9 +78,10 @@ type CodeHost struct {
 	// secret, so they skip the Host and Origin checks.
 	HookPaths []string
 	// Prepare readies the code host, given the server's credentials, its
-	// machine records data and its member-run queue; its routes answer 503
-	// meanwhile, and no switch of the workspace happens.
-	Prepare func(ctx context.Context, credentials *auth.Auth, data string, runs *MemberRuns) (Embedded, error)
+	// machine records data, its member-run queue and the selected workspace's
+	// active agents; its routes answer 503 meanwhile, and no switch of the
+	// workspace happens.
+	Prepare func(ctx context.Context, credentials *auth.Auth, data string, runs *MemberRuns, roster Roster) (Embedded, error)
 }
 
 // Embedded is a code host ready on the listener. One that runs CI also
@@ -342,6 +343,29 @@ func (s *Server) keepMemberRuns(ctx context.Context, embedded Embedded, upkept *
 	})
 }
 
+// Roster reads the active agents, name by person ID, each time it is called.
+type Roster func() (map[string]string, error)
+
+// activeAgents is the selected workspace's active agents, which the code
+// host assigns repairs to: none while no workspace is selected.
+func (s *Server) activeAgents() (map[string]string, error) {
+	agents := map[string]string{}
+	root := s.api.Selected().Workspace
+	if root == "" {
+		return agents, nil
+	}
+	team, err := config.LoadTeam(filepath.Join(root, ".guildbotics", "config"), s.opts.IdentityRoot)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range team.Members {
+		if m.IsActive && m.PersonType == "agent" {
+			agents[m.PersonID] = m.Name
+		}
+	}
+	return agents, nil
+}
+
 type prepared struct {
 	embedded Embedded
 	err      error
@@ -358,7 +382,7 @@ func (s *Server) prepare() (<-chan prepared, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		defer release()
-		embedded, err := s.opts.CodeHost.Prepare(ctx, s.credentials, s.opts.Data, s.runs)
+		embedded, err := s.opts.CodeHost.Prepare(ctx, s.credentials, s.opts.Data, s.runs, s.activeAgents)
 		if err == nil && ctx.Err() != nil {
 			embedded.CloseEvents()
 			embedded.Close()

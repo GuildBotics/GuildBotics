@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -259,6 +260,9 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 		}
 		if work != nil && err == nil {
 			work.Work.Source = "event_queue"
+			attributes := map[string]string{"service_run_id": r.id}
+			maps.Copy(attributes, work.Work.Attributes)
+			work.Work.Attributes = attributes
 			if r.opts.Runner != nil && r.opts.Runner.Guest != nil {
 				store := observability.OpenRunStore(r.opts.Setting.Workspace)
 				work.Work.Before = func(context.Context) error {
