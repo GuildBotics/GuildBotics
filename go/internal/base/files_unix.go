@@ -49,8 +49,8 @@ func unlockFile(file *os.File, _ bool) error {
 	return unix.Flock(int(file.Fd()), unix.LOCK_UN)
 }
 
-// openDeletable opens path to read: an open file never stops its removal.
-func openDeletable(path string) (*os.File, error) { return os.Open(path) }
+// OpenDeletable opens path to read: an open file never stops its removal.
+func OpenDeletable(path string) (*os.File, error) { return os.Open(path) }
 
 // Touch sets the open file's modification time to t.
 func Touch(file *os.File, t time.Time) error {

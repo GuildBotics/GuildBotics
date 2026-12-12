@@ -152,7 +152,7 @@ func atomicWrite(path string, data []byte, mode *fs.FileMode) error {
 // ReadIfPresent reads path; false when there is no such file. The file is
 // opened as deletable, so a reader never stops a writer replacing it.
 func ReadIfPresent(path string) ([]byte, bool, error) {
-	file, err := openDeletable(path)
+	file, err := OpenDeletable(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}

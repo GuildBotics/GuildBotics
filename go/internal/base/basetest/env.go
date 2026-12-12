@@ -2,6 +2,7 @@ package basetest
 
 import (
 	"os"
+	"runtime"
 	"slices"
 	"testing"
 )
@@ -13,11 +14,23 @@ type Env struct {
 	Vars map[string]string
 }
 
+// windowsSystem are the variables Windows resolves its system folders from,
+// which every process there inherits: without ProgramData the microVM
+// runtime cannot find where it keeps its configuration.
+var windowsSystem = []string{"SystemRoot", "SystemDrive", "windir", "ProgramData", "ALLUSERSPROFILE"}
+
 // NewEnv is an environment with a temporary HOME and the PATH of the test
-// process, so tests reach git and the other tools they run.
+// process, so tests reach git and the other tools they run, and on Windows
+// the system's own variables.
 func NewEnv(t *testing.T) Env {
 	home := t.TempDir()
-	return Env{Home: home, Vars: map[string]string{"HOME": home, "PATH": os.Getenv("PATH")}}
+	vars := map[string]string{"HOME": home, "PATH": os.Getenv("PATH")}
+	if runtime.GOOS == "windows" {
+		for _, key := range windowsSystem {
+			vars[key] = os.Getenv(key)
+		}
+	}
+	return Env{Home: home, Vars: vars}
 }
 
 // With is a copy of e with the variables set.

@@ -223,6 +223,8 @@ func pruneRun(root *base.Dir, name string) error {
 		return err
 	}
 	if time.Since(info.ModTime()) >= RunFilesRetention {
+		// Windows removes no directory a handle holds; the lease stays held.
+		dir.Close()
 		return os.RemoveAll(filepath.Join(root.Path(), name))
 	}
 	return nil

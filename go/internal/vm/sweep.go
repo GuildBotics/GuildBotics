@@ -124,7 +124,8 @@ func removeVolumeLock(volumes, name string) error {
 	if err != nil || !info.Mode().IsRegular() {
 		return err
 	}
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	// Held deletable, so it can be removed while held.
+	file, err := base.OpenDeletable(path)
 	if err != nil {
 		return err
 	}

@@ -97,7 +97,7 @@ func place(ctx context.Context, config msb.RuntimeConfig, files fs.FS) error {
 			}
 		}
 	}
-	for name, as := range map[string]string{"msb": "msb", "libkrunfw": libkrunfw()} {
+	for name, as := range map[string]string{"msb": msbExecutable(), "libkrunfw": libkrunfw()} {
 		data, err := fs.ReadFile(files, name)
 		if err == nil {
 			err = os.WriteFile(filepath.Join(staged, as), data, 0o755)
@@ -120,11 +120,16 @@ func place(ctx context.Context, config msb.RuntimeConfig, files fs.FS) error {
 // RuntimeFiles are where the runtime under home has its executable and its
 // firmware library.
 func RuntimeFiles(home string) [2]string {
-	msbName := "msb"
+	return [2]string{filepath.Join(home, "bin", msbExecutable()), filepath.Join(home, "lib", libkrunfw())}
+}
+
+// msbExecutable is the runtime executable's name the SDK installs from a
+// directory.
+func msbExecutable() string {
 	if runtime.GOOS == "windows" {
-		msbName += ".exe"
+		return "msb.exe"
 	}
-	return [2]string{filepath.Join(home, "bin", msbName), filepath.Join(home, "lib", libkrunfw())}
+	return "msb"
 }
 
 // Home is the runtime home this process runs its microVMs with.

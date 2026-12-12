@@ -225,7 +225,12 @@ with sqlite3.connect(sys.argv[1]) as db:
     else:
         db.execute("DELETE FROM sandbox WHERE name = ?", ("image-sweep-fixture",))
 `
-	output, err := exec.Command("python3", "-I", "-S", "-c", script, filepath.Join(home, "db", "msb.db"), manifest).CombinedOutput()
+	// Python on Windows installs no python3.
+	python := "python3"
+	if runtime.GOOS == "windows" {
+		python = "python"
+	}
+	output, err := exec.Command(python, "-I", "-S", "-c", script, filepath.Join(home, "db", "msb.db"), manifest).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, output)
 	}
