@@ -2,6 +2,7 @@ package vm
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -116,13 +117,35 @@ func pullImages(ctx context.Context, c *vmtest.Checks, home, root string) {
 		c.Expect(images[reference] == d2, "loading %s moved another tag: %v", file, images)
 	}
 	if snapshotLayout == "flat" {
+		// A held manifest may have been reserialized by the image store.
+		// Only the tag's original digest is registered in the inventory.
+		metaPath := filepath.Join(home, "cache", "manifests", vmtest.Sha([]byte(reference))[7:]+".json")
+		raw, err := os.ReadFile(metaPath)
+		var meta map[string]any
+		if err != nil || json.Unmarshal(raw, &meta) != nil {
+			c.Expect(false, "reading manifest metadata: %v", err)
+			return
+		}
+		manifest := jsontext.Value(meta["raw_manifest_json"].(string))
+		c.Expect(manifest.Indent() == nil && vmtest.Sha(manifest) != d2, "reserializing the manifest")
+		meta["raw_manifest_json"] = string(manifest)
+		update := func() {
+			data, err := json.Marshal(meta)
+			c.Expect(err == nil && os.WriteFile(metaPath, data, 0o600) == nil, "updating the cached metadata")
+		}
+		update()
 		for _, ref := range []string{reference, "test/alias:1"} {
-			manifest := held(ref)[ref]
+			original := held(ref)[ref]
+			local := original
+			if ref == reference {
+				local = vmtest.Sha(manifest)
+			}
 			// The stand-in cannot boot, but the SDK must have prepared the
 			// exact held disk before trying, with the registry offline.
-			path := filepath.Join(home, "cache", "flat", "refs", strings.ReplaceAll(manifest, ":", "_")+".json")
-			for i := range 2 {
-				if i == 1 {
+			path := filepath.Join(home, "cache", "flat", "refs", strings.ReplaceAll(local, ":", "_")+".json")
+			count := 0
+			for i := range 3 {
+				if i == 2 {
 					c.Expect(os.WriteFile(path, []byte("{}"), 0o600) == nil, "damaging the flat reference")
 				}
 				_, err = r.BuildSnapshot(ctx, Build{Dir: dir, Image: ref, MemoryMiB: 512, CPUs: 1, Log: discard(),
@@ -132,9 +155,31 @@ func pullImages(ctx context.Context, c *vmtest.Checks, home, root string) {
 					Manifest string `json:"manifest_digest"`
 					Size     uint64 `json:"virtual_size_bytes"`
 				}
-				c.Expect(read == nil && json.Unmarshal(data, &disk) == nil && disk.Manifest == manifest && disk.Size > 0 &&
-					held(ref)[ref] == manifest, "preparing %s: %v (%v)", ref, read, err)
+				images := held(ref)
+				c.Expect(read == nil && json.Unmarshal(data, &disk) == nil && disk.Manifest == local && disk.Size > 0 &&
+					images[ref] == original, "preparing %s: %v (%v)", ref, read, err)
+				if i == 1 {
+					c.Expect(len(images) == count, "a warm build added another image reference: %v", images)
+				}
+				count = len(images)
 			}
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(manifest, &doc); err != nil {
+			c.Expect(false, "manifest: %v", err)
+			return
+		}
+		for _, descriptor := range []any{doc["config"], doc["layers"].([]any)[0]} {
+			entry := descriptor.(map[string]any)
+			digest := entry["digest"]
+			entry["digest"] = vmtest.Sha([]byte("changed"))
+			changed, _ := json.Marshal(doc)
+			meta["raw_manifest_json"] = string(changed)
+			update()
+			_, err = r.BuildSnapshot(ctx, Build{Dir: dir, Image: reference, Pull: true, MemoryMiB: 512, CPUs: 1, Log: discard()})
+			key, _ := commandKey(errors.Unwrap(err))
+			c.Expect(key == "build_image_changed", "changed descriptor: %v", err)
+			entry["digest"] = digest
 		}
 	}
 }

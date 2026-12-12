@@ -88,12 +88,8 @@ func (r *Runtime) BuildSnapshot(ctx context.Context, b Build) (string, error) {
 			options = append(options, msb.WithRootDisk(msb.RootDisk.Flat(msb.RootDiskFlatOptions{SizeMiB: size})))
 		}
 		sandbox, err := msb.CreateSandbox(ctx, booting.name, options...)
-		// 0.7.14 reports a missing or stale flat artifact as Internal,
-		// even when the image and every layer are held.
-		if snapshotLayout == "flat" && msb.IsKind(err, msb.ErrInternal) {
-			if canonical, missing := strings.CutPrefix(err.Error(), "image error: image not cached: "); missing {
-				sandbox, err = r.materializeFlat(ctx, booting.name, canonical, held, options)
-			}
+		if canonical, missing := missingFlat(err); missing {
+			sandbox, err = r.materializeFlat(ctx, booting.name, canonical, held, options)
 		}
 		if err != nil {
 			return err
