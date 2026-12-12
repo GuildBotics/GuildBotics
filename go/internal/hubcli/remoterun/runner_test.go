@@ -130,7 +130,7 @@ func startMachine(t *testing.T, enabled bool, digests map[string]string, images 
 	if err != nil {
 		t.Fatal(err)
 	}
-	codeHost := server.Branvil(codeHostData, branviltest.GitPath(t), &branvil.MemoryVault{}, nil)
+	codeHost := server.Branvil(codeHostData, branviltest.GitPath(t), &branvil.MemoryVault{}, nil, nil)
 	embedded, err := codeHost.Prepare(t.Context(), credentials, data, &server.MemberRuns{Hub: hub, Machine: memberruns.Machine{
 		Data: data, Package: packageDir(t), IdentityRoot: filepath.Join(root, "identity")}}, func() (map[string]string, error) { return map[string]string{}, nil })
 	if err != nil {

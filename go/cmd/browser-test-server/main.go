@@ -68,7 +68,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		opts.CodeHost = server.Branvil(os.Getenv("GUILDBOTICS_CODE_HOST_DATA_DIR"), gitPath, &branvil.MemoryVault{}, func(ready *branvil.App) error {
+		opts.CodeHost = server.Branvil(os.Getenv("GUILDBOTICS_CODE_HOST_DATA_DIR"), gitPath, &branvil.MemoryVault{}, nil, func(ready *branvil.App) error {
 			app <- ready
 			return nil
 		})

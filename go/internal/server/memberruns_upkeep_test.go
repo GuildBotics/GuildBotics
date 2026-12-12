@@ -42,7 +42,7 @@ func TestAStartingHubCollectsItsLeftoversOnceTheCodeHostIsAttached(t *testing.T)
 	codeHost := filepath.Join(t.TempDir(), "code-host")
 	branviltest.Initialize(t, codeHost, "owner")
 	attach := make(chan struct{})
-	embedded := Branvil(codeHost, branviltest.GitPath(t), &branvil.MemoryVault{}, nil)
+	embedded := Branvil(codeHost, branviltest.GitPath(t), &branvil.MemoryVault{}, nil, nil)
 	opts.CodeHost = &CodeHost{HookPaths: embedded.HookPaths,
 		Prepare: func(ctx context.Context, credentials *auth.Auth, data string, runs *MemberRuns, roster Roster) (Embedded, error) {
 			<-attach

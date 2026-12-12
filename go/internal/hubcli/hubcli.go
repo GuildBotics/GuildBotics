@@ -19,12 +19,15 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/cli"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/config/keychain"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/runner"
+	"guildbotics/go/internal/runner/executor"
 	"guildbotics/go/internal/server"
 	"guildbotics/go/internal/server/branvilvault"
 	"guildbotics/go/internal/server/ops/commands"
@@ -199,7 +202,18 @@ func ServerOptions(language string) (server.Options, error) {
 	if err != nil {
 		return server.Options{}, err
 	}
-	codeHost := server.Branvil(codeHostDir, gitPath, branvilvault.New(identity, filepath.Dir(data), keychain.OS(config.KeyService, config.KeyAccount)), nil)
+	program, err := os.Executable()
+	if err != nil {
+		return server.Options{}, err
+	}
+	// The Hub's own CI runner is this program's `runner`, over the runtime
+	// home of the server's microVMs.
+	hubRunner := &branvil.HubRunner{Program: program, Env: os.Environ(), Executor: func(name string) *executor.Microsandbox {
+		opened, err := runtime.open(context.Background())
+		return executor.NewMicrosandbox(executor.Options{Home: runtime.home, Runtime: opened, RuntimeError: err,
+			Runner: name, Git: gitPath, GitEnv: runner.GitEnv(os.DevNull, nil), Log: logger})
+	}}
+	codeHost := server.Branvil(codeHostDir, gitPath, branvilvault.New(identity, filepath.Dir(data), keychain.OS(config.KeyService, config.KeyAccount)), hubRunner, nil)
 	chatAttemptLimit := 0
 	if value, ok := os.LookupEnv("GUILDBOTICS_CHAT_MAX_ATTEMPTS"); ok {
 		chatAttemptLimit = scheduler.AttemptLimit(value)

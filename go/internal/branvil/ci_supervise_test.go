@@ -65,7 +65,7 @@ func TestTheHubRunnerIsRestartedWithAFreshTokenInItsEnvironmentOnly(t *testing.T
 			t.Errorf("the child lacks the host's environment: %q", start)
 		}
 		lines := strings.Split(strings.TrimSpace(start), "\n")
-		want := "args:runner --url http://127.0.0.1:7878 --data-dir " + dir + " --config " + cfg.File
+		want := "args:runner --url http://127.0.0.1:7878 --data-dir " + dir
 		if lines[0] != want || strings.Contains(lines[0], "brv_") {
 			t.Errorf("arguments %q", lines[0])
 		}

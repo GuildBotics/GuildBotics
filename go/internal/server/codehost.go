@@ -12,8 +12,10 @@ import (
 )
 
 // Branvil embeds the code host with the same owner and session credentials
-// as the Hub. ready configures the prepared app before it serves traffic.
-func Branvil(data, git string, vault branvil.Vault, ready func(*branvil.App) error) *CodeHost {
+// as the Hub. hub, when set, is the Hub's own CI runner, which the code host
+// runs and restarts; ready configures the prepared app before it serves
+// traffic.
+func Branvil(data, git string, vault branvil.Vault, hub *branvil.HubRunner, ready func(*branvil.App) error) *CodeHost {
 	return &CodeHost{
 		HookPaths: []string{"/-/hooks/pre-receive", "/-/hooks/post-receive"},
 		Prepare: func(ctx context.Context, credentials *auth.Auth, hubData string, runs *MemberRuns, roster Roster) (Embedded, error) {
@@ -41,6 +43,10 @@ func Branvil(data, git string, vault branvil.Vault, ready func(*branvil.App) err
 			if err != nil {
 				_ = service.Close()
 				return nil, err
+			}
+			if hub != nil {
+				service.SetHubRunner(*hub)
+				service.SuperviseHubRunner(credentials.BaseURL())
 			}
 			return branvilEmbedded{service.Handler(), service}, nil
 		},
