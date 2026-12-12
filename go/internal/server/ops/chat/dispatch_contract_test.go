@@ -522,6 +522,12 @@ func TestAThreadThatCannotBePreparedWaitsWithoutHoldingUpTheOthers(t *testing.T)
 	later = later.Add(time.Hour)
 	next(t, d, later, "")
 	waiting("failed", 1)
+	// A thread the service says is gone spends attempts.
+	faults.Fail("identity", "", nil)
+	faults.Fail("thread", "M1", base.ErrServiceNotFound)
+	later = later.Add(time.Hour)
+	next(t, d, later, "")
+	waiting("failed", 2)
 	if err := d.Store.settle("local", "aiko", "C1", []string{"C1:M1"}, map[string]any{"attempt_count": 4, "next_attempt_at": nil}); err != nil {
 		t.Fatal(err)
 	}
@@ -533,10 +539,93 @@ func TestAThreadThatCannotBePreparedWaitsWithoutHoldingUpTheOthers(t *testing.T)
 		t.Fatalf("notices %v", reasons)
 	}
 	if !slices.Equal(trace.failed, []string{"C1:M1:ThreadContextUnavailableError:false", "C1:M1:ServiceUnavailable:true",
-		"C1:M1:CommandError:false", "C1:M1:CommandError:false"}) || !slices.Equal(trace.events, []string{
+		"C1:M1:CommandError:false", "C1:M1:ServiceNotFound:false", "C1:M1:ServiceNotFound:false"}) || !slices.Equal(trace.events, []string{
 		"chat_dispatch.retry_scheduled:provider_unavailable", "chat_dispatch.retry_scheduled:provider_unavailable",
-		"chat_dispatch.retry_scheduled:failed", "chat_dispatch.abandoned:failed"}) {
+		"chat_dispatch.retry_scheduled:failed", "chat_dispatch.retry_scheduled:failed", "chat_dispatch.abandoned:failed"}) {
 		t.Fatalf("trace %+v", trace)
+	}
+}
+
+// A last failure the thread cannot be told of for an outage of the chat
+// service or of the history the notice is checked against, or while the
+// reception is not ready, keeps its head without another run until the
+// thread is told; any other failure to tell it gives the head up untold.
+func TestALastFailureIsToldAfterAnOutageWithoutAnotherRun(t *testing.T) {
+	for _, test := range []struct {
+		name, operation, subject string
+		fault                    error
+		owed                     bool
+		failure                  Failure
+	}{
+		{"post outage", "post", "C1", base.ErrServiceUnavailable, true, Failure{Category: "failed"}},
+		{"history outage", "thread", "M1", errors.New("history outage"), true, Failure{Category: "failed"}},
+		{"reception not ready", "", "", nil, true, Failure{Category: "failed"}},
+		// It is told at the next retry, not when the limit resets.
+		{"rate limit", "post", "C1", base.ErrServiceUnavailable, true, Failure{Category: "rate_limited", At: "2099-01-01T00:00:00Z"}},
+		{"post refused", "post", "C1", base.ErrServiceFailed, false, Failure{Category: "failed"}},
+		{"thread gone", "thread", "M1", base.ErrServiceNotFound, false, Failure{Category: "failed"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			r := newRoom(t)
+			r.say(line("M1", "M1", "@local-aiko head", 1))
+			r.receive("aiko", "strict", "M1", "M1")
+			d, faults := r.member("aiko")
+			ready := true
+			d.Ready = func(string) bool { return ready }
+			trace := &traced{}
+			d.Recorder = trace
+			if err := d.Store.settle("local", "aiko", "C1", []string{"C1:M1"}, map[string]any{"attempt_count": 4, "next_attempt_at": nil}); err != nil {
+				t.Fatal(err)
+			}
+			head := next(t, d, dispatchNow, "C1:M1")
+			if test.operation == "" {
+				ready = false
+			} else {
+				faults.Fail(test.operation, test.subject, test.fault)
+			}
+			failed(t, d, head, test.failure, dispatchNow)
+			ready = true
+			var events []string
+			if test.failure.Category == "rate_limited" {
+				events = append(events, "workflow.rate_limited:<nil>")
+			}
+			if test.operation != "" {
+				faults.Fail(test.operation, test.subject, nil)
+			}
+			told := []base.WorkflowStatusReason{}
+			if test.owed {
+				if _, rows := r.queue("aiko"); len(rows) != 1 || rows[0]["notice_owed"] != true || recordNumber(rows[0]["attempt_count"]) != 5 ||
+					len(r.notices("M1")) != 0 || !slices.Equal(trace.events, events) {
+					t.Fatalf("waiting %v %v %v", rows, r.notices("M1"), trace.events)
+				}
+				next(t, d, dispatchNow.Add(time.Hour), "")
+				told = append(told, base.ReasonFailed)
+			}
+			if ids, _ := r.queue("aiko"); len(ids) != 0 {
+				t.Fatalf("left %v", ids)
+			}
+			events = append(events, "chat_dispatch.abandoned:failed")
+			if reasons := r.notices("M1"); !slices.Equal(reasons, told) || !slices.Equal(trace.events, events) {
+				t.Fatalf("notices %v, trace %v", reasons, trace.events)
+			}
+		})
+	}
+}
+
+// A head that has spent its attempts with no notice owed, as a run the
+// previous build stopped in the middle of its last attempt leaves it, is
+// run once more.
+func TestAHeadThatSpentItsAttemptsWithoutAnOwedNoticeRunsAgain(t *testing.T) {
+	r := newRoom(t)
+	r.say(line("M1", "M1", "@local-aiko head", 1))
+	r.receive("aiko", "strict", "M1", "M1")
+	d, _ := r.member("aiko")
+	if err := d.Store.settle("local", "aiko", "C1", []string{"C1:M1"}, map[string]any{"attempt_count": 5, "max_attempts": 5, "next_attempt_at": nil}); err != nil {
+		t.Fatal(err)
+	}
+	done(t, d, next(t, d, dispatchNow, "C1:M1"), dispatchNow)
+	if ids, _ := r.queue("aiko"); len(ids) != 0 || len(r.notices("M1")) != 0 {
+		t.Fatalf("left %v, notices %v", ids, r.notices("M1"))
 	}
 }
 

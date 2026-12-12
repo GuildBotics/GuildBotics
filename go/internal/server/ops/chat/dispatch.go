@@ -137,6 +137,14 @@ func (d Dispatcher) Next(ctx context.Context, now time.Time) (*Batch, error) {
 			if due.After(now) && !wakeRetry(first, rows) {
 				continue
 			}
+			if first["notice_owed"] == true {
+				// Its last failure could not be told for an outage: tell it
+				// now, without another run.
+				if err := d.Complete(ctx, d.failed(channel, thread, first), nil, nil, Failure{}, now); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			batch, err := d.prepare(ctx, channel, thread, first, rows, processed(cursor))
 			if err != nil && ctx.Err() != nil {
 				return nil, err
@@ -147,10 +155,7 @@ func (d Dispatcher) Next(ctx context.Context, now time.Time) (*Batch, error) {
 				if d.Recorder != nil {
 					d.Recorder.Failed(failed.Invocation.RunID, failed.Attributes, preparation{err})
 				}
-				_, outage := errors.AsType[unavailable](err)
-				service, ok := errors.AsType[*base.ServiceError](err)
-				outage = outage || ok && service.IsUnavailable()
-				if err := d.Complete(ctx, failed, nil, nil, Failure{Unavailable: outage}, now); err != nil {
+				if err := d.Complete(ctx, failed, nil, nil, Failure{Unavailable: outage(err)}, now); err != nil {
 					return nil, err
 				}
 				continue
@@ -161,6 +166,22 @@ func (d Dispatcher) Next(ctx context.Context, now time.Time) (*Batch, error) {
 		}
 	}
 	return nil, nil
+}
+
+// history is a failed read of a thread's history: its outage, unless the
+// service told why the thread cannot be read.
+func history(err error) error {
+	if service, ok := errors.AsType[*base.ServiceError](err); ok && !service.IsUnavailable() {
+		return err
+	}
+	return unavailable{err}
+}
+
+// outage is whether err is the chat service's, or its history's, outage.
+func outage(err error) bool {
+	_, history := errors.AsType[unavailable](err)
+	service, ok := errors.AsType[*base.ServiceError](err)
+	return history || ok && service.IsUnavailable()
 }
 
 func wakeRetry(first map[string]any, rows []map[string]any) bool {
@@ -213,7 +234,7 @@ func (d Dispatcher) prepare(ctx context.Context, channel, thread string, first m
 	for cursor := ""; ; {
 		page, err := d.Client.ListThreadEvents(ctx, channel, thread, cursor, 100)
 		if err != nil {
-			return nil, unavailable{err}
+			return nil, history(err)
 		}
 		for _, event := range page.Events {
 			payload := event.Payload()
@@ -417,13 +438,14 @@ func (d Dispatcher) Complete(ctx context.Context, batch *Batch, record *observab
 		d.event(batch, attempt, "workflow.rate_limited", map[string]any{"category": category, "retry_after_at": failure.At,
 			"retry_after_text": failure.Hint, "subject_id": subject.EventID, "source_event_id": subject.EventID})
 	}
-	final := !failure.Unavailable && attempt >= batch.Limit
+	final, owed := !failure.Unavailable && attempt >= batch.Limit, false
 	if category == "rate_limited" || failure.Notice != "" || final {
-		if err := d.notice(ctx, batch, failure, now); err != nil {
+		var err error
+		if owed, err = d.notice(ctx, batch, failure, now); err != nil {
 			return err
 		}
 	}
-	if final {
+	if final && !owed {
 		if err := d.Store.settle(d.Service, d.Person, subject.ChannelID, []string{subject.EventID}, nil); err != nil {
 			return err
 		}
@@ -432,6 +454,14 @@ func (d Dispatcher) Complete(ctx context.Context, batch *Batch, record *observab
 	}
 	delay := []time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minute, 15 * time.Minute}[min(max(attempt, 1)-1, 3)]
 	at := base.FormatRFC3339(now.Add(delay).UTC())
+	if final {
+		// The notice an outage held back is told at the next retry, without
+		// another run.
+		return d.Store.settle(d.Service, d.Person, subject.ChannelID, []string{subject.EventID}, map[string]any{
+			"attempt_count": batch.Limit, "notice_owed": true, "last_error_category": category, "next_attempt_at": at,
+			"run_id": batch.Invocation.RunID, "max_attempts": batch.Limit,
+		})
+	}
 	if category == "rate_limited" && failure.At != "" {
 		at = failure.At
 	}
@@ -453,32 +483,35 @@ func (d Dispatcher) event(batch *Batch, attempt int, kind string, payload map[st
 	d.Recorder.Event(batch.Invocation.RunID, batch.Attributes, kind, payload)
 }
 
-func (d Dispatcher) notice(ctx context.Context, batch *Batch, failure Failure, now time.Time) error {
+// notice tells the thread of batch's failure, unless it was told or has
+// gone on without the member. Owed is a notice an outage, or a reception not
+// ready, held back.
+func (d Dispatcher) notice(ctx context.Context, batch *Batch, failure Failure, now time.Time) (owed bool, err error) {
 	subject := batch.Invocation.Work.Chat
 	channel, thread := subject.ChannelID, subject.ThreadID
 	state, _, err := d.Store.thread(d.Service, d.Person, channel, thread)
 	if err != nil {
-		return err
+		return false, err
 	}
 	notices, _ := state["system_notices"].([]any)
 	for _, raw := range notices {
 		row, _ := raw.(map[string]any)
 		if row["kind"] == "workflow_error" && row["source_event_id"] == subject.EventID {
-			return nil
+			return false, nil
 		}
 	}
 	if !d.Ready(channel) {
-		return nil
+		return true, nil
 	}
 	// A failed guest may have been overtaken by another participant; an
 	// attempt that saw no input cannot have been.
 	if raw, ok := batch.Invocation.Payload["context_cursor"]; ok {
 		var last string
 		if err := base.DecodeJSON(raw, &last); err != nil {
-			return err
+			return false, err
 		}
-		if d.overtaken(ctx, channel, thread, subject.SelfUserID, last) {
-			return nil
+		if overtaken, err := d.overtaken(ctx, channel, thread, subject.SelfUserID, last); err != nil || overtaken {
+			return outage(err), nil
 		}
 	}
 	reason := base.ReasonFailed
@@ -499,13 +532,13 @@ func (d Dispatcher) notice(ctx context.Context, batch *Batch, failure Failure, n
 	status, err := base.NewWorkflowStatus(base.WorkflowStatusFields{Reason: reason, PersonID: d.Person, RunID: batch.Invocation.RunID,
 		Subject: subject.EventID, RetryAfterAt: failure.At, RetryAfterText: failure.Hint})
 	if err != nil {
-		return err
+		return false, err
 	}
 	post, err := d.Client.PostMessage(ctx, channel, body, thread, &status)
 	if err != nil {
-		return nil
+		return outage(err), nil
 	}
-	return d.Store.saveThread(d.Service, d.Person, channel, thread, nil, func(state map[string]any) {
+	return false, d.Store.saveThread(d.Service, d.Person, channel, thread, nil, func(state map[string]any) {
 		entries, _ := state["system_notices"].([]any)
 		state["system_notices"] = append(entries, map[string]any{"kind": "workflow_error", "reason": reason, "person_id": d.Person,
 			"source_event_id": subject.EventID, "message_id": post.MessageID, "run_id": batch.Invocation.RunID,
@@ -513,26 +546,26 @@ func (d Dispatcher) notice(ctx context.Context, batch *Batch, failure Failure, n
 	})
 }
 
-// overtaken is whether another participant wrote in thread after last, or
-// the thread cannot be read to tell.
-func (d Dispatcher) overtaken(ctx context.Context, channel, thread, self, last string) bool {
+// overtaken is whether another participant wrote in thread after last. A
+// thread that cannot be read to tell is its history's outage.
+func (d Dispatcher) overtaken(ctx context.Context, channel, thread, self, last string) (bool, error) {
 	seen := map[string]bool{}
 	for cursor := ""; ; {
 		page, err := d.Client.ListThreadEvents(ctx, channel, thread, cursor, 100)
 		if err != nil {
-			return true
+			return false, history(err)
 		}
 		for _, event := range page.Events {
 			if event.Status == nil && event.AuthorID != self && event.Position() > last {
-				return true
+				return true, nil
 			}
 		}
 		cursor = page.Cursor
 		if cursor == "" {
-			return false
+			return false, nil
 		}
 		if seen[cursor] {
-			return true
+			return false, unavailable{errors.New("repeated thread history cursor")}
 		}
 		seen[cursor] = true
 	}
