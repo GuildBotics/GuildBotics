@@ -66,7 +66,15 @@ if "$embed"; then
 fi
 
 base=guildbotics/go/internal/base
+source_arg="$base.sourceRoot=$root"
+# go build splits -ldflags independently of the shell. Quote the full
+# argument because an archived Hub build can live under Application Support.
+if [[ "$source_arg" == *"'"* ]]; then
+    source_arg="\"$source_arg\""
+else
+    source_arg="'$source_arg'"
+fi
 cd "$root"
 exec go build -buildvcs=false ${tags[@]+"${tags[@]}"} \
-    -ldflags "-s -w -X $base.buildVersion=$(version) -X $base.sourceRoot=$root" \
+    -ldflags "-s -w -X $base.buildVersion=$(version) -X $source_arg" \
     -o "$output" "$@" "$package"

@@ -12,7 +12,7 @@ use std::{
 };
 
 const SCRIPT: &str = include_str!("../../../scripts/hub-server.sh");
-const TOOLS: &str = include_str!("fixtures/hub-tools.sh");
+const TOOLS: &str = include_str!("../../../tests/fixtures/hub-tools.sh");
 const IDENTITY: &str = "0123ABCD";
 const IDENTITIES: &str =
     "  1) 0123ABCD \"Apple Development: Fixture (TEAM)\"\n     1 valid identities found\n";

@@ -14,40 +14,31 @@ import (
 	"guildbotics/go/internal/runner"
 )
 
-// runnerArgs reads `guildbotics runner` arguments with the variables lookup
-// holds.
-func runnerArgs(t *testing.T, lookup base.LookupEnv, args ...string) runner.Options {
-	t.Helper()
-	o, err := ParseRunnerArgs(args, lookup)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return o
-}
-
-func noVariables(string) (string, bool) { return "", false }
-
 func TestCredentialsAreRequiredOnlyForServingAndExplicitValuesWin(t *testing.T) {
 	unneeded := func() (string, bool, error) { t.Fatal("unneeded keychain read"); return "", false, nil }
-	for _, args := range [][]string{{"--token", "fixture"}, {"doctor"}, {"register", "test-runner"}, {"pull", "test:latest"}} {
-		o := runnerArgs(t, noVariables, args...)
+	for _, o := range []runner.Options{
+		{Token: "fixture"},
+		{Command: runner.Command{Kind: runner.Doctor}},
+		{Command: runner.Command{Kind: runner.Register, Name: "test-runner"}},
+		{Command: runner.Command{Kind: runner.Pull, Image: "test:latest"}},
+	} {
 		if err := resolveToken(&o, "ja", unneeded); err != nil {
-			t.Fatalf("%v: %v", args, err)
+			t.Fatalf("%v: %v", o.Command, err)
 		}
 	}
-	o := runnerArgs(t, noVariables)
+	o := runner.Options{}
 	if err := resolveToken(&o, "ja", func() (string, bool, error) { return "fixture", true, nil }); err != nil || o.NeedsToken() {
 		t.Fatalf("%v %+v", err, o)
 	}
 	for _, language := range []string{"en", "ja"} {
-		o := runnerArgs(t, noVariables)
+		o := runner.Options{}
 		err := resolveToken(&o, language, func() (string, bool, error) { return "", false, nil })
 		expected := base.T(language, "cli.server.runner_join_required")
 		if err == nil || err.Error() != expected || !strings.Contains(expected, "guildbotics runner join") || strings.Contains(expected, "cli.server.") {
 			t.Fatalf("%s: %v", language, err)
 		}
 	}
-	o = runnerArgs(t, noVariables)
+	o = runner.Options{}
 	if err := resolveToken(&o, "en", func() (string, bool, error) { return "", false, errors.New("credential unavailable") }); err == nil || err.Error() != "credential unavailable" {
 		t.Fatal(err)
 	}
@@ -55,30 +46,14 @@ func TestCredentialsAreRequiredOnlyForServingAndExplicitValuesWin(t *testing.T) 
 
 func TestTheUpdateGoesToTheServerTheRunnerClaimsFrom(t *testing.T) {
 	for args, want := range map[string]string{"": "http://127.0.0.1:7878", "http://127.0.0.1:9000/": "http://127.0.0.1:9000"} {
-		var flags []string
-		if args != "" {
-			flags = []string{"--url", args}
-		}
-		if got, err := runnerServer(runnerArgs(t, noVariables, flags...).URL, 7878); err != nil || got != want {
+		if got, err := runnerServer(args, 7878); err != nil || got != want {
 			t.Errorf("%q: %q %v", args, got, err)
 		}
 	}
 	for _, refused := range []string{"http://127.0.0.1:9000/path", "ftp://127.0.0.1", "http://u:p@host"} {
-		if _, err := runnerServer(runnerArgs(t, noVariables, "--url", refused).URL, 7878); err == nil {
+		if _, err := runnerServer(refused, 7878); err == nil {
 			t.Error(refused)
 		}
-	}
-}
-
-func TestEnvironmentTokenBypassesTheKeychain(t *testing.T) {
-	o := runnerArgs(t, func(name string) (string, bool) {
-		if name == "GUILDBOTICS_RUNNER_TOKEN" {
-			return "fixture", true
-		}
-		return "", false
-	})
-	if err := resolveToken(&o, "ja", func() (string, bool, error) { t.Fatal("explicit env token wins"); return "", false, nil }); err != nil {
-		t.Fatal(err)
 	}
 }
 

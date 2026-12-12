@@ -48,8 +48,12 @@ func UncompressedArchive(path, dir string) (string, error) {
 func CheckArchive(path, device string) error {
 	architecture, err := ArchiveArchitecture(path)
 	if err != nil {
+		reason := err.Error()
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			reason = "failed to read entire block"
+		}
 		return &vm.Failure{Key: "intelligences.agent_environment.image.unreadable_archive",
-			Params: []string{"path", path, "reason", err.Error()}}
+			Params: []string{"path", path, "reason", reason}}
 	}
 	if architecture != "" && architecture != device {
 		return &vm.Failure{Key: "intelligences.agent_environment.image.wrong_architecture",

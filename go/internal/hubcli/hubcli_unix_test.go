@@ -4,6 +4,7 @@ package hubcli
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -18,7 +20,108 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/protocol"
+	"guildbotics/go/internal/workspace"
 )
+
+func TestServerStartReportsDrainAndCancellationWhileOpeningAWorkspace(t *testing.T) {
+	env := cliTestEnv(t)
+	machine := filepath.Join(env.Home, "machine")
+	data := filepath.Join(machine, "data")
+	registry, err := base.TryLock(filepath.Join(data, "workspaces.lock"))
+	if err != nil || registry == nil {
+		t.Fatalf("reserve the workspace registry: %v", err)
+	}
+	releaseRegistry := sync.OnceFunc(registry.Release)
+	defer releaseRegistry()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	_ = listener.Close()
+	cmd := basetest.Command(t, "guildbotics", env.With("GUILDBOTICS_HOME", machine, protocol.PortEnv,
+		strconv.Itoa(port), workspace.RootEnv, t.TempDir(), "LANGUAGE", "en"), "server", "start")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := false
+	defer func() {
+		if !waited {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	lines := func(pipe io.Reader) <-chan string {
+		lines := make(chan string)
+		go func() {
+			defer close(lines)
+			scanner := bufio.NewScanner(pipe)
+			for scanner.Scan() {
+				select {
+				case lines <- scanner.Text():
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+		return lines
+	}
+	notices, diagnostics := lines(stdout), lines(stderr)
+	waitFor := func(lines <-chan string, want string) {
+		t.Helper()
+		for {
+			select {
+			case line, ok := <-lines:
+				if !ok {
+					t.Fatalf("server exited before %q", want)
+				}
+				if line == want {
+					return
+				}
+			case <-ctx.Done():
+				t.Fatalf("waiting for %q: %v", want, ctx.Err())
+			}
+		}
+	}
+	waitFor(notices, protocol.PortNoticePrefix+strconv.Itoa(port))
+	for _, key := range []string{"runtime.service_lock.stopping_after_work", "runtime.service_lock.cancelling"} {
+		if err := cmd.Process.Signal(os.Interrupt); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(diagnostics, base.T("en", key))
+	}
+	releaseRegistry()
+	exited := make(chan error, 1)
+	go func() {
+		for range diagnostics {
+		}
+		exited <- cmd.Wait()
+	}()
+	waited = true
+	select {
+	case err := <-exited:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		_ = cmd.Process.Kill()
+		<-exited
+		t.Fatal("startup cancellation did not stop the Hub")
+	}
+	if active, err := protocol.Running(data, "en"); active != nil || err != nil {
+		t.Fatalf("the server lock remains held: %v, %v", active, err)
+	}
+}
 
 // The server starts from the environment, says it listens once its owner
 // token is kept, answers its owner, and stops on the signals a person and a

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -75,8 +76,33 @@ func TestRelocatedClientInstallsEmbeddedSkillsAndHasOnlyClientCommands(t *testin
 	if runtime.GOOS == "windows" {
 		return
 	}
-	if _, stderr, err := run("install"); err != nil {
+	workspace, err := filepath.EvalSymlinks(temp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy := filepath.Join(workspace, "work", ".guildbotics")
+	data := filepath.Join(home, ".guildbotics", "data")
+	for _, path := range []string{copy, data} {
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	registered, err := json.Marshal([]string{filepath.Dir(copy)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(data, "workspaces.json"), registered, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, err := run("install")
+	if err != nil {
 		t.Fatal(err, stderr)
+	}
+	if !strings.Contains(stdout, copy) || !strings.Contains(stdout, "DELETE") {
+		t.Fatalf("client install did not list the copy and prompt for confirmation:\n%s", stdout)
+	}
+	if info, err := os.Stat(copy); err != nil || !info.IsDir() {
+		t.Fatalf("client install removed the copy at EOF: %v", err)
 	}
 	installed, err := os.ReadFile(filepath.Join(home, ".agents", "skills", "guildbotics", "SKILL.md"))
 	if err != nil {

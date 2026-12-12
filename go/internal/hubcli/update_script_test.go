@@ -1,0 +1,469 @@
+//go:build unix
+
+package hubcli
+
+import (
+	"encoding/json/v2"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/store"
+)
+
+const fakeSigningIdentity = "0123ABCD"
+
+type scriptHub struct {
+	t                       *testing.T
+	root, repo, home, state string
+	env                     basetest.Env
+}
+
+func newScriptHub(t *testing.T) scriptHub {
+	t.Helper()
+	env := cliTestEnv(t)
+	root := env.Home
+	repo := filepath.Join(root, "checkout")
+	physicalHome := filepath.Join(root, "home with spaces")
+	home := filepath.Join(root, "home link")
+	tools := filepath.Join(root, "tools")
+	for _, dir := range []string{physicalHome, tools, filepath.Join(root, "branvil")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(physicalHome, home); err != nil {
+		t.Fatal(err)
+	}
+	for _, copy := range []struct{ source, target string }{
+		{"../../../scripts/hub-server.sh", filepath.Join(repo, "scripts", "hub-server.sh")},
+		{"../../../tests/fixtures/hub-tools.sh", filepath.Join(tools, "stub")},
+	} {
+		raw, err := os.ReadFile(copy.source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFixture(t, copy.target, string(raw), 0o700)
+	}
+	for _, tool := range strings.Fields("uname id launchctl npm node cargo plutil security codesign rustc sleep") {
+		if err := os.Symlink("stub", filepath.Join(tools, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(home, "Library", "Application Support", "GuildBotics", "Hub")
+	h := scriptHub{t: t, root: root, repo: repo, home: home, state: state,
+		env: env.With("HOME", home, "PATH", tools+":/usr/local/bin:/usr/bin:/bin",
+			"FAKE_ROOT", root, "GB_TEST_ROLE", "guildbotics", "GUILDBOTICS_TEST_BINARY", program,
+			"GUILDBOTICS_CODE_HOST_DATA_DIR", filepath.Join(root, "branvil"),
+			"GIT_CONFIG_GLOBAL", os.DevNull, "GIT_CONFIG_NOSYSTEM", "1", "GIT_AUTHOR_NAME", "Fixture",
+			"GIT_AUTHOR_EMAIL", "fixture@example.test", "GIT_COMMITTER_NAME", "Fixture",
+			"GIT_COMMITTER_EMAIL", "fixture@example.test", "GIT_AUTHOR_DATE", "2001-01-01T00:00:00Z",
+			"GIT_COMMITTER_DATE", "2001-01-01T00:00:00Z", "LANGUAGE", "en")}
+	h.write("os", "Darwin\n")
+	h.write("identities", "  1) 0123ABCD \"Apple Development: Fixture (TEAM)\"\n     1 valid identities found\n")
+	writeFixture(t, filepath.Join(repo, "hub-update.json"), `{"manual_update_version":0,"instructions":null}`, 0o600)
+	h.git("init", "-q", "-b", "main")
+	h.commit("old", 10)
+	return h
+}
+
+func (h scriptHub) write(name, value string) {
+	h.t.Helper()
+	writeFixture(h.t, filepath.Join(h.root, name), value, 0o600)
+}
+
+func (h scriptHub) run(env basetest.Env, program string, args ...string) ([]byte, error) {
+	h.t.Helper()
+	cmd := exec.CommandContext(h.t.Context(), program, args...)
+	cmd.Dir, cmd.Env = h.repo, env.List()
+	return cmd.CombinedOutput()
+}
+
+func (h scriptHub) git(args ...string) string {
+	h.t.Helper()
+	result, err := h.run(h.env, "git", args...)
+	if err != nil {
+		h.t.Fatalf("git %v: %v\n%s", args, err, result)
+	}
+	return strings.TrimSpace(string(result))
+}
+
+func (h scriptHub) commit(name string, schema int) string {
+	h.t.Helper()
+	writeFixture(h.t, filepath.Join(h.repo, schemaSource), "const SchemaVersion = "+strconv.Itoa(schema)+"\n", 0o600)
+	writeFixture(h.t, filepath.Join(h.repo, "build-id"), name+"\n", 0o600)
+	// The deployed shell script still builds Rust until the cutover.
+	writeFixture(h.t, filepath.Join(h.repo, "crates", "branvil", "src", "store.rs"),
+		fmt.Sprintf("pub const SCHEMA_VERSION: u64 = %d;\n", schema), 0o600)
+	h.git("add", ".")
+	h.git("commit", "-qm", name)
+	return h.git("rev-parse", "HEAD")
+}
+
+func (h scriptHub) operation(action string, success bool) string {
+	h.t.Helper()
+	env := h.env
+	if action == "install" {
+		env = env.With("GUILDBOTICS_HUB_SIGNING_IDENTITY", fakeSigningIdentity)
+	}
+	return h.operationWith(env, action, success)
+}
+
+func (h scriptHub) operationWith(env basetest.Env, action string, success bool) string {
+	h.t.Helper()
+	h.write("calls", "")
+	h.write("actions", "")
+	out, err := h.run(env, "sh", "scripts/hub-server.sh", action)
+	if (err == nil) != success {
+		h.t.Fatalf("%s: %v\n%s\n%s", action, err, out, h.read("actions"))
+	}
+	return string(out)
+}
+
+func (h scriptHub) remote() {
+	h.git("clone", "--bare", ".", filepath.Join(h.root, "origin.git"))
+	h.git("remote", "add", "origin", filepath.Join(h.root, "origin.git"))
+}
+
+func (h scriptHub) releases(shas ...string) {
+	h.t.Helper()
+	rows := make([]branvil.HubRelease, len(shas))
+	for i, sha := range shas {
+		rows[i] = branvil.HubRelease{Name: "release/" + sha, SHA: sha}
+	}
+	raw, err := json.Marshal(branvil.HubReleaseList{SinceOnMain: true, Releases: rows})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.write("releases", string(raw))
+}
+
+func (h scriptHub) current(want string) {
+	h.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(h.state, "builds", "current"))
+	if err != nil || !strings.Contains(string(raw), "# build: "+want+"\n") {
+		h.t.Fatalf("expected %s current: %v\n%s", want, err, h.read("actions"))
+	}
+}
+
+func (h scriptHub) read(name string) string {
+	h.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(h.root, name))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func (h scriptHub) remove(name string) {
+	h.t.Helper()
+	if err := os.Remove(filepath.Join(h.root, name)); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h scriptHub) updateState() updateState {
+	h.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(h.state, "auto-update.json"))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var state updateState
+	if err := json.Unmarshal(raw, &state); err != nil {
+		h.t.Fatal(err)
+	}
+	return state
+}
+
+func TestHubAutoUpdateUsesTheDeclaredGoSchema(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", schemaSource))
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, err := schemaVersion(string(source))
+	if err != nil || version != store.SchemaVersion {
+		t.Fatalf("read schema %d, want %d: %v", version, store.SchemaVersion, err)
+	}
+	for _, invalid := range []string{"", "const SchemaVersion = 10\nconst SchemaVersion = 11\n", "const SchemaVersion = 010+1\n"} {
+		if _, err := schemaVersion(invalid); err == nil {
+			t.Errorf("accepted %q", invalid)
+		}
+	}
+}
+
+func TestHubScriptAutoUpdateSelectsTheLatestCompatibleRelease(t *testing.T) {
+	for _, row := range []struct {
+		first, latest int
+		want          string
+	}{{11, 12, "first"}, {10, 10, "latest"}, {12, 12, "old"}} {
+		t.Run(fmt.Sprintf("%d-%d", row.first, row.latest), func(t *testing.T) {
+			h := newScriptHub(t)
+			h.operation("install", true)
+			h.remote()
+			first := h.commit("first", row.first)
+			latest := h.commit("latest", row.latest)
+			h.commit("unreleased", row.latest)
+			h.git("push", "origin", "main")
+			h.git("reset", "--hard", "HEAD~3")
+			h.releases()
+			h.operation("auto-once", true)
+			h.current("old")
+			h.releases(latest, first)
+			h.operation("auto-once", true)
+			h.current(row.want)
+			switch row.want {
+			case "first":
+				h.releases(latest)
+				h.operation("auto-once", true)
+				h.current("latest")
+			case "old":
+				h.operation("auto-once", true)
+				notice := h.read("notifications")
+				if strings.Count(notice, ": migration:") != 1 || !strings.Contains(notice, "No release raises the storage format by one step") {
+					t.Fatalf("notifications %s", notice)
+				}
+			}
+		})
+	}
+}
+
+func TestHubScriptUpdateWaitsForManualStepsAndClientArtifacts(t *testing.T) {
+	h := newScriptHub(t)
+	h.operation("install", true)
+	h.remote()
+	writeFixture(t, filepath.Join(h.repo, "hub-update.json"),
+		`{"manual_update_version":1,"instructions":"https://example.com/ticket/1"}`, 0o600)
+	h.commit("manual", 10)
+	writeFixture(t, filepath.Join(h.repo, "hub-update.json"),
+		`{"manual_update_version":2,"instructions":"https://example.com/ticket/2"}`, 0o600)
+	target := h.commit("new", 10)
+	h.git("push", "origin", "main")
+	h.git("reset", "--hard", "HEAD~2")
+	h.releases(target)
+	h.operation("auto-once", true)
+	h.current("old")
+	pending := h.updateState().Status
+	if pending == nil || pending.Manual == nil || len(pending.Manual.Steps) != 2 ||
+		pending.Manual.Steps[0].Ticket != "https://example.com/ticket/1" || pending.Manual.Steps[1].Ticket != "https://example.com/ticket/2" {
+		t.Fatalf("manual update %#v", pending)
+	}
+	confirmed, err := json.Marshal(pending.Manual.Steps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	partial, err := json.Marshal(pending.Manual.Steps[:1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmation := filepath.Join(h.state, "auto-update-confirmed.json")
+	writeFixture(t, confirmation, string(partial), 0o600)
+	running := h.git("rev-parse", "HEAD")
+	h.operation("auto-once", true)
+	h.current("old")
+	if h.git("rev-parse", "HEAD") != running || strings.Count(h.read("notifications"), "Manual update required") != 1 {
+		t.Fatal("a partial confirmation unexpectedly changed the checkout or repeated the notice")
+	}
+	writeFixture(t, confirmation, string(confirmed), 0o600)
+	h.write("missing-clients", "")
+	h.operation("auto-once", true)
+	h.current("old")
+	h.remove("missing-clients")
+	h.operation("auto-once", true)
+	h.current("new")
+	h.releases()
+	h.operation("auto-once", true)
+	requireHubText(t, h.read("calls"), "|server|hub-clients|--checkout|")
+	h.commit("newer", 10)
+	h.write("missing-clients", "")
+	requireHubText(t, h.operation("update", false), "Client distribution is unavailable")
+	h.current("new")
+	h.remove("missing-clients")
+	h.operation("update", true)
+	h.current("newer")
+}
+
+func TestHubScriptFailedActivationWaitsForAnotherRelease(t *testing.T) {
+	h := newScriptHub(t)
+	h.operation("install", true)
+	h.remote()
+	target := h.commit("new", 10)
+	h.git("push", "origin", "main")
+	h.git("reset", "--hard", "HEAD^")
+	h.releases(target)
+	h.write("fail-build", "")
+	h.operation("auto-once", true)
+	h.current("old")
+	if state := h.updateState(); state.Attempt != target || state.Result != "failed" || state.Failure == nil {
+		t.Fatalf("failed update: %+v", state)
+	}
+	h.remove("fail-build")
+	h.operation("auto-once", true)
+	h.current("old")
+	later := h.commit("later", 10)
+	h.git("push", "origin", "main")
+	h.git("reset", "--hard", "HEAD^")
+	h.releases(later)
+	h.operation("auto-once", true)
+	h.current("later")
+}
+
+func TestHubScriptResumesServiceAndDefersSnapshotCleanup(t *testing.T) {
+	h := newScriptHub(t)
+	h.operation("install", true)
+	h.remote()
+	target := h.commit("new", 10)
+	h.git("push", "origin", "main")
+	h.git("reset", "--hard", "HEAD^")
+	h.releases(target)
+	h.write("service-running", "")
+	h.write("environment", `{"image":{"reference":null},"snapshot":{"state":"missing"}}`)
+	h.write("obsolete-snapshot", "")
+	h.operation("auto-once", true)
+	h.current("new")
+	if _, err := os.Stat(filepath.Join(h.root, "service-running")); err != nil {
+		t.Fatal("the previously running service was not restored")
+	}
+	if h.updateState().Cleanup == nil || !strings.Contains(h.read("notifications"), "Snapshot is missing") {
+		t.Fatal("snapshot cleanup was not deferred")
+	}
+	h.releases()
+	h.write("environment", `{"image":{"reference":null},"snapshot":{"state":"ready"}}`)
+	h.operation("auto-once", true)
+	if _, err := os.Stat(filepath.Join(h.root, "obsolete-snapshot")); !os.IsNotExist(err) || h.updateState().Cleanup != nil {
+		t.Fatal("the snapshot was not pruned and recorded")
+	}
+}
+
+func TestHubScriptPreflightAndRecoveryFailuresDoNotActivate(t *testing.T) {
+	for _, row := range []struct{ name, marker, content, reason string }{
+		{"dirty", "checkout/untracked", "new file", "Checkout has uncommitted changes"},
+		{"service", "service-error", "", "current service exited 1"},
+		{"image", "environment", `{"image":{"reference":"custom:latest","present":false}}`, "Custom base image is not loaded"},
+		{"workspace", "fail-workspace", "", "current workspace exited 1"},
+		{"recovery", "home link/Library/Application Support/GuildBotics/Hub/builds/update-from", "", "An interrupted update remains"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			h := newScriptHub(t)
+			h.operation("install", true)
+			h.remote()
+			target := h.commit("new", 10)
+			h.git("push", "origin", "main")
+			h.git("reset", "--hard", "HEAD^")
+			h.releases(target)
+			h.write(row.marker, row.content)
+			for range 2 {
+				h.operation("auto-once", true)
+				h.current("old")
+				if strings.Contains(h.read("actions"), "server|stop") || h.updateState().Attempt != "" {
+					t.Fatal("activation started despite a preflight refusal")
+				}
+			}
+			if actual := h.read("notifications"); strings.Count(actual, row.reason) != 1 {
+				t.Fatalf("notifications: %s", actual)
+			}
+			h.remove(row.marker)
+			h.operation("auto-once", true)
+			h.current("new")
+		})
+	}
+}
+
+func TestHubScriptReportsAnInterruptedAttemptAndRetriesUnsentNotices(t *testing.T) {
+	h := newScriptHub(t)
+	h.operation("install", true)
+	h.remote()
+	target := h.commit("new", 10)
+	h.git("push", "origin", "main")
+	h.releases()
+	writeFixture(t, filepath.Join(h.state, "auto-update.json"),
+		`{"attempt":"`+target+`","result":"updating"}`, 0o600)
+	h.write("fail-notify", "")
+	h.operation("auto-once", true)
+	h.current("old")
+	failure := h.updateState()
+	if failure.Failure == nil || failure.Failure.Failure == nil ||
+		failure.Failure.Failure.SHA != target || len(failure.Pending) != 1 {
+		t.Fatalf("attempt or notice lost: %+v", failure)
+	}
+	h.remove("fail-notify")
+	for range 2 {
+		h.operation("auto-once", true)
+		h.current("old")
+	}
+	if got := h.read("notifications"); strings.Count(got, "Previous automatic attempt ended without an outcome") != 1 {
+		t.Fatalf("notifications %s", got)
+	}
+}
+
+func TestHubScriptIgnoresPriorAttemptsSupersededByAManualActivation(t *testing.T) {
+	for _, known := range []bool{true, false} {
+		t.Run(strconv.FormatBool(known), func(t *testing.T) {
+			h := newScriptHub(t)
+			h.operation("install", true)
+			h.remote()
+			first := h.commit("first", 10)
+			h.commit("current", 10)
+			h.git("push", "origin", "main")
+			h.operation("update", true)
+			if !known {
+				first = strings.Repeat("a", 40)
+			}
+			writeFixture(t, filepath.Join(h.state, "auto-update.json"),
+				`{"attempt":"`+first+`","result":"updating","update_failure":{"kind":"failed","sha":"`+first+`","stage":"update","reason":"fixture","next":"fixture"}}`, 0o600)
+			latest := h.commit("later", 10)
+			h.git("push", "origin", "main")
+			h.git("reset", "--hard", "HEAD^")
+			h.releases(latest)
+			h.operation("auto-once", true)
+			h.current("later")
+			if state := h.updateState(); state.Failure != nil || state.Result != "success" {
+				t.Fatalf("past attempt remained visible: %+v", state)
+			}
+			if _, err := os.Stat(filepath.Join(h.root, "notifications")); !os.IsNotExist(err) {
+				t.Fatal("the old attempt generated a notice")
+			}
+		})
+	}
+}
+
+func TestHubScriptRehearsesBeforeStopAndKeepsRunningOnFailure(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		t.Run(strconv.FormatBool(failed), func(t *testing.T) {
+			h := newScriptHub(t)
+			h.operation("install", true)
+			h.commit("new", 10)
+			if failed {
+				h.write("fail-gb-rehearsal", "")
+			}
+			h.operation("update", !failed)
+			log := h.read("actions")
+			restore := strings.Index(log, "new|server|hub-data|restore")
+			check := strings.Index(log, "new|server|hub-data|upgrade")
+			stop := strings.Index(log, "old|server|stop")
+			if restore < 0 || check < restore {
+				t.Fatalf("rehearsal was not ordered before activation:\n%s", log)
+			}
+			if failed {
+				h.current("old")
+				if stop != -1 {
+					t.Fatalf("failed rehearsal stopped the Hub:\n%s", log)
+				}
+			} else {
+				h.current("new")
+				if stop < check {
+					t.Fatalf("Hub stopped before rehearsal:\n%s", log)
+				}
+			}
+		})
+	}
+}

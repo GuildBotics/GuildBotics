@@ -8,6 +8,7 @@ fake `go` first on PATH that records its arguments.
 
 from __future__ import annotations
 
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -114,9 +115,12 @@ def fake_go(tmp_path: Path) -> Path:
     return tools
 
 
+@pytest.mark.parametrize("name", ["repo", "repo with spaces"])
 def test_a_build_links_the_version_and_the_source_tree(
-    repo: Path, tmp_path: Path
+    repo: Path, tmp_path: Path, name: str
 ) -> None:
+    if repo.name != name:
+        repo = repo.rename(repo.with_name(name))
     tools = fake_go(tmp_path)
     args = tmp_path / "args"
     result = build(
@@ -131,11 +135,21 @@ def test_a_build_links_the_version_and_the_source_tree(
     assert result.returncode == 0, result.stderr
     version = f"0.1.0+{git(repo, 'rev-parse', 'HEAD')}"
     base = "guildbotics/go/internal/base"
-    assert args.read_text().splitlines() == [
+    go_args = args.read_text().splitlines()
+    assert go_args[:3] == [
         "build",
         "-buildvcs=false",
         "-ldflags",
-        f"-s -w -X {base}.buildVersion={version} -X {base}.sourceRoot={repo}",
+    ]
+    assert shlex.split(go_args[3]) == [
+        "-s",
+        "-w",
+        "-X",
+        f"{base}.buildVersion={version}",
+        "-X",
+        f"{base}.sourceRoot={repo}",
+    ]
+    assert go_args[4:] == [
         "-o",
         "out/guildbotics",
         "-race",

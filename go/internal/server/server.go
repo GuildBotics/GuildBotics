@@ -34,6 +34,8 @@ const embeddedCloseTimeout = 5 * time.Second
 // Options are what a server starts from, as its entry reads them.
 type Options struct {
 	DiagnosticLog string
+	// StartServices starts the service even if its workspace disables auto-start.
+	StartServices bool
 	// Data is the machine's own records: <machine root>/data.
 	Data string
 	// IdentityRoot is the root of the members' identities.
@@ -229,7 +231,7 @@ func (s *Server) Serve() (*Held, error) {
 	go func() { served <- network.Serve(s.listener) }()
 	startup, abortStartup := s.prepare()
 	if startup == nil {
-		s.api.StartService(context.Background())
+		s.api.StartService(context.Background(), s.opts.StartServices)
 	}
 	// The selected workspace's snapshot is kept built until a stop is
 	// asked for.
@@ -259,7 +261,7 @@ func (s *Server) Serve() (*Held, error) {
 		startup = nil
 		if failure == nil {
 			s.keepMemberRuns(upkeep, embedded, upkept)
-			s.api.StartService(context.Background())
+			s.api.StartService(context.Background(), s.opts.StartServices)
 			select {
 			case <-shutdown.Stopped():
 			case err := <-served:

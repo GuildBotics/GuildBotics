@@ -18,7 +18,10 @@ RETIRED_DIRECTORY = ".branvil/"
 # Names of stored secrets, which the data conversions read. They are not
 # environment variables.
 STORED_SECRETS = {"BRANVIL_ADMIN_TOKEN", "BRANVIL_TOKEN", "BRANVIL_TOKEN_ID"}
-STORED_SECRET_FILES = {"crates/gb-server/src/hub_data.rs": STORED_SECRETS}
+STORED_SECRET_FILES = {
+    "crates/gb-server/src/hub_data.rs": STORED_SECRETS,
+    "go/internal/hubcli/data_migration.go": STORED_SECRETS,
+}
 GIT_TOKEN_FILES = {"records/golden/secret_migration.json"}
 # The prefix of the notices the code host and its runners add to job logs.
 RETIRED_LOG_PREFIX = "[branvil]"
@@ -81,6 +84,12 @@ def test_a_retired_name_is_found() -> None:
         "records/golden/secret_migration.json", "BRANVIL_GIT_TOKEN_A"
     )
     assert not retired_names("crates/gb-server/src/hub_data.rs", "`BRANVIL_TOKEN_ID`")
+    assert not retired_names(
+        "go/internal/hubcli/data_migration.go", "`BRANVIL_TOKEN_ID`"
+    )
+    assert retired_names(
+        "go/internal/hubcli/data_migration.go", "BRANVIL_DATA_DIR"
+    ) == {"BRANVIL_DATA_DIR"}
     assert retired_names("a.rs", 'format!("[branvil] {text}")') == {RETIRED_LOG_PREFIX}
     assert not retired_names("a.rs", "[guildbotics] sandbox started")
     assert not retired_names("a.rs", "ALICE_BRANVIL_TOKEN BRANVIL:KEEP /.branvil-log")

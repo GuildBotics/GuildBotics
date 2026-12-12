@@ -1,0 +1,896 @@
+[
+  {
+    "args": [
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "GuildBotics\n\nUsage: guildbotics <COMMAND>\n\nCommands:\n  environment     Manage this device's isolated environment\n  server          Run the server\n  member          Operate as a configured member through the running server\n  git-credential  Supply Git with this machine's credential; issuing a token requires the server\n  install         Install this executable and the GuildBotics skill for this user\n  workspace       Select the active workspace for the server and AI CLI tools\n  run             Run a command on the server in the selected workspace's isolated environment\n  diagnostics     Read a workspace's recorded diagnostics\n  version         Print the binary's version\n  secrets         Manage workspace or shared identity secrets\n  service         Start or stop scheduled commands, ticket patrol, and chat events\n  connect         Connect this machine's CLI through the server's consent screen\n  open            Open the GuildBotics screens in the browser. The browser enters with a single-use link that expires after 60 seconds\n  runner          Run the CI runner, a separate process that executes jobs in microVMs\n  help            Print this message or the help of the given subcommand(s)\n\nOptions:\n  -h, --help     Print help\n  -V, --version  Print version\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "git-credential",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Supply Git with this machine's credential; issuing a token requires the server\n\nUsage: guildbotics git-credential <ACTION>\n\nArguments:\n  <ACTION>  Credential helper action from Git\n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "install",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Install this executable and the GuildBotics skill for this user\n\nUsage: guildbotics install\n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "run",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Run a command on the server in the selected workspace's isolated environment\n\nUsage: guildbotics run [OPTIONS] [COMMAND] [ARGS]...\n\nArguments:\n  [COMMAND]  Command name, optionally followed by @PERSON\n  [ARGS]...  Arguments for the command\n\nOptions:\n      --person <PERSON>  Member ID or name. Overrides a member specified as COMMAND@PERSON\n      --cwd <CWD>        Working directory for the command\n      --resume <RESUME>  Retrieve a prior run by ID without executing it again\n      --cancel <CANCEL>  Cancel an active writable manual run by ID\n  -h, --help             Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "version",
+      "--help"
+    ],
+    "code": 0,
+    "stdout": "Print the binary's version\n\nUsage: guildbotics version\n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "version",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Print the binary's version\n\nUsage: guildbotics version\n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "connect",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Connect this machine's CLI through the server's consent screen\n\nUsage: guildbotics connect\n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "open",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Open the GuildBotics screens in the browser. The browser enters with a single-use link that expires after 60 seconds\n\nUsage: guildbotics open [OPTIONS]\n\nOptions:\n      --print  Print the link instead of opening it, to paste into a browser on another machine\n  -h, --help   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "runner",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Run the CI runner, a separate process that executes jobs in microVMs\n\nUsage: guildbotics runner [OPTIONS]\n       guildbotics runner <COMMAND>\n\nCommands:\n  join      Join this machine as a runner through the owner consent screen\n  register  Create a runner member and print its token once (needs the owner's token)\n  pull      Pull an image into the runner's image cache (jobs never pull)\n  doctor    Show the SDK home and whether the executor is ready\n  help      Print this message or the help of the given subcommand(s)\n\nOptions:\n      --work-dir <WORK_DIR>  Per-job work directories and the dependency cache [default: ci.executor.work_dir of the configuration, else <machine root>/runner/work]\n      --url <URL>            Base URL of the server [default: the server on this machine] [env: GUILDBOTICS_RUNNER_URL=]\n      --token <TOKEN>        The runner's token [env: GUILDBOTICS_RUNNER_TOKEN]\n      --config <CONFIG>      Configuration file for this machine [default: the one of the data directory]\n      --data-dir <DATA_DIR>  Data directory of the configuration [default: the server's] [env: GUILDBOTICS_CODE_HOST_DATA_DIR=]\n  -h, --help                 Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "runner",
+      "join",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Join this machine as a runner through the owner consent screen\n\nUsage: guildbotics runner join\n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "runner",
+      "register",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Create a runner member and print its token once (needs the owner's token)\n\nUsage: guildbotics runner register <NAME>\n\nArguments:\n  <NAME>  Name of the runner member, e.g. runner1\n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "runner",
+      "pull",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Pull an image into the runner's image cache (jobs never pull)\n\nUsage: guildbotics runner pull <IMAGE>\n\nArguments:\n  <IMAGE>  Image reference by tag, [registry/]name[:tag], as pipelines name it\n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "runner",
+      "doctor",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Show the SDK home and whether the executor is ready\n\nUsage: guildbotics runner doctor\n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "GuildBotics\n\nUsage: guildbotics <COMMAND>\n\nCommands:\n  environment     Manage this device's isolated environment\n  server          Run the server\n  member          Operate as a configured member through the running server\n  git-credential  Supply Git with this machine's credential; issuing a token requires the server\n  install         Install this executable and the GuildBotics skill for this user\n  workspace       Select the active workspace for the server and AI CLI tools\n  run             Run a command on the server in the selected workspace's isolated environment\n  diagnostics     Read a workspace's recorded diagnostics\n  version         Print the binary's version\n  secrets         Manage workspace or shared identity secrets\n  service         Start or stop scheduled commands, ticket patrol, and chat events\n  connect         Connect this machine's CLI through the server's consent screen\n  open            Open the GuildBotics screens in the browser. The browser enters with a single-use link that expires after 60 seconds\n  runner          Run the CI runner, a separate process that executes jobs in microVMs\n  help            Print this message or the help of the given subcommand(s)\n\nOptions:\n  -h, --help     Print help\n  -V, --version  Print version\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "environment",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Manage this device's isolated environment\n\nUsage: guildbotics environment [OPTIONS] <COMMAND>\n\nCommands:\n  status  Read the device's environment and refusal or warning\n  build   Build the declared environment on this device\n  prune   Remove obsolete snapshots and unreferenced image versions, retaining tags\n  remove  Remove device snapshots while preserving provider logins\n  login   Log in to a provider in its private environment\n  usage   Probe provider usage in its private environment\n  image   Manage local and CI base images\n  help    Print this message or the help of the given subcommand(s)\n\nOptions:\n      --workspace <WORKSPACE>  Select the workspace whose environment declaration to use\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "environment",
+      "status",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Read the device's environment and refusal or warning\n\nUsage: guildbotics environment status [OPTIONS]\n\nOptions:\n      --format <FORMAT>        Select the output format [default: markdown] [possible values: markdown, json]\n      --workspace <WORKSPACE>  Select the workspace whose environment declaration to use\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "environment",
+      "build",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Build the declared environment on this device\n\nUsage: guildbotics environment build [OPTIONS]\n\nOptions:\n      --force                  Rebuild even when the snapshot already matches the declaration\n      --workspace <WORKSPACE>  Select the workspace whose environment declaration to use\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "environment",
+      "prune",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Remove obsolete snapshots and unreferenced image versions, retaining tags\n\nUsage: guildbotics environment prune [OPTIONS]\n\nOptions:\n      --workspace <WORKSPACE>  Select the workspace whose environment declaration to use\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "environment",
+      "remove",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Remove device snapshots while preserving provider logins\n\nUsage: guildbotics environment remove [OPTIONS]\n\nOptions:\n      --workspace <WORKSPACE>  Select the workspace whose environment declaration to use\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "environment",
+      "login",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Log in to a provider in its private environment\n\nUsage: guildbotics environment login [OPTIONS] <TOOL>\n\nArguments:\n  <TOOL>  \n\nOptions:\n      --workspace <WORKSPACE>  Select the workspace whose environment declaration to use\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "environment",
+      "usage",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Probe provider usage in its private environment\n\nUsage: guildbotics environment usage [OPTIONS] <TOOL>\n\nArguments:\n  <TOOL>  \n\nOptions:\n      --workspace <WORKSPACE>  Select the workspace whose environment declaration to use\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "environment",
+      "image",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Manage local and CI base images\n\nUsage: guildbotics environment image [OPTIONS] <COMMAND>\n\nCommands:\n  load     Load a Docker save or OCI image archive\n  list     List eligible local base images\n  declare  Declare the image's digest per architecture in the selected workspace\n  help     Print this message or the help of the given subcommand(s)\n\nOptions:\n      --workspace <WORKSPACE>  Select the workspace whose environment declaration to use\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "environment",
+      "image",
+      "load",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Load a Docker save or OCI image archive\n\nUsage: guildbotics environment image load [OPTIONS] <ARCHIVE>\n\nArguments:\n  <ARCHIVE>  \n\nOptions:\n      --tag <TAG>              Add a reference to the archive's own tags\n      --workspace <WORKSPACE>  Select the workspace whose environment declaration to use\n      --ci                     Also distribute the archive to CI runners of its CPU architecture\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "environment",
+      "image",
+      "list",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "List eligible local base images\n\nUsage: guildbotics environment image list [OPTIONS]\n\nOptions:\n      --format <FORMAT>        Select the output format [default: markdown] [possible values: markdown, json]\n      --workspace <WORKSPACE>  Select the workspace whose environment declaration to use\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "environment",
+      "image",
+      "declare",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Declare the image's digest per architecture in the selected workspace\n\nUsage: guildbotics environment image declare [OPTIONS] [REFERENCE]\n\nArguments:\n  [REFERENCE]  \n\nOptions:\n      --default                Restore the GuildBotics default image\n      --workspace <WORKSPACE>  Select the workspace whose environment declaration to use\n      --digest <ARCH=DIGEST>   Set the image digest for an architecture. Repeatable\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Run the server\n\nUsage: guildbotics server <COMMAND>\n\nCommands:\n  hub-data  Back up, restore, check, upgrade, or reindex the Hub's records\n  start     Run the server in the foreground until SIGINT or SIGTERM (a first SIGINT waits for the commands running, SIGTERM or a second SIGINT cancels them): GuildBotics on GUILDBOTICS_SERVER_PORT (default 7878) with its records under GUILDBOTICS_HOME (default ~/.guildbotics), and the code host on the same listener, with its data in GUILDBOTICS_CODE_HOST_DATA_DIR (default GUILDBOTICS_HOME/data/code-host, created at the first start)\n  stop      Stop the server and wait for its work to end\n  help      Print this message or the help of the given subcommand(s)\n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "start",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Run the server in the foreground until SIGINT or SIGTERM (a first SIGINT waits for the commands running, SIGTERM or a second SIGINT cancels them): GuildBotics on GUILDBOTICS_SERVER_PORT (default 7878) with its records under GUILDBOTICS_HOME (default ~/.guildbotics), and the code host on the same listener, with its data in GUILDBOTICS_CODE_HOST_DATA_DIR (default GUILDBOTICS_HOME/data/code-host, created at the first start)\n\nUsage: guildbotics server start [OPTIONS]\n\nOptions:\n      --services  Start services even when automatic startup is disabled\n  -h, --help      Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "stop",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Stop the server and wait for its work to end\n\nUsage: guildbotics server stop [OPTIONS]\n\nOptions:\n      --force      Cancel in-flight work and force termination if teardown takes too long\n      --interrupt  Interrupt the agent turns of patrolled ticket and pull request work, which their next runs resume, instead of waiting for them; CI jobs, chat, scheduled and manual runs are still waited for\n  -h, --help       Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "git-hook",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Git hook entry point (run by Git inside a push; not for direct use)\n\nUsage: guildbotics server git-hook <NAME>\n\nArguments:\n  <NAME>  \n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "hub-build-info",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Usage: guildbotics server hub-build-info --checkout <CHECKOUT> --to <TO>\n\nOptions:\n      --checkout <CHECKOUT>  \n      --to <TO>              \n  -h, --help                 Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "hub-phase",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Usage: guildbotics server hub-phase [OPTIONS]\n\nOptions:\n      --clear              \n      --phase <PHASE>      \n      --commit <COMMIT>    \n      --subject <SUBJECT>  \n  -h, --help               Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "hub-clients",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Usage: guildbotics server hub-clients --checkout <CHECKOUT> --sha <SHA>\n\nOptions:\n      --checkout <CHECKOUT>  \n      --sha <SHA>            \n  -h, --help                 Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "hub-data",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Back up, restore, check, upgrade, or reindex the Hub's records\n\nUsage: guildbotics server hub-data <COMMAND>\n\nCommands:\n  backup   Write a backup of the running server's records into a new or empty directory\n  restore  Restore a backup into a new or empty directory and check it; check and upgrade take the result as --data-dir\n  check    Check the records; a passing check lets the server open an upgraded code host database\n  upgrade  Upgrade the records from the previous version, then check them (stop the server and take a backup first)\n  reindex  Rebuild the code host's indexes from its records\n  help     Print this message or the help of the given subcommand(s)\n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "hub-data",
+      "backup",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Write a backup of the running server's records into a new or empty directory\n\nUsage: guildbotics server hub-data backup [OPTIONS] --to <TO>\n\nOptions:\n      --to <TO>           Directory to fill, on this machine\n      --without-ci-files  Leave out CI logs and artifacts. The running server's jobs go on; the backup's copy records them as a restore will show them: results without files, running jobs interrupted\n  -h, --help              Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "hub-data",
+      "restore",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Restore a backup into a new or empty directory and check it; check and upgrade take the result as --data-dir\n\nUsage: guildbotics server hub-data restore --from <FROM> --data-dir <DATA_DIR>\n\nOptions:\n      --from <FROM>          Backup directory written by `server hub-data backup`\n      --data-dir <DATA_DIR>  Directory to fill\n  -h, --help                 Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "hub-data",
+      "check",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Check the records; a passing check lets the server open an upgraded code host database\n\nUsage: guildbotics server hub-data check [OPTIONS]\n\nOptions:\n      --data-dir <DATA_DIR>  A restored backup instead of this machine's records\n  -h, --help                 Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "hub-data",
+      "upgrade",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Upgrade the records from the previous version, then check them (stop the server and take a backup first)\n\nUsage: guildbotics server hub-data upgrade [OPTIONS]\n\nOptions:\n      --data-dir <DATA_DIR>  A restored backup instead of this machine's records\n  -h, --help                 Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "hub-data",
+      "reindex",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Rebuild the code host's indexes from its records\n\nUsage: guildbotics server hub-data reindex [OPTIONS]\n\nOptions:\n      --data-dir <DATA_DIR>  A restored backup instead of this machine's records\n  -h, --help                 Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "hub-releases",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Read the releases of the local Hub's main; credentials are read only from disk\n\nUsage: guildbotics server hub-releases [OPTIONS] --since <SINCE>\n\nOptions:\n      --repo <REPO>          \n      --checkout <CHECKOUT>  \n      --since <SINCE>        \n  -h, --help                 Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "hub-notify",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Send stdin to the identity store's webhook, even with the server stopped\n\nUsage: guildbotics server hub-notify\n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "hub-migration",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Print the manual-update declaration embedded in this binary\n\nUsage: guildbotics server hub-migration\n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "hub-auto-update",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Watch origin/main of the Hub checkout and update the Hub (its LaunchAgent)\n\nUsage: guildbotics server hub-auto-update [OPTIONS] --checkout <CHECKOUT>\n\nOptions:\n      --checkout <CHECKOUT>  The Hub checkout\n      --once                 Inspect once instead of every interval\n  -h, --help                 Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "hub-prune",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Remove the Hub's build source trees that no process holds, except those kept\n\nUsage: guildbotics server hub-prune [OPTIONS] <BUILDS>\n\nArguments:\n  <BUILDS>  The directory of the builds\n\nOptions:\n      --keep <KEEP>  The name of a build directory to keep\n  -h, --help         Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "hub-probe",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Report the lock holder to the Hub's LaunchAgent script\n\nUsage: guildbotics server hub-probe [OPTIONS]\n\nOptions:\n      --ready         \n      --exit-timeout  \n      --source        Print the source tree this executable was built from\n  -h, --help          Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "workspace",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Select the active workspace for the server and AI CLI tools\n\nUsage: guildbotics workspace <COMMAND>\n\nCommands:\n  use      Persist the active workspace for the server and AI CLI tools\n  current  Show the persisted active workspace\n  status   Show the active workspace status, even when no workspace is configured\n  help     Print this message or the help of the given subcommand(s)\n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "workspace",
+      "use",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Persist the active workspace for the server and AI CLI tools\n\nUsage: guildbotics workspace use [OPTIONS] <WORKSPACE_DIR>\n\nArguments:\n  <WORKSPACE_DIR>  \n\nOptions:\n      --format <FORMAT>  Select the output format [default: markdown] [possible values: markdown, json]\n  -h, --help             Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "workspace",
+      "current",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Show the persisted active workspace\n\nUsage: guildbotics workspace current [OPTIONS]\n\nOptions:\n      --format <FORMAT>  Select the output format [default: markdown] [possible values: markdown, json]\n  -h, --help             Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "workspace",
+      "status",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Show the active workspace status, even when no workspace is configured\n\nUsage: guildbotics workspace status [OPTIONS]\n\nOptions:\n      --format <FORMAT>  Select the output format [default: markdown] [possible values: markdown, json]\n  -h, --help             Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "diagnostics",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Read a workspace's recorded diagnostics\n\nUsage: guildbotics diagnostics [OPTIONS] <COMMAND>\n\nCommands:\n  traces  List recorded executions, newest first\n  trace   Show an execution's summary and records\n  system  Show service-wide records outside an execution\n  help    Print this message or the help of the given subcommand(s)\n\nOptions:\n      --workspace <WORKSPACE>  Read a different workspace\n      --format <FORMAT>        Select the output format [default: json] [possible values: markdown, json]\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "diagnostics",
+      "traces",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "List recorded executions, newest first\n\nUsage: guildbotics diagnostics traces [OPTIONS]\n\nOptions:\n      --source <SOURCE>          Only traces from this execution source\n      --workspace <WORKSPACE>    Read a different workspace\n      --format <FORMAT>          Select the output format [default: json] [possible values: markdown, json]\n      --person <PERSON>          Only traces recorded for this member\n      --query <QUERY>            Search execution summaries and transcripts\n      --attr-key <ATTR_KEY>      Only traces carrying this attribute\n      --attr-value <ATTR_VALUE>  Match this value of --attr-key\n      --include-assistant        Include the screens' AI assistant sessions\n      --no-include-assistant     Hide the screens' AI assistant sessions\n      --limit <LIMIT>            Maximum traces [default: 50]\n  -h, --help                     Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "diagnostics",
+      "trace",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Show an execution's summary and records\n\nUsage: guildbotics diagnostics trace [OPTIONS] <TRACE_ID>\n\nArguments:\n  <TRACE_ID>  \n\nOptions:\n      --kind <KIND>            Filter by record kind. Repeat to combine kinds [possible values: event, log, io, memory]\n      --workspace <WORKSPACE>  Read a different workspace\n      --format <FORMAT>        Select the output format [default: json] [possible values: markdown, json]\n      --level <LEVEL>          Filter records by log level\n      --limit <LIMIT>          Maximum records, keeping the newest [default: 200]\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "diagnostics",
+      "system",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Show service-wide records outside an execution\n\nUsage: guildbotics diagnostics system [OPTIONS]\n\nOptions:\n      --limit <LIMIT>          Maximum records, keeping the newest [default: 50]\n      --workspace <WORKSPACE>  Read a different workspace\n      --format <FORMAT>        Select the output format [default: json] [possible values: markdown, json]\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "secrets",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Manage workspace or shared identity secrets\n\nUsage: guildbotics secrets [OPTIONS] <COMMAND>\n\nCommands:\n  status  Show the OS secret-store status and number of keys\n  list    List the names of stored secrets\n  set     Store a secret value from a file or prompt\n  delete  Delete a stored secret\n  export  Export secrets in dotenv format\n  import  Import secrets from a dotenv file\n  help    Print this message or the help of the given subcommand(s)\n\nOptions:\n      --workspace <WORKSPACE>  Use this workspace instead of the active workspace\n      --identities             Manage the identity store shared by all workspaces\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "secrets",
+      "status",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Show the OS secret-store status and number of keys\n\nUsage: guildbotics secrets status [OPTIONS]\n\nOptions:\n      --workspace <WORKSPACE>  Use this workspace instead of the active workspace\n      --identities             Manage the identity store shared by all workspaces\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "secrets",
+      "list",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "List the names of stored secrets\n\nUsage: guildbotics secrets list [OPTIONS]\n\nOptions:\n      --workspace <WORKSPACE>  Use this workspace instead of the active workspace\n      --identities             Manage the identity store shared by all workspaces\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "secrets",
+      "set",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Store a secret value from a file or prompt\n\nUsage: guildbotics secrets set [OPTIONS] <KEY> [VALUE]\n\nArguments:\n  <KEY>    \n  [VALUE]  \n\nOptions:\n      --from-file <FROM_FILE>  Read the secret value from a UTF-8 file\n      --workspace <WORKSPACE>  Use this workspace instead of the active workspace\n      --identities             Manage the identity store shared by all workspaces\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "secrets",
+      "delete",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Delete a stored secret\n\nUsage: guildbotics secrets delete [OPTIONS] <KEY>\n\nArguments:\n  <KEY>  \n\nOptions:\n      --workspace <WORKSPACE>  Use this workspace instead of the active workspace\n      --identities             Manage the identity store shared by all workspaces\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "secrets",
+      "export",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Export secrets in dotenv format\n\nUsage: guildbotics secrets export [OPTIONS]\n\nOptions:\n      --file <FILE>            Write to an owner-only file instead of standard output\n      --workspace <WORKSPACE>  Use this workspace instead of the active workspace\n      --identities             Manage the identity store shared by all workspaces\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "secrets",
+      "import",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Import secrets from a dotenv file\n\nUsage: guildbotics secrets import [OPTIONS] <FILE>\n\nArguments:\n  <FILE>  \n\nOptions:\n      --workspace <WORKSPACE>  Use this workspace instead of the active workspace\n      --identities             Manage the identity store shared by all workspaces\n  -h, --help                   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "service",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Start or stop scheduled commands, ticket patrol, and chat events\n\nUsage: guildbotics service <COMMAND>\n\nCommands:\n  start  Start the services with the settings saved on the Service screen\n  stop   Stop the services after their in-flight work; the server keeps running\n  help   Print this message or the help of the given subcommand(s)\n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "service",
+      "status",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Print server and service state as JSON for Hub maintenance\n\nUsage: guildbotics service status\n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "service",
+      "start",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Start the services with the settings saved on the Service screen\n\nUsage: guildbotics service start\n\nOptions:\n  -h, --help  Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "service",
+      "stop",
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "Stop the services after their in-flight work; the server keeps running\n\nUsage: guildbotics service stop [OPTIONS]\n\nOptions:\n      --force  Cancel in-flight work instead of waiting for it\n  -h, --help   Print help\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "start"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: unrecognized subcommand 'start'\n\nUsage: guildbotics <COMMAND>\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "stop"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: unrecognized subcommand 'stop'\n\nUsage: guildbotics <COMMAND>\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "kill"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: unrecognized subcommand 'kill'\n\nUsage: guildbotics <COMMAND>\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "server",
+      "start",
+      "--only=events"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: unexpected argument '--only' found\n\nUsage: guildbotics server start [OPTIONS]\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "server",
+      "start",
+      "--max-consecutive-errors=3"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: unexpected argument '--max-consecutive-errors' found\n\nUsage: guildbotics server start [OPTIONS]\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "server",
+      "stop",
+      "--interrupt",
+      "--force"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: the argument '--interrupt' cannot be used with '--force'\n\nUsage: guildbotics server stop --interrupt\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "run"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: the following required arguments were not provided:\n  <COMMAND>\n\nUsage: guildbotics run <COMMAND> [ARGS]...\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "run",
+      "--resume",
+      "receipt",
+      "--cwd",
+      "."
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: the argument '--resume <RESUME>' cannot be used with '--cwd <CWD>'\n\nUsage: guildbotics run --resume <RESUME> [COMMAND] [ARGS]...\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "runner",
+      "--url"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: a value is required for '--url <URL>' but none was supplied\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "environment",
+      "image",
+      "declare",
+      "--digest",
+      "broken"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: invalid value 'broken' for '--digest <ARCH=DIGEST>': Expected ARCH=DIGEST\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "environment",
+      "image",
+      "list",
+      "--format",
+      "invalid"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: invalid value 'invalid' for '--format <FORMAT>'\n  [possible values: markdown, json]\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "environment",
+      "image",
+      "load",
+      "missing-image.tar"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: invalid value 'missing-image.tar' for '<ARCHIVE>': The archive missing-image.tar is not a regular file\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "environment",
+      "image",
+      "load"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: the following required arguments were not provided:\n  <ARCHIVE>\n\nUsage: guildbotics environment image load <ARCHIVE>\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "workspace",
+      "use"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: the following required arguments were not provided:\n  <WORKSPACE_DIR>\n\nUsage: guildbotics workspace use <WORKSPACE_DIR>\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "version"
+    ],
+    "code": 0,
+    "stdout": "0.1.0+<commit>\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "--version"
+    ],
+    "code": 0,
+    "stdout": "guildbotics 0.1.0+<commit>\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "-V"
+    ],
+    "code": 0,
+    "stdout": "guildbotics 0.1.0+<commit>\n",
+    "stderr": ""
+  },
+  {
+    "args": [
+      "server",
+      "hub-build-info"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: the following required arguments were not provided:\n  --checkout <CHECKOUT>\n  --to <TO>\n\nUsage: guildbotics server hub-build-info --checkout <CHECKOUT> --to <TO>\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "server",
+      "hub-clients",
+      "--checkout",
+      "."
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: the following required arguments were not provided:\n  --sha <SHA>\n\nUsage: guildbotics server hub-clients --checkout <CHECKOUT> --sha <SHA>\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "server",
+      "hub-probe",
+      "--source",
+      "--exit-timeout"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: the argument '--source' cannot be used with '--exit-timeout'\n\nUsage: guildbotics server hub-probe --source\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "server",
+      "hup-probe"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: unrecognized subcommand 'hup-probe'\n\n  tip: some similar subcommands exist: 'hub-auto-update', 'hub-prune', 'hub-probe'\n\nUsage: guildbotics server <COMMAND>\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "services"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: unrecognized subcommand 'services'\n\n  tip: some similar subcommands exist: 'version', 'secrets', 'server', 'service'\n\nUsage: guildbotics <COMMAND>\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "run",
+      "--cancel",
+      "1",
+      "probe"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: the argument '--cancel <CANCEL>' cannot be used with '[COMMAND]'\n\nUsage: guildbotics run --cancel <CANCEL> [COMMAND] [ARGS]...\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "diagnostics",
+      "traces",
+      "--limit",
+      "zero"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: invalid value 'zero' for '--limit <LIMIT>': invalid digit found in string\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "environment",
+      "image",
+      "declare",
+      "--default",
+      "a"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: the argument '--default' cannot be used with '[REFERENCE]'\n\nUsage: guildbotics environment image declare --default [REFERENCE]\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "server",
+      "start",
+      "--services=true"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: unexpected value 'true' for '--services' found; no more were expected\n\nUsage: guildbotics server start --services\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "runner",
+      "--token",
+      "--help"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: a value is required for '--token <TOKEN>' but none was supplied\n\nFor more information, try '--help'.\n"
+  },
+  {
+    "args": [
+      "help",
+      "server",
+      "missing"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "error: unrecognized subcommand 'missing'\n\nUsage: guildbotics server <COMMAND>\n\nFor more information, try '--help'.\n"
+  }
+]

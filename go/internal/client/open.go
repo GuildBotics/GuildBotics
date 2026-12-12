@@ -7,8 +7,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config/keychain"
@@ -28,9 +26,9 @@ func EntryLink(ctx context.Context, m Machine) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var owner *OwnerClient
-	if token, err := os.ReadFile(filepath.Join(protocol.CredentialsDir(data, port), protocol.OwnerTokenFile)); err == nil {
-		owner = connect(ctx, port, string(token), language)
+	owner, err := ConnectLocal(ctx, data, port, language)
+	if err != nil {
+		return "", err
 	}
 	if owner == nil {
 		token, found, err := m.Keychain(serverService, account(port)).Read()

@@ -4,6 +4,7 @@ package hubcli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -18,7 +19,6 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
-	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/cli"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/config/keychain"
@@ -37,13 +37,54 @@ import (
 
 // Run runs the command line args and returns the exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 3 && args[0] == "server" && args[1] == "git-hook" {
-		return branvil.RunHook(args[2], os.Getenv, os.Stdin, stderr)
+	var options hubArguments
+	command, code := cli.Parse(&options, args, stdout, stderr, true)
+	if command == "" {
+		return code
 	}
-	if len(args) >= 2 && args[0] == "server" && args[1] == "start" {
-		return serverStart(args[2:], stderr)
+	ctx := context.Background()
+	entry := cliEntry{stdin: os.Stdin, stdout: stdout, stderr: stderr, language: Language(os.LookupEnv)}
+	var err error
+	category, action, _ := strings.Cut(command, " ")
+	switch category {
+	case "server":
+		return entry.server(ctx, action, options.Server)
+	case "workspace":
+		err = entry.workspace(ctx, action, options.Workspace)
+	case "secrets":
+		err = entry.secrets(ctx, action, options.Secrets)
+	case "diagnostics":
+		err = entry.diagnostics(ctx, action, options.Diagnostics)
+	case "service":
+		err = entry.service(ctx, action, options.Service)
+	case "runner":
+		if code, handled := entry.localRunner(ctx, command, options.Runner); handled {
+			return code
+		}
+		return cli.RunShared(args, &options.Commands, command, entry.stdin, stdout, stderr, false)
+	case "environment":
+		err = entry.environment(ctx, action, options.Environment)
+	default:
+		return cli.RunShared(args, &options.Commands, command, entry.stdin, stdout, stderr, false)
 	}
-	return cli.Run(args, os.Stdin, stdout, stderr)
+	return entry.outcome(err)
+}
+
+type cliEntry struct {
+	stdin          io.Reader
+	stdout, stderr io.Writer
+	language       string
+}
+
+func (e cliEntry) outcome(err error) int {
+	if err != nil {
+		if localized, ok := errors.AsType[*vm.Failure](err); ok {
+			err = errors.New(localized.Text(e.language))
+		}
+		fmt.Fprintln(e.stderr, "Error: "+err.Error())
+		return 1
+	}
+	return 0
 }
 
 // Language is the language the process's environment names: the first of
@@ -52,53 +93,76 @@ func Language(env base.LookupEnv) string {
 	if tag, ok := environment.PosixTag(env); ok {
 		return base.Language(tag)
 	}
-	return "en"
+	return base.Language(base.UILanguage(context.Background(), env))
 }
 
 // serverStart runs the server until a signal stops it: the first SIGINT
 // once its work ends, and SIGTERM, which a service manager sends, or a
 // second SIGINT cancelling that work.
-func serverStart(args []string, stderr io.Writer) int {
-	for _, arg := range args {
-		// --services starts the service even when its settings do not;
-		// the service is not ported yet.
-		if arg != "--services" {
-			return 2
-		}
-	}
-	language := Language(os.LookupEnv)
+func (e cliEntry) serverStart(services bool) int {
+	language, stderr := e.language, e.stderr
 	signals := make(chan os.Signal, 2)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	ready := make(chan *server.Server)
+	shutdownReady := make(chan struct{})
+	listenerDone := make(chan struct{})
+	go func() {
+		defer close(listenerDone)
+		stopping, cancelling := false, false
+		var running *server.Server
+		started := ready
+		for {
+			select {
+			case s := <-started:
+				running = s
+				started = nil
+				if stopping {
+					running.Stop(cancelling)
+				}
+				close(shutdownReady)
+			case received, ok := <-signals:
+				if !ok {
+					return
+				}
+				cancel := received == syscall.SIGTERM || stopping
+				if cancel && !cancelling {
+					fmt.Fprintln(stderr, base.T(language, "runtime.service_lock.cancelling"))
+				} else if !cancel {
+					fmt.Fprintln(stderr, base.T(language, "runtime.service_lock.stopping_after_work"))
+				}
+				stopping, cancelling = true, cancel || cancelling
+				if running != nil {
+					running.Stop(cancel)
+				}
+			}
+		}
+	}()
+	stopListening := sync.OnceFunc(func() {
+		signal.Stop(signals)
+		close(signals)
+		<-listenerDone
+	})
+	defer stopListening()
 	opts, err := ServerOptions(language)
+	opts.StartServices = services
 	var s *server.Server
 	if err == nil {
 		s, err = server.Start(opts)
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		stopListening()
+		return e.outcome(err)
 	}
+	ready <- s
+	<-shutdownReady
 	previousLog := slog.Default()
 	slog.SetDefault(s.Logger())
 	defer slog.SetDefault(previousLog)
-	go func() {
-		stopping, cancelling := false, false
-		for received := range signals {
-			cancel := received == syscall.SIGTERM || stopping
-			if cancel && !cancelling {
-				fmt.Fprintln(stderr, base.T(language, "runtime.service_lock.cancelling"))
-			} else if !cancel {
-				fmt.Fprintln(stderr, base.T(language, "runtime.service_lock.stopping_after_work"))
-			}
-			stopping, cancelling = true, cancel || cancelling
-			s.Stop(cancel)
-		}
-	}()
 	held, err := s.Serve()
 	defer held.Release()
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		stopListening()
+		return e.outcome(err)
 	}
 	return 0
 }
@@ -127,14 +191,15 @@ func ServerOptions(language string) (server.Options, error) {
 	awakeProgram := awakeExecutable()
 	runtime := &microVMs{home: filepath.Join(data, "msb")}
 	home := base.UserHome(os.LookupEnv)
-	var codeHost *server.CodeHost
-	if dir := os.Getenv("GUILDBOTICS_CODE_HOST_DATA_DIR"); dir != "" {
-		gitPath, err := exec.LookPath("git")
-		if err != nil {
-			return server.Options{}, err
-		}
-		codeHost = server.Branvil(dir, gitPath, branvilvault.New(identity, filepath.Dir(data), keychain.OS(config.KeyService, config.KeyAccount)), nil)
+	codeHostDir, err := codeHostDirectory(data)
+	if err != nil {
+		return server.Options{}, err
 	}
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		return server.Options{}, err
+	}
+	codeHost := server.Branvil(codeHostDir, gitPath, branvilvault.New(identity, filepath.Dir(data), keychain.OS(config.KeyService, config.KeyAccount)), nil)
 	chatAttemptLimit := 0
 	if value, ok := os.LookupEnv("GUILDBOTICS_CHAT_MAX_ATTEMPTS"); ok {
 		chatAttemptLimit = scheduler.AttemptLimit(value)

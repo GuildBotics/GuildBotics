@@ -73,32 +73,36 @@ func (a *App) RegisterExecutionRoot(root, name string) error {
 		return errInvalid("'%s' is not a valid workspace name.", name)
 	}
 	return a.Store.Write(func(w *store.Writer) error {
-		rows, err := store.PrefixAll[Workspace](&w.Reader, store.Workspaces, nil)
-		if err != nil {
-			return err
-		}
-		var target *Workspace
-		for _, row := range rows {
-			if row.ExecutionRoot != nil && *row.ExecutionRoot == root {
-				if !explicit || fold(row.Name) == fold(name) {
-					return nil
-				}
-				return errConflict("This directory is already registered as %s.", row.Name)
-			}
-			if fold(row.Name) == fold(name) {
-				target = &row
-			}
-		}
-		if target == nil {
-			_, err := InsertWorkspace(w, name, &root)
-			return err
-		}
-		if target.ExecutionRoot != nil {
-			return errConflict("Workspace %s already has execution settings.", target.Name)
-		}
-		target.ExecutionRoot = &root
-		return w.Put(store.Workspaces, idKey(target.ID), target)
+		return registerExecutionRoot(w, root, name, explicit)
 	})
+}
+
+func registerExecutionRoot(w *store.Writer, root, name string, explicit bool) error {
+	rows, err := store.PrefixAll[Workspace](&w.Reader, store.Workspaces, nil)
+	if err != nil {
+		return err
+	}
+	var target *Workspace
+	for _, row := range rows {
+		if row.ExecutionRoot != nil && *row.ExecutionRoot == root {
+			if !explicit || fold(row.Name) == fold(name) {
+				return nil
+			}
+			return errConflict("This directory is already registered as %s.", row.Name)
+		}
+		if fold(row.Name) == fold(name) {
+			target = &row
+		}
+	}
+	if target == nil {
+		_, err := InsertWorkspace(w, name, &root)
+		return err
+	}
+	if target.ExecutionRoot != nil {
+		return errConflict("Workspace %s already has execution settings.", target.Name)
+	}
+	target.ExecutionRoot = &root
+	return w.Put(store.Workspaces, idKey(target.ID), target)
 }
 
 // ForgetExecutionRoot removes the assignment, keeping the workspace and its repositories.

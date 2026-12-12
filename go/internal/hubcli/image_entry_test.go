@@ -1,0 +1,142 @@
+package hubcli
+
+import (
+	"archive/tar"
+	"bytes"
+	"encoding/json/v2"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/environment"
+)
+
+func TestEnvironmentImageCLIValidatesArchivesBeforePlacingTheRuntime(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t).With("LANGUAGE", "en")
+	root := filepath.Join(env.Home, "machine")
+	env = env.With("GUILDBOTICS_HOME", root)
+	path := filepath.Join(env.Home, "not an image.tar")
+	writeFixture(t, path, "invalid archive", 0o600)
+	run := func(code int, args ...string) string {
+		t.Helper()
+		cmd := basetest.Command(t, "guildbotics", env, args...)
+		out, err := cmd.CombinedOutput()
+		if err == nil || cmd.ProcessState.ExitCode() != code {
+			t.Fatalf("%v: %v %s", args, err, out)
+		}
+		return string(out)
+	}
+	if result := run(1, "environment", "image", "load", path, "--tag", "local/agent:1"); !strings.Contains(result, "Could not read image archive") ||
+		!strings.Contains(result, "not an image.tar") || !strings.Contains(result, "failed to read entire block") {
+		t.Errorf("archive error %s", result)
+	}
+	if result := run(1, "environment", "image", "load", "--ci", path); !strings.Contains(result, "No GuildBotics workspace is selected.") {
+		t.Errorf("selection error %s", result)
+	}
+	workspace := filepath.Join(env.Home, "workspace")
+	writeFixture(t, filepath.Join(workspace, workspaceProject), "name: Fixture\n", 0o600)
+	run(2, "environment", "--workspace", workspace, "image", "load", "--ci", filepath.Join(env.Home, "missing.tar"))
+	if result := run(1, "environment", "--workspace", workspace, "image", "load", "--ci", path); !strings.Contains(result, "Could not read image archive") {
+		t.Errorf("local archive error %s", result)
+	}
+	arch := "arm64"
+	if environment.DeviceArchitecture() == arch {
+		arch = "amd64"
+	}
+	var archive bytes.Buffer
+	writer := tar.NewWriter(&archive)
+	for name, content := range map[string]string{
+		"manifest.json": `[{"Config":"config.json","RepoTags":["local/agent:1"],"Layers":[]}]`,
+		"config.json":   fmt.Sprintf(`{"architecture":%q,"os":"linux"}`, arch),
+	} {
+		if err := writer.WriteHeader(&tar.Header{Name: name, Size: int64(len(content)), Mode: 0o600}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, path, archive.String(), 0o600)
+	if result := run(1, "environment", "image", "load", path); !strings.Contains(result, arch) ||
+		!strings.Contains(result, environment.DeviceArchitecture()) {
+		t.Errorf("architecture error %s", result)
+	}
+	if _, err := os.Stat(filepath.Join(root, "data", "msb")); !os.IsNotExist(err) {
+		t.Errorf("validation placed runtime files: %v", err)
+	}
+}
+
+func TestEnvironmentImageDeclareMergesDigestsAndPreservesOtherSettings(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t).With("LANGUAGE", "en")
+	workspace := filepath.Join(env.Home, "workspace")
+	declaration := filepath.Join(workspace, ".guildbotics/config/intelligences/agent_environment.yml")
+	writeFixture(t, declaration, "dns:\n  nameservers: [1.1.1.1, 8.8.8.8]\n", 0o600)
+	// Test binaries do not have the source tree embedded in their link flags.
+	run := func(code int, args ...string) string {
+		t.Helper()
+		cmd := basetest.Command(t, "guildbotics", env, append([]string{"environment", "--workspace", workspace, "image", "declare"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != (code == 0) || cmd.ProcessState.ExitCode() != code {
+			t.Fatalf("%v: %v %s", args, err, out)
+		}
+		return string(out)
+	}
+	amd := "sha256:" + strings.Repeat("a", 64)
+	arm := "sha256:" + strings.Repeat("b", 64)
+	other := "sha256:" + strings.Repeat("c", 64)
+	run(0, "local/agent:1", "--digest", "amd64="+amd)
+	if got := run(0, "local/agent:1", "--digest", "arm64="+arm); !strings.Contains(got, amd) || !strings.Contains(got, arm) {
+		t.Fatalf("did not merge architectures: %s", got)
+	}
+	if got := run(0, "local/agent:2", "--digest", "amd64="+other); strings.Contains(got, arm) || !strings.Contains(got, other) {
+		t.Fatalf("replaced image kept the old digest: %s", got)
+	}
+	run(2)
+	run(2, "local/agent:1", "--default")
+	run(2, "local/agent:1", "--digest", "invalid")
+	run(1, "local/agent:1", "--digest", "amd64=sha256:x")
+	raw, err := os.ReadFile(declaration)
+	var settings map[string]any
+	if err != nil || json.Unmarshal(raw, &settings) != nil || !bytes.Contains(raw, []byte("8.8.8.8")) || !bytes.Contains(raw, []byte(other)) {
+		t.Fatalf("declaration %s %v", raw, err)
+	}
+}
+
+func TestEnvironmentStatusRetainsSnapshotRetryDeadline(t *testing.T) {
+	t.Parallel()
+	at := uint64(1794902400000)
+	for _, language := range []string{"en", "ja"} {
+		view := environment.DeviceView{Snapshot: environment.SnapshotView{State: "failed", Name: "fixture", NextRetryAt: &at}}
+		var output bytes.Buffer
+		entry := cliEntry{stdout: &output, language: language}
+		if err := entry.environmentStatus(view, nil, "json"); err != nil {
+			t.Fatal(err)
+		}
+		var result struct {
+			Snapshot struct {
+				RetryAt *uint64 `json:"next_retry_at"`
+			} `json:"snapshot"`
+		}
+		if err := json.Unmarshal(output.Bytes(), &result); err != nil || result.Snapshot.RetryAt == nil || *result.Snapshot.RetryAt != at {
+			t.Fatalf("retry deadline could not round trip: %s %v", output.String(), err)
+		}
+		output.Reset()
+		if err := entry.environmentStatus(view, nil, "markdown"); err != nil {
+			t.Fatal(err)
+		}
+		when := base.FormatRFC3339(time.UnixMilli(int64(at)).Local())
+		if want := base.T(language, "intelligences.agent_environment.snapshot.next_retry", "time", when); !strings.Contains(output.String(), want) || !strings.Contains(want, when) {
+			t.Fatalf("localized retry guidance %q", output.String())
+		}
+	}
+}

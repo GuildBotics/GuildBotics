@@ -14,127 +14,81 @@ import (
 	"strings"
 	"syscall"
 
+	"golang.org/x/term"
+
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/client"
 	"guildbotics/go/internal/config/keychain"
 	"guildbotics/go/internal/runner"
 )
 
-// command is a command of the command line and its one-line description.
-type command struct{ name, about, usage string }
-
-// commands are the commands both builds have, in Rust's order.
-var commands = []command{
-	{"member", "Operate as a configured member through the running server", "member [ARGUMENTS]..."},
-	{"git-credential", "Supply Git with this machine's credential; issuing a token requires the server", "git-credential <ACTION>"},
-	{"install", "Install this executable and the GuildBotics skill for this user", "install"},
-	{"version", "Print the binary's version", "version"},
-	{"connect", "Connect this machine's CLI through the server's consent screen", "connect"},
-	{"open", "Open the GuildBotics screens in the browser. The browser enters with a single-use link that expires after 60 seconds", "open [OPTIONS]"},
-	{"runner", "Run the CI runner, a separate process that executes jobs in microVMs", "runner [OPTIONS] [COMMAND]"},
-}
-
-// Run runs the shared commands of the Hub build and returns the exit code.
-func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	return run(args, stdin, stdout, stderr, false)
-}
-
-// RunClient runs the client build's command line and returns the exit
-// code. Its install also offers to remove the Desktop's copies.
-func RunClient(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	return run(args, stdin, stdout, stderr, true)
-}
-
-func run(args []string, stdin io.Reader, stdout, stderr io.Writer, clientBuild bool) int {
-	if len(args) == 0 {
-		fmt.Fprint(stderr, help())
-		return 2
-	}
-	switch args[0] {
-	case "-h", "--help":
-		fmt.Fprint(stdout, help())
-		return 0
-	case "-V", "--version":
-		fmt.Fprintln(stdout, "guildbotics "+base.BuildVersion())
-		return 0
-	case "help":
-		if len(args) == 1 {
-			fmt.Fprint(stdout, help())
-			return 0
-		}
-		return commandHelp(args[1], stdout, stderr)
-	}
-	if _, known := find(args[0]); !known {
-		return usageError(stderr, "unrecognized subcommand '"+args[0]+"'")
-	}
-	// The member command takes its own options, --help among them.
-	if args[0] != "member" && len(args) > 1 && (args[1] == "-h" || args[1] == "--help") {
-		return commandHelp(args[0], stdout, stderr)
-	}
+// RunShared executes a command parsed by the Hub or client CLI.
+func RunShared(args []string, model *Commands, command string, stdin io.Reader, stdout, stderr io.Writer, clientBuild bool) int {
 	ctx := context.Background()
 	env := entryEnvironment()
-	switch args[0] {
+	switch command {
 	case "member":
 		if code, resumed := update(ctx, args, nil, env, stdout, stderr, nil); resumed {
 			return code
 		}
 		return client.RunMember(ctx, args[1:], stdin, stdout, stderr, env)
 	case "git-credential":
-		if len(args) != 2 {
-			return usageError(stderr, "git-credential takes one action")
-		}
+		action := model.GitCredential.Action
 		// Read whole before anything else, as Git closes it.
 		input, err := client.ReadGitCredential(stdin)
 		if err != nil {
 			return failed(stderr, err)
 		}
-		if input.NeedsHub(args[1]) {
+		if input.NeedsHub(action) {
 			replay := input.Replay()
 			if code, resumed := update(ctx, args, &replay, env, stdout, stderr, nil); resumed {
 				return code
 			}
 		}
-		return outcome(stderr, client.RunGitCredential(ctx, args[1], input, stdout, stderr, env))
+		return outcome(stderr, client.RunGitCredential(ctx, action, input, stdout, stderr, env))
 	case "install":
-		if len(args) != 1 {
-			return usageError(stderr, "unexpected argument '"+args[1]+"' found")
-		}
 		return outcome(stderr, client.Install(ctx, machine(env, stdout, stderr), stdin, clientBuild))
-	case "version":
-		if len(args) != 1 {
-			return usageError(stderr, "unexpected argument '"+args[1]+"' found")
+	case "run":
+		if code, resumed := update(ctx, args, nil, env, stdout, stderr, nil); resumed {
+			return code
 		}
+		options := model.Run
+		output, err := client.RunCommand(ctx, client.RunOptions{
+			Spec: options.Command, Person: options.Person, Cwd: options.Cwd,
+			Resume: options.Resume, Cancel: options.Cancel, Args: options.Args,
+			Message: func() (string, error) {
+				if file, ok := stdin.(*os.File); ok && term.IsTerminal(int(file.Fd())) {
+					return "", nil
+				}
+				bytes, err := io.ReadAll(stdin)
+				return string(bytes), err
+			},
+		}, env, stderr)
+		if err == nil && output != "" {
+			fmt.Fprintln(stdout, output)
+		}
+		return outcome(stderr, err)
+	case "version":
 		fmt.Fprintln(stdout, base.BuildVersion())
 		return 0
 	case "connect":
-		if len(args) != 1 {
-			return usageError(stderr, "unexpected argument '"+args[1]+"' found")
-		}
 		return outcome(stderr, client.Connect(ctx, machine(env, stdout, stderr)))
 	case "open":
-		printOnly := len(args) == 2 && args[1] == "--print"
-		if len(args) > 1 && !printOnly {
-			return usageError(stderr, "unexpected argument '"+args[1]+"' found")
-		}
 		link, err := client.EntryLink(ctx, machine(env, stdout, stderr))
 		if err != nil {
 			return failed(stderr, err)
 		}
-		if printOnly || !browse(link) {
+		if model.Open.Print || !browse(link) {
 			fmt.Fprintln(stdout, link)
 		}
 		return 0
 	}
-	return runRunner(ctx, args, env, stdout, stderr)
+	return runRunner(ctx, args, model.Runner.Options(command, env.Lookup), env, stdout, stderr)
 }
 
 // runRunner runs `guildbotics runner`: join enrolls this machine, the rest
 // run against the forwarded Hub once this build is the Hub's.
-func runRunner(ctx context.Context, args []string, env client.Environment, stdout, stderr io.Writer) int {
-	options, err := client.ParseRunnerArgs(args[1:], env.Lookup)
-	if err != nil {
-		return usageError(stderr, err.Error())
-	}
+func runRunner(ctx context.Context, args []string, options runner.Options, env client.Environment, stdout, stderr io.Writer) int {
 	m := machine(env, stdout, stderr)
 	if options.Command.Kind == runner.Join {
 		return outcome(stderr, client.JoinRunner(ctx, m))
@@ -199,7 +153,7 @@ func update(ctx context.Context, args []string, input *string, env client.Enviro
 	}
 	err = resume.Run()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-		if code := exit.ExitCode(); code >= 0 {
+		if code := exit.ExitCode(); code >= 0 && code <= 255 {
 			return code, true
 		}
 		return 1, true
@@ -252,44 +206,4 @@ func outcome(stderr io.Writer, err error) int {
 func failed(stderr io.Writer, err error) int {
 	fmt.Fprintln(stderr, "Error: "+err.Error())
 	return 1
-}
-
-// usageError is a command line the commands do not take, as clap reports it.
-func usageError(stderr io.Writer, message string) int {
-	fmt.Fprintf(stderr, "error: %s\n\nUsage: guildbotics <COMMAND>\n\nFor more information, try '--help'.\n", message)
-	return 2
-}
-
-func find(name string) (command, bool) {
-	for _, c := range commands {
-		if c.name == name {
-			return c, true
-		}
-	}
-	return command{}, false
-}
-
-// help is the command line's help, as clap writes it.
-func help() string {
-	var b strings.Builder
-	b.WriteString("GuildBotics\n\nUsage: guildbotics <COMMAND>\n\nCommands:\n")
-	width := len("help")
-	for _, c := range commands {
-		width = max(width, len(c.name))
-	}
-	for _, c := range append(commands, command{"help", "Print this message or the help of the given subcommand(s)", ""}) {
-		fmt.Fprintf(&b, "  %-*s  %s\n", width, c.name, c.about)
-	}
-	b.WriteString("\nOptions:\n  -h, --help     Print help\n  -V, --version  Print version\n")
-	return b.String()
-}
-
-// commandHelp writes a command's help, refusing a command this build lacks.
-func commandHelp(name string, stdout, stderr io.Writer) int {
-	c, known := find(name)
-	if !known {
-		return usageError(stderr, "unrecognized subcommand '"+name+"'")
-	}
-	fmt.Fprintf(stdout, "%s\n\nUsage: guildbotics %s\n\nOptions:\n  -h, --help  Print help\n", c.about, c.usage)
-	return 0
 }

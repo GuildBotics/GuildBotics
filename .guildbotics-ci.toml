@@ -202,6 +202,8 @@ paths = [
   # The nextest settings every run of the tests reads.
   ".config/nextest.toml",
   "scripts/ci-measure-tmp.py",
+  "scripts/hub-server.sh",
+  "tests/fixtures/hub-tools.sh",
   "clippy.toml",
   "rustfmt.toml",
 ]
@@ -361,6 +363,7 @@ required = true
 paths = [
   "go/**", "go.mod", "go.sum", "assets.go", "tests/blackbox/**",
   "scripts/go-build.sh", "pyproject.toml", "uv.lock",
+  "scripts/hub-server.sh", "tests/fixtures/hub-tools.sh", "rust-toolchain.toml",
   # assets.go embeds them.
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
   "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",

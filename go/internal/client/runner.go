@@ -62,60 +62,6 @@ func childEnv(lookup base.LookupEnv) []string {
 	return env
 }
 
-// ParseRunnerArgs reads `guildbotics runner`'s arguments: the flags
-// (--work-dir, --url, --token, --config, --data-dir, with the variables
-// GUILDBOTICS_RUNNER_URL, GUILDBOTICS_RUNNER_TOKEN and
-// GUILDBOTICS_CODE_HOST_DATA_DIR when not given) or one subcommand (join,
-// register <name>, pull <image>, doctor). An empty variable is not given.
-func ParseRunnerArgs(args []string, lookup base.LookupEnv) (runner.Options, error) {
-	var o runner.Options
-	flags := map[string]*string{
-		"--work-dir": &o.WorkDir, "--url": &o.URL, "--token": &o.Token, "--config": &o.Config, "--data-dir": &o.DataDir,
-	}
-	flagged := false
-	for len(args) > 0 && strings.HasPrefix(args[0], "--") {
-		name, value, inline := strings.Cut(args[0], "=")
-		target, known := flags[name]
-		switch {
-		case !known:
-			return o, fmt.Errorf("unexpected argument '%s' found", name)
-		case *target != "":
-			return o, fmt.Errorf("the argument '%s <%s>' cannot be used multiple times", name, strings.ToUpper(name[2:]))
-		case !inline && len(args) < 2:
-			return o, fmt.Errorf("a value is required for '%s <%s>' but none was supplied", name, strings.ToUpper(name[2:]))
-		case !inline:
-			value, args = args[1], args[1:]
-		}
-		*target, args, flagged = value, args[1:], true
-	}
-	command := runner.Command{Kind: runner.Serve}
-	if len(args) > 0 {
-		switch {
-		case flagged:
-			return o, fmt.Errorf("the subcommand '%s' cannot be used with the runner's flags", args[0])
-		case len(args) == 1 && args[0] == "join":
-			command.Kind = runner.Join
-		case len(args) == 1 && args[0] == "doctor":
-			command.Kind = runner.Doctor
-		case len(args) == 2 && args[0] == "register":
-			command = runner.Command{Kind: runner.Register, Name: args[1]}
-		case len(args) == 2 && args[0] == "pull":
-			command = runner.Command{Kind: runner.Pull, Image: args[1]}
-		default:
-			return o, fmt.Errorf("unrecognized subcommand '%s'", strings.Join(args, " "))
-		}
-	}
-	o.Command = command
-	for name, target := range map[string]*string{
-		"GUILDBOTICS_RUNNER_URL": &o.URL, "GUILDBOTICS_RUNNER_TOKEN": &o.Token, "GUILDBOTICS_CODE_HOST_DATA_DIR": &o.DataDir,
-	} {
-		if value, _ := lookup(name); *target == "" {
-			*target = value
-		}
-	}
-	return o, nil
-}
-
 // JoinRunner joins this machine as the Hub's runner through the owner's
 // consent, and registers the per-user service that serves it.
 func JoinRunner(ctx context.Context, m Machine) error {
