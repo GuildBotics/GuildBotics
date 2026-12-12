@@ -51,7 +51,9 @@ func (r *Runtime) boot(ctx context.Context, m *Machine, create func(context.Cont
 	var handoff sync.Mutex
 	waiting := true
 	go func() {
+		unwatch := watchSigchld()
 		err := create(context.WithoutCancel(ctx))
+		unwatch()
 		if err != nil {
 			m.Close()
 		} else {

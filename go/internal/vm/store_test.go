@@ -30,6 +30,7 @@ func TestMain(m *testing.M) {
 		"pull":          func() int { return vmtest.Checked(pullImages) },
 	}
 	maps.Copy(roles, realDeviceRoles)
+	maps.Copy(roles, sigchldRoles)
 	basetest.Main(m, roles)
 }
 
