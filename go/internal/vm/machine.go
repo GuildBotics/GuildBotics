@@ -63,7 +63,20 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 	if err != nil {
 		return nil, failed(err)
 	}
-	image, err := msb.Image.Get(ctx, root.image)
+	var image *msb.ImageHandle
+	var config *msb.ImageConfig
+	if snapshotLayout == "flat" {
+		detail, inspectErr := msb.Image.Inspect(ctx, root.image)
+		if inspectErr != nil {
+			return nil, failed(inspectErr)
+		}
+		if detail.Config == nil {
+			return nil, failed(failure("no_config_digest", nil, "reference", root.image))
+		}
+		image, config = detail.ImageHandle, detail.Config
+	} else {
+		image, err = msb.Image.Get(ctx, root.image)
+	}
 	if err != nil {
 		return nil, failed(err)
 	}
@@ -107,7 +120,7 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 	}
 	return r.boot(ctx, m, func(ctx context.Context) error {
 		sandbox, err := msb.CreateSandbox(ctx, m.name,
-			root.source(m.clone), msb.WithPullPolicy(msb.PullPolicyNever),
+			root.source(m.clone, config), msb.WithPullPolicy(msb.PullPolicyNever),
 			msb.WithMemory(b.MemoryMiB), msb.WithCPUs(b.CPUs), msb.WithEphemeral(true), msb.WithWorkdir("/"),
 			msb.WithNetwork(b.Network.config()), msb.WithMounts(volumes))
 		if err != nil {

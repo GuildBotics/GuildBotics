@@ -66,25 +66,35 @@ func (r *Runtime) BuildSnapshot(ctx context.Context, b Build) (string, error) {
 	booting.stop = booting.remove
 	m, err := r.bootHoldingImages(ctx, booting, func(ctx context.Context) error {
 		// The microVM boots only on an image this device holds.
-		if b.Pull {
-			if _, err := msb.Image.Inspect(ctx, b.Image); msb.IsKind(err, msb.ErrImageNotFound) {
-				if err := r.PullImageHeld(ctx, b.Image); err != nil {
-					return err
-				}
-			} else if err != nil {
+		held, err := msb.Image.Inspect(ctx, b.Image)
+		if b.Pull && msb.IsKind(err, msb.ErrImageNotFound) {
+			if err := r.PullImageHeld(ctx, b.Image); err != nil {
 				return err
 			}
+			held, err = msb.Image.Inspect(ctx, b.Image)
 		}
-		if b.Digest != "" {
-			held, err := msb.Image.Inspect(ctx, b.Image)
+		if err != nil {
+			return err
+		}
+		if b.Digest != "" && (held.Architecture() != runtime.GOARCH || held.Config == nil || held.Config.Digest != b.Digest) {
+			return failure("build_image_changed", nil, "reference", b.Image)
+		}
+		options := buildOptions(b)
+		if snapshotLayout == "flat" {
+			size, err := r.flatSize(held)
 			if err != nil {
 				return err
 			}
-			if held.Architecture() != runtime.GOARCH || held.Config == nil || held.Config.Digest != b.Digest {
-				return failure("build_image_changed", nil, "reference", b.Image)
+			options = append(options, msb.WithRootDisk(msb.RootDisk.Flat(msb.RootDiskFlatOptions{SizeMiB: size})))
+		}
+		sandbox, err := msb.CreateSandbox(ctx, booting.name, options...)
+		// 0.7.14 reports a missing or stale flat artifact as Internal,
+		// even when the image and every layer are held.
+		if snapshotLayout == "flat" && msb.IsKind(err, msb.ErrInternal) {
+			if canonical, missing := strings.CutPrefix(err.Error(), "image error: image not cached: "); missing {
+				sandbox, err = r.materializeFlat(ctx, booting.name, canonical, held, options)
 			}
 		}
-		sandbox, err := msb.CreateSandbox(ctx, booting.name, buildOptions(b)...)
 		if err != nil {
 			return err
 		}
@@ -119,15 +129,11 @@ func (r *Runtime) BuildSnapshot(ctx context.Context, b Build) (string, error) {
 // buildOptions are what b's microVM is created with, on a held image only:
 // an image b pulls is pulled before.
 func buildOptions(b Build) []msb.SandboxOption {
-	options := []msb.SandboxOption{
+	return []msb.SandboxOption{
 		msb.WithReplace(), msb.WithImage(b.Image), msb.WithPullPolicy(msb.PullPolicyNever),
 		msb.WithMemory(b.MemoryMiB), msb.WithCPUs(b.CPUs), msb.WithWorkdir("/"),
 		msb.WithNetwork(Network{Unrestricted: true, Nameservers: b.Nameservers}.config()),
 	}
-	if snapshotLayout == "flat" {
-		options = append(options, msb.WithRootDisk(msb.RootDisk.Flat(msb.RootDiskFlatOptions{})))
-	}
-	return options
 }
 
 // buildPrefix starts the names of the microVMs that build in dir, as dir

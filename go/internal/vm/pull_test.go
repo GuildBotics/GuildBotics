@@ -2,9 +2,11 @@ package vm
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"log"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -23,9 +25,12 @@ import (
 // first by its digest, and has a build pull its image; then loads an image
 // held under two spellings of its tag again.
 func pullImages(ctx context.Context, c *vmtest.Checks, home, root string) {
+	proxy := httptest.NewServer(http.NotFoundHandler())
+	defer proxy.Close()
+	c.Expect(os.Setenv("HTTP_PROXY", proxy.URL) == nil, "setting the proxy")
 	server := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
 	defer server.Close()
-	r, err := Open(ctx, home, vmtest.Bundle)
+	r, err := OpenBuilder(ctx, home, vmtest.Bundle, os.LookupEnv)
 	c.Expect(err == nil, "opening: %v", err)
 	if err != nil {
 		return
@@ -93,6 +98,7 @@ func pullImages(ctx context.Context, c *vmtest.Checks, home, root string) {
 	}
 	c.Expect(held("built")[built] != "", "the build did not pull its image: %v", held("built"))
 	c.Expect(strings.Contains(err.Error(), at+"/test/absent:1"), "a failed pull does not name the image: %v", err)
+	server.Close()
 
 	// A load moves every spelling of the tag it loads, and no other tag.
 	for i, file := range []string{"alias-1.tar", "alias-2.tar"} {
@@ -108,6 +114,28 @@ func pullImages(ctx context.Context, c *vmtest.Checks, home, root string) {
 		c.Expect(images["test/alias:1"] != "" && images["docker.io/test/alias:1"] == images["test/alias:1"],
 			"loading %s left the spellings apart: %v", file, images)
 		c.Expect(images[reference] == d2, "loading %s moved another tag: %v", file, images)
+	}
+	if snapshotLayout == "flat" {
+		for _, ref := range []string{reference, "test/alias:1"} {
+			manifest := held(ref)[ref]
+			// The stand-in cannot boot, but the SDK must have prepared the
+			// exact held disk before trying, with the registry offline.
+			path := filepath.Join(home, "cache", "flat", "refs", strings.ReplaceAll(manifest, ":", "_")+".json")
+			for i := range 2 {
+				if i == 1 {
+					c.Expect(os.WriteFile(path, []byte("{}"), 0o600) == nil, "damaging the flat reference")
+				}
+				_, err = r.BuildSnapshot(ctx, Build{Dir: dir, Image: ref, MemoryMiB: 512, CPUs: 1, Log: discard(),
+					Name: func(string) string { return "unused" }, Output: func(string) {}})
+				data, read := os.ReadFile(path)
+				var disk struct {
+					Manifest string `json:"manifest_digest"`
+					Size     uint64 `json:"virtual_size_bytes"`
+				}
+				c.Expect(read == nil && json.Unmarshal(data, &disk) == nil && disk.Manifest == manifest && disk.Size > 0 &&
+					held(ref)[ref] == manifest, "preparing %s: %v (%v)", ref, read, err)
+			}
+		}
 	}
 }
 

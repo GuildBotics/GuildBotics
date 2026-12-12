@@ -349,7 +349,7 @@ func ServeRunner(ctx context.Context, o runner.Options, m Machine) (int, error) 
 				if err != nil {
 					return err
 				}
-				if opened, err = vm.Open(ctx, s.MsbHome, files); err != nil {
+				if opened, err = vm.OpenBuilder(ctx, s.MsbHome, files, m.Env.Lookup); err != nil {
 					if failure, ok := errors.AsType[*vm.Failure](err); ok {
 						return errors.New(failure.Text(language))
 					}

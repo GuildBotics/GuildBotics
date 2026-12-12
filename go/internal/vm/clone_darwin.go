@@ -11,7 +11,7 @@ import (
 const snapshotLayout = "managed"
 const cloneSuffix = ".raw"
 
-func (r root) source(path string) msb.SandboxOption {
+func (r root) source(path string, _ *msb.ImageConfig) msb.SandboxOption {
 	return func(c *msb.SandboxConfig) {
 		msb.WithImage(r.image)(c)
 		msb.WithRootDisk(msb.RootDisk.Disk(path, msb.RootDiskImageOptions{Format: "raw", Fstype: r.fstype}))(c)

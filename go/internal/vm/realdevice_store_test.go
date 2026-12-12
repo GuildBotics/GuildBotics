@@ -58,7 +58,7 @@ func TestRealDeviceIsolatedCommandUsesTheCIImageStore(t *testing.T) {
 // image the CI image store holds, sweeps the images, and runs a command
 // on the snapshot.
 func sharedImageStore(ctx context.Context, c *vmtest.Checks, home, dir string) {
-	r, err := Open(ctx, home, nil)
+	r, err := OpenBuilder(ctx, home, nil, os.LookupEnv)
 	if c.Expect(err == nil, "opening: %v", err); err != nil {
 		return
 	}
@@ -68,26 +68,34 @@ func sharedImageStore(ctx context.Context, c *vmtest.Checks, home, dir string) {
 		return
 	}
 	manifest := held.ManifestDigest()
-	lock, err := base.TryLock(filepath.Join(dir, SnapshotBuildLock))
-	if c.Expect(lock != nil, "the build lock: %v", err); lock == nil {
-		return
-	}
 	// A build captures this way, also in place of an earlier snapshot.
 	const name = "guildbotics-shared-store-test"
 	path := filepath.Join(dir, name)
 	for i := range 2 {
+		lock, err := base.TryLock(filepath.Join(dir, SnapshotBuildLock))
+		if c.Expect(lock != nil, "the build lock: %v", err); lock == nil {
+			return
+		}
 		built, err := r.BuildSnapshot(ctx, Build{
 			Dir: dir, Image: image, MemoryMiB: 512, CPUs: 1, Log: deviceLog(),
-			Home: "/root", Steps: []BuildStep{{Script: "echo original >/snapshot-marker"}},
+			Home: "/root", Steps: []BuildStep{{Script: "echo original >/snapshot-marker; echo \"$PATH\" >/snapshot-path"}},
 			Name: func(string) string { return name }, Output: func(string) {},
 		})
+		lock.Release()
 		c.Expect(err == nil && built == path, "capture %d: %s %v", i, built, err)
+		if err != nil {
+			return
+		}
+		err = r.SweepImages(ctx, []string{dir})
+		c.Expect(err == nil, "sweeping: %v", err)
+		held, err = msb.Image.Get(ctx, image)
+		c.Expect(err == nil && held.ManifestDigest() == manifest, "the image went with the sweep: %v", err)
+		checkIsolatedBoots(ctx, c, r, path)
 	}
-	lock.Release()
-	err = r.SweepImages(ctx, []string{dir})
-	c.Expect(err == nil, "sweeping: %v", err)
-	held, err = msb.Image.Get(ctx, image)
-	c.Expect(err == nil && held.ManifestDigest() == manifest, "the image went with the sweep: %v", err)
+	c.Expect(r.RemoveSnapshot(ctx, path) == nil, "removing the snapshot")
+}
+
+func checkIsolatedBoots(ctx context.Context, c *vmtest.Checks, r *Runtime, path string) {
 	for i := range 2 {
 		m, err := r.Start(ctx, Boot{Snapshot: path, MemoryMiB: 512, CPUs: 1, Log: deviceLog()})
 		if err != nil {
@@ -95,11 +103,10 @@ func sharedImageStore(ctx context.Context, c *vmtest.Checks, home, dir string) {
 			break
 		}
 		ended, err := m.Exec(ctx, Process{
-			Argv: []string{"sh", "-ec", "cat /snapshot-marker; echo changed >/snapshot-marker"}, Cwd: "/",
+			Argv: []string{"sh", "-ec", `test "$PATH" = "$(cat /snapshot-path)"; cat /snapshot-marker; echo changed >/snapshot-marker`}, Cwd: "/",
 		}, Stop{})
 		m.Close()
 		c.Expect(err == nil && ended.Code == 0 && string(ended.Reply) == "original\n",
 			"boot %d: %q %v", i, ended.Reply, err)
 	}
-	c.Expect(r.RemoveSnapshot(ctx, path) == nil, "removing the snapshot")
 }
