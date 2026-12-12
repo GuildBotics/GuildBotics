@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -142,6 +143,23 @@ func (r *room) notices(thread string) []base.WorkflowStatusReason {
 		}
 	}
 	return reasons
+}
+
+// told is what the workflow statuses posted in thread say.
+func (r *room) told(thread string) []string {
+	r.t.Helper()
+	d, _ := r.member("observer")
+	page, err := d.Client.ListThreadEvents(r.t.Context(), "C1", thread, "", 100)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var told []string
+	for _, event := range page.Events {
+		if event.Status != nil {
+			told = append(told, fmt.Sprintf("%s %+v", event.Text, event.Status.Fields()))
+		}
+	}
+	return told
 }
 
 // next is the batch d dispatches at now; want names its subject event, or
@@ -548,67 +566,122 @@ func TestAThreadThatCannotBePreparedWaitsWithoutHoldingUpTheOthers(t *testing.T)
 
 // A last failure the thread cannot be told of for an outage of the chat
 // service or of the history the notice is checked against, or while the
-// reception is not ready, keeps its head without another run until the
-// thread is told; any other failure to tell it gives the head up untold.
+// reception is not ready, keeps its head without another run until a retry
+// after the outage tells the thread as it would have been at once, unless
+// someone else wrote meanwhile; any other failure to tell it gives the head
+// up untold.
 func TestALastFailureIsToldAfterAnOutageWithoutAnotherRun(t *testing.T) {
+	failedOnce, rateLimited := Failure{Category: "failed"}, Failure{Category: "rate_limited", At: "2099-01-01T00:00:00Z", Hint: "later"}
 	for _, test := range []struct {
 		name, operation, subject string
 		fault                    error
-		owed                     bool
+		owed, overtaken          bool
 		failure                  Failure
 	}{
-		{"post outage", "post", "C1", base.ErrServiceUnavailable, true, Failure{Category: "failed"}},
-		{"history outage", "thread", "M1", errors.New("history outage"), true, Failure{Category: "failed"}},
-		{"reception not ready", "", "", nil, true, Failure{Category: "failed"}},
-		// It is told at the next retry, not when the limit resets.
-		{"rate limit", "post", "C1", base.ErrServiceUnavailable, true, Failure{Category: "rate_limited", At: "2099-01-01T00:00:00Z"}},
-		{"post refused", "post", "C1", base.ErrServiceFailed, false, Failure{Category: "failed"}},
-		{"thread gone", "thread", "M1", base.ErrServiceNotFound, false, Failure{Category: "failed"}},
+		{"post outage", "post", "C1", base.ErrServiceUnavailable, true, false, failedOnce},
+		{"history outage", "thread", "M1", errors.New("history outage"), true, false, failedOnce},
+		{"overtaken meanwhile", "thread", "M1", errors.New("history outage"), true, true, failedOnce},
+		{"reception not ready", "", "", nil, true, false, failedOnce},
+		// It is told after the outage, not when the limit resets.
+		{"rate limit", "post", "C1", base.ErrServiceUnavailable, true, false, rateLimited},
+		{"runner capacity", "post", "C1", base.ErrServiceUnavailable, true, false, Failure{Category: "failed", Notice: "No runner is large enough."}},
+		{"post refused", "post", "C1", base.ErrServiceFailed, false, false, failedOnce},
+		{"thread gone", "thread", "M1", base.ErrServiceNotFound, false, false, failedOnce},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			r := newRoom(t)
-			r.say(line("M1", "M1", "@local-aiko head", 1))
-			r.receive("aiko", "strict", "M1", "M1")
-			d, faults := r.member("aiko")
-			ready := true
-			d.Ready = func(string) bool { return ready }
-			trace := &traced{}
-			d.Recorder = trace
-			if err := d.Store.settle("local", "aiko", "C1", []string{"C1:M1"}, map[string]any{"attempt_count": 4, "next_attempt_at": nil}); err != nil {
-				t.Fatal(err)
+			// lastFailure fails the head's last attempt; fault switches the
+			// outage on and off.
+			lastFailure := func(faulted bool) (*room, Dispatcher, *traced, string, func(bool)) {
+				r := newRoom(t)
+				r.say(line("M1", "M1", "@local-aiko head", 1))
+				r.receive("aiko", "strict", "M1", "M1")
+				d, faults := r.member("aiko")
+				ready := true
+				d.Ready = func(string) bool { return ready }
+				trace := &traced{}
+				d.Recorder = trace
+				fault := func(on bool) {
+					if test.operation == "" {
+						ready = !on
+					} else if on {
+						faults.Fail(test.operation, test.subject, test.fault)
+					} else {
+						faults.Fail(test.operation, test.subject, nil)
+					}
+				}
+				if err := d.Store.settle("local", "aiko", "C1", []string{"C1:M1"}, map[string]any{"attempt_count": 4, "next_attempt_at": nil}); err != nil {
+					t.Fatal(err)
+				}
+				head := next(t, d, dispatchNow, "C1:M1")
+				fault(faulted)
+				failed(t, d, head, test.failure, dispatchNow)
+				return r, d, trace, head.Invocation.RunID, fault
 			}
-			head := next(t, d, dispatchNow, "C1:M1")
-			if test.operation == "" {
-				ready = false
-			} else {
-				faults.Fail(test.operation, test.subject, test.fault)
-			}
-			failed(t, d, head, test.failure, dispatchNow)
-			ready = true
+			at, _, _, atRun, _ := lastFailure(false)
+			r, d, trace, run, fault := lastFailure(true)
 			var events []string
 			if test.failure.Category == "rate_limited" {
 				events = append(events, "workflow.rate_limited:<nil>")
 			}
-			if test.operation != "" {
-				faults.Fail(test.operation, test.subject, nil)
+			// The same notice, under the run that failed.
+			var told []string
+			for _, notice := range at.told("M1") {
+				told = append(told, strings.ReplaceAll(notice, atRun, run))
 			}
-			told := []base.WorkflowStatusReason{}
 			if test.owed {
-				if _, rows := r.queue("aiko"); len(rows) != 1 || rows[0]["notice_owed"] != true || recordNumber(rows[0]["attempt_count"]) != 5 ||
-					len(r.notices("M1")) != 0 || !slices.Equal(trace.events, events) {
-					t.Fatalf("waiting %v %v %v", rows, r.notices("M1"), trace.events)
+				waiting := func() {
+					t.Helper()
+					if _, rows := r.queue("aiko"); len(rows) != 1 || rows[0]["notice_owed"] == nil || recordNumber(rows[0]["attempt_count"]) != 5 ||
+						len(r.told("M1")) != 0 || !slices.Equal(trace.events, events) {
+						t.Fatalf("waiting %v %v %v", rows, r.told("M1"), trace.events)
+					}
 				}
+				waiting()
+				// It waits out its backoff, and through another outage.
+				next(t, d, dispatchNow.Add(time.Minute), "")
+				waiting()
 				next(t, d, dispatchNow.Add(time.Hour), "")
-				told = append(told, base.ReasonFailed)
+				waiting()
+				fault(false)
+				if test.overtaken {
+					r.add(line("M2", "M1", "never mind, done", 2))
+					told = nil
+				}
+				next(t, d, dispatchNow.Add(2*time.Hour), "")
+			} else {
+				told = nil
 			}
 			if ids, _ := r.queue("aiko"); len(ids) != 0 {
 				t.Fatalf("left %v", ids)
 			}
-			events = append(events, "chat_dispatch.abandoned:failed")
-			if reasons := r.notices("M1"); !slices.Equal(reasons, told) || !slices.Equal(trace.events, events) {
-				t.Fatalf("notices %v, trace %v", reasons, trace.events)
+			events = append(events, "chat_dispatch.abandoned:"+test.failure.Category)
+			if got := r.told("M1"); len(told) != 1 && test.owed && !test.overtaken || !slices.Equal(got, told) || !slices.Equal(trace.events, events) {
+				t.Fatalf("told %q, want %q; trace %v", got, told, trace.events)
 			}
 		})
+	}
+}
+
+// A retell the worker's stop interrupts leaves the notice owed.
+func TestAnInterruptedRetellLeavesTheNoticeOwed(t *testing.T) {
+	r := newRoom(t)
+	r.say(line("M1", "M1", "@local-aiko head", 1))
+	r.receive("aiko", "strict", "M1", "M1")
+	d, faults := r.member("aiko")
+	if err := d.Store.settle("local", "aiko", "C1", []string{"C1:M1"}, map[string]any{"attempt_count": 4, "next_attempt_at": nil}); err != nil {
+		t.Fatal(err)
+	}
+	head := next(t, d, dispatchNow, "C1:M1")
+	faults.Fail("post", "C1", base.ErrServiceUnavailable)
+	failed(t, d, head, Failure{Category: "failed"}, dispatchNow)
+	faults.Fail("post", "C1", nil)
+	ctx, stop := context.WithCancel(t.Context())
+	entered, release := faults.Hold("post")
+	defer release()
+	go func() { <-entered; stop() }()
+	_, _ = d.Next(ctx, dispatchNow.Add(time.Hour))
+	if _, rows := r.queue("aiko"); len(rows) != 1 || rows[0]["notice_owed"] == nil || len(r.notices("M1")) != 0 {
+		t.Fatalf("after the stop %v %v", rows, r.notices("M1"))
 	}
 }
 

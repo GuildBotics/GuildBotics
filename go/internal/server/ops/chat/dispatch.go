@@ -137,10 +137,21 @@ func (d Dispatcher) Next(ctx context.Context, now time.Time) (*Batch, error) {
 			if due.After(now) && !wakeRetry(first, rows) {
 				continue
 			}
-			if first["notice_owed"] == true {
+			if owed, ok := first["notice_owed"].(map[string]any); ok {
 				// Its last failure could not be told for an outage: tell it
 				// now, without another run.
-				if err := d.Complete(ctx, d.failed(channel, thread, first), nil, nil, Failure{}, now); err != nil {
+				failure := Failure{Category: recordText(owed, "category"), At: recordText(owed, "retry_after_at"),
+					Hint: recordText(owed, "retry_after_text"), Notice: recordText(owed, "notice")}
+				batch := d.failed(channel, thread, first)
+				if cursor, ok := owed["context_cursor"].(string); ok {
+					raw, err := base.EncodeJSON(cursor)
+					if err != nil {
+						return nil, err
+					}
+					batch.Invocation.Payload = wire.WorkflowInvocationPayload{"context_cursor": raw}
+					batch.Invocation.Work.Chat.SelfUserID = recordText(owed, "self_user_id")
+				}
+				if err := d.giveUp(ctx, batch, failure, recordText(first, "last_error_category"), now); err != nil {
 					return nil, err
 				}
 				continue
@@ -438,30 +449,15 @@ func (d Dispatcher) Complete(ctx context.Context, batch *Batch, record *observab
 		d.event(batch, attempt, "workflow.rate_limited", map[string]any{"category": category, "retry_after_at": failure.At,
 			"retry_after_text": failure.Hint, "subject_id": subject.EventID, "source_event_id": subject.EventID})
 	}
-	final, owed := !failure.Unavailable && attempt >= batch.Limit, false
-	if category == "rate_limited" || failure.Notice != "" || final {
-		var err error
-		if owed, err = d.notice(ctx, batch, failure, now); err != nil {
+	if !failure.Unavailable && attempt >= batch.Limit {
+		return d.giveUp(ctx, batch, failure, category, now)
+	}
+	if category == "rate_limited" || failure.Notice != "" {
+		if _, err := d.notice(ctx, batch, failure, now); err != nil {
 			return err
 		}
 	}
-	if final && !owed {
-		if err := d.Store.settle(d.Service, d.Person, subject.ChannelID, []string{subject.EventID}, nil); err != nil {
-			return err
-		}
-		d.event(batch, attempt, "chat_dispatch.abandoned", map[string]any{"error_category": category})
-		return nil
-	}
-	delay := []time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minute, 15 * time.Minute}[min(max(attempt, 1)-1, 3)]
-	at := base.FormatRFC3339(now.Add(delay).UTC())
-	if final {
-		// The notice an outage held back is told at the next retry, without
-		// another run.
-		return d.Store.settle(d.Service, d.Person, subject.ChannelID, []string{subject.EventID}, map[string]any{
-			"attempt_count": batch.Limit, "notice_owed": true, "last_error_category": category, "next_attempt_at": at,
-			"run_id": batch.Invocation.RunID, "max_attempts": batch.Limit,
-		})
-	}
+	at := base.FormatRFC3339(now.Add(backoff(attempt)).UTC())
 	if category == "rate_limited" && failure.At != "" {
 		at = failure.At
 	}
@@ -472,6 +468,38 @@ func (d Dispatcher) Complete(ctx context.Context, batch *Batch, record *observab
 	}
 	d.event(batch, attempt, "chat_dispatch.retry_scheduled", map[string]any{"error_category": category, "next_attempt_at": at})
 	return nil
+}
+
+// giveUp tells the thread of batch's last failure and gives its head up.
+// A notice an outage held back stays on the head, failure and all, to be
+// told at its next retry without another run.
+func (d Dispatcher) giveUp(ctx context.Context, batch *Batch, failure Failure, category string, now time.Time) error {
+	subject := batch.Invocation.Work.Chat
+	owed, err := d.notice(ctx, batch, failure, now)
+	if err != nil || ctx.Err() != nil {
+		return err
+	}
+	if owed {
+		owing := map[string]any{"category": failure.Category, "retry_after_at": failure.At, "retry_after_text": failure.Hint, "notice": failure.Notice}
+		// The retold notice is checked against the input the run saw.
+		if cursor, ok := batch.Invocation.Payload["context_cursor"]; ok {
+			owing["context_cursor"], owing["self_user_id"] = cursor, subject.SelfUserID
+		}
+		return d.Store.settle(d.Service, d.Person, subject.ChannelID, []string{subject.EventID}, map[string]any{
+			"attempt_count": batch.Limit, "last_error_category": category, "run_id": batch.Invocation.RunID, "max_attempts": batch.Limit,
+			"next_attempt_at": base.FormatRFC3339(now.Add(backoff(batch.Limit)).UTC()), "notice_owed": owing,
+		})
+	}
+	if err := d.Store.settle(d.Service, d.Person, subject.ChannelID, []string{subject.EventID}, nil); err != nil {
+		return err
+	}
+	d.event(batch, batch.Limit, "chat_dispatch.abandoned", map[string]any{"error_category": category})
+	return nil
+}
+
+// backoff is how long a head waits after its attempt.
+func backoff(attempt int) time.Duration {
+	return []time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minute, 15 * time.Minute}[min(max(attempt, 1)-1, 3)]
 }
 
 func (d Dispatcher) event(batch *Batch, attempt int, kind string, payload map[string]any) {
