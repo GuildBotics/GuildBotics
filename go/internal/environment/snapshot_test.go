@@ -5,13 +5,36 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/vm"
 )
+
+func TestSnapshotOfAnotherDiskLayoutNeedsRebuilding(t *testing.T) {
+	t.Parallel()
+	workspace := t.TempDir()
+	const name = "guildbotics-0123456789abcdef"
+	path := filepath.Join(SnapshotsDir(workspace), name)
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, layout := range []string{"managed", "flat"} {
+		data := []byte(`{"root_disk":{"layout":"` + layout + `"}}`)
+		if err := os.WriteFile(filepath.Join(path, "snapshot.json"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		status, err := ReadSnapshotStatus(workspace, name)
+		ready := (layout == "managed") == (runtime.GOOS == "darwin")
+		if err != nil || (status.State == SnapshotReady) != ready || status.NeedsBuild(time.Now()) == ready {
+			t.Fatalf("%s: %+v %v", layout, status, err)
+		}
+	}
+}
 
 func TestRecipeMatchesTheFrozenPythonScriptsAndDigest(t *testing.T) {
 	t.Parallel()

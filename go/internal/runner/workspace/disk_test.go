@@ -19,6 +19,8 @@ func TestAClosedImageCanBeFlushed(t *testing.T) {
 	}
 }
 
+const cluster = 1 << 16
+
 func TestOverlayMetadataCoversEveryL1Cluster(t *testing.T) {
 	dir := t.TempDir()
 	for _, c := range []struct {

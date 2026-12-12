@@ -37,7 +37,7 @@ type SnapshotState int
 
 const (
 	SnapshotMissing SnapshotState = iota
-	// SnapshotStale is a missing snapshot while one of another recipe is there.
+	// SnapshotStale means only another recipe or disk layout is available.
 	SnapshotStale
 	SnapshotBuilding
 	SnapshotFailed
@@ -152,6 +152,13 @@ func builtSnapshot(path string) (SnapshotStatus, error) {
 	switch {
 	case err == nil && info.IsDir():
 		status.State = SnapshotReady
+		changed, err := vm.SnapshotLayoutChanged(path)
+		if err != nil {
+			return SnapshotStatus{}, unreadable(path, err)
+		}
+		if changed {
+			status.State = SnapshotStale
+		}
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return SnapshotStatus{}, unreadable(dir, err)
 	}

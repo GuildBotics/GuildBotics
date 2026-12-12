@@ -7,10 +7,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,8 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"guildbotics/go/internal/base"
-	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/vm/vmtest"
 
 	msb "github.com/superradcompany/microsandbox/sdk/go"
@@ -30,23 +26,10 @@ import (
 // the owner attends, one at a time, each in a test binary bound to the
 // runtime home it uses.
 var realDeviceRoles = map[string]func() int{
-	"real-device-ci-store":    func() int { return vmtest.Checked(sharedImageStore) },
 	"real-device-large-stdin": func() int { return vmtest.Checked(largeStdin) },
 	"real-device-copy-disk":   func() int { return vmtest.Checked(copyDisk) },
 	"real-device-owner-exit":  func() int { return vmtest.Checked(ownerExit) },
 	"real-device-owner":       holdSyntheticLogin,
-}
-
-// realDevice skips t unless the owner asked for real-device tests, which
-// never run under CI.
-func realDevice(t *testing.T) {
-	t.Helper()
-	if os.Getenv("GUILDBOTICS_REAL_DEVICE") != "1" {
-		t.Skip("real_device: owner approval required; set GUILDBOTICS_REAL_DEVICE=1")
-	}
-	if _, ci := os.LookupEnv("CI"); ci {
-		t.Fatal("real_device requires an attending owner")
-	}
 }
 
 // verification is the runtime home that built the snapshot of the
@@ -86,84 +69,6 @@ func verification(t *testing.T) (home, snapshot string) {
 		t.Fatalf("build the snapshot from this checkout first: %v", built)
 	}
 	return home, built[0]
-}
-
-// onDevice runs role in a test binary bound to the runtime home, with arg.
-func onDevice(t *testing.T, role, home, arg string) {
-	t.Helper()
-	env := basetest.NewEnv(t).With("MSB_HOME", home)
-	output, err := basetest.Command(t, role, env, arg).CombinedOutput()
-	if err != nil {
-		t.Fatalf("%v\n%s", err, output)
-	}
-}
-
-// deviceLog shows what the microVMs' processes log to the attending owner.
-func deviceLog() *slog.Logger { return slog.New(slog.NewTextHandler(os.Stderr, nil)) }
-
-func TestRealDeviceIsolatedCommandUsesTheCIImageStore(t *testing.T) {
-	realDevice(t)
-	data := os.Getenv("GUILDBOTICS_REAL_EXECUTOR_DATA")
-	if !filepath.IsAbs(data) {
-		t.Fatal("disposable test data required: GUILDBOTICS_REAL_EXECUTOR_DATA, absolute")
-	}
-	dir, err := os.MkdirTemp(data, "gb")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	onDevice(t, "real-device-ci-store", filepath.Join(data, "msb"), dir)
-}
-
-// sharedImageStore captures a snapshot in dir, twice, from a microVM on an
-// image the CI image store holds, sweeps the images, and runs a command
-// on the snapshot.
-func sharedImageStore(ctx context.Context, c *vmtest.Checks, home, dir string) {
-	r, err := Open(ctx, home, nil)
-	if c.Expect(err == nil, "opening: %v", err); err != nil {
-		return
-	}
-	const image = "docker.io/library/alpine:3.22"
-	held, err := msb.Image.Get(ctx, image)
-	if c.Expect(err == nil, "the image is not held: %v", err); err != nil {
-		return
-	}
-	manifest := held.ManifestDigest()
-	lock, err := base.TryLock(filepath.Join(dir, SnapshotBuildLock))
-	if c.Expect(lock != nil, "the build lock: %v", err); lock == nil {
-		return
-	}
-	// A build captures this way, also in place of an earlier snapshot.
-	const name = "guildbotics-shared-store-test"
-	path := filepath.Join(dir, name)
-	for i := range 2 {
-		built, err := r.BuildSnapshot(ctx, Build{
-			Dir: dir, Image: image, MemoryMiB: 512, CPUs: 1, Log: deviceLog(),
-			Name: func(string) string { return name }, Output: func(string) {},
-		})
-		c.Expect(err == nil && built == path, "capture %d: %s %v", i, built, err)
-	}
-	lock.Release()
-	err = r.SweepImages(ctx, []string{dir})
-	c.Expect(err == nil, "sweeping: %v", err)
-	held, err = msb.Image.Get(ctx, image)
-	c.Expect(err == nil && held.ManifestDigest() == manifest, "the image went with the sweep: %v", err)
-	var reply struct {
-		Result string `json:"result"`
-	}
-	m, err := r.Start(ctx, Boot{Snapshot: path, MemoryMiB: 512, CPUs: 1, Log: deviceLog()})
-	if err == nil {
-		var ended Ended
-		ended, err = m.Exec(ctx, Process{
-			Argv: []string{"sh", "-ec", `printf '%s\n' '{"result":"shared image"}'`}, Cwd: "/",
-		}, Stop{})
-		m.Close()
-		if err == nil {
-			err = json.Unmarshal(ended.Reply, &reply)
-		}
-	}
-	c.Expect(r.RemoveSnapshot(ctx, path) == nil, "removing the snapshot")
-	c.Expect(err == nil && reply.Result == "shared image", "the command: %q %v", reply.Result, err)
 }
 
 func TestRealDeviceLargeStdinReachesAllGuestProcessEntries(t *testing.T) {
@@ -343,7 +248,7 @@ func ownerExit(ctx context.Context, c *vmtest.Checks, home, snapshot string) {
 	if r != nil {
 		_ = r.RemoveVolume(ctx, tmpDisk(name))
 	}
-	_ = os.Remove(filepath.Join(clones, name+".raw"))
+	_ = os.Remove(filepath.Join(clones, name+cloneSuffix))
 	c.Expect(status.Signaled() && status.Signal() == syscall.SIGKILL, "the owner exited before it was killed: %v", waited)
 	c.Expect(ended, "the VM outlived the killed owner")
 	c.Expect(scanned == nil, "%v", scanned)

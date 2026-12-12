@@ -119,11 +119,15 @@ func (r *Runtime) BuildSnapshot(ctx context.Context, b Build) (string, error) {
 // buildOptions are what b's microVM is created with, on a held image only:
 // an image b pulls is pulled before.
 func buildOptions(b Build) []msb.SandboxOption {
-	return []msb.SandboxOption{
+	options := []msb.SandboxOption{
 		msb.WithReplace(), msb.WithImage(b.Image), msb.WithPullPolicy(msb.PullPolicyNever),
 		msb.WithMemory(b.MemoryMiB), msb.WithCPUs(b.CPUs), msb.WithWorkdir("/"),
 		msb.WithNetwork(Network{Unrestricted: true, Nameservers: b.Nameservers}.config()),
 	}
+	if snapshotLayout == "flat" {
+		options = append(options, msb.WithRootDisk(msb.RootDisk.Flat(msb.RootDiskFlatOptions{})))
+	}
+	return options
 }
 
 // buildPrefix starts the names of the microVMs that build in dir, as dir

@@ -97,14 +97,9 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 	}
 	clones := filepath.Join(filepath.Dir(b.Snapshot), "clones")
 	removeStaleClones(clones, r.live, time.Now(), m.log)
-	m.clone = filepath.Join(clones, m.name+".raw")
+	m.clone = filepath.Join(clones, m.name+cloneSuffix)
 	if err = os.MkdirAll(clones, 0o700); err == nil {
 		err = cloneFile(root.disk, m.clone)
-	}
-	if err == nil {
-		// Its age is the clone's own, which the sweep goes by.
-		now := time.Now()
-		err = os.Chtimes(m.clone, now, now)
 	}
 	if err != nil {
 		m.Close()
@@ -112,8 +107,7 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 	}
 	return r.boot(ctx, m, func(ctx context.Context) error {
 		sandbox, err := msb.CreateSandbox(ctx, m.name,
-			msb.WithImage(root.image), msb.WithPullPolicy(msb.PullPolicyNever),
-			msb.WithRootDisk(msb.RootDisk.Disk(m.clone, msb.RootDiskImageOptions{Format: "raw", Fstype: root.fstype})),
+			root.source(m.clone), msb.WithPullPolicy(msb.PullPolicyNever),
 			msb.WithMemory(b.MemoryMiB), msb.WithCPUs(b.CPUs), msb.WithEphemeral(true), msb.WithWorkdir("/"),
 			msb.WithNetwork(b.Network.config()), msb.WithMounts(volumes))
 		if err != nil {

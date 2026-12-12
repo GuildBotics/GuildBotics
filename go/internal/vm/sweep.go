@@ -46,7 +46,7 @@ func removeStaleClones(dir string, live func(name string) bool, now time.Time, l
 		log.Warn("the clones of the snapshot's disk could not be listed", "error", err)
 	}
 	for _, entry := range entries {
-		name, ok := strings.CutSuffix(entry.Name(), ".raw")
+		name, ok := strings.CutSuffix(entry.Name(), cloneSuffix)
 		if !ok || !ownName(name) || live(name) {
 			continue
 		}
