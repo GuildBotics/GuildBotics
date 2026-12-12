@@ -8,6 +8,7 @@ tool (
 )
 
 require (
+	github.com/alecthomas/kong v1.13.0
 	github.com/coder/websocket v1.8.16
 	github.com/danieljoos/wincred v1.2.3
 	github.com/godbus/dbus/v5 v5.2.2
@@ -23,6 +24,7 @@ require (
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
+	golang.org/x/term v0.49.0
 	golang.org/x/text v0.45.0
 )
 

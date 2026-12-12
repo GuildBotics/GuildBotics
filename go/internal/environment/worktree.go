@@ -60,6 +60,9 @@ type WorktreeCopy struct {
 	Log *slog.Logger
 }
 
+// RootInfo is the identity of the host directory captured by the copy.
+func (c *WorktreeCopy) RootInfo() os.FileInfo { return c.identity }
+
 // NewWorktreeCopy is the copy of the host directory host, which must be
 // one reached without a link.
 func NewWorktreeCopy(host, guest string, excluded []string, lock string) (*WorktreeCopy, error) {

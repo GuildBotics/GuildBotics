@@ -1,0 +1,230 @@
+package hubcli
+
+import (
+	"bytes"
+	"encoding/json/v2"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/store"
+)
+
+func TestHubDataRestoresAnActualRustBackupAndMigratesOnlyCopiedRoots(t *testing.T) {
+	t.Parallel()
+	env := basetest.NewEnv(t).With("LANGUAGE", "en")
+	archive := filepath.Join(env.Home, "archive")
+	identity := filepath.Join(env.Home, "live identity")
+	workspace := filepath.Join(env.Home, "live workspace")
+	result := ".guildbotics/state/task-runs/fixture/result.json"
+	const old = "http://127.0.0.1:7878/acme/demo/-/tickets/7?tab=activity#reply"
+	const updated = "http://127.0.0.1:7878/workspaces/acme/repos/demo/tickets/7?tab=activity#reply"
+	const other = "https://example.test/acme/demo/-/tickets/7"
+	run := `{"work_identity":{"ticket_url":"` + old + `"},"attributes":{"target.url":"` + old +
+		`","other_url":"` + old + `"},"result":{"subject_url":"` + old + `","output":"` + old +
+		`"},"provider_evidence":[{"payload":{"target":{"url":"` + old + `","id":"` + other + `"}}}]}`
+	writeFixture(t, filepath.Join(workspace, result), run, 0o600)
+	writeFixture(t, filepath.Join(identity, ".guildbotics/state/schema.json"), `{"schema_version":999}`, 0o600)
+	writeFixture(t, filepath.Join(archive, "0", ".guildbotics/state/schema.json"), `{"schema_version":4}`, 0o600)
+	writeFixture(t, filepath.Join(archive, "1", result), run, 0o600)
+	project := "services:\n  ticket_service: {name: Branvil, workspace: Fixture}\n  code_hosting_service: {name: branvil, workspace: fixture}\n"
+	writeFixture(t, filepath.Join(archive, "1", workspaceProject), project, 0o600)
+	if err := writeBackupManifest(archive, []string{identity, workspace}); err != nil {
+		t.Fatal(err)
+	}
+	fixture := filepath.Join("..", "..", "..", "crates", "branvil", "tests", "fixtures", "schema-58", "backup")
+	if err := os.CopyFS(filepath.Join(archive, backupCodeHost), os.DirFS(fixture)); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(env.Home, "rehearsal")
+	runCLI := func(args ...string) string {
+		t.Helper()
+		cmd := basetest.Command(t, "guildbotics", env, append([]string{"server", "hub-data"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	out := runCLI("restore", "--from", archive, "--data-dir", target)
+	if !strings.Contains(out, "upgraded the backup from schema version 58 to 59") {
+		t.Fatalf("missing the Branvil conversion: %s", out)
+	}
+	runCLI("check", "--data-dir", target)
+	index := filepath.Join(target, "1", ".guildbotics/local/cache/task-runs/index.jsonl")
+	writeFixture(t, index, "old run URL "+old, 0o600)
+	runCLI("upgrade", "--data-dir", target)
+	if _, err := os.Stat(index); !os.IsNotExist(err) {
+		t.Fatalf("stale run index survived upgrade: %v", err)
+	}
+	runCLI("reindex", "--data-dir", target)
+	for path, want := range map[string]string{filepath.Join(workspace, result): run,
+		filepath.Join(archive, "1", result): run, filepath.Join(identity, ".guildbotics/state/schema.json"): `{"schema_version":999}`} {
+		raw, err := os.ReadFile(path)
+		if err != nil || string(raw) != want {
+			t.Errorf("modified source %s: %q, %v", path, raw, err)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(target, "1", result))
+	if err != nil || strings.Count(string(raw), updated) != 4 || strings.Count(string(raw), old) != 2 || !bytes.Contains(raw, []byte(other)) {
+		t.Fatalf("structured links were not migrated: %s, %v", raw, err)
+	}
+	raw, err = os.ReadFile(filepath.Join(target, "1", workspaceProject))
+	if err != nil || bytes.Contains(raw, []byte("workspace")) {
+		t.Fatalf("legacy scopes remain: %s, %v", raw, err)
+	}
+	db, err := store.Open(branvil.Layout(filepath.Join(target, backupCodeHost)).DB(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	app := branvil.App{Store: db}
+	if root, err := app.ExecutionRoot("fixture"); err != nil || root != workspace {
+		t.Errorf("execution root = %q, %v", root, err)
+	}
+}
+
+func TestHubDataChecksEveryRecordAndValidatesAllRootsBeforeUpgrading(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct{ name, sample, failure string }{
+		{"bad.json", `{"schema_version":0}`, "unsupported record schema"},
+		{"bad.yml", "schema_version: 999\n", "unsupported record schema"},
+		{"bad.jsonl", "torn row\n" + `{"schema_version":4}` + "\n" + `{"schema_version":999}` + "\n", "unsupported record schema"},
+		{"bad.yaml", "a: [\n", "invalid data file"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			env := basetest.NewEnv(t).With("LANGUAGE", "en")
+			root := filepath.Join(env.Home, "archive")
+			oldConnection := filepath.Join(root, "0", ".guildbotics/config/connections/branvil.yml")
+			writeFixture(t, oldConnection, "service: branvil\n", 0o600)
+			record := filepath.Join(root, "1", ".guildbotics", "state", row.name)
+			writeFixture(t, record, row.sample, 0o600)
+			writeFixture(t, filepath.Join(root, "1", ".guildbotics", "local", "secrets.enc.json"), "opaque", 0o600)
+			writeFixture(t, filepath.Join(root, "1", ".guildbotics", "local", "run", "ignored.json"), `{"schema_version":999}`, 0o600)
+			if err := writeBackupManifest(root, []string{filepath.Join(env.Home, "identity"), filepath.Join(env.Home, "workspace")}); err != nil {
+				t.Fatal(err)
+			}
+			for _, action := range []string{"check", "upgrade"} {
+				cmd := basetest.Command(t, "guildbotics", env, "server", "hub-data", action, "--data-dir", root)
+				out, err := cmd.CombinedOutput()
+				if err == nil || !strings.Contains(string(out), row.failure) || !strings.Contains(string(out), row.name) {
+					t.Fatalf("%s: %v %s", action, err, out)
+				}
+			}
+			if raw, err := os.ReadFile(oldConnection); err != nil || string(raw) != "service: branvil\n" {
+				t.Fatalf("identity was changed before validation completed: %q %v", raw, err)
+			}
+			if err := os.Remove(record); err != nil {
+				t.Fatal(err)
+			}
+			cmd := basetest.Command(t, "guildbotics", env, "server", "hub-data", "upgrade", "--data-dir", root)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v %s", err, out)
+			}
+			if _, err := os.Stat(oldConnection); !os.IsNotExist(err) {
+				t.Errorf("obsolete connection remains: %v", err)
+			}
+			raw, err := os.ReadFile(filepath.Join(root, "0", ".guildbotics/state/schema.json"))
+			var schema struct {
+				Version uint64 `json:"schema_version"`
+			}
+			if err != nil || json.Unmarshal(raw, &schema) != nil || schema.Version != base.SharedRecordSchemaVersion {
+				t.Errorf("schema was not updated: %q, %v", raw, err)
+			}
+		})
+	}
+}
+
+func TestHubDataRefusesLinksMissingRootsAndSplitScopes(t *testing.T) {
+	t.Parallel()
+	env := basetest.NewEnv(t).With("LANGUAGE", "en")
+	root := filepath.Join(env.Home, "archive")
+	identity := filepath.Join(root, "0", ".guildbotics")
+	workspace := filepath.Join(root, "1", ".guildbotics")
+	writeFixture(t, filepath.Join(identity, "state", "schema.json"), `{"schema_version":4}`, 0o600)
+	if err := writeBackupManifest(root, []string{filepath.Join(env.Home, "identity"), filepath.Join(env.Home, "workspace")}); err != nil {
+		t.Fatal(err)
+	}
+	refuse := func(action, expected string) {
+		t.Helper()
+		cmd := basetest.Command(t, "guildbotics", env, "server", "hub-data", action, "--data-dir", root)
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), expected) {
+			t.Fatalf("%s: %v %s", action, err, out)
+		}
+	}
+	refuse("check", "backup root is missing")
+	project := "services:\n  ticket_service: {name: branvil, workspace: tickets}\n  code_hosting_service: {name: branvil, workspace: code}\n"
+	writeFixture(t, filepath.Join(root, "1", workspaceProject), project, 0o600)
+	refuse("upgrade", "tickets use workspace tickets and code hosting uses code")
+	link := filepath.Join(workspace, "config", "linked.json")
+	if err := os.Symlink(filepath.Join(identity, "state", "schema.json"), link); err != nil {
+		t.Skipf("cannot create the fixture link: %v", err)
+	}
+	refuse("check", "data contains a symbolic link")
+}
+
+func TestHubDataBackupCallsTheRunningHubAndCopiesAllRegisteredRoots(t *testing.T) {
+	t.Parallel()
+	var requested string
+	var lock sync.Mutex
+	p := newCLIPeer(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			To        string `json:"to"`
+			WithoutCI bool   `json:"without_ci_files"`
+		}
+		if r.Method != "POST" || r.URL.Path != "/api/v1/admin/backup" ||
+			json.UnmarshalRead(r.Body, &body) != nil || !body.WithoutCI {
+			t.Errorf("unexpected backup request: %s %s %+v", r.Method, r.URL.Path, body)
+			http.Error(w, "invalid backup", http.StatusBadRequest)
+			return
+		}
+		lock.Lock()
+		requested = body.To
+		lock.Unlock()
+		writeFixture(t, filepath.Join(body.To, "marker"), "from code host", 0o600)
+		io.WriteString(w, "{}")
+	})
+	identity := filepath.Join(p.env.Home, "identity")
+	first := filepath.Join(p.env.Home, "workspace")
+	second := filepath.Join(p.env.Home, "workspace2")
+	for _, root := range []string{identity, first, second} {
+		writeFixture(t, filepath.Join(root, ".guildbotics", "config", "fixture.json"), `{"fixture":true}`, 0o600)
+		writeFixture(t, filepath.Join(root, ".guildbotics", "local", "cache", "ignored"), "ignore this", 0o600)
+	}
+	raw, err := json.Marshal([]string{second, first, identity, second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, filepath.Join(p.data, "workspaces.json"), string(raw), 0o600)
+	archive := filepath.Join(p.env.Home, "archive")
+	env := p.env.With(base.IdentityRootEnv, identity)
+	out, err := basetest.Command(t, "guildbotics", env, "server", "hub-data", "backup", "--to", archive, "--without-ci-files").CombinedOutput()
+	if err != nil {
+		t.Fatalf("backup %v: %s", err, out)
+	}
+	lock.Lock()
+	defer lock.Unlock()
+	if requested != filepath.Join(archive, backupCodeHost) {
+		t.Fatalf("backup requested at %q", requested)
+	}
+	copies, err := archivedRoots(archive)
+	if err != nil || !slices.Equal(copies.Locations, []string{identity, first, second}) {
+		t.Fatalf("copied roots %+v: %v", copies, err)
+	}
+	for _, copy := range copies.Files {
+		if raw, err := os.ReadFile(filepath.Join(copy, ".guildbotics", "config", "fixture.json")); err != nil || string(raw) != `{"fixture":true}` {
+			t.Errorf("layout %s: %s %v", copy, raw, err)
+		}
+		if _, err := os.Stat(filepath.Join(copy, ".guildbotics", "local", "cache")); !os.IsNotExist(err) {
+			t.Errorf("cached data in backup: %v", err)
+		}
+	}
+}

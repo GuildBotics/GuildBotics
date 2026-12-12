@@ -7,11 +7,13 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/cli"
 )
 
 func TestMain(m *testing.M) {
 	basetest.Main(m, map[string]func() int{
 		"guildbotics": func() int { return Run(os.Args[1:], os.Stdout, os.Stderr) },
+		"client":      func() int { return cli.RunClient(os.Args[1:], os.Stdin, os.Stdout, os.Stderr) },
 	})
 }
 
@@ -40,7 +42,7 @@ func TestServerStartRefusesAPortThatIsNoTCPPort(t *testing.T) {
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	want := base.T("ja", "runtime.service_lock.invalid_port", "variable", "GUILDBOTICS_SERVER_PORT", "value", `"http"`)
-	if cmd.ProcessState.ExitCode() != 1 || strings.TrimSpace(stderr.String()) != want {
+	if cmd.ProcessState.ExitCode() != 1 || strings.TrimSpace(stderr.String()) != "Error: "+want {
 		t.Errorf("%v: %q", err, stderr.String())
 	}
 	if _, err := os.Stat(env.Home + "/root"); err == nil {

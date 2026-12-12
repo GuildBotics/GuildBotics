@@ -361,6 +361,7 @@ required = true
 paths = [
   "go/**", "go.mod", "go.sum", "assets.go", "tests/blackbox/**",
   "scripts/go-build.sh", "pyproject.toml", "uv.lock",
+  "scripts/hub-server.sh", "crates/guildbotics/tests/fixtures/hub-tools.sh",
   # assets.go embeds them.
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
   "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",

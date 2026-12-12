@@ -140,49 +140,55 @@ func (s *Service) images(ctx context.Context, workspace string) (Images, error) 
 // set, telling onLine what the build prints, from one reading of the
 // declaration. Once built, the images and snapshots it made unused go.
 func (s *Service) Build(ctx context.Context, workspace string, force bool, language string, onLine func(string)) error {
+	_, _, err := s.BuildSnapshot(ctx, workspace, force, language, onLine)
+	return err
+}
+
+// BuildSnapshot reports the recipe name and whether this invocation built it.
+func (s *Service) BuildSnapshot(ctx context.Context, workspace string, force bool, language string, onLine func(string)) (name string, built bool, err error) {
 	r, err := s.Runtime(ctx)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	configDir := filepath.Join(workspace, ".guildbotics", "config")
 	templates := filepath.Join(s.Package, "templates")
 	resources, err := config.ReadResources(configDir, templates)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	recipe, err := env.LoadRecipe(templates)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	declared, err := config.ReadBaseImage(configDir, templates)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	held := ""
 	if declared != nil {
 		architecture := env.DeviceArchitecture()
 		if held, err = r.HeldImageDigest(ctx, declared.Reference, recipe.Image, architecture); err != nil {
-			return err
+			return "", false, err
 		}
 		status := env.CheckImage(declared, architecture, held, env.ImageLoadCommand(filepath.Dir(s.Data)))
 		if status.Refusal != nil {
-			return status.Refusal
+			return "", false, status.Refusal
 		}
 		if status.Warning != nil {
 			onLine("[image] " + env.Spoken(status.Warning, language))
 		}
 	}
-	name := recipe.Name(held)
+	name = recipe.Name(held)
 	current, err := env.ReadSnapshotStatus(workspace, name)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	if !force && current.State == env.SnapshotReady {
-		return nil
+		return name, false, nil
 	}
 	network, _, err := env.ReadNetwork(configDir, templates, false, s.resolvers())
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	image, pull := recipe.Image, declared == nil
 	if declared != nil {
@@ -195,7 +201,7 @@ func (s *Service) Build(ctx context.Context, workspace string, force bool, langu
 			Home: env.GuestHome, Output: onLine, Log: s.Log,
 		})
 	}); err != nil {
-		return err
+		return "", false, err
 	}
 	// A declared image is every version's, so its other images' recipes go.
 	// The default image comes with the version: a prebuilt update's differs.
@@ -210,7 +216,33 @@ func (s *Service) Build(ctx context.Context, workspace string, force bool, langu
 	if err != nil {
 		s.Log.Warn("removing unused environment images failed", "error", err)
 	}
-	return nil
+	return name, true, nil
+}
+
+// Prune removes unused snapshots and images once the current snapshot is ready.
+func (s *Service) Prune(ctx context.Context, workspace string) error {
+	device, err := s.device(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	name := device.View("en").Snapshot.Name
+	if _, err := env.PreparedSnapshot(workspace, name); err != nil {
+		return err
+	}
+	runtime, err := s.Runtime(ctx)
+	if err != nil {
+		return err
+	}
+	indexed, err := s.snapshotDirs(workspace)
+	if err != nil {
+		return err
+	}
+	if _, err := env.PruneSnapshots(workspace, name, nil, func(path string) (bool, error) {
+		return true, runtime.RemoveSnapshot(ctx, path)
+	}); err != nil {
+		return err
+	}
+	return runtime.SweepImages(ctx, indexed)
 }
 
 func (s *Service) resolvers() func() []string {

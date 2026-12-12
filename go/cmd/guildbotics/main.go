@@ -4,11 +4,13 @@ package main
 import (
 	"os"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/hubcli"
 )
 
 func main() {
+	base.HoldSourceTree()
 	if code, ok := branvil.RunUpstreamAskpass(os.Args[1:], os.Getenv, os.Stdout); ok {
 		os.Exit(code)
 	}

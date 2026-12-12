@@ -1,0 +1,400 @@
+package hubcli
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/protocol"
+)
+
+const (
+	peerToken     = "gbt_0123456789abcdef_fixture-token"
+	peerWorkspace = "019691c2-8dc0-7654-8000-000000000042"
+)
+
+type cliPeer struct {
+	env     basetest.Env
+	data    string
+	release func()
+}
+
+func writeFixture(t *testing.T, path, text string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newCLIPeer(t *testing.T, handler http.HandlerFunc) cliPeer {
+	t.Helper()
+	env := basetest.NewEnv(t)
+	home, err := base.Canonicalize(env.Home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.Home = home
+	env = env.With("HOME", home)
+	root := filepath.Join(env.Home, "machine")
+	data := filepath.Join(root, "data")
+	workspace := filepath.Join(env.Home, "workspace")
+	writeFixture(t, filepath.Join(workspace, ".guildbotics/state/workspace.json"),
+		`{"schema_version":4,"workspace_id":"`+peerWorkspace+`","created_at":"2026-11-06T00:00:00Z"}`, 0o600)
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const prefix = "/-/guildbotics/api"
+		route := strings.TrimPrefix(r.URL.Path, prefix)
+		r.URL.Path = route
+		w.Header().Set("Content-Type", "application/json")
+		if route == "/local-api/proof" {
+			var body struct {
+				ID    string `json:"token_id"`
+				Nonce string `json:"nonce"`
+			}
+			if err := json.UnmarshalRead(r.Body, &body); err != nil || body.ID != "0123456789abcdef" || r.Header.Get("Authorization") != "" {
+				t.Errorf("invalid proof request")
+				http.Error(w, "refused", 400)
+				return
+			}
+			hash := sha256.Sum256([]byte("fixture-token"))
+			answer := protocol.Proof(hex.EncodeToString(hash[:]), body.ID, body.Nonce)
+			fmt.Fprintf(w, `{"proof":%q}`, answer)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+peerToken {
+			t.Errorf("missing authenticated proof for %s", route)
+			http.Error(w, "refused", http.StatusUnauthorized)
+			return
+		}
+		handler(w, r)
+	}))
+	t.Cleanup(peer.Close)
+	_, portText, _ := strings.Cut(peer.URL, "127.0.0.1:")
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := protocol.HoldLock(data, port, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := sync.OnceFunc(held.Release)
+	t.Cleanup(release)
+	writeFixture(t, filepath.Join(protocol.CredentialsDir(data, port), protocol.OwnerTokenFile), peerToken, 0o600)
+	return cliPeer{env: env.With("GUILDBOTICS_HOME", root, "GUILDBOTICS_WORKSPACE_ROOT", workspace,
+		"GUILDBOTICS_SERVER_PORT", portText, "LANGUAGE", "en"), data: data, release: release}
+}
+
+func TestCLIRunSendsArgumentsAndStdinOnceThenWritesBackTheReceipt(t *testing.T) {
+	t.Parallel()
+	for _, lostResponse := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lost-response=%t", lostResponse), func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			var paths []string
+			var call int
+			var id string
+			var working string
+			const message = "日本語\nreview"
+			p := newCLIPeer(t, func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				paths = append(paths, r.Method+" "+r.URL.Path)
+				switch r.URL.Path {
+				case "/health":
+					fmt.Fprintf(w, `{"workspace_id":%q,"service_instance_id":"fixture","command_time":100000}`, peerWorkspace)
+				case "/commands/run":
+					call++
+					var request protocol.RunRequest
+					if err := json.UnmarshalRead(r.Body, &request); err != nil {
+						t.Errorf("invalid run: %v", err)
+					}
+					if request.Command != "ask" || request.Person == nil || *request.Person != "alice" ||
+						request.Message != message || request.ClientCwd == nil || *request.ClientCwd != working ||
+						request.ExpectedWorkspace == nil || *request.ExpectedWorkspace != peerWorkspace ||
+						!slices.Equal(request.Args, []string{"topic=review", "value"}) {
+						t.Errorf("wrong run request: %+v", request)
+					}
+					if call == 1 {
+						if !request.Preflight || request.Upload != nil || request.RequestID != nil {
+							t.Errorf("preflight sent work: %+v", request)
+						}
+						fmt.Fprintf(w, `{"output":%q}`, `{"read_only":false,"person":"alice","remotes":[]}`)
+						return
+					}
+					if request.Preflight || request.RequestID == nil || request.Upload == nil || call != 2 {
+						t.Errorf("invalid submission %d: %+v", call, request)
+						http.Error(w, "invalid", 400)
+						return
+					}
+					id = *request.RequestID
+					if !strings.HasPrefix(id, "fixture.100000.") || !bytes.Contains(*request.Upload, []byte("b3JpZ2luYWw=")) {
+						t.Errorf("receipt or upload omitted: %q", id)
+					}
+					if lostResponse {
+						conn, _, err := w.(http.Hijacker).Hijack()
+						if err == nil {
+							_ = conn.Close()
+						}
+						return
+					}
+					io.WriteString(w, `{"state":"running"}`)
+				default:
+					if r.URL.Path != "/commands/runs/"+id {
+						t.Errorf("unexpected command request %s", r.URL.Path)
+					}
+					changes := strings.Join([]string{
+						`{"path":"input.txt","content":"ZWRpdGVk"}`,
+						`{"path":"remove.txt","deleted":true}`,
+						`{"path":"new.txt","content":"Y3JlYXRlZA=="}`,
+					}, "\n")
+					fmt.Fprintf(w, `{"state":"finished","status":200,"result":{"output":"review output","worktree_changes":%q}}`, changes)
+				}
+			})
+			mu.Lock()
+			caller := filepath.Join(p.env.Home, "caller")
+			working = filepath.Join(caller, "work")
+			mu.Unlock()
+			writeFixture(t, filepath.Join(working, "input.txt"), "original", 0o600)
+			writeFixture(t, filepath.Join(working, "remove.txt"), "before", 0o600)
+			cmd := basetest.Command(t, "guildbotics", p.env, "run", "ask@bob", "--person", "alice", "--cwd", "work", "topic=review", "value")
+			cmd.Dir, cmd.Stdin = caller, strings.NewReader(message)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
+			if err != nil || string(out) != "review output\n" {
+				t.Fatalf("%v stdout %q stderr %q", err, out, &stderr)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			want := []string{"GET /health", "POST /commands/run", "POST /commands/run", "GET /commands/runs/" + id}
+			if !slices.Equal(paths, want) || !strings.Contains(stderr.String(), id) {
+				t.Fatalf("requests %v, stderr %q", paths, &stderr)
+			}
+			for name, expected := range map[string]string{"input.txt": "edited", "new.txt": "created"} {
+				raw, err := os.ReadFile(filepath.Join(working, name))
+				if err != nil || string(raw) != expected {
+					t.Errorf("%s: %q, %v", name, raw, err)
+				}
+			}
+			for _, path := range []string{filepath.Join(working, "remove.txt"), writebackFixture(p.data, id)} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Errorf("expected %s to be removed: %v", path, err)
+				}
+			}
+		})
+	}
+}
+
+func writebackFixture(data, id string) string {
+	return filepath.Join(data, "run", "worktree-receipts", id+".json")
+}
+
+func TestCLIResumeAndCancelDoNotReadWorkspaceOrStdin(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var requests []string
+	p := newCLIPeer(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		if r.Method == "GET" {
+			io.WriteString(w, `{"state":"finished","status":200,"result":{"output":"previous output","worktree_changes":""}}`)
+		} else {
+			io.WriteString(w, `{"request_id":"saved.1"}`)
+		}
+	})
+	env := p.env.With("GUILDBOTICS_WORKSPACE_ROOT", filepath.Join(p.env.Home, "unavailable"))
+	for _, action := range []string{"--resume", "--cancel"} {
+		cmd := basetest.Command(t, "guildbotics", env, "run", action, "fixture.1")
+		input, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer input.Close()
+		if action == "--cancel" {
+			writeFixture(t, writebackFixture(p.data, "saved.1"), "{}", 0o600)
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil || len(out) == 0 {
+			t.Fatalf("%s: %v %s", action, err, out)
+		}
+		if action == "--resume" && (!bytes.Contains(out, []byte("previous output")) || !bytes.Contains(out, []byte("already written back"))) {
+			t.Fatalf("%q", out)
+		}
+	}
+	if _, err := os.Stat(writebackFixture(p.data, "saved.1")); !os.IsNotExist(err) {
+		t.Fatal("cancel did not discard its saved copy")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"GET /commands/runs/fixture.1", "POST /commands/runs/fixture.1/cancel"}; !slices.Equal(requests, want) {
+		t.Fatalf("received %v, want %v", requests, want)
+	}
+}
+
+func TestCLIServiceWritesOnlyOneRequestAndPreservesServerRefusals(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		args          []string
+		path, payload string
+	}{
+		{[]string{"server", "stop"}, "/shutdown", `{"force":false,"reason":"stop"}`},
+		{[]string{"server", "stop", "--force"}, "/shutdown", `{"force":true,"reason":"stop"}`},
+		{[]string{"service", "start"}, "/scheduler/start", ""},
+		{[]string{"service", "stop"}, "/scheduler/stop", `{"force":false}`},
+	} {
+		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			requests := 0
+			p := newCLIPeer(t, func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				requests++
+				mu.Unlock()
+				body, _ := io.ReadAll(r.Body)
+				if r.Method != "POST" || r.URL.Path != test.path || string(body) != test.payload {
+					t.Errorf("%s %s %q", r.Method, r.URL.Path, body)
+				}
+				w.WriteHeader(http.StatusConflict)
+				io.WriteString(w, `{"message":"サーバーは終了中です。"}`)
+			})
+			cmd := basetest.Command(t, "guildbotics", p.env, test.args...)
+			out, err := cmd.CombinedOutput()
+			exit, ok := err.(*exec.ExitError)
+			mu.Lock()
+			defer mu.Unlock()
+			if !ok || exit.ExitCode() != 1 || requests != 1 || string(out) != "Error: サーバーは終了中です。\n" {
+				t.Fatalf("requests %d, %v: %q", requests, err, out)
+			}
+		})
+	}
+}
+
+func TestCLIStopAuthenticatesAndRecordsServiceIntentAtTheRunningPort(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	operations := []string{}
+	stop := make(chan struct{})
+	p := newCLIPeer(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		operations = append(operations, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/shutdown":
+			var request struct {
+				Force, Interrupt bool
+				Reason           string
+			}
+			if err := json.UnmarshalRead(r.Body, &request, json.MatchCaseInsensitiveNames(true)); err != nil || request.Force || !request.Interrupt || request.Reason != "update" {
+				t.Errorf("shutdown request %+v %v", request, err)
+			}
+			io.WriteString(w, `{"service_running":true}`)
+			close(stop)
+		case "/scheduler/status":
+			io.WriteString(w, `{"scheduler":{"running":true,"state":"running"}}`)
+		default:
+			http.Error(w, "unexpected", 400)
+		}
+	})
+	env := p.env.With("GUILDBOTICS_SERVER_PORT", "1")
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := basetest.Command(t, "guildbotics", env, args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %v %s", args, err, out)
+		}
+		return string(out)
+	}
+	if got := strings.TrimSpace(run("server", "hub-probe", "--ready")); got != strconv.Itoa(os.Getpid()) {
+		t.Fatalf("probe pid %s", got)
+	}
+	if got := run("service", "status"); !strings.Contains(got, `"server_running":true`) || !strings.Contains(got, `"state":"running"`) {
+		t.Fatalf("service status %s", got)
+	}
+	state := filepath.Join(p.env.Home, "maintenance", "service-state.json")
+	env = env.With("GUILDBOTICS_HUB_SERVICE_STATE", state, "GUILDBOTICS_HUB_STOP_REASON", "update", "GUILDBOTICS_HUB_STOP_INTERRUPT", "1")
+	cmd := basetest.Command(t, "guildbotics", env, "server", "stop")
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-stop:
+	case err := <-done:
+		t.Fatalf("stop exited before requesting shutdown: %v %s", err, &output)
+	case <-t.Context().Done():
+		t.Fatal("stop request was not received")
+	}
+	if holder, err := protocol.Running(p.data, "en"); err != nil || holder == nil {
+		t.Fatalf("released the machine lock before the server stopped: %v", err)
+	}
+	p.release()
+	if err := <-done; err != nil {
+		t.Fatalf("%v %s", err, &output)
+	}
+	if raw, err := os.ReadFile(state); err != nil || string(raw) != `{"service_running":true}`+"\n" {
+		t.Fatalf("stop intent %q %v", raw, err)
+	}
+	if got := run("server", "hub-probe"); got != "" {
+		t.Errorf("probe reported a stale lock: %s", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(operations, []string{"GET /scheduler/status", "POST /shutdown"}) {
+		t.Errorf("requests %v", operations)
+	}
+}
+
+func TestCLIOpenProvesTheListenerAndPassesOneEntryLinkToTheBrowser(t *testing.T) {
+	t.Parallel()
+	if os.PathSeparator == '\\' {
+		t.Skip("this fixture uses a Unix browser launcher")
+	}
+	const link = "http://127.0.0.1:1234/entry?code=fixture%20link"
+	p := newCLIPeer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/session/links" {
+			t.Errorf("%s %s", r.Method, r.URL.Path)
+		}
+		raw, _ := io.ReadAll(r.Body)
+		if string(raw) != `{"next":"/"}` {
+			t.Errorf("entry link body %q", raw)
+		}
+		fmt.Fprintf(w, `{"url":%q}`, link)
+	})
+	if out, err := basetest.Command(t, "guildbotics", p.env, "open", "--print").CombinedOutput(); err != nil || string(out) != link+"\n" {
+		t.Fatalf("print link %v: %q", err, out)
+	}
+	bin := filepath.Join(p.env.Home, "browser")
+	received := filepath.Join(p.env.Home, "arguments")
+	for _, name := range []string{"open", "xdg-open"} {
+		writeFixture(t, filepath.Join(bin, name), "#!/bin/sh\nprintf '%s\\n' \"$#\" \"$1\" >\"$FIXTURE_BROWSER_ARGS\"\n", 0o700)
+	}
+	env := p.env.With("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"), "FIXTURE_BROWSER_ARGS", received)
+	if out, err := basetest.Command(t, "guildbotics", env, "open").CombinedOutput(); err != nil || len(out) != 0 {
+		t.Fatalf("browser %v: %q", err, out)
+	}
+	if raw, err := os.ReadFile(received); err != nil || string(raw) != "1\n"+link+"\n" {
+		t.Fatalf("browser arguments %q: %v", raw, err)
+	}
+}

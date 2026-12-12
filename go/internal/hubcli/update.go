@@ -1,0 +1,521 @@
+//lint:file-ignore ST1005 Preserve operator-facing errors from the existing Hub update command.
+
+package hubcli
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
+)
+
+const schemaSource = "go/internal/branvil/store/schema.go"
+
+var agentSettings = []string{"GUILDBOTICS_HOME", "GUILDBOTICS_CODE_HOST_DATA_DIR", "GUILDBOTICS_SERVER_PORT", "GUILDBOTICS_IDENTITY_ROOT"}
+
+type updateState struct {
+	Attempt  string                    `json:"attempt,omitzero"`
+	Result   string                    `json:"result,omitzero"`
+	Status   *base.HubUpdateStatus     `json:"status,omitzero"`
+	Failure  *base.HubUpdateStatus     `json:"update_failure,omitzero"`
+	Cleanup  *updateCleanup            `json:"snapshotCleanup,omitzero"`
+	Pending  map[string]string         `json:"pendingNotices,omitempty"`
+	Notified []string                  `json:"notified,omitempty"`
+	Blockers map[string]episode        `json:"blockers,omitempty"`
+	Other    map[string]jsontext.Value `json:",unknown"`
+}
+
+type updateCleanup struct {
+	SHA       string `json:"sha"`
+	Workspace string `json:"workspace"`
+}
+
+type episode struct {
+	Identity string `json:"identity"`
+	Key      string `json:"key"`
+	Since    int64  `json:"since"`
+}
+
+type hubUpdater struct {
+	cliEntry
+	checkout, instance, dir, current string
+	wait                             time.Duration
+	settings                         map[string]*string
+	state                            updateState
+}
+
+func updateSeconds(variable string, fallback uint64) (time.Duration, error) {
+	seconds := fallback
+	if raw, found := os.LookupEnv(variable); found {
+		var err error
+		seconds, err = strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			return 0, err
+		}
+	}
+	if seconds == 0 {
+		return 0, errors.New("Update intervals must be positive.")
+	}
+	return time.Duration(min(seconds, uint64((1<<63-1)/time.Second))) * time.Second, nil
+}
+
+func (e cliEntry) hubAutoUpdate(ctx context.Context, checkout string, once bool) error {
+	if runtime.GOOS == "windows" {
+		return errors.New("The Hub runs only on macOS")
+	}
+	interval, err := updateSeconds("GUILDBOTICS_HUB_UPDATE_INTERVAL", 300)
+	if err != nil {
+		return err
+	}
+	wait, err := updateSeconds("GUILDBOTICS_HUB_WAIT_NOTICE", 3600)
+	if err != nil {
+		return err
+	}
+	home := os.Getenv("HOME")
+	if home == "" {
+		return errors.New("HOME is not set")
+	}
+	home, err = base.Canonicalize(home)
+	if err != nil {
+		return err
+	}
+	checkout, err = base.Canonicalize(checkout)
+	if err != nil {
+		return err
+	}
+	instance := os.Getenv("GUILDBOTICS_HUB_INSTANCE")
+	suffix := func(separator string) string {
+		if instance == "" {
+			return ""
+		}
+		return separator + instance
+	}
+	dir := filepath.Join(home, "Library", "Application Support", "GuildBotics", "Hub"+suffix("-"))
+	updater := &hubUpdater{cliEntry: e, checkout: checkout, instance: instance, dir: dir,
+		current: filepath.Join(dir, "builds", "current"), wait: wait, settings: make(map[string]*string)}
+	content, found, err := base.ReadHostFileIfPresent(filepath.Join(dir, base.HubUpdateStateFile))
+	if err != nil {
+		return err
+	}
+	if found {
+		if err := json.Unmarshal(content, &updater.state); err != nil {
+			return err
+		}
+	}
+	if updater.state.Pending == nil {
+		updater.state.Pending = make(map[string]string)
+	}
+	if updater.state.Blockers == nil {
+		updater.state.Blockers = make(map[string]episode)
+	}
+	plist := filepath.Join(home, "Library", "LaunchAgents", "local.guildbotics"+suffix(".")+".plist")
+	for i, name := range agentSettings {
+		value, err := updater.command(ctx, "plutil", "", "", "-extract", "EnvironmentVariables."+name, "raw", "-o", "-", plist)
+		if err != nil {
+			if i < 2 {
+				return err
+			}
+			updater.settings[name] = nil
+		} else {
+			updater.settings[name] = &value
+		}
+	}
+	for {
+		updater.tick(ctx)
+		if once {
+			return nil
+		}
+		source, err := updater.activeSource(ctx)
+		if err == nil && filepath.Base(source) != filepath.Base(base.SourceRoot()) {
+			return nil
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func (h *hubUpdater) command(ctx context.Context, program, input, waiting string, args ...string) (string, error) {
+	command := exec.CommandContext(ctx, program, args...)
+	command.Dir = h.checkout
+	command.Env = slices.DeleteFunc(os.Environ(), func(value string) bool {
+		name, _, _ := strings.Cut(value, "=")
+		_, found := h.settings[name]
+		return found
+	})
+	for _, name := range agentSettings {
+		if value := h.settings[name]; value != nil {
+			command.Env = append(command.Env, name+"="+*value)
+		}
+	}
+	command.Stdin = strings.NewReader(input)
+	if program != "git" && program != "plutil" {
+		command.Stderr = h.stderr
+	}
+	var result []byte
+	var err error
+	if waiting == "" {
+		result, err = command.Output()
+	} else {
+		done := make(chan struct{})
+		go func() {
+			result, err = command.Output()
+			close(done)
+		}()
+		timer := time.NewTimer(h.wait)
+		select {
+		case <-done:
+		case <-timer.C:
+			h.notice(ctx, waiting, "waiting", "Update is still waiting or building", "keep waiting; inspect the Hub log", "")
+			<-done
+		}
+		timer.Stop()
+	}
+	if failure, ok := errors.AsType[*exec.ExitError](err); ok {
+		code := strconv.Itoa(failure.ExitCode())
+		if failure.ExitCode() < 0 {
+			code = "by a signal"
+		}
+		return "", fmt.Errorf("%s %s exited %s", filepath.Base(program), args[0], code)
+	}
+	return strings.TrimSpace(string(result)), err
+}
+
+func (h *hubUpdater) git(ctx context.Context, args ...string) (string, error) {
+	return h.command(ctx, "git", "", "", args...)
+}
+
+func (h *hubUpdater) cli(ctx context.Context, value any, args ...string) error {
+	result, err := h.command(ctx, h.current, "", "", args...)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(result), value)
+}
+
+func (h *hubUpdater) activeSource(ctx context.Context) (string, error) {
+	return h.command(ctx, h.current, "", "", "server", "hub-probe", "--source")
+}
+
+func (h *hubUpdater) save(state updateState) error {
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	return base.AtomicWriteMode(filepath.Join(h.dir, base.HubUpdateStateFile), raw, 0o600)
+}
+
+func (h *hubUpdater) persist() {
+	if err := h.save(h.state); err != nil {
+		fmt.Fprintln(h.stderr, err)
+	}
+}
+
+func (h *hubUpdater) setState(state updateState) error {
+	if err := h.save(state); err != nil {
+		return err
+	}
+	h.state = state
+	return nil
+}
+
+func (h *hubUpdater) notice(ctx context.Context, sha, stage, reason, next, key string) {
+	if key == "" {
+		key = sha + ":" + stage
+	}
+	if slices.Contains(h.state.Notified, key) {
+		return
+	}
+	copyName := ""
+	if h.instance != "" {
+		copyName = fmt.Sprintf(" copy %[1]s (GUILDBOTICS_HUB_INSTANCE=%[1]s)", h.instance)
+	}
+	message := fmt.Sprintf("Hub%s %s: %s: %s. Next: %s.", copyName, sha, stage, reason, next)
+	fmt.Fprintf(h.stderr, "%s %s\n", time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), message)
+	h.state.Pending[key] = message
+	h.persist()
+	h.deliver(ctx, key, message)
+}
+
+func (h *hubUpdater) deliver(ctx context.Context, key, message string) {
+	if _, err := h.command(ctx, h.current, message, "", "server", "hub-notify"); err != nil {
+		fmt.Fprintln(h.stderr, err)
+		return
+	}
+	h.state.Notified = append(h.state.Notified, key)
+	delete(h.state.Pending, key)
+	h.persist()
+}
+
+func (h *hubUpdater) fail(ctx context.Context, sha, stage, reason, next, key string) {
+	state := h.state
+	display := stage
+	if stage == "migration" {
+		display = "requirements"
+	}
+	failure := &base.HubUpdateStatus{Kind: "failed", Failure: &base.HubUpdateFailure{
+		SHA: sha, Stage: display, Reason: reason, Next: next,
+	}}
+	if stage == "update" {
+		state.Failure, state.Status = failure, nil
+	} else {
+		state.Status = failure
+	}
+	if err := h.setState(state); err != nil {
+		fmt.Fprintln(h.stderr, err)
+	}
+	h.notice(ctx, sha, stage, reason, next, key)
+}
+
+func (h *hubUpdater) clearBlocker(stage string) {
+	if _, found := h.state.Blockers[stage]; found {
+		delete(h.state.Blockers, stage)
+		h.persist()
+	}
+}
+
+func (h *hubUpdater) blocker(ctx context.Context, sha, stage, reason, next, identity string, delay time.Duration) {
+	if identity == "" {
+		identity = reason
+	}
+	current := h.state.Blockers[stage]
+	now := time.Now()
+	if current.Identity != identity {
+		current = episode{Identity: identity, Key: stage + "-" + strconv.FormatInt(now.UnixMilli(), 10), Since: now.UnixMilli()}
+		h.state.Blockers[stage] = current
+		h.persist()
+	}
+	if now.Sub(time.UnixMilli(current.Since)) >= delay {
+		if stage == "snapshot" {
+			h.notice(ctx, sha, stage, reason, next, current.Key)
+		} else {
+			h.fail(ctx, sha, stage, reason, next, current.Key)
+		}
+	}
+}
+
+func (h *hubUpdater) guildbotics() string {
+	words := []string{"env"}
+	for _, name := range agentSettings {
+		if h.settings[name] == nil {
+			words = append(words, "-u", name)
+		}
+	}
+	for _, name := range agentSettings {
+		if value := h.settings[name]; value != nil {
+			words = append(words, name+"="+base.ShellJoin(*value))
+		}
+	}
+	return strings.Join(append(words, base.ShellJoin(h.current)), " ")
+}
+
+func (h *hubUpdater) script() string {
+	setting := "-u GUILDBOTICS_HUB_INSTANCE"
+	if h.instance != "" {
+		setting = "GUILDBOTICS_HUB_INSTANCE=" + base.ShellJoin(h.instance)
+	}
+	return "env " + setting + " " + base.ShellJoin(filepath.Join(h.checkout, "scripts", "hub-server.sh"))
+}
+
+type serviceState struct {
+	Server  bool  `json:"server_running"`
+	Running *bool `json:"running"`
+}
+
+func (h *hubUpdater) restoreService(ctx context.Context) error {
+	path := filepath.Join(h.dir, "service-before")
+	raw, found, err := base.ReadHostFileIfPresent(path)
+	if err != nil || !found {
+		return err
+	}
+	var before struct {
+		Running *bool `json:"service_running"`
+	}
+	if err := base.DecodeJSON(raw, &before); err != nil || before.Running == nil {
+		return errors.New("Invalid previous service state")
+	}
+	var active serviceState
+	if err := h.cli(ctx, &active, "service", "status"); err != nil {
+		return err
+	}
+	if !active.Server || active.Running == nil {
+		return errors.New("Server is unavailable; service resume remains pending")
+	}
+	if *before.Running != *active.Running {
+		action := "stop"
+		if *before.Running {
+			action = "start"
+		}
+		if _, err := h.command(ctx, h.current, "", "", "service", action); err != nil {
+			return err
+		}
+	}
+	return os.Remove(path)
+}
+
+func schemaVersion(source string) (uint64, error) {
+	const prefix = "const SchemaVersion = "
+	var version uint64
+	found := false
+	for line := range strings.SplitSeq(source, "\n") {
+		if text, ok := strings.CutPrefix(line, prefix); ok {
+			if found {
+				return 0, errors.New("Storage schema version is declared more than once")
+			}
+			var err error
+			version, err = strconv.ParseUint(text, 10, 64)
+			if err != nil {
+				return 0, err
+			}
+			found = true
+		}
+	}
+	if !found {
+		return 0, errors.New("Storage schema version missing")
+	}
+	return version, nil
+}
+
+func (h *hubUpdater) schema(ctx context.Context, sha string) (uint64, error) {
+	text, err := h.git(ctx, "show", sha+":"+schemaSource)
+	if err != nil {
+		return 0, err
+	}
+	return schemaVersion(text)
+}
+
+func (h *hubUpdater) declarationAt(ctx context.Context, sha string) (migrationDeclaration, error) {
+	names, err := h.git(ctx, "ls-tree", "--name-only", sha, "--", "hub-update.json")
+	if err != nil || names == "" {
+		return migrationDeclaration{}, err
+	}
+	text, err := h.git(ctx, "show", sha+":hub-update.json")
+	if err != nil {
+		return migrationDeclaration{}, err
+	}
+	return parseMigration([]byte(text))
+}
+
+func (h *hubUpdater) manualUpdate(ctx context.Context, running string, installed uint64, release branvil.HubRelease) (*base.HubManualUpdate, error) {
+	required, err := h.declarationAt(ctx, release.SHA)
+	if err != nil || required.Version <= installed {
+		return nil, err
+	}
+	if applies, err := h.includes(ctx, release.SHA, running); err != nil || !applies {
+		if err == nil {
+			err = errors.New("Running build is outside the release history")
+		}
+		return nil, err
+	}
+	commits, err := h.git(ctx, "log", "--first-parent", "--reverse", "--format=%H", running+".."+release.SHA, "--", "hub-update.json")
+	if err != nil {
+		return nil, err
+	}
+	manual := &base.HubManualUpdate{SHA: release.SHA, Release: release.Name}
+	for _, commit := range strings.Fields(commits) {
+		declaration, err := h.declarationAt(ctx, commit)
+		if err != nil {
+			return nil, err
+		}
+		if declaration.Version > installed {
+			manual.Steps = append(manual.Steps, base.HubManualStep{Version: declaration.Version, Ticket: *declaration.Ticket})
+			installed = declaration.Version
+		}
+	}
+	if installed != required.Version {
+		return nil, errors.New("Inconsistent manual update version history")
+	}
+	return manual, nil
+}
+
+func validCommit(value string) bool {
+	_, err := hex.DecodeString(value)
+	return len(value) == 40 && err == nil
+}
+
+func (h *hubUpdater) includes(ctx context.Context, revision, commit string) (bool, error) {
+	if !validCommit(revision) || !validCommit(commit) {
+		return false, errors.New("Invalid build revision")
+	}
+	result, err := h.git(ctx, "rev-list", "--max-count=1", commit, "--not", revision)
+	return result == "", err
+}
+
+func (h *hubUpdater) reconcile(ctx context.Context, running string) (string, error) {
+	state := h.state
+	if state.Attempt == "" || state.Result != "updating" && state.Result != "failed" {
+		return "", nil
+	}
+	if !validCommit(state.Attempt) {
+		return "", errors.New("Invalid recorded attempt")
+	}
+	objectType, err := h.command(ctx, "git", state.Attempt+"\n", "", "cat-file", "--batch-check=%(objecttype)")
+	if err != nil {
+		return "", err
+	}
+	if objectType == "commit" {
+		applied, err := h.includes(ctx, running, state.Attempt)
+		if err != nil {
+			return "", err
+		}
+		if !applied {
+			if state.Result == "updating" {
+				return state.Attempt, nil
+			}
+			return "", nil
+		}
+		state.Result, state.Attempt = "", ""
+	}
+	state.Failure = nil
+	return "", h.setState(state)
+}
+
+func (h *hubUpdater) tick(ctx context.Context) {
+	sha, stage := h.state.Attempt, "preflight"
+	if sha == "" {
+		sha = "unknown"
+	}
+	for key, message := range maps.Clone(h.state.Pending) {
+		h.deliver(ctx, key, message)
+	}
+	if err := h.inspect(ctx, &sha, &stage); err != nil {
+		h.blocker(ctx, sha, stage, err.Error(), "inspect the auto-update log and correct the cause", "", 0)
+	}
+}
+
+func (h *hubUpdater) blockedFile(ctx context.Context, sha, stage, pathname, reason, next string, delay time.Duration) (bool, error) {
+	info, err := os.Stat(pathname)
+	if errors.Is(err, fs.ErrNotExist) {
+		h.clearBlocker(stage)
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	h.blocker(ctx, sha, stage, reason, next, fileEpisode(info), delay)
+	return true, nil
+}
+
+func (h *hubUpdater) reportInterrupted(ctx context.Context, sha string) {
+	h.fail(ctx, sha, "update", "Previous automatic attempt ended without an outcome",
+		"inspect the Hub log; run "+h.script()+" recover if needed, or update manually", "")
+}

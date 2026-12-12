@@ -159,11 +159,12 @@ func cliServer(ctx context.Context, data, language string, env Environment) (*Ow
 	}
 	unavailable := errors.New(base.T(language, "cli.server.unreachable"))
 	if running != nil {
-		token, err := os.ReadFile(filepath.Join(protocol.CredentialsDir(data, running.Port), protocol.OwnerTokenFile))
-		if err == nil {
-			if client := connect(ctx, running.Port, string(token), language); client != nil {
-				return client, true, nil
-			}
+		owner, err := ConnectLocal(ctx, data, running.Port, language)
+		if err != nil {
+			return nil, true, err
+		}
+		if owner != nil {
+			return owner, true, nil
 		}
 		return nil, true, unavailable
 	}

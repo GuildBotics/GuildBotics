@@ -122,7 +122,7 @@ func (a *API) memberTicketLoad(w http.ResponseWriter, r *http.Request) {
 }
 
 // StartService starts the selected workspace's configured service on startup.
-func (a *API) StartService(ctx context.Context) {
+func (a *API) StartService(ctx context.Context, force bool) {
 	if a.Selected().Workspace == "" || a.Shutdown.Stopping() {
 		return
 	}
@@ -132,7 +132,7 @@ func (a *API) StartService(ctx context.Context) {
 	}
 	defer release()
 	settings, err := scheduler.ReadSettings(a.Selected().Workspace)
-	if err == nil && settings.StartWithServer {
+	if err == nil && (force || settings.StartWithServer) {
 		err = a.scheduler.Start(ctx, a.schedulerOptions())
 	}
 	if err != nil {
