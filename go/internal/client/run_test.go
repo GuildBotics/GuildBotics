@@ -198,7 +198,7 @@ func TestForwardedCommandResumesWithoutLookingForALocalWorkspace(t *testing.T) {
 	t.Parallel()
 	for _, interrupted := range []bool{false, true} {
 		t.Run(fmt.Sprint(interrupted), func(t *testing.T) {
-			top, err := base.Canonicalize(t.TempDir())
+			top, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
