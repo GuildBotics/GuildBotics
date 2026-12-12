@@ -69,6 +69,13 @@ func Open(ctx context.Context, home string, files fs.FS) (*Runtime, error) {
 	return r, nil
 }
 
+// Install downloads the runtime this SDK pins and installs it under home,
+// replacing what is there.
+func Install(ctx context.Context, home string) error {
+	_, err := msb.InstallRuntime(ctx, msb.RuntimeConfig{Home: home}, msb.InstallOptions{Version: msb.SDKVersion(), Force: true})
+	return err
+}
+
 // place installs files under config.Home unless its version file names this
 // SDK's version, and writes that file once they are placed.
 func place(ctx context.Context, config msb.RuntimeConfig, files fs.FS) error {

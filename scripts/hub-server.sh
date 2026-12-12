@@ -62,7 +62,7 @@ current=$builds/current
 # During an update, the copy that ran before it: what a rollback restores.
 pending=$builds/update-from
 signing=$hub/signing-identity
-# Source trees, Cargo's output, backups and the rehearsal: large, and rewritten
+# Source trees, Go's caches, backups and the rehearsal: large, and rewritten
 # by every update. GUILDBOTICS_HUB_STORAGE moves them; what launchd runs stays.
 storage=$hub
 sources=$builds
@@ -115,8 +115,9 @@ case "$action" in
         node --version | grep -Eq '^v24\.' || fail "Node.js 24 must be in PATH."
         npm --version >/dev/null
         git --version >/dev/null
-        rust_version=$(sed -n 's/^channel = "\([^"]*\)"/\1/p' "$repo/rust-toolchain.toml")
-        rustc --version | grep -F "rustc $rust_version " >/dev/null || fail "Put the declared Rust toolchain in PATH."
+        # Without a download: the Go in PATH must build go.mod itself.
+        (cd "$repo" && GOTOOLCHAIN=local go list -m >/dev/null) ||
+            fail "Put Go $(sed -n 's/^go //p' "$repo/go.mod") or later in PATH."
         mkdir -p "$(dirname "$auto_plist")" "$HOME/Library/Logs"
         auto_xml() { printf '%s' "$1" | sed 's/\&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
         {
@@ -239,17 +240,16 @@ build_head() {
         rm -rf "$source"
         mkdir "$source"
         git -C "$repo" archive --format=tar --output="$scratch/source.tar" "$revision"
-        # Extract with the current time: Cargo rebuilds what is newer than its last
-        # build, and a commit's own time can be older than that.
-        tar -xmf "$scratch/source.tar" -C "$source"
+        tar -xf "$scratch/source.tar" -C "$source"
         rm -f "$scratch/source.tar"
         (
             cd "$source"
             npm ci
             npm run build --workspace desktop
-            cargo build --release --locked -p guildbotics --target-dir "$storage/target"
+            # The archive is no repository: the version comes from its .build-commit.
+            GOCACHE=$storage/go/build GOMODCACHE=$storage/go/mod \
+                scripts/go-build.sh --embed-runtime -o "$candidate.new" ./go/cmd/guildbotics
         )
-        cp "$storage/target/release/guildbotics" "$candidate.new"
     fi
     # Sign a reused build too, so that every build carries the recorded identity.
     stage=signing

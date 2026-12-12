@@ -181,7 +181,7 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 		return nil, err
 	}
 	dispatch := chat.Dispatcher{AttemptLimit: s.attemptLimit, People: people, Language: language, Store: chat.Store{Writes: base.NewSharedWrites(s.setting.IdentityRoot, s.setting.Workspace)},
-		Service: provider, Person: person, Client: client, Ready: func(channel string) bool {
+		Service: provider, Person: person, Client: client, Recorder: chatRecorder{s.setting, person}, Ready: func(channel string) bool {
 			return s.heartbeat.State(provider, person, channel, s.setting.Now()) == "ready"
 		}}
 	batch, err := dispatch.Next(ctx, s.setting.Now())
@@ -216,8 +216,48 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 		return nil, settle(ctx, nil)
 	}
 	return &scheduler.ChatWork{Request: protocol.RunRequest{Command: chat.Command, Person: &person}, EventIDs: batch.IDs, Settle: settle,
-		Work: commands.Work{RunID: inv.RunID, Kind: "chat", Subject: subject.ThreadID, Invocation: inv,
+		Work: commands.Work{RunID: inv.RunID, Kind: "chat", Subject: subject.ThreadID, Invocation: inv, Attributes: batch.Attributes,
 			Identity: observability.WorkIdentity{"service": provider, "channel_id": subject.ChannelID, "thread_id": subject.ThreadID, "event_id": subject.EventID}}}, nil
+}
+
+// chatRecorder records what became of a chat attempt in its run's trace and,
+// for an event, in the activity history.
+type chatRecorder struct {
+	setting commands.Setting
+	person  string
+}
+
+func (c chatRecorder) trace(run string, attributes map[string]string) (observability.Trace, error) {
+	trace, err := observability.ResumeTrace(c.setting.Recorder.Diagnostics(c.setting.Workspace), "event_queue", run)
+	trace = trace.Person(c.person).Command(chat.Command)
+	for key, value := range attributes {
+		trace = trace.Attribute(key, value)
+	}
+	return trace, err
+}
+
+func (c chatRecorder) Event(run string, attributes map[string]string, kind string, payload map[string]any) {
+	trace, err := c.trace(run, attributes)
+	if err != nil {
+		return
+	}
+	trace.Event(kind, payload)
+	record := trace.Correlation()
+	record["type"], record["payload"], record["timestamp"] = kind, payload, base.FormatRFC3339(c.setting.Now().UTC())
+	if err := base.NewSharedWrites(c.setting.IdentityRoot, c.setting.Workspace).Transaction(func(w *base.Writer) error {
+		_, err := observability.OpenActivityEvents(c.setting.Workspace).Record(w, record, observability.Redactor{})
+		return err
+	}); err != nil {
+		c.setting.Log.Warn("cannot record chat activity", "error", err)
+	}
+}
+
+func (c chatRecorder) Failed(run string, attributes map[string]string, failure error) {
+	if trace, err := c.trace(run, attributes); err == nil {
+		_, _ = observability.RunCommand(context.Background(), trace, chat.Command, c.person, func(context.Context) (struct{}, error) {
+			return struct{}{}, failure
+		})
+	}
 }
 
 func chatConfiguration(root string) (map[string]any, error) {

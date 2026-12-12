@@ -58,7 +58,7 @@ unset GUILDBOTICS_IDENTITY_ROOT GUILDBOTICS_CONFIG_DIR
 # A Ctrl-C before the server starts ends the launcher once the running step
 # returns; afterwards the launcher is the server, which gets it itself.
 cd "$repo"
-for command in cargo npm git; do
+for command in go npm git; do
   if ! type -P "$command" >/dev/null; then
     echo "Required command not found: $command." >&2
     exit 1
@@ -69,11 +69,9 @@ if [[ ! -f node_modules/.package-lock.json || package-lock.json -nt node_modules
   npm ci
 fi
 npm run build --workspace desktop
-# Through the development image's cargo and the repository housekeeping hook
-# (in the image, `cargo` is that wrapper).
-REAL_CARGO="${REAL_CARGO:-$(type -P cargo)}" docker/agent-environment/cargo-wrapper.sh \
-  build --manifest-path "$repo/crates/guildbotics/Cargo.toml" --target-dir "$repo/target"
-binary="$repo/target/debug/guildbotics"
+# The Hub's build, with the microVM runtime it embeds.
+binary="$repo/target/go/guildbotics"
+scripts/go-build.sh --embed-runtime -o "$binary" ./go/cmd/guildbotics
 
 # The device's runtime, which only the Python version places, where the
 # server looks for it: a command runs in it.

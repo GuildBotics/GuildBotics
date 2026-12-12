@@ -16,11 +16,12 @@ import (
 func Branvil(data, git string, vault branvil.Vault, ready func(*branvil.App) error) *CodeHost {
 	return &CodeHost{
 		HookPaths: []string{"/-/hooks/pre-receive", "/-/hooks/post-receive"},
-		Prepare: func(ctx context.Context, credentials *auth.Auth, hubData string, runs *MemberRuns) (Embedded, error) {
+		Prepare: func(ctx context.Context, credentials *auth.Auth, hubData string, runs *MemberRuns, roster Roster) (Embedded, error) {
 			cfg, err := branvil.LoadConfig("", data)
 			if err != nil {
 				return nil, err
 			}
+			cfg.ActiveAgents = roster
 			service, err := branvil.Open(cfg, vault, credentials.BaseURL(), git)
 			if err != nil {
 				return nil, err

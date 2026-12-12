@@ -1,12 +1,10 @@
 """Tests for the development launcher, scripts/dev.sh.
 
 The launcher runs in a copy of the repository's layout with fake tools:
-``npm``, ``rustc``, a ``cargo`` that answers ``metadata`` the way Cargo does
-for the workspace and builds a fake ``guildbotics``, and that ``guildbotics``,
-which records its calls and the signals it gets, says what ``guildbotics
-server start`` says once GuildBotics and its code host listen, and serves until the
-test releases it or a signal stops it. The build goes through the development
-image's cargo wrapper and repository hook, copied as they are.
+``npm``, ``go``, a ``scripts/go-build.sh`` that builds a fake ``guildbotics``,
+and that ``guildbotics``, which records its calls and the signals it gets, says
+what ``guildbotics server start`` says once GuildBotics and its code host
+listen, and serves until the test releases it or a signal stops it.
 """
 
 from __future__ import annotations
@@ -26,16 +24,9 @@ from typing import Any
 import pytest
 
 ROOT = Path(__file__).parents[2]
-WORKSPACE_MANIFEST = """[workspace]
-members = ["crates/*"]
-
-[profile.dev]
-debug = "line-tables-only"
-"""
-RUSTC = "rustc 1.96.0 (test)\nrelease: 1.96.0"
 
 HELPER = """\
-import json, os, shlex, shutil, signal, sys, time
+import json, os, shlex, signal, sys, time
 from pathlib import Path
 
 tool, *args = sys.argv[1:]
@@ -74,34 +65,23 @@ def record(**extra):
         out.write(json.dumps(event) + "\\n")
 
 
-if tool == "rustc":
-    print(env["DEV_TEST_RUSTC"])
-elif tool == "npm":
+if tool == "npm":
     record()
     if args[-1] == "ci":
         marker = Path("node_modules/.package-lock.json")
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text("installed", encoding="utf-8")
-elif tool in ("cargo", "other-cargo"):
-    manifest = Path(option("--manifest-path")).resolve()
-    # The workspace: the topmost manifest above the crate's.
-    root = [d for d in manifest.parents if (d / "Cargo.toml").is_file()][-1]
-    target = Path(option("--target-dir") or env.get("CARGO_TARGET_DIR") or root / "target")
-    record(stale=(target / "debug/stale").exists())
-    if args[0] == "metadata":
-        print(json.dumps({"target_directory": str(target), "workspace_root": str(root)}))
-    elif args[0] == "clean":
-        shutil.rmtree(target)
-    elif args[0] == "build":
-        made = target / "debug/guildbotics"
-        made.parent.mkdir(parents=True, exist_ok=True)
-        made.write_text(
-            '#!/bin/sh\\nexport DEV_TEST_BINARY="$0"\\nexec '
-            + shlex.join([sys.executable, sys.argv[0], "guildbotics"]) + ' "$@"\\n',
-            encoding="utf-8",
-        )
-        made.chmod(0o755)
-        sys.exit(int(env.get("DEV_TEST_BUILD_EXIT", "0")))
+elif tool == "go-build":
+    record(cwd=os.getcwd())
+    made = Path(option("-o"))
+    made.parent.mkdir(parents=True, exist_ok=True)
+    made.write_text(
+        '#!/bin/sh\\nexport DEV_TEST_BINARY="$0"\\nexec '
+        + shlex.join([sys.executable, sys.argv[0], "guildbotics"]) + ' "$@"\\n',
+        encoding="utf-8",
+    )
+    made.chmod(0o755)
+    sys.exit(int(env.get("DEV_TEST_BUILD_EXIT", "0")))
 elif tool == "guildbotics":
     record()
     if args[:2] == ["server", "start"]:
@@ -152,30 +132,22 @@ class Launcher:
         self.repo = root / "checkout with spaces"
         (self.repo / "scripts").mkdir(parents=True)
         shutil.copy(ROOT / "scripts/dev.sh", self.repo / "scripts/dev.sh")
-        wrapper = self.repo / "docker/agent-environment/cargo-wrapper.sh"
-        wrapper.parent.mkdir(parents=True)
-        shutil.copy(ROOT / "docker/agent-environment/cargo-wrapper.sh", wrapper)
-        hook = self.repo / ".cargo/before-cargo.sh"
-        hook.parent.mkdir()
-        shutil.copy(ROOT / ".cargo/before-cargo.sh", hook)
-        (self.repo / "Cargo.toml").write_text(WORKSPACE_MANIFEST, "utf-8")
-        crate = self.repo / "crates/guildbotics"
-        crate.mkdir(parents=True)
-        (crate / "Cargo.toml").write_text('[package]\nname = "guildbotics"\n', "utf-8")
         lock = self.repo / "package-lock.json"
         lock.write_text("{}", encoding="utf-8")
         os.utime(lock, (1000, 1000))
         self.script = self.repo / "scripts/dev.sh"
-        self.target = self.repo / "target"
+        self.binary = self.repo / "target/go/guildbotics"
         self.home = root / "home"
         self.data = root / "data with spaces"
         tools = root / "tools"
         tools.mkdir()
         helper = root / "helper.py"
         helper.write_text(HELPER, encoding="utf-8")
-        # tmutil: macOS, where the wrapper excludes a target it creates from backups.
-        for tool in ["npm", "cargo", "rustc", "other-cargo", "tmutil"]:
-            path = tools / tool
+        for tool, path in [
+            ("npm", tools / "npm"),
+            ("go", tools / "go"),
+            ("go-build", self.repo / "scripts/go-build.sh"),
+        ]:
             path.write_text(
                 "#!/bin/sh\nexec "
                 + shlex.join([sys.executable, str(helper), tool])
@@ -183,19 +155,17 @@ class Launcher:
                 encoding="utf-8",
             )
             path.chmod(0o755)
-        self.other_cargo = tools / "other-cargo"
         self.log = root / "events.jsonl"
         env = {
             key: value
             for key, value in os.environ.items()
-            if key not in ("REAL_CARGO", "GUILDBOTICS_SERVER_PORT", "GUILDBOTICS_LOG")
+            if key not in ("GUILDBOTICS_SERVER_PORT", "GUILDBOTICS_LOG")
         }
         self.env = {
             **env,
             "HOME": str(self.home),
             "PATH": str(tools) + os.pathsep + os.environ["PATH"],
             "DEV_TEST_EVENTS": str(self.log),
-            "DEV_TEST_RUSTC": RUSTC,
             "GUILDBOTICS_RUNNER_TOKEN": "test-unrelated-credential",
             "GUILDBOTICS_RUNNER_URL": "http://example.invalid/unrelated",
             "GUILDBOTICS_IDENTITY_ROOT": str(root / "production identities"),
@@ -308,20 +278,20 @@ def launcher(tmp_path: Path) -> Iterator[Launcher]:
     launcher.stop()
 
 
-def test_the_launcher_runs_a_debug_build_of_the_server_in_the_workspace_target(
+def test_the_launcher_runs_the_hub_build_of_the_server_from_the_checkout(
     launcher: Launcher,
 ) -> None:
     launcher.finish(launcher.start("--no-open"))
 
-    [build] = [e for e in launcher.events("cargo") if e["args"][0] == "build"]
+    [build] = launcher.events("go-build")
     assert build["args"] == [
-        "build",
-        "--manifest-path",
-        str(launcher.repo / "crates/guildbotics/Cargo.toml"),
-        "--target-dir",
-        str(launcher.target),
+        "--embed-runtime",
+        "-o",
+        str(launcher.binary),
+        "./go/cmd/guildbotics",
     ]
-    assert launcher.server()["binary"] == str(launcher.target / "debug/guildbotics")
+    assert build["cwd"] == str(launcher.repo)
+    assert launcher.server()["binary"] == str(launcher.binary)
 
 
 def test_the_launcher_becomes_the_server_and_leaves_no_child_to_reap(
@@ -339,33 +309,6 @@ def test_the_launcher_becomes_the_server_and_leaves_no_child_to_reap(
     states = [line.split()[1] for line in children if line.split()[0] == str(proc.pid)]
     assert not any(state.startswith("Z") for state in states), states
     launcher.finish(run)
-
-
-def test_a_target_built_under_other_conditions_is_cleaned_before_the_build(
-    launcher: Launcher,
-) -> None:
-    (launcher.target / "debug").mkdir(parents=True)
-    (launcher.target / "debug/stale").touch()
-
-    launcher.finish(launcher.start("--no-open"))
-    launcher.finish(launcher.start("--no-open"))
-
-    assert [
-        (e["args"][0], e["stale"])
-        for e in launcher.events("cargo")
-        if e["args"][0] != "metadata"
-    ] == [("clean", True), ("build", False), ("build", False)]
-    assert (
-        (launcher.target / ".build-conditions-v2").read_text("utf-8").startswith(RUSTC)
-    )
-
-
-def test_the_image_cargo_named_by_real_cargo_builds(launcher: Launcher) -> None:
-    launcher.finish(launcher.start("--no-open", REAL_CARGO=str(launcher.other_cargo)))
-
-    assert {e["tool"] for e in launcher.events() if e["tool"].endswith("cargo")} == {
-        "other-cargo"
-    }
 
 
 def test_a_failed_build_ends_the_launcher_with_its_status(launcher: Launcher) -> None:

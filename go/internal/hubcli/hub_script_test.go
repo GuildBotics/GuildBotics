@@ -92,7 +92,10 @@ func TestHubScriptInstallsOneSignedLaunchAgent(t *testing.T) {
 		"<key>StandardOutPath</key><string>"+log+"</string>",
 		"<key>StandardErrorPath</key><string>"+log+"</string>")
 	calls := h.read("calls")
+	// The Hub build embeds the microVM runtime and is named by its commit.
 	requireHubOrder(t, calls, "security|find-identity|-v|-p|codesigning", "npm|ci",
+		"go|build|-buildvcs=false|-tags|embed_runtime|-ldflags|-s -w -X guildbotics/go/internal/base.buildVersion=0.1.0+"+h.git("rev-parse", "HEAD")+" ",
+		"|-o|"+h.buildFile(h.git("rev-parse", "HEAD"))+"/guildbotics-bin.new|./go/cmd/guildbotics\n",
 		"codesign|--force|-s|"+fakeSigningIdentity+"|-i|local.guildbotics|",
 		"launchctl|enable|gui/1234/local.guildbotics", "launchctl|bootstrap|gui/1234|")
 	if strings.Count(calls, "launchctl|bootstrap|") != 1 {
@@ -105,11 +108,6 @@ func TestHubScriptInstallsOneSignedLaunchAgent(t *testing.T) {
 	info, err := os.Lstat(h.buildFile("current"))
 	if err != nil || !info.Mode().IsRegular() {
 		t.Fatalf("current is not a signed copy: %v", err)
-	}
-	source := h.buildFile(h.git("rev-parse", "HEAD"))
-	build, err := os.Stat(filepath.Join(source, "build-id"))
-	if err != nil || !build.ModTime().After(time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)) {
-		t.Fatalf("build source kept the archived timestamp: %v", err)
 	}
 	if got := readHubFixture(t, filepath.Join(h.state, "signing-identity")); got != fakeSigningIdentity+"\n" {
 		t.Errorf("recorded signing identity %q", got)
@@ -149,7 +147,7 @@ func TestHubScriptRejectsInstallBeforeBuilding(t *testing.T) {
 			if tc.message != "" {
 				requireHubText(t, out, tc.message)
 			}
-			if calls := h.read("calls"); strings.Contains(calls, "cargo|") || strings.Contains(calls, "npm|") || strings.Contains(calls, "launchctl|") {
+			if calls := h.read("calls"); strings.Contains("\n"+calls, "\ngo|") || strings.Contains(calls, "npm|") || strings.Contains(calls, "launchctl|") {
 				t.Fatalf("invalid install reached build or launchd:\n%s", calls)
 			}
 			requireHubFile(t, h.plist(), false)
@@ -705,8 +703,6 @@ func TestHubScriptAutoAgentKeepsTheHubRunning(t *testing.T) {
 	if err := os.Remove(lock); err != nil {
 		t.Fatal(err)
 	}
-	toolchain := readHubFixture(t, "../../../rust-toolchain.toml")
-	writeFixture(t, filepath.Join(h.repo, "rust-toolchain.toml"), toolchain, 0o600)
 	h.write("auto-loaded", "")
 	h.operation("auto-install", true)
 	agent := filepath.Join(filepath.Dir(h.plist()), "local.guildbotics.update.plist")
@@ -971,7 +967,7 @@ func TestHubScriptRecordsExternalStorageAndClearsScratchBeforeUnlock(t *testing.
 	requireHubText(t, old, filepath.Join(held, "builds")+"/")
 	requireHubText(t, readHubFixture(t, h.plist()),
 		"<key>GUILDBOTICS_HUB_STORAGE</key><string>"+storage+"</string>")
-	requireHubFile(t, filepath.Join(held, "target", "release", "guildbotics"), true)
+	requireHubFile(t, filepath.Join(held, "go", "build"), true)
 	for _, tool := range []string{"tar", "rm"} {
 		if err := os.Symlink("stub", filepath.Join(h.root, "tools", tool)); err != nil {
 			t.Fatal(err)
@@ -986,7 +982,7 @@ func TestHubScriptRecordsExternalStorageAndClearsScratchBeforeUnlock(t *testing.
 		t.Fatalf("external backups: %v, %v", entries, err)
 	}
 	scratch := filepath.Join(held, "update-files")
-	requireHubText(t, h.read("calls"), "tar|-xmf|"+filepath.Join(scratch, "source.tar")+"|-C|")
+	requireHubText(t, h.read("calls"), "tar|-xf|"+filepath.Join(scratch, "source.tar")+"|-C|")
 	for _, step := range []string{"restore", "upgrade"} {
 		actions := h.read("actions")
 		found := false
@@ -999,7 +995,7 @@ func TestHubScriptRecordsExternalStorageAndClearsScratchBeforeUnlock(t *testing.
 		}
 	}
 	requireHubFile(t, scratch, false)
-	for _, name := range []string{"target", "backups", "update-files"} {
+	for _, name := range []string{"go", "backups", "update-files"} {
 		requireHubFile(t, filepath.Join(h.state, name), false)
 	}
 	h.operation("restart", true)
@@ -1028,7 +1024,7 @@ func TestHubScriptCopyUsesSeparateLaunchAgentAndStorage(t *testing.T) {
 	requireHubOrder(t, h.read("calls"),
 		"codesign|--force|-s|"+fakeSigningIdentity+"|-i|local.guildbotics|",
 		"launchctl|enable|gui/1234/local.guildbotics.copy", "launchctl|bootstrap|gui/1234|")
-	requireHubFile(t, filepath.Join(storage, "Hub-copy", "target", "release", "guildbotics"), true)
+	requireHubFile(t, filepath.Join(storage, "Hub-copy", "go", "build"), true)
 	requireHubFile(t, filepath.Join(storage, "Hub"), false)
 	requireHubFile(t, h.plist(), false)
 
@@ -1063,7 +1059,6 @@ func TestHubScriptCopyUsesSeparateLaunchAgentAndStorage(t *testing.T) {
 		t.Fatalf("copy build guidance used settings %q, want %q", got, wantSettings)
 	}
 
-	writeFixture(t, filepath.Join(h.repo, "rust-toolchain.toml"), readHubFixture(t, "../../../rust-toolchain.toml"), 0o600)
 	h.operationWith(copyEnv, "auto-install", true)
 	calls += h.read("calls")
 	agents := filepath.Dir(h.plist())
@@ -1314,7 +1309,7 @@ func TestHubScriptRejectsUnavailableOrOverlappingStorage(t *testing.T) {
 		}
 		out := h.operationWith(env.With("GUILDBOTICS_HUB_STORAGE", tc.path), "install", false)
 		requireHubText(t, out, tc.message)
-		if strings.Contains(h.read("calls"), "cargo|") {
+		if strings.Contains("\n"+h.read("calls"), "\ngo|") {
 			t.Fatal("invalid storage reached the build")
 		}
 		requireHubFile(t, filepath.Join(h.state, "operation"), false)

@@ -44,9 +44,9 @@ func TestAStartingHubCollectsItsLeftoversOnceTheCodeHostIsAttached(t *testing.T)
 	attach := make(chan struct{})
 	embedded := Branvil(codeHost, branviltest.GitPath(t), &branvil.MemoryVault{}, nil)
 	opts.CodeHost = &CodeHost{HookPaths: embedded.HookPaths,
-		Prepare: func(ctx context.Context, credentials *auth.Auth, data string, runs *MemberRuns) (Embedded, error) {
+		Prepare: func(ctx context.Context, credentials *auth.Auth, data string, runs *MemberRuns, roster Roster) (Embedded, error) {
 			<-attach
-			return embedded.Prepare(ctx, credentials, data, runs)
+			return embedded.Prepare(ctx, credentials, data, runs, roster)
 		}}
 	s, err := Start(opts)
 	if err != nil {

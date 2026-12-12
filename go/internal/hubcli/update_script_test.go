@@ -43,6 +43,7 @@ func newScriptHub(t *testing.T) scriptHub {
 	}
 	for _, copy := range []struct{ source, target string }{
 		{"../../../scripts/hub-server.sh", filepath.Join(repo, "scripts", "hub-server.sh")},
+		{"../../../scripts/go-build.sh", filepath.Join(repo, "scripts", "go-build.sh")},
 		{"../../../tests/fixtures/hub-tools.sh", filepath.Join(tools, "stub")},
 	} {
 		raw, err := os.ReadFile(copy.source)
@@ -51,7 +52,7 @@ func newScriptHub(t *testing.T) scriptHub {
 		}
 		writeFixture(t, copy.target, string(raw), 0o700)
 	}
-	for _, tool := range strings.Fields("uname id launchctl npm node cargo plutil security codesign rustc sleep") {
+	for _, tool := range strings.Fields("uname id launchctl npm node go plutil security codesign sleep") {
 		if err := os.Symlink("stub", filepath.Join(tools, tool)); err != nil {
 			t.Fatal(err)
 		}
@@ -72,6 +73,12 @@ func newScriptHub(t *testing.T) scriptHub {
 	h.write("os", "Darwin\n")
 	h.write("identities", "  1) 0123ABCD \"Apple Development: Fixture (TEAM)\"\n     1 valid identities found\n")
 	writeFixture(t, filepath.Join(repo, "hub-update.json"), `{"manual_update_version":0,"instructions":null}`, 0o600)
+	// A commit's archive names it in .build-commit, which the build reads.
+	writeFixture(t, filepath.Join(repo, ".gitattributes"), ".build-commit export-subst\n", 0o600)
+	writeFixture(t, filepath.Join(repo, ".build-commit"), "$Format:%H$\n", 0o600)
+	// The microVM runtime the Hub build embeds.
+	writeFixture(t, filepath.Join(home, ".microsandbox", "bin", "msb"), "msb\n", 0o700)
+	writeFixture(t, filepath.Join(home, ".microsandbox", "lib", "libkrunfw.5.dylib"), "libkrunfw\n", 0o600)
 	h.git("init", "-q", "-b", "main")
 	h.commit("old", 10)
 	return h
@@ -102,9 +109,6 @@ func (h scriptHub) commit(name string, schema int) string {
 	h.t.Helper()
 	writeFixture(h.t, filepath.Join(h.repo, schemaSource), "const SchemaVersion = "+strconv.Itoa(schema)+"\n", 0o600)
 	writeFixture(h.t, filepath.Join(h.repo, "build-id"), name+"\n", 0o600)
-	// The deployed shell script still builds Rust until the cutover.
-	writeFixture(h.t, filepath.Join(h.repo, "crates", "branvil", "src", "store.rs"),
-		fmt.Sprintf("pub const SCHEMA_VERSION: u64 = %d;\n", schema), 0o600)
 	h.git("add", ".")
 	h.git("commit", "-qm", name)
 	return h.git("rev-parse", "HEAD")

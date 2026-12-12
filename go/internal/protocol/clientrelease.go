@@ -11,11 +11,10 @@ import (
 // executable's name.
 type ClientTarget struct{ Triple, Artifact, Binary string }
 
-// ClientTargets are the client builds a Hub publishes together. The
-// artifacts keep the go- prefix until the switch (#652).
+// ClientTargets are the client builds a Hub publishes together.
 var ClientTargets = [2]ClientTarget{
-	{"x86_64-pc-windows-gnu", "go-client-windows", "guildbotics.exe"},
-	{"x86_64-unknown-linux-gnu", "go-client-linux", "guildbotics"},
+	{"x86_64-pc-windows-gnu", "client-windows", "guildbotics.exe"},
+	{"x86_64-unknown-linux-gnu", "client-linux", "guildbotics"},
 }
 
 // ClientDigest is the lowercase hex SHA-256 a release names its binary by.
