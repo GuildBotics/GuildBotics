@@ -37,12 +37,9 @@ def test_cli_tests_that_fill_tmp_share_two_nextest_slots() -> None:
     } <= set(override["filter"].split())
 
 
-def test_the_blackbox_ci_selects_every_ordinary_journey() -> None:
-    job = next(
-        j
-        for j in _load(".guildbotics-ci.toml")["jobs"]
-        if j["name"] == "rust-cli-blackbox"
-    )
+@pytest.mark.parametrize("name", ["rust-cli-blackbox", "go-cli-blackbox"])
+def test_the_blackbox_ci_selects_every_ordinary_journey(name: str) -> None:
+    job = next(j for j in _load(".guildbotics-ci.toml")["jobs"] if j["name"] == name)
     selected = {word for command in job["commands"] for word in shlex.split(command)}
     # These journeys require an attending owner or an offline production copy.
     optional = {"test_run.py"}
@@ -51,6 +48,7 @@ def test_the_blackbox_ci_selects_every_ordinary_journey() -> None:
         for path in (ROOT / "tests/blackbox").glob("test_*.py")
         if path.name not in optional
     }
+    expected.add("tests/integration/test_worktree_transfer.py")
     assert expected <= selected, (
         f"Blackbox journeys missing from CI: {expected - selected}"
     )

@@ -29,6 +29,7 @@ test("creates, edits and saves a shared command, and says why it cannot run here
 }) => {
   const ctx = readStackContext("configured");
 
+  await page.clock.install();
   const stream = page.waitForResponse(
     (response) => new URL(response.url()).pathname === "/api/v1/events" && response.ok(),
   );
@@ -128,6 +129,8 @@ test("creates, edits and saves a shared command, and says why it cannot run here
   const otherTrace = (await other.json()).context.trace_id;
   expect(otherTrace).toBeTruthy();
   expect(otherTrace).not.toBe(selectedTrace);
+  // Let the debounced editor selection persist even on a fast backend.
+  await page.clock.fastForward(1_000);
   await page.reload();
   await expect(
     page.locator(".command-run-meta").getByText("Failed", { exact: true }),

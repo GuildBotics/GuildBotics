@@ -26,7 +26,7 @@ func (h heldImages) HeldImageDigest(_ context.Context, reference, _, _ string) (
 }
 
 // unavailable is a runtime that cannot run on the device.
-var unavailable = &vm.Failure{Key: runtimeKeys + "not_placed", Params: []string{"home", "/msb"}, Cause: errors.New("not a directory"), Runtime: true}
+var unavailable = &vm.Failure{Key: runtimeKeys + "not_placed", Params: []string{"home", "/msb"}, Cause: errors.New("not a directory")}
 
 // deviceMachine is a runtime holding no image, or one failing with health.
 func deviceMachine(health error) Machine {

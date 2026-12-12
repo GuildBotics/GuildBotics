@@ -57,7 +57,10 @@ HELPERS = {
 }
 
 
-@pytest.fixture(scope="module", params=sorted(HELPERS))
+HOST = os.getenv("GUILDBOTICS_WORKTREE_HOST")
+
+
+@pytest.fixture(scope="module", params=[HOST] if HOST else sorted(HELPERS))
 def helpers(request):
     def helper(role):
         path, build = HELPERS[request.param][role]

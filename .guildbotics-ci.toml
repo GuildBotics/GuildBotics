@@ -275,23 +275,17 @@ post_merge = true
 # 1024 MiB of command headroom, this requires an 8224 MiB VM, so only the
 # Linux runner uses RAM. The black-box tests already peak near 6 GiB on disk.
 ram_workspace = { paths = ["target"], max_mib = 7200 }
-paths = ["crates/**", "guildbotics/**", "skills/guildbotics/**", "tests/blackbox/**", "tests/integration/**", "tests/conftest.py", "pyproject.toml", "uv.lock", "Cargo.toml", "Cargo.lock", "rust-toolchain*", ".cargo/**",
-  # The Go worktree helpers and the packages they build from (go list -deps).
-  "go/cmd/worktree-*/**", "go/internal/base/**", "go/internal/vm/**", "go/internal/wire/**", "go/internal/environment/**",
-  "go.mod", "go.sum", "assets.go"]
+paths = ["crates/**", "guildbotics/**", "skills/guildbotics/**", "tests/blackbox/**", "tests/integration/**", "tests/conftest.py", "pyproject.toml", "uv.lock", "Cargo.toml", "Cargo.lock", "rust-toolchain*", ".cargo/**"]
 image = "guildbotics/agent-environment:dev"
 commands = ['''
 set -eu
 export UV_CACHE_DIR=/work/.ci/uv UV_LOCKED=1 CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER= CARGO_INCREMENTAL=0
-export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
 uv sync --extra test
 find crates -exec touch -c {} +
 python3 .cargo/ci-cache.py run cargo build --locked -p gb-server --example browser-test-server
 python3 .cargo/ci-cache.py run cargo build --locked -p gb-environment --example worktree-transfer
 python3 .cargo/ci-cache.py run cargo build --locked -p gb-base --example worktree-list
-# The same roles built from Go: test_worktree_transfer.py runs both.
-go build -o target/go/worktree-transfer ./go/cmd/worktree-transfer
-go build -o target/go/worktree-list ./go/cmd/worktree-list
+export GUILDBOTICS_WORKTREE_HOST=rust
 python3 .cargo/ci-cache.py run cargo build --locked -p guildbotics
 export GUILDBOTICS_BLACKBOX_CLI="$PWD/target/debug/guildbotics"
 export GUILDBOTICS_BLACKBOX_MEMBER_CLI="$PWD/target/debug/examples/browser-test-server"
@@ -302,7 +296,7 @@ python3 .cargo/ci-cache.py prune
 ''']
 artifacts = [{ name = "test-results", paths = [".ci/blackbox-junit.xml"] }]
 timeout_secs = 1800
-cache = { paths = [".ci/cargo-home/registry", "target", ".ci/uv", ".ci/go"], key_files = ["Cargo.lock", "uv.lock", "go.sum"] }
+cache = { paths = [".ci/cargo-home/registry", "target", ".ci/uv"], key_files = ["Cargo.lock", "uv.lock"] }
 
 # Duplicated Rust code, by the same jscpd as desktop's `npm run duplicates`.
 [[jobs]]
@@ -361,7 +355,7 @@ cache = { paths = [".ci/go"], key_files = ["go.sum"] }
 name = "go-test"
 required = true
 paths = [
-  "go/**", "go.mod", "go.sum", "assets.go", "tests/blackbox/**",
+  "go/**", "go.mod", "go.sum", "assets.go", "records/golden/api-routes.json",
   "scripts/go-build.sh", "pyproject.toml", "uv.lock",
   "scripts/hub-server.sh", "tests/fixtures/hub-tools.sh", "rust-toolchain.toml",
   # assets.go embeds them.
@@ -377,17 +371,36 @@ commands = ['''
 set -eu
 export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
 go test -race -count=1 ./go/... .
+''']
+timeout_secs = 1800
+cache = { paths = [".ci/go"], key_files = ["go.sum"] }
+
+[[jobs]]
+name = "go-cli-blackbox"
+artifacts = [{ name = "test-results", paths = [".ci/blackbox-junit.xml"] }]
+required = true
+paths = [
+  "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh",
+  "guildbotics/**", "skills/guildbotics/**", "hub-update.json",
+  "crates/gb-member/src/baseline-policy.txt", "crates/gb-server/src/client/*.ps1",
+  "crates/gb-environment/src/language_aliases.json",
+  "tests/blackbox/**", "tests/integration/**", "tests/conftest.py", "pyproject.toml", "uv.lock",
+]
+image = "guildbotics/agent-environment:dev"
+commands = ['''
+set -eu
+export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
 export UV_CACHE_DIR=/work/.ci/uv UV_LOCKED=1 CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER=
 uv sync --extra test
-build="$(mktemp -d)"
-trap 'rm -rf "$build"' EXIT
-scripts/go-build.sh -o "$build/browser-test-server" ./go/cmd/browser-test-server
-scripts/go-build.sh -o "$build/guildbotics" ./go/cmd/guildbotics
-export GUILDBOTICS_BLACKBOX_GO_MEMBER=1
-export GUILDBOTICS_BLACKBOX_SERVER="$build/browser-test-server"
-export GUILDBOTICS_BLACKBOX_MEMBER_CLI="$build/browser-test-server"
-export GUILDBOTICS_BLACKBOX_CLI="$build/guildbotics"
-uv run --no-sync python -m pytest --noconftest -p tests.blackbox.conftest tests/blackbox/test_member.py tests/blackbox/test_current_git.py tests/blackbox/test_code_host.py tests/blackbox/test_harness.py::test_product_member_cli_accepts_server_from_the_same_commit tests/blackbox/test_harness.py::test_server_round_trips_secrets_in_its_isolated_vault
+scripts/go-build.sh -o target/go/browser-test-server ./go/cmd/browser-test-server
+scripts/go-build.sh -o target/go/guildbotics ./go/cmd/guildbotics
+go build -o target/go/worktree-transfer ./go/cmd/worktree-transfer
+go build -o target/go/worktree-list ./go/cmd/worktree-list
+export GUILDBOTICS_WORKTREE_HOST=go
+export GUILDBOTICS_BLACKBOX_SERVER="$PWD/target/go/browser-test-server"
+export GUILDBOTICS_BLACKBOX_MEMBER_CLI="$GUILDBOTICS_BLACKBOX_SERVER"
+export GUILDBOTICS_BLACKBOX_CLI="$PWD/target/go/guildbotics"
+uv run --no-sync python -m pytest -rP --junitxml=.ci/blackbox-junit.xml -o junit_logging=system-err tests/blackbox/test_member.py tests/blackbox/test_code_host.py tests/blackbox/test_current_git.py tests/blackbox/test_config_service.py tests/blackbox/test_harness.py tests/blackbox/test_golden.py tests/integration/test_worktree_transfer.py
 ''']
 timeout_secs = 1800
 cache = { paths = [".ci/go", ".ci/uv"], key_files = ["go.sum", "uv.lock"] }

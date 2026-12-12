@@ -1,7 +1,6 @@
 """Embedded Branvil setup and human/CI controls outside the member interface."""
 
 import base64
-import os
 import time
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -50,21 +49,18 @@ class BranvilProvider:
                 and time.monotonic() < deadline
             ), ready.text
             time.sleep(0.05)
-        if os.environ.get("GUILDBOTICS_BLACKBOX_GO_MEMBER"):
-            control(action="bind_workspace", name="acme")
-        else:
-            # As the setup screen does: creating the project binds this workspace
-            # to the code host's workspace the header names.
-            created = stack.api.post(
-                "config/init",
-                json={
-                    "config_dir": stack.config_dir,
-                    "language": "en",
-                    "services": self.services,
-                },
-                headers={"X-GuildBotics-Workspace": "acme"},
-            )
-            assert created.is_success, (created.status_code, created.text)
+        # As the setup screen does: creating the project binds this workspace
+        # to the code host's workspace the header names.
+        created = stack.api.post(
+            "config/init",
+            json={
+                "config_dir": stack.config_dir,
+                "language": "en",
+                "services": self.services,
+            },
+            headers={"X-GuildBotics-Workspace": "acme"},
+        )
+        assert created.is_success, (created.status_code, created.text)
         repo = self.post("repos", {"path": self.repository})
         self.clone_url = repo["clone_url"]
         owner = self.api.get("me").json()["name"]

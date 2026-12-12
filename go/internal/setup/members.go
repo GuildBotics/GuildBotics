@@ -174,14 +174,22 @@ func (s Setup) ListMembers() ([]map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		profile, participation := lenientMapping(identity), lenientMapping(member)
-		rows = append(rows, map[string]any{"person_id": id, "name": textAt(profile, "name", ""), "person_type": textAt(profile, "person_type", ""), "is_active": participation["is_active"] == true, "roles": memberRoles(participation), "identity": identity != nil})
+		profile := lenientMapping(identity)
+		participation, roles := memberParticipation(member)
+		rows = append(rows, map[string]any{"person_id": id, "name": textAt(profile, "name", ""), "person_type": textAt(profile, "person_type", ""), "is_active": participation["is_active"] == true, "roles": roles, "identity": identity != nil})
 	}
 	return rows, nil
 }
 
-func memberRoles(participation map[string]any) []string {
-	return slices.Sorted(maps.Keys(mappingValue(mappingValue(participation["profile"])["roles"])))
+// Read role names before converting the ordered YAML to plain maps.
+func memberParticipation(member *config.Snapshot) (map[string]any, []string) {
+	if member == nil {
+		return nil, nil
+	}
+	doc, _ := config.ParseMapping(member.Content)
+	profile, _ := doc.Values["profile"].(config.Mapping)
+	roles, _ := profile.Values["roles"].(config.Mapping)
+	return doc.Plain(), roles.Keys
 }
 
 func (s Setup) ReadMember(id string) (map[string]any, error) {
@@ -200,7 +208,8 @@ func (s Setup) ReadMember(id string) (map[string]any, error) {
 	if member == nil && identity == nil {
 		return nil, personNotFound()
 	}
-	profile, participation := lenientMapping(identity), lenientMapping(member)
+	profile := lenientMapping(identity)
+	participation, roles := memberParticipation(member)
 	account := mappingValue(profile["account_info"])
 	credentials, err := s.MemberSecrets(id)
 	if err != nil {
@@ -245,7 +254,7 @@ func (s Setup) ReadMember(id string) (map[string]any, error) {
 	}
 	return map[string]any{
 		"person_id": id, "person_name": textAt(profile, "name", ""), "person_type": textAt(profile, "person_type", ""),
-		"is_active": participation["is_active"] == true, "git_email": textAt(account, "git_email", ""), "roles": memberRoles(participation),
+		"is_active": participation["is_active"] == true, "git_email": textAt(account, "git_email", ""), "roles": roles,
 		"speaking_style": textAt(profile, "speaking_style", ""), "relationships": textAt(profile, "relationships", ""),
 		"character":     mappingValue(mappingValue(profile["profile"])["character"]),
 		"accounts":      map[string]any{"slack": map[string]any{"user_id": textAt(account, "slack_user_id", ""), "has_bot_token": credentials[SlackBotToken] != "", "has_app_token": credentials[SlackAppToken] != ""}},

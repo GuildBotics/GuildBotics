@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"guildbotics/go/internal/base"
@@ -219,9 +218,7 @@ func (a *API) roles(w http.ResponseWriter, r *http.Request) {
 	var rows = []map[string]any{}
 	if value, found := document.Get("roles"); found {
 		if roles, ok := value.(config.Mapping); ok {
-			keys := slices.Clone(roles.Keys)
-			slices.Sort(keys)
-			for _, key := range keys {
+			for _, key := range roles.Keys {
 				role, ok := roles.Values[key].(config.Mapping)
 				if ok {
 					rows = append(rows, map[string]any{"role_id": key, "summary": setupText(role.Values["summary"]), "description": setupText(role.Values["description"])})

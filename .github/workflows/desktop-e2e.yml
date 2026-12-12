@@ -45,7 +45,7 @@ jobs:
             paths=$(git diff --name-only HEAD^1 HEAD)
             while IFS= read -r path; do
               case "$path" in
-                .github/workflows/desktop-e2e.yml | desktop/* | package.json | package-lock.json | guildbotics/* | pyproject.toml | uv.lock | crates/* | Cargo.toml | Cargo.lock | rust-toolchain.toml | .cargo/*)
+                .github/workflows/desktop-e2e.yml | desktop/* | package.json | package-lock.json | guildbotics/* | pyproject.toml | uv.lock | crates/* | go/* | go.mod | go.sum | assets.go | scripts/go-build.sh | skills/guildbotics/SKILL.md | hub-update.json)
                   required=true
                   ;;
               esac
@@ -98,15 +98,9 @@ jobs:
           ref: ${{ steps.revision.outputs.ref }}
           fetch-depth: 0
 
-      - name: Setup Rust toolchain
-        run: rustup show
-
-      # The Rust server's microVM runtime links libcap-ng on Linux, even
-      # when the journeys do not boot a microVM.
-      - name: Install Rust native dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libcap-ng-dev
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
 
       # Each matrix revision supplies its own dependency tree, including
       # revisions before the screens became workspaces.

@@ -3,7 +3,6 @@ package vm
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -44,7 +43,7 @@ func missingImage(ctx context.Context, c *vmtest.Checks, home, root string) {
 		Dir: dir, Image: missing, MemoryMiB: 512, CPUs: 1, Log: discard(),
 		Name: func(string) string { return "unused" }, Output: func(string) {},
 	})
-	name, _ := key(err)
+	name, _ := commandKey(err)
 	c.Expect(name == "build_start_failed" && strings.Contains(err.Error(), missing), "%v", err)
 }
 
@@ -53,11 +52,11 @@ func TestASnapshotBuildCanReportAMissingLocalImageOnAWorker(t *testing.T) {
 	vmtest.InRole(t, "missing-image")
 }
 
-// key is the locale key of err, which a person reads, and its home.
-func key(err error) (string, string) {
+// commandKey returns the locale key and home only for command failures.
+func commandKey(err error) (string, string) {
 	failure, ok := errors.AsType[*Failure](err)
-	if !ok {
-		return fmt.Sprint(err), ""
+	if !ok || failure.Runtime {
+		return "", ""
 	}
 	home := ""
 	if i := slices.Index(failure.Params, "home"); i >= 0 {
@@ -67,8 +66,12 @@ func key(err error) (string, string) {
 }
 
 func doctor(ctx context.Context, c *vmtest.Checks, home, _ string) {
-	_, err := Open(ctx, home, fstest.MapFS{})
-	name, at := key(err)
+	c.Expect(os.Setenv("PATH", home) == nil, "isolating PATH")
+	_, err := Open(ctx, home, nil)
+	name, _ := commandKey(err)
+	c.Expect(name == "not_installed", "no runtime: %v", err)
+	_, err = Open(ctx, home, fstest.MapFS{})
+	name, at := commandKey(err)
 	c.Expect(name == "not_placed" && at == home, "a missing vmtest.Bundle: %v", err)
 	_, err = Open(ctx, home, vmtest.Bundle)
 	c.Expect(err == nil, "placing: %v", err)
@@ -90,7 +93,7 @@ func notADirectory(ctx context.Context, c *vmtest.Checks, _, root string) {
 	home := filepath.Join(root, "not-a-directory")
 	c.Expect(os.WriteFile(home, []byte("file"), 0o600) == nil, "no file")
 	_, err := Open(ctx, home, vmtest.Bundle)
-	name, at := key(err)
+	name, at := commandKey(err)
 	c.Expect(name == "not_placed" && at == home, "a file as the home: %v", err)
 }
 

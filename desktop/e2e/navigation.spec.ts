@@ -366,6 +366,7 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
     url: `${base}/pulls/16`,
     label: "!16",
     title: "Show active work and assigned tickets",
+    head_sha: "a".repeat(40),
     state: "open",
     updated_at: started,
     number: 16,
@@ -539,7 +540,7 @@ touchTest("keeps member rows compact and opens details", async ({ page }) => {
     return route.fulfill({ json: { items, next_cursor: null } });
   });
   await page.route("**/api/v1/repos/*/pulls/16/checks", (route) =>
-    route.fulfill({ json: { checks: [] } }),
+    route.fulfill({ json: { head_sha: change.head_sha, checks: [] } }),
   );
   await page.goto("/workspaces/acme/members");
   const table = page.getByRole("table", { name: "Member status" });

@@ -42,7 +42,7 @@ READS = (
 )
 # Describe the server process or its machine, not the workspace's files.
 VOLATILE = {
-    "health": ("version", "service_instance_id", "machine_name"),
+    "health": ("version", "service_instance_id", "machine_name", "command_time"),
     "transcripts/settings": ("total_size_bytes", "index_size_bytes"),
     # The server's OS, including person-scoped configuration reads.
     "config/intelligences": ("platform",),
@@ -87,6 +87,7 @@ def _read_all(stack) -> dict:
         return response.json()
 
     reads = {path: get(path) for path in (*READS, "health")}
+    assert isinstance(reads["health"]["command_time"], int)
     for path, fields in VOLATILE.items():
         reads[path] = {k: v for k, v in reads[path].items() if k not in fields}
     for path in ("diagnostics/traces", "diagnostics/memory-events"):
@@ -192,6 +193,7 @@ def test_copy_leaves_production_behind(tmp_path, symlinks):
         for part in ("config", "local/run"):
             (state / part).mkdir(parents=True)
         (state / "local/secrets.json").write_text('{"store_id": "prod"}')
+        (state / "local/secrets.enc.json").write_text("{}")
         (state / "config/secrets.yml").write_text("keys:\n- A_TOKEN\n")
         (state / "config/link.yml").symlink_to(outside)
     workspace = roots["workspace"] / ".guildbotics"
@@ -210,7 +212,8 @@ def test_copy_leaves_production_behind(tmp_path, symlinks):
     for name in roots:
         copied = destination / name / ".guildbotics"
         assert not (copied / "local/secrets.json").exists()
-        assert (copied / "config/secrets.yml").read_text() == "keys:\n- A_TOKEN\n"
+        assert not (copied / "local/secrets.enc.json").exists()
+        assert not (copied / "config/secrets.yml").exists()
         link = copied / "config/link.yml"
         assert not link.is_symlink() and link.read_text() == "shared: true\n"
     copied = destination / "workspace/.guildbotics"

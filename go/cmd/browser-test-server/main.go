@@ -15,7 +15,6 @@ import (
 	"sync"
 
 	"guildbotics/go/internal/branvil"
-	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/hubcli"
 	"guildbotics/go/internal/server"
 )
@@ -83,7 +82,7 @@ func run() error {
 		s.Stop(false)
 	}()
 	if _, ok := os.LookupEnv("GUILDBOTICS_BLACKBOX_CONTROL"); ok {
-		go controls(app, opts.WorkspaceRoot)
+		go controls(app)
 	}
 	held, err := s.Serve()
 	held.Release()
@@ -93,7 +92,7 @@ func run() error {
 // controls are this process's own protocol on stdin, never the product
 // router's: a JSON request a line, each acknowledged on stdout, which is
 // stderr once the server listens.
-func controls(ready chan *branvil.App, root string) {
+func controls(ready chan *branvil.App) {
 	// on runs op on the code host once it is ready.
 	on := func(op func(app *branvil.App) error) error {
 		app := <-ready
@@ -118,15 +117,6 @@ func controls(ready chan *branvil.App, root string) {
 			number, _ := request["number"].(float64)
 			return on(func(app *branvil.App) error {
 				return app.FixtureMerge(context.Background(), text(request, "repo"), uint64(number), text(request, "head"), text(request, "base"))
-			})
-		},
-		"bind_workspace": func(request map[string]any) error {
-			app := <-ready
-			defer func() { ready <- app }()
-			return app.Store.Write(func(w *store.Writer) error {
-				name, _ := request["name"].(string)
-				_, err := branvil.InsertWorkspace(w, name, &root)
-				return err
 			})
 		},
 	}
