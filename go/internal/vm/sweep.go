@@ -121,16 +121,18 @@ func removeStaleDisks(ctx context.Context, store volumeStore, volumes string, no
 		if !volume.disk || !ownDisk(volume.name) || volume.created.IsZero() || now.Sub(volume.created) < staleAfter {
 			continue
 		}
-		// The disks of a microVM that runs are its own; one that ended is
-		// removed with them.
+		// Only a disk whose microVM is gone, or ended and removed with it
+		// here, is removed: one whose microVM runs, or may, is kept.
 		owner := volume.name[:strings.LastIndexByte(volume.name, '-')]
-		if status, err := store.status(ctx, owner); err == nil {
-			if !slices.Contains(endedStates, status) {
-				continue
-			}
-			if err := store.destroy(ctx, owner); err != nil && !gone(err) {
-				log.Warn("a leftover microVM could not be removed", "name", owner, "error", err)
-			}
+		status, err := store.status(ctx, owner)
+		if err == nil && slices.Contains(endedStates, status) {
+			err = store.destroy(ctx, owner)
+		} else if err == nil {
+			continue
+		}
+		if err != nil && !gone(err) {
+			log.Warn("a leftover microVM could not be read or removed", "name", owner, "error", err)
+			continue
 		}
 		if err := store.remove(ctx, volume.name); err != nil && !gone(err) {
 			log.Warn("a leftover disk could not be removed", "volume", volume.name, "error", err)
