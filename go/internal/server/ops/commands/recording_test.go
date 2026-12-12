@@ -2,7 +2,6 @@ package commands
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"log/slog"
@@ -14,10 +13,10 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/observability"
-	"guildbotics/go/internal/wire"
 )
 
 func TestHostConversationWritesAndRotatesOnlyItsBoundWork(t *testing.T) {
@@ -99,16 +98,35 @@ func TestHostConversationWritesAndRotatesOnlyItsBoundWork(t *testing.T) {
 }
 
 // A command's session admits the conversations of the AI CLI tools its
-// member's brains name, and no other tool's.
+// member's brains name, as the member's configuration resolves them, and no
+// other tool's.
 func TestACommandSessionAdmitsTheConversationsOfItsMembersAiCliTools(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
+	roots := config.CommandRoots{Config: filepath.Join(root, ".guildbotics", "config"), Templates: filepath.Join(root, "templates")}
+	identity := filepath.Join(root, "identity")
+	for name, content := range map[string]string{
+		filepath.Join(roots.Config, "team", "project.yml"):                                           "language: en\n",
+		filepath.Join(roots.Config, "team", "members", "mira", "member.yml"):                         "is_active: true\n",
+		filepath.Join(roots.Config, "intelligences", "brain_mapping.yml"):                            "default: {kind: ai_cli, cli_agent: default}\n",
+		filepath.Join(roots.Config, "intelligences", "cli_agent_mapping.yml"):                        "default: cli_agents/codex/default.yml\n",
+		filepath.Join(roots.Config, "intelligences", "cli_agents", "codex", "default.yml"):           "parameters: {}\n",
+		filepath.Join(identity, ".guildbotics", "config", "team", "members", "mira", "identity.yml"): "person_id: mira\nname: Mira\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resolved, err := config.ResolveGuest(roots, root, identity, "mira")
+	if err != nil {
+		t.Fatal(err)
+	}
 	command := environment.Command{Workspace: root, PersonID: "mira", WorkKind: "ticket", WorkIdentity: "ticket-a"}
 	started := &Started{runner: &Runner{}, setting: Setting{Workspace: root}, command: command}
-	resolved := &wire.ResolvedGuestJson{Language: "en", Brains: wire.ResolvedGuestJsonBrains{
-		"default": {Kind: wire.ResolvedBrainKindAiCli, Slot: "default", Definition: wire.ResolvedBrainDefinition{"adapter": jsontext.Value(`"codex"`)}},
-	}}
-	session, closeSession, err := started.commandSession(t.Context(), command, resolved, nil)
+	session, closeSession, err := started.commandSession(t.Context(), command, &resolved, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
