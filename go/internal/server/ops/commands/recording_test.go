@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/wire"
 )
 
 func TestHostConversationWritesAndRotatesOnlyItsBoundWork(t *testing.T) {
@@ -93,5 +95,44 @@ func TestHostConversationWritesAndRotatesOnlyItsBoundWork(t *testing.T) {
 	raw, err := os.ReadFile(files[0])
 	if err != nil || !strings.Contains(string(raw), `"version":1`) {
 		t.Fatal("missing persisted conversation version")
+	}
+}
+
+// A command's session admits the conversations of the AI CLI tools its
+// member's brains name, and no other tool's.
+func TestACommandSessionAdmitsTheConversationsOfItsMembersAiCliTools(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	command := environment.Command{Workspace: root, PersonID: "mira", WorkKind: "ticket", WorkIdentity: "ticket-a"}
+	started := &Started{runner: &Runner{}, setting: Setting{Workspace: root}, command: command}
+	resolved := &wire.ResolvedGuestJson{Language: "en", Brains: wire.ResolvedGuestJsonBrains{
+		"default": {Kind: wire.ResolvedBrainKindAiCli, Slot: "default", Definition: wire.ResolvedBrainDefinition{"adapter": jsontext.Value(`"codex"`)}},
+	}}
+	session, closeSession, err := started.commandSession(t.Context(), command, resolved, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(closeSession)
+	resolve := func(adapter string) int {
+		t.Helper()
+		body := fmt.Sprintf(`{"key":{"person_id":"mira","work_kind":"ticket","work_identity":"ticket-a","adapter":%q},"policy":"auto","model":"fixture-model"}`, adapter)
+		req, err := http.NewRequestWithContext(t.Context(), "POST", fmt.Sprintf("http://127.0.0.1:%d/host/resolve", session.Window.Port), strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+session.Window.Token)
+		req.Header.Set("Content-Type", "application/json")
+		reply, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply.Body.Close()
+		return reply.StatusCode
+	}
+	if code := resolve("codex"); code != http.StatusOK {
+		t.Fatalf("the member's tool was refused: %d", code)
+	}
+	if code := resolve("grok"); code != http.StatusForbidden {
+		t.Fatalf("another tool was admitted: %d", code)
 	}
 }
