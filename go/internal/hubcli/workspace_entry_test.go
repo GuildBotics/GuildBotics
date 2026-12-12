@@ -14,7 +14,7 @@ import (
 
 func TestWorkspaceCLISelectsAndReportsWithoutReadingBrokenGrants(t *testing.T) {
 	t.Parallel()
-	env := basetest.NewEnv(t).With("LANGUAGE", "en")
+	env := cliTestEnv(t).With("LANGUAGE", "en")
 	root, err := base.Canonicalize(env.Home)
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestWorkspaceCLISelectsAndReportsWithoutReadingBrokenGrants(t *testing.T) {
 
 func TestWorkspaceCLIRefusesGrantedLocationsAndReportsRegistryDamage(t *testing.T) {
 	t.Parallel()
-	env := basetest.NewEnv(t).With("LANGUAGE", "en")
+	env := cliTestEnv(t).With("LANGUAGE", "en")
 	root, err := base.Canonicalize(env.Home)
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func TestWorkspaceCLIRefusesGrantedLocationsAndReportsRegistryDamage(t *testing.
 
 func TestDiagnosticsCLIReadsStoppedWorkspaceAndFiltersTheTranscript(t *testing.T) {
 	t.Parallel()
-	env := basetest.NewEnv(t).With("LANGUAGE", "en", "GUILDBOTICS_WORKSPACE_ROOT", "/unselected")
+	env := cliTestEnv(t).With("LANGUAGE", "en", "GUILDBOTICS_WORKSPACE_ROOT", "/unselected")
 	root := filepath.Join(env.Home, "workspace")
 	storage := filepath.Join(root, ".guildbotics", "local", "run")
 	index := filepath.Join(storage, "diagnostics.jsonl")

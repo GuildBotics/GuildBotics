@@ -21,7 +21,7 @@ func TestRustCLIOutput(t *testing.T) {
 	for _, build := range []struct{ fixture, role string }{{"hub", "guildbotics"}, {"client", "client"}} {
 		t.Run(build.fixture, func(t *testing.T) {
 			t.Parallel()
-			env := basetest.NewEnv(t).With("LANGUAGE", "en")
+			env := cliTestEnv(t).With("LANGUAGE", "en")
 			payload, err := os.ReadFile(filepath.Join("..", "cli", "testdata", build.fixture+".json"))
 			if err != nil {
 				t.Fatal(err)
@@ -66,7 +66,7 @@ func TestRustCLIOutput(t *testing.T) {
 
 func TestRunnerHelpShowsEndpointsButHidesCredentials(t *testing.T) {
 	t.Parallel()
-	env := basetest.NewEnv(t).With("GUILDBOTICS_RUNNER_URL", "http://127.0.0.1:8932",
+	env := cliTestEnv(t).With("GUILDBOTICS_RUNNER_URL", "http://127.0.0.1:8932",
 		"GUILDBOTICS_RUNNER_TOKEN", "synthetic-token", "GUILDBOTICS_CODE_HOST_DATA_DIR", "/fixture/code")
 	cmd := basetest.Command(t, "guildbotics", env, "runner", "--help")
 	output, err := cmd.CombinedOutput()
@@ -93,7 +93,7 @@ func TestRunOptionsAndMemberGrammarMatchTheCatalog(t *testing.T) {
 	if err := json.Unmarshal(raw, &catalog); err != nil {
 		t.Fatal(err)
 	}
-	help, err := basetest.Command(t, "guildbotics", basetest.NewEnv(t), "run", "--help").Output()
+	help, err := basetest.Command(t, "guildbotics", cliTestEnv(t), "run", "--help").Output()
 	if err != nil {
 		t.Fatal(err)
 	}

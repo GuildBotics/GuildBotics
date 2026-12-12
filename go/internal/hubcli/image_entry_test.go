@@ -18,7 +18,7 @@ import (
 
 func TestEnvironmentImageCLIValidatesArchivesBeforePlacingTheRuntime(t *testing.T) {
 	t.Parallel()
-	env := basetest.NewEnv(t).With("LANGUAGE", "en")
+	env := cliTestEnv(t).With("LANGUAGE", "en")
 	root := filepath.Join(env.Home, "machine")
 	env = env.With("GUILDBOTICS_HOME", root)
 	path := filepath.Join(env.Home, "not an image.tar")
@@ -77,7 +77,7 @@ func TestEnvironmentImageCLIValidatesArchivesBeforePlacingTheRuntime(t *testing.
 
 func TestEnvironmentImageDeclareMergesDigestsAndPreservesOtherSettings(t *testing.T) {
 	t.Parallel()
-	env := basetest.NewEnv(t).With("LANGUAGE", "en")
+	env := cliTestEnv(t).With("LANGUAGE", "en")
 	workspace := filepath.Join(env.Home, "workspace")
 	declaration := filepath.Join(workspace, ".guildbotics/config/intelligences/agent_environment.yml")
 	writeFixture(t, declaration, "dns:\n  nameservers: [1.1.1.1, 8.8.8.8]\n", 0o600)

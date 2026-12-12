@@ -27,7 +27,7 @@ type scriptHub struct {
 
 func newScriptHub(t *testing.T) scriptHub {
 	t.Helper()
-	env := basetest.NewEnv(t)
+	env := cliTestEnv(t)
 	root := env.Home
 	repo := filepath.Join(root, "checkout")
 	physicalHome := filepath.Join(root, "home with spaces")

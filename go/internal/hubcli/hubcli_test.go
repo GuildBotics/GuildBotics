@@ -17,6 +17,12 @@ func TestMain(m *testing.M) {
 	})
 }
 
+// Reexecuted CLI fixtures run one command each. Avoid the race runtime's
+// fixed post-main delay in each child while keeping race reporting enabled.
+func cliTestEnv(t *testing.T) basetest.Env {
+	return basetest.NewEnv(t).With("GORACE", "atexit_sleep_ms=0")
+}
+
 func TestTheLanguageIsTheFirstGettextVariableNamingOne(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

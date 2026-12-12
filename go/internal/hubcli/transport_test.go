@@ -46,7 +46,7 @@ func writeFixture(t *testing.T, path, text string, mode os.FileMode) {
 
 func newCLIPeer(t *testing.T, handler http.HandlerFunc) cliPeer {
 	t.Helper()
-	env := basetest.NewEnv(t)
+	env := cliTestEnv(t)
 	home, err := base.Canonicalize(env.Home)
 	if err != nil {
 		t.Fatal(err)

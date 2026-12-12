@@ -20,7 +20,7 @@ import (
 
 func TestHubDataRestoresAnActualRustBackupAndMigratesOnlyCopiedRoots(t *testing.T) {
 	t.Parallel()
-	env := basetest.NewEnv(t).With("LANGUAGE", "en")
+	env := cliTestEnv(t).With("LANGUAGE", "en")
 	archive := filepath.Join(env.Home, "archive")
 	identity := filepath.Join(env.Home, "live identity")
 	workspace := filepath.Join(env.Home, "live workspace")
@@ -101,7 +101,7 @@ func TestHubDataChecksEveryRecordAndValidatesAllRootsBeforeUpgrading(t *testing.
 		{"bad.yaml", "a: [\n", "invalid data file"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			env := basetest.NewEnv(t).With("LANGUAGE", "en")
+			env := cliTestEnv(t).With("LANGUAGE", "en")
 			root := filepath.Join(env.Home, "archive")
 			oldConnection := filepath.Join(root, "0", ".guildbotics/config/connections/branvil.yml")
 			writeFixture(t, oldConnection, "service: branvil\n", 0o600)
@@ -145,7 +145,7 @@ func TestHubDataChecksEveryRecordAndValidatesAllRootsBeforeUpgrading(t *testing.
 
 func TestHubDataRefusesLinksMissingRootsAndSplitScopes(t *testing.T) {
 	t.Parallel()
-	env := basetest.NewEnv(t).With("LANGUAGE", "en")
+	env := cliTestEnv(t).With("LANGUAGE", "en")
 	root := filepath.Join(env.Home, "archive")
 	identity := filepath.Join(root, "0", ".guildbotics")
 	workspace := filepath.Join(root, "1", ".guildbotics")
