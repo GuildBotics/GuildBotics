@@ -13,7 +13,8 @@
 # --embed-runtime copies the microVM runtime the Hub embeds -- msb and
 # libkrunfw from MSB_HOME (default: ~/.microsandbox) -- into the untracked
 # go/internal/environment/host/runtime/ and builds with the embed_runtime tag.
-# Without it, a build needs neither file.
+# It first installs there the runtime the go.mod microsandbox SDK pins, unless
+# its msb reports that version. Without it, a build needs neither file.
 set -euo pipefail
 root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -58,6 +59,10 @@ if "$embed"; then
         linux) lib=libkrunfw.so.5.6.1 ;;
         *) echo "go-build.sh: the Hub runs on macOS or Linux" >&2; exit 1 ;;
     esac
+    pinned="$(cd "$root" && go list -m -f '{{.Version}}' github.com/superradcompany/microsandbox/sdk/go)"
+    if [[ "$("$home/bin/msb" --version 2>/dev/null)" != "msb ${pinned#v}" ]]; then
+        (cd "$root" && go run ./go/cmd/msb-runtime "$home")
+    fi
     runtime="$root/go/internal/environment/host/runtime"
     mkdir -p "$runtime"
     cp "$home/bin/msb" "$runtime/msb"

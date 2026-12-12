@@ -17,8 +17,17 @@ import pytest
 
 ROOT = Path(__file__).parents[2]
 FAKE_GO = """#!/bin/sh
-if [ "$1" = env ]; then echo darwin; exit 0; fi
-printf '%s\\n' "$@" > "$GO_ARGS"
+case "$1" in
+    env) echo darwin ;;
+    list) echo v1.2.3 ;;
+    # Install the runtime the SDK pins: an msb that reports 1.2.3.
+    run)
+        printf '%s\\n' "$@" > "$GO_RUN"
+        printf '#!/bin/sh\\necho msb 1.2.3\\n' > "$3/bin/msb"
+        echo installed > "$3/lib/libkrunfw.5.dylib"
+        ;;
+    *) printf '%s\\n' "$@" > "$GO_ARGS" ;;
+esac
 """
 
 
@@ -158,16 +167,20 @@ def test_a_build_links_the_version_and_the_source_tree(
     assert not (repo / "go").exists()
 
 
-def test_the_hub_build_embeds_the_runtime_of_msb_home(
-    repo: Path, tmp_path: Path
+@pytest.mark.parametrize(
+    ("reported", "embedded"), [("msb 1.2.3", "krun"), ("msb 1.2.2", "installed")]
+)
+def test_the_hub_build_embeds_the_pinned_runtime_of_msb_home(
+    repo: Path, tmp_path: Path, reported: str, embedded: str
 ) -> None:
     tools = fake_go(tmp_path)
-    args = tmp_path / "args"
+    args, run = tmp_path / "args", tmp_path / "run"
     msb_home = tmp_path / "msb"
     (msb_home / "bin").mkdir(parents=True)
     (msb_home / "lib").mkdir()
-    (msb_home / "bin/msb").write_text("msb")
-    (msb_home / "lib/libkrunfw.5.dylib").write_text("krun")
+    (msb_home / "bin/msb").write_text(f"#!/bin/sh\necho {reported}\n")
+    (msb_home / "bin/msb").chmod(0o755)
+    (msb_home / "lib/libkrunfw.5.dylib").write_text("krun\n")
     result = build(
         repo,
         "--embed-runtime",
@@ -176,12 +189,21 @@ def test_the_hub_build_embeds_the_runtime_of_msb_home(
         "./go/cmd/guildbotics",
         PATH=f"{tools}:/usr/bin:/bin",
         GO_ARGS=str(args),
+        GO_RUN=str(run),
         MSB_HOME=str(msb_home),
     )
     assert result.returncode == 0, result.stderr
+    # A runtime at another version than the pinned one is replaced first.
+    assert run.exists() == (embedded == "installed")
+    if run.exists():
+        assert run.read_text().splitlines() == [
+            "run",
+            "./go/cmd/msb-runtime",
+            str(msb_home),
+        ]
     runtime = repo / "go/internal/environment/host/runtime"
-    assert (runtime / "msb").read_text() == "msb"
-    assert (runtime / "libkrunfw").read_text() == "krun"
+    assert (runtime / "msb").read_text() == (msb_home / "bin/msb").read_text()
+    assert (runtime / "libkrunfw").read_text() == embedded + "\n"
     assert args.read_text().splitlines()[1:4] == [
         "-buildvcs=false",
         "-tags",

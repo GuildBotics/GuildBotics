@@ -20,6 +20,9 @@ case "$name" in
         case "$1" in
             # GOTOOLCHAIN=local go list -m: this Go builds go.mod.
             list) : ;;
+            # go run ./go/cmd/msb-runtime: tests/scripts/test_go_build.py
+            # covers the runtime install.
+            run) : ;;
             env) printf 'darwin\n' ;;
             build)
                 if [ -f "$FAKE_ROOT/start-during-build" ]; then touch "$FAKE_ROOT/service-running"; fi

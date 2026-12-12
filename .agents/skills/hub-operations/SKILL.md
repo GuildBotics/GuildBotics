@@ -23,7 +23,7 @@ Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.
 
 ## Install
 
-- Run `install` and `auto-install` from a plain shell (Terminal.app, no development venv): its `PATH` (Git, Go at the `go.mod` version or later, Node.js 24, npm) is recorded and used by every later build. The build embeds the microVM runtime from `~/.microsandbox`.
+- Run `install` and `auto-install` from a plain shell (Terminal.app, no development venv): its `PATH` (Git, Go at the `go.mod` version or later, Node.js 24, npm) is recorded and used by every later build. The build installs the microVM runtime the microsandbox SDK pins in `~/.microsandbox` (downloading it unless it is there) and embeds it.
 - `GUILDBOTICS_HOME`, `GUILDBOTICS_SERVER_PORT` and `GUILDBOTICS_HUB_STORAGE` are fixed in the plist at `install`. Changing them or the signing team means `auto-uninstall`, `uninstall`, reinstall.
 - `install` neither backs up nor upgrades data, so reinstall from the running build's commit: `git switch --detach "$(basename "$("$HUB/builds/current" server hub-probe --source)")"`, reinstall, check the plist with `plutil -extract EnvironmentVariables.<KEY> raw`, then back to `main` and `auto-install`.
 - First start: the owner allows Keychain access to service `GuildBotics` / account `agent-environment-credentials` ("Always Allow") and Documents access when workspaces live under `~/Documents`.
