@@ -30,9 +30,21 @@ func TestSnapshotOfAnotherDiskLayoutNeedsRebuilding(t *testing.T) {
 		}
 		status, err := ReadSnapshotStatus(workspace, name)
 		ready := (layout == "managed") == (runtime.GOOS == "darwin")
-		if err != nil || (status.State == SnapshotReady) != ready || status.NeedsBuild(time.Now()) == ready {
+		if err != nil || (status.State == SnapshotReady) != ready || status.NeedsBuild(time.Time{}) == ready {
 			t.Fatalf("%s: %+v %v", layout, status, err)
 		}
+	}
+}
+
+func TestBrokenSnapshotDescriptorReportsFailureAndAllowsRebuild(t *testing.T) {
+	t.Parallel()
+	workspace := t.TempDir()
+	path := filepath.Join(SnapshotsDir(workspace), current)
+	mkdir(t, path)
+	write(t, filepath.Join(path, "snapshot.json"), "{")
+	status := state(t, workspace, current)
+	if status.State != SnapshotFailed || status.Detail == "" || !status.NeedsBuild(time.Time{}) {
+		t.Fatalf("%+v", status)
 	}
 }
 

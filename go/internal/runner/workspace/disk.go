@@ -5,7 +5,7 @@ import (
 	"errors"
 	"os"
 
-	overlay "guildbotics/go/internal/qcow2"
+	"guildbotics/go/internal/vm"
 )
 
 // On-disk formats used by the runner's dependency cache.
@@ -58,5 +58,5 @@ const CacheBase = "cache-base.raw"
 
 // CreateWorkOverlay creates the writable layer over the adjacent cache image.
 func CreateWorkOverlay(path string, size uint64) (uint64, error) {
-	return overlay.Create(path, CacheBase, size)
+	return vm.CreateOverlay(path, CacheBase, size)
 }

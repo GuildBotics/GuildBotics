@@ -151,13 +151,15 @@ func builtSnapshot(path string) (SnapshotStatus, error) {
 	info, err := os.Lstat(path)
 	switch {
 	case err == nil && info.IsDir():
-		status.State = SnapshotReady
 		changed, err := vm.SnapshotLayoutChanged(path)
-		if err != nil {
-			return SnapshotStatus{}, unreadable(path, err)
-		}
-		if changed {
+		switch {
+		case err != nil:
+			// Keep a broken cache diagnosable and immediately rebuildable.
+			status.State, status.Detail = SnapshotFailed, err.Error()
+		case changed:
 			status.State = SnapshotStale
+		default:
+			status.State = SnapshotReady
 		}
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return SnapshotStatus{}, unreadable(dir, err)

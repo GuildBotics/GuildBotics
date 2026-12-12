@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"guildbotics/go/internal/qcow2"
-
 	msb "github.com/superradcompany/microsandbox/sdk/go"
 )
 
@@ -29,6 +27,6 @@ func cloneFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	_, err = qcow2.Create(dst, filepath.ToSlash(backing), uint64(info.Size()))
+	_, err = CreateOverlay(dst, filepath.ToSlash(backing), uint64(info.Size()))
 	return err
 }

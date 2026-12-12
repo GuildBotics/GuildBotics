@@ -134,6 +134,7 @@ func TestOnlyStaleClonesThatNoMicroVMUsesAreRemoved(t *testing.T) {
 	old := now.Add(-staleAfter - time.Second)
 	const live = "guildbotics-0123456789ac"
 	for name, at := range map[string]time.Time{
+		"guildbotics-0123456789aa.raw":           old,
 		"guildbotics-0123456789ab" + cloneSuffix: old, live + cloneSuffix: old,
 		"guildbotics-0123456789ad" + cloneSuffix: now.Add(-time.Minute),
 		"guildbotics-shared" + cloneSuffix:       old, "guildbotics-0123456789ae.img": old,

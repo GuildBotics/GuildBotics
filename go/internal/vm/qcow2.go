@@ -1,5 +1,4 @@
-// Package qcow2 creates writable overlays over raw virtual disks.
-package qcow2
+package vm
 
 import (
 	"encoding/binary"
@@ -9,12 +8,12 @@ import (
 
 const cluster = 1 << 16
 
-// Create creates an empty qcow2 v3 overlay on the raw image
+// CreateOverlay creates an empty qcow2 v3 overlay on the raw image
 // at backing. All guest writes go to the overlay. The backing format is
 // explicit so a raw image whose contents resemble a qcow2 header is still
 // opened as raw. Returns the bytes written to the new header and refcount
 // metadata.
-func Create(path, backing string, size uint64) (uint64, error) {
+func CreateOverlay(path, backing string, size uint64) (uint64, error) {
 	const (
 		headerLen = 104
 		// L2 entries are 8 bytes; each maps one data cluster.
