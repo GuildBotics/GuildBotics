@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestHostCallsRequireTheCommandTokenAndPreserveTheWireEnvelope(t *testing.T) {
@@ -117,5 +120,55 @@ func TestMCPOnlyDispatchesMemberCallsWithTheCommandTokenAndCurrentGrant(t *testi
 	broker.Deactivate()
 	if code, body := post(call, token, ""); code != 200 || strings.Contains(body, "fixture answer") || len(called) != 0 {
 		t.Fatalf("revoked call: %d %s", code, body)
+	}
+}
+
+// Closing the window closes its connections at once, one that never sent a
+// call included, and returns once the call it is answering has settled.
+func TestClosingTheWindowWaitsForItsCallsButNotForIdleConnections(t *testing.T) {
+	t.Parallel()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var settled atomic.Bool
+	window, err := OpenWindow(func(ctx context.Context, _ string, _ jsontext.Value) (any, *CallError) {
+		close(entered)
+		<-release
+		settled.Store(ctx.Err() == nil)
+		return nil, nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := "127.0.0.1:" + strconv.Itoa(int(window.Guest().Port))
+	silent, err := net.Dial("tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	go func() {
+		request, _ := http.NewRequest("POST", "http://"+address+"/host/record", strings.NewReader(`{}`))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Authorization", "Bearer "+window.Guest().Token)
+		if response, err := (&http.Client{Transport: &http.Transport{}}).Do(request); err == nil {
+			response.Body.Close()
+		}
+	}()
+	<-entered
+	closed := make(chan error, 1)
+	go func() { closed <- window.Close() }()
+	// http.Server.Shutdown would hold a connection without a call for 5 s.
+	if err := silent.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := silent.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("the idle connection was not closed: %v", err)
+	}
+	select {
+	case err := <-closed:
+		t.Fatalf("closed while answering a call: %v", err)
+	default:
+	}
+	close(release)
+	if err := <-closed; err != nil || !settled.Load() {
+		t.Fatalf("close %v, the call settled %v", err, settled.Load())
 	}
 }

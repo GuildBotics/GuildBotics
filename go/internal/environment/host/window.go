@@ -37,6 +37,10 @@ type Window struct {
 	server *http.Server
 	token  string
 	port   uint16
+	// calls are the calls being answered; closed refuses more.
+	mu     sync.Mutex
+	closed bool
+	calls  sync.WaitGroup
 }
 
 // callLimit is the most a call's arguments may hold.
@@ -74,7 +78,18 @@ func OpenWindow(calls Calls, broker *Broker) (*Window, error) {
 	mux.HandleFunc("POST /mcp", w.authorize(func(w http.ResponseWriter, r *http.Request, args jsontext.Value) {
 		mcp(w, r, args, broker)
 	}))
-	w.server = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	w.server = &http.Server{Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		w.mu.Lock()
+		if w.closed {
+			w.mu.Unlock()
+			rw.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.calls.Add(1)
+		w.mu.Unlock()
+		defer w.calls.Done()
+		mux.ServeHTTP(rw, r)
+	}), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = w.server.Serve(listener) }()
 	return w, nil
 }
@@ -155,11 +170,15 @@ func (w *Window) Guest() environment.Window {
 	}
 }
 
-// Close closes the window, waiting for the calls it is answering.
+// Close closes the window and its connections, then waits for the calls it
+// is answering: their writes settle without the guest. It does not wait for
+// connections to fall idle, as a connection that never sends a call would
+// hold it.
 func (w *Window) Close() error {
-	err := w.server.Shutdown(context.Background())
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
-	}
+	err := w.server.Close()
+	w.mu.Lock()
+	w.closed = true
+	w.mu.Unlock()
+	w.calls.Wait()
 	return err
 }
