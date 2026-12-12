@@ -15,7 +15,7 @@ from pathlib import Path
 
 WORK = Path("/work")
 RETURN = Path("/.branvil-ram-return")
-CACHE = Path("/.branvil-cache")
+CACHE = Path("/branvil-cache")
 stop = False
 
 

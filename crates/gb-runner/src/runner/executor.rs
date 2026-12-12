@@ -420,8 +420,10 @@ const TMP_DISK_MIB: u32 = 4096;
 /// Where the transfer directory ([`JobRun::io`]) is mounted in the VMs that
 /// prepare and collect `/work`.
 pub const IO_MOUNT: &str = "/.branvil-io";
-/// Where the collector mounts a new cache disk when saving.
-const CACHE_MOUNT: &str = "/.branvil-cache";
+/// Where the collector mounts a new cache disk when saving. microsandbox
+/// names a disk after its mount point and refuses a name with other than
+/// letters, digits, `_` and `-`, so the path has no `.`.
+const CACHE_MOUNT: &str = "/branvil-cache";
 /// The archives of the transfer directory: the checkout unpacked into
 /// `/work`, and the artifacts collected from it.
 pub const CHECKOUT: &str = "checkout.tar";

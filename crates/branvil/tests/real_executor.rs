@@ -186,8 +186,10 @@ commands = [
   "grep -q '^/dev/[a-z]* /work ext4 ' /proc/mounts",
   "touch \"$HOME/x\"",
   "mkdir -p .ci/cache && echo $GB_CI_ATTEMPT >> .ci/cache/attempts && echo cached $(cat .ci/cache/attempts)",
+  "mkdir -p out && echo kept > out/kept.txt",
 ]
 cache = {{ paths = [".ci/cache"], key_files = ["README.md"] }}
+artifacts = [{{name = "kept", paths = ["out/"]}}]
 
 [[jobs]]
 name = "exit3"
@@ -408,7 +410,8 @@ async fn jobs_run_in_microvms_without_network_or_host_files() {
 
     // The workspace is a checkout of the commit, the job runs as a user that
     // cannot read a file of mode 0, its /tmp is on a disk, and the cache
-    // comes back, writable, in the next attempt.
+    // comes back, writable, in the next attempt. The one microVM that
+    // collects its disk-backed /work keeps both the cache and the artifacts.
     let workspace = by("workspace");
     let workspace_log = job_log(&w, &workspace).await;
     assert_eq!(
@@ -416,6 +419,11 @@ async fn jobs_run_in_microvms_without_network_or_host_files() {
         "{workspace}\n{workspace_log}\n{runner_log}"
     );
     assert!(workspace_log.contains("cache saved"), "{workspace_log}");
+    assert_eq!(
+        workspace["artifact_names"],
+        json!(["kept"]),
+        "{workspace}\n{workspace_log}"
+    );
     let cached_log = job_log(&w, &cached).await;
     assert_eq!(cached["conclusion"], "success", "{cached}\n{cached_log}");
     assert!(
