@@ -105,7 +105,7 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 		switch brain.Kind {
 		case wire.ResolvedBrainKindAiCli:
 			var name string
-			_ = json.Unmarshal(brain.Definition["name"], &name)
+			_ = json.Unmarshal(brain.Definition["adapter"], &name)
 			t.tools[name], t.summaryTools[name] = name != "", name != ""
 			if t.loans[name] == nil && r.ToolLogin != nil {
 				tool, found := toollogin.Find(name)

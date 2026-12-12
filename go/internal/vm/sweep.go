@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -66,11 +67,20 @@ type storedVolume struct {
 	created time.Time
 }
 
-// volumeStore lists and removes the runtime's named volumes.
+// volumeStore lists and removes the runtime's named volumes, and the
+// microVMs they belong to.
 type volumeStore struct {
 	list   func(context.Context) ([]storedVolume, error)
 	remove func(ctx context.Context, name string) error
+	// status is the state of the microVM name; destroy removes it.
+	status  func(ctx context.Context, name string) (msb.SandboxStatus, error)
+	destroy func(ctx context.Context, name string) error
 }
+
+// endedStates are the states of a microVM that runs no more: one of ours in them
+// was left by a process that ended before removing it (a crash while it
+// booted leaves it crashed), and its disks are removed only with it.
+var endedStates = []msb.SandboxStatus{msb.SandboxStatusCreated, msb.SandboxStatusStopped, msb.SandboxStatusCrashed}
 
 // sdkVolumes are the volumes of the runtime the SDK is bound to.
 var sdkVolumes = volumeStore{
@@ -83,10 +93,25 @@ var sdkVolumes = volumeStore{
 		return volumes, err
 	},
 	remove: msb.RemoveVolume,
+	status: func(ctx context.Context, name string) (msb.SandboxStatus, error) {
+		handle, err := msb.GetSandbox(ctx, name)
+		if err != nil {
+			return "", err
+		}
+		return handle.Status(), nil
+	},
+	destroy: func(ctx context.Context, name string) error {
+		handle, err := msb.GetSandbox(ctx, name)
+		if err == nil {
+			err = handle.Destroy(ctx)
+		}
+		return err
+	},
 }
 
 // removeStaleDisks removes the microVMs' disks older than staleAfter, which
-// no process removed, then the name locks of microVMs' disks that are gone.
+// no process removed, with their microVM when it has ended, then the name
+// locks of microVMs' disks that are gone.
 func removeStaleDisks(ctx context.Context, store volumeStore, volumes string, now time.Time, log *slog.Logger) {
 	stored, err := store.list(ctx)
 	if err != nil {
@@ -94,6 +119,19 @@ func removeStaleDisks(ctx context.Context, store volumeStore, volumes string, no
 	}
 	for _, volume := range stored {
 		if !volume.disk || !ownDisk(volume.name) || volume.created.IsZero() || now.Sub(volume.created) < staleAfter {
+			continue
+		}
+		// Only a disk whose microVM is gone, or ended and removed with it
+		// here, is removed: one whose microVM runs, or may, is kept.
+		owner := volume.name[:strings.LastIndexByte(volume.name, '-')]
+		status, err := store.status(ctx, owner)
+		if err == nil && slices.Contains(endedStates, status) {
+			err = store.destroy(ctx, owner)
+		} else if err == nil {
+			continue
+		}
+		if err != nil && !gone(err) {
+			log.Warn("a leftover microVM could not be read or removed", "name", owner, "error", err)
 			continue
 		}
 		if err := store.remove(ctx, volume.name); err != nil && !gone(err) {

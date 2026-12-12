@@ -189,8 +189,8 @@ func Configured(ctx context.Context, o Options, url, dataDir string, ownerToken 
 	if o.DataDir != "" {
 		dataDir = o.DataDir
 	}
-	// A configuration named explicitly (the supervised runner gets the
-	// service's) has to be read for its machine settings.
+	// A configuration named explicitly has to be read for its machine
+	// settings.
 	var config *ci.ConfigFile
 	loaded, err := ci.Load(o.Config, dataDir)
 	if err == nil {

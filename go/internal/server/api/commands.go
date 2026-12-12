@@ -251,14 +251,19 @@ func (a *API) submit(w http.ResponseWriter, r *http.Request, run asked) {
 		// The ID is kept with its worker started at once: a request that
 		// goes away leaves no kept ID without one.
 		started := a.Work.Go(func(context.Context) {
-			answer := refusalAnswer(run.language, commands.Defect(a.log, errors.New("command worker stopped"), "RuntimeError"))
+			var answer *commands.Answer
 			defer func() {
 				if p := recover(); p != nil {
 					a.log.Error("the run's worker panicked", "error", fmt.Sprint(p))
 				}
-				a.receipts.Finish(id, retained(answer, run.language))
+				if answer == nil {
+					stopped := refusalAnswer(run.language, commands.Defect(a.log, errors.New("command worker stopped"), "RuntimeError"))
+					answer = &stopped
+				}
+				a.receipts.Finish(id, retained(*answer, run.language))
 			}()
-			answer = a.runOnce(run)
+			ran := a.runOnce(run)
+			answer = &ran
 		})
 		if !started {
 			a.receipts.Finish(id, refusalAnswer(run.language, &commands.Refusal{Status: http.StatusServiceUnavailable, Code: "server_stopping"}))

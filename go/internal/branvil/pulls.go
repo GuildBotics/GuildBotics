@@ -486,6 +486,10 @@ func (a *App) listPulls(ctx context.Context, c *caller, repoPath string, q PullQ
 		}
 		var pos []byte
 		if merged {
+			// Only the merge at the receiving branch's tip is verified now.
+			if p.MergeSHA == nil || tips[p.Base] != *p.MergeSHA {
+				continue
+			}
 			checks, err := a.postMergeChecks(ctx, repo, p, tips)
 			if err != nil {
 				return Page[PullView]{}, err

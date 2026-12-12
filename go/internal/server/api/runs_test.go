@@ -128,6 +128,7 @@ func TestAReceiptRunsOnceAndKeepsItsResult(t *testing.T) {
 		runs.Add(1)
 		return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{Command: true, Type: "ValueError", Message: "No input."}}, nil
 	})
+	f.API.StartSystemSession()
 	replaceFixtureFile(t, configPath(f, "commands/functions/probe.py"), "async def main(context):\n    return 'done'\n")
 	app := "Bearer " + f.AppToken(t, "Laptop")
 	absent := filepath.Join(f.Root, "client-only", "absent")
@@ -203,6 +204,14 @@ func TestAReceiptRunsOnceAndKeepsItsResult(t *testing.T) {
 	result := awaitReceipt(t, f, id)
 	if result["status"] != float64(http.StatusBadRequest) || result["result"].(map[string]any)["message"] != "No input." {
 		t.Errorf("result %v", result)
+	}
+	// A run that ended, as the command's own failure, is no error of the
+	// server's diagnostics.
+	records, _ := f.Call(t, "GET", api.Prefix+"/diagnostics/global", nil).JSON(t)["records"].([]any)
+	for _, record := range records {
+		if record, _ := record.(map[string]any); record["level"] == "ERROR" {
+			t.Errorf("diagnostics %v", record)
+		}
 	}
 	if again := f.Call(t, "POST", runPath, data).JSON(t); !reflect.DeepEqual(again, result) || runs.Load() != 1 {
 		t.Errorf("again %v, %d runs", again, runs.Load())

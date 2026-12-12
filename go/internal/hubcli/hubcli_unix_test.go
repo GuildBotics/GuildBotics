@@ -5,11 +5,13 @@ package hubcli
 import (
 	"bufio"
 	"context"
+	"encoding/json/v2"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -184,6 +186,42 @@ func serveUntil(t *testing.T, signal syscall.Signal) {
 		t.Fatal(err, stderr.String())
 	}
 	_ = response.Body.Close()
+	// The server runs the Hub's own CI runner, over the Hub's runtime home.
+	type runner struct {
+		Name       string `json:"name"`
+		Connection string `json:"connection"`
+	}
+	var settings struct {
+		Executor struct {
+			Home string `json:"home"`
+		} `json:"executor"`
+		Runner struct {
+			Runners []runner `json:"runners"`
+		} `json:"runner"`
+	}
+	online := func() bool {
+		request, _ := http.NewRequestWithContext(t.Context(), "GET", "http://127.0.0.1:"+strconv.Itoa(port)+"/api/v1/admin/ci", nil)
+		request.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+		response, err := (&http.Client{Transport: &http.Transport{}}).Do(request)
+		if err != nil {
+			return false
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK || json.UnmarshalRead(response.Body, &settings) != nil {
+			return false
+		}
+		return slices.ContainsFunc(settings.Runner.Runners, func(r runner) bool {
+			return r.Name == "hub-runner" && r.Connection == "online"
+		})
+	}
+	for deadline := time.Now().Add(30 * time.Second); !online(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the Hub's runner is not online: %+v %s", settings, stderr.String())
+		}
+	}
+	if want := filepath.Join(data, "msb"); settings.Executor.Home != want {
+		t.Errorf("the Hub runner's runtime home is %q, not %q", settings.Executor.Home, want)
+	}
 	if err := cmd.Process.Signal(signal); err != nil {
 		t.Fatal(err)
 	}

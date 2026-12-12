@@ -123,10 +123,13 @@ func (a *App) runHubRunner(ctx context.Context, url string) error {
 		return strings.HasPrefix(v, "GUILDBOTICS_FAILPOINT=") || strings.HasPrefix(v, "GUILDBOTICS_RUNNER_TOKEN=")
 	})
 	cmd := base.Command(ctx, program,
-		[]string{"runner", "--url", url, "--data-dir", dir, "--config", a.Config.File},
+		[]string{"runner", "--url", url, "--data-dir", dir},
 		append(env, "GUILDBOTICS_RUNNER_TOKEN="+token), dir)
-	// The service's stdout carries only its own notices.
+	// The service's stdout carries only its own notices. In a group of its
+	// own, the child stops when the service stops it, not at a terminal's
+	// Ctrl-C, which the service answers by draining.
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	cmd.SysProcAttr = groupAttr()
 	if err := cmd.Start(); err != nil {
 		return err
 	}

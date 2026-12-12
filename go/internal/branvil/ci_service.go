@@ -62,7 +62,7 @@ type PullRequired struct {
 // host sets it with SetHubRunner before it calls SuperviseHubRunner.
 type HubRunner struct {
 	// Program is the executable whose `runner` command the supervised child
-	// runs (`<program> runner --url … --data-dir … --config …`).
+	// runs (`<program> runner --url … --data-dir …`).
 	Program string
 	// Env is the child's environment, built by the host; the supervisor
 	// adds the runner's token and drops any failpoint.
@@ -166,8 +166,8 @@ func newCIService(cfg *Config) *ciService {
 	}
 }
 
-// SetHubRunner sets how the Hub's own runner runs. The host sets it after
-// the service has started serving, so it is read under the lock.
+// SetHubRunner sets how the Hub's own runner runs. The host sets it while
+// the service may already serve, so it is read under the lock.
 func (a *App) SetHubRunner(h HubRunner) {
 	a.ci.mu.Lock()
 	defer a.ci.mu.Unlock()
