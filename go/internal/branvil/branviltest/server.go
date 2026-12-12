@@ -90,6 +90,10 @@ type Server struct {
 	Vault   branvil.Vault
 	Service *branvil.Service
 	http    *httptest.Server
+	// client reaches http over a transport of its own: a connection of a
+	// test in a synctest bubble never sits in http.DefaultTransport, which
+	// every other server's Close closes from outside the bubble.
+	client *http.Client
 }
 
 // GitPath is the git the service and the tests run.
@@ -151,6 +155,7 @@ func start(t testing.TB, dataDir string, vault branvil.Vault, baseURL string, ho
 	s := &Server{t: t, URL: url, Data: dataDir, Vault: vault, Service: svc,
 		http: &httptest.Server{Listener: listener, Config: &http.Server{Handler: svc.HandlerWith(svc.TestRoutes())}}}
 	s.http.Start()
+	s.client = s.http.Client()
 	t.Cleanup(s.Stop)
 	return s
 }
@@ -199,7 +204,7 @@ func (s *Server) Call(method, path, token string, body any) (int, any) {
 // Do sends req and returns the status and the JSON response, or its text.
 func (s *Server) Do(req *http.Request) (int, any) {
 	s.t.Helper()
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := s.client.Do(req)
 	if err != nil {
 		s.t.Fatal(err)
 	}
