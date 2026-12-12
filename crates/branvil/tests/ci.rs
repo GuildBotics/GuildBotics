@@ -154,7 +154,7 @@ async fn post_merge_jobs_skip_on_heads_but_execute_after_merge() {
         jobs[0]["commands"][0]
             .as_str()
             .unwrap()
-            .contains("--no-default-features --target x86_64-unknown-linux-gnu --release")
+            .contains("GOOS=linux GOARCH=amd64 CGO_ENABLED=1 scripts/go-build.sh -o target/client/guildbotics ./go/cmd/guildbotics-client")
     );
     assert_eq!(
         jobs[0]["artifacts"][0]["name"].as_str(),
