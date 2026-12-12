@@ -448,7 +448,7 @@ func (w *Worker) prepareSnapshot(ctx context.Context, recipe environment.Recipe,
 		w.setPreparing()
 		return w.runtime.BuildSnapshot(ctx, vm.Build{
 			Dir: dir, Steps: recipe.Steps, Name: recipe.Name, Image: reference, Digest: digest, Pull: digest == "",
-			MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs, Home: environment.GuestHome, Log: w.log,
+			MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs, Home: environment.GuestHome, Output: func(string) {}, Log: w.log,
 		})
 	}); err != nil {
 		return false, err

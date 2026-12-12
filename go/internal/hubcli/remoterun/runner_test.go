@@ -82,6 +82,9 @@ type standInRuntime struct{}
 func (standInRuntime) VolumeKeys(context.Context, string) ([]string, error) { return nil, nil }
 func (standInRuntime) RemoveVolume(context.Context, string) error           { return nil }
 func (standInRuntime) BuildSnapshot(_ context.Context, b vm.Build) (string, error) {
+	for _, step := range b.Steps {
+		b.Output("[" + step.Label + "]")
+	}
 	path := filepath.Join(b.Dir, b.Name(b.Digest))
 	return path, os.Mkdir(path, 0o755)
 }
