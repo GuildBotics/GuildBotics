@@ -8,8 +8,9 @@ package vm
 #include <stdatomic.h>
 #include <stddef.h>
 #include <time.h>
+#include <unistd.h>
 
-static void *go_sigchld;
+static struct sigaction go_sigchld;
 static atomic_int watching;
 static pthread_t watcher;
 
@@ -18,24 +19,45 @@ static void *sigchld_handler(const struct sigaction *action) {
 	return (void *)action->sa_handler;
 }
 
-static void remember_go_sigchld(void) {
+// Go's handler is on the signal stack; another one is put there. Whether
+// the handler is on it now.
+static int sigchld_onstack(void) {
 	struct sigaction action;
-	if (sigaction(SIGCHLD, NULL, &action) == 0) go_sigchld = sigchld_handler(&action);
+	if (sigaction(SIGCHLD, NULL, &action) != 0) return 0;
+	if (action.sa_flags & SA_ONSTACK) return 1;
+	if (action.sa_handler == SIG_DFL || action.sa_handler == SIG_IGN) return 0;
+	action.sa_flags |= SA_ONSTACK;
+	return sigaction(SIGCHLD, &action, NULL) == 0;
 }
 
-// Go's handler is on the signal stack; another one is put there.
-static void sigchld_onstack(void) {
+// guard_sigchld stands under every SIGCHLD handler installed after it and
+// passes each signal on to Go's, except one that a handler off the signal
+// stack passed on, on a thread that has one: Go would stop the process.
+// That handler is put on the stack, and the signal raised again.
+static void guard_sigchld(int sig, siginfo_t *info, void *context) {
+	stack_t stack;
+	if (sigaltstack(NULL, &stack) == 0 && !(stack.ss_flags & (SS_DISABLE | SS_ONSTACK))) {
+		if (sigchld_onstack()) kill(getpid(), SIGCHLD);
+		return;
+	}
+	go_sigchld.sa_sigaction(sig, info, context);
+}
+
+static void guard_go_sigchld(void) {
 	struct sigaction action;
-	if (sigaction(SIGCHLD, NULL, &action) != 0 || (action.sa_flags & SA_ONSTACK)) return;
-	if (action.sa_handler == SIG_DFL || action.sa_handler == SIG_IGN) return;
+	if (sigaction(SIGCHLD, NULL, &go_sigchld) != 0 || !(go_sigchld.sa_flags & SA_SIGINFO)) return;
+	action = go_sigchld;
+	action.sa_sigaction = guard_sigchld;
 	action.sa_flags |= SA_ONSTACK;
 	sigaction(SIGCHLD, &action, NULL);
 }
 
 static int foreign_sigchld_onstack(void) {
 	struct sigaction action;
-	return sigaction(SIGCHLD, NULL, &action) == 0 && (action.sa_flags & SA_ONSTACK) &&
-		sigchld_handler(&action) != go_sigchld;
+	void *handler;
+	if (sigaction(SIGCHLD, NULL, &action) != 0 || !(action.sa_flags & SA_ONSTACK)) return 0;
+	handler = sigchld_handler(&action);
+	return handler != (void *)guard_sigchld && handler != (void *)go_sigchld.sa_sigaction;
 }
 
 // The SDK installs one handler per process: once it is on the stack, the
@@ -68,7 +90,11 @@ import "sync"
 // process. Go stops the process when a signal reaches one of its threads
 // through a handler off the signal stack, and the SDK installs its SIGCHLD
 // handler that way at its first child, putting it on the stack only later in
-// the boot: a child of this process ending in between would stop it.
+// the boot. A child of this process ending in between reaches the guard,
+// which keeps the process running. The SDK's handler has then run once on a
+// goroutine's stack, which has no guard page below it: the watch keeps that
+// moment to microseconds once per process, where Go would stop the process
+// at every such signal.
 var sigchld struct {
 	sync.Mutex
 	booting  int
@@ -76,7 +102,7 @@ var sigchld struct {
 	settled  bool
 }
 
-func init() { C.remember_go_sigchld() }
+func init() { C.guard_go_sigchld() }
 
 // watchSigchld puts a SIGCHLD handler installed off the signal stack on it
 // until the returned function, called when the boot ends, stops the watch.
