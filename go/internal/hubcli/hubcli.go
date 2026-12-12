@@ -103,10 +103,46 @@ func (e cliEntry) serverStart(services bool) int {
 	language, stderr := e.language, e.stderr
 	signals := make(chan os.Signal, 2)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
-	defer func() {
+	ready := make(chan *server.Server)
+	shutdownReady := make(chan struct{})
+	listenerDone := make(chan struct{})
+	go func() {
+		defer close(listenerDone)
+		stopping, cancelling := false, false
+		var running *server.Server
+		started := ready
+		for {
+			select {
+			case s := <-started:
+				running = s
+				started = nil
+				if stopping {
+					running.Stop(cancelling)
+				}
+				close(shutdownReady)
+			case received, ok := <-signals:
+				if !ok {
+					return
+				}
+				cancel := received == syscall.SIGTERM || stopping
+				if cancel && !cancelling {
+					fmt.Fprintln(stderr, base.T(language, "runtime.service_lock.cancelling"))
+				} else if !cancel {
+					fmt.Fprintln(stderr, base.T(language, "runtime.service_lock.stopping_after_work"))
+				}
+				stopping, cancelling = true, cancel || cancelling
+				if running != nil {
+					running.Stop(cancel)
+				}
+			}
+		}
+	}()
+	stopListening := sync.OnceFunc(func() {
 		signal.Stop(signals)
 		close(signals)
-	}()
+		<-listenerDone
+	})
+	defer stopListening()
 	opts, err := ServerOptions(language)
 	opts.StartServices = services
 	var s *server.Server
@@ -114,27 +150,18 @@ func (e cliEntry) serverStart(services bool) int {
 		s, err = server.Start(opts)
 	}
 	if err != nil {
+		stopListening()
 		return e.outcome(err)
 	}
+	ready <- s
+	<-shutdownReady
 	previousLog := slog.Default()
 	slog.SetDefault(s.Logger())
 	defer slog.SetDefault(previousLog)
-	go func() {
-		stopping, cancelling := false, false
-		for received := range signals {
-			cancel := received == syscall.SIGTERM || stopping
-			if cancel && !cancelling {
-				fmt.Fprintln(stderr, base.T(language, "runtime.service_lock.cancelling"))
-			} else if !cancel {
-				fmt.Fprintln(stderr, base.T(language, "runtime.service_lock.stopping_after_work"))
-			}
-			stopping, cancelling = true, cancel || cancelling
-			s.Stop(cancel)
-		}
-	}()
 	held, err := s.Serve()
 	defer held.Release()
 	if err != nil {
+		stopListening()
 		return e.outcome(err)
 	}
 	return 0

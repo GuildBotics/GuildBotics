@@ -189,6 +189,9 @@ case "$name" in
                 if [ -f "$FAKE_ROOT/fail-intent-save" ]; then
                     rmdir "$HOME/Library/Application Support/GuildBotics/Hub/auto-update.json.new" 2>/dev/null || :
                 fi
+                if [ -f "$FAKE_ROOT/block-go-intent-save" ]; then
+                    rmdir "$HOME/Library/Application Support/GuildBotics/Hub/auto-update.json" 2>/dev/null || :
+                fi
                 [ ! -f "$FAKE_ROOT/fail-notify" ] || exit 1
                 printf '%s\n' "${GUILDBOTICS_IDENTITY_ROOT:-}" >"$FAKE_ROOT/notify-identity-root"
                 cat >>"$FAKE_ROOT/notifications"
@@ -221,6 +224,9 @@ case "$name" in
                 [ ! -f "$FAKE_ROOT/fail-workspace" ] || exit 1
                 if [ -f "$FAKE_ROOT/fail-intent-save" ]; then
                     mkdir "$HOME/Library/Application Support/GuildBotics/Hub/auto-update.json.new"
+                fi
+                if [ -f "$FAKE_ROOT/block-go-intent-save" ]; then
+                    mkdir "$HOME/Library/Application Support/GuildBotics/Hub/auto-update.json"
                 fi
                 printf '{"workspace":"%s/workspace"}\n' "$FAKE_ROOT"
                 ;;

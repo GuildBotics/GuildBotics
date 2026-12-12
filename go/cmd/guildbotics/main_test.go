@@ -11,10 +11,57 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
 )
+
+func TestProductBinaryWaitsForTheSourceTreeBeforeRunning(t *testing.T) {
+	env := basetest.NewEnv(t)
+	mark := filepath.Join(env.Home, "go.mod")
+	lock, err := base.TryLock(mark)
+	if err != nil || lock == nil {
+		t.Fatalf("reserve the build source: %v", err)
+	}
+	locked := true
+	defer func() {
+		if locked {
+			lock.Release()
+		}
+	}()
+	binary := filepath.Join(env.Home, "guildbotics")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary,
+		"-ldflags=-X 'guildbotics/go/internal/base.sourceRoot="+env.Home+"'", ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	cmd := exec.CommandContext(t.Context(), binary, "version")
+	cmd.Dir, cmd.Env = env.Home, env.List()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill() }()
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	select {
+	case err := <-exited:
+		t.Fatalf("version ran before the build lock was released: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	lock.Release()
+	locked = false
+	select {
+	case err := <-exited:
+		if err != nil {
+			t.Fatalf("version after releasing the build lock: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		_ = cmd.Process.Kill()
+		<-exited
+		t.Fatal("version stayed blocked after releasing the build lock")
+	}
+}
 
 func TestProductBinaryFindsItsBuildAndInstallsTheManagedEntries(t *testing.T) {
 	env := basetest.NewEnv(t)

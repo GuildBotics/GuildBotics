@@ -1,13 +1,18 @@
 package hubcli
 
 import (
+	"net"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/cli"
+	"guildbotics/go/internal/protocol"
 )
 
 func TestMain(m *testing.M) {
@@ -15,6 +20,43 @@ func TestMain(m *testing.M) {
 		"guildbotics": func() int { return Run(os.Args[1:], os.Stdout, os.Stderr) },
 		"client":      func() int { return cli.RunClient(os.Args[1:], os.Stdin, os.Stdout, os.Stderr) },
 	})
+}
+
+func TestServerStartRefusesAnExplicitlyEmptyCodeHostDirectory(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t)
+	work := t.TempDir()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	_ = listener.Close()
+	cmd := basetest.Command(t, "guildbotics", env.With(
+		"GUILDBOTICS_HOME", filepath.Join(env.Home, "machine"),
+		"GUILDBOTICS_CODE_HOST_DATA_DIR", "", protocol.PortEnv, port, "LANGUAGE", "en"), "server", "start")
+	cmd.Dir = work
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	select {
+	case err = <-exited:
+	case <-time.After(5 * time.Second):
+		_ = cmd.Process.Kill()
+		<-exited
+		t.Fatalf("server did not reject the empty data directory: %s", &stderr)
+	}
+	if err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 ||
+		!strings.Contains(stderr.String(), "GUILDBOTICS_CODE_HOST_DATA_DIR is empty") {
+		t.Fatalf("server start: %v\nstderr: %s", err, &stderr)
+	}
+	if entries, err := os.ReadDir(work); err != nil || len(entries) != 0 {
+		t.Fatalf("working directory was touched: %v, %v", entries, err)
+	}
 }
 
 // Reexecuted CLI fixtures run one command each. Avoid the race runtime's

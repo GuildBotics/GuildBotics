@@ -43,7 +43,7 @@ func newScriptHub(t *testing.T) scriptHub {
 	}
 	for _, copy := range []struct{ source, target string }{
 		{"../../../scripts/hub-server.sh", filepath.Join(repo, "scripts", "hub-server.sh")},
-		{"../../../crates/guildbotics/tests/fixtures/hub-tools.sh", filepath.Join(tools, "stub")},
+		{"../../../tests/fixtures/hub-tools.sh", filepath.Join(tools, "stub")},
 	} {
 		raw, err := os.ReadFile(copy.source)
 		if err != nil {
@@ -112,12 +112,17 @@ func (h scriptHub) commit(name string, schema int) string {
 
 func (h scriptHub) operation(action string, success bool) string {
 	h.t.Helper()
-	h.write("calls", "")
-	h.write("actions", "")
 	env := h.env
 	if action == "install" {
 		env = env.With("GUILDBOTICS_HUB_SIGNING_IDENTITY", fakeSigningIdentity)
 	}
+	return h.operationWith(env, action, success)
+}
+
+func (h scriptHub) operationWith(env basetest.Env, action string, success bool) string {
+	h.t.Helper()
+	h.write("calls", "")
+	h.write("actions", "")
 	out, err := h.run(env, "sh", "scripts/hub-server.sh", action)
 	if (err == nil) != success {
 		h.t.Fatalf("%s: %v\n%s\n%s", action, err, out, h.read("actions"))
@@ -256,13 +261,35 @@ func TestHubScriptUpdateWaitsForManualStepsAndClientArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFixture(t, filepath.Join(h.state, "auto-update-confirmed.json"), string(confirmed), 0o600)
+	partial, err := json.Marshal(pending.Manual.Steps[:1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmation := filepath.Join(h.state, "auto-update-confirmed.json")
+	writeFixture(t, confirmation, string(partial), 0o600)
+	running := h.git("rev-parse", "HEAD")
+	h.operation("auto-once", true)
+	h.current("old")
+	if h.git("rev-parse", "HEAD") != running || strings.Count(h.read("notifications"), "Manual update required") != 1 {
+		t.Fatal("a partial confirmation unexpectedly changed the checkout or repeated the notice")
+	}
+	writeFixture(t, confirmation, string(confirmed), 0o600)
 	h.write("missing-clients", "")
 	h.operation("auto-once", true)
 	h.current("old")
 	h.remove("missing-clients")
 	h.operation("auto-once", true)
 	h.current("new")
+	h.releases()
+	h.operation("auto-once", true)
+	requireHubText(t, h.read("calls"), "|server|hub-clients|--checkout|")
+	h.commit("newer", 10)
+	h.write("missing-clients", "")
+	requireHubText(t, h.operation("update", false), "Client distribution is unavailable")
+	h.current("new")
+	h.remove("missing-clients")
+	h.operation("update", true)
+	h.current("newer")
 }
 
 func TestHubScriptFailedActivationWaitsForAnotherRelease(t *testing.T) {

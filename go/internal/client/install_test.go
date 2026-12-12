@@ -1,15 +1,123 @@
 package client
 
 import (
+	"bytes"
 	"encoding/json/v2"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/config/keychain"
 )
+
+type cleanupKeychainItem struct {
+	keychain.Item
+	remove func() error
+}
+
+func (item cleanupKeychainItem) Delete() error { return item.remove() }
+
+func TestInstallOnlyDeletesListedDesktopCopiesAfterConfirmation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("install on Windows also changes the user's registry")
+	}
+	for _, tc := range []struct {
+		name, stdin   string
+		keychainError error
+	}{
+		{name: "EOF"},
+		{name: "locked keychain", stdin: "DELETE\n", keychainError: keychain.ErrLocked},
+		{name: "confirmed", stdin: "DELETE\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := basetest.NewEnv(t)
+			home, err := filepath.EvalSymlinks(env.Home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			machine := filepath.Join(home, ".guildbotics")
+			work := filepath.Join(home, "work")
+			identity := filepath.Join(machine, "identity")
+			copies := filepath.Join(work, ".guildbotics")
+			device := filepath.Join(machine, "data", "device.json")
+			notes := filepath.Join(work, "notes.txt")
+			binary := filepath.Join(home, "relocated-guildbotics")
+			registered, err := json.Marshal([]string{work})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for path, content := range map[string]string{
+				filepath.Join(machine, "data", "workspaces.json"):                string(registered),
+				filepath.Join(copies, "config", "fixture.yml"):                   "",
+				filepath.Join(identity, ".guildbotics", "local", "secrets.json"): `{"store_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`,
+				filepath.Join(identity, ".guildbotics", "config", "secrets.yml"): "keys: [EXAMPLE_TOKEN]\n",
+				device: "keep", notes: "mine", binary: "installed executable",
+			} {
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			env = env.With("HOME", home, "GUILDBOTICS_HOME", machine, "GUILDBOTICS_IDENTITY_ROOT", identity,
+				"GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"), "GIT_CONFIG_NOSYSTEM", "1", "LANGUAGE", "en")
+			var output bytes.Buffer
+			var deleted []string
+			m := Machine{
+				Env: Environment{Entries: env.List(), Cwd: home, Lookup: func(name string) (string, bool) {
+					value, found := env.Vars[name]
+					return value, found
+				}},
+				Executable: binary, Stdout: &output, LookPath: exec.LookPath,
+				Keychain: func(service, account string) keychain.Item {
+					return cleanupKeychainItem{remove: func() error {
+						deleted = append(deleted, service+"/"+account)
+						return tc.keychainError
+					}}
+				},
+			}
+			if err := Install(t.Context(), m, strings.NewReader(tc.stdin), true); !errors.Is(err, tc.keychainError) {
+				t.Fatalf("install: %v", err)
+			}
+			first := "GuildBotics/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/EXAMPLE_TOKEN"
+			second := "GuildBotics/agent-environment-credentials"
+			for _, listed := range []string{copies, identity, first, second, "DELETE"} {
+				if !strings.Contains(output.String(), listed) {
+					t.Errorf("missing %q in %s", listed, &output)
+				}
+			}
+			var wantDeleted []string
+			switch {
+			case tc.keychainError != nil:
+				wantDeleted = []string{first}
+			case tc.stdin != "":
+				wantDeleted = []string{first, second}
+			}
+			if !slices.Equal(deleted, wantDeleted) {
+				t.Errorf("deleted keychain items %v, want %v", deleted, wantDeleted)
+			}
+			for _, path := range []string{copies, identity} {
+				_, err := os.Stat(path)
+				if tc.name == "confirmed" && !os.IsNotExist(err) || tc.name != "confirmed" && err != nil {
+					t.Errorf("unexpected state for %s: %v", path, err)
+				}
+			}
+			for path, want := range map[string]string{device: "keep", notes: "mine", base.ManagedCLI(machine): "installed executable"} {
+				if got, err := os.ReadFile(path); err != nil || string(got) != want {
+					t.Errorf("%s: got %q, %v, want %q", path, got, err, want)
+				}
+			}
+		})
+	}
+}
 
 func TestRetryFinishesAnInterruptedManagedSkillInstall(t *testing.T) {
 	directory := t.TempDir()
