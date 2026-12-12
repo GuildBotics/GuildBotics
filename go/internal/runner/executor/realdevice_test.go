@@ -132,7 +132,7 @@ const verifyAndWrite = `
             set -eu
             test "$(id -u):$(id -g)" = 1000:1000
             test ! -x /.branvil-ram-return
-            test ! -x /.branvil-cache
+            test ! -x /branvil-cache
             grep -q ' /work/demo .* - overlay ' /proc/self/mountinfo
             grep -q ' /tmp .* - tmpfs ' /proc/self/mountinfo
             test "$(cat demo/input)" = original

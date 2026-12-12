@@ -161,7 +161,7 @@ func RemoveUnusedTree(tree string) (bool, error) {
 	for _, mark := range sourceMarks {
 		// The marks stay locked while the tree goes, so no process starts
 		// holding it meanwhile.
-		file, err := openDeletable(filepath.Join(tree, mark))
+		file, err := OpenDeletable(filepath.Join(tree, mark))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}

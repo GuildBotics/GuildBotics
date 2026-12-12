@@ -455,3 +455,68 @@ python3 .cargo/ci-cache.py prune
 artifacts = [{ name = "client-linux", paths = ["client-release/guildbotics", "client-release/sha256", "client-release/commit"] }]
 timeout_secs = 1800
 cache = { paths = [".ci/cargo-home/registry", "target"], key_files = ["Cargo.lock"] }
+
+# The Go client (#649), built and packaged as client-windows and client-linux
+# are, under its own artifact names until it replaces the Rust client (#652).
+# go-test's go/internal/policy checks that the build leaves out Branvil, the
+# Hub and the embedded microVM runtime.
+[[jobs]]
+name = "go-client-windows"
+required = true
+paths = [
+  "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh", ".guildbotics-ci.toml",
+  # assets.go embeds them.
+  "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
+  "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",
+  "crates/gb-member/src/baseline-policy.txt",
+  "hub-update.json", "crates/gb-server/src/client/*.ps1",
+]
+image = "guildbotics/agent-environment:dev"
+commands = ['''
+set -eu
+export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
+GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc scripts/go-build.sh -o target/go-client/guildbotics.exe ./go/cmd/guildbotics-client
+size=$(wc -c < target/go-client/guildbotics.exe)
+# 1 MiB below the 64 MiB artifact limits, for the metadata and the zip.
+echo "Windows client size: $size bytes (limit: 66060288)"
+test "$size" -le 66060288
+mkdir -p client-release
+cp target/go-client/guildbotics.exe client-release/guildbotics.exe
+sha256sum client-release/guildbotics.exe | cut -d ' ' -f 1 > client-release/sha256
+git rev-parse HEAD > client-release/commit
+''']
+artifacts = [{ name = "go-client-windows", paths = ["client-release/guildbotics.exe", "client-release/sha256", "client-release/commit"] }]
+timeout_secs = 900
+cache = { paths = [".ci/go"], key_files = ["go.sum"] }
+
+[[jobs]]
+name = "go-client-linux"
+post_merge = true
+paths = [
+  "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh", ".guildbotics-ci.toml",
+  # assets.go embeds them.
+  "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
+  "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",
+  "crates/gb-member/src/baseline-policy.txt",
+  "hub-update.json", "crates/gb-server/src/client/*.ps1",
+]
+image = "guildbotics/agent-environment:dev"
+commands = ['''
+set -eu
+export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
+if [ "$(uname -m)" != x86_64 ]; then
+    export CC=x86_64-linux-gnu-gcc
+fi
+GOOS=linux GOARCH=amd64 CGO_ENABLED=1 scripts/go-build.sh -o target/go-client/guildbotics ./go/cmd/guildbotics-client
+size=$(wc -c < target/go-client/guildbotics)
+# 1 MiB below the 64 MiB artifact limits, for the metadata and the zip.
+echo "Linux client size: $size bytes (limit: 66060288)"
+test "$size" -le 66060288
+mkdir -p client-release
+cp target/go-client/guildbotics client-release/guildbotics
+sha256sum client-release/guildbotics | cut -d ' ' -f 1 > client-release/sha256
+git rev-parse HEAD > client-release/commit
+''']
+artifacts = [{ name = "go-client-linux", paths = ["client-release/guildbotics", "client-release/sha256", "client-release/commit"] }]
+timeout_secs = 900
+cache = { paths = [".ci/go"], key_files = ["go.sum"] }

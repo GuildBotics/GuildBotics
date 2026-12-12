@@ -34,13 +34,9 @@ import (
 )
 
 // Runner runs commands in isolated environments.
-// Placement chooses the guest that runs a prepared work item. With no
-// placement service the Runner uses the Hub's own guest.
-type Placement interface {
-	GuestFor(ctx context.Context, workspace, person, kind string, access wire.CommandAccess) (environment.Guest, error)
-}
-
 type Runner struct {
+	// Placement reserves the machine each run's microVM runs on; nil runs
+	// every one in the Hub's own guest.
 	Placement Placement
 	// Guest is what a command's guest entry runs in; it is asked for on
 	// every run, so it may open the microVM runtime on the first.
@@ -459,6 +455,24 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 			answer = &Refusal{Status: 503, Code: "command_cancelled", Context: traced}
 			return struct{}{}, ctx.Err()
 		case err != nil:
+			if failure, ok := errors.AsType[*PlacementFailure](err); ok {
+				// A run whose runner went away ends interrupted, whoever asked
+				// for it: its next run resumes the work.
+				if failure.Code == RunnerInterrupted {
+					answer = refused(503, "execution_interrupted")
+					answer.FailureCategory = failure.Code
+					return struct{}{}, &failed{errorType: failure.ErrorType, code: failure.Code, deferred: true}
+				}
+				if failure.Deferred && s.record.Source != "manual" {
+					answer = refused(503, "execution_deferred")
+					return struct{}{}, &failed{errorType: failure.ErrorType, code: failure.Code, deferred: true}
+				}
+				message := failure.Say(s.language)
+				answer = s.failed(message, traced)
+				answer.FailureCategory = failure.Code
+				masked := s.mask.Text(message)
+				return struct{}{}, &failed{errorType: failure.ErrorType, code: failure.Code, message: &masked}
+			}
 			message, told := "", false
 			if failure, ok := errors.AsType[*vm.Failure](err); ok && !failure.Runtime {
 				message, told = failure.Text(s.language), true
@@ -617,16 +631,20 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	if err != nil {
 		return wire.CommandReplyJson{}, commandFailure{originalConfigError(copied, err)}
 	}
-	var guest environment.Guest
-	if r.Placement == nil {
-		guest, err = r.Guest(ctx)
-	} else {
-		guest, err = r.Placement.GuestFor(ctx, c.Workspace, c.PersonID, c.WorkKind, c.Access)
-	}
+	guest, err := r.Guest(ctx)
 	if err != nil {
 		return wire.CommandReplyJson{}, err
 	}
-	session, closeSession, err := s.commandSession(ctx, c, &resolved)
+	var placed *Placed
+	if r.Placement != nil {
+		placed, err = r.Placement.Place(ctx, Placing{Command: c, Host: device, Guest: guest, Interrupted: s.interrupted, Log: s.setting.Log})
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		defer placed.Release()
+		guest = placed.Guest
+	}
+	session, closeSession, err := s.commandSession(ctx, c, &resolved, placed)
 	if err != nil {
 		return wire.CommandReplyJson{}, commandFailure{err}
 	}

@@ -1,9 +1,12 @@
 package commands
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"guildbotics/go/internal/base"
@@ -112,4 +115,71 @@ func rotationReason(record map[string]any, now time.Time) string {
 		return "ttl_expired"
 	}
 	return ""
+}
+
+// callFailure is a refused host call carried as an error.
+type callFailure struct{ *host.CallError }
+
+func (f callFailure) Error() string { return f.Message }
+
+// saveOnRunner saves the conversation of a run on another machine: its
+// provider's session files, which the runner's microVM holds, are brought
+// to the Hub first, and only then is the record saved, so an interrupted
+// run publishes no newer record.
+func (t *turns) saveOnRunner(ctx context.Context, args jsontext.Value) (any, *host.CallError) {
+	var req map[string]any
+	if json.Unmarshal(args, &req) != nil {
+		return nil, t.recordError("host_record_invalid")
+	}
+	record := objectField(req, "record")
+	if !t.validConversation(objectField(record, "key")) {
+		return nil, t.recordError("host_conversation_scope")
+	}
+	id := stringField(record, "provider_session_id")
+	if id == "" || record["healthy"] != true {
+		return t.conversation("save", args)
+	}
+	if len(id) > 255 || id == "." || id == ".." || strings.ContainsAny(id, "/\\:*\x00") {
+		return nil, t.recordError("host_session_id_invalid")
+	}
+	saved, err := t.checkpoint(ctx, stringField(objectField(record, "key"), "adapter"), id, func() (any, error) {
+		saved, failure := t.conversation("save", args)
+		if failure != nil {
+			return nil, callFailure{failure}
+		}
+		return saved, nil
+	})
+	if failure, ok := errors.AsType[callFailure](err); ok {
+		return nil, failure.CallError
+	}
+	if refused, ok := errors.AsType[CallRefused](err); ok {
+		return nil, t.recordError(refused.Key)
+	}
+	if err != nil {
+		return nil, t.recordError("host_runner_session_interrupted")
+	}
+	if saved == nil {
+		// A provider may not have written its history yet. Keep the last
+		// resumable record and let the caller continue the current turn.
+		return record, nil
+	}
+	return saved, nil
+}
+
+// ProviderSessionID is the provider session the conversation of person's
+// work (kind, identity) with adapter last saved in workspace; found is
+// false when it has none.
+func ProviderSessionID(workspace, person, adapter, kind, identity string) (id string, found bool, err error) {
+	key := map[string]any{"person_id": person, "adapter": adapter, "work_kind": kind, "work_identity": identity}
+	path := filepath.Join(workspace, ".guildbotics", "local", "agent-runtime", "conversations", person, adapter, digestConversation(key)+".json")
+	data, present, err := base.ReadIfPresent(path)
+	if err != nil || !present {
+		return "", false, err
+	}
+	var record map[string]any
+	if err := json.Unmarshal(data, &record); err != nil {
+		return "", false, err
+	}
+	id, found = record["provider_session_id"].(string)
+	return id, found, nil
 }

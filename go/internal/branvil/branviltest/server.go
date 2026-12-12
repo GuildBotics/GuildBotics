@@ -50,6 +50,12 @@ func (Host) CheckSession(cookie string, csrf *string) (string, error) {
 // OwnerToken is whether token is OwnerToken.
 func (Host) OwnerToken(token string) bool { return token == OwnerToken }
 
+// RunnerClient echoes what reached the host, so tests see the delegation.
+func (Host) RunnerClient(w http.ResponseWriter, _ *http.Request, target string, binary bool) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"target": target, "binary": binary})
+}
+
 // Initialize creates the data directory dataDir with owner as its owner, as
 // the server's first start does with its own name, and an empty
 // configuration for the tests to extend.
@@ -84,6 +90,10 @@ type Server struct {
 	Vault   branvil.Vault
 	Service *branvil.Service
 	http    *httptest.Server
+	// client reaches http over a transport of its own: a connection of a
+	// test in a synctest bubble never sits in http.DefaultTransport, which
+	// every other server's Close closes from outside the bubble.
+	client *http.Client
 }
 
 // GitPath is the git the service and the tests run.
@@ -112,6 +122,18 @@ func Start(t testing.TB, dataDir string, vault branvil.Vault) *Server {
 // does not reach this server.
 func StartAs(t testing.TB, dataDir string, vault branvil.Vault, baseURL string) *Server {
 	t.Helper()
+	return start(t, dataDir, vault, baseURL, Host{})
+}
+
+// StartHosted is Start with host as the service's host, as the Hub
+// embeds it with its own.
+func StartHosted(t testing.TB, dataDir string, vault branvil.Vault, host branvil.Host) *Server {
+	t.Helper()
+	return start(t, dataDir, vault, "", host)
+}
+
+func start(t testing.TB, dataDir string, vault branvil.Vault, baseURL string, host branvil.Host) *Server {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -129,10 +151,11 @@ func StartAs(t testing.TB, dataDir string, vault branvil.Vault, baseURL string) 
 		_ = listener.Close()
 		t.Fatal(err)
 	}
-	svc.SetHost(Host{})
+	svc.SetHost(host)
 	s := &Server{t: t, URL: url, Data: dataDir, Vault: vault, Service: svc,
 		http: &httptest.Server{Listener: listener, Config: &http.Server{Handler: svc.HandlerWith(svc.TestRoutes())}}}
 	s.http.Start()
+	s.client = s.http.Client()
 	t.Cleanup(s.Stop)
 	return s
 }
@@ -181,7 +204,7 @@ func (s *Server) Call(method, path, token string, body any) (int, any) {
 // Do sends req and returns the status and the JSON response, or its text.
 func (s *Server) Do(req *http.Request) (int, any) {
 	s.t.Helper()
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := s.client.Do(req)
 	if err != nil {
 		s.t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
@@ -133,47 +134,75 @@ func (l *Loan) Mounts(readOnly bool) ([]vm.Mount, error) {
 // Begin lends the tool's stand-in to the current turn and returns only
 // that turn's environment, using a mounted file for the local Hub.
 func (l *Loan) Begin(ctx context.Context, workspace, lang string) (map[string]string, error) {
+	env, _, err := l.begin(ctx, workspace, lang, false)
+	return env, err
+}
+
+// BeginRemote begins a turn of a microVM on another machine, which mounts
+// none of the loan's files: they are answered, by their path in the
+// microVM, for the turn to write there.
+func (l *Loan) BeginRemote(ctx context.Context, workspace, lang string) (map[string]string, map[string]string, error) {
+	return l.begin(ctx, workspace, lang, true)
+}
+
+func (l *Loan) begin(ctx context.Context, workspace, lang string, remote bool) (map[string]string, map[string]string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.files != nil {
-		return nil, errLogin
+		return nil, nil, errLogin
 	}
 	t, p := l.tool, l.tool.Provision
 	b := p.Broker
 	files, err := l.service.open(t)
 	if err != nil {
 		status := l.service.Status(t)
-		return nil, l.service.problem(t, lang, "credentials_"+status.Credentials)
+		return nil, nil, l.service.problem(t, lang, "credentials_"+status.Credentials)
 	}
 	l.files = files
 	if _, err := l.access(ctx, workspace, lang, ""); err != nil {
 		l.clear()
-		return nil, err
+		return nil, nil, err
 	}
 	document, standIn, err := t.standIn(l.files, b.StandInPrefix+rand.Text(), time.Now())
 	if err != nil {
 		l.clear()
-		return nil, l.service.problem(t, lang, "credentials_corrupt")
+		return nil, nil, l.service.problem(t, lang, "credentials_corrupt")
 	}
-	env, err := l.writeTurn(document, standIn)
+	env, turnFiles, err := l.writeTurn(document, standIn, remote)
 	if err != nil || ctx.Err() != nil {
 		l.clear()
-		return nil, l.service.problem(t, lang, "credentials_unavailable")
+		return nil, nil, l.service.problem(t, lang, "credentials_unavailable")
 	}
 	l.gateway.Lend(standIn)
-	return env, nil
+	return env, turnFiles, nil
 }
 
-func (l *Loan) writeTurn(document []byte, standIn string) (map[string]string, error) {
+// writeTurn writes the turn's files in the loan's directory, or, for a
+// microVM on another machine, answers them by their path in the microVM.
+func (l *Loan) writeTurn(document []byte, standIn string, remote bool) (map[string]string, map[string]string, error) {
 	p := l.tool.Provision
 	b := p.Broker
 	root := l.tool.guestRoot(environment.GuestHome)
-	dir, err := base.OpenHostDirectory(l.root, false)
-	if err != nil {
-		return nil, err
+	var files map[string]string
+	var dir *base.Dir
+	if remote {
+		files = map[string]string{}
+	} else {
+		opened, err := base.OpenHostDirectory(l.root, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer opened.Close()
+		dir = opened
 	}
-	defer dir.Close()
 	write := func(name string, data []byte) error {
+		if remote {
+			if !utf8.Valid(data) {
+				return errLogin
+			}
+			files[path.Join(root, name)] = string(data)
+			return nil
+		}
 		// The mount caches the file's inode. Open without following links
 		// or blocking on a guest-created pipe, then check before truncating.
 		file, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|syscall.O_NONBLOCK, 0o600)
@@ -203,15 +232,15 @@ func (l *Loan) writeTurn(document []byte, standIn string) (map[string]string, er
 	}
 	if b.StandInCommand == "" {
 		if err := write(p.Auth, document); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	} else {
 		data, err := json.Marshal(map[string]any{"access_token": standIn, "expires_in": 31536000})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if err := write("stand-in.json", data); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		env[b.StandInCommand] = base.ManagedCLICommand("cat", path.Join(root, "stand-in.json"))
 	}
@@ -223,7 +252,7 @@ func (l *Loan) writeTurn(document []byte, standIn string) (map[string]string, er
 	}
 	if len(l.gateway.CA) > 0 {
 		if err := write("ca.pem", l.gateway.CA); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, name := range []string{"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"} {
 			env[name] = path.Join(root, "ca.pem")
@@ -232,7 +261,7 @@ func (l *Loan) writeTurn(document []byte, standIn string) (map[string]string, er
 	for _, pair := range b.TurnEnv {
 		env[pair[0]] = pair[1]
 	}
-	return env, nil
+	return env, files, nil
 }
 
 func (l *Loan) access(ctx context.Context, workspace, lang, rejected string) (string, error) {

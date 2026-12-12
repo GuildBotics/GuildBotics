@@ -26,6 +26,7 @@ import (
 	"guildbotics/go/internal/server/ops/auth"
 	"guildbotics/go/internal/server/ops/commands"
 	opsenvironment "guildbotics/go/internal/server/ops/environment"
+	"guildbotics/go/internal/server/ops/memberruns"
 	"guildbotics/go/internal/vm"
 )
 
@@ -107,6 +108,9 @@ type Options struct {
 	// HoldAwake keeps the machine awake while a command runs; nothing by
 	// default.
 	HoldAwake func() func()
+	// MemberRuns places each run through the Hub's member-run queue, kept
+	// as the fixture's MemberRuns, once a code host is attached.
+	MemberRuns bool
 }
 
 // HostLanguage and HostTimeZone are what the fixture's host tells a
@@ -132,6 +136,9 @@ type Fixture struct {
 	Token string
 	// Client reaches the server whatever the URL.
 	Client *http.Client
+	// MemberRuns is the Hub's member-run queue, if the options asked for
+	// one.
+	MemberRuns *memberruns.Hub
 }
 
 // New is a fixture whose server selected the workspace.
@@ -163,8 +170,14 @@ func New(t *testing.T, opts Options) *Fixture {
 	if holdAwake == nil {
 		holdAwake = func() func() { return func() {} }
 	}
+	if opts.MemberRuns {
+		if f.MemberRuns, err = memberruns.Open(filepath.Join(data, memberruns.PlacementsFile), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	f.API = api.New(api.Options{
-		Auth: f.Auth, Data: data, IdentityRoot: filepath.Join(root, "identity"), MachineName: MachineName, UI: opts.UI,
+		MemberRuns: f.MemberRuns,
+		Auth:       f.Auth, Data: data, IdentityRoot: filepath.Join(root, "identity"), MachineName: MachineName, UI: opts.UI,
 		InstanceID: "instance", HubUpdateDir: opts.HubUpdateDir, Keychain: f.Keys, Workspace: workspace,
 		CodeHost: opts.CodeHost, HookPaths: opts.HookPaths, Now: now, MemberTimeout: opts.MemberTimeout, ChatTransport: opts.ChatTransport,
 		ConfigWriteTimeout: opts.ConfigWriteTimeout,

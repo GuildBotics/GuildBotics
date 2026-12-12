@@ -42,9 +42,13 @@ type turnResponseResult struct {
 	Grant   string            `json:"turn_grant"`
 	Env     map[string]string `json:"env"`
 	Refusal string            `json:"refusal"`
+	Files   map[string]string `json:"turn_files"`
+	// SessionID is a saved conversation's.
+	SessionID string `json:"provider_session_id"`
+	UpdatedAt string `json:"updated_at"`
 }
 
-func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepare func(context.Context, string) (vm.Boot, toollogin.Private, error)) (*toollogin.Loan, func(context.Context, string, string) turnResponse) {
+func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepare func(context.Context, string) (vm.Boot, toollogin.Private, error), configure ...func(*turns)) (*toollogin.Loan, func(context.Context, string, string) turnResponse) {
 	t.Helper()
 	root := t.TempDir()
 	service := &toollogin.Service{Data: filepath.Join(root, "data"), Keychain: withSyntheticKey{}, Log: slog.New(slog.DiscardHandler), Prepare: prepare}
@@ -75,6 +79,9 @@ func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepa
 	}
 	t.Cleanup(func() { cancel(); w.Close() })
 	tasks.window = w
+	for _, c := range configure {
+		c(tasks)
+	}
 	tasks.prepare(&environment.Shape{
 		WorkMounts: map[string]bool{"/work": true, "/work/secret": false},
 		Mounts:     []vm.Mount{{Guest: "/work"}, {Guest: "/work/secret", Readonly: true}},

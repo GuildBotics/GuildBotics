@@ -83,7 +83,7 @@ func (w *World) Artifact(sha, name, token string) (int, []byte) {
 		w.T.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := w.client.Do(req)
 	if err != nil {
 		w.T.Fatal(err)
 	}

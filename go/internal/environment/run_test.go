@@ -60,14 +60,22 @@ func fixture(t *testing.T) (environment.Host, environment.Command, environment.S
 func TestAReadOnlyCommandRunsInItsOwnMicroVMWithOnlyWhatItIsGiven(t *testing.T) {
 	t.Parallel()
 	host, command, session := fixture(t)
-	config := filepath.Join(command.Workspace, ".guildbotics", "config")
+	// The microVM sees each host path at its guest path.
+	guest := func(path string) string {
+		guest, err := environment.GuestPath(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return guest
+	}
+	workspace, config := guest(command.Workspace), guest(filepath.Join(command.Workspace, ".guildbotics", "config"))
 	var resolvedHost string
 	reply, err := environment.Run(t.Context(), envtest.Guest(func(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
 		request, err := envtest.Request(entry)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if request.Name != command.Name || request.Cwd != command.Workspace || request.Invocation != nil ||
+		if request.Name != command.Name || request.Cwd != workspace || request.Invocation != nil ||
 			request.Path != environment.CodeRoot+"/templates/commands/functions/get_os_ui_language.py" {
 			t.Errorf("request %+v", request)
 		}
@@ -80,7 +88,7 @@ func TestAReadOnlyCommandRunsInItsOwnMicroVMWithOnlyWhatItIsGiven(t *testing.T) 
 		if _, inherited := env["PATH"]; inherited {
 			t.Error("the host's environment reached the guest")
 		}
-		if !slices.Equal(entry.Process.Argv, environment.EntryArgv) || entry.Process.Cwd != command.Workspace {
+		if !slices.Equal(entry.Process.Argv, environment.EntryArgv) || entry.Process.Cwd != workspace {
 			t.Errorf("process %v in %s", entry.Process.Argv, entry.Process.Cwd)
 		}
 		facts, err := envtest.Facts(entry)
@@ -89,17 +97,17 @@ func TestAReadOnlyCommandRunsInItsOwnMicroVMWithOnlyWhatItIsGiven(t *testing.T) 
 		}
 		want := map[string]vm.Mount{
 			environment.CodeRoot:        {Guest: environment.CodeRoot, Host: host.Package, Readonly: true},
-			command.Workspace:           {Guest: command.Workspace},
+			workspace:                   {Guest: workspace},
 			config:                      {Guest: config, Host: command.Config.Path(), Readonly: true},
 			"/run/guildbotics/resolved": {Guest: "/run/guildbotics/resolved", Readonly: true},
 		}
 		identities := filepath.Join(host.IdentityRoot, ".guildbotics", "config", "team", "members")
-		want[identities] = vm.Mount{Guest: identities, Host: identities, Readonly: true}
+		want[guest(identities)] = vm.Mount{Guest: guest(identities), Host: identities, Readonly: true}
 		for _, mount := range entry.Boot.Mounts {
 			if mount.Guest == "/run/guildbotics/resolved" {
 				resolvedHost, mount.Host = mount.Host, ""
 			}
-			if want[mount.Guest] != mount || facts.Mounts[mount.Guest] != (mount.Guest == command.Workspace) {
+			if want[mount.Guest] != mount || facts.Mounts[mount.Guest] != (mount.Guest == workspace) {
 				t.Errorf("mount %+v, open %v", mount, facts.Mounts[mount.Guest])
 			}
 		}

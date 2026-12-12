@@ -226,9 +226,26 @@ func TestImportsFollowTheLayers(t *testing.T) {
 	}
 }
 
+// The client build leaves out Branvil, the Hub and the microVM runtime the
+// Hub embeds, but keeps the VM that its runners start: the check of the
+// Rust client-windows job, on the Go client's packages.
 func TestTheClientBuildHasNoHubPackages(t *testing.T) {
 	for _, target := range clientTargets {
-		for _, p := range goList(t, target, "-deps", "./go/cmd/guildbotics-client") {
+		deps := goList(t, target, "-deps", "./go/cmd/guildbotics-client")
+		files := map[string][]string{}
+		for _, p := range deps {
+			files[p.ImportPath] = p.GoFiles
+		}
+		if files[internal+"vm"] == nil {
+			t.Errorf("the %s client build has no VM", target)
+		}
+		// The embedded runtime is a build tag: it must select nothing here.
+		for _, p := range goList(t, target, "-tags", "embed_runtime", "-deps", "./go/cmd/guildbotics-client") {
+			if !slices.Equal(files[p.ImportPath], p.GoFiles) {
+				t.Errorf("embed_runtime changes %s of the %s client build", p.ImportPath, target)
+			}
+		}
+		for _, p := range deps {
 			layer, below := layerOf(p.ImportPath)
 			for _, hub := range hubOnly {
 				if path := strings.TrimSuffix(layer+"/"+below, "/"); path == hub ||

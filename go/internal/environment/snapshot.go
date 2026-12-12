@@ -107,6 +107,12 @@ func readSnapshotStatus(workspace, name string, open func(string) (*os.File, err
 		return status, err
 	}
 	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Windows tells a file read as a directory as missing.
+		if info, statErr := os.Stat(dir); statErr == nil && !info.IsDir() {
+			return SnapshotStatus{}, unreadable(dir, err)
+		}
+	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return SnapshotStatus{}, unreadable(dir, err)
 	}

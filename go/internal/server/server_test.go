@@ -363,7 +363,7 @@ func TestEmbeddedRoutesAreUnavailableUntilPreparationFinishes(t *testing.T) {
 		opts := options(t, freePort(t))
 		prepared := make(chan struct{})
 		host := &embedded{}
-		opts.CodeHost = &CodeHost{Prepare: func(ctx context.Context, _ *auth.Auth) (Embedded, error) {
+		opts.CodeHost = &CodeHost{Prepare: func(ctx context.Context, _ *auth.Auth, _ string, _ *MemberRuns) (Embedded, error) {
 			<-prepared
 			if fails {
 				return nil, errors.New("fixture preparation failed")

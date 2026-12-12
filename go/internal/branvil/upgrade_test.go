@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
@@ -283,17 +285,23 @@ func TestRestoringABackupOfTheRustBuildKeepsEveryRecord(t *testing.T) {
 	if string(keptRedb(t, data)) != string(fixtureFile(t, "backup/branvil.redb")) {
 		t.Error("the kept Rust store differs from the backup's")
 	}
-	// The service answers as the Rust build did before its backup.
+	// The service answers as the Rust build did before its backup, on the
+	// backup's clock: some answers are of the time they are asked at, such
+	// as the next release's name, of that day.
 	var manifest struct {
-		BaseURL string `json:"base_url"`
+		BaseURL   string    `json:"base_url"`
+		CreatedAt time.Time `json:"created_at"`
 	}
 	fixtureJSON(t, "backup/manifest.json", &manifest)
 	var answers map[string]any
 	fixtureJSON(t, "api.json", &answers)
-	s := branviltest.StartAs(t, data, &branvil.MemoryVault{}, manifest.BaseURL)
-	for path, answer := range answers {
-		if got := s.OK(path, branviltest.OwnerToken); !reflect.DeepEqual(got.V, answer) {
-			t.Errorf("%s:\n%s\nwant\n%v", path, got.String(), answer)
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(time.Until(manifest.CreatedAt))
+		s := branviltest.StartAs(t, data, &branvil.MemoryVault{}, manifest.BaseURL)
+		for path, answer := range answers {
+			if got := s.OK(path, branviltest.OwnerToken); !reflect.DeepEqual(got.V, answer) {
+				t.Errorf("%s:\n%s\nwant\n%v", path, got.String(), answer)
+			}
 		}
-	}
+	})
 }

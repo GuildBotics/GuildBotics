@@ -490,7 +490,7 @@ with patch("time.monotonic", side_effect=[0, 60]), patch("__main__.run") as moun
             set -eu
             test "$(id -u):$(id -g)" = 1000:1000
             test ! -x /.branvil-ram-return
-            test ! -x /.branvil-cache
+            test ! -x /branvil-cache
             grep -q ' /work/demo .* - overlay ' /proc/self/mountinfo
             grep -q ' /tmp .* - tmpfs ' /proc/self/mountinfo
             test "$(cat demo/input)" = original

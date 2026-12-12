@@ -17,15 +17,14 @@ const readFlags = 0
 func probeDirectory(string) error { return nil }
 
 // openNoFollow opens path itself, not what a reparse point at it names, and
-// refuses a reparse point. Held handles share no delete access, so a held
-// directory cannot be renamed or replaced under its children.
-func openNoFollow(path string, access, disposition, attrs uint32) (windows.Handle, *windows.ByHandleFileInformation, error) {
+// refuses a reparse point, sharing the access share gives.
+func openNoFollow(path string, access, share, disposition, attrs uint32) (windows.Handle, *windows.ByHandleFileInformation, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return windows.InvalidHandle, nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
-	handle, err := windows.CreateFile(name, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil,
-		disposition, attrs|windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	handle, err := windows.CreateFile(name, access, share, nil, disposition,
+		attrs|windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return windows.InvalidHandle, nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
@@ -41,8 +40,12 @@ func openNoFollow(path string, access, disposition, attrs uint32) (windows.Handl
 	return handle, &info, nil
 }
 
+// openDirectory opens the directory at path. Its handle shares no delete
+// access, so a held directory cannot be renamed or replaced under its
+// children.
 func openDirectory(path string) (*Dir, error) {
-	handle, info, err := openNoFollow(path, windows.GENERIC_READ, windows.OPEN_EXISTING, 0)
+	handle, info, err := openNoFollow(path, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
+		windows.OPEN_EXISTING, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +126,9 @@ func (d *Dir) OpenFile(name string, flag int, _ fs.FileMode) (*os.File, error) {
 	case flag&os.O_TRUNC != 0:
 		disposition = windows.TRUNCATE_EXISTING
 	}
-	handle, _, err := openNoFollow(path, access, disposition, windows.FILE_ATTRIBUTE_NORMAL)
+	// As Rust's File::open, a file stays removable while it is open.
+	share := uint32(windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE)
+	handle, _, err := openNoFollow(path, access, share, disposition, windows.FILE_ATTRIBUTE_NORMAL)
 	if err != nil {
 		return nil, err
 	}

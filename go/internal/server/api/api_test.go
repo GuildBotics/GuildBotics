@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/ops/commands"
@@ -232,8 +234,8 @@ func TestErrorSentencesFollowRequestLanguageAndExplicitReasonsPassThrough(t *tes
 	}
 }
 
-// The registered part of records/golden/api-routes.json: the frozen routes
-// this server has so far keep their methods and paths.
+// records/golden/api-routes.json: every frozen route is registered, and the
+// registered routes are frozen ones but for those added since.
 func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 	t.Parallel()
 	text, err := os.ReadFile(filepath.Join(must(filepath.Abs(".")), "..", "..", "..", "..", "records", "golden", "api-routes.json"))
@@ -252,7 +254,8 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 			route.Path == "/diagnostics/traces/{id}/files" || route.Path == "/diagnostics/traces/{id}/file" {
 			continue
 		}
-		if route.Method == "GET" && (route.Path == "/member/redaction-keys" || route.Path == "/service/member-ticket-load" || route.Path == "/commands/runs/{id}") ||
+		if route.Method == "GET" && (route.Path == "/member/redaction-keys" || route.Path == "/service/member-ticket-load" || route.Path == "/commands/runs/{id}" ||
+			route.Path == "/clients/{target}" || route.Path == "/clients/{target}/binary") ||
 			route.Method == "POST" && (route.Path == "/git-credentials" || route.Path == "/commands/runs/{id}/cancel" || strings.HasPrefix(route.Path, "/config/providers/")) {
 			continue
 		}
@@ -261,6 +264,14 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 		})
 		if !found {
 			t.Errorf("%s %s is not a frozen endpoint", route.Method, route.Path)
+		}
+	}
+	// And every frozen endpoint is registered.
+	for _, e := range frozen {
+		if !slices.ContainsFunc(routes, func(route loopbackauth.Route) bool {
+			return strings.ToUpper(e[0]) == route.Method && variable.ReplaceAllString(e[1], "{}") == variable.ReplaceAllString(route.Path, "{}")
+		}) {
+			t.Errorf("missing %s %s", e[0], e[1])
 		}
 	}
 }
@@ -357,15 +368,37 @@ func TestClassifiedRoutesAreUnderTheGuardAndTheReservedNamespace(t *testing.T) {
 	f.API.AttachCodeHost(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }))
 	cookie, _ := sessionOf(t, f)
 	routes, _ := f.API.Routes()
-	paths := map[string]string{}
+	var paths [][2]string
 	for _, route := range routes {
-		paths[api.Prefix+concrete(route.Path)] = route.Method
+		paths = append(paths, [2]string{api.Prefix + concrete(route.Path), route.Method})
 	}
 	for _, path := range api.MainPaths {
-		paths[concrete(path)] = "GET"
+		paths = append(paths, [2]string{concrete(path), "GET"})
 	}
-	paths["/assets/app.js"], paths["/-/guildbotics/other"], paths["/anything/of/the/code/host"] = "GET", "", ""
-	for path, method := range paths {
+	paths = append(paths, [2]string{"/assets/app.js", "GET"}, [2]string{"/-/guildbotics/other", ""}, [2]string{"/anything/of/the/code/host", ""})
+	// The embedded code host's own routes, the runner's member runs and
+	// client release among them, are behind the same guard and outside
+	// GuildBotics' namespace.
+	code := branviltest.Start(t, filepath.Join(t.TempDir(), "branvil"), &branvil.MemoryVault{})
+	inventory := code.Service.RouteInventory()
+	for _, route := range inventory {
+		if strings.HasPrefix(route.Path, "/-/guildbotics") {
+			t.Errorf("Branvil owns %s", route.Path)
+		}
+		paths = append(paths, [2]string{concrete(route.Path), route.Method})
+	}
+	for _, path := range []string{"/api/v1/runner/member-runs/package", "/api/v1/runner/member-runs/{id}/stream", "/api/v1/runner/clients/{target}"} {
+		if !slices.ContainsFunc(inventory, func(route loopbackauth.Route) bool { return route.Path == path }) {
+			t.Errorf("the code host has no %s", path)
+		}
+	}
+	seen := map[[2]string]bool{}
+	for _, pair := range paths {
+		if seen[pair] {
+			t.Errorf("duplicate %v", pair)
+		}
+		seen[pair] = true
+		path, method := pair[0], pair[1]
 		methods := []string{method}
 		if method == "GET" {
 			methods = append(methods, "HEAD")
@@ -589,5 +622,54 @@ func TestAnOwnerLetsABrowserAndAnAppIn(t *testing.T) {
 	run := map[string]any{"command": "functions/get_os_ui_language", "cwd": "/"}
 	if response := f.Do(t, f.Request(t, "POST", api.Prefix+"/commands/run", run, "Authorization", app)); response.Status != http.StatusBadRequest || response.JSON(t)["code"] != "command_client_cwd_refused" {
 		t.Errorf("an app's run: %d %s", response.Status, response.Body)
+	}
+}
+
+// A CLI's consent reaches only the routes a CLI runs commands, member work,
+// Git credentials, its client and entry links through; every other owner
+// route refuses it. Its redaction keys are the identity's and the
+// workspace's secret names.
+func TestConsentIsConfinedToCLIRoutesAndEntryLinks(t *testing.T) {
+	t.Parallel()
+	f := servertest.New(t, servertest.Options{})
+	for _, dir := range []string{filepath.Join(f.Root, "identity"), f.Workspace()} {
+		config := filepath.Join(dir, ".guildbotics", "config")
+		if err := os.MkdirAll(config, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		keys := "keys: [CUSTOM_CREDENTIAL]\n"
+		if dir == f.Workspace() {
+			keys = "keys: [WORKSPACE_CREDENTIAL, CUSTOM_CREDENTIAL]\n"
+		}
+		if err := os.WriteFile(filepath.Join(config, "secrets.yml"), []byte(keys), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	permitted := []string{
+		"GET /health", "GET /clients/{target}", "GET /clients/{target}/binary", "POST /commands/run",
+		"GET /commands/runs/{id}", "POST /commands/runs/{id}/cancel", "GET /member/redaction-keys",
+		"POST /member/run", "POST /member/plan", "POST /member/git", "POST /git-credentials", "POST /session/links",
+	}
+	consent := "Bearer " + f.AppToken(t, "Laptop")
+	routes, _ := f.API.Routes()
+	for _, route := range routes {
+		key := route.Method + " " + route.Path
+		allowed := slices.Contains(permitted, key)
+		if (route.Auth == loopbackauth.OwnerOrConsent) != allowed {
+			t.Errorf("%s: %v", key, route.Auth)
+		}
+		if !owned(route.Auth) {
+			continue
+		}
+		response := f.Do(t, f.Request(t, route.Method, api.Prefix+concrete(route.Path), nil, "Authorization", consent))
+		if (response.Status == http.StatusUnauthorized) == allowed {
+			t.Errorf("a consent on %s: %d", key, response.Status)
+		}
+		if key == "GET /member/redaction-keys" {
+			var keys []string
+			if err := json.Unmarshal(response.Body, &keys); err != nil || !slices.Equal(keys, []string{"CUSTOM_CREDENTIAL", "WORKSPACE_CREDENTIAL"}) {
+				t.Errorf("redaction keys %s", response.Body)
+			}
+		}
 	}
 }

@@ -103,6 +103,17 @@ func (a *API) runOnce(run asked) commands.Answer {
 			return false
 		}
 	}
+	// A manual run needs a machine that takes member runs: the ticket
+	// workflow asked for by name alone may go to a runner on another
+	// machine, any other run only to the Hub's.
+	if app := a.memberApp(); app != nil {
+		manualTicket := request.Command == scheduler.TicketCommand && len(request.Args) == 0
+		if manualTicket && !app.MemberRunsEnabled() || !manualTicket && !app.HubMemberRunsEnabled() {
+			release()
+			return refusalAnswer(lang, &commands.Refusal{Status: http.StatusServiceUnavailable, Code: "command_error",
+				Reason: base.T(lang, "cli.server.member_runners_disabled")})
+		}
+	}
 	stopping := &commands.Refusal{Status: http.StatusServiceUnavailable, Code: "command_cancelled"}
 	// The ticket workflow asked for by name alone runs the next ticket the
 	// member's patrol would pick; asked with arguments, or as a preflight,

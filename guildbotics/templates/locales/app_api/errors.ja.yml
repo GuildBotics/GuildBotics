@@ -108,3 +108,8 @@ ja:
   host_conversation_scope: "この会話は現在の作業に属していません。"
   host_conversation_unavailable: "会話の記録を利用できません。"
   host_conversation_not_resumable: "再開できるプロバイダーセッションがありません。"
+  host_session_id_invalid: "プロバイダーセッションの ID が不正です。"
+  host_runner_session_interrupted: "ランナーのセッションの転送が中断されました。"
+  host_runner_session_mount_missing: "ランナーにこのツールのセッションのマウントがありません。"
+  host_runner_session_unsaved: "ランナーのセッションを保存できませんでした。"
+  host_runner_assignment_expired: "メンバーの割り当ての期限が切れました。"

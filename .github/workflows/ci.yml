@@ -89,6 +89,7 @@ jobs:
   go-windows:
     # The packages the Go client is built from, tested on Windows with the
     # same MinGW cgo as its cross-build; go-test runs every package on Linux.
+    # Then the client built from them keeps client-windows' contracts.
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -108,7 +109,7 @@ jobs:
           go=false
           while IFS= read -r path; do
             case "$path" in
-              .github/workflows/ci.yml | *.go | go.mod | go.sum) go=true ;;
+              .github/workflows/ci.yml | *.go | go.mod | go.sum | scripts/go-build.sh) go=true ;;
             esac
           done <<<"$changed"
           echo "go=$go" >> "$GITHUB_OUTPUT"
@@ -130,6 +131,41 @@ jobs:
         run: |
           packages=$(go list -deps -f '{{with .Module}}{{if eq .Path "guildbotics"}}{{$.ImportPath}}{{end}}{{end}}' ./go/cmd/guildbotics-client) || exit 1
           go test -count=1 $packages
+      # Branvil's go-client-windows job builds the distributed release binary
+      # with the same script; this runs the Rust client-windows job's contract.
+      - name: Build the Windows client
+        shell: msys2 {0}
+        if: steps.changes.outputs.go == 'true'
+        env:
+          CGO_ENABLED: "1"
+        run: scripts/go-build.sh -o target/go-client/guildbotics.exe ./go/cmd/guildbotics-client
+      - name: Run the client without the build checkout
+        shell: msys2 {0}
+        if: steps.changes.outputs.go == 'true'
+        run: |
+          scratch="$(mktemp -d)"
+          cp target/go-client/guildbotics.exe "$scratch/guildbotics.exe"
+          source="$GITHUB_WORKSPACE"
+          cd "$scratch"
+          moved=()
+          restore_source() {
+            local status=0
+            for dir in "${moved[@]}"; do
+              mv "$source/$dir.source-away" "$source/$dir" || status=$?
+            done
+            return "$status"
+          }
+          trap restore_source EXIT
+          for dir in guildbotics skills; do
+            mv "$source/$dir" "$source/$dir.source-away"
+            moved+=("$dir")
+          done
+          mkdir -p "$scratch/home/.codex"
+          export USERPROFILE="$(cygpath -w "$scratch/home")" GUILDBOTICS_HOME="$(cygpath -w "$scratch/home/.guildbotics")" CODEX_HOME="$(cygpath -w "$scratch/home/.codex")"
+          ./guildbotics.exe version
+          ./guildbotics.exe --help
+          ./guildbotics.exe install
+          test -f "$scratch/home/.agents/skills/guildbotics/SKILL.md"
 
   client-windows:
     # Branvil's client-windows job builds the distributed release binary; this

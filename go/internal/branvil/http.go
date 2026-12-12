@@ -757,7 +757,7 @@ func (a *App) routes() []Route {
 			}
 			return a.backup(r.ctx(), r.caller, input)
 		})},
-	}, a.ciRoutes(), a.ciAdminRoutes())
+	}, a.ciRoutes(), a.memberRunnerRoutes(), a.runnerClientRoutes(), a.ciAdminRoutes())
 }
 
 // events streams the changes of the service as server-sent events.

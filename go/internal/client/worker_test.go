@@ -1,0 +1,401 @@
+package client
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/envtest"
+	"guildbotics/go/internal/protocol/memberrun"
+	"guildbotics/go/internal/runner"
+	"guildbotics/go/internal/runner/ci"
+	"guildbotics/go/internal/runner/executor"
+	"guildbotics/go/internal/vm"
+	"guildbotics/go/internal/vm/vmtest"
+	"guildbotics/go/internal/wire"
+)
+
+// The member-run worker's store is driven by a test binary re-run per
+// runtime home, the one its process is bound to, without booting a microVM.
+func TestMain(m *testing.M) {
+	basetest.Main(m, map[string]func() int{
+		"member-preparation": func() int { return vmtest.Checked(preparationReportsActualWork) },
+	})
+}
+
+func discardLog() *slog.Logger { return slog.New(slog.DiscardHandler) }
+
+func TestRunnerRelayListensOnlyOnIPv4Loopback(t *testing.T) {
+	ln, err := relayListener(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	addr := ln.Addr().(*net.TCPAddr)
+	if !addr.IP.Equal(net.IPv4(127, 0, 0, 1)) {
+		t.Fatalf("listening on %v", addr)
+	}
+	dialed := make(chan error, 1)
+	go func() {
+		conn, err := net.Dial("tcp", addr.String())
+		if err == nil {
+			conn.Close()
+		}
+		dialed <- err
+	}()
+	conn, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := <-dialed; err != nil {
+		t.Fatal(err)
+	}
+	if !conn.RemoteAddr().(*net.TCPAddr).IP.IsLoopback() {
+		t.Fatalf("accepted %v", conn.RemoteAddr())
+	}
+}
+
+func TestPreparationReportsActualWorkAndKeepsTheLastStateDuringChecks(t *testing.T) {
+	t.Parallel()
+	templates, err := filepath.Abs("../../../guildbotics/templates/environment")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	env := basetest.NewEnv(t)
+	output, err := basetest.Command(t, "member-preparation", env.With("MSB_HOME", filepath.Join(root, "msb")),
+		root, templates).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, output)
+	}
+}
+
+// served is a request the member-run API stand-in holds until the test
+// answers it.
+type served struct {
+	kind  string
+	reply chan<- func(http.ResponseWriter)
+}
+
+// preparationReportsActualWork reports the preparation while it is under
+// way, keeps the last state while checking again, removes the build caches
+// and checkouts the Hub no longer keeps.
+func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, root string) {
+	r, err := vm.Open(ctx, home, vmtest.Bundle)
+	if c.Expect(err == nil, "opening: %v", err); err != nil {
+		return
+	}
+	pkg := filepath.Join(root, "package-source")
+	environmentDir := filepath.Join(pkg, "templates", "environment")
+	if err := os.MkdirAll(environmentDir, 0o755); err != nil {
+		c.Expect(false, "%v", err)
+		return
+	}
+	for _, name := range []string{"recipe.json", "cli_provision.json", "requirements.txt"} {
+		data, err := os.ReadFile(filepath.Join(os.Args[2], name))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(environmentDir, name), data, 0o644)
+		}
+		c.Expect(err == nil, "copying %s: %v", name, err)
+	}
+	recipe, err := environment.LoadRecipe(filepath.Join(pkg, "templates"))
+	if c.Expect(err == nil, "the recipe: %v", err); err != nil {
+		return
+	}
+	snapshot := recipe.Name("")
+	c.Expect(os.MkdirAll(filepath.Join(environment.SnapshotsDir(home), snapshot), 0o755) == nil, "the snapshot")
+	preparation := ci.MemberPreparation{Version: base.BuildVersion(), Enabled: true, Snapshot: &snapshot, Images: []ci.Image{}}
+	packed, err := memberrun.Pack(pkg)
+	c.Expect(err == nil, "packing: %v", err)
+
+	requests := make(chan served)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		kind, ok := strings.CutPrefix(req.URL.Path, "/api/v1/runner/member-runs/")
+		if !ok || req.Method != http.MethodGet {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		reply := make(chan func(http.ResponseWriter), 1)
+		select {
+		case requests <- served{kind, reply}:
+		case <-req.Context().Done():
+			return
+		}
+		select {
+		case answer := <-reply:
+			answer(w)
+		case <-req.Context().Done():
+		}
+	}))
+	defer server.Close()
+	api := runner.NewAPI(server.URL, "fixture", nil)
+	workRoot := filepath.Join(root, "member-runs")
+	w := NewWorker(WorkerOptions{Root: workRoot, VMHome: home, Runtime: r, Log: discardLog(),
+		Images: executor.NewMicrosandbox(executor.Options{Home: home, Runtime: r, Runner: "member-runs", Log: discardLog()})})
+	oldCache := filepath.Join(workRoot, "build-cache", strings.Repeat("1", 64), "sccache")
+	c.Expect(os.MkdirAll(oldCache, 0o755) == nil, "the old cache")
+	checkAgain := func() {
+		w.mu.Lock()
+		w.state.nextCheck = time.Now()
+		w.mu.Unlock()
+	}
+	settled := func() ci.MemberInventory {
+		for {
+			w.mu.Lock()
+			updating := w.state.updating
+			w.mu.Unlock()
+			if !updating {
+				return w.Inventory(ctx, api)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	next := func(kind string) served {
+		select {
+		case request := <-requests:
+			c.Expect(request.kind == kind, "asked for %s, not %s", request.kind, kind)
+			return request
+		case <-time.After(5 * time.Second):
+			c.Expect(false, "no request for %s", kind)
+			return served{kind: kind, reply: make(chan func(http.ResponseWriter), 1)}
+		}
+	}
+	state := func(inventory ci.MemberInventory) string {
+		data, _ := json.Marshal(inventory.Preparation)
+		return string(data)
+	}
+	jsonReply := func(value any) func(http.ResponseWriter) {
+		return func(w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.MarshalWrite(w, value)
+		}
+	}
+	const (
+		none      = "null"
+		preparing = `{"state":"preparing"}`
+		ready     = `{"state":"ready"}`
+		failed    = `{"state":"failed","reason":"package"}`
+	)
+
+	c.Expect(state(w.Inventory(ctx, api)) == none, "a preparation before any")
+	for _, retry := range []bool{false, true} {
+		request := next("preparation")
+		previous := none
+		if retry {
+			previous = failed
+		}
+		c.Expect(state(w.Inventory(ctx, api)) == previous, "the state while checking: %v", retry)
+		request.reply <- jsonReply(preparation)
+		request = next("package")
+		report := w.Inventory(ctx, api)
+		c.Expect(state(report) == preparing && len(report.Snapshots) == 0, "the state while placing: %+v", report)
+		if retry {
+			request.reply <- func(w http.ResponseWriter) {
+				w.Header().Set("x-guildbotics-version", base.BuildVersion())
+				_, _ = w.Write(packed)
+			}
+			continue
+		}
+		request.reply <- func(w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) }
+		report = settled()
+		c.Expect(state(report) == failed && len(report.Snapshots) == 0, "the failed placing: %+v", report)
+		checkAgain()
+		w.Inventory(ctx, api)
+	}
+	report := settled()
+	c.Expect(state(report) == ready && slices.Equal(report.Snapshots, []string{snapshot}), "prepared: %+v", report)
+
+	kept, removed := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	_, err = os.Stat(filepath.Join(workRoot, "build-cache"))
+	c.Expect(errors.Is(err, os.ErrNotExist), "the old build caches stay: %v", err)
+	for _, key := range []string{kept, removed} {
+		_, err := r.CreateDisk(ctx, environment.SccacheVolume(key), 128)
+		c.Expect(err == nil, "creating the cache %s: %v", key, err)
+	}
+	checkAgain()
+	report = w.Inventory(ctx, api)
+	c.Expect(state(report) == ready && slices.Equal(report.Snapshots, []string{snapshot}), "checking again: %+v", report)
+	request := next("preparation")
+	report = w.Inventory(ctx, api)
+	c.Expect(state(report) == ready && slices.Equal(report.Snapshots, []string{snapshot}), "while checking: %+v", report)
+	keep := preparation
+	keep.BuildCaches = &[]string{kept}
+	request.reply <- jsonReply(keep)
+	c.Expect(state(settled()) == ready, "checked again")
+	keys, err := r.VolumeKeys(ctx, environment.SccacheVolumePrefix)
+	c.Expect(err == nil && slices.Equal(keys, []string{kept}), "the build caches: %v %v", keys, err)
+
+	// A checkout the Hub no longer keeps loses its clones' disk, and then
+	// its directory, which the inventory reports.
+	work := filepath.Join(workRoot, "work")
+	for _, key := range []string{kept, removed} {
+		c.Expect(os.MkdirAll(filepath.Join(work, key, "clones"), 0o755) == nil, "the checkout %s", key)
+		_, err := r.CreateDisk(ctx, environment.CloneVolume(key), 128)
+		c.Expect(err == nil, "creating the clones %s: %v", key, err)
+	}
+	w.Retain([]string{kept})
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(work, removed)); errors.Is(err, os.ErrNotExist) || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_, err = os.Stat(filepath.Join(work, removed))
+	c.Expect(errors.Is(err, os.ErrNotExist), "the removed checkout stays: %v", err)
+	info, err := os.Stat(filepath.Join(work, kept))
+	c.Expect(err == nil && info.IsDir(), "the kept checkout is gone: %v", err)
+	keys, err = r.VolumeKeys(ctx, environment.CloneVolumePrefix)
+	c.Expect(err == nil && slices.Equal(keys, []string{kept}), "the clones: %v %v", keys, err)
+	c.Expect(slices.Equal(w.Inventory(ctx, api).Checkouts, []string{kept}), "the checkouts reported")
+}
+
+// A claimed run joins the Hub's relay with the runner's token and the
+// lease, runs the plan it is offered on the staged files, and returns the
+// session and the tool state the entry wrote with the reply; once the Hub
+// acknowledged it, the run's files go.
+func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
+	root, vmHome := t.TempDir(), t.TempDir()
+	snapshot := "guildbotics-0123456789abcdef"
+	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(vmHome), snapshot), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	staged := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(staged, "0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staged, "0", "earlier.jsonl"), []byte("earlier"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := memberrun.Pack(staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := memberrun.Plan{
+		Key: strings.Repeat("c", 64), BuildCache: strings.Repeat("d", 64), Snapshot: snapshot, MemoryMiB: 2048, CPUs: 2,
+		Mounts: []memberrun.Mount{
+			{At: "/session", Source: memberrun.SourceSessionDir, Generated: []memberrun.Generated{{Leaf: "state.json", Index: 1}}},
+			{At: "/clones", Source: memberrun.SourceCheckout},
+		},
+		Cwd: "/clones/work", Env: [][2]string{{"LANGUAGE", "ja"}}, Request: []byte(`{"fixture":true}`),
+		ConnectionPorts: []uint16{}, Domains: []string{}, Nameservers: []string{},
+	}
+	type finished struct {
+		control memberrun.Control
+		payload []byte
+		err     error
+	}
+	results := make(chan finished, 1)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/api/v1/runner/member-runs/run-1/stream" || req.Header.Get("Authorization") != "Bearer bvt_fixture" ||
+			req.Header.Get(ci.LeaseHeader) != "lease-1" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		conn, err := websocket.Accept(w, req, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
+		if err != nil {
+			results <- finished{err: err}
+			return
+		}
+		relay := memberrun.NewRelay(context.Background(), nil)
+		incoming := make(chan []byte, 2)
+		go relay.Connect(conn, incoming)
+		defer relay.Stop()
+		result := func() finished {
+			packet, err := memberrun.Encode(memberrun.Control{Kind: memberrun.ControlStart, Start: plan}, archive)
+			if err == nil {
+				err = relay.SendControl(packet)
+			}
+			if err != nil {
+				return finished{err: err}
+			}
+			packet, ok := <-incoming
+			if !ok {
+				return finished{err: errors.New("the runner left")}
+			}
+			control, payload, err := memberrun.Decode(packet)
+			if err != nil {
+				return finished{err: err}
+			}
+			if entries, _ := os.ReadDir(filepath.Join(root, "runs")); len(entries) != 1 {
+				return finished{err: errors.New("the run's files went before the acknowledgement")}
+			}
+			done, _ := memberrun.Encode(memberrun.Control{Kind: memberrun.ControlFinished}, nil)
+			return finished{control, payload, relay.SendControl(done)}
+		}()
+		results <- result
+		// The runner closes the relay once it has the acknowledgement.
+		for range incoming {
+		}
+	}))
+	defer hub.Close()
+
+	var booted environment.Entry
+	w := NewWorker(WorkerOptions{Root: root, VMHome: vmHome, Unavailable: errors.New("no runtime"), Log: discardLog(),
+		Guest: envtest.Guest(func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+			booted = entry
+			session := entry.Boot.Mounts[0].Host
+			if err := os.WriteFile(filepath.Join(session, "later.jsonl"), []byte("later"), 0o644); err != nil {
+				return wire.CommandReplyJson{}, err
+			}
+			if err := os.WriteFile(filepath.Join(session, "state.json"), []byte("state"), 0o644); err != nil {
+				return wire.CommandReplyJson{}, err
+			}
+			return wire.CommandReplyJson{TextOutput: "done"}, nil
+		})})
+	api := runner.NewAPI(hub.URL, "bvt_fixture", nil)
+	if err := w.Run(t.Context(), api, ci.MemberClaim{ID: "run-1", Lease: "lease-1", LeaseSecs: 60}); err != nil {
+		t.Fatal(err)
+	}
+	result := <-results
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	if result.control.Kind != memberrun.ControlFinish || result.control.Finish.Reply.Failure != nil {
+		t.Fatalf("finished with %+v", result.control)
+	}
+	var reply wire.CommandReplyJson
+	if err := wire.Read(result.control.Finish.Reply.Reply, &reply); err != nil || reply.TextOutput != "done" {
+		t.Fatalf("the reply %s: %v", result.control.Finish.Reply.Reply, err)
+	}
+	returned := t.TempDir()
+	if err := memberrun.Unpack(result.payload, returned, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{"0/earlier.jsonl": "earlier", "0/later.jsonl": "later", "1": "state"} {
+		if data, err := os.ReadFile(filepath.Join(returned, filepath.FromSlash(name))); err != nil || string(data) != content {
+			t.Errorf("returned %s: %q %v", name, data, err)
+		}
+	}
+	mounts := booted.Boot.Mounts
+	if len(mounts) != 2 || mounts[0].Guest != "/session" || mounts[1].Volume != environment.CloneVolume(plan.Key) ||
+		mounts[1].Host != "" || booted.Boot.Snapshot != filepath.Join(environment.SnapshotsDir(vmHome), snapshot) ||
+		booted.Process.Env["LANGUAGE"] != "ja" || string(booted.Process.Stdin) != `{"fixture":true}` {
+		t.Errorf("booted %+v", booted)
+	}
+	if info, err := os.Stat(filepath.Join(root, "work", plan.Key)); err != nil || !info.IsDir() {
+		t.Errorf("the checkout's directory: %v", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(root, "runs")); err != nil || len(entries) != 0 {
+		t.Errorf("the run's files stay: %v %v", entries, err)
+	}
+	if !slices.Equal(slots(filepath.Join(root, "work")), []string{plan.Key}) {
+		t.Error("the checkout is not reported")
+	}
+}

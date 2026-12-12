@@ -12,7 +12,9 @@ const (
 	// microVMs that prepare and collect /work.
 	IOMount = "/.branvil-io"
 	// cacheMount is where the collector mounts a new cache disk when saving.
-	cacheMount = "/.branvil-cache"
+	// microsandbox names a disk after its mount point and refuses a name
+	// with other than letters, digits, _ and -, so the path has no ".".
+	cacheMount = "/branvil-cache"
 	// Checkout is the archive of the transfer directory unpacked into /work.
 	Checkout = "checkout.tar"
 	// members are the names of the checkout's members, as the bytes of their

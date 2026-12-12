@@ -1,0 +1,1067 @@
+package memberruns
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/v2"
+	"errors"
+	"log/slog"
+	"maps"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/config"
+	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/runner/ci"
+	"guildbotics/go/internal/server/ops/membergit"
+	"guildbotics/go/internal/workspace"
+)
+
+// HubRunner is the Hub's own machine as a place for member runs.
+const HubRunner = "hub-runner"
+
+// PlacementsFile is where, under the machine's data, the Hub keeps which
+// machine holds each work item's checkout.
+const PlacementsFile = "member-run-placements.json"
+
+// relocateAfter is how long a checkout's work waits for its runner before
+// it may move to another machine.
+const relocateAfter = 600 * time.Second
+
+// Work is a member run waiting for a machine: Hub-only work, or work with a
+// checkout that any machine holding its snapshot may run.
+type Work struct {
+	id         string
+	checkout   *Checkout
+	allocation ci.Usage
+}
+
+// Checkout is the checkout a run works in: Key names the work item's
+// checkout, Repository the clones a closed checkout of the same runner can
+// give to the next run, Subject the work item whose closing lets it go.
+type Checkout struct {
+	Key, Repository, Subject string
+	Snapshot                 Snapshot
+}
+
+// WithCheckout is run id, working in checkout, holding allocation.
+func WithCheckout(id string, checkout Checkout, allocation ci.Usage) *Work {
+	return &Work{id: id, checkout: &checkout, allocation: allocation}
+}
+
+// HubOnly is work only the Hub's machine runs. A helper can share its
+// parent's run ID, but needs its own reservation.
+func HubOnly(allocation ci.Usage) *Work {
+	return &Work{id: "hub-" + hex.EncodeToString(randomBytes(16)), allocation: allocation}
+}
+
+func randomBytes(n int) []byte {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return b
+}
+
+// Snapshot is the microVM snapshot a run with a checkout boots: the
+// recipe's own (named), or the one built on a declared image, named per CPU
+// architecture.
+type Snapshot struct {
+	name  string
+	image *config.BaseImage
+	names map[string]string
+}
+
+// DefaultSnapshot is the recipe's own snapshot, name.
+func DefaultSnapshot(name string) Snapshot { return Snapshot{name: name} }
+
+// CustomSnapshot is the snapshot recipe builds on image, for each CPU
+// architecture the image is declared for.
+func CustomSnapshot(image config.BaseImage, recipe environment.Recipe) Snapshot {
+	names := make(map[string]string, len(image.Digests))
+	for cpu, digest := range image.Digests {
+		names[cpu] = recipe.Name(digest)
+	}
+	return Snapshot{image: &image, names: names}
+}
+
+// on is the snapshot's name on the runner that reported report, if it
+// holds it: a custom one also needs the declared image for its CPU.
+func (s Snapshot) on(report *ci.RunnerReport) (string, bool) {
+	inventory := report.MemberRuns
+	if inventory == nil {
+		return "", false
+	}
+	name := s.name
+	if s.image != nil {
+		digest, ok := s.image.Digests[report.Architecture]
+		if !ok || !slices.ContainsFunc(report.Images, func(held ci.Image) bool {
+			return held.Architecture == report.Architecture && held.Digest == digest && held.Supports(s.image.Reference)
+		}) {
+			return "", false
+		}
+		if name, ok = s.names[report.Architecture]; !ok {
+			return "", false
+		}
+	}
+	return name, slices.Contains(inventory.Snapshots, name)
+}
+
+// Placement is where a run was placed: the Hub's machine (no lease), with
+// the slot of a checkout it took over from a runner if any, or a runner's
+// lease.
+type Placement struct {
+	lease    *Lease
+	checkout string
+}
+
+// Runner is the machine the run is placed on.
+func (p Placement) Runner() string {
+	if p.lease != nil {
+		return p.lease.Runner()
+	}
+	return HubRunner
+}
+
+// Lease is the runner's lease; nil on the Hub.
+func (p Placement) Lease() *Lease { return p.lease }
+
+// Checkout is, on the Hub, the slot of a checkout it took over from a
+// runner; "" for none.
+func (p Placement) Checkout() string { return p.checkout }
+
+// Admission is a waiting run's answer: its placement, or why no machine
+// takes it.
+type Admission struct {
+	Placement Placement
+	Err       error
+}
+
+// ErrRunnersDisabled is work no machine takes member runs for.
+var ErrRunnersDisabled = errors.New("member runs are disabled on every eligible machine")
+
+// MachineLimit is what an eligible machine offers.
+type MachineLimit struct {
+	Name  string
+	Total ci.Usage
+}
+
+// CapacityRefusal is work larger than every eligible machine.
+type CapacityRefusal struct {
+	Required ci.Usage
+	Limits   []MachineLimit
+}
+
+func (c *CapacityRefusal) Error() string { return c.Render("en") }
+
+// Render says the refusal in language.
+func (c *CapacityRefusal) Render(language string) string {
+	limits := make([]string, len(c.Limits))
+	for i, limit := range c.Limits {
+		limits[i] = base.T(language, "cli.server.member_runner_capacity_limit",
+			"cpus", itoa(limit.Total.CPUs), "memory", itoa(limit.Total.MemoryMiB), "name", limit.Name)
+	}
+	return base.T(language, "cli.server.member_runner_capacity",
+		"cpus", itoa(c.Required.CPUs), "memory", itoa(c.Required.MemoryMiB), "limits", strings.Join(limits, "\n"))
+}
+
+// Hub is the Hub's queue of member runs and where each work item's
+// checkout is.
+type Hub struct {
+	// Clock is the time of the queue and its leases; the system's when nil.
+	// Set it before the queue is used.
+	Clock Clock
+
+	file string
+	log  *slog.Logger
+
+	mu         sync.Mutex
+	waiting    []*waiter
+	active     map[string]activeRun
+	locations  map[string]*location
+	runnerSeen map[string]time.Time
+	dirty      bool
+	changed    chan struct{}
+}
+
+type waiter struct {
+	work     *Work
+	reply    chan Admission
+	queuedAt time.Time
+}
+
+type activeRun struct {
+	work  *Work
+	place Placement
+}
+
+// location is where a work item's checkout is; only the first five
+// fields are kept.
+type location struct {
+	Runner       string  `json:"runner"`
+	Slot         string  `json:"slot"`
+	Repository   string  `json:"repository"`
+	Subject      *string `json:"subject"`
+	Closed       bool    `json:"closed"`
+	waitingSince time.Time
+	running      bool
+	lostCheckout bool
+}
+
+// Open is the Hub's queue with the checkouts' places kept in file.
+func Open(file string, log *slog.Logger) (*Hub, error) {
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	locations := map[string]*location{}
+	data, found, err := base.ReadIfPresent(file)
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		var saved map[string]location
+		if err := base.DecodeJSON(data, &saved); err != nil {
+			return nil, err
+		}
+		for key, place := range saved {
+			locations[key] = &place
+		}
+	}
+	h := &Hub{file: file, log: log, active: map[string]activeRun{}, locations: locations,
+		runnerSeen: map[string]time.Time{}, changed: make(chan struct{})}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if compact(h.locations, func(runner string) bool { return runner == HubRunner }) {
+		h.save()
+	}
+	return h, nil
+}
+
+func (h *Hub) clock() Clock {
+	if h.Clock == nil {
+		return systemClock{}
+	}
+	return h.Clock
+}
+
+// notify wakes whoever waits for a change; h.mu is held.
+func (h *Hub) notify() {
+	close(h.changed)
+	h.changed = make(chan struct{})
+}
+
+// Changed is closed at the next change of the queue.
+func (h *Hub) Changed() <-chan struct{} {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.changed
+}
+
+// Wait is enqueued work: its placement, once a machine takes it, and its
+// registration, which holds its place until released.
+type Wait struct {
+	Placement    <-chan Admission
+	Registration *Registration
+}
+
+// Registration holds a run's place in the queue or on its machine.
+type Registration struct {
+	hub  *Hub
+	id   string
+	once sync.Once
+}
+
+// LostCheckout is whether the run's checkout was on a runner that went
+// quiet, so the run did not resume it.
+func (r *Registration) LostCheckout() bool {
+	h := r.hub
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	run, ok := h.active[r.id]
+	if !ok || run.work.checkout == nil {
+		return false
+	}
+	place := h.locations[run.work.checkout.Key]
+	return place != nil && place.lostCheckout
+}
+
+// Release gives the run's place back: a runner's lease is revoked and its
+// checkout is free for the next run.
+func (r *Registration) Release() {
+	r.once.Do(func() {
+		h := r.hub
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.waiting = slices.DeleteFunc(h.waiting, func(w *waiter) bool { return w.work.id == r.id })
+		if run, ok := h.active[r.id]; ok {
+			delete(h.active, r.id)
+			if run.place.lease != nil {
+				run.place.lease.Revoke()
+			}
+			if run.work.checkout != nil {
+				if place := h.locations[run.work.checkout.Key]; place != nil {
+					place.running = false
+				}
+			}
+		}
+		h.notify()
+	})
+}
+
+// Enqueue puts work in the queue.
+func (h *Hub) Enqueue(work *Work) *Wait {
+	reply := make(chan Admission, 1)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if work.checkout != nil {
+		if place := h.locations[work.checkout.Key]; place != nil {
+			place.waitingSince = h.clock().Now()
+		}
+	}
+	h.waiting = append(h.waiting, &waiter{work: work, reply: reply, queuedAt: time.Now()})
+	h.notify()
+	return &Wait{Placement: reply, Registration: &Registration{hub: h, id: work.id}}
+}
+
+// CapacitySource reads what the machines offer for member runs, holding
+// the machine admission until release.
+type CapacitySource interface {
+	MemberRunCapacity() (capacity *branvil.MemberRunCapacity, release func(), err error)
+}
+
+// ErrCancelled is a reservation its run cancelled.
+var ErrCancelled = errors.New("cancelled")
+
+// Reserve enqueues work and waits for its placement, placing it on the
+// Hub's machine itself when the Hub has room, every two seconds and
+// whenever the queue changes. Cancelled with ctx, it leaves the queue.
+func (h *Hub) Reserve(ctx context.Context, source CapacitySource, work *Work) (Placement, *Registration, error) {
+	wait := h.Enqueue(work)
+	check := time.NewTimer(0)
+	defer check.Stop()
+	for {
+		changed := h.Changed()
+		var admission *Admission
+		select {
+		case <-ctx.Done():
+		case answer := <-wait.Placement:
+			admission = &answer
+		case <-check.C:
+			check.Reset(2 * time.Second)
+		case <-changed:
+		}
+		if admission == nil {
+			select {
+			case answer := <-wait.Placement:
+				admission = &answer
+			default:
+			}
+		}
+		// Cancellation comes first, then the placement.
+		switch {
+		case ctx.Err() != nil:
+			wait.Registration.Release()
+			return Placement{}, nil, ErrCancelled
+		case admission != nil && admission.Err != nil:
+			wait.Registration.Release()
+			return Placement{}, nil, admission.Err
+		case admission != nil:
+			return admission.Placement, wait.Registration, nil
+		}
+		capacity, release, err := source.MemberRunCapacity()
+		if err != nil {
+			wait.Registration.Release()
+			return Placement{}, nil, err
+		}
+		h.FillLocalCapacity(capacity)
+		release()
+	}
+}
+
+// FillLocalCapacity refuses the waiting work no machine can take, and
+// places the next run the Hub's machine takes: true when it placed one.
+func (h *Hub) FillLocalCapacity(capacity *branvil.MemberRunCapacity) bool {
+	var places []placeTotal
+	if capacity.HubEnabled {
+		var total *ci.Usage
+		if machine := capacity.HubMachine; machine != nil {
+			usage := ci.Capacity(machine, capacity.Limits)
+			total = &usage
+		}
+		places = append(places, placeTotal{HubRunner, total})
+	}
+	for _, runner := range capacity.Remote {
+		places = append(places, placeTotal{runner.Name, runner.Total})
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.rejectUnplaceable(places)
+	_, placed := h.assign(HubRunner, capacity.HubMachine, capacity)
+	return placed
+}
+
+// Subjects are the work items whose idle checkouts runner, or the Hub,
+// keeps; every runner's for "".
+func (h *Hub) Subjects(runner string) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	subjects := map[string]bool{}
+	for _, place := range h.locations {
+		if (runner == "" || place.Runner == runner || place.Runner == HubRunner) && !place.running && !place.Closed && place.Subject != nil {
+			subjects[*place.Subject] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(subjects))
+}
+
+// CloseSubject lets the idle checkouts of subject go: each runner keeps
+// one closed checkout per repository for the next run.
+func (h *Hub) CloseSubject(subject string) {
+	h.closeSubjects(func(candidate string) bool { return candidate == subject })
+}
+
+func (h *Hub) closeSubjects(closed func(string) bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	changed := false
+	for _, place := range h.locations {
+		if !place.running && !place.Closed && place.Subject != nil && closed(*place.Subject) {
+			place.Closed, changed = true, true
+		}
+	}
+	if changed {
+		compact(h.locations, func(runner string) bool {
+			_, seen := h.runnerSeen[runner]
+			return runner == HubRunner || seen
+		})
+		h.save()
+	}
+}
+
+// UpkeepSource is the code host as the upkeep reads it.
+type UpkeepSource interface {
+	MemberSubjectClosed(ctx context.Context, url string) bool
+	ExecutionRoots() ([]string, error)
+	MemberRunnerRegistry() (registered map[string]bool, release func(), err error)
+}
+
+// Upkeep, from now and every minute until ctx ends, lets go of the
+// checkouts of closed work items and of runners the code host no longer
+// has, then removes what the Hub no longer keeps from the workspaces (the
+// execution roots and the selected one). volumes is the microVM runtime
+// whose disks hold the clones of checkouts the Hub took over.
+func (h *Hub) Upkeep(ctx context.Context, source UpkeepSource, selected func() string, volumes func(context.Context) (membergit.Volumes, error)) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		h.upkeep(ctx, source, selected, volumes)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (h *Hub) upkeep(ctx context.Context, source UpkeepSource, selected func() string, volumes func(context.Context) (membergit.Volumes, error)) {
+	closed := map[string]bool{}
+	for _, subject := range h.Subjects("") {
+		if source.MemberSubjectClosed(ctx, subject) {
+			closed[subject] = true
+		}
+	}
+	if len(closed) > 0 {
+		h.closeSubjects(func(subject string) bool { return closed[subject] })
+	}
+	roots, err := source.ExecutionRoots()
+	if err != nil {
+		h.log.Warn("cannot read workspaces for member runner upkeep", "error", err)
+		return
+	}
+	workspaces := map[string]bool{}
+	for _, root := range roots {
+		workspaces[root] = true
+	}
+	if selected != nil && selected() != "" {
+		workspaces[selected()] = true
+	}
+	registered, release, err := source.MemberRunnerRegistry()
+	if err != nil {
+		h.log.Warn("cannot read runner registry for member runner upkeep", "error", err)
+		return
+	}
+	sorted := slices.Sorted(maps.Keys(workspaces))
+	h.collect(func(name string) bool { return registered[name] }, sorted)
+	release()
+	if volumes == nil {
+		return
+	}
+	runtime, err := volumes(ctx)
+	if err != nil {
+		h.log.Warn("cannot list member clones for retired runner checkouts", "error", err)
+		return
+	}
+	for _, workspace := range sorted {
+		membergit.RemoveRetiredRunnerCheckouts(ctx, h.log, workspace, HubRunner, runtime)
+	}
+}
+
+// save marks the places changed and writes them; h.mu is held.
+func (h *Hub) save() {
+	h.dirty = true
+	h.flush()
+}
+
+// flush writes the places if they changed; h.mu is held. A failed write
+// stays marked for the next.
+func (h *Hub) flush() {
+	if h.dirty {
+		data, err := json.Marshal(h.locations, json.Deterministic(true))
+		if err == nil {
+			err = base.AtomicWrite(h.file, data)
+		}
+		if err != nil {
+			h.log.Warn("cannot save member runner placement", "error", err)
+			return
+		}
+	}
+	h.dirty = false
+}
+
+// ForgetRunner forgets a deleted runner's checkouts, whose records are
+// under workspaces.
+func (h *Hub) ForgetRunner(runner string, workspaces []string) {
+	h.collect(func(name string) bool { return !strings.EqualFold(name, runner) }, workspaces)
+}
+
+// collect forgets the places on runners not registered, then retires, in
+// workspaces, the records of the checkouts no place or run keeps.
+func (h *Hub) collect(registered func(string) bool, workspaces []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	count := len(h.locations)
+	maps.DeleteFunc(h.locations, func(_ string, place *location) bool {
+		return place.Runner != HubRunner && !place.running && !registered(place.Runner)
+	})
+	maps.DeleteFunc(h.runnerSeen, func(runner string, _ time.Time) bool { return !registered(runner) })
+	if len(h.locations) != count {
+		h.dirty = true
+	}
+	h.flush()
+	if h.dirty {
+		return
+	}
+	keep := map[string]bool{}
+	for _, place := range h.locations {
+		keep[membergit.RunnerCheckoutKey(place.Runner, place.Slot)] = true
+	}
+	for _, run := range h.active {
+		switch {
+		case run.place.lease != nil:
+			keep[membergit.RunnerCheckoutKey(run.place.lease.Runner(), run.place.lease.Slot())] = true
+		case run.place.checkout != "":
+			keep[membergit.RunnerCheckoutKey(HubRunner, run.place.checkout)] = true
+		}
+	}
+	for _, workspace := range workspaces {
+		membergit.StageRunnerCheckoutCollection(h.log, workspace, keep)
+	}
+}
+
+// RemoteClaim is runner's member work as it claims with report: nil when
+// it reports no member runs. With capacity, the next run it can take is
+// placed on it; it is always told the checkouts it keeps.
+func (h *Hub) RemoteClaim(name string, report *ci.RunnerReport, capacity *branvil.MemberRunCapacity) *ci.ClaimedWork {
+	inventory := report.MemberRuns
+	if inventory == nil {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.observe(name, inventory)
+	var claim *ci.MemberClaim
+	if capacity != nil {
+		if place, ok := h.assign(name, capacity.HubMachine, capacity); ok && place.lease != nil {
+			c := place.lease.Claim()
+			claim = &c
+		}
+	}
+	keep := h.keep(name)
+	if claim != nil {
+		return &ci.ClaimedWork{Work: ci.WorkMember, Claim: claim, Keep: keep}
+	}
+	return &ci.ClaimedWork{Work: ci.WorkIdle, Keep: keep}
+}
+
+// observe takes runner name's inventory: its closed checkouts it no longer
+// holds go. h.mu is held.
+func (h *Hub) observe(name string, inventory *ci.MemberInventory) {
+	count := len(h.locations)
+	maps.DeleteFunc(h.locations, func(_ string, place *location) bool {
+		return place.Runner == name && place.Closed && !place.running && !slices.Contains(inventory.Checkouts, place.Slot)
+	})
+	compact(h.locations, func(runner string) bool { return runner == name })
+	if len(h.locations) != count {
+		h.save()
+	}
+	h.runnerSeen[name] = h.clock().Now()
+	h.notify()
+}
+
+// Lease is run id's lease on a runner; nil when it is not placed on one.
+func (h *Hub) Lease(id string) *Lease {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.active[id].place.lease
+}
+
+// Waiting is whether a run waits for a machine.
+func (h *Hub) Waiting() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.waiting) > 0
+}
+
+// Usage is what the runs placed on runner hold.
+func (h *Hub) Usage(runner string) ci.Usage {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.usage(runner)
+}
+
+func (h *Hub) usage(runner string) ci.Usage {
+	var total ci.Usage
+	for _, run := range h.active {
+		if run.place.Runner() == runner {
+			total = total.Plus(run.work.allocation)
+		}
+	}
+	return total
+}
+
+// keep is the slots of the checkouts runner name holds; h.mu is held.
+func (h *Hub) keep(name string) []string {
+	keep := []string{}
+	for _, key := range slices.Sorted(maps.Keys(h.locations)) {
+		if place := h.locations[key]; place.Runner == name {
+			keep = append(keep, place.Slot)
+		}
+	}
+	return keep
+}
+
+// assign places the next run runner takes, if any; h.mu is held.
+func (h *Hub) assign(runner string, hub *ci.Machine, capacity *branvil.MemberRunCapacity) (Placement, bool) {
+	index, snapshot, ok := h.nextAssignment(runner, hub, capacity)
+	if !ok {
+		return Placement{}, false
+	}
+	w := h.waiting[index]
+	h.waiting = slices.Delete(h.waiting, index, index+1)
+	var place Placement
+	if checkout := w.work.checkout; checkout != nil {
+		var next *location
+		var reused string
+		place, next, reused = h.placeCheckout(w.work.id, *checkout, runner, snapshot)
+		if reused != "" {
+			delete(h.locations, reused)
+		}
+		h.locations[checkout.Key] = next
+		h.save()
+	}
+	w.reply <- Admission{Placement: place}
+	h.active[w.work.id] = activeRun{w.work, place}
+	h.notify()
+	return place, true
+}
+
+// placeCheckout is where run id's checkout goes on runner: the slot it
+// has there, another closed checkout of its repository there, a slot of
+// its own when it moves, or its key. h.mu is held.
+func (h *Hub) placeCheckout(id string, checkout Checkout, runner, snapshot string) (Placement, *location, string) {
+	previous := h.locations[checkout.Key]
+	lost := false
+	if previous != nil && previous.Runner != HubRunner && previous.Runner != runner {
+		seen, ok := h.runnerSeen[previous.Runner]
+		lost = !ok || h.clock().Now().Sub(seen) >= ci.MemberLeaseSecs*time.Second
+	}
+	reusedKey, reusedSlot := "", ""
+	for _, key := range slices.Sorted(maps.Keys(h.locations)) {
+		place := h.locations[key]
+		if place.Closed && !place.running && place.Runner == runner && place.Repository == checkout.Repository {
+			reusedKey, reusedSlot = key, place.Slot
+			break
+		}
+	}
+	var slot, reused string
+	switch {
+	case previous != nil && previous.Runner == runner:
+		slot = previous.Slot
+	case reusedKey != "" && runner != HubRunner:
+		slot, reused = reusedSlot, reusedKey
+	case previous != nil:
+		sum := sha256.Sum256([]byte(id))
+		slot = hex.EncodeToString(sum[:])
+	default:
+		slot = checkout.Key
+	}
+	var place Placement
+	if runner == HubRunner {
+		if slot != checkout.Key {
+			place.checkout = slot
+		}
+	} else {
+		place.lease = newLease(h.clock(), id, runner, slot, snapshot)
+	}
+	subject := checkout.Subject
+	return place, &location{Runner: runner, Slot: slot, Repository: checkout.Repository, Subject: &subject,
+		running: true, lostCheckout: lost}, reused
+}
+
+type rank int
+
+const (
+	rankExisting rank = iota
+	rankIdle
+	rankRunner
+	rankHub
+)
+
+// candidate is a machine that may take a run in this pass, with what the
+// earlier runs of the pass would hold of it.
+type candidate struct {
+	name             string
+	report           *ci.RunnerReport
+	machine          *ci.Machine
+	limits           ci.JobLimits
+	usage            ci.Usage
+	ci               branvil.CIAdmission
+	memberSlots      uint64
+	plannedMemoryMiB uint64
+	idleRepositories map[string]bool
+}
+
+func (c *candidate) snapshot(w *Work) (string, bool) {
+	if w.checkout == nil || c.report == nil {
+		return "", false
+	}
+	return w.checkout.Snapshot.on(c.report)
+}
+
+// rank is how well the machine suits w, if it can run it at all.
+func (c *candidate) rank(w *Work, h *Hub, now time.Time) (rank, bool) {
+	if c.report != nil {
+		if _, ok := c.snapshot(w); !ok {
+			return 0, false
+		}
+	}
+	if !w.allocation.Fits(c.machine, c.limits) {
+		return 0, false
+	}
+	checkout := w.checkout
+	if checkout == nil {
+		return rankHub, c.name == HubRunner
+	}
+	if place := h.locations[checkout.Key]; place != nil {
+		if place.running {
+			return 0, false
+		}
+		if place.Runner == c.name {
+			return rankExisting, true
+		}
+		if !place.waitingSince.IsZero() && now.Sub(place.waitingSince) < relocateAfter {
+			return 0, false
+		}
+	}
+	switch {
+	case c.idleRepositories[checkout.Repository]:
+		return rankIdle, true
+	case c.name == HubRunner:
+		return rankHub, true
+	}
+	return rankRunner, true
+}
+
+// fits is whether the machine has room for allocation now.
+func (c *candidate) fits(allocation ci.Usage) bool {
+	reserve := c.limits.MemoryReserveMiB(c.machine.TotalMemoryMiB)
+	return addSaturating(c.plannedMemoryMiB, allocation.MemoryMiB) <= subSaturating(c.machine.AvailableMemoryMiB, reserve) &&
+		c.usage.Plus(allocation).Fits(c.machine, c.limits) &&
+		(c.machine.Commit == nil || allocation.MemoryMiB <= subSaturating(c.machine.Commit.AvailableMiB, c.usage.MemoryMiB))
+}
+
+func (c *candidate) remaining() uint64 { return subSaturating(uint64(c.limits.MaxJobs), c.usage.Slots) }
+
+// idleRepositories are the repositories of runner's closed checkouts it
+// still holds (all its closed ones without an inventory); h.mu is held.
+func (h *Hub) idleRepositories(runner string, inventory *ci.MemberInventory) map[string]bool {
+	idle := map[string]bool{}
+	for _, place := range h.locations {
+		if place.Runner == runner && place.Closed && !place.running && (inventory == nil || slices.Contains(inventory.Checkouts, place.Slot)) {
+			idle[place.Repository] = true
+		}
+	}
+	return idle
+}
+
+// nextAssignment is the index of the waiting run requesting takes now and
+// the snapshot it boots there. Earlier runs are accounted for on the
+// machines they would go to, without granting a remote lease before its
+// runner polls; the Hub can take overflow in the same pass. h.mu is held.
+func (h *Hub) nextAssignment(requesting string, hub *ci.Machine, capacity *branvil.MemberRunCapacity) (int, string, bool) {
+	var candidates []*candidate
+	if hub != nil {
+		members := h.usage(HubRunner)
+		candidates = append(candidates, &candidate{name: HubRunner, machine: hub, limits: capacity.Limits,
+			usage: capacity.CI.Usage.Plus(members), ci: capacity.CI, memberSlots: members.Slots,
+			idleRepositories: h.idleRepositories(HubRunner, nil)})
+	}
+	for _, runner := range capacity.Remote {
+		ready := runner.Ready
+		if ready == nil || ready.Report.Machine == nil {
+			continue
+		}
+		members := h.usage(runner.Name)
+		usage := ready.CI.Usage.Plus(members)
+		usage.Slots = max(usage.Slots, ready.Report.RunningJobs)
+		candidates = append(candidates, &candidate{name: runner.Name, report: &ready.Report, machine: ready.Report.Machine,
+			usage: usage, limits: ready.Limits, ci: ready.CI, memberSlots: members.Slots,
+			idleRepositories: h.idleRepositories(runner.Name, ready.Report.MemberRuns)})
+	}
+	if !slices.ContainsFunc(candidates, func(c *candidate) bool { return c.name == requesting }) {
+		return 0, "", false
+	}
+	now := h.clock().Now()
+	type ranked struct {
+		rank  rank
+		index int
+	}
+	var order []ranked
+	for index, w := range h.waiting {
+		best, found := rank(0), false
+		for _, c := range candidates {
+			r, ok := c.rank(w.work, h, now)
+			if ok && (c.name == HubRunner || c.fits(w.work.allocation)) && (!found || r < best) {
+				best, found = r, true
+			}
+		}
+		if found {
+			order = append(order, ranked{best, index})
+		}
+	}
+	slices.SortFunc(order, func(a, b ranked) int { return cmp.Or(cmp.Compare(a.rank, b.rank), cmp.Compare(a.index, b.index)) })
+	hubBlocked := false
+	for _, next := range order {
+		w := h.waiting[next.index]
+		hubEligible := false
+		var selected *candidate
+		var selectedRank rank
+		var bestScore [4]uint64
+		for _, c := range candidates {
+			r, ok := c.rank(w.work, h, now)
+			if !ok {
+				continue
+			}
+			isHub := c.name == HubRunner
+			hubEligible = hubEligible || isHub
+			if isHub && hubBlocked || !c.fits(w.work.allocation) ||
+				!c.ci.AllowsMember(c.limits.MaxJobs, c.memberSlots, w.queuedAt) {
+				continue
+			}
+			score := [4]uint64{uint64(r), boolInt(isHub), math.MaxUint64 - c.remaining(), boolInt(c.name != requesting)}
+			if selected == nil || slices.Compare(score[:], bestScore[:]) < 0 {
+				selected, selectedRank, bestScore = c, r, score
+			}
+		}
+		if selected == nil {
+			// Preserve the Hub's head-of-queue resource reservation.
+			hubBlocked = hubBlocked || hubEligible
+			continue
+		}
+		if selected.name == requesting {
+			snapshot, _ := selected.snapshot(w.work)
+			return next.index, snapshot, true
+		}
+		selected.usage = selected.usage.Plus(w.work.allocation)
+		selected.memberSlots += w.work.allocation.Slots
+		selected.plannedMemoryMiB += w.work.allocation.MemoryMiB
+		if checkout := w.work.checkout; checkout != nil &&
+			(selectedRank == rankIdle || selectedRank == rankExisting && h.locations[checkout.Key].Closed) {
+			delete(selected.idleRepositories, checkout.Repository)
+		}
+	}
+	return 0, "", false
+}
+
+type placeTotal struct {
+	name  string
+	total *ci.Usage
+}
+
+// rejectUnplaceable refuses the waiting work that fits no eligible
+// machine of a known size: none at all when no machine is eligible.
+// Hub-only work counts only the Hub. h.mu is held.
+func (h *Hub) rejectUnplaceable(places []placeTotal) {
+	h.waiting = slices.DeleteFunc(h.waiting, func(w *waiter) bool {
+		var eligible []placeTotal
+		for _, place := range places {
+			if place.name == HubRunner || w.work.checkout != nil {
+				eligible = append(eligible, place)
+			}
+		}
+		if slices.ContainsFunc(eligible, func(place placeTotal) bool {
+			return place.total == nil || w.work.allocation.Within(*place.total)
+		}) {
+			return false
+		}
+		var limits []MachineLimit
+		for _, place := range eligible {
+			if place.total != nil {
+				limits = append(limits, MachineLimit{place.name, *place.total})
+			}
+		}
+		var failure error = ErrRunnersDisabled
+		if len(limits) > 0 {
+			failure = &CapacityRefusal{Required: w.work.allocation, Limits: limits}
+		}
+		w.reply <- Admission{Err: failure}
+		return true
+	})
+}
+
+// compact keeps, of the closed idle checkouts of the runners collect
+// names, the first of each runner's repository.
+func compact(locations map[string]*location, collect func(string) bool) bool {
+	count := len(locations)
+	repositories := map[[2]string]bool{}
+	for _, key := range slices.Sorted(maps.Keys(locations)) {
+		place := locations[key]
+		if !collect(place.Runner) || !place.Closed || place.running {
+			continue
+		}
+		repository := [2]string{place.Runner, place.Repository}
+		if repositories[repository] {
+			delete(locations, key)
+		}
+		repositories[repository] = true
+	}
+	return len(locations) != count
+}
+
+// PreparationImages are the images the runners hold for member runs: the
+// registered workspaces' declared images under data, and those of the runs
+// waiting or running, which may come from outside the registry or from a
+// declaration since edited.
+func (h *Hub) preparationImages(data, templates string) []ci.Image {
+	images := map[ci.Image]bool{}
+	add := func(image *config.BaseImage) {
+		for architecture, digest := range image.Digests {
+			images[ci.Image{Reference: image.Reference, Architecture: architecture, Digest: digest}] = true
+		}
+	}
+	if workspaces, err := registeredWorkspaces(data); err != nil {
+		h.log.Warn("cannot read member workspaces", "error", err)
+	} else {
+		for _, workspace := range workspaces {
+			image, err := config.ReadBaseImage(filepath.Join(workspace, ".guildbotics", "config"), templates)
+			if err != nil {
+				h.log.Warn("cannot read member image", "error", err)
+			} else if image != nil {
+				add(image)
+			}
+		}
+	}
+	h.mu.Lock()
+	for _, w := range h.waiting {
+		if w.work.checkout != nil && w.work.checkout.Snapshot.image != nil {
+			add(w.work.checkout.Snapshot.image)
+		}
+	}
+	for _, run := range h.active {
+		if run.work.checkout != nil && run.work.checkout.Snapshot.image != nil {
+			add(run.work.checkout.Snapshot.image)
+		}
+	}
+	h.mu.Unlock()
+	out := slices.Collect(maps.Keys(images))
+	slices.SortFunc(out, func(a, b ci.Image) int {
+		return cmp.Or(cmp.Compare(a.Reference, b.Reference), cmp.Compare(a.Architecture, b.Architecture), cmp.Compare(a.Digest, b.Digest))
+	})
+	return out
+}
+
+// buildCaches are the build caches the runners keep: one per registered
+// workspace's member. A workspace without a team has none; any other
+// failure to read one is an error.
+func buildCaches(data, identityRoot string) ([]string, error) {
+	workspaces, err := registeredWorkspaces(data)
+	if err != nil {
+		return nil, err
+	}
+	keep := map[string]bool{}
+	for _, workspace := range workspaces {
+		configDir := filepath.Join(workspace, ".guildbotics", "config")
+		team, err := config.LoadTeam(configDir, identityRoot)
+		if errors.Is(err, os.ErrNotExist) && errorPath(err) == filepath.Join(configDir, "team", "project.yml") {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, member := range team.Members {
+			keep[BuildCacheKey(workspace, member.PersonID)] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(keep)), nil
+}
+
+// errorPath is the configuration file err is about, if any.
+func errorPath(err error) string {
+	if file, ok := errors.AsType[*config.FileError](err); ok {
+		return file.Path
+	}
+	if path, ok := errors.AsType[*os.PathError](err); ok {
+		return path.Path
+	}
+	return ""
+}
+
+// BuildCacheKey names the build cache of person's runs from workspace on
+// a runner.
+func BuildCacheKey(workspace, person string) string {
+	return environment.VolumeKey(environment.SccacheDir(workspace, person))
+}
+
+func registeredWorkspaces(data string) ([]string, error) { return workspace.Registered(data) }
+
+func addSaturating(a, b uint64) uint64 {
+	if a > math.MaxUint64-b {
+		return math.MaxUint64
+	}
+	return a + b
+}
+
+func subSaturating(a, b uint64) uint64 {
+	if a < b {
+		return 0
+	}
+	return a - b
+}
+
+func boolInt(b bool) uint64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func itoa(n uint64) string { return strconv.FormatUint(n, 10) }

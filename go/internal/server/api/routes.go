@@ -89,6 +89,8 @@ func (a *API) routes() []route {
 		{Route: loopbackauth.Route{Method: "POST", Path: "/git-credentials", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.gitCredentials)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/member/redaction-keys", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.memberRedactionKeys)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/health", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.health)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/clients/{target}", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.clientManifest)}},
+		{Route: loopbackauth.Route{Method: "GET", Path: "/clients/{target}/binary", Auth: loopbackauth.OwnerOrConsent, Handler: http.HandlerFunc(a.clientBinary)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/shutdown", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.shutdown)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/apps/authorizations", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.authorizeApp)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/session", Auth: loopbackauth.Session, Handler: http.HandlerFunc(a.session)}},
