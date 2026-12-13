@@ -8,8 +8,7 @@ import (
 	bt "guildbotics/go/internal/branvil/branviltest"
 )
 
-// The author yielding the running checks of a pull request that waits
-// (Rust tests/ci.rs).
+// The author yielding the running checks of a pull request that waits.
 
 func TestAuthorYieldsRunningChecksDeferredByReview(t *testing.T) {
 	t.Parallel()

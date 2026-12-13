@@ -5,7 +5,7 @@ description: Use when installing, updating, recovering or troubleshooting the ma
 
 # Hub operations
 
-Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.{sh,ps1}`, `crates/guildbotics/src/hub_update.rs` and `--help`. Below is only what they do not say. `HUB="$HOME/Library/Application Support/GuildBotics/Hub"`.
+Usage, checks and messages are in `scripts/hub-server.sh`, `scripts/hub-forward.{sh,ps1}`, `go/internal/hubcli/update.go` and `--help`. Below is only what they do not say. `HUB="$HOME/Library/Application Support/GuildBotics/Hub"`.
 
 ## Ground rules
 

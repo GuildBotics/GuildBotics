@@ -10,19 +10,6 @@ import (
 	"guildbotics/go/internal/runner/ci"
 )
 
-// The supervisor the guest runs is the Rust runner's, byte for byte, while
-// both runners exist.
-func TestTheSupervisorIsTheRustRunners(t *testing.T) {
-	t.Parallel()
-	rust, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "crates", "gb-runner", "src", "runner", "executor", "ram_workspace.py"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(rust) != supervisor {
-		t.Error("ram_workspace.py differs from the Rust runner's copy")
-	}
-}
-
 func fixtureRAM(returned string) *ramWorkspace {
 	return &ramWorkspace{
 		config: &ci.RAMWorkspace{Paths: []string{"target"}, MaxMiB: 64}, returned: returned, quotaMiB: 128, cache: true,

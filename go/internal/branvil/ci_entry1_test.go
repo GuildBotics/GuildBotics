@@ -12,7 +12,7 @@ import (
 )
 
 // The CI against a real service and real Git, driven by a scripted runner
-// over the runner API (Rust tests/ci.rs, its first part).
+// over the runner API.
 
 // ciMark is text with its jobs names setting key = true.
 func ciMark(text, key string, names ...string) string {

@@ -1,9 +1,6 @@
 package observability
 
-// Runs are recorded as the Python version records them (the cases of
-// records/golden/diagnostics.json, which tests/guildbotics/test_records_golden.py
-// runs through the Python version's writer and reader), and traces keep
-// their correlation apart.
+// Runs follow records/golden/diagnostics.json and traces keep their correlation apart.
 
 import (
 	"context"

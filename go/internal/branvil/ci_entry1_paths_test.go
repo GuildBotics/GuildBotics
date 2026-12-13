@@ -8,7 +8,7 @@ import (
 	"guildbotics/go/internal/branvil/branviltest"
 )
 
-// The selection of jobs by paths (Rust tests/ci.rs).
+// The selection of jobs by paths.
 
 func TestPathsProtectedNonDefaultTipNeedsAPullButThenRunsAllJobs(t *testing.T) {
 	t.Parallel()

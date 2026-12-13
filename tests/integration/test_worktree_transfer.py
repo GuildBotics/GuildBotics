@@ -1,5 +1,4 @@
-"""The real client export, Rust and Go, and guest reconstruction share one
-data contract."""
+"""The Go client export and guest reconstruction share one data contract."""
 
 import base64
 import json
@@ -35,36 +34,11 @@ def git(root, *args, input=None):
     ).stdout
 
 
-# The same roles built from Rust (until #653 removes it) and from Go.
-HELPERS = {
-    "rust": {
-        "worktree-transfer": (
-            "target/debug/examples/worktree-transfer",
-            "cargo build -p gb-environment --example worktree-transfer",
-        ),
-        "worktree-list": (
-            "target/debug/examples/worktree-list",
-            "cargo build -p gb-base --example worktree-list",
-        ),
-    },
-    "go": {
-        role: (
-            f"target/go/{role}",
-            f"go build -o target/go/{role} ./go/cmd/{role}",
-        )
-        for role in ("worktree-transfer", "worktree-list")
-    },
-}
-
-
-HOST = os.getenv("GUILDBOTICS_WORKTREE_HOST")
-
-
-@pytest.fixture(scope="module", params=[HOST] if HOST else sorted(HELPERS))
-def helpers(request):
+@pytest.fixture(scope="module")
+def helpers():
     def helper(role):
-        path, build = HELPERS[request.param][role]
-        executable = Path(path).resolve()
+        executable = Path("target/go", role).resolve()
+        build = f"go build -o target/go/{role} ./go/cmd/{role}"
         assert executable.is_file(), f"Run `{build}` before running this contract test"
         return executable
 

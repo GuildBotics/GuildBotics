@@ -16,7 +16,7 @@ import (
 // fixture is the Rust build's store of schema version 58, as a backup of a
 // service the Rust tests drove through every table, and the listing of its
 // tables those tests checked it against.
-const fixture = "../../../../crates/branvil/tests/fixtures/schema-58"
+const fixture = "../testdata/schema-58"
 
 // listing is every table of the fixture's store: name → [hex key, hex value].
 func listing(t *testing.T) map[string][][2]string {

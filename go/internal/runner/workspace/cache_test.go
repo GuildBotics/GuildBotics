@@ -244,10 +244,10 @@ func TestCacheRoundTripAndEviction(t *testing.T) {
 	dir := t.TempDir()
 	work, root := filepath.Join(dir, "work"), filepath.Join(dir, "cache")
 	must(t, os.MkdirAll(filepath.Join(work, "target"), 0o777))
-	write(t, filepath.Join(work, "Cargo.lock"), "v1")
+	write(t, filepath.Join(work, "go.sum"), "v1")
 	write(t, filepath.Join(work, "target", "a.o"), "object")
 	job := &ci.JobDef{Name: "t"}
-	def := &ci.CacheDef{Paths: []string{"target"}, KeyFiles: []string{"Cargo.lock"}}
+	def := &ci.CacheDef{Paths: []string{"target"}, KeyFiles: []string{"go.sum"}}
 	k1 := CacheKey("acme/demo", job, image, def, 2048, work)
 	if k1 == CacheKey("acme/demo", job, strings.ReplaceAll(image, "1", "2"), def, 2048, work) {
 		t.Fatal("the image's digest is not in the key")
@@ -256,8 +256,9 @@ func TestCacheRoundTripAndEviction(t *testing.T) {
 		t.Fatal("the work quota is not in the key")
 	}
 	o := owner("acme/demo", job.Name)
+	now := testClock()
 	archive := packed(t, dir, "object")
-	_, err := newTestCache(root).saveTaken(k1, o, archive, 1<<20)
+	_, err := NewCache(root, now).saveTaken(k1, o, archive, 1<<20)
 	must(t, err)
 	// Staging moves the original image out of the attempt directory.
 	// Reusing that path does not affect the published image.
@@ -267,22 +268,22 @@ func TestCacheRoundTripAndEviction(t *testing.T) {
 	write(t, archive, "changed")
 	fresh := filepath.Join(dir, "fresh")
 	must(t, os.MkdirAll(fresh, 0o777))
-	write(t, filepath.Join(fresh, "Cargo.lock"), "v1")
+	write(t, filepath.Join(fresh, "go.sum"), "v1")
 	if CacheKey("acme/demo", job, image, def, 2048, fresh) != k1 {
 		t.Fatal("the key depends on more than the key files' content")
 	}
 	into := filepath.Join(fresh, "cache.raw")
 	for range 2 {
-		if content, size := restored(t, newTestCache(root), k1, into); content != "object" || size != taken(t, dir, "object") {
+		if content, size := restored(t, NewCache(root, now), k1, into); content != "object" || size != taken(t, dir, "object") {
 			t.Fatal(content, size)
 		}
 	}
-	write(t, filepath.Join(fresh, "Cargo.lock"), "v2")
+	write(t, filepath.Join(fresh, "go.sum"), "v2")
 	// What the saving VM measured its file system holds is what a restore
 	// says, whatever the image takes.
-	_, err = newTestCache(root).save(k1, o, packed(t, dir, "object"), 200<<20, 1<<30)
+	_, err = NewCache(root, now).save(k1, o, packed(t, dir, "object"), 200<<20, 1<<30)
 	must(t, err)
-	if _, size := restored(t, newTestCache(root), k1, into); size != 200<<20 {
+	if _, size := restored(t, NewCache(root, now), k1, into); size != 200<<20 {
 		t.Fatal(size)
 	}
 	k2 := CacheKey("acme/demo", job, image, def, 2048, fresh)
@@ -290,7 +291,7 @@ func TestCacheRoundTripAndEviction(t *testing.T) {
 		t.Fatal("the key files are not in the key")
 	}
 	// A limit that fits only one entry keeps the newest.
-	_, err = newTestCache(root).saveTaken(k2, o, packed(t, dir, "object"), sizes(root, k1))
+	_, err = NewCache(root, now).saveTaken(k2, o, packed(t, dir, "object"), sizes(root, k1))
 	must(t, err)
 	if exists(filepath.Join(root, k1)) || !exists(filepath.Join(root, k2)) {
 		t.Fatal("the newest entry is not the one kept")

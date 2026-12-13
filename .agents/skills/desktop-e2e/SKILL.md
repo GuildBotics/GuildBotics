@@ -11,9 +11,9 @@ description: Use when running or updating the desktop Playwright E2E specs (desk
 ## Before pushing a PR that changes a screen
 
 - Run only the related specs, by name: `npm run e2e -- members.spec.ts navigation.spec.ts`. Without names Playwright runs all of them; do that only on explicit request or approval (AGENTS.md).
-- Run them in a member's isolated environment. If you already work there, run the command directly from `desktop/` after `npm ci` at the repo root. The image already provides Chromium (`docker/agent-environment/Dockerfile`), so skip `npm run e2e:install`. The first run fetches npm and Cargo dependencies and builds into the repo's `target/`.
+- Run them in a member's isolated environment. If you already work there, run the command directly from `desktop/` after `npm ci` at the repo root. The image already provides Chromium (`docker/agent-environment/Dockerfile`), so skip `npm run e2e:install`. The first run fetches npm and Go dependencies and builds into the repo's `target/`.
 - If this machine cannot run `browser-test-server` or Chromium (for example a Windows client), delegate. Write a request file naming the specs, the screens to capture, where to put the images, the secrets to mask and the result to report, then pipe it in: `guildbotics run ask --person <member> --cwd <repo> < request.txt`. The copy includes uncommitted changes.
-- On a machine that can run it, install the `rust-toolchain.toml` Rust (on Linux also `libcap-ng-dev`), run `npm run e2e:install` once, then run the same command.
+- On a machine that can run it, install Go as specified in `go.mod` and a C compiler, run `npm run e2e:install` once, then run the same command.
 - In the PR, record the specs you ran and their results, plus any spec you could not run and why.
 
 ## Screenshots for visual changes

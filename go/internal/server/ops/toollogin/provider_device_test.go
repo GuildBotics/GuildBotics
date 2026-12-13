@@ -185,8 +185,7 @@ func TestRecorderTerminatesConnectOnLoopback(t *testing.T) {
 
 func TestRealDevicePinnedCLIProviderContracts(t *testing.T) {
 	service, boot, runtime := deviceLogin(t)
-	script, err := os.ReadFile(filepath.Join(service.Package, "..", "crates", "gb-server", "src",
-		"tool_login", "tests", "real_device", "run_cli.py"))
+	script, err := os.ReadFile(filepath.Join("testdata", "run_cli.py"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,7 +5,7 @@
 //     jsontext.Value in type declarations, so a payload the host passes
 //     through keeps its own text, numbers included.
 //   - The decoders use encoding/json/v2, which matches member names exactly
-//     as the Python and Rust versions do; the generator writes v1's, which
+//     as the Python version does; the generator writes v1's, which
 //     ignores case.
 //   - A type the generator declared twice under X and X_<n>, because two
 //     schemas carry the same definition, is declared once.

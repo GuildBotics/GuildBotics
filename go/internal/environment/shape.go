@@ -74,13 +74,13 @@ func shape(host Host, c Command) (*Shape, error) {
 	mounts = append(mounts, access.Grants...)
 	// A writable command's builds keep their compilation results for the
 	// member's later commands; a read-only one's stay on the microVM's disk.
-	sccache := ""
+	goCache := ""
 	if !readOnly {
-		dir := SccacheDir(workspace, c.PersonID)
-		if sccache, err = GuestPath(dir); err != nil {
+		dir := BuildCacheDir(workspace, c.PersonID)
+		if goCache, err = GuestPath(dir); err != nil {
 			return nil, err
 		}
-		mounts = append(mounts, vm.Mount{Guest: sccache, QuotaMiB: SccacheQuotaMiB, Volume: SccacheVolume(VolumeKey(dir))})
+		mounts = append(mounts, vm.Mount{Guest: goCache, QuotaMiB: BuildCacheQuotaMiB, Volume: BuildCacheVolume(VolumeKey(dir))})
 	}
 	read, err := inspectedMounts(host, workspace, c.Config, append([]wire.CommandAccessInspectsElem{wire.CommandAccessInspectsElemConfig}, c.Access.Inspects...))
 	if err != nil {
@@ -144,8 +144,8 @@ func shape(host Host, c Command) (*Shape, error) {
 	if c.Language != "" {
 		env["LANGUAGE"] = c.Language
 	}
-	if sccache != "" {
-		env["SCCACHE_DIR"] = sccache
+	if goCache != "" {
+		env["GOCACHE"] = goCache
 	}
 	for _, told := range [][2]string{
 		{"GUILDBOTICS_WORKSPACE_ROOT", workspace}, {"GUILDBOTICS_CONFIG_DIR", c.Config.Source()},

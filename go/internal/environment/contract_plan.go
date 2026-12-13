@@ -13,19 +13,19 @@ import (
 )
 
 const (
-	// CloneQuotaMiB is the capacity of a private working copy: a full Rust
-	// workspace build exceeds the runtime's default.
+	// CloneQuotaMiB is the capacity of a private working copy: a full workspace
+	// build exceeds the runtime's default.
 	CloneQuotaMiB uint32 = 16 * 1024
 	// CloneVolumeMiB is the capacity of the named disk with a member's
 	// clones at one place, build outputs included. The host keeps only what
 	// the disk's files use, so it is the most they may grow to.
 	CloneVolumeMiB uint32 = 256 * 1024
-	// SccacheQuotaMiB is the capacity of a member's sccache disk: more than
-	// the image's SCCACHE_CACHE_SIZE, so a full cache still fits.
-	SccacheQuotaMiB uint32 = 8 * 1024
+	// BuildCacheQuotaMiB limits the member's Go build cache.
+	BuildCacheQuotaMiB uint32 = 8 * 1024
 
-	CloneVolumePrefix   = "gb-member-clones-"
-	SccacheVolumePrefix = "gb-member-sccache-"
+	CloneVolumePrefix = "gb-member-clones-"
+	// Keep the existing volume namespace so runners can reclaim stale disks.
+	BuildCacheVolumePrefix = "gb-member-sccache-"
 )
 
 // VolumeKey is the digest of a member's directory on the Hub, which names
@@ -40,15 +40,15 @@ func VolumeKey(path string) string {
 // VolumeKey of the member's Hub clones.
 func CloneVolume(key string) string { return CloneVolumePrefix + key }
 
-// SccacheVolume is the named disk with a member's sccache directory: the
-// VolumeKey of SccacheDir.
-func SccacheVolume(key string) string { return SccacheVolumePrefix + key }
+// BuildCacheVolume is the named disk with a member's Go build cache: the
+// VolumeKey of BuildCacheDir.
+func BuildCacheVolume(key string) string { return BuildCacheVolumePrefix + key }
 
-// SccacheDir is where a member's writable commands find sccache's results,
+// BuildCacheDir is where a member's writable commands find Go build results,
 // so its next clone reuses its dependencies' compilation: one per workspace
 // and member, so one member's results never reach another's build.
-func SccacheDir(workspace, person string) string {
-	return filepath.Join(workspace, ".guildbotics", "local", "build-cache", person, "sccache")
+func BuildCacheDir(workspace, person string) string {
+	return filepath.Join(workspace, ".guildbotics", "local", "build-cache", person, "go-build")
 }
 
 func clonesDir(workspace, person string) string {

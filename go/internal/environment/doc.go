@@ -1,2 +1,2 @@
-// Package environment ports gb-environment: the isolated environment of a command.
+// Package environment implements the isolated environment of a command.
 package environment

@@ -16,11 +16,11 @@ merge.
 GuildBotics pins its provisioned tools in `CliAgentProvision` in
 `guildbotics/intelligences/cli_agents.py`, and the Node.js that Codex and Claude
 Code run on in `node_version` and `node_sha256` in
-`guildbotics/templates/environment/recipe.json`. The Rust snapshot recipe in
-`crates/gb-environment/src/recipe.rs` reads that file and
+`guildbotics/templates/environment/recipe.json`. The Go snapshot recipe in
+`go/internal/environment/recipe.go` reads that file and
 `guildbotics/templates/environment/cli_provision.json`. The snapshot installs
 the pinned Node.js over the base image's version. Its own libraries are locked in `uv.lock` (exported to
-`guildbotics/templates/environment/requirements.txt` for the snapshot), `Cargo.lock`, and
+`guildbotics/templates/environment/requirements.txt` for the snapshot), `go.sum`, and
 `package-lock.json`, and the code
 host reports the vulnerable ones as dependency alerts. This workflow updates
 the pins and the locks; it does not establish that the new releases work on a
@@ -102,7 +102,7 @@ Grok Build's installer (`https://x.ai/cli/install.sh`) reads the same
 ## 2. Update what depends on the version
 
 After changing a pin in `CliAgentProvision`, regenerate the catalog that the
-Rust recipe consumes and check it against the Python declarations:
+Go recipe consumes and check it against the Python declarations:
 
 ```sh
 uv run --no-sync python scripts/generate-environment-catalog.py
@@ -120,7 +120,7 @@ git grep -nIiE '(codex|claude[- ]code|grok( build)?)[^0-9(=_]{0,24}[ @/]v?[0-9]+
 # Every full version, and every version-named fixture, in the files that describe the tools
 git grep -nIE '(^|[^0-9.])[0-9]+\.[0-9]+\.[0-9]+([^0-9.]|$)|_[0-9]+_[0-9]+_[0-9]+\.json' \
   -- guildbotics/intelligences/cli_agents.py guildbotics/guest \
-     guildbotics/templates/environment crates/gb-environment \
+     guildbotics/templates/environment go/internal/environment \
      guildbotics/templates/intelligences/cli_agents tests/guildbotics/guest \
      | grep -v 'node:'
 ```
@@ -182,7 +182,7 @@ alone, and go on with the tools. Dismissed alerts are a human decision and are
 not touched.
 
 Each alert names in `manifest_path` a lock, or a manifest that declares the
-package directly (`pyproject.toml`, `crates/<crate>/Cargo.toml`), and the
+package directly (`pyproject.toml`, `go.mod`), and the
 `package`, the `affected_versions` range, and the `patched_version`. An alert on
 a manifest is one fix with the alert of the same advisory on its lock: judge
 and report the two together. When the lock's alert of that advisory is not
@@ -205,11 +205,7 @@ requirement, each with its own target:
 An alert concerns the locked versions and requirements it matches, and the
 requirements that resolve to a locked version it matches. A lock that already
 holds the fix gives no locked version a target, while a requirement that still
-states an affected version keeps one. For example, with `affected_versions`
-`< 1.2.4`, `patched_version` 1.2.4, a locked 1.2.4 and a `Cargo.toml`
-requirement `"1.2.0"`, only the requirement has a target: it becomes
-`"1.2.4"` and `Cargo.lock` stays (`uv.lock` and `package-lock.json` also
-record requirements, so they change with them).
+states an affected version keeps one.
 
 First look at the remote default branch: an alert none of whose concerned
 locked versions and requirements there has a target is fixed where it ships;
@@ -225,7 +221,7 @@ the others as they are:
 | `manifest_path` | Raise it with |
 | --- | --- |
 | `uv.lock`, `guildbotics/templates/environment/requirements.txt`, `pyproject.toml` | First raise the lower bound of each requirement in `pyproject.toml` that has a target to its target, keeping its other clauses, so that the manifest states the fix. Then, when a locked version has a target, `uv lock --upgrade-package '<package>==<target>'` (without the version, uv may raise it past the fix, across a major); otherwise `uv lock`, which records the requirement and keeps the locked version (`--upgrade-package` would move it down to the target). See who requires it with `uv tree --frozen --universal --invert --package <package>` (without `--universal` it shows only this machine's platform, and misses a package such as `brotlicffi` that only another Python implementation installs). Then export the snapshot's list again (both manifests are one fix) |
-| `Cargo.lock`, `crates/<crate>/Cargo.toml` | `cargo update -p <package>@<locked_version> --precise <target>` for each locked version that has a target. If the registry cannot be written, point `CARGO_HOME` to a writable directory. Raise each requirement that has a target in each `crates/<crate>/Cargo.toml` (every dependency table, including dev, build and target-specific ones) to `"<target>"`, keeping the entry's other keys, so that the manifest states the fix. A requirement with an operator other than caret (`~`, `=`, `<`, `>`) changes meaning when rewritten: leave the alert open instead. |
+| `go.sum`, `go.mod` | Run `go get <module>@<target>` and `go mod tidy`. Check the selected module versions and any indirect changes. |
 | `package-lock.json` | At the repository root: a transitive dependency with `npm update <package>` (`npm install <package>` would add it to `package.json` as a direct dependency); a direct one with `npm install <package>@^<target> --workspace <workspace>` for each requirement that has a target (update every workspace that declares it), which also raises its range in `package.json`. npm cannot pick the target of a transitive dependency: `npm update` takes the newest version the requirers' ranges admit, which can be a later major (a `*` or `>=1 <3` range), so the check below decides |
 
 ```bash
@@ -236,8 +232,7 @@ uv export --frozen --no-dev --no-emit-project --no-header --no-annotate \
 
 This is the export `tests/test_environment_requirements.py` checks.
 
-Then read every version of the package the lock now holds (`cargo tree -i <package>@<version>` for each version in
-`Cargo.lock`, `uv tree --frozen --universal --package <package>`,
+Then read every version of the package the lock now holds (`go list -m all`, `uv tree --frozen --universal --package <package>`,
 `npm ls <package> --all`, or the lock entries) and compare each with the one it replaced, and read each requirement of it in the
 manifests. An alert is resolved only
 when each locked version it concerns is now at or above its target and in the
@@ -255,10 +250,8 @@ Leave an alert open and report why when:
 - it has no `patched_version`;
 - its final locked versions or requirements are not resolved as above: a target is in
   another major, the packages that require it do not admit it, a direct
-  dependency's range in `Cargo.toml`, `pyproject.toml` or `package.json` has an upper bound
+  dependency's range in `go.mod`, `pyproject.toml` or `package.json` has an upper bound
   that excludes it, or the tool picked a version in another major;
-- the patched Rust dependency needs a newer compiler than the applicable
-  `rust-version` in `Cargo.toml`; changing the compiler requirement is a human decision;
 - reaching it needs changes beyond the manifests and locks, or the non-device
   checks fail with it;
 - its `manifest_path` is not one of the above.
@@ -286,24 +279,21 @@ uv run --no-sync pylint guildbotics
 uv run --no-sync python -m pytest tests/guildbotics/intelligences -m 'not real_device'
 ```
 
-When a tool pin, Node.js pin, or `uv.lock` changes, check the Rust snapshot
+When a tool pin, Node.js pin, or `uv.lock` changes, check the Go snapshot
 recipe without building a real snapshot:
 
 ```bash
-cargo nextest run --locked -p gb-environment --test main -E 'test(/^snapshot::/)'
+go test -count=1 ./go/internal/environment/...
 uv run --no-sync python -m pytest tests/test_environment_requirements.py tests/scripts/test_environment_catalog.py
 ```
 
-When `Cargo.lock` or a `Cargo.toml` changes, run the workspace checks:
+When `go.sum` or a `go.mod` changes, run the workspace checks:
 
 ```sh
-cargo fmt --all --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo nextest run --locked --workspace
+go mod tidy -diff
+go vet ./go/... .
+go test -race -count=1 ./go/... .
 ```
-
-nextest runs each test in its own process, which the code host's (`crates/branvil`) process-wide Git
-lock requires.
 
 When `uv.lock` changed, also run `uv run --no-sync lint-imports` and the whole
 suite, `uv run --no-sync python -m pytest tests/ -n auto -m 'not real_device'`:

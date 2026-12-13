@@ -246,7 +246,7 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 	var existing []string
 	listed := w.unavailable
 	if w.runtime != nil {
-		existing, listed = w.runtime.VolumeKeys(ctx, environment.SccacheVolumePrefix)
+		existing, listed = w.runtime.VolumeKeys(ctx, environment.BuildCacheVolumePrefix)
 	}
 	resp, err := memberGet(ctx, api, "preparation")
 	if err != nil {
@@ -269,7 +269,7 @@ func (w *Worker) prepare(ctx context.Context, api *runner.API, stage *ci.Prepara
 		case status.BuildCaches != nil && listed == nil:
 			for _, key := range existing {
 				if !slices.Contains(*status.BuildCaches, key) {
-					if err := w.runtime.RemoveVolume(ctx, environment.SccacheVolume(key)); err != nil {
+					if err := w.runtime.RemoveVolume(ctx, environment.BuildCacheVolume(key)); err != nil {
 						w.log.Warn("cannot remove unused member build cache: " + err.Error())
 					}
 				}
@@ -636,7 +636,7 @@ func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byt
 			}
 			volume = environment.CloneVolume(plan.Key)
 		case memberrun.SourceBuildCache:
-			volume = environment.SccacheVolume(plan.BuildCache)
+			volume = environment.BuildCacheVolume(plan.BuildCache)
 		case memberrun.SourceArtifacts, memberrun.SourceSessionDir, memberrun.SourceSessionFile:
 			if _, err := os.Lstat(src); err == nil {
 				if err := os.Rename(src, capture); err != nil {

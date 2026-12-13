@@ -2,7 +2,7 @@
 (``records/golden/commands.json``).
 
 The fixture's inputs are written by hand. Which file a name runs and the team
-a command runs in are the host's alone (``crates/gb-config/tests/golden.rs``)
+a command runs in are the host's alone (``go/internal/config/golden_test.go``)
 and written by hand too; what a command declares is written by this module:
 ``uv run --no-sync python -m tests.guildbotics.test_commands_golden`` writes
 it again, after a bundled command or the guest's parse changed.

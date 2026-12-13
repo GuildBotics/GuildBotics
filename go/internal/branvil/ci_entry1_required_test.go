@@ -12,7 +12,7 @@ import (
 )
 
 // Supersession and required checks: what a pull request needs before it
-// merges (Rust tests/ci.rs).
+// merges.
 
 func TestRapidPushesSupersedeOlderCommitsAndTheirLateResultsNeverCount(t *testing.T) {
 	t.Parallel()

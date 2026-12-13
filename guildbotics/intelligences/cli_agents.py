@@ -238,7 +238,7 @@ class CliAgentProvision(BaseModel):
     state_root_env: str = ""
     #: Where the tool on this machine reads user skills from, relative to the
     #: home directory; one under the state root moves with ``state_root_env``.
-    #: GuildBotics puts its skill there (``crates/guildbotics/src/install_cli.rs``).
+    #: GuildBotics puts its skill there (``go/internal/client/install.go``).
     user_skills: str = ""
     auth: str = ""
     #: The variable that points the tool at ``auth``, for a tool whose

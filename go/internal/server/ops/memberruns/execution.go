@@ -678,7 +678,7 @@ func stage(e environment.Entry, s staging, root string) ([]memberrun.Mount, []ou
 	if err != nil {
 		return nil, nil, err
 	}
-	cache, err := environment.GuestPath(environment.SccacheDir(s.workspace, s.person))
+	cache, err := environment.GuestPath(environment.BuildCacheDir(s.workspace, s.person))
 	if err != nil {
 		return nil, nil, err
 	}

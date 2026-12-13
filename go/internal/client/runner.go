@@ -466,7 +466,7 @@ func encodeCommand(script string) string {
 // the runner. No credentials enter the task or the child's command line.
 func serviceScript(executable string, port int, machineRoot string) string {
 	read := func(name string) string {
-		data, err := guildbotics.Assets.ReadFile("crates/gb-server/src/client/" + name)
+		data, err := guildbotics.Assets.ReadFile("go/internal/client/" + name)
 		if err != nil {
 			panic(err) // embedded
 		}

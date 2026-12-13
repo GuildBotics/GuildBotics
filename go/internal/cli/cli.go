@@ -1,4 +1,4 @@
-// Package cli ports the commands both the Hub and client builds have.
+// Package cli implements the commands both the Hub and client builds have.
 package cli
 
 import (

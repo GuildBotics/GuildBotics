@@ -246,7 +246,7 @@ def test_os_error_normalization_preserves_all_other_requirement_fields():
         "satisfied": False,
         "message": "ランタイムを /one に配置できませんでした: Python OS error",
     }
-    same = dict(base, message="ランタイムを /one に配置できませんでした: Rust OS error")
+    same = dict(base, message="ランタイムを /one に配置できませんでした: Go OS error")
     assert _requirement(base) == _requirement(same)
     for changed in (
         dict(same, satisfied=True),

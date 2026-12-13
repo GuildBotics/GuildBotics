@@ -3,7 +3,7 @@ selected: one AI CLI turn in the member's clone, driven until the run records
 its completion.
 
 Selection, the working-lane move and the status comments of a failed run are
-the host's (``crates/gb-server``).
+the host's (``go/internal/server``).
 """
 
 from __future__ import annotations

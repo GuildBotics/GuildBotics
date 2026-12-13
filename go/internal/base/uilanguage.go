@@ -26,7 +26,7 @@ import (
 // languageAliases are the codes langcodes reads as other ones, and the whole
 // tags it replaces.
 var languageAliases = sync.OnceValue(func() map[string]map[string]bool {
-	data, err := fs.ReadFile(guildbotics.Assets, "crates/gb-environment/src/language_aliases.json")
+	data, err := fs.ReadFile(guildbotics.Assets, "go/internal/base/language_aliases.json")
 	var table map[string][]string
 	if err == nil {
 		err = json.Unmarshal(data, &table)

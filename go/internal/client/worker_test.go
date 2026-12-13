@@ -148,7 +148,7 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 	workRoot := filepath.Join(root, "member-runs")
 	w := NewWorker(WorkerOptions{Root: workRoot, VMHome: home, Runtime: r, Log: discardLog(),
 		Images: executor.NewMicrosandbox(executor.Options{Home: home, Runtime: r, Runner: "member-runs", Log: discardLog()})})
-	oldCache := filepath.Join(workRoot, "build-cache", strings.Repeat("1", 64), "sccache")
+	oldCache := filepath.Join(workRoot, "build-cache", strings.Repeat("1", 64), "go-build")
 	c.Expect(os.MkdirAll(oldCache, 0o755) == nil, "the old cache")
 	checkAgain := func() {
 		w.mu.Lock()
@@ -225,7 +225,7 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 	_, err = os.Stat(filepath.Join(workRoot, "build-cache"))
 	c.Expect(errors.Is(err, os.ErrNotExist), "the old build caches stay: %v", err)
 	for _, key := range []string{kept, removed} {
-		_, err := r.CreateDisk(ctx, environment.SccacheVolume(key), 128)
+		_, err := r.CreateDisk(ctx, environment.BuildCacheVolume(key), 128)
 		c.Expect(err == nil, "creating the cache %s: %v", key, err)
 	}
 	checkAgain()
@@ -238,7 +238,7 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 	keep.BuildCaches = &[]string{kept}
 	request.reply <- jsonReply(keep)
 	c.Expect(state(settled()) == ready, "checked again")
-	keys, err := r.VolumeKeys(ctx, environment.SccacheVolumePrefix)
+	keys, err := r.VolumeKeys(ctx, environment.BuildCacheVolumePrefix)
 	c.Expect(err == nil && slices.Equal(keys, []string{kept}), "the build caches: %v %v", keys, err)
 
 	// A checkout the Hub no longer keeps loses its clones' disk, and then

@@ -353,7 +353,7 @@ func TestOnlyTheCloneMountLetsTheGuestAddMoreThanTheRuntimeDefault(t *testing.T)
 	}
 	cloneGuest := spelled(t, hostNamed(t, clones))
 	home := func(relative string) string { return spelled(t, hostNamed(t, filepath.Join(m.host.Home, relative))) }
-	sccache := spelled(t, hostNamed(t, SccacheDir(m.workspace, "mirabel")))
+	goCache := spelled(t, hostNamed(t, BuildCacheDir(m.workspace, "mirabel")))
 	for _, readOnly := range []bool{true, false} {
 		request := m.command(t, m.packaged("get_os_ui_language.py"), wire.CommandAccessInspectsElemConfig, wire.CommandAccessInspectsElemDiagnostics)
 		request.Access.ReadOnly = readOnly
@@ -361,7 +361,7 @@ func TestOnlyTheCloneMountLetsTheGuestAddMoreThanTheRuntimeDefault(t *testing.T)
 		made := mustShape(t, m.host, request)
 		// Every kind of mount is there: the code, what the command inspects,
 		// the grants of either access, and a read-only command's empty
-		// working directory or a writable command's clones and sccache disks.
+		// working directory or a writable command's clones and build cache disks.
 		kinds := []string{
 			CodeRoot, spelled(t, hostNamed(t, filepath.Join(m.workspace, ".guildbotics", "config"))),
 			spelled(t, hostNamed(t, filepath.Join(m.workspace, ".guildbotics", "local", "run"))),
@@ -376,7 +376,7 @@ func TestOnlyTheCloneMountLetsTheGuestAddMoreThanTheRuntimeDefault(t *testing.T)
 				t.Error("a read-only command has the clones")
 			}
 		} else {
-			kinds = append(kinds, cloneGuest, sccache)
+			kinds = append(kinds, cloneGuest, goCache)
 		}
 		for _, guest := range kinds {
 			if !hasGuest(guest) {
@@ -396,8 +396,8 @@ func TestOnlyTheCloneMountLetsTheGuestAddMoreThanTheRuntimeDefault(t *testing.T)
 			switch mount.Guest {
 			case cloneGuest:
 				expected = CloneVolumeMiB
-			case sccache:
-				expected = SccacheQuotaMiB
+			case goCache:
+				expected = BuildCacheQuotaMiB
 			}
 			if mount.QuotaMiB != expected {
 				t.Errorf("%+v", mount)
@@ -409,13 +409,13 @@ func TestOnlyTheCloneMountLetsTheGuestAddMoreThanTheRuntimeDefault(t *testing.T)
 	}
 }
 
-func TestOnlyAWritableCommandAttachesItsOwnMembersSccacheDisk(t *testing.T) {
+func TestOnlyAWritableCommandAttachesItsOwnMembersBuildCacheDisk(t *testing.T) {
 	t.Parallel()
 	m := newShapeMachine(t)
 	cached := func(made *Shape) []vm.Mount {
 		var mounts []vm.Mount
 		for _, mount := range made.Mounts {
-			if strings.HasPrefix(mount.Volume, SccacheVolumePrefix) {
+			if strings.HasPrefix(mount.Volume, BuildCacheVolumePrefix) {
 				mounts = append(mounts, mount)
 			}
 		}
@@ -430,10 +430,10 @@ func TestOnlyAWritableCommandAttachesItsOwnMembersSccacheDisk(t *testing.T) {
 			t.Fatal(err)
 		}
 		made := mustShape(t, m.host, request)
-		own := hostNamed(t, SccacheDir(m.workspace, person))
+		own := hostNamed(t, BuildCacheDir(m.workspace, person))
 		disks := cached(made)
 		if len(disks) != 1 || disks[0].Guest != spelled(t, own) || disks[0].Host != "" || disks[0].Readonly ||
-			disks[0].QuotaMiB != SccacheQuotaMiB {
+			disks[0].QuotaMiB != BuildCacheQuotaMiB {
 			t.Fatalf("%s: %+v", person, disks)
 		}
 		volumes = append(volumes, disks[0].Volume)
@@ -441,17 +441,17 @@ func TestOnlyAWritableCommandAttachesItsOwnMembersSccacheDisk(t *testing.T) {
 		if _, err := os.Stat(own); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s: %v", own, err)
 		}
-		if made.Env["SCCACHE_DIR"] != spelled(t, own) {
-			t.Errorf("SCCACHE_DIR %s", made.Env["SCCACHE_DIR"])
+		if made.Env["GOCACHE"] != spelled(t, own) {
+			t.Errorf("GOCACHE %s", made.Env["GOCACHE"])
 		}
 		// GuildBotics attaches it for the builds; work does not happen there.
 		if open, told := commandFacts(t, made).Mounts[spelled(t, own)]; !told || open {
 			t.Errorf("%s: told %v, open %v", person, told, open)
 		}
-		// A read-only command's sccache keeps its cache on the microVM's disk.
+		// A read-only command keeps its cache on the microVM's disk.
 		request.Access.ReadOnly = true
 		read := mustShape(t, m.host, request)
-		if _, told := read.Env["SCCACHE_DIR"]; len(cached(read)) != 0 || told {
+		if _, told := read.Env["GOCACHE"]; len(cached(read)) != 0 || told {
 			t.Errorf("%s: a read-only command has the cache", person)
 		}
 	}

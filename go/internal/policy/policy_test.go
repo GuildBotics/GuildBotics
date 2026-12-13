@@ -227,8 +227,7 @@ func TestImportsFollowTheLayers(t *testing.T) {
 }
 
 // The client build leaves out Branvil, the Hub and the microVM runtime the
-// Hub embeds, but keeps the VM that its runners start: the check of the
-// Rust client-windows job, on the Go client's packages.
+// Hub embeds, but keeps the VM that its runners start.
 func TestTheClientBuildHasNoHubPackages(t *testing.T) {
 	for _, target := range clientTargets {
 		deps := goList(t, target, "-deps", "./go/cmd/guildbotics-client")

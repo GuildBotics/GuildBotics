@@ -1,6 +1,6 @@
 """Read-only provider usage probes inside a private login-state microVM.
 
-Only the normalized snapshot reaches stdout. The Rust host owns the VM;
+Only the normalized snapshot reaches stdout. The Go host owns the VM;
 this process owns and reaps the tool and all subprocesses it starts.
 """
 

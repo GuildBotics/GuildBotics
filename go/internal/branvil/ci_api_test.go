@@ -9,7 +9,7 @@ import (
 	"guildbotics/go/internal/runner/ci"
 )
 
-// The CI API's own tests (Rust ci/api.rs tests).
+// The CI API's own tests.
 
 // A retry waits for the repository lock that ref cleanup holds, so it
 // follows the cleanup: the attempt it queues is the deferred retry of a

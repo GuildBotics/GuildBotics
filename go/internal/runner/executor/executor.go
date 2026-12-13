@@ -1,4 +1,4 @@
-// Package executor ports gb-runner's executors: where a job's commands run.
+// Package executor implements where a job's commands run.
 // The one implementation is microsandbox (one microVM per job), driven
 // through the SDK in go/internal/vm. There is no host executor: when the
 // executor is unusable, jobs conclude startup_failure.

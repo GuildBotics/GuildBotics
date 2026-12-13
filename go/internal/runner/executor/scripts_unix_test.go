@@ -209,7 +209,7 @@ func TestTheCacheScriptStreamsOnlySelectedPathsAndChecksBothTars(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	work, io, disk, bin := filepath.Join(dir, "work"), filepath.Join(dir, "io"), filepath.Join(dir, "disk"), filepath.Join(dir, "bin")
-	cachedFiles := []string{"target/debug/a.o", ".ci/cargo-home/registry/index/i", "star*/x/f", "it's/f"}
+	cachedFiles := []string{"target/debug/a.o", ".ci/go/mod/index/i", "star*/x/f", "it's/f"}
 	otherFiles := []string{"out/report.txt", "src/main.rs", "starry/x/f", "secret/inner/x"}
 	for _, file := range append(slices.Clone(cachedFiles), otherFiles...) {
 		write(t, filepath.Join(work, file), file)
@@ -217,7 +217,7 @@ func TestTheCacheScriptStreamsOnlySelectedPathsAndChecksBothTars(t *testing.T) {
 	mkdirs(t, io, bin)
 	symlink(t, "secret", filepath.Join(work, "linked"))
 	symlink(t, "../secret", filepath.Join(work, "target/alias"))
-	cached := []string{"target/", ".ci/cargo-home/registry", "linked/inner", "star*/x", "it's", "missing", "missing\nCACHE_KEEP\nBRANVIL\nx"}
+	cached := []string{"target/", ".ci/go/mod", "linked/inner", "star*/x", "it's", "missing", "missing\nCACHE_KEEP\nBRANVIL\nx"}
 	// Both faults let tar copy all its bytes before returning an error.
 	writeScript(t, filepath.Join(bin, "tar"), `#!/bin/sh
 /usr/bin/tar "$@" || exit $?

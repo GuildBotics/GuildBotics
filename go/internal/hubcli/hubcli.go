@@ -1,4 +1,4 @@
-// Package hubcli ports the commands only the Hub build has, and hands every
+// Package hubcli implements the commands only the Hub build has, and hands every
 // other command line to cli.
 package hubcli
 

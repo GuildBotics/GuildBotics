@@ -121,7 +121,7 @@ for (const width of [1440, 1024]) {
         },
       ],
     };
-    // Feed a fixed wire response to the real browser. The Rust integration test
+    // Feed a fixed wire response to the real browser. The Go integration test
     // covers the same response with a pull stored in Branvil.
     await page.route("**/ticket-timeline?*", (route) => route.fulfill({ json: timeline }));
     await page.route("**/config/members/demo-*/avatar", (route) => {

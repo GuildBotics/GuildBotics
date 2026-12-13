@@ -193,4 +193,4 @@ node_modules/
 go/internal/environment/host/runtime/
 
 # The schema-58 fixture is a whole backup, CI job logs included.
-!crates/branvil/tests/fixtures/schema-58/backup/ci/logs/*.log
+!go/internal/branvil/testdata/schema-58/backup/ci/logs/*.log

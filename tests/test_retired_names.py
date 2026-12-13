@@ -19,7 +19,6 @@ RETIRED_DIRECTORY = ".branvil/"
 # environment variables.
 STORED_SECRETS = {"BRANVIL_ADMIN_TOKEN", "BRANVIL_TOKEN", "BRANVIL_TOKEN_ID"}
 STORED_SECRET_FILES = {
-    "crates/gb-server/src/hub_data.rs": STORED_SECRETS,
     "go/internal/hubcli/data_migration.go": STORED_SECRETS,
 }
 GIT_TOKEN_FILES = {"records/golden/secret_migration.json"}
@@ -76,23 +75,22 @@ def names_the_product(name: str, text: str) -> bool:
 def test_a_retired_name_is_found() -> None:
     assert retired_names("a.sh", "echo $BRANVIL_SHA") == {"BRANVIL_SHA"}
     assert retired_names("a.md", "see `.branvil/ci.toml`") == {RETIRED_DIRECTORY}
-    assert retired_names("a.rs", '"BRANVIL_TOKEN"') == {"BRANVIL_TOKEN"}
+    assert retired_names("a.go", '"BRANVIL_TOKEN"') == {"BRANVIL_TOKEN"}
     assert retired_names(
         "records/golden/secret_migration.json", "BRANVIL_DATA_DIR"
     ) == {"BRANVIL_DATA_DIR"}
     assert not retired_names(
         "records/golden/secret_migration.json", "BRANVIL_GIT_TOKEN_A"
     )
-    assert not retired_names("crates/gb-server/src/hub_data.rs", "`BRANVIL_TOKEN_ID`")
     assert not retired_names(
         "go/internal/hubcli/data_migration.go", "`BRANVIL_TOKEN_ID`"
     )
     assert retired_names(
         "go/internal/hubcli/data_migration.go", "BRANVIL_DATA_DIR"
     ) == {"BRANVIL_DATA_DIR"}
-    assert retired_names("a.rs", 'format!("[branvil] {text}")') == {RETIRED_LOG_PREFIX}
-    assert not retired_names("a.rs", "[guildbotics] sandbox started")
-    assert not retired_names("a.rs", "ALICE_BRANVIL_TOKEN BRANVIL:KEEP /.branvil-log")
+    assert retired_names("a.go", '"[branvil] message"') == {RETIRED_LOG_PREFIX}
+    assert not retired_names("a.go", "[guildbotics] sandbox started")
+    assert not retired_names("a.go", "ALICE_BRANVIL_TOKEN BRANVIL:KEEP /.branvil-log")
 
 
 def test_no_tracked_file_uses_a_retired_name() -> None:
@@ -126,7 +124,7 @@ def test_the_product_name_is_found_only_in_outward_text() -> None:
         locale, "branvil:\n  api:\n    stopped: The code host stopped.\n"
     )
     assert not names_the_product(
-        "skills/guildbotics/SKILL.md", "the crate `crates/branvil`"
+        "skills/guildbotics/SKILL.md", "the package `go/internal/branvil`"
     )
     assert not names_the_product("AGENTS.md", "Branvil")
     assert not names_the_product("desktop/src/App.tsx", "Branvil")
@@ -142,10 +140,8 @@ def test_no_outward_text_names_the_product() -> None:
     assert not found
 
 
-def test_the_ci_reads_the_current_configuration_file() -> None:
+def test_the_ci_configuration_is_tracked() -> None:
     assert ".guildbotics-ci.toml" in tracked_files()
-    pipeline = (ROOT / "crates/branvil/src/ci/pipeline.rs").read_text("utf-8")
-    assert 'pub const PIPELINE_PATH: &str = ".guildbotics-ci.toml";' in pipeline
 
 
 def test_guest_entry_instructions_use_the_snapshot_interpreter():

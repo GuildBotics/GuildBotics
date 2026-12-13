@@ -73,8 +73,7 @@ func dgWant(t *testing.T, got, want any, context ...any) {
 	}
 }
 
-// dgEvent is a record of trace with an attribute, as the unit tests of the
-// Rust version write them.
+// dgEvent builds a trace record with an attribute.
 func dgEvent(t *testing.T, trace, kind, eventType string) map[string]any {
 	t.Helper()
 	return dgParse(t, fmt.Sprintf(`{"kind":%q,"type":%q,"trace_id":%q,"payload":{},
@@ -237,7 +236,7 @@ func TestAFullIndexIsRewrittenInPlaceWithItsNewestRecords(t *testing.T) {
 
 // Each record of the shared fixture is routed to the transcript, and to the
 // index exactly when the Python version indexes it.
-func TestRustRoutesTheSharedFixture(t *testing.T) {
+func TestRoutesTheSharedFixture(t *testing.T) {
 	for _, c := range dgFixture(t, "diagnostics-routing").([]any) {
 		root := t.TempDir()
 		record := get(c, "record").(map[string]any)

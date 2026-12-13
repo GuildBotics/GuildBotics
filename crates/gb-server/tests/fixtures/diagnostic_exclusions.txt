@@ -1,2 +1,0 @@
-# Retained translations for the removed Python HTTP client; never count these as live Rust usage.
-integrations.branvil.api.not_branvil	The embedded DataApi is statically Branvil, so no HTTP server identity probe remains after #81/#88.

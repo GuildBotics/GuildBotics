@@ -8,27 +8,27 @@
 - `.gitignore` 対象は参照しない。互換用フォールバックや旧形式の並行サポートを追加しない（保存形式の版上げだけは下の手順に従う）。
 - 自然言語の意味判定は既存のLLM判定基盤を使う。キーワード列挙で代替しない。
 - コメントとdocstringは英語で書く。
-- 画面・CLI・API が利用者に返すエラーや案内は `guildbotics/templates/locales/` のキーで出す（Rust は `crates/gb-server/src/i18n.rs`、Python は `guildbotics.utils.i18n_tool.t()`）。固定文を書かない。
+- 画面・CLI・API が利用者に返すエラーや案内は `guildbotics/templates/locales/` のキーで出す（Go は `go/internal/base/i18n.go`、Python は `guildbotics.utils.i18n_tool.t()`）。固定文を書かない。
 - 未実装の計画はリポジトリに残さずチケットで管理する。人向けの説明文書は作らない。
 
 ## 設計の境界
 
-- 依存や公開範囲を広げる前に、既存の下位層の型や関数で表せるか確かめる。記録のcrate（`gb-workspace`、`gb-observability`）は操作や画面を知らず、画面はproviderの応答を解釈しない。APIで画面向けの値を整え、データの判断は操作側へ置く。
-- Rust hostがコマンドの解決、チームとメンバー、スロット、許可範囲を決め、Python guestは受け取った `ResolvedGuest` の表で子コマンドを解決する。優先順やアクセス判定を両側で二重に実装しない。
+- 依存や公開範囲を広げる前に、既存の下位層の型や関数で表せるか確かめる。記録のパッケージ（`workspace`、`observability`）は操作や画面を知らず、画面はproviderの応答を解釈しない。APIで画面向けの値を整え、データの判断は操作側へ置く。
+- Go hostがコマンドの解決、チームとメンバー、スロット、許可範囲を決め、Python guestは受け取った `ResolvedGuest` の表で子コマンドを解決する。優先順やアクセス判定を両側で二重に実装しない。
 - hostの環境変数をguestへ継承しない。実トークンやAPIキーはhostで保持し、許可した要求だけをメンバー窓口や認証ゲートウェイで中継する。
-- チケット・PR・CIはgb-serverからBranvilのagentモジュールを直接呼ぶ。上流サービス固有の処理は `upstream::Host` の実装、チャットのprovider選択は `gb-integrations/src/factory.rs` に置き、判定は共通の巡回・選択処理に置く。providerは読み取った状態を渡すだけにする。空の成功は実際に0件のときだけ返し、読めなかったことを空の一覧で表さない。チャットの参照providerの `local` は実サービス固有のIDや名前空間をまねない。`gb-member` にはWindowsのクライアントも使う部分だけを置き、クライアントのビルドにBranvilを含めない。
-- 書き込みは対象サービスの設定が指す範囲を検査し、member gitはpushの資格情報を渡す前に同じ境界を通す。サービスとメンバーのGitは、システムやユーザーのGit設定・credential helper・`GIT_*` を継承しない（Branvilは `src/git.rs`、テストは `tests/common/mod.rs` の `git` / `git_as`）。トークンはURLや引数に入れない。
+- チケット・PR・CIはserverからBranvilのagent関数を直接呼ぶ。上流サービス固有の処理は `go/internal/branvil/upstream*.go` の実装、チャットのprovider選択は `go/internal/integrations/factory.go` に置き、判定は共通の巡回・選択処理に置く。providerは読み取った状態を渡すだけにする。空の成功は実際に0件のときだけ返し、読めなかったことを空の一覧で表さない。チャットの参照providerの `local` は実サービス固有のIDや名前空間をまねない。`member` にはWindowsのクライアントも使う部分だけを置き、クライアントのビルドにBranvilを含めない。
+- 書き込みは対象サービスの設定が指す範囲を検査し、member gitはpushの資格情報を渡す前に同じ境界を通す。サービスとメンバーのGitは、システムやユーザーのGit設定・credential helper・`GIT_*` を継承しない（go/internal/branvil/git.go）。トークンはURLや引数に入れない。
 - 実行の記録、メンバー単位の排他、完了判定は共通の実行境界に1つだけ置く。手動・定期・巡回・イベントで別の判定を作らない。runの終わりに確かめるCIは必須チェックだけで、PRのマージ可否はBranvilのlandingが決める。
 - チャットは発生時刻を時間窓、`position` を順序に使い、返信や外部書き込みの前に依頼元スレッドの新着を確かめる。接続できないサービスで見送った予定は消化せず、連続失敗に数えない。
-- 共有ファイルの更新は `gb-base/src/shared_writes.rs` の書き込み境界を通す（identityが先、共有lockが先）。設定の比較・書き込み・revisionは `gb-config/src/repository.rs` だけで扱う。端末固有の `local/` は共有しない。
+- 共有ファイルの更新は `go/internal/base/sharedwrites.go` の書き込み境界を通す（identityが先、共有lockが先）。設定の比較・書き込み・revisionは `go/internal/config/repository.go` だけで扱う。端末固有の `local/` は共有しない。
 - 秘密は暗号化ストアとOSキーチェーンに置き、平文のファイルへ逃がさない。壊れた索引を空として扱わない。共有記録に端末固有の値を入れず、マスクとサイズ制限は共通の処理で行う。診断の文脈を捨てるためにエラー全体を隠さない。実データや token の中身を見ない。
 - Branvilはloopbackだけで待ち受け、リモート接続はOSのOpenSSHの転送を使う。画面のテーマ・トークン・Mantineの版はdesktopとそろえ、共通部品は `desktop/src/ui/` に置く。
 - メンバーの手順の正本は `guildbotics/templates/member/reference.md`。workflowの封筒、起動元ごとの情報、手順の本文を分け、複数のプロンプトが使う規則は共通の層に置く。
 
 ## 保存形式を変えるとき
 
-- GuildBoticsの共有記録を古い版で読めない形へ変えるときは `SHARED_RECORD_SCHEMA_VERSION` を上げ、`crates/gb-server/src/hub_data.rs` の `server hub-data upgrade` に直前の1版からの変換と `check` の検査を足す。
-- Branvilのstoreは `crates/branvil/src/store.rs` の `SCHEMA_VERSION` を上げ、`upgrade.rs` に直前の1版からの変換を置く。
+- GuildBoticsの共有記録を古い版で読めない形へ変えるときは `base.SharedRecordSchemaVersion` を上げ、`go/internal/hubcli/data.go` の `server hub-data upgrade` に直前の1版からの変換と `check` の検査を足す。
+- Branvilのstoreは `go/internal/branvil/store/schema.go` の `SchemaVersion` を上げ、`go/internal/branvil/upgrade.go` に直前の1版からの変換を置く。
 - どちらも、それより古い形式を通常の読み取りで扱わない。変換は退避の写しだけでも実行でき、失敗時に本物へ切り替えず、旧ビルドの検査で止まることをテストする。
 
 ## Hub の手作業が必要な更新

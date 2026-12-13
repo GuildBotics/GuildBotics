@@ -11,8 +11,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = "scripts/check-schema-raise.py"
-STORE = "crates/branvil/src/store.rs"
-UPGRADE = "crates/branvil/src/upgrade.rs"
+STORE = "go/internal/branvil/store/schema.go"
+UPGRADE = "go/internal/branvil/upgrade.go"
 
 
 def git(repo: Path, *args: str) -> str:
@@ -26,7 +26,7 @@ def commit(repo: Path) -> str:
 
 
 def store(repo: Path, number: int) -> None:
-    (repo / STORE).write_text(f"pub const SCHEMA_VERSION: u64 = {number};\n")
+    (repo / STORE).write_text(f"const SchemaVersion = {number}\n")
 
 
 @pytest.fixture
@@ -108,7 +108,7 @@ def test_missing_version_fails(repo: Path, target: str) -> None:
         store(repo, 26)
     result = run(repo, verified)
     assert result.returncode == 1
-    assert "exactly one SCHEMA_VERSION" in result.stderr
+    assert "exactly one SchemaVersion" in result.stderr
 
 
 @pytest.mark.repo_policy

@@ -22,7 +22,7 @@ import (
 	"guildbotics/go/internal/runner/ci"
 )
 
-// The CI service's own tests (Rust ci/mod.rs tests).
+// The CI service's own tests.
 
 // ciService is an App with a CI queue of one attempt, whose configuration
 // file is config.toml in its data directory, and repo_1 (acme/demo, not

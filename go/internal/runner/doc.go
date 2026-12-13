@@ -1,2 +1,2 @@
-// Package runner ports gb-runner: the CI runner.
+// Package runner implements the CI runner.
 package runner

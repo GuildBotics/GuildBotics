@@ -1,4 +1,4 @@
-// Package config ports gb-config: the team, its commands, the configuration
+// Package config implements the team, its commands, the configuration
 // repository and secrets.
 package config
 

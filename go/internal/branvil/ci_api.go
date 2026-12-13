@@ -23,7 +23,7 @@ import (
 	"guildbotics/go/internal/runner/ci"
 )
 
-// The CI's member and runner API (Rust ci/api.rs): attempts, logs,
+// The CI's member and runner API: attempts, logs,
 // retry/cancel and artifacts for members (`/repos/{repo}/jobs/...`), and the
 // runner API (`/runner/...`, runner-kind members only).
 

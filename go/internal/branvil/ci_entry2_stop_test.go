@@ -10,7 +10,7 @@ import (
 )
 
 // Absent runners, expired leases, stops and the supervised runner through
-// the service and a scripted runner (Rust tests/ci.rs).
+// the service and a scripted runner.
 
 // runningTestAndQueuedLint is a pull request whose `test` is claimed and
 // whose `lint` is queued after it; it returns the claimed attempt.

@@ -1,5 +1,4 @@
-// Package envtest stands in for the guest entry's microVM, as gb-environment's
-// runtime::double does: a test is given what the entry would be and replies
+// Package envtest stands in for the guest entry's microVM; a test is given what the entry would be and replies
 // for it.
 package envtest
 

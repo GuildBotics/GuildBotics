@@ -421,10 +421,8 @@ func TestASaveStoppedAfterItsFirstLineLeavesTheRunACandidateOfEveryQuestion(t *t
 	riWantIDs(t, running())
 }
 
-// The journal is written as the Rust version writes it (keys in its order,
-// an identity's members sorted, none written null) and read back as it is,
-// without a rebuild.
-func TestTheJournalIsWrittenAndReadAsTheRustVersionWritesIt(t *testing.T) {
+// The journal keeps sorted identity members and is read without a rebuild.
+func TestTheJournalRoundTripsWithoutARebuild(t *testing.T) {
 	root := t.TempDir()
 	store := OpenRunStore(root)
 	riWantIDs(t, riBetweenIDs(t, store, "2026-11-01"))

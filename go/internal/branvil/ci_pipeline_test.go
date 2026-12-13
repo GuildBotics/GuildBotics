@@ -71,7 +71,7 @@ func TestPathsAreOptionalBoundedRelativeGitGlobsWithoutMagic(t *testing.T) {
 	if jobs := accepted(t, testJob); len(jobs[0].Paths) != 0 {
 		t.Errorf("paths %v", jobs[0].Paths)
 	}
-	paths := []string{"src/**", "tests/*.rs", "Cargo.lock", "rust-toolchain*", "-file", "a b/**"}
+	paths := []string{"src/**", "tests/*.rs", "go.sum", "go.mod*", "-file", "a b/**"}
 	if jobs := accepted(t, testJob+"paths="+tomlStrings(paths...)); !slices.Equal(jobs[0].Paths, paths) {
 		t.Errorf("paths %v", jobs[0].Paths)
 	}
@@ -163,7 +163,7 @@ func TestEverythingUnknownOrOutOfRangeIsRefused(t *testing.T) {
 	} {
 		refused(t, text)
 	}
-	accepted(t, job("artifacts = [{name = \"r\", paths = [\"out/\"]}]\ncache = {paths = [\"target\"], key_files = [\"Cargo.lock\"]}\n"))
+	accepted(t, job("artifacts = [{name = \"r\", paths = [\"out/\"]}]\ncache = {paths = [\"target\"], key_files = [\"go.sum\"]}\n"))
 }
 
 func TestTheRunnersSettingsAreRefusedWithTheReason(t *testing.T) {

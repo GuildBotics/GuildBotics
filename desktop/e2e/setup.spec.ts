@@ -6,7 +6,7 @@ import { expect } from "@playwright/test";
 
 import { ownerApi, readStackContext, test } from "./stack-context";
 
-// Follow First setup starting at the browser entry from `guildbotics open`. The fixture starts the real Rust backend with
+// Follow First setup starting at the browser entry from `guildbotics open`. The fixture starts the real Go backend with
 // an empty workspace and uses test credentials without contacting providers.
 
 for (const width of [1440, 1024]) {
