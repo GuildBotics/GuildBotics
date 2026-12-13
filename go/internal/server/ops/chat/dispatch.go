@@ -27,6 +27,7 @@ type Dispatcher struct {
 	Service, Person string
 	Client          integrations.ChatService
 	Ready           func(channel string) bool
+	ThreadBusy      func(channel, thread string) bool
 	People          []Person
 	Language        string
 	AttemptLimit    int
@@ -123,6 +124,9 @@ func (d Dispatcher) Next(ctx context.Context, now time.Time) (*Batch, error) {
 		seen := map[string]bool{}
 		for _, first := range rows {
 			id, thread := recordText(first, "event_id"), recordText(first, "thread_id")
+			if d.ThreadBusy != nil && d.ThreadBusy(channel, thread) {
+				continue
+			}
 			if slices.Contains(processed(cursor), id) {
 				if err := d.Store.settle(d.Service, d.Person, channel, []string{id}, nil); err != nil {
 					return nil, err

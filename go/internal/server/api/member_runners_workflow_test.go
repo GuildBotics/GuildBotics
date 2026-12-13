@@ -280,10 +280,20 @@ func TestAForcedStopCancelsARunWaitingForARunner(t *testing.T) {
 	runner := enrollStandIn(t, s, "fixture-runner")
 	setRoutine(t, f, patrol, 3)
 	readyFixtureTicket(t, s, path, "Remote work")
+	readyFixtureTicket(t, s, path, "More remote work")
 	if start := f.Call(t, "POST", schedulerURL+"/start", map[string]any{}); start.Status != http.StatusOK {
 		t.Fatalf("start %d %s", start.Status, start.Body)
 	}
 	id := firstRun(t, f)
+	until(t, "the member waits for capacity", func() bool {
+		status := f.Call(t, "GET", api.Prefix+"/members/status", nil).JSON(t)
+		runs := status["active_works"].([]any)
+		if len(runs) != 1 {
+			t.Fatalf("more than one pending run: %v", runs)
+		}
+		active := runs[0].(map[string]any)
+		return active["id"] == id && active["waiting_for_capacity"] == true
+	})
 	if stopped := stopScheduler(t, f, true); stopped["has_active_work"] != false {
 		t.Fatalf("stop %v", stopped)
 	}

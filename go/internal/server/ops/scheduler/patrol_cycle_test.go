@@ -266,23 +266,11 @@ func TestPatrolRunHistoryFailureDuringRefreshOnlyConsumesThatCandidate(t *testin
 	f.cycle(t.Context(), succeeded, true, last)
 }
 
-func TestPatrolLeaseAndCancellationLeaveTheCandidateAvailable(t *testing.T) {
+func TestPatrolCancellationLeavesTheCandidateAvailable(t *testing.T) {
 	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
 	firstTicket := f.ticket("First ticket")
 	first := firstTicket.S("url")
 	second := f.ticket("Second ticket")
-	leasePath := filepath.Join(f.run.opts.Setting.Workspace, ".guildbotics", "local", "run", "person-leases", patrolPerson+".lock")
-	lease, err := base.TryLock(leasePath)
-	if err != nil || lease == nil {
-		t.Fatalf("hold the member lease: %v", err)
-	}
-	func() {
-		defer lease.Release()
-		f.cycle(t.Context(), deferred, false, "")
-	}()
-	if len(f.records()) != 0 {
-		t.Fatalf("lease conflict admitted a run: %v", f.records())
-	}
 	// Make a new comment eligible after the failed run without advancing a wall clock.
 	assigned, ok := base.ParseTimestamp(firstTicket.S("assignee", "assigned_at"))
 	if !ok {
@@ -340,7 +328,7 @@ func TestPatrolLeaseAndCancellationLeaveTheCandidateAvailable(t *testing.T) {
 					return wire.CommandReplyJson{}, err
 				}), nil
 			}
-			if result := f.member.runLine(ctx, f.run, command, source, f.now); result != deferred {
+			if result := f.member.runLine(ctx, f.run, command, source, f.now, nil); result != deferred {
 				t.Fatalf("%s command returned %v", source, result)
 			}
 			record, err := observability.OpenRunStore(f.run.opts.Setting.Workspace).Read(invoked)

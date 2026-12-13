@@ -95,9 +95,9 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
                 (r) => r.person_id === member.person_id,
               );
               const assigned = assignedTickets(inProgress, member.person_id);
-              const [latest, ...other] = works;
-              const activeTicket =
-                latest && assigned.find((card) => workTargetsTicket(latest, card));
+              const remaining = assigned.filter(
+                (card) => !works.some((work) => workTargetsTicket(work, card)),
+              );
               const load =
                 schedulerRunning && !ticketLoadError
                   ? ticketLoads.data?.[member.person_id]
@@ -119,24 +119,20 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
                   member={member}
                   ticketLoadError={loadError}
                   observedLimit={status.data?.rate_limits[member.person_id]}
-                  otherWork={other.map((work) => (
-                    <ActiveWork
-                      key={work.id}
-                      work={work}
-                      cards={inProgress}
-                      assignedTicket={assigned.find((card) => workTargetsTicket(work, card))}
-                      onlyRepo={onlyRepo}
-                    />
-                  ))}
                 >
                   <div role="cell">
-                    {latest ? (
-                      <ActiveWork
-                        work={latest}
-                        cards={inProgress}
-                        assignedTicket={activeTicket}
-                        onlyRepo={onlyRepo}
-                      />
+                    {works.length > 0 ? (
+                      <Stack gap="sm">
+                        {works.map((work) => (
+                          <ActiveWork
+                            key={work.id}
+                            work={work}
+                            cards={inProgress}
+                            assignedTicket={assigned.find((card) => workTargetsTicket(work, card))}
+                            onlyRepo={onlyRepo}
+                          />
+                        ))}
+                      </Stack>
                     ) : (
                       <Text size="xs" c="dimmed" truncate>
                         {t("memberStatus.idle")}
@@ -150,12 +146,7 @@ export function MemberStatusPage({ workspace }: { workspace?: string }) {
                     )}
                   </div>
                   <div role="cell">
-                    <AssignedTickets
-                      cards={assigned.filter((card) => card !== activeTicket)}
-                      works={works}
-                      workspace={workspace}
-                      onlyRepo={onlyRepo}
-                    />
+                    <AssignedTickets cards={remaining} workspace={workspace} onlyRepo={onlyRepo} />
                   </div>
                   <div role="cell">
                     <MemberTicketLoad load={load} loading={loadingLoad} placeholder={placeholder} />
@@ -223,7 +214,7 @@ function TicketLine({
   onlyRepo,
 }: {
   card: TicketCard;
-  running: boolean;
+  running?: boolean;
   onlyRepo?: string;
 }) {
   const { t } = useTranslation();
@@ -250,12 +241,10 @@ function TicketLine({
 
 function AssignedTickets({
   cards,
-  works,
   workspace,
   onlyRepo,
 }: {
   cards: TicketCard[];
-  works: RuntimeActiveWork[];
   workspace?: string;
   onlyRepo?: string;
 }) {
@@ -279,11 +268,7 @@ function AssignedTickets({
     <div className="member-status-lines">
       {shown.map((card) => (
         <Fragment key={card.url}>
-          <TicketLine
-            card={card}
-            onlyRepo={onlyRepo}
-            running={works.some((work) => workTargetsTicket(work, card))}
-          />
+          <TicketLine card={card} onlyRepo={onlyRepo} />
           <OpenPull pulls={card.pull_requests} repo={card.repository} />
         </Fragment>
       ))}
@@ -311,6 +296,7 @@ function ActiveWork({
   const trace = useQuery({
     queryKey: ["member-status-trace", work.id],
     queryFn: () => getTraceDetail(work.id),
+    enabled: !work.waiting_for_capacity,
     refetchInterval: 1000,
     retry: false,
   });
@@ -332,9 +318,10 @@ function ActiveWork({
     (target?.kind === "ticket"
       ? cards.find((candidate) => sameItem(candidate.url, target.url))
       : undefined);
-  const label = assignedTicket
-    ? ticketLabel(assignedTicket, onlyRepo)
-    : targetLabel(target, work.command, t, onlyRepo);
+  const label =
+    assignedTicket && target?.kind === "ticket"
+      ? ticketLabel(assignedTicket, onlyRepo)
+      : targetLabel(target, work.command, t, onlyRepo);
   const url = target && target.kind !== "chat" ? target.url : null;
   const step = [
     record?.command,
@@ -351,11 +338,15 @@ function ActiveWork({
 
   return (
     <div className="member-status-lines">
-      {assignedTicket ? (
-        <TicketLine card={assignedTicket} running onlyRepo={onlyRepo} />
+      {assignedTicket && target?.kind === "ticket" ? (
+        <TicketLine
+          card={assignedTicket}
+          running={!work.waiting_for_capacity}
+          onlyRepo={onlyRepo}
+        />
       ) : (
         <div className="list-line-group">
-          <RunningDot />
+          {!work.waiting_for_capacity && <RunningDot />}
           {url ? (
             <ItemLink url={url} label={label} />
           ) : (
@@ -365,31 +356,32 @@ function ActiveWork({
           )}
         </div>
       )}
-      {authoredPull && assignedTicket && (
-        <ItemLink
-          url={authoredPull.url}
-          label={pullLabel(authoredPull, assignedTicket.repository)}
-        />
-      )}
       <OpenPull
         pulls={card?.pull_requests ?? linked.data?.items ?? []}
         repo={card?.repository ?? repo}
         except={authoredPull}
       />
-      <WorkspaceLink
-        className="list-line-group"
-        to={diagnostics}
-        aria-label={elapsed ? `${stepLabel} ${elapsed}` : stepLabel}
-      >
-        <Text span size="xs" truncate>
-          {stepLabel}
-        </Text>
-        {elapsed && (
-          <Text span size="xs" c="dimmed" style={{ flexShrink: 0 }}>
-            {elapsed}
-          </Text>
+      <div className="list-line-group">
+        {work.waiting_for_capacity && (
+          <StateBadge tone="warning">{t("memberStatus.waitingForCapacity")}</StateBadge>
         )}
-      </WorkspaceLink>
+        <WorkspaceLink
+          className="list-line-group"
+          to={diagnostics}
+          aria-label={elapsed ? `${stepLabel} ${elapsed}` : stepLabel}
+        >
+          {(!work.waiting_for_capacity || !elapsed) && (
+            <Text span size="xs" truncate>
+              {stepLabel}
+            </Text>
+          )}
+          {elapsed && (
+            <Text span size="xs" c="dimmed" style={{ flexShrink: 0 }}>
+              {elapsed}
+            </Text>
+          )}
+        </WorkspaceLink>
+      </div>
     </div>
   );
 }

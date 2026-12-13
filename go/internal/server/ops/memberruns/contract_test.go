@@ -39,7 +39,7 @@ func TestAStartingHubCollectsWhatChangedWhileItWasDown(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	stop()
 	h.Upkeep(ctx, codeHost{closed: map[string]bool{ticket: true}, registered: map[string]bool{"fixture-runner": true}},
-		func() string { return "" }, nil)
+		func() string { return "" }, nil, "")
 	reopened, err := Open(file, nil)
 	if err != nil {
 		t.Fatal(err)

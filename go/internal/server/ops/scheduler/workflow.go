@@ -18,9 +18,11 @@ import (
 	"guildbotics/go/internal/wire"
 )
 
-func (m *member) runTicket(ctx context.Context, r *running, task *branvil.Task, source string, at time.Time, request protocol.RunRequest) (commands.Ran, *commands.Refusal) {
-	store := observability.OpenRunStore(r.opts.Setting.Workspace)
+type ticketWork struct {
+	kind, target, subject, pullURL string
+}
 
+func (m *member) ticketWork(ctx context.Context, task *branvil.Task) ticketWork {
 	kind, target, subject := "ticket", "ticket", task.URL
 	pullURL := ""
 	if task.PullRequestURL != nil {
@@ -34,9 +36,19 @@ func (m *member) runTicket(ctx context.Context, r *running, task *branvil.Task, 
 	} else if task.TriggerReason == "issue_mention" && (task.Assignee == nil || *task.Assignee != m.person) {
 		kind = "ticket_mention"
 	}
+	if awaited := task.Resumes; awaited != nil {
+		kind, subject = awaited.WorkKind, awaited.WorkIdentity
+	}
+	return ticketWork{kind, target, subject, pullURL}
+}
+
+func (m *member) runTicket(ctx context.Context, r *running, selection *selectedTask, source string, at time.Time, request protocol.RunRequest) (commands.Ran, *commands.Refusal) {
+	task, selected := selection.Task, selection.work
+	kind, target, subject, pullURL := selected.kind, selected.target, selected.subject, selected.pullURL
+	store := observability.OpenRunStore(r.opts.Setting.Workspace)
 	awaitedID, summary := "", ""
 	if awaited := task.Resumes; awaited != nil {
-		kind, subject, awaitedID = awaited.WorkKind, awaited.WorkIdentity, awaited.RunID
+		awaitedID = awaited.RunID
 		record, err := store.Read(awaitedID)
 		if err != nil {
 			r.opts.Setting.Log.Warn("cannot read awaited run", "error", err)

@@ -64,7 +64,6 @@ function renderMemberUsage(usage: CliAgentUsageResponse) {
         person_type: "agent",
         is_active: true,
       }}
-      otherWork={[]}
     >
       {null}
     </MemberCell>,
@@ -116,6 +115,7 @@ describe("member status", () => {
             title: "Working on usage",
           }),
           started_at: new Date(Date.now() - 300_000).toISOString(),
+          waiting_for_capacity: true,
         },
         run("t2", "reviewer", {
           kind: "pull_request",
@@ -157,7 +157,7 @@ describe("member status", () => {
           followup,
           owned,
           reviewed,
-          ...["46", "47", "48", "49"].map((key) =>
+          ...["46", "47", "48", "49", "50", "51"].map((key) =>
             card(key, "in_progress", { assignee: assignee("aiko") }),
           ),
         ],
@@ -197,7 +197,7 @@ describe("member status", () => {
     expect(within(running).getByText("Interactive via #43")).toBeVisible();
     expect(within(assigned).queryByRole("link", { name: /#42 Add member status/ })).toBeNull();
     expect(within(assigned).queryByRole("link", { name: "!1 Show active work" })).toBeNull();
-    expect(within(assigned).getByRole("link", { name: /#43 Investigate usage/ })).toBeVisible();
+    expect(within(assigned).queryByRole("link", { name: /#43 Investigate usage/ })).toBeNull();
     expect(within(row(/^aiko/)).queryByText("Closed change")).toBeNull();
     expect(within(running).getAllByRole("img", { name: "Running now" })).toHaveLength(1);
     const diagnostics = await within(running).findByRole("link", {
@@ -215,6 +215,8 @@ describe("member status", () => {
     expect(within(row(/^aiko/)).getByText("Rate limited shortly")).toHaveClass(
       "mantine-Badge-label",
     );
+    expect(within(running).getByRole("link", { name: /!7 Working on usage/ })).toBeVisible();
+    expect(within(running).getByText("Waiting for capacity")).toBeVisible();
     const member = within(row(/^aiko/)).getByRole("button", { name: "aiko" });
     member.focus();
     await userEvent.keyboard("{Enter}");
@@ -222,12 +224,12 @@ describe("member status", () => {
     expect(within(details).getByText(longModel, { exact: false })).toBeVisible();
     // The row above already names the member.
     expect(within(details).queryByText("aiko")).toBeNull();
-    expect(within(details).getByRole("link", { name: "!7 Working on usage" })).toBeVisible();
+    expect(within(details).queryByRole("link", { name: /!7 Working on usage/ })).toBeNull();
     expect(within(assigned).getByRole("link", { name: "2 more tickets" })).toHaveAttribute(
       "href",
       "/workspaces/acme/task-flow?assignee=aiko&lane=in_progress",
     );
-    expect(within(assigned).queryByText("Title of 48")).toBeNull();
+    expect(within(assigned).queryByText("Title of 50")).toBeNull();
     expect(columns(/^yuki/)[0]).toHaveTextContent("Idle · Last patrol");
     const [reviewing, reviewerTickets] = columns(/^reviewer/);
     expect(reviewing).toHaveTextContent("!8 Review the UI");

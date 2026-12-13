@@ -1,17 +1,13 @@
-// Package execution owns admission, member leases, and run settlement.
+// Package execution owns admission, work exclusion, and run settlement.
 package execution
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/google/uuid"
 	"io"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -21,7 +17,6 @@ import (
 
 var (
 	ErrDraining  = errors.New("execution is draining")
-	ErrLease     = errors.New("member lease is held")
 	ErrDuplicate = errors.New("work already admitted")
 )
 
@@ -30,10 +25,10 @@ type Boundary struct {
 	cancel   context.CancelFunc
 	mu       sync.Mutex
 	active   map[string]Active
+	work     map[WorkKey]string
 	pending  map[string]bool
 	draining bool
 	idle     chan struct{}
-	running  int
 }
 
 type Active struct {
@@ -43,6 +38,49 @@ type Active struct {
 	Command string         `json:"command"`
 	Started string         `json:"started_at"`
 	Target  map[string]any `json:"target"`
+	Waiting bool           `json:"waiting_for_capacity"`
+}
+
+// WorkKey names an item within a workspace. Chat threads are shared by members.
+type WorkKey [5]string
+
+func Item(workspace, person, kind, subject string) WorkKey {
+	return WorkKey{"item", workspace, person, kind, subject}
+}
+
+func Thread(workspace, service, channel, thread string) WorkKey {
+	return WorkKey{"chat", workspace, service, channel, thread}
+}
+
+type WorkBusy struct{ Active }
+
+func (e *WorkBusy) Error() string { return "work is already running" }
+
+func (b *Boundary) HasWork(key WorkKey) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, busy := b.work[key]
+	return busy
+}
+
+func (b *Boundary) Waiting(person string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, run := range b.active {
+		if run.Person == person && run.Waiting {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *Boundary) SetWaiting(id string, waiting bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if run, ok := b.active[id]; ok {
+		run.Waiting = waiting
+		b.active[id] = run
+	}
 }
 
 func (b *Boundary) Active() []Active {
@@ -67,7 +105,7 @@ func (b *Boundary) Active() []Active {
 func (b *Boundary) Busy() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.running > 0
+	return len(b.active) > 0
 }
 
 func (b *Boundary) Drain() <-chan struct{} {
@@ -76,7 +114,7 @@ func (b *Boundary) Drain() <-chan struct{} {
 	if !b.draining {
 		b.draining = true
 		b.idle = make(chan struct{})
-		if b.running == 0 {
+		if len(b.active) == 0 {
 			close(b.idle)
 		}
 	}
@@ -104,7 +142,7 @@ func (b *Boundary) Cancel() {
 func (b *Boundary) Reopen(drained <-chan struct{}) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.idle == drained && b.running == 0 {
+	if b.idle == drained && len(b.active) == 0 {
 		b.draining = false
 		b.force, b.cancel = nil, nil
 	}
@@ -143,12 +181,12 @@ type Admission struct {
 	Workspace, Identity, Command string
 	Record                       observability.RunRecord
 	Redactor                     observability.Redactor
-	Exclusive                    bool
+	Key                          WorkKey
 	Now                          func() time.Time
 	Log                          *slog.Logger
 }
 
-// Run holds the member lease through settlement, including after cancellation
+// Run holds the work key through settlement, including after cancellation
 // or a panic. Only the journal write of a manual run is best effort.
 func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Context) observability.RunState) (err error) {
 	b.mu.Lock()
@@ -156,7 +194,26 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 		b.mu.Unlock()
 		return ErrDraining
 	}
-	b.running++
+	record := a.Record
+	if b.active == nil {
+		b.active = make(map[string]Active)
+		b.work = make(map[WorkKey]string)
+	}
+	active := Active{ID: record.RunID, Source: record.Source, Person: record.MemberID,
+		Command: a.Redactor.Text(a.Command), Started: record.StartedAt, Target: target(record, a.Redactor)}
+	if id, busy := b.work[a.Key]; busy {
+		other := b.active[id]
+		b.mu.Unlock()
+		return &WorkBusy{Active: other}
+	}
+	if _, busy := b.active[record.RunID]; busy {
+		b.mu.Unlock()
+		return ErrDuplicate
+	}
+	if a.Key != (WorkKey{}) {
+		b.work[a.Key] = record.RunID
+	}
+	b.active[record.RunID] = active
 	if b.force == nil {
 		b.force, b.cancel = context.WithCancel(context.Background())
 	}
@@ -173,35 +230,16 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		delete(b.active, a.Record.RunID)
-		b.running--
-		if b.draining && b.running == 0 {
+		delete(b.work, a.Key)
+		if b.draining && len(b.active) == 0 {
 			close(b.idle)
 		}
 	}()
-	record := a.Record
 	if record.WorkIdentity == nil {
 		record.WorkIdentity = observability.WorkIdentity{"work_id": record.RunID}
 	}
 	writes := base.NewSharedWrites(a.Identity, a.Workspace)
 	store := observability.OpenRunStore(a.Workspace)
-	if a.Exclusive {
-		path := filepath.Join(a.Workspace, ".guildbotics", "local", "run", "person-leases", record.MemberID+".lock")
-		lease, err := TakeLock(ctx, path)
-		if err != nil {
-			return err
-		}
-		if lease == nil {
-			return ErrLease
-		}
-		defer lease.Release()
-		if err := WriteOwner(lease, map[string]any{
-			"pid": os.Getpid(), "person_id": record.MemberID, "lease_id": strings.ReplaceAll(uuid.NewString(), "-", ""),
-			"source": record.Source, "command": a.Redactor.Text(a.Command), "work_id": record.RunID,
-			"run_id": record.RunID, "started_at": record.StartedAt,
-		}); err != nil {
-			return err
-		}
-	}
 	manual := record.Source == "manual"
 	err = writes.Transaction(func(writer *base.Writer) error {
 		if err := ctx.Err(); err != nil {
@@ -233,15 +271,6 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 		}
 		a.Log.Warn("cannot record manual command admission", "error", err)
 	}
-	b.mu.Lock()
-	if b.active == nil {
-		b.active = make(map[string]Active)
-	}
-	b.active[record.RunID] = Active{
-		ID: record.RunID, Source: record.Source, Person: record.MemberID, Command: a.Redactor.Text(a.Command),
-		Started: record.StartedAt, Target: target(record, a.Redactor),
-	}
-	b.mu.Unlock()
 	state := observability.Cancelled
 	defer func() {
 		panicValue := recover()
@@ -283,6 +312,9 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 }
 
 func target(record observability.RunRecord, mask observability.Redactor) map[string]any {
+	if thread := record.Attributes["chat.thread"]; thread != "" {
+		return map[string]any{"kind": "chat", "channel": mask.Text(record.Attributes["chat.channel"]), "thread": mask.Text(thread)}
+	}
 	kind := record.Attributes["target.kind"]
 	url := record.WorkIdentity["ticket_url"]
 	if kind == "pull_request" && record.WorkIdentity["pull_request_url"] != "" {

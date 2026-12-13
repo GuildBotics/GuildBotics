@@ -110,6 +110,7 @@ func chatSubscribers(workspace, identities string) (string, []string, error) {
 }
 
 type serviceChat struct {
+	boundary     *execution.Boundary
 	setting      commands.Setting
 	keychain     config.Keychain
 	templates    string
@@ -124,7 +125,7 @@ func (a *API) serviceChat(setting commands.Setting) *serviceChat {
 	if a.commands == nil {
 		return nil
 	}
-	return &serviceChat{attemptLimit: a.chatAttemptLimit, setting: setting, keychain: a.keychain, transport: a.chatTransport, templates: filepath.Join(a.commands.Package, "templates"), heartbeat: member.NewReceiverHeartbeat(setting.Workspace)}
+	return &serviceChat{boundary: a.commands.Boundary, attemptLimit: a.chatAttemptLimit, setting: setting, keychain: a.keychain, transport: a.chatTransport, templates: filepath.Join(a.commands.Package, "templates"), heartbeat: member.NewReceiverHeartbeat(setting.Workspace)}
 }
 
 func (s *serviceChat) member(person string) (string, map[string]any, *integrations.Factory, error) {
@@ -181,7 +182,9 @@ func (s *serviceChat) Next(ctx context.Context, person string) (*scheduler.ChatW
 		return nil, err
 	}
 	dispatch := chat.Dispatcher{AttemptLimit: s.attemptLimit, People: people, Language: language, Store: chat.Store{Writes: base.NewSharedWrites(s.setting.IdentityRoot, s.setting.Workspace)},
-		Service: provider, Person: person, Client: client, Recorder: chatRecorder{s.setting, person}, Ready: func(channel string) bool {
+		Service: provider, Person: person, Client: client, Recorder: chatRecorder{s.setting, person}, ThreadBusy: func(channel, thread string) bool {
+			return s.boundary != nil && s.boundary.HasWork(execution.Thread(s.setting.Workspace, provider, channel, thread))
+		}, Ready: func(channel string) bool {
 			return s.heartbeat.State(provider, person, channel, s.setting.Now()) == "ready"
 		}}
 	batch, err := dispatch.Next(ctx, s.setting.Now())

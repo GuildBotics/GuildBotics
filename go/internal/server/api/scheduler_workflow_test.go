@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func awaitRun(t *testing.T, f *servertest.Fixture, person string) observability.
 	return observability.RunRecord{}
 }
 
-func TestManualPatrolUsesTheSameTicketRunAndMemberLease(t *testing.T) {
+func TestManualPatrolUsesTheSameTicketRun(t *testing.T) {
 	t.Parallel()
 	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
 		facts, err := envtest.Facts(e)
@@ -68,6 +69,68 @@ func TestManualPatrolUsesTheSameTicketRunAndMemberLease(t *testing.T) {
 	r = f.Call(t, "POST", runPath, map[string]any{"command": patrol, "person": member})
 	if r.Status != 200 || r.JSON(t)["trace_id"] != "" || len(must(observability.OpenRunStore(f.Workspace()).Records())) != 1 {
 		t.Fatalf("idle command: %d %s", r.Status, r.Body)
+	}
+}
+
+func TestManualPatrolReportsTheActiveTargetWhileAnIndependentCommandRuns(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	f, _ := runFixture(t, func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+		request, err := envtest.Request(entry)
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		if request.Name != patrol {
+			return wire.CommandReplyJson{TextOutput: "Independent run"}, nil
+		}
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return wire.CommandReplyJson{}, ctx.Err()
+		}
+		facts, err := envtest.Facts(entry)
+		if err == nil {
+			err = hostMember(ctx, entry, "Checked.", "ticket", "comment", "--url", facts.WorkIdentity)
+		}
+		if err == nil {
+			err = hostMember(ctx, entry, "Done.", "task", "complete", "--status", "done")
+		}
+		return wire.CommandReplyJson{}, err
+	})
+	t.Cleanup(unblock)
+	host, path := patrolFixture(t, f)
+	ticket := readyFixtureTicket(t, host, path, "First ticket")
+	setRoutine(t, f, patrol, 3)
+	f.RunService(t)
+	select {
+	case <-started:
+	case <-time.After(8 * time.Second):
+		t.Fatal("patrol did not start")
+	}
+	replaceFixtureFile(t, configPath(f, "commands/write.md"), "---\nbrain: none\n---\n")
+	independent := f.Call(t, "POST", runPath, map[string]any{"command": "write", "person": member})
+	if independent.Status != 200 || independent.JSON(t)["output"] != "Independent run" {
+		t.Fatalf("independent run: %d %s", independent.Status, independent.Body)
+	}
+	current := f.Call(t, "GET", api.Prefix+"/members/status", nil).JSON(t)["active_works"].([]any)
+	if len(current) != 1 {
+		t.Fatalf("active work: %v", current)
+	}
+	active := current[0].(map[string]any)
+	refused := f.Call(t, "POST", runPath, map[string]any{"command": patrol, "person": member})
+	body := refused.JSON(t)
+	details, _ := body["context"].(map[string]any)
+	if refused.Status != 409 || body["code"] != "work_already_running" || !strings.Contains(fmt.Sprint(body["message"]), ticket) ||
+		details["started_at"] != active["started_at"] || details["run_id"] != active["id"] {
+		t.Fatalf("duplicate work: %d %s", refused.Status, refused.Body)
+	}
+	unblock()
+	if run := finished(t, f, active["id"].(string)); run.Status != observability.Succeeded {
+		t.Fatalf("the original run did not succeed: %+v", run)
 	}
 }
 
@@ -218,13 +281,8 @@ func TestSchedulerFailureSpeechUsesTheBoundRunAndFallsBackToNotice(t *testing.T)
 	}
 }
 
-func TestSchedulerDraftsPullPastItsReviewLimitWithoutStartingGuest(t *testing.T) {
-	t.Parallel()
-	var guests atomic.Int32
-	f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
-		guests.Add(1)
-		return wire.CommandReplyJson{}, nil
-	})
+func pullPatrolFixture(t *testing.T, f *servertest.Fixture) *branviltest.World {
+	t.Helper()
 	w := branviltest.NewWorld(t, nil)
 	ws := f.Workspace()
 	if err := w.Service.Store.Write(func(writer *store.Writer) error {
@@ -245,8 +303,20 @@ func TestSchedulerDraftsPullPastItsReviewLimitWithoutStartingGuest(t *testing.T)
 	f.API.AttachCodeHost(schedulerBranvil{w.Service})
 	replaceFixtureFile(t, filepath.Join(ws, ".guildbotics/config/team/project.yml"),
 		"language: en\nservices:\n  ticket_service: {name: branvil}\n  code_hosting_service: {name: branvil}\n")
-	setRoutine(t, f, patrol, 3)
 	w.Member(w.Owner, member, "agent")
+	return w
+}
+
+func TestSchedulerDraftsPullPastItsReviewLimitWithoutStartingGuest(t *testing.T) {
+	t.Parallel()
+	var guests atomic.Int32
+	f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+		guests.Add(1)
+		return wire.CommandReplyJson{}, nil
+	})
+	w := pullPatrolFixture(t, f)
+	ws := f.Workspace()
+	setRoutine(t, f, patrol, 3)
 	_, repo := w.Get(w.RepoPath(), w.Owner)
 	revision := repo.(map[string]any)["revision"]
 	w.Want(200, "PATCH", w.RepoPath(), w.Owner, map[string]any{"revision": revision, "review_rounds": 1})
@@ -548,4 +618,80 @@ func TestPatrolRateLimitKeepsResetEvidenceWithoutFailingItsWorker(t *testing.T) 
 	if fact, err := trace.Event(record.RunID, "work_stop.notified"); err != nil || fact != nil {
 		t.Fatalf("rate limit work stop: %v %v", fact, err)
 	}
+}
+
+func TestPatrolStartsReviewAndFeedbackWhileTicketsAreAtLimit(t *testing.T) {
+	t.Parallel()
+	started := make(chan wire.CommandFactsJson, 4)
+	release := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	f, _ := runFixture(t, func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+		facts, err := envtest.Facts(entry)
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		started <- facts
+		select {
+		case <-ctx.Done():
+			return wire.CommandReplyJson{}, ctx.Err()
+		case <-release:
+			return wire.CommandReplyJson{}, hostMember(ctx, entry, "Done.", "task", "complete", "--status", "done")
+		}
+	})
+	t.Cleanup(unblock)
+	w := pullPatrolFixture(t, f)
+	path := w.RepoPath() + "/tickets"
+	feedbackTicket := w.Want(201, "POST", path, w.Owner,
+		map[string]any{"title": "Feedback work", "assignee": member, "lane": "in_progress"}).S("url")
+	longTicket := readyFixtureTicket(t, w.Server, path, "Long work")
+	author := w.Service.Agent(branviltest.WS, member, "Fixture Member", nil)
+	reviewer := w.Service.Agent(branviltest.WS, "mira", "Mira", nil)
+	defer author.Close()
+	defer reviewer.Close()
+	w.PushChange("authored", "README.md", "member's changes")
+	feedbackPull := must(author.CreatePull(t.Context(), branviltest.Repo,
+		branvil.NewPull{Head: "authored", Title: "Authored PR", Tickets: []branvil.LinkInput{{URL: feedbackTicket}}})).View.URL
+	setRoutine(t, f, patrol, 3)
+	f.RunService(t)
+	next := func() wire.CommandFactsJson {
+		t.Helper()
+		select {
+		case facts := <-started:
+			return facts
+		case <-time.After(15 * time.Second):
+			t.Fatal("next work did not start")
+			return wire.CommandFactsJson{}
+		}
+	}
+	if facts := next(); facts.WorkIdentity != longTicket {
+		t.Fatalf("long ticket never started: %+v", facts)
+	}
+
+	newTicket := readyFixtureTicket(t, w.Server, path, "Must remain ready")
+	w.Want(200, "PUT", "/members/mira/reviewers/"+member, w.Owner, map[string]any{})
+	w.PushChange("needs-review", "other.txt", "independent changes")
+	reviewPull := must(reviewer.CreatePull(t.Context(), branviltest.Repo,
+		branvil.NewPull{Head: "needs-review", Title: "Awaiting review"})).View.URL
+	must(reviewer.CommentPull(t.Context(), feedbackPull, "Please clarify this change.", nil))
+	wants := map[string]string{reviewPull: "pull_request_review", feedbackTicket: "ticket"}
+	for range 2 {
+		facts := next()
+		if wants[facts.WorkIdentity] != facts.WorkKind || facts.WorkKind == "" {
+			t.Fatalf("unexpected work while the ticket limit is full: %+v", facts)
+		}
+		delete(wants, facts.WorkIdentity)
+	}
+	current := f.Call(t, "GET", api.Prefix+"/members/status", nil).JSON(t)["active_works"].([]any)
+	if len(current) != 3 {
+		t.Fatalf("expected three runs of the same member: %v", current)
+	}
+	if got := must(author.TicketView(t.Context(), newTicket)); got.Lane != "ready" {
+		t.Fatalf("the ready ticket was started: %+v", got)
+	}
+	unblock()
+	for _, run := range current {
+		finished(t, f, run.(map[string]any)["id"].(string))
+	}
+	stopScheduler(t, f, false)
 }

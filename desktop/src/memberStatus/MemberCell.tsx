@@ -30,13 +30,11 @@ export function MemberCell({
   member,
   observedLimit,
   ticketLoadError,
-  otherWork,
   children,
 }: {
   member: Member;
   observedLimit?: MemberRateLimit;
   ticketLoadError?: string;
-  otherWork: ReactNode[];
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -147,7 +145,6 @@ export function MemberCell({
                   {resets && <MemberResetCredits resets={resets} />}
                 </Stack>
               )}
-              {otherWork}
             </Stack>
           </div>
         )}

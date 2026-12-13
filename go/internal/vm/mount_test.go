@@ -125,3 +125,34 @@ func TestWhatAMicroVMHoldsIsReleasedOnlyOnceItIsRemoved(t *testing.T) {
 		}
 	})
 }
+
+func TestConcurrentMicroVMsReuseTheFirstFreeDiskInTheirBuildCachePool(t *testing.T) {
+	t.Parallel()
+	mount := func(name string) []Mount {
+		return []Mount{{Guest: "/cache", QuotaMiB: 4096, Volume: name, VolumePool: true}}
+	}
+	names := func(run []Mount) string { return mounts("fixture-guest", run, ScratchMiB)["/cache"].Named }
+	first, second, peer := mount("fixture-cache"), mount("fixture-cache"), mount("fixture-peer-cache")
+	take := func(run []Mount) func() {
+		t.Helper()
+		release, err := holdDisks(t.Context(), run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return release
+	}
+	freeFirst := take(first)
+	freeSecond := take(second)
+	defer freeSecond()
+	freePeer := take(peer)
+	defer freePeer()
+	if names(first) != "fixture-cache" || names(second) != "fixture-cache-2" || names(peer) != "fixture-peer-cache" {
+		t.Fatalf("wrong cache disks: %q %q %q", names(first), names(second), names(peer))
+	}
+	freeFirst()
+	next := mount("fixture-cache")
+	defer take(next)()
+	if names(next) != names(first) {
+		t.Fatalf("the next run did not reuse %q: %q", names(first), names(next))
+	}
+}

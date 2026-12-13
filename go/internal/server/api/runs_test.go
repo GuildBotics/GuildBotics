@@ -251,12 +251,18 @@ func TestCancellingAWritingRunReleasesItsSlotAndLeavesOtherWorkRunning(t *testin
 		t.Fatalf("the run did not start: %s", f.Call(t, "GET", api.Prefix+"/commands/runs/"+receipt, nil).Body)
 	}
 	<-reading
-	busy := f.Call(t, "POST", runPath, map[string]any{"command": "write", "person": helper})
-	body := busy.JSON(t)
-	trace, _ := body["context"].(map[string]any)["trace_id"].(string)
-	if busy.Status != http.StatusConflict || body["code"] != "command_already_running" || trace == "" ||
-		body["message"] != base.T("en", "app_api.errors.command_already_running_with_id", "id", trace) {
-		t.Fatalf("busy %d %s", busy.Status, busy.Body)
+	otherRun := f.Call(t, "POST", runPath, map[string]any{"command": "write", "person": member})
+	if otherRun.Status != http.StatusOK || otherRun.JSON(t)["output"] != "finished" {
+		t.Fatalf("independent writing run %d %s", otherRun.Status, otherRun.Body)
+	}
+	var trace string
+	for _, record := range must(observability.OpenRunStore(f.Workspace()).MemberRecords(member)) {
+		if record.Status == observability.Running {
+			trace = record.RunID
+		}
+	}
+	if trace == "" {
+		t.Fatal("original writing run no longer active")
 	}
 	cancelPath := func(id string) string { return api.Prefix + "/commands/runs/" + id + "/cancel" }
 	for _, c := range []struct {
@@ -494,34 +500,6 @@ func TestAnUploadAnswersTheIDARunSelectsItBy(t *testing.T) {
 	}
 }
 
-// While another run holds the manual place, a run that writes is refused
-// with that run's ID before it starts; one that only reads runs.
-func TestAWritingRunWhileAnotherHoldsTheManualSlotIsAConflict(t *testing.T) {
-	t.Parallel()
-	f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
-		return wire.CommandReplyJson{TextOutput: "looked"}, nil
-	})
-	replaceFixtureFile(t, configPath(f, "commands/write.md"), "---\nbrain: none\n---\n")
-	replaceFixtureFile(t, configPath(f, "commands/look.md"), "---\nbrain: none\nread_only: true\n---\n")
-	defer f.API.OccupyManual("inflight-id")()
-	busy := f.Call(t, "POST", runPath, map[string]any{"command": "write", "person": member})
-	if body := busy.JSON(t); busy.Status != http.StatusConflict || body["code"] != "command_already_running" ||
-		body["message"] != base.T("en", "app_api.errors.command_already_running_with_id", "id", "inflight-id") ||
-		!reflect.DeepEqual(body["context"], map[string]any{"trace_id": "inflight-id"}) {
-		t.Errorf("busy %d %s", busy.Status, busy.Body)
-	}
-	if started := diagnostics(t, f, "command.started"); len(started) != 0 {
-		t.Errorf("a refused run started: %v", started)
-	}
-	if looked := f.Call(t, "POST", runPath, map[string]any{"command": "look", "person": member}); looked.Status != http.StatusOK ||
-		looked.JSON(t)["output"] != "looked" || len(diagnostics(t, f, "command.started")) != 1 {
-		t.Errorf("look %d %s", looked.Status, looked.Body)
-	}
-}
-
-// A run the screen guards with the file it selected runs only that file,
-// at the revision the screen read, as the member resolves it; otherwise
-// it is refused before it starts, saying why.
 func TestAGuardedRunMustRunExactlyTheSelectedFileAsItWasRead(t *testing.T) {
 	t.Parallel()
 	f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {

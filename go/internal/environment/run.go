@@ -66,6 +66,8 @@ type Command struct {
 // Session is a command's host windows and non-secret data, owned until its
 // microVM stops.
 type Session struct {
+	// CloneSlot holds clones that outlive this session.
+	CloneSlot string
 	// Processes are the host's processes the microVM runs for the member
 	// window; nil for none.
 	Processes *GuestProcesses

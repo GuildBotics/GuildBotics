@@ -1,4 +1,4 @@
-// Package scheduler runs one serial worker per active member.
+// Package scheduler selects work for each active member.
 package scheduler
 
 import (
@@ -268,33 +268,104 @@ func (s *Service) serve(run *running, stop, ctx context.Context, subscription *b
 				s.state.Workers = &count
 				s.mu.Unlock()
 			}()
+			type completion struct {
+				source string
+				result outcome
+				finish func(outcome)
+			}
+			completed := make(chan completion)
+			var placing <-chan struct{}
+			inFlight := 0
+			member.dispatch = func(source string, runWork func(context.Context) outcome, finish func(outcome)) outcome {
+				placed := make(chan struct{})
+				placing = placed
+				inFlight++
+				go func() {
+					ready := sync.OnceFunc(func() { close(placed) })
+					result := failed
+					defer func() {
+						if recover() != nil {
+							panicked.Store(true)
+						}
+						completed <- completion{source, result, finish}
+						ready()
+					}()
+					result = runWork(execution.OnPlaced(ctx, ready))
+				}()
+				return launched
+			}
 			consecutive := uint8(0)
-			for stop.Err() == nil {
-				outcome := member.cycle(ctx, run, s.boundary.TakeWake(member.person), s.now().Local())
+			record := func(source string, result outcome) {
 				s.mu.Lock()
-				cycles := *s.state.Cycles + 1
-				s.state.Cycles = &cycles
-				switch outcome {
-				case failed:
+				if result == failed {
 					failures := *s.state.Failures + 1
 					s.state.Failures = &failures
-					consecutive++
-				case succeeded:
-					consecutive = 0
 				}
 				s.mu.Unlock()
-				if consecutive >= run.settings.ErrorLimit {
-					run.events.Publish("scheduler.worker.failed", map[string]any{
-						"source": member.lastSource, "consecutive_errors": consecutive, "consecutive_error_limit": run.settings.ErrorLimit,
-					}, execution.Origin{Source: "scheduler", Person: member.person, Attributes: map[string]any{"service_run_id": run.id}})
+				switch result {
+				case failed:
+					if consecutive < run.settings.ErrorLimit {
+						consecutive++
+						if consecutive == run.settings.ErrorLimit {
+							run.events.Publish("scheduler.worker.failed", map[string]any{
+								"source": source, "consecutive_errors": consecutive, "consecutive_error_limit": run.settings.ErrorLimit,
+							}, execution.Origin{Source: "scheduler", Person: member.person, Attributes: map[string]any{"service_run_id": run.id}})
+						}
+					}
+				case succeeded:
+					if consecutive < run.settings.ErrorLimit {
+						consecutive = 0
+					}
+				}
+			}
+			finish := func(done completion) {
+				inFlight--
+				record(done.source, done.result)
+				if done.finish != nil {
+					done.finish(done.result)
+				}
+			}
+			tick := time.NewTicker(5 * time.Second)
+			defer tick.Stop()
+			stopSignal := stop.Done()
+			selectWork := true
+			for {
+				for inFlight > 0 {
+					select {
+					case done := <-completed:
+						finish(done)
+						continue
+					default:
+					}
 					break
 				}
-				timer := time.NewTimer(5 * time.Second)
-				select {
-				case <-timer.C:
-				case <-stop.Done():
+				if stop.Err() != nil || consecutive >= run.settings.ErrorLimit {
+					for inFlight > 0 {
+						finish(<-completed)
+					}
+					return
 				}
-				timer.Stop()
+				if selectWork && placing == nil && !s.boundary.Waiting(member.person) {
+					result := member.cycle(ctx, run, s.boundary.TakeWake(member.person), s.now().Local())
+					s.mu.Lock()
+					cycles := *s.state.Cycles + 1
+					s.state.Cycles = &cycles
+					s.mu.Unlock()
+					if result == failed {
+						record(member.lastSource, result)
+					}
+					selectWork = false
+					continue
+				}
+				select {
+				case done := <-completed:
+					finish(done)
+				case <-placing:
+					placing, selectWork = nil, true
+				case <-tick.C:
+					selectWork = true
+				case <-stopSignal:
+				}
 			}
 		})
 	}

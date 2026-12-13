@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/vm"
@@ -30,14 +31,23 @@ func VolumeKey(path string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// CloneVolume is the named disk with the clones of a place: a runner's
-// checkout key, the slot of the Hub's checkout moved from a runner, or the
-// VolumeKey of the member's Hub clones.
+// CloneVolume is the named disk with the clones of a checkout slot.
 func CloneVolume(key string) string { return CloneVolumePrefix + key }
 
 // BuildCacheVolume is the named disk with a member's Go build cache: the
 // VolumeKey of BuildCacheDir.
 func BuildCacheVolume(key string) string { return BuildCacheVolumePrefix + key }
+
+// BuildCacheOwner is the key of the member who owns this cache disk.
+func BuildCacheOwner(key string) string {
+	owner, _, _ := strings.Cut(key, "-")
+	return owner
+}
+
+// LegacyCloneKey identifies a per-member clone disk from before checkouts had their own disks.
+func LegacyCloneKey(workspace, person string) string {
+	return VolumeKey(clonesDir(workspace, person))
+}
 
 // BuildCacheDir is where a member's writable commands find Go build results,
 // so its next clone reuses its dependencies' compilation: one per workspace
@@ -50,17 +60,13 @@ func clonesDir(workspace, person string) string {
 	return filepath.Join(workspace, ".guildbotics", "local", "clones", person)
 }
 
-// cloneMount is a writable command's clones: the named disk of the member's
-// Hub clones, at their guest path. A read-only command has none: a disk is
-// attached to one microVM at a time, and the member's writing command may
-// hold it.
+// cloneMount gives the run its own clone disk at the usual guest path.
 func cloneMount(workspace, person string) (vm.Mount, error) {
-	clones := clonesDir(workspace, person)
-	guest, err := GuestPath(clones)
+	guest, err := GuestPath(clonesDir(workspace, person))
 	if err != nil {
 		return vm.Mount{}, err
 	}
-	return vm.Mount{Guest: guest, QuotaMiB: CloneVolumeMiB, Volume: CloneVolume(VolumeKey(clones))}, nil
+	return vm.Mount{Guest: guest, QuotaMiB: CloneVolumeMiB}, nil
 }
 
 // RejectWindowsTempMounts refuses host sources under Windows' temporary

@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
-	"strings"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
@@ -79,7 +78,7 @@ func shape(host Host, c Command) (*Shape, error) {
 		if goCache, err = GuestPath(dir); err != nil {
 			return nil, err
 		}
-		mounts = append(mounts, vm.Mount{Guest: goCache, QuotaMiB: BuildCacheQuotaMiB, Volume: BuildCacheVolume(VolumeKey(dir))})
+		mounts = append(mounts, vm.Mount{Guest: goCache, QuotaMiB: BuildCacheQuotaMiB, Volume: BuildCacheVolume(VolumeKey(dir)), VolumePool: true})
 	}
 	read, err := inspectedMounts(host, workspace, c.Config, append([]wire.CommandAccessInspectsElem{wire.CommandAccessInspectsElemConfig}, c.Access.Inspects...))
 	if err != nil {
@@ -181,14 +180,16 @@ func launch(host Host, c Command, s Session) (*Launch, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A checkout the Hub took over from a runner keeps its clones on a disk
-	// of its own, which goes away with the checkout.
-	if s.Processes != nil {
-		if _, slot, ok := s.Processes.Location(); ok {
-			for i, m := range made.Mounts {
-				if strings.HasPrefix(m.Volume, CloneVolumePrefix) {
-					made.Mounts[i].Volume = CloneVolume(slot)
-				}
+	// The clone disk and member Git records use the same placement slot.
+	if s.CloneSlot != "" && !c.Access.ReadOnly {
+		root, err := GuestPath(clonesDir(c.Workspace, c.PersonID))
+		if err != nil {
+			return nil, err
+		}
+		for i := range made.Mounts {
+			if made.Mounts[i].Guest == root {
+				made.Mounts[i].Volume = CloneVolume(s.CloneSlot)
+				break
 			}
 		}
 	}

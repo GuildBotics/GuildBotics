@@ -19,6 +19,9 @@ const setupSections = [
 const screens = {
   service: "/service",
   members: "/members",
+  "members-empty": "/members?capture=empty",
+  "members-one": "/members?capture=one",
+  "members-error": "/members?capture=error",
   commands: "/commands",
   diagnostics: "/diagnostics?tab=executions",
   memory: "/diagnostics?tab=memory",
@@ -215,6 +218,48 @@ for (const width of [1440, 1024]) {
         span_count: 0,
         attributes: {},
       };
+      await page.route("**/-/guildbotics/api/members/status", async (route) => {
+        const fixture = new URL(page.url()).searchParams.get("capture");
+        if (fixture === "empty") {
+          await route.fulfill({ json: { active_works: [], member_routines: [], rate_limits: {} } });
+          return;
+        }
+        if (fixture === "error") {
+          await route.fulfill({
+            status: 503,
+            json: {
+              code: "execution_deferred",
+              message: "Member status is temporarily unavailable.",
+            },
+          });
+          return;
+        }
+        const active = (id: string, command: string, minutes: number) => ({
+          id,
+          command,
+          person_id: "local-agent",
+          source: "routine",
+          started_at: new Date(Date.now() - minutes * 60_000).toISOString(),
+        });
+        await route.fulfill({
+          json: {
+            active_works: [
+              active("sample-run", "Implement retention policy", 4),
+              ...(fixture === "one"
+                ? []
+                : [
+                    {
+                      ...active("sample-review", "Review the proposed status display", 2),
+                      waiting_for_capacity: true,
+                    },
+                    active("sample-feedback", "Respond to feedback about concurrent runs", 1),
+                  ]),
+            ],
+            member_routines: [],
+            rate_limits: {},
+          },
+        });
+      });
       await page.route(/\/api\/diagnostics\/traces(?:\?|$)/, (route) =>
         route.fulfill({ json: { traces: [run] } }),
       );
@@ -265,6 +310,25 @@ for (const width of [1440, 1024]) {
             await session.send("Emulation.setEmulatedVisionDeficiency", { type });
             await expect(stopping.locator("..")).toBeVisible();
             await expect(running).toBeVisible();
+          }
+          await session.send("Emulation.setEmulatedVisionDeficiency", { type: "none" });
+          await session.detach();
+        }
+        if (phase === "after" && screen === "members") {
+          const currentWork = main.getByRole("table", { name: "Member status" });
+          await expect(currentWork.getByText("Waiting for capacity")).toBeInViewport({ ratio: 1 });
+          for (const name of [
+            "Respond to feedback about concurrent runs",
+            "Implement retention policy",
+          ]) {
+            await expect(currentWork.getByRole("link", { name })).toBeInViewport({ ratio: 1 });
+          }
+          const session = await page.context().newCDPSession(page);
+          for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
+            await session.send("Emulation.setEmulatedVisionDeficiency", { type });
+            await expect(currentWork.getByText("Waiting for capacity")).toBeInViewport({
+              ratio: 1,
+            });
           }
           await session.send("Emulation.setEmulatedVisionDeficiency", { type: "none" });
           await session.detach();

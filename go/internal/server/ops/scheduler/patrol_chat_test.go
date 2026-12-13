@@ -55,7 +55,7 @@ func TestPatrolOutagesDeferWithoutFailedRunsAndChatGoesOn(t *testing.T) {
 			f.faults.Fail(phase, base.ErrServiceUnavailable)
 			for range 4 {
 				for range 2 {
-					if got := f.member.cycle(t.Context(), f.run, false, f.now); got != deferred {
+					if got := f.member.cycle(t.Context(), f.run, false, f.now); got == failed {
 						t.Fatalf("cycle during the outage: %v", got)
 					}
 				}

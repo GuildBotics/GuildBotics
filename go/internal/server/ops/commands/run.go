@@ -329,11 +329,11 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 	}
 	err := boundary.Run(ctx, execution.Admission{
 		Workspace: s.setting.Workspace, Identity: s.setting.IdentityRoot, Command: c.Name, Record: s.record,
-		Redactor: s.mask, Exclusive: c.Invocation != nil && c.Invocation.Work != nil || !c.Access.ReadOnly,
+		Redactor: s.mask, Key: workKey(c),
 		Now: s.setting.now, Log: s.setting.Log,
 	}, func(ctx context.Context) observability.RunState {
 		if s.place != nil {
-			s.place.Hold(c.TraceID, c.RunID)
+			s.place.Hold(c.RunID)
 		}
 		ran, refusal = s.runTraced(ctx)
 		if s.after != nil {
@@ -355,12 +355,35 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 	switch {
 	case errors.Is(err, execution.ErrDuplicate):
 		return Ran{}, refused(409, "execution_duplicate")
-	case errors.Is(err, execution.ErrDraining), errors.Is(err, execution.ErrLease):
+	case errors.Is(err, execution.ErrDraining):
 		return Ran{}, refused(409, "execution_deferred")
 	case err != nil:
+		if busy, ok := errors.AsType[*execution.WorkBusy](err); ok {
+			if s.record.Source != "manual" {
+				return Ran{}, refused(409, "execution_deferred")
+			}
+			item, _ := busy.Target["url"].(string)
+			if item == "" {
+				item = busy.Command
+			}
+			return Ran{}, &Refusal{Status: 409, Code: "work_already_running",
+				Key: "app_api.errors.work_already_running", Params: []string{"target", item, "started_at", busy.Started},
+				Context: map[string]any{"run_id": busy.ID, "target": busy.Target, "started_at": busy.Started}}
+		}
 		return Ran{}, Defect(s.setting.Log, err, "RuntimeError")
 	}
 	return ran, refusal
+}
+
+func workKey(c environment.Command) execution.WorkKey {
+	if c.Invocation == nil || c.Invocation.Work == nil {
+		return execution.WorkKey{}
+	}
+	work := c.Invocation.Work
+	if chat := work.Chat; chat != nil {
+		return execution.Thread(c.Workspace, chat.Service, chat.ChannelID, chat.ThreadID)
+	}
+	return execution.Item(c.Workspace, c.PersonID, work.Kind, work.Identity)
 }
 
 // Interrupted reports the service stop signal for restartable work.
@@ -607,13 +630,19 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	}
 	var placed *Placed
 	if r.Placement != nil {
-		placed, err = r.Placement.Place(ctx, Placing{Command: c, Host: device, Guest: guest, Interrupted: s.interrupted, Log: s.setting.Log})
+		waiting := func(waiting bool) {
+			if r.Boundary != nil {
+				r.Boundary.SetWaiting(c.RunID, waiting)
+			}
+		}
+		placed, err = r.Placement.Place(ctx, Placing{Command: c, Host: device, Guest: guest, Interrupted: s.interrupted, Log: s.setting.Log, Waiting: waiting})
 		if err != nil {
 			return wire.CommandReplyJson{}, err
 		}
 		defer placed.Release()
 		guest = placed.Guest
 	}
+	execution.Placed(ctx)
 	session, closeSession, err := s.commandSession(ctx, c, &resolved, placed)
 	if err != nil {
 		return wire.CommandReplyJson{}, commandFailure{err}

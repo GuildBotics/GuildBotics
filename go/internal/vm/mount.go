@@ -22,6 +22,8 @@ type Mount struct {
 	QuotaMiB uint32
 	// Volume is the runtime's name of a disk that outlives the microVM.
 	Volume string
+	// VolumePool lets the machine use another disk with the same quota when Volume is held.
+	VolumePool bool
 }
 
 const (
@@ -78,7 +80,7 @@ var disks struct {
 func holdDisks(ctx context.Context, list []Mount) (release func(), err error) {
 	var names []string
 	for _, m := range list {
-		if m.Volume != "" {
+		if m.Volume != "" && !m.VolumePool {
 			names = append(names, m.Volume)
 		}
 	}
@@ -86,6 +88,11 @@ func holdDisks(ctx context.Context, list []Mount) (release func(), err error) {
 	slices.Sort(names)
 	names = slices.Compact(names)
 	var held []string
+	disks.Lock()
+	if disks.held == nil {
+		disks.held = map[string]chan struct{}{}
+	}
+	disks.Unlock()
 	release = func() {
 		disks.Lock()
 		defer disks.Unlock()
@@ -97,9 +104,6 @@ func holdDisks(ctx context.Context, list []Mount) (release func(), err error) {
 	for _, name := range names {
 		for {
 			disks.Lock()
-			if disks.held == nil {
-				disks.held = map[string]chan struct{}{}
-			}
 			holder, taken := disks.held[name]
 			if !taken {
 				disks.held[name] = make(chan struct{})
@@ -117,5 +121,19 @@ func holdDisks(ctx context.Context, list []Mount) (release func(), err error) {
 			}
 		}
 	}
+	disks.Lock()
+	for i := range list {
+		m := &list[i]
+		if m.Volume == "" || !m.VolumePool {
+			continue
+		}
+		root := m.Volume
+		for n := 2; disks.held[m.Volume] != nil; n++ {
+			m.Volume = root + "-" + strconv.Itoa(n)
+		}
+		disks.held[m.Volume] = make(chan struct{})
+		held = append(held, m.Volume)
+	}
+	disks.Unlock()
 	return release, nil
 }

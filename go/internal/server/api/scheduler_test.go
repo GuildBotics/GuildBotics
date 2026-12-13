@@ -193,7 +193,71 @@ func TestSchedulerRecordsRoutineSlotAndStopsAfterRepeatedFailure(t *testing.T) {
 	}
 }
 
-func TestSchedulerDrainsOrForcesTheSameRunningLease(t *testing.T) {
+func TestScheduledFailureLimitDrainsTheRunningCommandBeforeStopping(t *testing.T) {
+	t.Parallel()
+	entered, release := make(chan string, 3), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	scheduledAt := time.Now().Truncate(time.Minute)
+	var shift atomic.Int64
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	guest := envtest.Guest(func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+		request, err := envtest.Request(entry)
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		entered <- request.Name
+		select {
+		case <-ctx.Done():
+			return wire.CommandReplyJson{}, ctx.Err()
+		case <-release:
+			return wire.CommandReplyJson{}, nil
+		}
+	})
+	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Guest: guest, Package: pkg,
+		Now: func() time.Time { return scheduledAt.Add(time.Duration(shift.Load())) },
+	}), pkg)
+	t.Cleanup(unblock)
+	for _, name := range []string{"long", "later"} {
+		replaceFixtureFile(t, configPath(f, "commands/"+name+".md"), "---\nbrain: none\n---\n")
+	}
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/local/service.yml"),
+		"scheduled: true\nroutine: false\nevent_queue: false\nmax_consecutive_errors: 1\n")
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/config/team/members", member, "member.yml"), `is_active: true
+task_schedules:
+  - command: long
+    schedules: ['* * * * *']
+  - command: nonexistent-command
+    schedules: ['* * * * *']
+  - command: later
+    schedules: ['* * * * *']
+`)
+	f.RunService(t)
+	shift.Store(int64(time.Minute))
+	select {
+	case name := <-entered:
+		if name != "long" {
+			t.Fatalf("ran %s before the long work", name)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("scheduled work did not start")
+	}
+	until(t, "the second scheduled command fails", func() bool {
+		return serviceState(t, f)["cycle_failure_count"] == float64(1)
+	})
+	unblock()
+	waitForScheduler(t, f, "drain and stop", func(state map[string]any) bool { return state["state"] == "stopped" })
+	records := must(observability.OpenRunStore(f.Workspace()).MemberRecords(member))
+	status := map[string]observability.RunState{}
+	for _, record := range records {
+		status[record.WorkKind] = record.Status
+	}
+	if len(status) != 2 || status["long"] != observability.Succeeded || status["nonexistent-command"] != observability.Failed {
+		t.Fatalf("scheduled results %v", status)
+	}
+}
+
+func TestSchedulerDrainsOrForcesARunningCommand(t *testing.T) {
 	for _, force := range []bool{false, true} {
 		t.Run(fmt.Sprint(force), func(t *testing.T) {
 			started, release := make(chan struct{}), make(chan struct{})
@@ -211,14 +275,9 @@ func TestSchedulerDrainsOrForcesTheSameRunningLease(t *testing.T) {
 			setRoutine(t, f, "hold", 3)
 			f.RunService(t)
 			<-started
-			lease := filepath.Join(f.Workspace(), ".guildbotics/local/run/person-leases", member+".lock")
-			data := must(os.ReadFile(lease))
-			if len(data) == 0 || data[0] != ' ' || data[len(data)-1] != '\n' || !bytes.Contains(data, []byte(member)) {
-				t.Fatal("bad owner record")
-			}
-			if held := must(base.TryLock(lease)); held != nil {
-				held.Release()
-				t.Fatal("run lost its lease")
+			status := f.Call(t, "GET", schedulerURL+"/status", nil).JSON(t)
+			if len(status["active_works"].([]any)) != 1 {
+				t.Fatalf("active work: %v", status)
 			}
 			result := make(chan servertest.Response, 1)
 			go func() { result <- f.Call(t, "POST", schedulerURL+"/stop", map[string]any{"force": force}) }()
@@ -249,11 +308,7 @@ func TestSchedulerDrainsOrForcesTheSameRunningLease(t *testing.T) {
 			if len(runs) != 1 || runs[0].Status != want {
 				t.Fatal(runs)
 			}
-			lock := must(base.TryLock(lease))
-			if lock == nil {
-				t.Fatal("lease was held after settlement")
-			}
-			lock.Release()
+
 		})
 	}
 }

@@ -620,3 +620,53 @@ func TestASlackAppTokenTheAPIRejectsShowsAsFailedAuthentication(t *testing.T) {
 		t.Fatal("the refused app token was not shown")
 	})
 }
+
+func TestChatRunsAnotherThreadBeforeTakingTheNextMessageOfTheActiveThread(t *testing.T) {
+	t.Parallel()
+	started := make(chan wire.ChatSubject, 3)
+	release := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	f, _ := runFixture(t, func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+		turn, err := turnOf(entry)
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		subject := turn.Invocation.Work.Chat
+		started <- subject
+		if subject.EventID == "C1:M1" {
+			select {
+			case <-ctx.Done():
+				return wire.CommandReplyJson{}, ctx.Err()
+			case <-release:
+			}
+		}
+		if err := hostMember(ctx, entry, "No reply needed.", "chat", "noop"); err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		return wire.CommandReplyJson{}, hostMember(ctx, entry, "Done.", "chat", "complete", "--status", "done")
+	})
+	t.Cleanup(unblock)
+	configureChat(t, f, "local")
+	channel := chatChannel(f)
+	address := "@local-" + member + " "
+	replaceFixtureFile(t, channel, chatMessage("M1", "M1", address+"first"))
+	f.RunService(t)
+	next := func(id string) {
+		t.Helper()
+		select {
+		case subject := <-started:
+			if subject.EventID != id {
+				t.Fatalf("got %s before %s", subject.EventID, id)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatalf("%s did not start", id)
+		}
+	}
+	next("C1:M1")
+	appendChat(t, channel, chatMessage("M2", "M1", address+"follow-up")+chatMessage("M3", "M3", address+"independent"))
+	next("C1:M3")
+	unblock()
+	next("C1:M2")
+	stopScheduler(t, f, false)
+}

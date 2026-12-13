@@ -1900,9 +1900,9 @@ pre {
   }
 
   .member-status-list {
-    grid-template-columns: minmax(230px, 1fr) minmax(100px, 1.2fr) minmax(180px, 1.2fr) minmax(
-        130px,
-        0.8fr
+    grid-template-columns: minmax(165px, 0.9fr) minmax(180px, 1.4fr) minmax(115px, 1.2fr) minmax(
+        88px,
+        0.7fr
       );
     column-gap: 10px;
     min-width: 0;
@@ -1921,8 +1921,7 @@ pre {
 
   .member-status-row {
     align-items: start;
-    /* Five lines of content, shared by all columns. */
-    height: 117px;
+    min-height: 117px;
   }
 
   .member-status-row > div {
@@ -1957,10 +1956,6 @@ pre {
     padding: 12px;
     border-top: 1px solid var(--color-border-subtle);
     background: var(--color-bg-panel-subtle);
-  }
-
-  .member-status-details .member-status-lines {
-    grid-auto-rows: auto;
   }
 
   /* One grid for the whole member: label / 52px bar / value. display:contents

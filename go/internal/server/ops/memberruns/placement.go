@@ -29,7 +29,7 @@ type Placer struct {
 
 // Place reserves a machine for the run and records it on the run.
 func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Placed, error) {
-	hubPlaced := &commands.Placed{Guest: run.Guest, Runner: HubRunner, Release: func() {}}
+	hubPlaced := &commands.Placed{Guest: run.Guest, Runner: HubRunner, Slot: environment.VolumeKey(run.Command.RunID), Release: func() {}}
 	var app *branvil.App
 	if p.App != nil {
 		app = p.App()
@@ -61,6 +61,10 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 		case <-waiting.Done():
 		}
 	}()
+	if run.Waiting != nil {
+		run.Waiting(true)
+		defer run.Waiting(false)
+	}
 	place, registration, err := p.Hub.Reserve(waiting, app, work)
 	stop()
 	switch {
@@ -81,7 +85,7 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 	recordRunner(run, place.Runner(), registration.LostCheckout())
 	lease := place.Lease()
 	if lease == nil {
-		return &commands.Placed{Guest: run.Guest, Runner: HubRunner, Slot: place.Checkout(), Release: registration.Release}, nil
+		return &commands.Placed{Guest: run.Guest, Runner: HubRunner, Slot: place.Checkout(), KeepCheckout: work.checkout != nil && work.checkout.Subject != "", Release: registration.Release}, nil
 	}
 	guest := newRemote(run.Guest, lease, staging{workspace: c.Workspace, person: c.PersonID, kind: c.WorkKind,
 		identity: c.WorkIdentity, data: run.Host.Data, pkg: run.Host.Package}, run.Log)
@@ -92,9 +96,9 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 // work is the run as the queue takes it: with a checkout any machine
 // holding its snapshot may run, or Hub-only.
 func (p *Placer) work(host environment.Host, c environment.Command, device *environment.Device, app *branvil.App, allocation ci.Usage) (*Work, error) {
-	snapshot, remote, err := remoteSnapshot(host, device)
-	if err != nil || !remote {
-		return HubOnly(allocation), err
+	snapshot, err := remoteSnapshot(host, device)
+	if err != nil {
+		return nil, err
 	}
 	data := []byte(c.RunID)
 	repository, subject := "", ""
@@ -115,16 +119,16 @@ func (p *Placer) work(host environment.Host, c environment.Command, device *envi
 }
 
 // remoteSnapshot is the snapshot a runner needs for this run.
-func remoteSnapshot(host environment.Host, device *environment.Device) (Snapshot, bool, error) {
+func remoteSnapshot(host environment.Host, device *environment.Device) (Snapshot, error) {
 	if device.Image != nil {
 		recipe, err := environment.LoadRecipe(filepath.Join(host.Package, "templates"))
 		if err != nil {
-			return Snapshot{}, false, err
+			return Snapshot{}, err
 		}
-		return CustomSnapshot(*device.Image, recipe), true, nil
+		return CustomSnapshot(*device.Image, recipe), nil
 	}
 	name := device.View("en").Snapshot.Name
-	return DefaultSnapshot(name), name != "", nil
+	return DefaultSnapshot(name), nil
 }
 
 // recordRunner records on the run where it runs, and that its checkout was

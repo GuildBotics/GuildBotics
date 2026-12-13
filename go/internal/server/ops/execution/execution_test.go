@@ -18,7 +18,7 @@ import (
 
 func admission(t *testing.T, root, id, source string) Admission {
 	t.Helper()
-	return Admission{Workspace: root, Identity: root, Command: "fixture command", Exclusive: true,
+	return Admission{Workspace: root, Identity: root, Command: "fixture command", Key: Item(root, "sam", "ticket", "fixture-ticket"),
 		Now: time.Now, Log: slog.New(slog.DiscardHandler),
 		Record: observability.RunRecord{SchemaVersion: base.SharedRecordSchemaVersion, RunID: id, WorkKind: "ticket",
 			WorkIdentity:  observability.WorkIdentity{"ticket_url": "fixture-ticket"},
@@ -26,7 +26,7 @@ func admission(t *testing.T, root, id, source string) Admission {
 			StartedAt: base.FormatRFC3339(time.Now().UTC()), Status: observability.Running}}
 }
 
-func TestBoundarySettlesCancellationBeforeReleasingItsMemberLease(t *testing.T) {
+func TestBoundarySettlesCancellationBeforeReleasingItsWork(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		root := t.TempDir()
 		a := admission(t, root, "alpha", "routine")
@@ -43,9 +43,9 @@ func TestBoundarySettlesCancellationBeforeReleasingItsMemberLease(t *testing.T) 
 		<-entered
 		other := admission(t, root, "beta", "scheduled")
 		if err := b.Run(t.Context(), other, func(context.Context) observability.RunState {
-			t.Error("the same member was admitted twice")
+			t.Error("the same work was admitted twice")
 			return observability.Failed
-		}); !errors.Is(err, ErrLease) {
+		}); !errors.As(err, new(*WorkBusy)) {
 			t.Fatal(err)
 		}
 		drained := b.Drain()
@@ -135,7 +135,7 @@ func TestBoundaryAllowsManualWorkWhenTheRunStoreCannotBeWritten(t *testing.T) {
 	}
 	b := &Boundary{}
 	a := admission(t, root, "manual", "manual")
-	a.Exclusive = false
+	a.Key = WorkKey{}
 	ran := false
 	if err := b.Run(t.Context(), a, func(context.Context) observability.RunState { ran = true; return observability.Succeeded }); err != nil || !ran {
 		t.Fatalf("%v %v", ran, err)
