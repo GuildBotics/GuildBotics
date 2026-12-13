@@ -146,7 +146,7 @@ func (m *Microsandbox) Run(ctx context.Context, job *JobRun, log chan<- []byte) 
 		prepScript = probe(prepScript, saveCache && !job.ExactCache)
 	}
 	// It writes no more than a mark.
-	prepared := m.helper(ctx, job, "prep", 1, helperDisks{work: disk}, prepScript)
+	prepared := m.helper(ctx, job, "prep", 1, helperDisks{work: disk}, prepScript, log)
 	// When preparation drops the overlay, prepare an empty named volume. The
 	// attempt directory keeps the overlay and its backing file until all of
 	// the microVMs have ended.
@@ -170,7 +170,7 @@ func (m *Microsandbox) Run(ctx context.Context, job *JobRun, log chan<- []byte) 
 		} else {
 			disk = diskMount{name: freshName}
 			// A microVM of its own name too.
-			prepared = m.helper(ctx, job, "prep-new", 1, helperDisks{work: disk}, prepareScript("/work", IOMount, nil))
+			prepared = m.helper(ctx, job, "prep-new", 1, helperDisks{work: disk}, prepareScript("/work", IOMount, nil), log)
 		}
 	case ungrown:
 		var fs uint64
@@ -330,7 +330,7 @@ func (m *Microsandbox) collect(ctx context.Context, job *JobRun, disk diskMount,
 	// cache.
 	lock, err := m.LockImages(ctx, false, nil)
 	if err == nil {
-		err = m.helper(ctx, job, "collect", collectMiB, helperDisks{work: disk, cache: cache}, script)
+		err = m.helper(ctx, job, "collect", collectMiB, helperDisks{work: disk, cache: cache}, script, log)
 		lock.Release()
 	} else if ctx.Err() != nil {
 		err = errStopped

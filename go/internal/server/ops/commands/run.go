@@ -455,6 +455,16 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 			answer = &Refusal{Status: 503, Code: "command_cancelled", Context: traced}
 			return struct{}{}, ctx.Err()
 		case err != nil:
+			diagnostic := func(reason string) string {
+				if !s.maskComplete {
+					return ""
+				}
+				logs := vm.BootLogText(err, s.mask.TextTail)
+				if logs == "" {
+					return ""
+				}
+				return s.mask.Text(reason) + logs
+			}
 			if failure, ok := errors.AsType[*PlacementFailure](err); ok {
 				// A run whose runner went away ends interrupted, whoever asked
 				// for it: its next run resumes the work.
@@ -471,22 +481,25 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 				answer = s.failed(message, traced)
 				answer.FailureCategory = failure.Code
 				masked := s.mask.Text(message)
-				return struct{}{}, &failed{errorType: failure.ErrorType, code: failure.Code, message: &masked}
+				return struct{}{}, &failed{errorType: failure.ErrorType, code: failure.Code, message: &masked, diagnostic: diagnostic(message)}
 			}
 			message, told := "", false
-			if failure, ok := errors.AsType[*vm.Failure](err); ok && !failure.Runtime {
-				message, told = failure.Text(s.language), true
+			if failure, ok := errors.AsType[*vm.Failure](err); ok {
+				message, told = failure.Text(s.language), !failure.Runtime
 			} else if failure, ok := errors.AsType[commandFailure](err); ok {
 				message, told = failure.Error(), true
 			}
 			if told {
 				answer = s.failed(message, traced)
 				masked := s.mask.Text(message)
-				return struct{}{}, &failed{errorType: "CommandError", message: &masked}
+				return struct{}{}, &failed{errorType: "CommandError", message: &masked, diagnostic: diagnostic(message)}
 			}
 			// The runtime's own failure, or another, is a defect.
 			answer = Defect(s.setting.Log, err, "AgentRuntimeError")
-			return struct{}{}, &failed{errorType: "AgentRuntimeError"}
+			if message == "" {
+				message = err.Error()
+			}
+			return struct{}{}, &failed{errorType: "AgentRuntimeError", diagnostic: diagnostic(message)}
 		}
 		s.trace.CommandOutput(s.label, c.PersonID, s.mask.Local(reply.TextOutput).(string))
 		if reply.Failure != nil {
@@ -692,6 +705,7 @@ func failedInEnvironment(failure wire.CommandReplyJsonFailure) (*failed, bool) {
 type failed struct {
 	errorType, code string
 	message         *string
+	diagnostic      string
 	deferred        bool
 }
 
@@ -699,6 +713,8 @@ func (f *failed) Error() string          { return f.errorType }
 func (f *failed) ErrorType() string      { return f.errorType }
 func (f *failed) Code() string           { return f.code }
 func (f *failed) Deferred(_ string) bool { return f.deferred }
+
+func (f *failed) FailureDiagnosticMessage() string { return f.diagnostic }
 
 func (f *failed) FailureMessage() (string, bool) {
 	if f.message == nil {

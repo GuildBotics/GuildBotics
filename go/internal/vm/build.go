@@ -92,6 +92,7 @@ func (r *Runtime) BuildSnapshot(ctx context.Context, b Build) (string, error) {
 			sandbox, err = r.materializeFlat(ctx, booting.name, canonical, held, options)
 		}
 		if err != nil {
+			booting.removeFailedSandbox = !msb.IsKind(err, msb.ErrSandboxAlreadyExists)
 			return err
 		}
 		booting.sandbox = sandbox

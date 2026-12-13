@@ -819,7 +819,7 @@ func (f *MemberRunFiles) SendResult(generated [][2]string, reply wire.CommandRep
 		return err
 	}
 	packet, err := memberrun.Encode(memberrun.Control{Kind: memberrun.ControlFinish,
-		Finish: memberrun.Finish{Reply: result}}, archive)
+		Finish: memberrun.Finish{Reply: result, BootLogs: vm.BootLogs(failed)}}, archive)
 	if err != nil {
 		return err
 	}

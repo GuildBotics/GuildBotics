@@ -61,6 +61,12 @@ func (r Redactor) Text(text string) string {
 	return takeChars(r.mask(text), MaxSharedTextChars)
 }
 
+// TextTail masks before keeping the most recent part of a diagnostic log.
+func (r Redactor) TextTail(text string) string {
+	chars := []rune(r.mask(text))
+	return string(chars[max(len(chars)-MaxSharedTextChars, 0):])
+}
+
 // Local masks a local transcript without dropping its request/response
 // detail. The shared projection remains governed by Redact and Text.
 func (r Redactor) Local(value any) any {

@@ -109,7 +109,7 @@ func processOf(sample vm.Metrics) host.Process {
 // helper runs script as root in a microVM of the job's image, without a
 // network, with io mounted (quotaMiB of writes) and disks. errStopped is a
 // stop on request.
-func (m *Microsandbox) helper(ctx context.Context, job *JobRun, what string, quotaMiB uint64, disks helperDisks, script string) error {
+func (m *Microsandbox) helper(ctx context.Context, job *JobRun, what string, quotaMiB uint64, disks helperDisks, script string, log chan<- []byte) error {
 	r, err := m.backend()
 	if err != nil {
 		return err
@@ -124,6 +124,7 @@ func (m *Microsandbox) helper(ctx context.Context, job *JobRun, what string, quo
 		if ctx.Err() != nil {
 			return errStopped
 		}
+		recordBootLogs(log, err)
 		return err
 	}
 	defer machine.Close()
@@ -184,6 +185,7 @@ func (m *Microsandbox) runJob(ctx context.Context, job *JobRun, disk diskMount, 
 		if ctx.Err() != nil {
 			return Outcome{Kind: Cancelled}
 		}
+		recordBootLogs(log, err)
 		return FailedToStart(err.Error())
 	}
 	deadline := time.NewTimer(time.Duration(job.TimeoutSecs)*time.Second - time.Since(started))
@@ -232,6 +234,13 @@ func (m *Microsandbox) runJob(ctx context.Context, job *JobRun, disk diskMount, 
 	}
 	job.PeakMemoryMiB = logPeakMemory(log, peak)
 	return outcome
+}
+
+// Boot logs are already bounded by vm and use the job log's usual size limit.
+func recordBootLogs(log chan<- []byte, err error) {
+	if text := vm.BootLogText(err, nil); text != "" {
+		say(log, "microVM boot diagnostics"+text)
+	}
 }
 
 // settleCommands is how the job's commands end: a stop on request first,

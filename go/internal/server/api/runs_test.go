@@ -423,6 +423,63 @@ func TestARunRecordsItsStartAndFailureAndReleasesItsPlace(t *testing.T) {
 	}
 }
 
+type bootFailureFixture struct{ *vm.Failure }
+
+func (f bootFailureFixture) Unwrap() error { return f.Failure }
+func (f bootFailureFixture) BootDiagnostics() map[string]string {
+	return map[string]string{
+		"runtime.log": strings.Repeat("history\n", 100) + "runtime tail fixture-secret-678",
+		"kernel.log":  "kernel tail",
+		"exec.log":    "exec fixture",
+	}
+}
+
+func TestAMemberRunKeepsBootTailsInLocalDiagnostics(t *testing.T) {
+	t.Parallel()
+	guest := envtest.Guest(func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+		return wire.CommandReplyJson{}, bootFailureFixture{&vm.Failure{Key: "intelligences.agent_environment.runtime.start_failed",
+			Runtime: true, Params: []string{"memory_mib", "4096", "cpus", "2"}, Cause: fmt.Errorf("relay unavailable")}}
+	})
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Guest: guest, Package: pkg, Inherited: func(key string) (string, bool) {
+		return "fixture-secret-678", key == "OPENAI_API_KEY"
+	}}), pkg)
+	replaceFixtureFile(t, configPath(f, "commands/demo.md"), "---\nbrain: none\n---\n")
+	var announced map[string]any
+	f.API.Watch(func(record map[string]any) {
+		if record["type"] == "command.failed" {
+			announced = record["payload"].(map[string]any)
+		}
+	})
+	answer := f.Call(t, "POST", runPath, map[string]any{"command": "demo", "person": member})
+	if answer.Status != http.StatusInternalServerError || answer.JSON(t)["code"] != "internal_error" {
+		t.Fatalf("unexpected response: %d %s", answer.Status, answer.Body)
+	}
+	if announced["message"] != nil || announced["error_type"] != "AgentRuntimeError" {
+		t.Errorf("announced failure %v", announced)
+	}
+	failed := diagnostics(t, f, "command.failed")
+	if len(failed) != 1 {
+		t.Fatalf("failed records %v", failed)
+	}
+	message, _ := failed[0]["payload"].(map[string]any)["message"].(string)
+	for _, want := range []string{"relay unavailable", "runtime tail ***", "kernel tail"} {
+		if !strings.Contains(message, want) {
+			t.Errorf("diagnostic message missing %q", want)
+		}
+	}
+	for _, absent := range []string{"exec fixture", "fixture-secret-678"} {
+		if strings.Contains(message, absent) {
+			t.Errorf("diagnostic message contains %q", absent)
+		}
+	}
+	for _, tail := range []string{"runtime tail", "kernel tail", "exec fixture", "fixture-secret-678"} {
+		if strings.Contains(string(answer.Body), tail) {
+			t.Errorf("response contains %q", tail)
+		}
+	}
+}
+
 // An upload is kept apart in a directory of its own under the ID it
 // answers, which a run selects it by.
 func TestAnUploadAnswersTheIDARunSelectsItBy(t *testing.T) {
