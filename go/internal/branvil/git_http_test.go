@@ -1,11 +1,16 @@
 package branvil_test
 
 import (
+	"bytes"
+	"context"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
@@ -143,5 +148,52 @@ func TestHookCallbacksRequireTheProcessSecret(t *testing.T) {
 				t.Errorf("%s: expected a forbidden hook error, got %d %s", name, resp.status, resp.body)
 			}
 		}
+	}
+}
+
+// Git derives its command deadline after acquiring a permit. Cancel there
+// so the request ends before Start without racing the permit select.
+type cancelOnDeadline struct {
+	context.Context
+	cancel context.CancelFunc
+}
+
+func (c cancelOnDeadline) Deadline() (time.Time, bool) {
+	c.cancel()
+	return c.Context.Deadline()
+}
+
+func TestBranchReadGitStartErrors(t *testing.T) {
+	bin := t.TempDir()
+	git := filepath.Join(bin, "git")
+	if err := os.Symlink(branviltest.GitPath(t), git); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	w := branviltest.NewWorld(t, nil)
+	handler := w.Service.Handler()
+	var logged bytes.Buffer
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelError})))
+	read := func(ctx context.Context) int {
+		url := w.URL + branvil.APIPrefix + w.RepoPath() + "/branches/main"
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		req.Header.Set("Authorization", "Bearer "+w.Mira)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if status := read(cancelOnDeadline{ctx, cancel}); status != http.StatusServiceUnavailable || logged.Len() != 0 {
+		t.Fatalf("expected 503 without errors, got %d, log: %s", status, logged.String())
+	}
+
+	if err := os.Remove(git); err != nil {
+		t.Fatal(err)
+	}
+	if status := read(t.Context()); status != http.StatusInternalServerError || !strings.Contains(logged.String(), "cannot start git") {
+		t.Fatalf("expected 500 and a Git startup error, got %d, log: %s", status, logged.String())
 	}
 }

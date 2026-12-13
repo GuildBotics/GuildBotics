@@ -115,6 +115,9 @@ func (g *Git) runInput(ctx context.Context, dir string, env []string, input io.R
 	cmd.Cancel = func() error { return stopGroup(cmd.Process) }
 	cmd.WaitDelay = termGrace
 	if err := cmd.Start(); err != nil {
+		if ctx.Err() != nil {
+			return nil, errUnavailable("Git is shutting down.")
+		}
 		return nil, errInternal(fmt.Sprintf("cannot start git: %v", err))
 	}
 	err := cmd.Wait()
