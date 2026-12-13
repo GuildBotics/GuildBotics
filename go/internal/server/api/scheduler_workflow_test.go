@@ -406,50 +406,83 @@ func (g readinessGuest) Run(ctx context.Context, e environment.Entry) (wire.Comm
 }
 
 func TestInterruptingShutdownLeavesPatrolledWorkToBeResumed(t *testing.T) {
-	t.Parallel()
-	entered := make(chan struct{})
-	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
-		close(entered)
-		select {
-		case <-ctx.Done():
-			return wire.CommandReplyJson{}, ctx.Err()
-		case <-e.Stop.Interrupted:
-			return wire.CommandReplyJson{}, errors.New("fixture turn interrupted")
-		}
-	})
-	s, path := patrolFixture(t, f)
-	setRoutine(t, f, patrol, 3)
-	url := readyFixtureTicket(t, s, path, "Long work")
-	f.RunService(t)
-	select {
-	case <-entered:
-	case <-time.After(7 * time.Second):
-		t.Fatal("patrol did not enter")
-	}
-	stopped := make(chan struct{})
-	go func() {
-		<-f.API.Shutdown.Stopped()
-		f.API.StopService(false, f.API.Shutdown.Interrupting())
-		close(stopped)
-	}()
-	reply := f.Call(t, "POST", api.Prefix+"/shutdown", map[string]any{"interrupt": true})
-	if reply.Status != http.StatusAccepted {
-		t.Fatalf("%d %s", reply.Status, reply.Body)
-	}
-	select {
-	case <-stopped:
-	case <-time.After(7 * time.Second):
-		t.Fatal("interrupting stop did not settle")
-	}
-	record := awaitRun(t, f, member)
-	if record.Status != observability.Interrupted || record.Attributes["interrupted_for"] != "server_stop" ||
-		!record.LeftWorkUndone() || len(record.ProviderEvidence) != 0 {
-		t.Fatal(record)
-	}
-	agent := s.Service.Agent("testing", member, "Fixture Member", nil)
-	defer agent.Close()
-	if page := must(agent.Read(t.Context(), branvil.TicketComments, url, nil, "")); len(page.Items) != 0 {
-		t.Fatal("interrupted work produced a failure notice")
+	for _, tc := range []struct {
+		name  string
+		reply wire.CommandReplyJson
+		err   error
+	}{
+		{
+			name: "guest interruption",
+			reply: wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{
+				Type: "InterruptedForStop", Message: "fixture turn interrupted",
+			}},
+		},
+		{name: "runtime error", err: errors.New("fixture turn interrupted")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			entered := make(chan struct{})
+			f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+				close(entered)
+				select {
+				case <-ctx.Done():
+					return wire.CommandReplyJson{}, ctx.Err()
+				case <-e.Stop.Interrupted:
+					return tc.reply, tc.err
+				}
+			})
+			s, path := patrolFixture(t, f)
+			setRoutine(t, f, patrol, 3)
+			url := readyFixtureTicket(t, s, path, "Long work")
+			f.RunService(t)
+			select {
+			case <-entered:
+			case <-time.After(7 * time.Second):
+				t.Fatal("patrol did not enter")
+			}
+			stopped := make(chan struct{})
+			go func() {
+				<-f.API.Shutdown.Stopped()
+				f.API.StopService(false, f.API.Shutdown.Interrupting())
+				close(stopped)
+			}()
+			reply := f.Call(t, "POST", api.Prefix+"/shutdown", map[string]any{"interrupt": true})
+			if reply.Status != http.StatusAccepted {
+				t.Fatalf("%d %s", reply.Status, reply.Body)
+			}
+			select {
+			case <-stopped:
+			case <-time.After(7 * time.Second):
+				t.Fatal("interrupting stop did not settle")
+			}
+			record := awaitRun(t, f, member)
+			if record.Status != observability.Interrupted || record.Attributes["interrupted_for"] != "server_stop" ||
+				!record.LeftWorkUndone() || len(record.ProviderEvidence) != 0 {
+				t.Fatal(record)
+			}
+			agent := s.Service.Agent("testing", member, "Fixture Member", nil)
+			defer agent.Close()
+			if page := must(agent.Read(t.Context(), branvil.TicketComments, url, nil, "")); len(page.Items) != 0 {
+				t.Fatal("interrupted work produced a failure notice")
+			}
+			trace := observability.NewRecorder(nil).Diagnostics(f.Workspace())
+			if failed := must(trace.Event(record.RunID, "command.failed")); failed != nil {
+				t.Errorf("interrupted command recorded a failure: %v", failed)
+			}
+			deferred := must(trace.Event(record.RunID, "command.deferred"))
+			if payload, _ := deferred["payload"].(map[string]any); payload["error_type"] != "InterruptedForStopError" || payload["code"] != "interrupted_for_stop" {
+				t.Errorf("interrupted command did not record the expected deferral: %v", deferred)
+			}
+			alerts := f.Call(t, "GET", api.Prefix+"/system-alerts", nil)
+			if alerts.Status != http.StatusOK {
+				t.Fatalf("%d %s", alerts.Status, alerts.Body)
+			}
+			for _, raw := range diagnosticRows(t, alerts.JSON(t)["alerts"]) {
+				if alert := diagnosticFields(t, raw); alert["code"] == "command_failed" {
+					t.Errorf("interrupted command opened a failure alert: %v", alert)
+				}
+			}
+		})
 	}
 }
 
