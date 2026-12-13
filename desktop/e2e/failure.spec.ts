@@ -67,35 +67,12 @@ test("warns on a lost event stream and refreshes the screen after the server res
   await expect(page.getByText(/Preparing an automatic/)).toBeVisible({ timeout: 10_000 });
 
   writeFileSync(registry, "[]\n");
-  const sharedGrant = join(
-    ctx.workspaceDir,
-    ".guildbotics",
-    "config",
-    "intelligences",
-    "cli_agent_filesystem_grants.yml",
-  );
-  const localGrant = join(
-    ctx.workspaceDir,
-    ".guildbotics",
-    "local",
-    "cli_agent_filesystem_grants.yml",
-  );
-  mkdirSync(join(ctx.workspaceDir, ".guildbotics", "config", "intelligences"), { recursive: true });
-  mkdirSync(join(ctx.workspaceDir, ".guildbotics", "local"), { recursive: true });
-  writeFileSync(sharedGrant, "documents: [");
-  writeFileSync(localGrant, "paths: [");
   const selected = await ownerApi(ctx, "/workspace", {
     method: "POST",
     body: JSON.stringify({ workspace_dir: ctx.workspaceDir }),
   });
   expect(selected.ok).toBe(true);
   expect((await selected.json()).workspace_problem).toBe("");
-  const broken = await ownerApi(ctx, "/intelligences/agent-environment");
-  expect((await broken.json()).access.problem).not.toBe("");
-  writeFileSync(sharedGrant, "{}\n");
-  writeFileSync(localGrant, "{}\n");
-  const repaired = await ownerApi(ctx, "/intelligences/agent-environment");
-  expect((await repaired.json()).access.problem).toBe("");
   const recovered = await ownerApi(ctx, "/config/status");
   expect(recovered.ok).toBe(true);
   expect((await recovered.json()).input_store_problem).toBe("");

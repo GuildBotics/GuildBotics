@@ -110,7 +110,7 @@ export const resources = {
         details: {
           credential_missing: "Add the token in the member settings and restart the service.",
           agent_environment_tool_unavailable: "Check the tool's status in Settings.",
-          agent_environment_slot_blocked: "Check the directory permissions.",
+          agent_environment_slot_blocked: "Check the environment declaration.",
         },
         keyRefusals: {
           authentication:
@@ -127,7 +127,7 @@ export const resources = {
             'Load the declared base image on {{machine}} with the command under "Agent execution environment".',
           snapshot: 'Press "Build" under "Agent execution environment".',
           building: "Wait for the environment build to finish.",
-          filesystem: "Check the machine's directory permissions in Agent execution environment.",
+          filesystem: "Check filesystem access on the machine.",
         },
         actions: {
           diagnostics: "Run diagnostics",
@@ -701,14 +701,14 @@ export const resources = {
             selectLabel: "Select",
             select: "Select {{path}}",
             title: "Registered workspaces",
-            body: "Registered locations protect each workspace’s .guildbotics directory from agent directory grants, even when another workspace is selected. Remove a location only when you no longer use it. Removing its registration does not delete its files.",
+            body: "Registration protects each workspace’s .guildbotics directory even when another workspace is selected. Removing a registration leaves the files in place.",
             empty: "No workspaces are registered on this device.",
             removeAction: "Remove",
             removeLabel: "Remove registration",
             remove: "Remove registration for {{path}}",
             active: "Selected",
             confirm:
-              "Remove {{path}} from this device’s protected workspaces? Its files remain, but agents may access the location if you grant its directory later.",
+              "Remove {{path}} from this device’s protected workspaces? Its files will remain.",
             confirmLabel: "Confirm removal",
             cancel: "Cancel",
           },
@@ -913,34 +913,6 @@ export const resources = {
               emptyNameservers: "Name at least one resolver.",
             },
           },
-          documents: {
-            title: "Directories shared by the workspace",
-            description:
-              "Directories under the home directory, registered as one access setting for every member of the workspace. Paths are written relative to the home directory; a missing one is created when a turn starts. Runs without a working directory use a private directory. Uploads are visible only to runs that select them. Download completed run files from the command or diagnostics screen; files and uploads are retained for seven days.",
-            builtin: "built in",
-            empty: "No directories registered.",
-            pathPlaceholder: "Documents/shared-documents",
-          },
-          deviceAccess: {
-            title: "Directories on this device",
-            description:
-              "Access to any directory on this device beyond the working directory and the shared directories. Kept on this device only.",
-            empty: "No additional directories.",
-            deny: "Denied",
-            builtin: "built in",
-            pathPlaceholder: ".cache/uv or /opt/homebrew/etc",
-          },
-          grants: {
-            path: "Path",
-            access: "Access",
-            accessLabels: { read: "Read", read_write: "Read / write" },
-            presentHere: "On {{machine}}",
-            absentHere: "Not on {{machine}}",
-            add: "Add",
-            accessFor: "Access to {{path}}",
-            remove: "Remove {{path}}",
-            duplicate: "Already added.",
-          },
           advanced: "Advanced settings",
           createBeforeAdvanced: "Create the initial settings before editing detailed AI behavior.",
           removeSlot: "Remove slot {{slot}}",
@@ -993,12 +965,11 @@ export const resources = {
           },
           workspace: {
             title: "Workspace-wide settings",
-            description:
-              "The environment declaration and shared directory access apply once you save them.",
+            description: "The environment declaration applies once you save it.",
           },
           device: {
             title: "Settings for this device only",
-            description: "Additional and denied directory access stays on this device only.",
+            description: "The snapshot and installed tools are specific to this device.",
           },
           saveError: "Failed to save environment settings",
           staleSave:
@@ -1469,13 +1440,10 @@ export const resources = {
         messageDescription:
           "Text passed to the command. Drop files or paste an image to hand over a copy: the agent's changes do not reach the original.",
         inputFileDropActive: "Drop to hand over a copy of the file",
-        inputFolderRefused:
-          "A folder cannot be dropped here. Type its path on the server machine instead.",
+        inputFolderRefused: "Drop individual files instead of folders.",
         advanced: "Detailed settings",
-        cwd: "Working directory",
         runFileTooLarge: "Exceeds 64 MB; download unavailable",
         runFiles: "Files (retained for 7 days, up to 64 MB each)",
-        cwdDescription: "Leave blank to use a private working directory for this run.",
         noRunsYet: "No command result yet.",
         runFailed: "The command could not run",
         runFailureDetails: "Developer details",
@@ -1688,7 +1656,7 @@ export const resources = {
         details: {
           credential_missing: "メンバー設定でトークンを設定してサービスを再起動してください。",
           agent_environment_tool_unavailable: "設定でツールの状態を確認してください。",
-          agent_environment_slot_blocked: "ディレクトリのアクセス権を確認してください。",
+          agent_environment_slot_blocked: "実行環境の宣言を確認してください。",
         },
         keyRefusals: {
           authentication:
@@ -1705,8 +1673,7 @@ export const resources = {
             "「エージェント実行環境」に表示されるコマンドで、宣言されたベースイメージを {{machine}} に読み込んでください。",
           snapshot: "「エージェント実行環境」で「ビルド」を押してください。",
           building: "実行環境のビルドが完了するまでお待ちください。",
-          filesystem:
-            "「エージェント実行環境」でこの端末のディレクトリのアクセス権を確認してください。",
+          filesystem: "この端末のファイルシステムへのアクセスを確認してください。",
         },
         actions: {
           diagnostics: "診断を実行",
@@ -1935,8 +1902,7 @@ export const resources = {
             removeLabel: "登録を外す",
             remove: "{{path}}の登録を外す",
             active: "選択中",
-            confirm:
-              "{{path}}をこの端末の保護対象から外しますか？ファイルは残りますが、あとでディレクトリへのアクセスを許可すると、エージェントがこの場所へアクセスできます。",
+            confirm: "{{path}}をこの端末の保護対象から外しますか？ファイルは残ります。",
             confirmLabel: "登録解除を確定",
             cancel: "キャンセル",
           },
@@ -2143,34 +2109,6 @@ export const resources = {
               emptyNameservers: "リゾルバを 1 つ以上指定してください。",
             },
           },
-          documents: {
-            title: "ワークスペース共通のディレクトリ",
-            description:
-              "ホームディレクトリ配下のディレクトリを、ワークスペースの全メンバーに共通のアクセス設定として登録します。パスはホームディレクトリからの相対で書きます。無ければターン開始時に作成します。作業場所が空欄の実行は専用ディレクトリを使います。アップロードは指定した実行にだけ渡します。終了後の成果物はコマンド・診断画面からダウンロードできます。成果物とアップロードは7日間保持します。",
-            builtin: "同梱",
-            empty: "登録されたディレクトリはありません。",
-            pathPlaceholder: "Documents/shared-documents",
-          },
-          deviceAccess: {
-            title: "この端末のディレクトリ",
-            description:
-              "作業ディレクトリと共有ディレクトリ以外に、この端末の任意のディレクトリへのアクセスを設定します。この設定はこの端末にだけ保存されます。",
-            empty: "追加のディレクトリはありません。",
-            deny: "禁止",
-            builtin: "同梱",
-            pathPlaceholder: ".cache/uv や /opt/homebrew/etc",
-          },
-          grants: {
-            path: "パス",
-            access: "アクセス",
-            accessLabels: { read: "読み取り", read_write: "読み書き" },
-            presentHere: "{{machine}} にあり",
-            absentHere: "{{machine}} にはなし",
-            add: "追加",
-            accessFor: "{{path}} のアクセス",
-            remove: "{{path}} を削除",
-            duplicate: "追加済みです。",
-          },
           advanced: "詳細設定",
           createBeforeAdvanced: "詳細なAI挙動を編集するには、先に初期設定を作成してください。",
           removeSlot: "スロット {{slot}} を削除",
@@ -2223,11 +2161,11 @@ export const resources = {
           },
           workspace: {
             title: "ワークスペース共通設定",
-            description: "環境の宣言と共通ディレクトリアクセスは、保存すると適用されます。",
+            description: "環境の宣言は保存すると適用されます。",
           },
           device: {
             title: "この端末だけの設定",
-            description: "追加・禁止ディレクトリアクセスはこの端末だけに保存されます。",
+            description: "スナップショットとインストール済みツールは端末ごとに異なります。",
           },
           saveError: "実行環境の設定を保存できませんでした",
           staleSave:
@@ -3052,13 +2990,10 @@ export const resources = {
         messageDescription:
           "この実行でコマンドへ渡す入力文です。ファイルのドロップと画像の貼り付けで、コピーを渡せます。エージェントの変更は元のファイルには反映されません。",
         inputFileDropActive: "ドロップしてファイルのコピーを渡す",
-        inputFolderRefused:
-          "フォルダはドロップできません。サーバーのマシンでのフォルダのパスを入力してください。",
+        inputFolderRefused: "フォルダはドロップできません。ファイルを個別に指定してください。",
         advanced: "詳細設定",
-        cwd: "作業ディレクトリ",
         runFileTooLarge: "64 MBを超えるためダウンロードできません",
         runFiles: "成果物（7日間保持、各64 MBまで）",
-        cwdDescription: "空欄の場合は、実行専用の作業ディレクトリを使います。",
         noRunsYet: "コマンド実行結果はまだありません。",
         runFailed: "コマンドを実行できませんでした",
         runFailureDetails: "開発者向けの詳細",

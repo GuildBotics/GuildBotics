@@ -887,8 +887,3 @@ func earliest(first time.Time, others ...time.Time) time.Time {
 	}
 	return first
 }
-
-// HubMemberRunsEnabled tells whether the Hub can take local member work.
-func (a *App) HubMemberRunsEnabled() bool {
-	return a.ci == nil || a.ci.settings.MemberRunsEnabled(cifile.AutoRunner)
-}

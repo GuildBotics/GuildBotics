@@ -69,3 +69,10 @@ func TestEntriesAreListedInByteOrder(t *testing.T) {
 		t.Errorf("listed %q, %v; want %q", names, err, want)
 	}
 }
+
+func writeTestFiles(t *testing.T, root string, files ...string) {
+	t.Helper()
+	for i := 0; i+1 < len(files); i += 2 {
+		writeTestFile(t, filepath.Join(root, files[i]), files[i+1])
+	}
+}

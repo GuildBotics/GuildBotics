@@ -118,8 +118,6 @@ describe("editor state persistence", () => {
         argValues: { topic: "x" },
         extraArgs: "e",
         message: "m",
-        cwd: "/tmp",
-        showAdvanced: true,
         activeTab: "output",
       },
       "/workspace/a",
@@ -131,20 +129,9 @@ describe("editor state persistence", () => {
       .filter(([key]) => key.startsWith(COMMAND_EDITOR_STATE_KEY))
       .map(([, value]) => Object.keys(JSON.parse(value) as object));
     expect(stored).toEqual([
-      [
-        "selectedFileId",
-        "person",
-        "argValues",
-        "extraArgs",
-        "message",
-        "cwd",
-        "showAdvanced",
-        "activeTab",
-      ],
+      ["selectedFileId", "person", "argValues", "extraArgs", "message", "activeTab"],
     ]);
     expect(loaded.selectedFileId).toBe("greet-id");
-    expect(loaded.showAdvanced).toBe(true);
-    expect(loaded.cwd).toBe("/tmp");
     // A different workspace has independent state.
     expect(loadEditorState("/workspace/b").selectedFileId).toBeNull();
   });

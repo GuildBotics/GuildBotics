@@ -7,23 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"path/filepath"
-	"time"
 
 	"guildbotics/go/internal/base"
-	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server/ops/commands"
-	"guildbotics/go/internal/server/ops/membergit"
 	"guildbotics/go/internal/server/ops/scheduler"
 )
 
-// asked is a run as it was asked for: its request, the client's directory
-// it sent, the CLI authorization that asked ("" for the owner), and the
-// language the caller reads.
+// asked carries the request, CLI consent (empty for the owner) and language.
 type asked struct {
 	request  protocol.RunRequest
-	upload   *environment.WorktreeUpload
 	consent  string
 	language string
 }
@@ -40,23 +33,9 @@ func (a *API) runCommand(w http.ResponseWriter, r *http.Request) {
 	if a.auth.Authenticate(r.Method, r.Header, false) != 0 {
 		run.consent = a.auth.ConsentID(r.Header)
 	}
-	// An app's run works in a copy of the client's own directory, which it
-	// names, and never in a directory of this machine.
-	if run.consent != "" && (request.Cwd != nil || len(request.InputIDs) > 0 || request.ClientCwd == nil) {
-		fail(w, r, http.StatusBadRequest, "command_client_cwd_refused", nil)
+	if run.consent != "" && len(request.InputIDs) > 0 {
+		fail(w, r, http.StatusBadRequest, "command_input_file_invalid", nil)
 		return
-	}
-	// What the client sent is bounded before anything is kept for it.
-	if request.Upload != nil {
-		run.upload = new(environment.WorktreeUpload)
-		err := json.Unmarshal(*request.Upload, run.upload)
-		if err == nil {
-			err = run.upload.ValidateSent()
-		}
-		if err != nil {
-			refuse(w, r, &commands.Refusal{Status: http.StatusUnprocessableEntity, Code: "validation_error", Reason: err.Error()})
-			return
-		}
 	}
 	if request.RequestID != nil {
 		a.submit(w, r, run)
@@ -103,16 +82,10 @@ func (a *API) runOnce(run asked) commands.Answer {
 			return false
 		}
 	}
-	// A manual run needs a machine that takes member runs: the ticket
-	// workflow asked for by name alone may go to a runner on another
-	// machine, any other run only to the Hub's.
-	if app := a.memberApp(); app != nil {
-		manualTicket := request.Command == scheduler.TicketCommand && len(request.Args) == 0
-		if manualTicket && !app.MemberRunsEnabled() || !manualTicket && !app.HubMemberRunsEnabled() {
-			release()
-			return refusalAnswer(lang, &commands.Refusal{Status: http.StatusServiceUnavailable, Code: "command_error",
-				Reason: base.T(lang, "cli.server.member_runners_disabled")})
-		}
+	if app := a.memberApp(); app != nil && !app.MemberRunsEnabled() {
+		release()
+		return refusalAnswer(lang, &commands.Refusal{Status: http.StatusServiceUnavailable, Code: "command_error",
+			Reason: base.T(lang, "cli.server.member_runners_disabled")})
 	}
 	stopping := &commands.Refusal{Status: http.StatusServiceUnavailable, Code: "command_cancelled"}
 	// The ticket workflow asked for by name alone runs the next ticket the
@@ -139,15 +112,14 @@ func (a *API) runOnce(run asked) commands.Answer {
 			return scheduler.ManualTicket(ctx, opts, request, lang, place)
 		}
 	} else {
-		started, refusal := a.commands.Start(a.commandSetting(), request, lang,
-			commands.Manual{RemoteCopy: run.consent != "", Upload: run.upload})
+		started, refusal := a.commands.Start(a.commandSetting(), request, lang)
 		if refusal != nil {
 			release()
 			return refusalAnswer(lang, refusal)
 		}
 		if declaration, ok := started.Preflight(); ok {
 			release()
-			return a.preflight(declaration, request.Remotes)
+			return a.preflight(declaration)
 		}
 		if cancelled() {
 			release()
@@ -194,34 +166,15 @@ func (a *API) runOnce(run asked) commands.Answer {
 	if result.refusal != nil {
 		return refusalAnswer(lang, result.refusal)
 	}
-	return answerOf(http.StatusOK, map[string]any{"trace_id": result.ran.TraceID, "output": result.ran.Output,
-		"worktree_changes": result.ran.WorktreeChanges})
+	return answerOf(http.StatusOK, map[string]any{"trace_id": result.ran.TraceID, "output": result.ran.Output})
 }
 
-// preflight answers what a run would be instead of running it: whether its
-// command only reads, its member, and which of the client's remotes the
-// member's code host knows.
-func (a *API) preflight(declaration *commands.Declaration, remotes map[string]string) commands.Answer {
-	output, err := base.EncodeJSON(map[string]any{"read_only": declaration.ReadOnly, "person": declaration.Person,
-		"remotes": a.recognizedRemotes(declaration.Person, remotes)}, json.Deterministic(true))
+func (a *API) preflight(declaration *commands.Declaration) commands.Answer {
+	output, err := base.EncodeJSON(map[string]any{"read_only": declaration.ReadOnly, "person": declaration.Person}, json.Deterministic(true))
 	if err != nil {
 		return refusalAnswer("en", commands.Defect(a.log, err, "RuntimeError"))
 	}
-	return answerOf(http.StatusOK, map[string]any{"trace_id": "", "output": string(output), "worktree_changes": nil})
-}
-
-// recognizedRemotes are the names of the remotes whose repository the
-// member's code host holds; none when it cannot be reached.
-func (a *API) recognizedRemotes(person string, remotes map[string]string) []string {
-	if len(remotes) == 0 {
-		return []string{}
-	}
-	code, err := a.memberService(a.Selected().Workspace).CodeAgent(person)
-	if err != nil {
-		return []string{}
-	}
-	defer code.Close()
-	return membergit.RecognizedRemotes(code, remotes)
+	return answerOf(http.StatusOK, map[string]any{"trace_id": "", "output": string(output)})
 }
 
 // submit runs what was asked under the client's ID, as the server's work
@@ -232,15 +185,6 @@ func (a *API) submit(w http.ResponseWriter, r *http.Request, run asked) {
 	if state, ok := a.receipts.Read(id); ok {
 		reply(w, http.StatusOK, state)
 		return
-	}
-	// The history the client did not send is completed before the ID is
-	// kept or anything starts.
-	if git := run.upload; git != nil && git.Git != nil && len(git.Git.Bases) > 0 {
-		if err := a.completeHistory(r.Context(), run.request.Person, run.upload); err != nil {
-			a.log.Warn("cannot complete a client's history", "error", err.Error())
-			fail(w, r, http.StatusConflict, "command_history_required", nil)
-			return
-		}
 	}
 	admitted, refusal := a.receipts.Admit(id, a.instanceID)
 	if refusal != nil {
@@ -280,35 +224,6 @@ func retained(answer commands.Answer, language string) commands.Answer {
 		return refusalAnswer(language, &commands.Refusal{Status: http.StatusInternalServerError, Code: "command_result_too_large"})
 	}
 	return answer
-}
-
-// completeHistory completes the history of the client's repository that
-// upload sent from the member's code host, within the history's time.
-func (a *API) completeHistory(ctx context.Context, person *string, upload *environment.WorktreeUpload) error {
-	if person == nil {
-		return errors.New("member missing")
-	}
-	selected := a.Selected().Workspace
-	if selected == "" {
-		return errors.New("workspace missing")
-	}
-	deadline := time.Now().Add(protocol.HistoryTimeout)
-	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
-	defer cancel()
-	service := a.memberService(selected)
-	if service.Branvil == nil {
-		return errors.New("code host missing")
-	}
-	code, err := service.CodeAgent(*person)
-	if err != nil {
-		return err
-	}
-	defer code.Close()
-	root := filepath.Join(selected, ".guildbotics", "local", "member_git", *person)
-	if err := membergit.CompleteClientHistory(ctx, service.Branvil.GitProgram(), root, code, upload.Git, deadline); err != nil {
-		return err
-	}
-	return upload.Validate()
 }
 
 // runResult answers the state of the run asked under the client's ID

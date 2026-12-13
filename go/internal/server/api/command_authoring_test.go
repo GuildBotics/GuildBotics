@@ -114,7 +114,7 @@ func TestWhereARunWorksIsReadAfterItsMember(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(c.Workspace(), ".guildbotics", "local", "work")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the work directory is made: %v", err)
 	}
-	if _, answer := c.call("POST", "/commands/run", map[string]any{"command": "hello", "person": "ghost", "cwd": "relative"}); answer["code"] != "person_not_found" {
+	if _, answer := c.call("POST", "/commands/run", map[string]any{"command": "hello", "person": "ghost"}); answer["code"] != "person_not_found" {
 		t.Errorf("run %v", answer)
 	}
 }

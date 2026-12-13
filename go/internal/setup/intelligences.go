@@ -22,10 +22,6 @@ import (
 const (
 	// IntelligenceRoot is the team's shared intelligence settings directory.
 	IntelligenceRoot = "intelligences"
-	// FilesystemGrants is the shared declaration of CLI filesystem grants.
-	FilesystemGrants = IntelligenceRoot + "/cli_agent_filesystem_grants.yml"
-	// LocalGrants is the device's CLI filesystem grants file.
-	LocalGrants = "cli_agent_filesystem_grants.yml"
 )
 
 const (
@@ -50,8 +46,6 @@ type IntelligenceUpdate struct {
 	Models       []Definition      `json:"models,omitzero"`
 	CLI          []Definition      `json:"cli_agents,omitzero"`
 	Brains       []Brain           `json:"brain_mapping,omitzero"`
-	SharedGrants map[string]any    `json:"filesystem_grants,omitzero"`
-	LocalGrants  map[string]any    `json:"local_grants,omitzero"`
 	Environment  map[string]any    `json:"agent_environment,omitzero"`
 }
 
@@ -531,13 +525,8 @@ func (c IntelligenceConfig) save(view config.View, writer *base.Writer, prefix s
 			}
 		}
 	}
-	if u.Person == nil {
-		for _, f := range []fileUpdate{{FilesystemGrants, u.SharedGrants, false},
-			{config.AgentEnvironmentPath, u.Environment, false}} {
-			if f.value != nil {
-				files = append(files, f)
-			}
-		}
+	if u.Person == nil && u.Environment != nil {
+		files = append(files, fileUpdate{config.AgentEnvironmentPath, u.Environment, false})
 	}
 	for _, f := range files {
 		file, err := view.Path(f.name)
@@ -567,17 +556,6 @@ func (c IntelligenceConfig) save(view config.View, writer *base.Writer, prefix s
 		if err := removeEmptyDirectories(root); err != nil {
 			return err
 		}
-	}
-	if u.Person == nil && u.LocalGrants != nil {
-		root, err := view.Path(IntelligenceRoot)
-		if err != nil {
-			return err
-		}
-		file := filepath.Join(filepath.Dir(filepath.Dir(root)), "local", LocalGrants)
-		if err := writer.WriteJSON(file, u.LocalGrants); err != nil {
-			return err
-		}
-		*changes = append(*changes, Change{file, "update"})
 	}
 	return nil
 }

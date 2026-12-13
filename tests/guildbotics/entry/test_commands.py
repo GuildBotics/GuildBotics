@@ -393,15 +393,15 @@ async def test_python_commands_import_as_modules_of_their_own(guest, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_ask_hands_the_request_to_a_turn_in_the_requesters_working_tree(
+async def test_ask_hands_the_request_to_a_turn_in_the_run_directory(
     guest, host, tmp_path
 ):
     log = tmp_path / "codex.log"
     codex_answering(host, log, "Review completed.")
     guest.ai_cli("agent", "codex")
-    tree = guest.workspace / "working tree"
+    tree = guest.workspace / "run files"
     tree.mkdir()
-    request = "Review the current edits. 日本語・`$()`\nDo not publish."
+    request = "Review https://example.org/team/project/pulls/42. 日本語・`$()`\nDo not publish."
 
     reply = await guest.run("ask", pipe=request, cwd=tree)
 

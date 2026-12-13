@@ -256,9 +256,6 @@ func (t *turns) prepare(shape *environment.Shape) {
 			t.work[mount.Guest] = false
 		}
 	}
-	if shape.Copy != nil {
-		t.mounts[shape.Copy.Guest] = false
-	}
 	t.ready = true
 }
 

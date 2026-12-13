@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +25,7 @@ import (
 	"guildbotics/go/internal/protocol/memberrun"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/server/api"
+	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/server/ops/memberruns"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/wire"
@@ -122,7 +124,7 @@ func remoteRunners(t *testing.T, s *branviltest.Server) {
 
 // standIn is a runner the code host enrolled, standing in for one on
 // another machine: it calls the runner API with its token, as a real
-// runner does, and opens no relay.
+// runner does.
 type standIn struct {
 	t     *testing.T
 	base  string
@@ -403,7 +405,7 @@ func TestARunWhoseRunnerGoesQuietEndsInterruptedAndTellsTheTicket(t *testing.T) 
 
 // connect opens the relay of the member run the runner claimed, as its
 // worker does; the relay stops at the end of the test.
-func (r standIn) connect(claim map[string]any) *memberrun.Relay {
+func (r standIn) connect(claim map[string]any) (*memberrun.Relay, memberrun.Plan, []byte) {
 	r.t.Helper()
 	header := http.Header{}
 	header.Set("Authorization", "Bearer "+r.token)
@@ -416,8 +418,21 @@ func (r standIn) connect(claim map[string]any) *memberrun.Relay {
 	}
 	relay := memberrun.NewRelay(context.Background(), nil)
 	r.t.Cleanup(relay.Stop)
-	go relay.Connect(conn, make(chan []byte, 16))
-	return relay
+	incoming := make(chan []byte, 16)
+	go relay.Connect(conn, incoming)
+	select {
+	case packet := <-incoming:
+		control, files, err := memberrun.Decode(packet)
+		if err != nil || control.Kind != memberrun.ControlStart {
+			r.t.Fatalf("start: %v %v", control.Kind, err)
+		}
+		return relay, control.Start, files
+	case <-relay.Context().Done():
+		r.t.Fatal("runner disconnected before start")
+	case <-time.After(10 * time.Second):
+		r.t.Fatal("no start received")
+	}
+	return nil, memberrun.Plan{}, nil
 }
 
 // A patrolled run's result whose archive names a path beside the run's
@@ -433,7 +448,7 @@ func TestARunnersResultCannotWriteOutsideTheRunsFiles(t *testing.T) {
 		t.Fatalf("start %d %s", start.Status, start.Body)
 	}
 	claim := runner.claimMemberRun()
-	relay := runner.connect(claim)
+	relay, _, _ := runner.connect(claim)
 	outside := "escaped-" + strings.ReplaceAll(claim["id"].(string), "-", "")
 	var archive bytes.Buffer
 	zipped := gzip.NewWriter(&archive)
@@ -455,6 +470,13 @@ func TestARunnersResultCannotWriteOutsideTheRunsFiles(t *testing.T) {
 	if err := relay.SendControl(packet); err != nil {
 		t.Fatal(err)
 	}
+	// The failure notification is itself a read-only command on the runner.
+	helper := runner.claimMemberRun()
+	if helper["id"] != claim["id"] {
+		t.Fatalf("unexpected notification run %v", helper)
+	}
+	notification, _, _ := runner.connect(helper)
+	runner.finish(notification)
 	if record := finished(t, f, claim["id"].(string)); record.Status != observability.Failed {
 		t.Fatalf("ended %s", record.Status)
 	}
@@ -464,4 +486,89 @@ func TestARunnersResultCannotWriteOutsideTheRunsFiles(t *testing.T) {
 		}
 	}
 	stopScheduler(t, f, true)
+}
+
+func (r standIn) finish(relay *memberrun.Relay) {
+	r.t.Helper()
+	packet := must(memberrun.Encode(memberrun.Control{Kind: memberrun.ControlFinish, Finish: memberrun.Finish{
+		Reply: memberrun.MemberReply{Reply: must(json.Marshal(wire.CommandReplyJson{}))}}}, must(memberrun.Pack(r.t.TempDir()))))
+	if err := relay.SendControl(packet); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func TestRemoteManualCommandCompletesWithTheHubDisabled(t *testing.T) {
+	t.Parallel()
+	f, s, _ := memberRunFixture(t, nil)
+	remoteRunners(t, s)
+	runner := enrollStandIn(t, s, "fixture-runner")
+	replaceFixtureFile(t, configPath(f, "commands/functions/manual.py"), "async def main(context):\n    return 'ok'\n")
+	inputs := commands.InputsOf(f.Data())
+	selected, _, err := inputs.Upload("picked.txt", strings.NewReader("selected"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := inputs.Upload("other.txt", strings.NewReader("other"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{"functions/manual", "repository/issue_inspect"} {
+		id := receiptID()
+		response := f.Call(t, "POST", runPath, map[string]any{"command": cmd, "input_ids": []string{selected}, "person": member, "request_id": id})
+		if response.Status != http.StatusOK {
+			t.Fatalf("%d %s", response.Status, response.Body)
+		}
+		claim := runner.claimMemberRun()
+		relay, plan, files := runner.connect(claim)
+		root := t.TempDir()
+		if err := memberrun.Unpack(files, root, 64<<20); err != nil {
+			t.Fatal(err)
+		}
+		var found, private bool
+		for i, m := range plan.Mounts {
+			if m.At == plan.Cwd {
+				private = m.Source == memberrun.SourcePrivate
+			}
+			switch filepath.Base(m.At) {
+			case other:
+				t.Fatal("unselected input sent")
+			case selected:
+				found = m.Source == memberrun.SourceReadOnly && string(must(os.ReadFile(filepath.Join(root, strconv.Itoa(i), "picked.txt")))) == "selected"
+			}
+		}
+		if !found || private != (cmd == "repository/issue_inspect") {
+			t.Fatalf("%s input=%t private=%t", cmd, found, private)
+		}
+		runner.finish(relay)
+		if answer := awaitReceipt(t, f, id); answer["status"] != float64(http.StatusOK) {
+			t.Fatalf("receipt %v", answer)
+		}
+		if record := finished(t, f, claim["id"].(string)); record.Attributes["runner"] != "fixture-runner" {
+			t.Errorf("placement %v", record.Attributes)
+		}
+	}
+}
+
+func TestRemoteServiceRunsWithTheHubDisabled(t *testing.T) {
+	for _, kind := range []string{"chat", "functions/talk_as hello"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			f, s, _ := memberRunFixture(t, nil)
+			remoteRunners(t, s)
+			runner := enrollStandIn(t, s, "fixture-runner")
+			if kind == "chat" {
+				configureChat(t, f, "local")
+				replaceFixtureFile(t, chatChannel(f), chatMessage("M1", "M1", "@local-"+member+" can you look?"))
+			} else {
+				setRoutine(t, f, kind, 3)
+			}
+			f.RunService(t)
+			claim := runner.claimMemberRun()
+			relay, _, _ := runner.connect(claim)
+			runner.finish(relay)
+			if record := finished(t, f, claim["id"].(string)); record.WorkKind != kind || record.Attributes["runner"] != "fixture-runner" {
+				t.Errorf("run %s on %v", record.WorkKind, record.Attributes["runner"])
+			}
+		})
+	}
 }

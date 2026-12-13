@@ -19,7 +19,7 @@ import (
 // output, and the images the runtime holds.
 type Service struct {
 	Data, IdentityRoot string
-	// Home is the person's home directory, which grants are relative to.
+	// Home is the person's home directory.
 	Home string
 	// Package is the Python package, whose templates hold the recipe.
 	Package string
@@ -81,16 +81,10 @@ func (s *Service) Status(ctx context.Context, workspace, language string) (Statu
 	}
 	view := device.View(language)
 	view.Snapshot.Output = s.outputs.Lines(workspace)
-	var missing []string
-	for _, row := range view.Access.Paths {
-		if !row.Present {
-			missing = append(missing, row.Path)
-		}
-	}
 	roots := config.CommandRoots{Config: filepath.Join(workspace, ".guildbotics", "config"), Templates: filepath.Join(s.Package, "templates")}
 	return Status{
 		DeviceView: view, Tools: []toollogin.Status{},
-		Members: members(roots, workspace, s.IdentityRoot, missing, language),
+		Members: members(roots, workspace, s.IdentityRoot, language),
 	}, nil
 }
 

@@ -75,7 +75,8 @@ func environmentAlertConditions(view env.Status, tools []environmentTool) []map[
 			id, code = "agent-environment:image", "agent_environment_image_differs"
 		case "tool":
 			id, code = "agent-environment:tool:"+slot, "agent_environment_tool_unavailable"
-		case "grants":
+		}
+		if person != "" {
 			id, code = "agent-environment:"+person+":"+slot, "agent_environment_slot_blocked"
 		}
 		problems = append(problems, map[string]any{"id": id, "code": code, "severity": "warning",

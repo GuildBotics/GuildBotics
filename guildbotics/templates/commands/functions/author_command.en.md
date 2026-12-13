@@ -91,8 +91,8 @@ on the host:
 - The host's environment variables, PATH, and credentials never reach it. The
   host's OS UI language and time zone arrive only as `LANGUAGE` and `TZ`; use
   `functions/get_os_ui_language` for the language.
-- Files outside the working directory are reachable only through the
-  environment's explicit grants. Runs without cwd use a private directory; completed outputs are downloadable from the screens for seven days.
+- Each run starts in a private directory. Inputs selected in the editor are read-only.
+  Writable commands save artifacts in the starting directory for download from the screens for seven days.
 - The network is reachable only as the workspace-wide `network:` of
   `intelligences/agent_environment.yml` allows (deny when omitted). A command that
   reaches the network says in its `description` which destinations must be

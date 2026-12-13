@@ -14,11 +14,7 @@ import (
 	"guildbotics/go/internal/wire"
 )
 
-// With the Hub taking no member runs, a manual run of the ticket workflow
-// may still go to a runner on another machine; any other manual run, or
-// the ticket workflow with no runner taking member runs, is refused with
-// the sentence that says why, in the caller's language.
-func TestManualTicketCanUseARemoteRunnerAndReportsDisabledInBothLanguages(t *testing.T) {
+func TestManualCommandsCanUseARemoteRunnerAndReportsDisabledInBothLanguages(t *testing.T) {
 	t.Parallel()
 	for _, remote := range []bool{false, true} {
 		f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
@@ -36,12 +32,12 @@ func TestManualTicketCanUseARemoteRunnerAndReportsDisabledInBothLanguages(t *tes
 			"en": "Member runs are disabled on every eligible machine.",
 			"ja": "この実行を担当できるすべてのマシンでメンバーの run が停止中です。",
 		} {
-			for command, enabled := range map[string]bool{scheduler.TicketCommand: remote, "fixture": false} {
+			for _, command := range []string{scheduler.TicketCommand, probe} {
 				response := f.Call(t, "POST", runPath, map[string]any{"command": command, "preflight": true, "person": member},
 					"X-Guildbotics-Language", language)
-				if enabled {
+				if remote {
 					if response.Status != http.StatusOK {
-						t.Errorf("remote-only ticket preflight refused: %d %s", response.Status, response.Body)
+						t.Errorf("remote-only %s preflight refused: %d %s", command, response.Status, response.Body)
 					}
 					continue
 				}

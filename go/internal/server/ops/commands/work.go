@@ -43,10 +43,6 @@ type Work struct {
 	FailedCode   string
 	// Result is the result the command must return; nil when none is read.
 	Result *ResultType
-	// RemoteCopy and Upload are a manual run's: it works in a copy of a
-	// client's directory, named as the client names it, and the copy sent.
-	RemoteCopy bool
-	Upload     *environment.WorktreeUpload
 	// Place is the manual slot the run holds, if any.
 	Place *Place
 }

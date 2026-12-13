@@ -127,7 +127,7 @@ func TestAnOwnerRunsACommandInItsOwnEnvironmentAndReadsItsOutput(t *testing.T) {
 	}, "Cookie", cookie, loopbackauth.CSRFHeader, csrf))
 	body := response.JSON(t)
 	traceID, _ := body["trace_id"].(string)
-	if response.Status != http.StatusOK || body["output"] != "ja_JP" || len(traceID) != 32 || body["worktree_changes"] != nil || len(body) != 3 {
+	if response.Status != http.StatusOK || body["output"] != "ja_JP" || len(traceID) != 32 || len(body) != 2 {
 		t.Fatalf("%d %s", response.Status, response.Body)
 	}
 	request := must(envtest.Request(given))
@@ -270,7 +270,7 @@ func TestARunIsRefusedBeforeItStarts(t *testing.T) {
 		http.StatusNotFound, "command_result_missing")
 	// Where it works is settled before its file is.
 	expect("a relative directory", f.Call(t, "POST", runPath, map[string]any{"command": "functions/missing", "cwd": "work"}),
-		http.StatusBadRequest, "command_cwd_not_absolute")
+		http.StatusUnprocessableEntity, "validation_error")
 	expect("an unknown command", f.Call(t, "POST", runPath, map[string]any{"command": "functions/missing"}), http.StatusBadRequest, "command_error")
 	// A member's broken file is the person's to fix, named.
 	participation := filepath.Join(f.Workspace(), ".guildbotics", "config", "team", "members", member, "member.yml")

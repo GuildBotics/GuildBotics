@@ -55,13 +55,13 @@ type NetworkPolicy struct {
 func (p NetworkPolicy) Validate() error {
 	switch {
 	case p.Mode == ModeAllowlist && len(p.AllowedDomains) == 0:
-		return refusal(grantKeys + "allowlist_needs_domain")
+		return refusal("intelligences.agent_environment.network.allowlist_needs_domain")
 	case p.Mode != ModeAllowlist && len(p.AllowedDomains) > 0:
-		return refusal(grantKeys + "domains_need_allowlist")
+		return refusal("intelligences.agent_environment.network.domains_need_allowlist")
 	}
 	for _, domain := range p.AllowedDomains {
 		if domain == "" || strings.ContainsRune(domain, '/') || strings.ContainsFunc(domain, unicode.IsSpace) {
-			return refusal(grantKeys+"not_a_domain", "domain", domain)
+			return refusal("intelligences.agent_environment.network.not_a_domain", "domain", domain)
 		}
 	}
 	return nil
@@ -142,7 +142,7 @@ func ReadNetwork(configDir, templates string, readOnly bool, resolvers func() []
 	var policy NetworkPolicy
 	if network, found := declared["network"]; found {
 		if _, ok := network.(map[string]any); !ok {
-			return vm.Network{}, view, refusal(grantKeys+"not_a_mapping", "where", "network")
+			return vm.Network{}, view, refusal("intelligences.agent_environment.network.not_a_mapping", "where", "network")
 		}
 		text, err := base.EncodeJSON(network)
 		if err == nil {

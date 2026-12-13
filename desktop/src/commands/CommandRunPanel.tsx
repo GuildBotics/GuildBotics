@@ -1,7 +1,7 @@
 import { Header } from "../ui/Header";
 import { ErrorMessage, Loading, Refusal } from "../repository/components/common";
 import type { ReactNode } from "react";
-import { Button, Group, Stack, Switch, Text, TextInput } from "@mantine/core";
+import { Button, Group, Stack, Text, TextInput } from "@mantine/core";
 import { Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -14,7 +14,6 @@ import type {
 } from "../api/client";
 import { CommandRunDetails } from "../App";
 import { MemberSelector } from "../MemberSelector";
-import { useServerPathHint } from "../serverMachine";
 import { CommandInput } from "./CommandInput";
 import { blockingMessageKey, hasMissingRequiredArgument } from "./commandEditorState";
 import { UnmetRequirements } from "./UnmetRequirements";
@@ -36,11 +35,6 @@ export type CommandRunPanelProps = {
   message: string;
   onUpload?: (id: string, path: string) => void;
   onMessageChange: (value: string) => void;
-  cwd: string;
-  onCwdChange: (value: string) => void;
-  workspaceCwd: string;
-  showAdvanced: boolean;
-  onToggleAdvanced: (value: boolean) => void;
   executionStatus: CommandFileExecutionStatus | null;
   executionStatusError: Error | null;
   checkingStatus: boolean;
@@ -64,7 +58,6 @@ export type CommandRunPanelProps = {
 
 export function CommandRunPanel(props: CommandRunPanelProps) {
   const { t } = useTranslation();
-  const serverPathHint = useServerPathHint();
   const { file, members, executionStatus } = props;
 
   const { inputs, arguments: args } = file;
@@ -143,19 +136,6 @@ export function CommandRunPanel(props: CommandRunPanelProps) {
             ) : null}
 
             {/* The toggle stays directly above what it reveals. */}
-            <Switch
-              checked={props.showAdvanced}
-              label={t("commands.advanced")}
-              onChange={(event) => props.onToggleAdvanced(event.currentTarget.checked)}
-            />
-            {props.showAdvanced ? (
-              <TextInput
-                label={t("commands.cwd")}
-                description={`${serverPathHint} ${t("commands.cwdDescription", { cwd: props.workspaceCwd })}`}
-                value={props.cwd}
-                onChange={(event) => props.onCwdChange(event.currentTarget.value)}
-              />
-            ) : null}
           </Stack>
 
           <Stack className="command-run-actions" gap="sm">

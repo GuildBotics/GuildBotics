@@ -16,7 +16,6 @@ type Commands struct {
 	Install struct{} `cmd:""`
 	Run     struct {
 		Person  string
-		Cwd     string
 		Resume  *string
 		Cancel  *string
 		Command string   `arg:"" optional:""`

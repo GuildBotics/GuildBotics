@@ -119,7 +119,6 @@ func (a *API) routes() []route {
 		{Route: loopbackauth.Route{Method: "GET", Path: "/config/intelligences", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.readIntelligence)}},
 		{Route: loopbackauth.Route{Method: "PUT", Path: "/config/intelligences", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.saveIntelligence)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/intelligences/model-providers", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.providers)}},
-		{Route: loopbackauth.Route{Method: "GET", Path: "/intelligences/grant-evaluation", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.evaluateGrant)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/intelligences/decisions/options", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.decisionOptions)}},
 		{Route: loopbackauth.Route{Method: "POST", Path: "/intelligences/decisions/credential", Auth: loopbackauth.OwnerSession, Handler: http.HandlerFunc(a.decisionCredential)}},
 		{Route: loopbackauth.Route{Method: "GET", Path: "/intelligences/cli-agents/{agent}/login", Auth: loopbackauth.Public, Handler: http.HandlerFunc(a.browserLogin)}, stopping: true},

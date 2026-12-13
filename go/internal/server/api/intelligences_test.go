@@ -58,7 +58,7 @@ func TestIntelligenceHTTPReadsSavesAndResetsMemberDifferences(t *testing.T) {
 	read := expectIntelligence(t, f.Call(t, "GET", intelligencePath, nil), 200)
 	revisions := read["revisions"].(map[string]any)
 	if revisions["intelligences/model_mapping.yml"] == nil ||
-		!reflect.DeepEqual(read["filesystem_grants"], map[string]any{"documents": []any{}}) {
+		read["filesystem_grants"] != nil || read["local_grants"] != nil {
 		t.Fatalf("settings payload: %v", read)
 	}
 	read["model_mapping"].(map[string]any)["default"] = "models/openai/gpt-5-mini.yml"
@@ -166,34 +166,6 @@ func TestIntelligenceProviderCatalogAndOwnerAuthentication(t *testing.T) {
 	}
 }
 
-func TestGrantPreviewAndSavesNeverCreateMissingDirectories(t *testing.T) {
-	t.Parallel()
-	f := intelligenceFixture(t, false)
-	request := func(scope, path string) string {
-		return api.Prefix + "/intelligences/grant-evaluation?scope=" + scope + "&path=" + url.QueryEscape(path)
-	}
-	row := expectIntelligence(t, f.Call(t, "GET", request("document", "safe-new"), nil), 200)
-	if row["valid"] != true || row["present"] != false {
-		t.Fatalf("missing document preview: %v", row)
-	}
-	missing := filepath.Join(f.Root, "missing")
-	invalid := saveIntelligence(t, f, map[string]any{
-		"filesystem_grants": map[string]any{"documents": []any{map[string]string{"path": "safe-new", "access": "read"}}},
-		"local_grants":      map[string]any{"paths": []any{map[string]string{"path": missing, "access": "read"}}},
-		"model_mapping":     map[string]string{"default": "must-not-save"},
-	}, 400)
-	if invalid["code"] != "invalid_filesystem_grants" {
-		t.Fatalf("rejected save: %v", invalid)
-	}
-	if _, err := os.Stat(filepath.Join(f.Root, "home", "safe-new")); !os.IsNotExist(err) {
-		t.Fatalf("a preview created a directory: %v", err)
-	}
-	read := expectIntelligence(t, f.Call(t, "GET", intelligencePath, nil), 200)
-	if read["model_mapping"].(map[string]any)["default"] != "models/openai/default.yml" {
-		t.Fatal("rejected save changed a model assignment")
-	}
-}
-
 func TestMalformedIntelligenceFormsAreRejectedBeforeComparison(t *testing.T) {
 	t.Parallel()
 	f := intelligenceFixture(t, false)
@@ -201,9 +173,7 @@ func TestMalformedIntelligenceFormsAreRejectedBeforeComparison(t *testing.T) {
 		name string
 		data any
 	}{
-		{"person_id", "../../keys"}, {"filesystem_grants", []any{}},
-		{"filesystem_grants", map[string]any{"documents": []any{map[string]string{"path": "/etc", "access": "read"}}}},
-		{"local_grants", map[string]any{"unknown": true}},
+		{"person_id", "../../keys"},
 		{"agent_environment", map[string]any{"dns": map[string]any{"nameservers": []string{"8.8.8.8x"}}}},
 		{"agent_environment", map[string]any{"dns": map[string]any{"nameservers": []string{}}}},
 	} {
@@ -219,7 +189,7 @@ func TestMalformedIntelligenceFormsAreRejectedBeforeComparison(t *testing.T) {
 	}
 }
 
-func TestStoredDeclarationsAndGrantsReportTheirFileInTheEditor(t *testing.T) {
+func TestStoredDeclarationsReportTheirFileInTheEditor(t *testing.T) {
 	t.Parallel()
 	f := intelligenceFixture(t, false)
 	writeIntelligenceFixture(t, f, config.AgentEnvironmentPath, "dns: {nameservers: [8.8.8.8x]}\n")
@@ -228,12 +198,6 @@ func TestStoredDeclarationsAndGrantsReportTheirFileInTheEditor(t *testing.T) {
 		t.Fatalf("invalid environment: %v", bad)
 	}
 	writeIntelligenceFixture(t, f, config.AgentEnvironmentPath, "dns: {nameservers: host}\n")
-	writeIntelligenceFixture(t, f, "intelligences/cli_agent_filesystem_grants.yml", "documents: [{path: /etc, access: read_write}]\n")
-	bad = expectIntelligence(t, f.Call(t, "GET", intelligencePath, nil, "x-guildbotics-language", "ja"), 400)
-	if bad["code"] != "invalid_filesystem_grants" || !strings.Contains(bad["message"].(string), "cli_agent_filesystem_grants.yml") {
-		t.Fatalf("invalid grants: %v", bad)
-	}
-	saveIntelligence(t, f, map[string]any{"filesystem_grants": map[string]any{"documents": []any{}}}, 200)
 	expectIntelligence(t, f.Call(t, "GET", intelligencePath, nil), 200)
 }
 
@@ -277,41 +241,20 @@ func TestIntelligenceEnvironmentWritesAreTeamScopedAndOptional(t *testing.T) {
 		}
 	}
 	form := map[string]any{
-		"filesystem_grants": map[string]any{"documents": []map[string]string{{"path": "Documents/shared", "access": "read"}}},
 		"agent_environment": map[string]any{"dns": map[string]any{"nameservers": []string{"1.1.1.1"}},
 			"network": map[string]any{"mode": "allowlist", "allowed_domains": []string{"registry.npmjs.org"}}},
 	}
 	saveIntelligence(t, f, form, 200)
 	team := expectIntelligence(t, f.Call(t, "GET", intelligencePath, nil), 200)
 	member := expectIntelligence(t, f.Call(t, "GET", intelligencePath+"?person_id=alice", nil), 200)
-	for _, field := range []string{"filesystem_grants", "local_grants", "agent_environment"} {
-		if !reflect.DeepEqual(team[field], member[field]) {
-			t.Fatalf("member environment differs in %s", field)
-		}
+	if !reflect.DeepEqual(team["agent_environment"], member["agent_environment"]) {
+		t.Fatal("member environment differs")
 	}
-	member["filesystem_grants"] = map[string]any{"documents": []any{}}
 	member["agent_environment"] = map[string]any{"dns": map[string]string{"nameservers": "host"}}
 	saveIntelligence(t, f, member, 200)
 	after := expectIntelligence(t, f.Call(t, "GET", intelligencePath, nil), 200)
-	if !reflect.DeepEqual(team["filesystem_grants"], after["filesystem_grants"]) ||
-		!reflect.DeepEqual(team["agent_environment"], after["agent_environment"]) {
+	if !reflect.DeepEqual(team["agent_environment"], after["agent_environment"]) {
 		t.Fatal("member save overwrote team settings")
-	}
-}
-
-func TestGrantPreviewValidatesSyntaxBeforeWorkspaceAndRegistry(t *testing.T) {
-	t.Parallel()
-	f := intelligenceFixture(t, true)
-	for _, candidate := range []struct{ scope, name string }{{"document", "/private"}, {"local", "/"}, {"deny", "/"}} {
-		path := api.Prefix + "/intelligences/grant-evaluation?scope=" + candidate.scope + "&path=" + url.QueryEscape(candidate.name)
-		result := expectIntelligence(t, f.Call(t, "GET", path, nil), 200)
-		if result["valid"] != false || result["reason"] == "" {
-			t.Fatalf("invalid spelling: %v", result)
-		}
-	}
-	path := api.Prefix + "/intelligences/grant-evaluation?scope=document&path=Documents"
-	if result := expectIntelligence(t, f.Call(t, "GET", path, nil), 409); result["code"] != "workspace_not_configured" {
-		t.Fatalf("missing workspace: %v", result)
 	}
 }
 

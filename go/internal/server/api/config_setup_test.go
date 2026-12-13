@@ -1127,17 +1127,6 @@ func TestConfigRolesAndRefusedWorkspaceLocationUseTheRequestLanguage(t *testing.
 		}
 	}
 	wantConfigCode(t, f.result(t, "GET", "/config/roles?language=fr", nil, 422), "validation_error")
-	granted := filepath.Join(f.Root, "home", "Documents", "shared")
-	inside := filepath.Join(granted, "new-workspace")
-	dir := filepath.Join(inside, ".guildbotics", "config")
-	replaceFixtureFile(t, filepath.Join(dir, "intelligences", "cli_agent_filesystem_grants.yml"), "documents: [{path: Documents/shared, access: read_write}]")
-	refused := f.result(t, "POST", "/config/init", map[string]any{"config_dir": dir, "language": "en"}, 400)
-	wantConfigCode(t, refused, "invalid_workspace_location")
-	if want := base.T("en", "safe_paths.workspace_granted", "path", inside, "granted", granted); refused["message"] != want {
-		t.Fatalf("refusal %v, want %q", refused, want)
-	}
-	assertMissing(t, filepath.Join(dir, "team", "project.yml"))
-	assertMissing(t, filepath.Join(f.Data(), "workspaces.json"))
 }
 
 func TestConfigStaleMemberChecksIdentityAndParticipationBeforeWriting(t *testing.T) {

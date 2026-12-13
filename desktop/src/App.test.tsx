@@ -380,7 +380,6 @@ describe("App", () => {
     expect(device("image")).toBe("/setup?section=environment&focus=agent-environment-image-status");
     expect(device("snapshot")).toBe("/setup?section=environment&focus=agent-environment-snapshot");
     expect(device("building")).toBe("/setup?section=environment&focus=agent-environment-snapshot");
-    expect(device("filesystem")).toBe("/setup?section=environment&focus=grants-device");
     expect(device("declaration")).toBe(
       "/setup?section=environment&focus=agent-environment-declaration",
     );
@@ -406,17 +405,6 @@ describe("App", () => {
         setting: "tool",
       }),
     ).toBe("/setup?section=environment&focus=agent-environment-tool-codex");
-    // A member's slot over a grant: the directory cards in the advanced settings.
-    expect(
-      systemAlertSetupTarget({
-        ...base,
-        id: "agent-environment:aiko:default",
-        code: "agent_environment_slot_blocked",
-        person_id: "aiko",
-        command: "default",
-        setting: "grants",
-      }),
-    ).toBe("/setup?section=environment&focus=grants-device");
   });
 
   it("tells the person what to do about a device alert, by the part that is wrong", () => {

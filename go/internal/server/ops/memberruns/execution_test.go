@@ -425,3 +425,22 @@ func sha256Hex(text string) string {
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:])
 }
+
+func TestReadOnlyRunsNeverPublishNewToolState(t *testing.T) {
+	s, _ := stagingRun(t)
+	catalog, err := toolCatalog(s.pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range catalog {
+		if tool.Provision.StateRoot == "" {
+			continue
+		}
+		guest := environment.GuestHome + "/" + tool.Provision.StateRoot
+		entry := environment.Entry{ReadOnly: true, Boot: vm.Boot{Mounts: []vm.Mount{{Guest: guest, Host: t.TempDir()}}}, LentMounts: []string{guest}}
+		mounts, outputs, err := stage(entry, s, t.TempDir())
+		if err != nil || len(outputs) != 0 || len(mounts[0].Generated) != 0 {
+			t.Errorf("%s: published %v (%v)", tool.Name, outputs, err)
+		}
+	}
+}

@@ -15,7 +15,7 @@ import (
 type Guest func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error)
 
 // Run calls g as a microVM runs the entry: it runs none of the host's
-// processes, returns the worktree it was not given, and settles g's reply.
+// processes and settles g's reply.
 func (g Guest) Run(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
 	if entry.Processes != nil {
 		if jobs, err := entry.Processes.Take(); err == nil {
@@ -26,9 +26,6 @@ func (g Guest) Run(ctx context.Context, entry environment.Entry) (wire.CommandRe
 		}
 	}
 	reply, err := g(ctx, entry)
-	if entry.BeginWriteBack != nil {
-		entry.BeginWriteBack()
-	}
 	if entry.Settle != nil {
 		return entry.Settle(reply, err)
 	}

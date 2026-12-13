@@ -6,7 +6,7 @@ import (
 )
 
 // RunCancellation arbitrates a user's cancellation of a run against its
-// final result and write-back: whichever comes first wins.
+// final result: whichever comes first wins.
 type RunCancellation struct {
 	mu        sync.Mutex
 	once      sync.Once
@@ -48,7 +48,7 @@ func (c *RunCancellation) IsCancelled() bool {
 	}
 }
 
-// Finish starts the run's write-back or finalization, after which no
+// Finish starts the run's finalization, after which no
 // cancellation wins; false when the run was cancelled first.
 func (c *RunCancellation) Finish() bool {
 	c.mu.Lock()

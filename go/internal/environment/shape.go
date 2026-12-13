@@ -18,10 +18,7 @@ import (
 
 // Shape is what a command's microVM is made of, and what its entry is given.
 type Shape struct {
-	// Copy is the working directory copied in, nil for none.
-	Copy    *WorktreeCopy
 	Mounts  []vm.Mount
-	Links   []Link
 	Cwd     string
 	Env     map[string]string
 	Request wire.CommandRequestJson
@@ -41,9 +38,7 @@ func shape(host Host, c Command) (*Shape, error) {
 	}
 	workspace, readOnly := c.Workspace, c.Access.ReadOnly
 	var cwd string
-	if c.RemoteCopy {
-		cwd, err = GuestPath(c.Cwd)
-	} else if cwd, err = base.NormalizePath(c.Cwd, ""); err == nil {
+	if cwd, err = base.NormalizePath(c.Cwd, ""); err == nil {
 		cwd, err = GuestPath(cwd)
 	}
 	if err != nil {
@@ -60,18 +55,22 @@ func shape(host Host, c Command) (*Shape, error) {
 	if readOnly {
 		mounts = append(mounts, vm.Mount{Guest: cwd})
 	}
-	access, err := Resolve(Exposure{Workspace: workspace, Home: host.Home, Registered: host.Registered, ReadOnly: readOnly, Create: true})
-	if err != nil {
-		return nil, err
-	}
-	if files, err := RunFilesDir(host.Data, c.RunID); !readOnly && err == nil && c.Cwd == files {
-		source, err := base.NormalizePath(c.Cwd, "")
+	if !readOnly {
+		if files, err := RunFilesDir(host.Data, c.RunID); err == nil && c.Cwd == files {
+			source, err := base.NormalizePath(c.Cwd, "")
+			if err != nil {
+				return nil, err
+			}
+			mounts = append(mounts, vm.Mount{Guest: cwd, Host: source})
+		} else {
+			mounts = append(mounts, vm.Mount{Guest: cwd})
+		}
+		clones, err := cloneMount(workspace, c.PersonID)
 		if err != nil {
 			return nil, err
 		}
-		access.Grants = append(access.Grants, vm.Mount{Guest: cwd, Host: source})
+		mounts = append(mounts, clones)
 	}
-	mounts = append(mounts, access.Grants...)
 	// A writable command's builds keep their compilation results for the
 	// member's later commands; a read-only one's stay on the microVM's disk.
 	goCache := ""
@@ -105,24 +104,14 @@ func shape(host Host, c Command) (*Shape, error) {
 	if slices.Contains(c.Access.Inspects, wire.CommandAccessInspectsElemConfig) {
 		inspected["templates"] = CodeRoot + "/templates"
 	}
-	var plan *Plan
-	if c.ClientCopy {
-		plan, err = ReceivedPlan(workspace, c.PersonID, c.Cwd, access, mounts, readOnly, c.RemoteCopy, c.Upload, c.Returned)
-	} else {
-		plan, err = LocalPlan(workspace, c.PersonID, c.Cwd, access, mounts, filepath.Join(host.Data, "run", "worktree-write-back.lock"), readOnly)
-	}
-	if err != nil {
-		return nil, err
-	}
-	mounts, cwd = plan.Mounts, plan.Cwd
+	sortMounts(mounts)
 	cloneParent, err := GuestPath(clonesDir(workspace, c.PersonID))
 	if err != nil {
 		return nil, err
 	}
 	open := wire.CommandFactsJsonMounts{}
 	for _, m := range mounts {
-		open[m.Guest] = m.Host == "" && m.Guest == cwd || m.Guest == cloneParent ||
-			slices.ContainsFunc(access.Grants, func(g vm.Mount) bool { return g.Guest == m.Guest })
+		open[m.Guest] = !m.Readonly && (m.Guest == cwd || m.Guest == cloneParent)
 	}
 	facts, err := json.Marshal(wire.CommandFactsJson{
 		Access: c.Access, Inspected: inspected, Mounts: open, PersonID: c.PersonID, RunID: c.RunID,
@@ -163,7 +152,7 @@ func shape(host Host, c Command) (*Shape, error) {
 		return nil, err
 	}
 	return &Shape{
-		Copy: plan.Copy, Mounts: mounts, Links: access.Links, Cwd: cwd, Env: env, WorkMounts: open,
+		Mounts: mounts, Cwd: cwd, Env: env, WorkMounts: open,
 		Request: wire.CommandRequestJson{
 			Args: c.Args, Cwd: cwd, Invocation: c.Invocation, Name: c.Name, Path: path, Pipe: c.Pipe,
 			WantsResult: c.WantsResult,
@@ -186,8 +175,7 @@ type Launch struct {
 func (l *Launch) Close() { _ = os.RemoveAll(l.resolved) }
 
 // launch is c's shape with session s: its resolved guest, mounts,
-// variables and ports, and the network the workspace declares. Every host
-// source is checked against the grants as they are now.
+// variables, ports and network. Host sources must avoid protected paths.
 func launch(host Host, c Command, s Session) (*Launch, error) {
 	made, err := shape(host, c)
 	if err != nil {
@@ -231,6 +219,8 @@ func (l *Launch) complete(host Host, c Command, s Session) error {
 	}
 	made.Mounts = append(made.Mounts, vm.Mount{Guest: resolvedDir, Host: l.resolved, Readonly: true})
 	made.Mounts = append(made.Mounts, s.Mounts...)
+	made.Mounts = append(made.Mounts, s.Inputs...)
+	l.ShareableReadonly = lentMounts(s.Inputs)
 	maps.Copy(made.Env, s.Env)
 	maps.Copy(made.Env, map[string]string{
 		"GUILDBOTICS_HOST_URL": s.Window.URL, "GUILDBOTICS_HOST_TOKEN": s.Window.Token,
@@ -248,10 +238,7 @@ func (l *Launch) complete(host Host, c Command, s Session) error {
 	if err != nil {
 		return err
 	}
-	access, err := Resolve(Exposure{Workspace: workspace, Home: home, Registered: host.Registered, ReadOnly: c.Access.ReadOnly})
-	if err != nil {
-		return err
-	}
+	access := protectedDirectories(home, workspace, host.Registered)
 	if err := RejectWindowsTempMounts(made.Mounts, runtime.GOOS == "windows", host.LocalAppData); err != nil {
 		return err
 	}

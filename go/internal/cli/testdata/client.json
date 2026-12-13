@@ -31,7 +31,7 @@
       "-h"
     ],
     "code": 0,
-    "stdout": "Run a command on the server in the selected workspace's isolated environment\n\nUsage: guildbotics run [OPTIONS] [COMMAND] [ARGS]...\n\nArguments:\n  [COMMAND]  Command name, optionally followed by @PERSON\n  [ARGS]...  Arguments for the command\n\nOptions:\n      --person <PERSON>  Member ID or name. Overrides a member specified as COMMAND@PERSON\n      --cwd <CWD>        Working directory for the command\n      --resume <RESUME>  Retrieve a prior run by ID without executing it again\n      --cancel <CANCEL>  Cancel an active writable manual run by ID\n  -h, --help             Print help\n",
+    "stdout": "Run a command on the server in the selected workspace's isolated environment\n\nUsage: guildbotics run [OPTIONS] [COMMAND] [ARGS]...\n\nArguments:\n  [COMMAND]  Command name, optionally followed by @PERSON\n  [ARGS]...  Arguments for the command\n\nOptions:\n      --person <PERSON>  Member ID or name. Overrides a member specified as COMMAND@PERSON\n      --resume <RESUME>  Retrieve a prior run by ID without executing it again\n      --cancel <CANCEL>  Cancel an active writable manual run by ID\n  -h, --help             Print help\n",
     "stderr": ""
   },
   {
@@ -154,14 +154,13 @@
   {
     "args": [
       "run",
-      "--resume",
-      "receipt",
+      "ask",
       "--cwd",
-      "."
+      "/client"
     ],
     "code": 2,
     "stdout": "",
-    "stderr": "error: the argument '--resume <RESUME>' cannot be used with '--cwd <CWD>'\n\nUsage: guildbotics run --resume <RESUME> [COMMAND] [ARGS]...\n\nFor more information, try '--help'.\n"
+    "stderr": "error: unexpected argument '--cwd' found\n\nUsage: guildbotics run [OPTIONS] [COMMAND] [ARGS]...\n\nFor more information, try '--help'.\n"
   },
   {
     "args": [
