@@ -362,7 +362,7 @@ func TestAChannelSubscribedByNameIsReceivedOnceItAppears(t *testing.T) {
 		f, _ := runFixture(t, asked.guest)
 		configureChat(t, f, "local")
 		replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/config/team/members", member, "member.yml"),
-			"is_active: true\nmessage_channels:\n- name: C1\n  chat: {backfill_interval_seconds: 1}\n")
+			"is_active: true\nmessage_channels:\n- name: C1\n  chat: {enabled: true}\n")
 		f.RunService(t)
 		channel := chatChannel(f)
 		replaceFixtureFile(t, channel, chatMessage("M1", "M1", "@local-"+member+" can you look?"))

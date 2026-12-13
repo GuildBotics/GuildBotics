@@ -5,7 +5,6 @@ package hubcli
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -29,15 +28,14 @@ const schemaSource = "go/internal/branvil/store/schema.go"
 var agentSettings = []string{"GUILDBOTICS_HOME", "GUILDBOTICS_CODE_HOST_DATA_DIR", "GUILDBOTICS_SERVER_PORT", "GUILDBOTICS_IDENTITY_ROOT"}
 
 type updateState struct {
-	Attempt  string                    `json:"attempt,omitzero"`
-	Result   string                    `json:"result,omitzero"`
-	Status   *base.HubUpdateStatus     `json:"status,omitzero"`
-	Failure  *base.HubUpdateStatus     `json:"update_failure,omitzero"`
-	Cleanup  *updateCleanup            `json:"snapshotCleanup,omitzero"`
-	Pending  map[string]string         `json:"pendingNotices,omitempty"`
-	Notified []string                  `json:"notified,omitempty"`
-	Blockers map[string]episode        `json:"blockers,omitempty"`
-	Other    map[string]jsontext.Value `json:",unknown"`
+	Attempt  string                `json:"attempt,omitzero"`
+	Result   string                `json:"result,omitzero"`
+	Status   *base.HubUpdateStatus `json:"status,omitzero"`
+	Failure  *base.HubUpdateStatus `json:"update_failure,omitzero"`
+	Cleanup  *updateCleanup        `json:"snapshotCleanup,omitzero"`
+	Pending  map[string]string     `json:"pendingNotices,omitempty"`
+	Notified []string              `json:"notified,omitempty"`
+	Blockers map[string]episode    `json:"blockers,omitempty"`
 }
 
 type updateCleanup struct {

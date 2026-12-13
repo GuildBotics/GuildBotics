@@ -205,6 +205,27 @@ func TestHubAutoUpdateUsesTheDeclaredGoSchema(t *testing.T) {
 	}
 }
 
+func TestHubAutoUpdateDropsUnusedStateField(t *testing.T) {
+	h := newScriptHub(t)
+	h.operation("install", true)
+	h.remote()
+	sha := h.publishCandidate("new")
+	statePath := filepath.Join(h.state, "auto-update.json")
+	writeFixture(t, statePath, `{"Other":{}}`, 0o600)
+
+	cmd := basetest.Command(t, "guildbotics", h.env, "server", "hub-auto-update", "--checkout", h.repo, "--once")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("hub-auto-update: %v\n%s", err, out)
+	}
+	var saved map[string]any
+	if err := json.Unmarshal([]byte(readHubFixture(t, statePath)), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := saved["Other"]; present || saved["attempt"] != sha || saved["result"] != "success" {
+		t.Fatalf("saved update state = %v", saved)
+	}
+}
+
 func TestHubScriptAutoUpdateSelectsTheLatestCompatibleRelease(t *testing.T) {
 	for _, row := range []struct {
 		first, latest int

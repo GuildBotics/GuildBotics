@@ -17,7 +17,7 @@ import (
 func TestASharedListenerFansOutLiveInputAndKeepsStatusNoticesOut(t *testing.T) {
 	r := newRoom(t)
 	r.say(line("M0", "M0", "before", 1))
-	metadata := map[string]any{"message_channels": []any{map[string]any{"chat": map[string]any{"channel_id": "C1", "startup_backfill_minutes": 0}}}}
+	metadata := map[string]any{"message_channels": []any{map[string]any{"chat": map[string]any{"channel_id": "C1"}}}}
 	var connections Connections
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
