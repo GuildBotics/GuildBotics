@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/host"
 	"guildbotics/go/internal/vm"
@@ -109,7 +110,7 @@ func processOf(sample vm.Metrics) host.Process {
 // helper runs script as root in a microVM of the job's image, without a
 // network, with io mounted (quotaMiB of writes) and disks. errStopped is a
 // stop on request.
-func (m *Microsandbox) helper(ctx context.Context, job *JobRun, what string, quotaMiB uint64, disks helperDisks, script string) error {
+func (m *Microsandbox) helper(ctx context.Context, job *JobRun, what string, quotaMiB uint64, disks helperDisks, script string, log chan<- []byte) error {
 	r, err := m.backend()
 	if err != nil {
 		return err
@@ -124,6 +125,7 @@ func (m *Microsandbox) helper(ctx context.Context, job *JobRun, what string, quo
 		if ctx.Err() != nil {
 			return errStopped
 		}
+		recordBootLogs(log, err)
 		return err
 	}
 	defer machine.Close()
@@ -184,6 +186,7 @@ func (m *Microsandbox) runJob(ctx context.Context, job *JobRun, disk diskMount, 
 		if ctx.Err() != nil {
 			return Outcome{Kind: Cancelled}
 		}
+		recordBootLogs(log, err)
 		return FailedToStart(err.Error())
 	}
 	deadline := time.NewTimer(time.Duration(job.TimeoutSecs)*time.Second - time.Since(started))
@@ -232,6 +235,14 @@ func (m *Microsandbox) runJob(ctx context.Context, job *JobRun, disk diskMount, 
 	}
 	job.PeakMemoryMiB = logPeakMemory(log, peak)
 	return outcome
+}
+
+// CI commands have no secrets in their environment. Keep boot logs in the
+// job log and apply the same per-file size limit as member diagnostics.
+func recordBootLogs(log chan<- []byte, err error) {
+	if text := vm.BootLogText(err, observability.Redactor{}.TextTail); text != "" {
+		say(log, "microVM boot diagnostics"+text)
+	}
 }
 
 // settleCommands is how the job's commands end: a stop on request first,

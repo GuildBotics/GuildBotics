@@ -323,9 +323,10 @@ func finishResult(lease *Lease, log *slog.Logger, packet []byte) (memberrun.Memb
 }
 
 // replyOf is the command's reply, or how it failed on the runner.
-func replyOf(log *slog.Logger, reply memberrun.MemberReply) (wire.CommandReplyJson, error) {
+func replyOf(log *slog.Logger, finished memberrun.Finish) (wire.CommandReplyJson, error) {
+	reply := finished.Reply
 	if failure := reply.Failure; failure != nil {
-		return wire.CommandReplyJson{}, remoteFailure(*failure)
+		return wire.CommandReplyJson{}, vm.WithBootLogs(remoteFailure(*failure), finished.BootLogs)
 	}
 	var out wire.CommandReplyJson
 	if err := wire.Read(reply.Reply, &out); err != nil {
@@ -551,7 +552,7 @@ func (b *commandBridge) run(ctx context.Context, stop vm.Stop, jobs *environment
 					return nil, transferFailed(b.log, errors.New("repeated member result"))
 				}
 				finished = packet
-				settledIn = s.start(replyOf(b.log, control.Finish.Reply))
+				settledIn = s.start(replyOf(b.log, control.Finish))
 			case control.Kind == memberrun.ControlSessionCaptured:
 				if pending != pendingSession {
 					return nil, transferFailed(b.log, errors.New("unsolicited session capture"))

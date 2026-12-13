@@ -85,20 +85,24 @@ type Job struct {
 	Log    *slog.Logger
 }
 
-// options are what j's microVM is created with.
-func (j Job) options() []msb.SandboxOption {
+func (j Job) volumes() map[string]msb.MountConfig {
 	volumes := make(map[string]msb.MountConfig, len(j.Mounts))
 	for _, m := range j.Mounts {
 		volumes[m.Guest] = m.config()
 	}
+	return volumes
+}
+
+// options configure j's microVM apart from its preprovisioned storage.
+func (j Job) options() []msb.SandboxOption {
 	network := msb.NetworkPolicy.None()
 	if j.PublicNetwork {
 		network = msb.NetworkPolicy.FromProfiles(msb.NetworkProfilePublic)
 	}
 	options := []msb.SandboxOption{
 		msb.WithImage(j.Image), msb.WithPullPolicy(msb.PullPolicyNever), msb.WithRegistryAnonymous(),
-		msb.WithLabels(j.Labels), msb.WithEphemeral(true), msb.WithUser(j.User),
-		msb.WithMaxDuration(j.MaxDuration), msb.WithNetwork(network), msb.WithMounts(volumes),
+		msb.WithLabels(j.Labels), msb.WithUser(j.User),
+		msb.WithMaxDuration(j.MaxDuration), msb.WithNetwork(network),
 	}
 	if j.CPUs != 0 {
 		options = append(options, msb.WithCPUs(j.CPUs))
@@ -122,7 +126,7 @@ func (r *Runtime) StartJob(ctx context.Context, j Job) (*Machine, error) {
 		if j.Booted != nil {
 			defer j.Booted()
 		}
-		sandbox, err := msb.CreateSandbox(ctx, j.Name, j.options()...)
+		sandbox, err := m.createSandbox(ctx, j.volumes(), j.options()...)
 		if err != nil {
 			return err
 		}
@@ -258,6 +262,10 @@ func (r *Runtime) RemoveLabeledSandboxes(ctx context.Context, labels map[string]
 
 // CreateDisk creates the named disk of mib and returns its image file.
 func (r *Runtime) CreateDisk(ctx context.Context, name string, mib uint32) (string, error) {
+	return createDisk(ctx, name, mib)
+}
+
+func createDisk(ctx context.Context, name string, mib uint32) (string, error) {
 	volume, err := msb.CreateVolume(ctx, name, msb.WithVolumeKind(msb.VolumeKindDisk), msb.WithVolumeSize(mib))
 	if err != nil {
 		return "", err

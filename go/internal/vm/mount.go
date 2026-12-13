@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 
 	msb "github.com/superradcompany/microsandbox/sdk/go"
@@ -65,24 +64,6 @@ func volume(m Mount, scratchMiB uint32, disk string) msb.MountConfig {
 			msb.NamedVolumeOptions{Mode: "create", Kind: "disk", SizeMiB: m.QuotaMiB})
 	}
 	return msb.Mount.Tmpfs(msb.TmpfsOptions{SizeMiB: scratchMiB, Readonly: m.Readonly})
-}
-
-// ownDisks are the disks of volumes that are the microVM vm's own, which go
-// with it: those named after it.
-func ownDisks(vm string, volumes map[string]msb.MountConfig) []string {
-	var names []string
-	for _, v := range volumes {
-		if v.Kind() != msb.MountKindNamed {
-			continue
-		}
-		if index, ok := strings.CutPrefix(v.Named, vm+"-"); ok {
-			if _, err := strconv.ParseUint(index, 10, 32); err == nil {
-				names = append(names, v.Named)
-			}
-		}
-	}
-	slices.Sort(names)
-	return names
 }
 
 // disks are the named disks microVMs of this process hold: a disk attaches

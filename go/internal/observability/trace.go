@@ -47,6 +47,9 @@ type FailureCode interface{ Code() string }
 // and code.
 type FailureMessage interface{ FailureMessage() (string, bool) }
 
+// FailureDiagnosticMessage replaces the message only in local diagnostics.
+type FailureDiagnosticMessage interface{ FailureDiagnosticMessage() string }
+
 // FailureDeferral tells a failure that only deferred the run.
 type FailureDeferral interface{ Deferred(source string) bool }
 
@@ -156,8 +159,16 @@ func (t Trace) recordValue(eventType, personID, command string, payload map[stri
 }
 
 func (t Trace) record(eventType, personID, command string, payload map[string]any) {
-	record := t.recordValue(eventType, personID, command, payload)
-	t.diagnostics.Record(record)
+	t.write(t.recordValue(eventType, personID, command, payload), "")
+}
+
+func (t Trace) write(record map[string]any, diagnosticMessage string) {
+	local := record
+	if diagnosticMessage != "" {
+		local = cloneObject(record)
+		local["payload"].(map[string]any)["message"] = diagnosticMessage
+	}
+	t.diagnostics.Record(local)
 	if t.announce != nil && record["kind"] == "event" {
 		t.announce(record)
 	}
@@ -248,6 +259,7 @@ func RunCommand[T any](ctx context.Context, t Trace, command, personID string, r
 	}
 	failed := payload()
 	event := "command.failed"
+	diagnosticMessage := ""
 	if cause := ctx.Err(); cause != nil && errors.Is(err, cause) {
 		failed["error_type"], failed["code"] = "CancelledError", "cancelled"
 	} else {
@@ -263,8 +275,11 @@ func RunCommand[T any](ctx context.Context, t Trace, command, personID string, r
 		if deferral, ok := err.(FailureDeferral); ok && deferral.Deferred(t.source) {
 			event = "command.deferred"
 		}
+		if detail, ok := err.(FailureDiagnosticMessage); ok {
+			diagnosticMessage = detail.FailureDiagnosticMessage()
+		}
 	}
-	t.record(event, personID, command, failed)
+	t.write(t.recordValue(event, personID, command, failed), diagnosticMessage)
 	return result, err
 }
 

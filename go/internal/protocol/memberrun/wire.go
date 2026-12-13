@@ -168,7 +168,8 @@ type CaptureSession struct {
 
 // Finish is the run's result.
 type Finish struct {
-	Reply MemberReply `json:"reply"`
+	Reply    MemberReply       `json:"reply"`
+	BootLogs map[string]string `json:"boot_logs,omitempty"`
 }
 
 // contents is what the variant holds; nil for a unit variant, false for an

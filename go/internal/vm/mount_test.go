@@ -2,7 +2,6 @@ package vm
 
 import (
 	"context"
-	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -52,31 +51,6 @@ func TestANamedDiskIsReusedAsTheLastMicroVMLeftItAndOutlivesTheVM(t *testing.T) 
 	if got.Kind() != msb.MountKindNamed || got.Named != name || got.NamedMode != "ensure-exists" ||
 		got.NamedKind != "disk" || got.SizeMiB != 256*1024 {
 		t.Errorf("%+v", got)
-	}
-	// Removing the microVM's own disks leaves it for the next run.
-	if own := ownDisks(vm, volumes); !slices.Equal(own, []string{vm + "-0"}) {
-		t.Errorf("%v", own)
-	}
-}
-
-func TestCleanupSelectsEveryOwnDiskAndNoOtherMount(t *testing.T) {
-	t.Parallel()
-	const vm = "guildbotics-0123456789ab"
-	named := func(name string) msb.MountConfig {
-		return msb.Mount.NamedWith(name, msb.MountOptions{}, msb.NamedVolumeOptions{Mode: "create", Kind: "disk", SizeMiB: 4096})
-	}
-	volumes := map[string]msb.MountConfig{
-		"/tmp":  named(vm + "-0"),
-		"/copy": named(vm + "-7"),
-		// A configuration read back omits how the disk was created.
-		"/persisted":  msb.Mount.Named(vm+"-12", msb.MountOptions{}),
-		"/another-vm": named("guildbotics-abcdef012345-7"),
-		"/similar-vm": named("guildbotics-0123456789abcd-7"),
-		"/bound":      msb.Mount.Bind(t.TempDir(), msb.MountOptions{}),
-		"/scratch":    msb.Mount.Tmpfs(msb.TmpfsOptions{}),
-	}
-	if got := ownDisks(vm, volumes); !slices.Equal(got, []string{vm + "-0", vm + "-12", vm + "-7"}) {
-		t.Errorf("%v", got)
 	}
 }
 

@@ -21,6 +21,7 @@ import (
 type Runtime struct {
 	home    string
 	tracked tracked
+	storage *bootStorage
 }
 
 // opened is the runtime home of this process: the SDK finds it through

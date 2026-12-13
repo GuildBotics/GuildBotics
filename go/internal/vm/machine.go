@@ -38,9 +38,11 @@ type Machine struct {
 	name    string
 	clone   string
 	// disks are the microVM's own disks, which go with it.
-	disks   []string
-	log     *slog.Logger
-	runtime *Runtime
+	disks []string
+	// A failed create can leave a stopped sandbox without returning a handle.
+	removeFailedSandbox bool
+	log                 *slog.Logger
+	runtime             *Runtime
 	// stop removes the microVM and its disks.
 	stop func()
 	// release frees what the microVM held once it is removed.
@@ -91,7 +93,6 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 		scratch = ScratchMiB
 	}
 	volumes := mounts(m.name, b.Mounts, scratch)
-	m.disks = ownDisks(m.name, volumes)
 	removeStaleDisks(ctx, sdkVolumes, r.volumes(), time.Now(), m.log)
 	// The named disks stay held, as the host's files, until it is removed.
 	release, err := holdDisks(ctx, b.Mounts)
@@ -119,10 +120,10 @@ func (r *Runtime) Start(ctx context.Context, b Boot) (*Machine, error) {
 		return nil, failed(failure("clone_failed", err, "path", root.disk))
 	}
 	return r.boot(ctx, m, func(ctx context.Context) error {
-		sandbox, err := msb.CreateSandbox(ctx, m.name,
+		sandbox, err := m.createSandbox(ctx, volumes,
 			root.source(m.clone, config), msb.WithPullPolicy(msb.PullPolicyNever),
-			msb.WithMemory(b.MemoryMiB), msb.WithCPUs(b.CPUs), msb.WithEphemeral(true), msb.WithWorkdir("/"),
-			msb.WithNetwork(b.Network.config()), msb.WithMounts(volumes))
+			msb.WithMemory(b.MemoryMiB), msb.WithCPUs(b.CPUs), msb.WithWorkdir("/"),
+			msb.WithNetwork(b.Network.config()))
 		if err != nil {
 			return failed(err)
 		}
@@ -156,13 +157,14 @@ func (m *Machine) Close() {
 // is logged.
 func (m *Machine) remove() {
 	ctx := context.Background()
+	storage := m.runtime.bootStorage()
 	var steps []func() error
 	if m.clone != "" {
 		steps = append(steps, func() error { return os.Remove(m.clone) })
 	}
 	for _, disk := range m.disks {
 		steps = append(steps,
-			func() error { return msb.RemoveVolume(ctx, disk) },
+			func() error { return storage.removeDisk(ctx, disk) },
 			func() error { return removeVolumeLock(m.runtime.volumes(), disk) })
 	}
 	if m.sandbox != nil {
@@ -176,6 +178,8 @@ func (m *Machine) remove() {
 			func() error { return m.sandbox.Destroy(ctx) },
 			m.sandbox.Close,
 		}, steps...)
+	} else if m.removeFailedSandbox {
+		steps = append([]func() error{func() error { return storage.destroy(ctx, m.name) }}, steps...)
 	}
 	for _, step := range steps {
 		func() {

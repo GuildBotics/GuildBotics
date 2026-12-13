@@ -55,6 +55,9 @@ func (r *Runtime) boot(ctx context.Context, m *Machine, create func(context.Cont
 		err := create(context.WithoutCancel(ctx))
 		unwatch()
 		if err != nil {
+			if ctx.Err() == nil && (m.removeFailedSandbox || m.sandbox != nil) {
+				err = WithBootLogs(err, r.readBootLogs(m.name))
+			}
 			m.Close()
 		} else {
 			r.tracked.Lock()
