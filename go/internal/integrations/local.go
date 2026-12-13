@@ -49,6 +49,14 @@ func channelPath(root, c string) (string, error) {
 
 const localChannelBytes = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-"
 
+type localRecordReason string
+
+func (e localRecordReason) Error() string { return e.DecodeReason("") }
+
+func (e localRecordReason) DecodeReason(language string) string {
+	return base.T(language, string(e))
+}
+
 // parseLocalRecord is a line of a channel, a message or a reaction to one,
 // when it names a message ID and, unless it is a reaction, a valid time;
 // any other line is skipped alone.
@@ -59,12 +67,12 @@ func parseLocalRecord(line []byte) (map[string]any, error) {
 	}
 	record, _ := value.(map[string]any)
 	if _, named := record["message_id"].(string); !named {
-		return nil, errors.New("invalid chat message or reaction: expected a string message_id")
+		return nil, localRecordReason("runtime.decode.local_chat_message_id")
 	}
 	if !isReaction(record) {
 		occurredAt, _ := record["occurred_at"].(string)
 		if _, err := base.ParseRFC3339(occurredAt); err != nil {
-			return nil, errors.New("invalid chat message: expected an RFC3339 occurred_at")
+			return nil, localRecordReason("runtime.decode.local_chat_occurred_at")
 		}
 	}
 	return record, nil

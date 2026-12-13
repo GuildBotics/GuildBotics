@@ -89,16 +89,25 @@ func TestHubDataChecksSavedRecordKinds(t *testing.T) {
 	}
 
 	t.Run("localized", func(t *testing.T) {
-		for _, fixture := range []struct{ file, data, reason string }{
-			{"local/secrets.json", "{", "JSON が途中で終わっています"},
-			{"config/settings.jsonl", "{}\n{@\n", "2 行目: JSON の"},
+		const chat = "local/services/chat/channel.jsonl"
+		const firstMessage = `{"message_id":"message","occurred_at":"2026-12-13T00:00:00Z"}` + "\n"
+		const invalidReaction = firstMessage + `{"message_id":false,"reaction":"ack"}` + "\n"
+		const invalidTimestamp = firstMessage + `{"message_id":"second","occurred_at":"fixture-invalid-time"}` + "\n"
+		for _, fixture := range []struct{ file, data, language, reason string }{
+			{"local/secrets.json", "{", "ja", "JSON が途中で終わっています"},
+			{"config/settings.jsonl", "{}\n{@\n", "ja", "2 行目: JSON の"},
+			{chat, invalidReaction, "en", "line 2: Expected message_id to be a string"},
+			{chat, invalidTimestamp, "en", "line 2: Expected occurred_at to be an RFC3339 timestamp"},
+			{chat, invalidReaction, "ja", "2 行目: message_id は文字列である必要があります"},
+			{chat, invalidTimestamp, "ja", "2 行目: occurred_at は RFC3339 形式の日時である必要があります"},
 		} {
 			record := filepath.Join(root, filepath.FromSlash(fixture.file))
 			writeFixture(t, record, fixture.data, 0o600)
-			out, err := basetest.Command(t, "guildbotics", env.With("LANGUAGE", "ja"),
+			out, err := basetest.Command(t, "guildbotics", env.With("LANGUAGE", fixture.language),
 				"server", "hub-data", "check", "--data-dir", archive).CombinedOutput()
-			if err == nil || !strings.Contains(string(out), fixture.reason) || strings.Count(string(out), record) != 1 {
-				t.Fatalf("check did not localize %s: %v\n%s", fixture.file, err, out)
+			if err == nil || !strings.Contains(string(out), fixture.reason) || strings.Count(string(out), record) != 1 ||
+				strings.Contains(string(out), "fixture-invalid-time") {
+				t.Errorf("check did not safely localize %s (%s): %v\n%s", fixture.file, fixture.language, err, out)
 			}
 			if err := os.Remove(record); err != nil {
 				t.Fatal(err)
