@@ -210,6 +210,29 @@ def test_grok_usage_is_read_with_the_saved_login(vm: LoginVm) -> None:
     assert received(vm.log, "authenticate") == [{"methodId": "cached_token"}]
 
 
+def test_claude_usage_with_elapsed_time(vm: LoginVm) -> None:
+    panel = """\
+You are currently using your subscription to power your Claude Code usage
+
+Current session: 6% used · 42m of 5h · resets Dec 13 at 10:50pm (Asia/Tokyo)
+Current week (all models): 23% used · day 2 of 7 · resets Dec 19 at 10am (Asia/Tokyo)
+Current week (Fable): 0% used · resets Dec 19 at 10am (Asia/Tokyo)
+
+What's contributing to your usage?
+"""
+    vm.tool(
+        "claude",
+        stream_tool(vm.log, [{"type": "result", "is_error": False, "result": panel}]),
+    )
+
+    windows = vm.snapshot("claude")["windows"]
+    assert [(w["window"], w["used_percent"], w["resets_at"][4:]) for w in windows] == [
+        ("session", 6.0, "-12-13T22:50:00+09:00"),
+        ("week", 23.0, "-12-19T10:00:00+09:00"),
+        ("current_week_fable", 0.0, "-12-19T10:00:00+09:00"),
+    ]
+
+
 def test_claude_usage_is_read_from_the_usage_panel(vm: LoginVm) -> None:
     vm.tool(
         "claude",
