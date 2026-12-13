@@ -101,15 +101,12 @@ diagnostic	go/internal/client/owner.go OwnerClient.health UnmarshalRead x1
 fallback	go/internal/client/owner.go checked UnmarshalRead x1
 protected	go/internal/client/owner.go connect UnmarshalRead x1
 diagnostic	go/internal/client/run.go commandConnection.finish Unmarshal x2
-diagnostic	go/internal/client/run.go commandConnection.preflight DecodeJSON x1
 propagated	go/internal/client/run.go commandConnection.receipt UnmarshalRead x1
-propagated	go/internal/client/run.go commandConnection.submit UnmarshalRead x1
 propagated	go/internal/client/update.go downloadUpdate UnmarshalRead x1
 propagated	go/internal/client/update.go fetch UnmarshalRead x1
 propagated	go/internal/client/worker.go ServeMemberCommands Decode x1
 diagnostic	go/internal/client/worker.go Worker.offered Decode x2
 propagated	go/internal/client/worker.go Worker.prepare DecodeJSON x1
-propagated	go/internal/client/writeback.go loadWriteback Unmarshal x1
 input	go/internal/config/agentenvironment.go declaration ParseYAML x1
 input	go/internal/config/catalog.go ValidateGeneratedSource parseYAMLOrdered x1
 propagated	go/internal/config/catalog.go parsedSource parseYAMLOrdered x1
@@ -127,8 +124,6 @@ propagated	go/internal/config/team.go yamlMappingFile parseYAMLOrdered x1
 component	go/internal/config/yaml.go ParseMapping parseYAMLOrdered x1
 component	go/internal/config/yaml.go ParseYAML parseYAMLOrdered x1
 component	go/internal/config/yaml.go parseYAMLOrdered Decode x2
-diagnostic	go/internal/environment/contract.go loadGrants DecodeJSON x1
-diagnostic	go/internal/environment/contract.go loadGrants ParseYAML x1
 diagnostic	go/internal/environment/contract_network.go ReadNetwork DecodeJSON x1
 diagnostic	go/internal/environment/contract_network.go ReadNetwork ParseYAML x1
 fixture	go/internal/environment/envtest/envtest.go Facts wire.Read x1
@@ -138,11 +133,6 @@ input	go/internal/environment/host/mcp.go mcp Unmarshal x2
 input	go/internal/environment/host/window.go Window.authorize UnmarshalRead x1
 propagated	go/internal/environment/recipe.go LoadRecipe Unmarshal x1
 diagnostic	go/internal/environment/settle.go finishCommand wire.Read x1
-propagated	go/internal/environment/worktree.go worktreeRecords DecodeJSON x2
-component	go/internal/environment/worktree_transfer.go WorktreeFileSource.UnmarshalJSONFrom DecodeJSON x1
-component	go/internal/environment/worktree_transfer.go WorktreeFileSource.UnmarshalJSONFrom ReadValue x1
-component	go/internal/environment/worktree_transfer.go WorktreeUpload.UnmarshalJSONFrom DecodeJSON x1
-component	go/internal/environment/worktree_transfer.go WorktreeUpload.UnmarshalJSONFrom ReadValue x1
 diagnostic	go/internal/hubcli/data.go archivedRoots Unmarshal x1
 diagnostic	go/internal/hubcli/data.go checkRecord ParseYAML x1
 diagnostic	go/internal/hubcli/data.go checkRecord Unmarshal x4
@@ -228,7 +218,6 @@ input	go/internal/server/api/command_authoring.go authoringAnswer Unmarshal x1
 input	go/internal/server/api/command_authoring.go authoringResult Unmarshal x4
 input	go/internal/server/api/command_authoring.go validChange Unmarshal x1
 input	go/internal/server/api/command_files.go decodeFile DecodeJSON x1
-input	go/internal/server/api/commands.go API.runCommand Unmarshal x1
 propagated	go/internal/server/api/config_setup.go API.roles ParseMapping x1
 fallback	go/internal/server/api/config_transcripts.go API.transcriptSettings ParseYAML x1
 input	go/internal/server/api/diagnostic_assistant.go API.troubleshoot DecodeJSON x1
@@ -239,8 +228,8 @@ input	go/internal/server/api/errors.go decode DecodeJSON x1
 propagated	go/internal/server/api/health_records.go API.systemAlerts ParseJSON x1
 fallback	go/internal/server/api/hub_status.go API.hubStatus DecodeJSON x1
 input	go/internal/server/api/intelligences.go API.decisionCredential UnmarshalRead x1
+input	go/internal/server/api/intelligences.go declaration DecodeJSON x1
 input	go/internal/server/api/intelligences.go declaration ParseYAML x1
-propagated	go/internal/server/api/intelligences.go readGrant DecodeJSON x1
 propagated	go/internal/server/api/intelligences.go yamlMapping ParseYAML x1
 input	go/internal/server/api/tool_login.go API.browserLogin Unmarshal x1
 diagnostic	go/internal/server/ops/auth/auth.go Open DecodeJSON x1

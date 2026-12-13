@@ -213,8 +213,6 @@ export function mockSetupPageApi() {
           network: { mode: "deny", allowed_domains: [], allow_local_network: false },
           dns: { nameservers: "host" },
         },
-        filesystem_grants: { documents: [] },
-        local_grants: { paths: [], deny: [] },
       }),
       [paths.member]: json(200, memberConfig()),
       [paths.environment]: json(
@@ -388,7 +386,6 @@ export function environmentStatus(
         problem: "No credentials are saved for Claude Code on this device.",
       },
     ],
-    access: { documents: [], paths: [], denied: [] },
     members: [],
     ...overrides,
   };
@@ -576,8 +573,6 @@ export function teamIntelligenceConfig(
       network: { mode: "deny", allowed_domains: [], allow_local_network: false },
       dns: { nameservers: "host" },
     },
-    filesystem_grants: { documents: [] },
-    local_grants: { paths: [], deny: [] },
     ...overrides,
   };
 }

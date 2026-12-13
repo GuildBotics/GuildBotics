@@ -284,88 +284,21 @@ func TestWhatIsBoundOverTheWorkingDirectoryIsWhatIsThere(t *testing.T) {
 	}
 }
 
-func TestCopiedWorktreeIsAdmittedAsWorkableInCommandFacts(t *testing.T) {
-	t.Parallel()
-	m := newShapeMachine(t)
-	request := m.command(t, m.packaged("get_os_ui_language.py"))
-	request.Access.ReadOnly = false
-	if err := os.MkdirAll(request.Cwd, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	made := mustShape(t, m.host, request)
-	if made.Copy == nil {
-		t.Fatal("an ungranted working directory must use a copy")
-	}
-	if !commandFacts(t, made).Mounts[made.Copy.Guest] || made.Copy.Guest != made.Cwd {
-		t.Errorf("copy %+v in %s", made.Copy, made.Cwd)
-	}
-	i := slices.IndexFunc(made.Mounts, func(mount vm.Mount) bool { return mount.Guest == made.Cwd })
-	if mount := made.Mounts[i]; mount.Host != "" || mount.Readonly || mount.QuotaMiB != CloneQuotaMiB {
-		t.Errorf("working directory %+v", mount)
-	}
-}
-
-func TestShapeKeepsGuestSpellingThroughPlanCopyAndPackagedCommandPaths(t *testing.T) {
-	t.Parallel()
-	m := newShapeMachine(t)
-	for _, readOnly := range []bool{true, false} {
-		request := m.command(t, m.packaged("x.py"))
-		request.Access.ReadOnly = readOnly
-		if err := os.MkdirAll(request.Cwd, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		made := mustShape(t, m.host, request)
-		source := hostNamed(t, request.Cwd)
-		guest := spelled(t, source)
-		if made.Cwd != guest || made.Request.Cwd != guest || made.Env["HOME"] != GuestHome ||
-			made.Request.Path != CodeRoot+"/templates/commands/functions/x.py" {
-			t.Errorf("%v: %s %+v", readOnly, made.Cwd, made.Request)
-		}
-		if readOnly {
-			if !slices.ContainsFunc(made.Mounts, func(mount vm.Mount) bool { return mount.Guest == guest && mount.Host == "" }) {
-				t.Errorf("no scratch working directory in %+v", made.Mounts)
-			}
-		} else if made.Copy == nil || made.Copy.Host != source || made.Copy.Guest != guest {
-			t.Errorf("copy %+v", made.Copy)
-		}
-		if strings.ContainsAny(made.Cwd, `\:`) {
-			t.Errorf("working directory %s", made.Cwd)
-		}
-	}
-}
-
 func TestOnlyTheCloneMountLetsTheGuestAddMoreThanTheRuntimeDefault(t *testing.T) {
 	t.Parallel()
 	m := newShapeMachine(t)
 	clones := filepath.Join(m.workspace, ".guildbotics", "local", "clones", "mirabel")
-	for _, granted := range []string{"Documents/read", "Documents/write/work"} {
-		if err := os.MkdirAll(filepath.Join(m.host.Home, granted), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cwd := filepath.Join(m.host.Home, "Documents", "write", "work")
-	grants := filepath.Join(m.workspace, ".guildbotics", "config", "intelligences", GrantsFile)
-	if err := os.MkdirAll(filepath.Dir(grants), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(grants, []byte("documents:\n  - path: Documents/read\n    access: read\n  - path: Documents/write\n    access: read_write\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	cwd := m.command(t, m.packaged("get_os_ui_language.py")).Cwd
 	cloneGuest := spelled(t, hostNamed(t, clones))
-	home := func(relative string) string { return spelled(t, hostNamed(t, filepath.Join(m.host.Home, relative))) }
 	goCache := spelled(t, hostNamed(t, BuildCacheDir(m.workspace, "mirabel")))
 	for _, readOnly := range []bool{true, false} {
 		request := m.command(t, m.packaged("get_os_ui_language.py"), wire.CommandAccessInspectsElemConfig, wire.CommandAccessInspectsElemDiagnostics)
 		request.Access.ReadOnly = readOnly
 		request.Cwd = cwd
 		made := mustShape(t, m.host, request)
-		// Every kind of mount is there: the code, what the command inspects,
-		// the grants of either access, and a read-only command's empty
-		// working directory or a writable command's clones and build cache disks.
 		kinds := []string{
 			CodeRoot, spelled(t, hostNamed(t, filepath.Join(m.workspace, ".guildbotics", "config"))),
 			spelled(t, hostNamed(t, filepath.Join(m.workspace, ".guildbotics", "local", "run"))),
-			home("Documents/read"), home("Documents/write"),
 		}
 		hasGuest := func(guest string) bool {
 			return slices.ContainsFunc(made.Mounts, func(mount vm.Mount) bool { return mount.Guest == guest })
@@ -382,11 +315,6 @@ func TestOnlyTheCloneMountLetsTheGuestAddMoreThanTheRuntimeDefault(t *testing.T)
 			if !hasGuest(guest) {
 				t.Errorf("%s is not mounted (%v)", guest, readOnly)
 			}
-		}
-		// ~ reaches each grant under the host's home through a link of the
-		// same name; the microVM's home is never a mount.
-		if want := []Link{{"Documents/read", home("Documents/read")}, {"Documents/write", home("Documents/write")}}; !slices.Equal(made.Links, want) {
-			t.Errorf("links %+v", made.Links)
 		}
 		for _, mount := range made.Mounts {
 			if strings.HasPrefix(mount.Guest, GuestHome) {
@@ -478,9 +406,6 @@ func TestAPrivateRunCwdMountsOnlyItsOwnDirectory(t *testing.T) {
 	request := m.command(t, m.packaged("work.py"))
 	request.RunID, request.Cwd, request.Access.ReadOnly = id, lease.Path, false
 	made := mustShape(t, m.host, request)
-	if made.Copy != nil {
-		t.Errorf("copy %+v", made.Copy)
-	}
 	if !slices.ContainsFunc(made.Mounts, func(mount vm.Mount) bool { return mount.Host == hostNamed(t, lease.Path) && !mount.Readonly }) {
 		t.Errorf("its directory is not mounted: %+v", made.Mounts)
 	}

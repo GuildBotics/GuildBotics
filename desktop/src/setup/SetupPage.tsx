@@ -142,8 +142,6 @@ import {
   type AgentEnvironmentDeclaration,
   type AgentEnvironmentStatusResponse,
   type EnvironmentToolStatus,
-  type LocalGrants,
-  type SharedGrants,
   updateProjectConfig,
   memberAvatarUrl,
   uploadMemberAvatar,
@@ -167,7 +165,6 @@ import {
   AgentEnvironmentDeclarationCard,
 } from "./AgentEnvironmentDeclarationCard";
 import { EnvironmentImages } from "./EnvironmentImages";
-import { DeviceAccessCard, DocumentsCard } from "./GrantsCards";
 import { normalizeLanguage } from "../i18n";
 
 export function createProjectSchema(t: TFunction | ((key: string) => string)) {
@@ -457,7 +454,6 @@ export function SetupPage({
   // the element or directory to reveal without remounting the settings page.
   const [focusSlot] = useState(searchParams.get("slot")?.trim() || undefined);
   const focusElement = searchParams.get("focus")?.trim() || undefined;
-  const focusGrant = searchParams.get("grant")?.trim() || undefined;
   const openAdvanced = searchParams.get("advanced") === "intelligence";
   const [saveFeedback, setSaveFeedback] = useState<SaveFeedback & { section: CoreSection }>();
   const [workspaceSwitchError, setWorkspaceSwitchError] = useState<CoreSection>();
@@ -795,7 +791,6 @@ export function SetupPage({
               (hasExistingProject ? (
                 <AgentEnvironmentSection
                   focusElement={focusElement}
-                  focusGrant={focusGrant}
                   status={environmentStatus.data}
                   workspace={workspace}
                   manageImages={repository.owner}
@@ -1385,8 +1380,6 @@ function IntelligenceSection({
 
 type AgentEnvironmentSettings = {
   declaration: AgentEnvironmentDeclaration;
-  shared: SharedGrants;
-  local: LocalGrants;
 };
 
 function settingsFromIntelligence(config: IntelligenceConfig): AgentEnvironmentSettings | null {
@@ -1395,20 +1388,16 @@ function settingsFromIntelligence(config: IntelligenceConfig): AgentEnvironmentS
   }
   return {
     declaration: config.agent_environment,
-    shared: config.filesystem_grants ?? { documents: [] },
-    local: config.local_grants ?? { paths: [], deny: [] },
   };
 }
 
 function AgentEnvironmentSection({
   focusElement,
-  focusGrant,
   status,
   workspace,
   manageImages,
 }: {
   focusElement?: string;
-  focusGrant?: string;
   status?: AgentEnvironmentStatusResponse;
   workspace: string | null;
   manageImages: boolean;
@@ -1438,8 +1427,6 @@ function AgentEnvironmentSection({
               ...current,
               revisions: written.revisions,
               agent_environment: submitted.agent_environment ?? current.agent_environment,
-              filesystem_grants: submitted.filesystem_grants ?? current.filesystem_grants,
-              local_grants: submitted.local_grants ?? current.local_grants,
             }
           : current,
       );
@@ -1470,8 +1457,6 @@ function AgentEnvironmentSection({
         config_dir: query.data.config_dir,
         expected_revisions: query.data.revisions,
         agent_environment: draft.declaration,
-        filesystem_grants: draft.shared,
-        local_grants: draft.local,
       });
     } catch {
       // The mutation keeps the draft in place and reports the failed save.
@@ -1480,11 +1465,7 @@ function AgentEnvironmentSection({
 
   const hasDraft = Boolean(draft);
   useEffect(() => {
-    if (
-      hasDraft &&
-      focusElement &&
-      (focusElement === AGENT_ENVIRONMENT_DECLARATION_ID || focusElement.startsWith("grants-"))
-    ) {
+    if (hasDraft && focusElement && focusElement === AGENT_ENVIRONMENT_DECLARATION_ID) {
       scrollToElement(focusElement);
     }
   }, [focusElement, hasDraft]);
@@ -1561,17 +1542,6 @@ function AgentEnvironmentSection({
                 >
                   {images}
                 </AgentEnvironmentDeclarationCard>
-                <DocumentsCard
-                  documents={draft.shared.documents}
-                  status={status?.access}
-                  initialPath={focusElement === "grants-documents" ? focusGrant : undefined}
-                  onChange={(documents) =>
-                    updateDraft((current) => ({
-                      ...current,
-                      shared: { ...current.shared, documents },
-                    }))
-                  }
-                />
               </>
             ) : (
               <Refusal>{t("setup.agentEnvironment.declarationMissing")}</Refusal>
@@ -1598,14 +1568,6 @@ function AgentEnvironmentSection({
               badge={<ServerMachineBadge />}
             />
             <AgentEnvironmentCard focusElement={focusElement} />
-            {draft && (
-              <DeviceAccessCard
-                local={draft.local}
-                status={status?.access}
-                initialPath={focusElement === "grants-device" ? focusGrant : undefined}
-                onChange={(local) => updateDraft((current) => ({ ...current, local }))}
-              />
-            )}
           </Stack>
         </Card>
       </Stack>

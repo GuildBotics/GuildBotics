@@ -151,10 +151,7 @@ def test_delegated_prompt_matches_across_languages():
     assert _instruction_step_count(bodies[0]) == _instruction_step_count(bodies[1])
     for body in bodies:
         assert "guildbotics_execution_mode=delegated" in body
-        # The delegate works on a copy whose `.git` is read-only, and the
-        # requester publishes what is written back.
         assert "--workspace-mode current" not in body
-        assert "`.git`" in body
         assert "{workflow_contract}" not in body
         assert "guildbotics_execution_mode=workflow" not in body
         assert "AgentResponse" not in body
@@ -185,7 +182,7 @@ def test_envelopes_do_not_duplicate_instruction_lines():
 
 def test_only_interactive_skill_offers_delegation():
     skill = load_markdown_with_frontmatter(SKILL_PATH)["body"]
-    assert "run ask --person <person_id> --cwd <current_repo_path>" in skill
+    assert "run ask --person <person_id>" in skill
     assert "guildbotics_execution_mode=delegated" in skill
     assert "timeout" in skill and "background" in skill
     bodies = [

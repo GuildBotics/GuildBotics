@@ -958,3 +958,18 @@ func TestAnIdleCheckoutOnlyTakesPriorityWhenItsRunnerCanFitTheRun(t *testing.T) 
 		t.Fatalf("the run went to %q", got)
 	}
 }
+
+func TestRunnerKeepsAnUnanchoredCheckoutOnlyWhileRunning(t *testing.T) {
+	h := opened(t)
+	w := h.Enqueue(WithCheckout("one", Checkout{Key: "temporary", Snapshot: DefaultSnapshot("recipe")}, allocation))
+	if claim := h.claim("runner", defaultLimits()); claim == nil || claim.ID != "one" {
+		t.Fatalf("claim: %v", claim)
+	}
+	if keep := h.keepOf("runner"); !slices.Equal(keep, []string{"temporary"}) {
+		t.Errorf("active: %v", keep)
+	}
+	w.Registration.Release()
+	if keep := h.keepOf("runner"); len(keep) != 0 {
+		t.Errorf("finished: %v", keep)
+	}
+}

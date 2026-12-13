@@ -15,7 +15,6 @@ import (
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/server/ops/commands"
-	"guildbotics/go/internal/workspace"
 )
 
 // Placer places each run on the Hub's machine or a runner's, through
@@ -27,10 +26,6 @@ type Placer struct {
 	// stays on the Hub's machine without a reservation.
 	App func() *branvil.App
 }
-
-// remoteWork are the kinds of work a runner on another machine may take:
-// they work in a checkout of their own.
-var remoteWork = map[string]bool{"ticket": true, "ticket_mention": true, "pull_request": true, "pull_request_review": true}
 
 // Place reserves a machine for the run and records it on the run.
 func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Placed, error) {
@@ -97,45 +92,30 @@ func (p *Placer) Place(ctx context.Context, run commands.Placing) (*commands.Pla
 // work is the run as the queue takes it: with a checkout any machine
 // holding its snapshot may run, or Hub-only.
 func (p *Placer) work(host environment.Host, c environment.Command, device *environment.Device, app *branvil.App, allocation ci.Usage) (*Work, error) {
-	snapshot, remote, err := remoteSnapshot(host, c, device)
+	snapshot, remote, err := remoteSnapshot(host, device)
 	if err != nil || !remote {
 		return HubOnly(allocation), err
 	}
-	data, err := json.Marshal([]string{c.Workspace, c.PersonID, c.WorkKind, c.WorkIdentity})
-	if err != nil {
-		return nil, err
-	}
-	sum := sha256.Sum256(data)
-	key := hex.EncodeToString(sum[:])
-	repository := key
+	data := []byte(c.RunID)
+	repository, subject := "", ""
 	for _, kind := range []string{"tickets", "pulls"} {
 		if repo, _, ok := app.ItemOf(c.WorkIdentity, kind); ok {
+			data, err = json.Marshal([]string{c.Workspace, c.PersonID, c.WorkKind, c.WorkIdentity})
+			if err != nil {
+				return nil, err
+			}
+			subject = c.WorkIdentity
 			repository = c.Workspace + ":" + c.PersonID + ":" + repo
 			break
 		}
 	}
-	return WithCheckout(c.RunID, Checkout{Key: key, Repository: repository, Subject: c.WorkIdentity, Snapshot: snapshot}, allocation), nil
+	sum := sha256.Sum256(data)
+	key := hex.EncodeToString(sum[:])
+	return WithCheckout(c.RunID, Checkout{Key: key, Repository: repository, Subject: subject, Snapshot: snapshot}, allocation), nil
 }
 
-// remoteSnapshot is the snapshot a runner on another machine boots for c:
-// none for a run that only reads, works in a client's copy, does other
-// work than a ticket's or pull request's, or may read the Hub machine's
-// files.
-func remoteSnapshot(host environment.Host, c environment.Command, device *environment.Device) (Snapshot, bool, error) {
-	if c.Access.ReadOnly || c.ClientCopy || !remoteWork[c.WorkKind] {
-		return Snapshot{}, false, nil
-	}
-	registered, err := workspace.Registered(host.Data)
-	if err != nil {
-		return Snapshot{}, false, err
-	}
-	access, err := environment.Resolve(environment.Exposure{Workspace: c.Workspace, Home: host.Home, Registered: registered})
-	if err != nil {
-		return Snapshot{}, false, err
-	}
-	if len(access.Grants) > 0 {
-		return Snapshot{}, false, nil
-	}
+// remoteSnapshot is the snapshot a runner needs for this run.
+func remoteSnapshot(host environment.Host, device *environment.Device) (Snapshot, bool, error) {
 	if device.Image != nil {
 		recipe, err := environment.LoadRecipe(filepath.Join(host.Package, "templates"))
 		if err != nil {

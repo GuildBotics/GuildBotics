@@ -17,7 +17,6 @@ import (
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/setup"
-	"guildbotics/go/internal/workspace"
 )
 
 const decisionKey = "TYPESAFE_API_KEY"
@@ -82,14 +81,7 @@ func (a *API) readIntelligence(w http.ResponseWriter, r *http.Request) {
 	}
 	value, err := service.Read(person)
 	if err == nil {
-		var shared environment.SharedGrants
-		var local environment.LocalGrants
-		shared, local, err = a.intelligenceGrants(root, nil, nil, language(r))
-		if err == nil {
-			value["filesystem_grants"] = map[string]any{"documents": emptySlice(shared.Documents)}
-			value["local_grants"] = map[string]any{"paths": emptySlice(local.Paths), "deny": emptySlice(local.Deny)}
-			value["agent_environment"], err = a.readDeclaration(root, service.Templates, language(r))
-		}
+		value["agent_environment"], err = a.readDeclaration(root, service.Templates, language(r))
 	}
 	if err != nil {
 		a.intelligenceError(w, r, err)
@@ -133,30 +125,8 @@ func (a *API) saveIntelligence(w http.ResponseWriter, r *http.Request) {
 	}
 	files, revisions, err := service.Save(req.IntelligenceUpdate, req.Expected, func(update *setup.IntelligenceUpdate) error {
 		if update.Person != nil && !update.Inherit {
-			if _, _, err := a.intelligenceGrants(root, nil, nil, lang); err != nil {
-				return err
-			}
 			_, err := a.readDeclaration(root, service.Templates, lang)
 			return err
-		}
-		if update.Person != nil || update.SharedGrants == nil && update.LocalGrants == nil {
-			return nil
-		}
-		shared, local, err := a.intelligenceGrants(root, update.SharedGrants, update.LocalGrants, lang)
-		if err != nil {
-			return err
-		}
-		resolved, err := a.resolveIntelligenceGrants(root, shared, local)
-		if err != nil {
-			return grantError(environment.Spoken(err, lang))
-		}
-		for _, row := range resolved.View.Paths {
-			if !row.Present {
-				return grantError(base.T(lang, "intelligences.agent_environment.grants.local_path_missing", "path", row.Grant))
-			}
-		}
-		if update.LocalGrants != nil {
-			update.LocalGrants = normalizedLocal(resolved.View, a.intelligenceHome())
 		}
 		return nil
 	})
@@ -170,17 +140,6 @@ func (a *API) saveIntelligence(w http.ResponseWriter, r *http.Request) {
 func (a *API) validateIntelligenceInput(update *setup.IntelligenceUpdate, lang string) error {
 	if update.Person != nil && !config.ValidPersonID(*update.Person) {
 		return errors.New("invalid person_id")
-	}
-	var shared environment.SharedGrants
-	var local environment.LocalGrants
-	if err := readGrant(nil, update.SharedGrants, &shared); err != nil {
-		return err
-	}
-	if err := readGrant(nil, update.LocalGrants, &local); err != nil {
-		return err
-	}
-	if err := environment.ValidateNames(shared, local, a.intelligenceHome()); err != nil {
-		return grantError(environment.Spoken(err, lang))
 	}
 	if update.Environment != nil {
 		var err error
@@ -245,57 +204,6 @@ func (a *API) decisionCredential(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, map[string]string{"state": "unverified"})
 }
 
-func grantError(text string) error {
-	return &setup.InvalidIntelligence{Code: "invalid_filesystem_grants", Detail: text}
-}
-
-func (a *API) intelligenceGrants(root string, proposedShared, proposedLocal map[string]any, lang string) (environment.SharedGrants, environment.LocalGrants, error) {
-	var shared environment.SharedGrants
-	var local environment.LocalGrants
-	for _, item := range []struct {
-		name     string
-		override map[string]any
-		dest     any
-	}{
-		{"config/" + setup.FilesystemGrants, proposedShared, &shared},
-		{"local/" + setup.LocalGrants, proposedLocal, &local},
-	} {
-		path := filepath.Join(root, ".guildbotics", filepath.FromSlash(item.name))
-		err := readGrant(&path, item.override, item.dest)
-		if err == nil {
-			switch dest := item.dest.(type) {
-			case *environment.SharedGrants:
-				err = environment.ValidateNames(*dest, environment.LocalGrants{}, a.intelligenceHome())
-			case *environment.LocalGrants:
-				err = environment.ValidateNames(environment.SharedGrants{}, *dest, a.intelligenceHome())
-			}
-		}
-		if err != nil {
-			part := strings.TrimPrefix(item.name, "config/")
-			return shared, local, grantError(part + ": " + environment.Spoken(err, lang))
-		}
-	}
-	return shared, local, nil
-}
-
-func readGrant(path *string, override map[string]any, dest any) error {
-	if override == nil && path != nil {
-		var err error
-		override, err = yamlMapping(*path)
-		if err != nil {
-			return err
-		}
-	}
-	if override == nil {
-		return nil
-	}
-	body, err := base.EncodeJSON(override)
-	if err != nil {
-		return err
-	}
-	return base.DecodeJSON(body, dest, json.RejectUnknownMembers(true))
-}
-
 func yamlMapping(path string) (map[string]any, error) {
 	text, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -307,104 +215,6 @@ func yamlMapping(path string) (map[string]any, error) {
 	value, err := config.ParseYAML(string(text))
 	object, _ := value.(map[string]any)
 	return object, err
-}
-
-func (a *API) resolveIntelligenceGrants(root string, shared environment.SharedGrants, local environment.LocalGrants) (*environment.Resolved, error) {
-	registered, err := workspace.Registered(a.data)
-	if err != nil {
-		return nil, err
-	}
-	return environment.ResolveValues(environment.Exposure{Workspace: root, Home: a.intelligenceHome(), Registered: registered}, shared, local, nil)
-}
-
-func normalizedLocal(view environment.GrantsView, home string) map[string]any {
-	spell := func(path string) string {
-		if relative, err := filepath.Rel(home, path); err == nil && relative != "." && filepath.IsLocal(relative) {
-			return relative
-		}
-		return path
-	}
-	paths, denied := []environment.Grant{}, []string{}
-	for _, row := range view.Paths {
-		paths = append(paths, environment.Grant{Path: spell(row.Path), Access: row.Access})
-	}
-	for _, row := range view.Denied {
-		if !row.Builtin {
-			denied = append(denied, spell(row.Path))
-		}
-	}
-	return map[string]any{"paths": paths, "deny": denied}
-}
-
-func (a *API) evaluateGrant(w http.ResponseWriter, r *http.Request) {
-	query := r.URL.Query()
-	scope, target := query.Get("scope"), query.Get("path")
-	if !query.Has("path") || !slices.Contains([]string{"document", "local", "deny"}, scope) {
-		fail(w, r, http.StatusUnprocessableEntity, "validation_error", nil)
-		return
-	}
-	access := query.Get("access")
-	if !query.Has("access") {
-		access = "read"
-	}
-	var proposedShared environment.SharedGrants
-	var proposedLocal environment.LocalGrants
-	var grant environment.Grant
-	grant.Path = target
-	var err error
-	if scope == "deny" {
-		access = ""
-		proposedLocal.Deny = []string{target}
-	} else if err = grant.Access.UnmarshalText([]byte(access)); err == nil {
-		if scope == "document" {
-			proposedShared.Documents = []environment.Grant{grant}
-		} else {
-			proposedLocal.Paths = []environment.Grant{grant}
-		}
-	}
-	lang := language(r)
-	answer := map[string]any{"scope": scope, "path": target, "access": access, "valid": false, "present": false, "reason": ""}
-	if err == nil {
-		err = environment.ValidateNames(proposedShared, proposedLocal, a.intelligenceHome())
-	}
-	if err == nil {
-		root := a.Selected().Workspace
-		if root == "" {
-			fail(w, r, http.StatusConflict, "workspace_not_configured", nil)
-			return
-		}
-		err = a.previewGrant(root, lang, proposedShared, proposedLocal, scope, answer)
-	}
-	if err != nil {
-		answer["reason"] = environment.Spoken(err, lang)
-	}
-	reply(w, http.StatusOK, answer)
-}
-
-func (a *API) previewGrant(root, lang string, proposedShared environment.SharedGrants, proposedLocal environment.LocalGrants, scope string, answer map[string]any) error {
-	shared, local, err := a.intelligenceGrants(root, nil, nil, lang)
-	if err != nil {
-		return err
-	}
-	shared.Documents = append(shared.Documents, proposedShared.Documents...)
-	local.Paths, local.Deny = append(local.Paths, proposedLocal.Paths...), append(local.Deny, proposedLocal.Deny...)
-	resolved, err := a.resolveIntelligenceGrants(root, shared, local)
-	if err != nil {
-		return err
-	}
-	present := true
-	switch scope {
-	case "local":
-		row := resolved.View.Paths[len(resolved.View.Paths)-1]
-		if !row.Present {
-			return grantError(base.T(lang, "intelligences.agent_environment.grants.local_path_missing", "path", row.Grant))
-		}
-		answer["path"] = row.Grant
-	case "document":
-		present = resolved.View.Documents[len(resolved.View.Documents)-1].Present
-	}
-	answer["valid"], answer["present"] = true, present
-	return nil
 }
 
 func (a *API) readDeclaration(root, templates, lang string) (map[string]any, error) {
@@ -439,7 +249,11 @@ func declaration(data map[string]any, lang string) (map[string]any, error) {
 		if !ok {
 			return fail("declaration.invalid_field")
 		}
-		if err := readGrant(nil, fields, &network); err != nil {
+		body, err := base.EncodeJSON(fields)
+		if err == nil {
+			err = base.DecodeJSON(body, &network, json.RejectUnknownMembers(true))
+		}
+		if err != nil {
 			return fail("declaration.invalid", "error", err.Error())
 		}
 	}

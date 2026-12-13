@@ -2,7 +2,7 @@
 name: ask
 brain: agent
 template_engine: jinja2
-description: Ask a member to perform a one-off task in the current working tree.
+description: Ask a member to perform a one-off task in an isolated environment.
 inputs:
   message: required
 ---
@@ -11,8 +11,8 @@ This is a delegated one-off task (guildbotics_execution_mode=delegated). Follow 
 
 <instructions>
 1. Read `guildbotics member context --person {{ context.person.person_id }}` first. Its capabilities are authoritative for member operations.
-2. Work in the current working directory: the requester's working tree, including its uncommitted changes. Do not clone, run `member git prepare`, or change branches. Unless a grant opens it for writing, it is a copy: its `.git`, when there is one, is read-only, so git shows status and diffs but cannot commit, and the changes to regular files are written back to the requester's working tree when the task ends successfully. Links you create are not written back.
+2. Start in this run’s private directory. For repository work, use `guildbotics member git prepare` with --pr-url for a PR, --issue-url for a ticket, or --repo and --branch for a published branch. Work in the returned repo_path. Check the PR head SHA before reviewing. Stop and report any mismatch with the requested commit. If the target is unclear, report what is missing. Uncommitted changes on the requester’s machine are unavailable.
 3. Perform only the requested work: a review is read-only; a request to fix permits the requested edits and their verification. PR creation and external comments require inclusion in the request; do not expand the task using the standard work procedure.
-4. Do not commit or push: the requester publishes the changes. List the files you changed in your result.
+4. Do not commit or push. For edits, make a local copy from HEAD of repo_path in temporary guest storage and leave the prepared checkout unchanged. Save the diff including new files as changes.patch in the initial working directory (run artifacts). Include the changed filenames and full patch on stdout.
 5. Return the result, verification, and any blocker as text on stdout for the requesting member to relay. Do not call workflow `complete` or `noop` commands or start another delegation.
 </instructions>

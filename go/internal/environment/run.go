@@ -15,15 +15,13 @@ type Host struct {
 	// Data is the machine's data directory; the files a command's microVM
 	// is given are made under its run directory.
 	Data string
-	// Home is the person's home directory on the host, which grants are
-	// relative to. The microVM's home is GuestHome.
+	// Home is the host user home. The guest uses GuestHome.
 	Home string
 	// Package is the Python package the microVM runs, at CodeRoot.
 	Package string
 	// IdentityRoot is the root of the members' identities.
 	IdentityRoot string
-	// Registered are the device's registered workspaces, whose state no
-	// grant reaches.
+	// Registered lists workspaces whose state must stay private.
 	Registered []string
 	// Inherited is the entry's environment, which the workspace's debug
 	// settings fall back to; nil for none.
@@ -43,15 +41,10 @@ type Host struct {
 type Command struct {
 	Workspace string
 	// Config is the configuration the run reads, once: its file is in it.
-	Config *Configuration
-	// ClientCopy is a working directory a client sends a copy of, and
-	// RemoteCopy one whose guest names are the client's own.
-	ClientCopy, RemoteCopy bool
-	Upload                 *WorktreeUpload
-	Returned               *WorktreeReturned
-	WantsResult            bool
-	Invocation             *wire.CommandRequestJsonInvocation
-	Name                   string
+	Config      *Configuration
+	WantsResult bool
+	Invocation  *wire.CommandRequestJsonInvocation
+	Name        string
 	// Path is the command's file.
 	Path         string
 	Args         []string
@@ -83,6 +76,7 @@ type Session struct {
 	// Resolved is what the host resolved for the guest.
 	Resolved wire.ResolvedGuestJson
 	Mounts   []vm.Mount
+	Inputs   []vm.Mount
 	Env      map[string]string
 	Ports    []uint16
 	// Prepared receives the final mount policy before the guest starts.
@@ -100,19 +94,13 @@ type Window struct {
 
 // Entry is the guest entry to run: the microVM it runs in, and the process.
 type Entry struct {
-	Boot    vm.Boot
-	Process vm.Process
-	Stop    vm.Stop
-	// Links are made in the microVM's home before the entry runs.
-	Links []Link
-	// Worktree is the working directory copied in, nil for none.
-	Worktree *WorktreeCopy
+	ReadOnly bool
+	Boot     vm.Boot
+	Process  vm.Process
+	Stop     vm.Stop
 	// Processes are the host's processes the microVM runs while the entry
 	// runs and its reply settles, nil for none.
 	Processes *GuestProcesses
-	// BeginWriteBack says whether the worktree may still be returned:
-	// false once the run was cancelled. Nil always returns it.
-	BeginWriteBack func() bool
 	// Settle takes the reply before the microVM stops; nil answers it.
 	Settle Settle
 	// Lent is what the host session lends the microVM, which a guest on
@@ -144,17 +132,14 @@ type MicroVM struct {
 	// cannot run here.
 	Runtime     *vm.Runtime
 	Unavailable error
-	// Git lists the host's worktree for a copy.
-	Git base.IsolatedGit
-	Log *slog.Logger
+	Log         *slog.Logger
 }
 
 // Run runs command c of host in a microVM of its own with session s, which
-// is gone when this returns, and says how the command ended. A
-// cancellation, when given, decides against the worktree's write-back. A
+// is gone when this returns. A
 // command refused by the device's preflight does not start; warn, when
 // given, is told what it runs on that the workspace does not declare.
-func Run(ctx context.Context, guest Guest, host Host, c Command, s Session, warn func(error), cancellation *RunCancellation) (wire.CommandReplyJson, error) {
+func Run(ctx context.Context, guest Guest, host Host, c Command, s Session, warn func(error)) (wire.CommandReplyJson, error) {
 	device := ReadDevice(ctx, host, c.Workspace, guest.Machine())
 	if device.Refusal != nil {
 		return wire.CommandReplyJson{}, device.Refusal
@@ -176,18 +161,14 @@ func Run(ctx context.Context, guest Guest, host Host, c Command, s Session, warn
 		return wire.CommandReplyJson{}, err
 	}
 	return guest.Run(ctx, Entry{
+		ReadOnly: c.Access.ReadOnly,
 		Boot: vm.Boot{
 			Snapshot: device.Snapshot, MemoryMiB: resources.MemoryMiB, CPUs: resources.CPUs,
 			Mounts: l.Shape.Mounts, Network: l.Network,
 		},
 		Process:   vm.Process{Argv: EntryArgv, Cwd: l.Shape.Cwd, Env: l.Shape.Env, Stdin: stdin},
 		Stop:      c.Stop,
-		Links:     l.Shape.Links,
-		Worktree:  l.Shape.Copy,
 		Processes: s.Processes,
-		BeginWriteBack: func() bool {
-			return cancellation == nil || cancellation.Finish()
-		},
 		// The microVM goes on running the member window's processes until
 		// the writes it accepted before the entry ended have settled.
 		Settle:     s.Settle,

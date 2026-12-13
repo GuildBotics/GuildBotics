@@ -651,6 +651,8 @@ func (w *Worker) execute(ctx context.Context, plan memberrun.Plan, archive []byt
 				sessionDirs[uint64(index)] = capture
 			}
 			path = capture
+		case memberrun.SourcePrivate:
+			// The guest's empty working directory has no host source.
 		case memberrun.SourceReadOnly:
 			path, readonly = src, true
 		case memberrun.SourceStandIn:

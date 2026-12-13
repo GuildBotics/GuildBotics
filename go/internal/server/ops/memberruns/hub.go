@@ -656,6 +656,11 @@ func (h *Hub) keep(name string) []string {
 			keep = append(keep, place.Slot)
 		}
 	}
+	for _, run := range h.active {
+		if lease := run.place.lease; lease != nil && lease.Runner() == name && run.work.checkout.Subject == "" {
+			keep = append(keep, lease.Slot())
+		}
+	}
 	return keep
 }
 
@@ -675,8 +680,10 @@ func (h *Hub) assign(runner string, hub *ci.Machine, capacity *branvil.MemberRun
 		if reused != "" {
 			delete(h.locations, reused)
 		}
-		h.locations[checkout.Key] = next
-		h.save()
+		if checkout.Subject != "" {
+			h.locations[checkout.Key] = next
+			h.save()
+		}
 	}
 	w.reply <- Admission{Placement: place}
 	h.active[w.work.id] = activeRun{w.work, place}
@@ -697,7 +704,7 @@ func (h *Hub) placeCheckout(id string, checkout Checkout, runner, snapshot strin
 	reusedKey, reusedSlot := "", ""
 	for _, key := range slices.Sorted(maps.Keys(h.locations)) {
 		place := h.locations[key]
-		if place.Closed && !place.running && place.Runner == runner && place.Repository == checkout.Repository {
+		if checkout.Subject != "" && place.Closed && !place.running && place.Runner == runner && place.Repository == checkout.Repository {
 			reusedKey, reusedSlot = key, place.Slot
 			break
 		}

@@ -1,6 +1,6 @@
 ---
 name: desktop-e2e
-description: Use when running or updating the desktop Playwright E2E specs (desktop/e2e), locally or in a member's isolated environment, and before pushing a PR that changes what users see or do on a screen.
+description: Use when running or updating the desktop Playwright E2E specs (desktop/e2e), locally or in a member's isolated environment, and before opening a PR that changes what users see or do on a screen.
 ---
 
 ## What the stack can and cannot verify
@@ -8,11 +8,11 @@ description: Use when running or updating the desktop Playwright E2E specs (desk
 - Each stack is a real `browser-test-server` on a temp workspace and HOME. The harness (`desktop/e2e/start-stack.mjs`) blocks the microVM runtime and stubs the AI CLI tools, so a real agent turn or command run is refused by design; specs assert that refusal. Do not loosen the harness to make one pass.
 - A preflight failure ("E2E infrastructure failure") means Chromium cannot start on this machine, not a product bug. Report it as an infrastructure failure.
 
-## Before pushing a PR that changes a screen
+## Before opening a PR that changes a screen
 
 - Run only the related specs, by name: `npm run e2e -- members.spec.ts navigation.spec.ts`. Without names Playwright runs all of them; do that only on explicit request or approval (AGENTS.md).
 - Run them in a member's isolated environment. If you already work there, run the command directly from `desktop/` after `npm ci` at the repo root. The image already provides Chromium (`docker/agent-environment/Dockerfile`), so skip `npm run e2e:install`. The first run fetches npm and Go dependencies and builds into the repo's `target/`.
-- If this machine cannot run `browser-test-server` or Chromium (for example a Windows client), delegate. Write a request file naming the specs, the screens to capture, where to put the images, the secrets to mask and the result to report, then pipe it in: `guildbotics run ask --person <member> --cwd <repo> < request.txt`. The copy includes uncommitted changes.
+- If this machine cannot run `browser-test-server` or Chromium (for example a Windows client), delegate. Write a request file naming the specs, the screens to capture, where to put the images, the secrets to mask and the result to report, then pipe it in: `guildbotics run ask --person <member> < request.txt`. Before opening the PR, push the branch and include the repository, branch and expected commit SHA. For an existing PR, include its URL and expected head SHA. Uncommitted changes are unavailable.
 - On a machine that can run it, install Go as specified in `go.mod` and a C compiler, run `npm run e2e:install` once, then run the same command.
 - In the PR, record the specs you ran and their results, plus any spec you could not run and why.
 
