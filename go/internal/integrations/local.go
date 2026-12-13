@@ -52,19 +52,37 @@ const localChannelBytes = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0
 // parseLocalRecord is a line of a channel, a message or a reaction to one,
 // when it names a message ID and, unless it is a reaction, a valid time;
 // any other line is skipped alone.
-func parseLocalRecord(line []byte) (map[string]any, bool) {
+func parseLocalRecord(line []byte) (map[string]any, error) {
 	value, err := base.ParseJSON(line)
+	if err != nil {
+		return nil, err
+	}
 	record, _ := value.(map[string]any)
-	if _, named := record["message_id"].(string); err != nil || !named {
-		return nil, false
+	if _, named := record["message_id"].(string); !named {
+		return nil, errors.New("invalid chat message or reaction: expected a string message_id")
 	}
 	if !isReaction(record) {
 		occurredAt, _ := record["occurred_at"].(string)
 		if _, err := base.ParseRFC3339(occurredAt); err != nil {
-			return nil, false
+			return nil, errors.New("invalid chat message: expected an RFC3339 occurred_at")
 		}
 	}
-	return record, true
+	return record, nil
+}
+
+// CheckLocalChat reads every saved message and reaction with the channel reader.
+func CheckLocalChat(data []byte) error {
+	lineNumber := 0
+	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
+		lineNumber++
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		if _, err := parseLocalRecord(line); err != nil {
+			return base.LineDecodeError(lineNumber, err)
+		}
+	}
+	return nil
 }
 
 func isReaction(record map[string]any) bool {
@@ -136,8 +154,8 @@ func (l *localChat) messages(c string) ([]localMessage, error) {
 	}
 	found := map[string]*localMessage{}
 	for line := range bytes.SplitSeq(data, []byte("\n")) {
-		record, ok := parseLocalRecord(line)
-		if !ok {
+		record, err := parseLocalRecord(line)
+		if err != nil {
 			continue
 		}
 		id := text(record, "message_id")
@@ -465,7 +483,7 @@ func (l *localListener) poll(worker *localWorker, offsets map[string]int) {
 			if last := bytes.LastIndexByte(data[offset:], '\n'); last >= 0 {
 				channel := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 				for line := range bytes.SplitSeq(data[offset:offset+last], []byte("\n")) {
-					if record, ok := parseLocalRecord(line); ok && !isReaction(record) {
+					if record, err := parseLocalRecord(line); err == nil && !isReaction(record) {
 						arrived = append(arrived, localEvent(record, channel))
 					}
 				}

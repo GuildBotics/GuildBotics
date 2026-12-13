@@ -10,3 +10,7 @@ ja:
   number_range: "JSON の数値が範囲外です"
   yaml: "設定の YAML が不正です"
   yaml_line: "YAML の %{line} 行目が不正です"
+  yaml_shape: "YAML が必要な項目または型と一致しません"
+  yaml_shape_line: "YAML の %{line} 行目が必要な項目または型と一致しません"
+  invalid_utf8: "UTF-8 のバイト列が不正です"
+  record_line: "%{line} 行目: %{reason}"

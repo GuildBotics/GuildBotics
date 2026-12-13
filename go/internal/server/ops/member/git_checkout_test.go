@@ -31,7 +31,8 @@ func TestGitReportsTheUnreadableCheckoutRecord(t *testing.T) {
 	e := newGitEntry(t)
 	clone := e.prepare("one", "ticket/1")
 	path := filepath.Join(e.s.Workspace, ".guildbotics/local/member_git/alex/checkouts", filepath.Base(clone)+".json")
-	memberFile(t, path, `{"repository":"acme/demo","owner":"fixture","branch":"ticket/1","removed":false}`)
+	version := strconv.FormatUint(base.LocalRecordSchemaVersion, 10)
+	memberFile(t, path, `{"schema_version":`+version+`,"repository":"acme/demo","owner":"fixture","branch":"ticket/1","removed":false}`)
 	for _, reply := range []host.MemberResult{
 		e.prepareFor(manual("one"), gitRepo, "ticket/1"),
 		e.commit("one", clone, "fixture"),

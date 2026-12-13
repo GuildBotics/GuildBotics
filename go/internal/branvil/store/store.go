@@ -54,6 +54,39 @@ func (r *Reader) bucket(table Table) (*bbolt.Bucket, error) {
 	return b, nil
 }
 
+// CheckRows visits the key and value of every row, retaining neither.
+func (r *Reader) CheckRows(table Table, check func(key, value []byte) error) error {
+	b, err := r.bucket(table)
+	if err != nil {
+		return err
+	}
+	return b.ForEach(func(key, value []byte) error {
+		if value == nil {
+			return fmt.Errorf("%s key %x: unexpected nested bucket", table, key)
+		}
+		if err := check(key, value); err != nil {
+			return fmt.Errorf("%s key %x: %s", table, key, base.DecodeReason("", err))
+		}
+		return nil
+	})
+}
+
+// CheckMetadata reads the two metadata records with their respective types.
+func (r *Reader) CheckMetadata() error {
+	return r.CheckRows(Meta, func(key, value []byte) error {
+		switch {
+		case bytes.Equal(key, versionKey()):
+			var version uint64
+			return Decode(value, &version)
+		case bytes.Equal(key, uncheckedKey()):
+			var unchecked bool
+			return Decode(value, &unchecked)
+		default:
+			return errors.New("unknown metadata record")
+		}
+	})
+}
+
 // GetRaw is the value under key, or nil when there is none.
 func (r *Reader) GetRaw(table Table, key []byte) ([]byte, error) {
 	b, err := r.bucket(table)
@@ -240,6 +273,16 @@ type Store struct {
 // Open opens (or creates) the database at path, creates the missing tables,
 // and checks the schema version.
 func Open(path string, readConcurrency int) (*Store, error) {
+	return open(path, readConcurrency, true)
+}
+
+// OpenExisting opens a store for offline validation without repairing its
+// metadata or creating any missing tables before the checks can see them.
+func OpenExisting(path string, readConcurrency int) (*Store, error) {
+	return open(path, readConcurrency, false)
+}
+
+func open(path string, readConcurrency int, create bool) (*Store, error) {
 	db, err := bbolt.Open(path, 0o600, &bbolt.Options{Timeout: openTimeout})
 	if errors.Is(err, bolterrors.ErrTimeout) {
 		return nil, fmt.Errorf("%s is already open by another GuildBotics process (stop the server first)", path)
@@ -247,10 +290,12 @@ func Open(path string, readConcurrency int) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot open %s: %w", path, err)
 	}
-	err = db.Update(func(tx *bbolt.Tx) error {
-		for _, table := range append(PrimaryTables[:len(PrimaryTables):len(PrimaryTables)], IndexTables...) {
-			if _, err := tx.CreateBucketIfNotExists([]byte(table)); err != nil {
-				return err
+	verify := func(tx *bbolt.Tx) error {
+		if create {
+			for _, table := range append(PrimaryTables[:len(PrimaryTables):len(PrimaryTables)], IndexTables...) {
+				if _, err := tx.CreateBucketIfNotExists([]byte(table)); err != nil {
+					return err
+				}
 			}
 		}
 		w := &Writer{Reader{tx}}
@@ -258,15 +303,22 @@ func Open(path string, readConcurrency int) (*Store, error) {
 		found, err := w.Get(Meta, versionKey(), &version)
 		switch {
 		case err != nil:
-			return err
-		case !found:
+			return fmt.Errorf("%s key %x: %s", Meta, versionKey(), base.DecodeReason("", err))
+		case !found && create:
 			return w.Put(Meta, versionKey(), uint64(SchemaVersion))
+		case !found:
+			return fmt.Errorf("%s key %x: schema version is missing", Meta, versionKey())
 		case version != SchemaVersion:
 			return fmt.Errorf("%s has schema version %d; this build reads only version %d (start from a new data directory)",
 				path, version, SchemaVersion)
 		}
 		return nil
-	})
+	}
+	if create {
+		err = db.Update(verify)
+	} else {
+		err = db.View(verify)
+	}
 	if err != nil {
 		_ = db.Close()
 		return nil, err

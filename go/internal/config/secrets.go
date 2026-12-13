@@ -160,7 +160,8 @@ func ReadSecretIndex(config string) ([]string, error) {
 		return []string{}, err
 	}
 	if !utf8.Valid(raw) {
-		return nil, errors.New("secret index unreadable")
+		reason := errors.New(base.T("", "runtime.decode.invalid_utf8"))
+		return nil, base.RecordDecodeError("", path, reason)
 	}
 	value, err := ParseYAML(string(raw))
 	if err != nil {
@@ -256,20 +257,9 @@ func (s *SecretStore) load() (string, map[string]string, error) {
 		return "", nil, err
 	}
 	defer clear(key)
-	var record sealed
-	if err := base.DecodeJSON(raw, &record, json.RejectUnknownMembers(true)); err != nil {
-		return "", nil, base.RecordDecodeError("", path, err)
-	}
-	if record.Version != 1 {
-		return "", nil, errors.New("encrypted secret version unsupported")
-	}
-	nonce, err := b64.DecodeString(record.Nonce)
-	if err != nil || len(nonce) != 12 {
-		return "", nil, errors.New("encrypted secret nonce malformed")
-	}
-	ciphertext, err := b64.DecodeString(record.Ciphertext)
+	nonce, ciphertext, err := decodeSealed(raw)
 	if err != nil {
-		return "", nil, errors.New("encrypted secret ciphertext malformed")
+		return "", nil, base.RecordDecodeError("", path, err)
 	}
 	plain, err := gcm(key).Open(nil, nonce, ciphertext, secretsAAD(id))
 	if err != nil {
@@ -287,6 +277,32 @@ func (s *SecretStore) load() (string, map[string]string, error) {
 		return "", nil, errors.New("secret index and encrypted file disagree")
 	}
 	return id, values, nil
+}
+
+// CheckSealedSecrets checks the version and encoding of the on-disk envelope.
+// A portable backup has no device key for authenticating its ciphertext.
+func CheckSealedSecrets(raw []byte) error {
+	_, _, err := decodeSealed(raw)
+	return err
+}
+
+func decodeSealed(raw []byte) (nonce, ciphertext []byte, err error) {
+	var record sealed
+	if err := base.DecodeJSON(raw, &record, json.RejectUnknownMembers(true)); err != nil {
+		return nil, nil, err
+	}
+	if record.Version != 1 {
+		return nil, nil, errors.New("encrypted secret version unsupported")
+	}
+	nonce, err = b64.DecodeString(record.Nonce)
+	if err != nil || len(nonce) != 12 {
+		return nil, nil, errors.New("encrypted secret nonce malformed")
+	}
+	ciphertext, err = b64.DecodeString(record.Ciphertext)
+	if err != nil || len(ciphertext) < 16 {
+		return nil, nil, errors.New("encrypted secret ciphertext malformed")
+	}
+	return nonce, ciphertext, nil
 }
 
 // stringObject is a JSON object of strings.

@@ -28,13 +28,17 @@ func TestHubDataRestoresAnActualRustBackupAndMigratesOnlyCopiedRoots(t *testing.
 	const old = "http://127.0.0.1:7878/acme/demo/-/tickets/7?tab=activity#reply"
 	const updated = "http://127.0.0.1:7878/workspaces/acme/repos/demo/tickets/7?tab=activity#reply"
 	const other = "https://example.test/acme/demo/-/tickets/7"
-	run := `{"work_identity":{"ticket_url":"` + old + `"},"attributes":{"target.url":"` + old +
-		`","other_url":"` + old + `"},"result":{"subject_url":"` + old + `","output":"` + old +
+	run := `{"run_id":"fixture","work_kind":"ticket","execution_mode":"autonomous","member_id":"alex","device_id":"fixture","started_at":"2026-12-01T00:00:00Z",` +
+		`"work_identity":{"ticket_url":"` + old + `"},"attributes":{"target.url":"` + old +
+		`","other_url":"` + old + `","other_output":"` + old + `"},"result":{"subject_type":"ticket","subject_id":"7","status":"done","subject_url":"` + old +
 		`"},"provider_evidence":[{"payload":{"target":{"url":"` + old + `","id":"` + other + `"}}}]}`
 	writeFixture(t, filepath.Join(workspace, result), run, 0o600)
 	writeFixture(t, filepath.Join(identity, ".guildbotics/state/schema.json"), `{"schema_version":999}`, 0o600)
 	writeFixture(t, filepath.Join(archive, "0", ".guildbotics/state/schema.json"), `{"schema_version":4}`, 0o600)
 	writeFixture(t, filepath.Join(archive, "1", result), run, 0o600)
+	checkout := ".guildbotics/local/member_git/fixture/checkouts/preserved.json"
+	legacyCheckout := `{"repository":"fixture/demo","owner":"fixture","branch":"ticket/12"}`
+	writeFixture(t, filepath.Join(archive, "1", checkout), legacyCheckout, 0o600)
 	project := "services:\n  ticket_service: {name: Branvil, workspace: Fixture}\n  code_hosting_service: {name: branvil, workspace: fixture}\n"
 	writeFixture(t, filepath.Join(archive, "1", workspaceProject), project, 0o600)
 	if err := writeBackupManifest(archive, []string{identity, workspace}); err != nil {
@@ -67,7 +71,7 @@ func TestHubDataRestoresAnActualRustBackupAndMigratesOnlyCopiedRoots(t *testing.
 	}
 	runCLI("reindex", "--data-dir", target)
 	for path, want := range map[string]string{filepath.Join(workspace, result): run,
-		filepath.Join(archive, "1", result): run, filepath.Join(identity, ".guildbotics/state/schema.json"): `{"schema_version":999}`} {
+		filepath.Join(archive, "1", result): run, filepath.Join(archive, "1", checkout): legacyCheckout, filepath.Join(identity, ".guildbotics/state/schema.json"): `{"schema_version":999}`} {
 		raw, err := os.ReadFile(path)
 		if err != nil || string(raw) != want {
 			t.Errorf("modified source %s: %q, %v", path, raw, err)
@@ -97,7 +101,8 @@ func TestHubDataChecksEveryRecordAndValidatesAllRootsBeforeUpgrading(t *testing.
 	for _, row := range []struct{ name, sample, failure string }{
 		{"bad.json", `{"schema_version":0}`, "unsupported record schema"},
 		{"bad.yml", "schema_version: 999\n", "unsupported record schema"},
-		{"bad.jsonl", "torn row\n" + `{"schema_version":4}` + "\n" + `{"schema_version":999}` + "\n", "unsupported record schema"},
+		{"bad.jsonl", `{"schema_version":4}` + "\n" + `{"schema_version":999}` + "\n", "line 2: unsupported record schema"},
+		{"torn.jsonl", "{}\ntorn row\n", "line 2:"},
 		{"bad.yaml", "a: [\n", "Invalid YAML"},
 		{"wrong-schema.json", `{"schema_version":[1]}`, "Go uint64"},
 		{"syntax.json", "{@", "Invalid JSON syntax near byte"},
@@ -107,9 +112,8 @@ func TestHubDataChecksEveryRecordAndValidatesAllRootsBeforeUpgrading(t *testing.
 			root := filepath.Join(env.Home, "archive")
 			oldConnection := filepath.Join(root, "0", ".guildbotics/config/connections/branvil.yml")
 			writeFixture(t, oldConnection, "service: branvil\n", 0o600)
-			record := filepath.Join(root, "1", ".guildbotics", "state", row.name)
+			record := filepath.Join(root, "1", ".guildbotics", "config", row.name)
 			writeFixture(t, record, row.sample, 0o600)
-			writeFixture(t, filepath.Join(root, "1", ".guildbotics", "local", "secrets.enc.json"), "opaque", 0o600)
 			writeFixture(t, filepath.Join(root, "1", ".guildbotics", "local", "run", "ignored.json"), `{"schema_version":999}`, 0o600)
 			if err := writeBackupManifest(root, []string{filepath.Join(env.Home, "identity"), filepath.Join(env.Home, "workspace")}); err != nil {
 				t.Fatal(err)
@@ -236,7 +240,7 @@ func TestHubDataBackupCallsTheRunningHubAndCopiesAllRegisteredRoots(t *testing.T
 	if requested != filepath.Join(archive, backupCodeHost) {
 		t.Fatalf("backup requested at %q", requested)
 	}
-	copies, err := archivedRoots(archive)
+	copies, err := archivedRoots("en", archive)
 	if err != nil || !slices.Equal(copies.Locations, []string{identity, first, second}) {
 		t.Fatalf("copied roots %+v: %v", copies, err)
 	}

@@ -26,11 +26,20 @@ import (
 // YAMLError is why text holds no configuration YAML. Line and Column (both
 // from 1) locate a syntax error; they are 0 when the YAML holds what is no
 // configuration value (a null key, an unknown tag, a non-finite number).
-type YAMLError struct{ Line, Column int }
+type YAMLError struct {
+	Line, Column int
+	shape        bool
+}
 
 func (e *YAMLError) Error() string { return "Invalid configuration YAML" }
 
 func (e *YAMLError) DecodeReason(language string) string {
+	if e.shape {
+		if e.Line == 0 {
+			return base.T(language, "runtime.decode.yaml_shape")
+		}
+		return base.T(language, "runtime.decode.yaml_shape_line", "line", strconv.Itoa(e.Line))
+	}
 	if e.Line == 0 {
 		return base.T(language, "runtime.decode.yaml")
 	}
@@ -463,6 +472,22 @@ var yamlParserProblems = []string{
 	"did not find expected ',' or '}'", "found undefined tag handle",
 	"found duplicate %YAML directive", "found incompatible YAML document",
 	"found duplicate %TAG directive",
+}
+
+// YAMLDecodeError retains safe location information from yaml.v3. Type errors
+// can include input values or unknown keys, so only the first line number is kept.
+func YAMLDecodeError(text string, err error) *YAMLError {
+	if mismatch, ok := errors.AsType[*yaml.TypeError](err); ok {
+		result := &YAMLError{shape: true}
+		if len(mismatch.Errors) != 0 {
+			if rest, ok := strings.CutPrefix(mismatch.Errors[0], "line "); ok {
+				number, _, _ := strings.Cut(rest, ":")
+				result.Line, _ = strconv.Atoi(number)
+			}
+		}
+		return result
+	}
+	return yamlSyntaxError(text, err)
 }
 
 // yamlSyntaxError locates the syntax error yaml.v3 reported: its line (the

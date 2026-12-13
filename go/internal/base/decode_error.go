@@ -14,8 +14,39 @@ const (
 	ResponseDecodeKey = "runtime.decode.response"
 )
 
+type recordDecodeError struct {
+	language, path string
+	cause          error
+}
+
+func (e *recordDecodeError) Error() string {
+	return T(e.language, RecordDecodeKey, "source", e.path, "reason", DecodeReason(e.language, e.cause))
+}
+
 func RecordDecodeError(language, path string, err error) error {
-	return errors.New(T(language, RecordDecodeKey, "source", path, "reason", DecodeReason(language, err)))
+	if prior, ok := errors.AsType[*recordDecodeError](err); ok && prior.path == path {
+		if prior.language == language {
+			return err
+		}
+		err = prior.cause
+	}
+	return &recordDecodeError{language: language, path: path, cause: err}
+}
+
+type lineDecodeError struct {
+	line  int
+	cause error
+}
+
+func (e *lineDecodeError) Error() string { return e.DecodeReason("") }
+
+func (e *lineDecodeError) DecodeReason(language string) string {
+	return T(language, "runtime.decode.record_line", "line", strconv.Itoa(e.line), "reason", DecodeReason(language, e.cause))
+}
+
+// LineDecodeError attaches a record's line while keeping the reason localizable.
+func LineDecodeError(line int, err error) error {
+	return &lineDecodeError{line: line, cause: err}
 }
 
 func ResponseDecodeError(language, source string, err error) error {

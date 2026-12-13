@@ -110,6 +110,10 @@ func TestHostConversationWritesAndRotatesOnlyItsBoundWork(t *testing.T) {
 	if code == 200 || !strings.Contains(message, files[0]) || !strings.Contains(message, "Go map") {
 		t.Fatalf("conversation decode failure: %d %s", code, message)
 	}
+	if _, found, err := ProviderSessionID(root, "mira", "codex", "ticket", "ticket-a"); found || err == nil ||
+		!strings.Contains(err.Error(), files[0]) || !strings.Contains(err.Error(), "Go map") {
+		t.Fatalf("provider session decode failure: found=%t, err=%v", found, err)
+	}
 }
 
 // A command's session admits the conversations of the AI CLI tools its

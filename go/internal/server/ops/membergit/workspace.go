@@ -26,16 +26,6 @@ const runnerCheckouts = "runner-checkouts"
 // holds.
 func RunnerCheckoutKey(runner, slot string) string { return Digest(runner, slot) }
 
-// checkout is the record of a member's clone: what it was prepared for.
-type checkout struct {
-	Repository string     `json:"repository"`
-	Owner      string     `json:"owner"`
-	Target     *[2]string `json:"target"`
-	Branch     string     `json:"branch"`
-	Discarded  bool       `json:"discarded"`
-	Removed    bool       `json:"removed"`
-}
-
 // Commit is the receipt of a commit.
 type Commit struct {
 	RepoPath   string  `json:"repo_path"`
@@ -137,6 +127,7 @@ func (w *Workspace) recordPath(slot string) string {
 }
 
 func (w *Workspace) save(slot string, record checkout) error {
+	record.SchemaVersion = base.LocalRecordSchemaVersion
 	data, err := json.Marshal(record)
 	if err == nil {
 		err = base.AtomicWrite(w.recordPath(slot), data)
@@ -148,8 +139,8 @@ func (w *Workspace) save(slot string, record checkout) error {
 }
 
 func (w *Workspace) readCheckout(path string, data []byte) (checkout, error) {
-	var record checkout
-	if err := base.DecodeJSON(data, &record, json.RejectUnknownMembers(true)); err != nil {
+	record, err := readCheckout(data)
+	if err != nil {
 		return record, capability.Refusal(base.RecordDecodeKey, "source", path, "reason", base.DecodeReason(w.Language, err))
 	}
 	return record, nil

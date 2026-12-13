@@ -10,3 +10,7 @@ en:
   number_range: "JSON number is out of range"
   yaml: "Invalid configuration YAML"
   yaml_line: "Invalid YAML at line %{line}"
+  yaml_shape: "YAML does not match the expected fields or types"
+  yaml_shape_line: "YAML at line %{line} does not match the expected fields or types"
+  invalid_utf8: "Invalid UTF-8"
+  record_line: "line %{line}: %{reason}"

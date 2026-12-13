@@ -19,6 +19,7 @@ func TestMalformedSecretRecordsReportTheirSource(t *testing.T) {
 		file, data, reason string
 	}{
 		{"config/secrets.yml", "keys: [\n", "Invalid YAML"},
+		{"config/secrets.yml", "\xff", "Invalid UTF-8"},
 		{"local/secrets.json", "{", "Unexpected end"},
 		{"local/secrets.enc.json", `{"version":1,"nonce":"fixture-nonce"}`, "missing field `ciphertext`"},
 	} {
