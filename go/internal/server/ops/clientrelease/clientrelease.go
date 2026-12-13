@@ -1,4 +1,4 @@
-// Package clientrelease ports client_release: the clients a Hub publishes
+// Package clientrelease implements the clients a Hub publishes
 // under <data>/clients/<version>/ from CI artifacts, only once verified, and
 // serves to the clients and runners that update themselves to its version.
 package clientrelease

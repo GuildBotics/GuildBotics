@@ -10,8 +10,7 @@ import (
 	"guildbotics/go/internal/branvil/branviltest"
 )
 
-// Retries, the attempts of a job and of a pull request, and archiving
-// (Rust tests/ci.rs).
+// Retries, the attempts of a job and of a pull request, and archiving.
 
 func TestPRRetryRoutesOnlyToSelectedRunnersAndReportsRecovery(t *testing.T) {
 	t.Parallel()

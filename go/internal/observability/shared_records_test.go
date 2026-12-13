@@ -1,7 +1,6 @@
 package observability_test
 
-// The shared records under state/, as both hosts write them
-// (crates/gb-observability/tests/shared_records.rs).
+// The shared records under state/, as both hosts write them.
 
 import (
 	"encoding/json/v2"
@@ -444,7 +443,6 @@ func TestRetriesKeepEvidenceButNeverReopenCompletedOrUnknownResults(t *testing.T
 			retry.Attributes["target.title"] != "***" {
 			t.Fatal(srJSON(t, retry))
 		}
-		// The Rust test names each run by its state's Debug form.
 		for _, c := range []struct {
 			state observability.RunState
 			id    string
@@ -642,7 +640,6 @@ func TestRecordedCompletionsRemainTerminalAndSupplyTheTraceTitle(t *testing.T) {
 		runs := observability.OpenRunStore(root)
 		incoming := srSeed(t, "completed")
 		incoming.StartedAt = "2026-11-03T10:00:00Z"
-		// The Rust test names each run by its completion's Debug form.
 		for _, c := range []struct {
 			completion observability.Completion
 			id         string

@@ -1,13 +1,11 @@
 # The checks of every push and pull request. GitHub Actions runs only what
-# this runner cannot: macOS Clippy and Windows client tests
+# this runner cannot: macOS static checks and Windows client tests
 # (.github/workflows/ci.yml), and Desktop E2E, including Branvil
 # (.github/workflows/desktop-e2e.yml).
 # The runner supplies the image version, CPUs, memory and network access.
 # Commands start in /work, a Git checkout of the commit with its history and
 # tags, as a user that is not root, with CI metadata only; each array entry has
-# its own shell. Keep dependency caches here, rather than relying on HOME, and
-# point CARGO_HOME here too: the image's is not writable to the job, and
-# `uv sync` builds dependencies without a wheel for this Python with Cargo.
+# its own shell. Keep dependency caches here, rather than relying on HOME.
 # PR heads select jobs by paths; default-branch verification runs execute
 # every job. repo-policy and markdown-links always run, as their inputs span the repo.
 # post_merge = true keeps a job, such as the release builds, off PR heads: it
@@ -15,27 +13,6 @@
 # required = true makes a job required of PRs into this branch: the base's file
 # decides, so a PR that drops a required job needs the owner's approval of its head.
 #
-# The Rust jobs check the whole Cargo workspace, its tests in two jobs:
-# rust-test-branvil tests Branvil and loopback-auth; rust-test tests the rest.
-# Branvil builds gb-base and loopback-auth; its job covers those dependencies.
-# Each crate is tested by one of them, and each job's paths include every workspace crate
-# its tested crates build from (tests/test_cargo_workspace.py).
-#
-# The Rust jobs' cache restores `target` built from other commits, which can
-# look newer than the checked-out files: touching the crates first makes them
-# newer than any restored output, so
-# Cargo rebuilds the workspace's crates and reuses only the dependencies.
-# Incremental data would save little of that rebuild and fill the cache
-# (CARGO_INCREMENTAL=0).
-# Every job that builds with Cargo empties the image's RUSTC_WRAPPER: the jobs
-# build without sccache, which only the members' commands use, until ticket
-# #123's measurements decide otherwise.
-# Cargo.lock selects the exact Rust cache generation. On a miss, use the
-# latest published generation of that job. Cargo rebuilds changed dependencies.
-# Cache publication happens after the head is merged into a protected branch.
-# After successful verification, remove workspace artifacts, unused dependency
-# units across all Cargo builds in the job, and crates absent from Cargo.lock.
-
 # Releases are tags Branvil makes on verified commits of main; the Hub's
 # automatic update follows them. At each time below,
 # Branvil releases every commit schema-raise marked as a release point, oldest
@@ -49,17 +26,15 @@ time_zone = "Asia/Tokyo"
 name = "test"
 required = true
 paths = [
-  "guildbotics/**", "tests/**", "scripts/**", ".cargo/**", "wire/**",
+  "guildbotics/**", "tests/**", "scripts/**", "wire/**",
   "records/golden/**", "skills/guildbotics/**", ".agents/skills/**", ".claude/skills/**",
-  "docker/agent-environment/cargo-wrapper.sh",
-  "rust-toolchain.toml",
   "pyproject.toml", "uv.lock", ".python-version", "AGENTS.md", "README.md",
   "LICENSE", "third_party_licenses/**", ".gitattributes", ".gitignore", ".guildbotics-ci.toml",
 ]
 image = "guildbotics/agent-environment:dev"
 commands = ['''
 set -eu
-export UV_CACHE_DIR=/work/.ci/uv UV_LOCKED=1 CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER=
+export UV_CACHE_DIR=/work/.ci/uv UV_LOCKED=1
 uv sync --extra test --extra dev
 uv run --no-sync python scripts/generate-wire-schema.py --check
 uv run --no-sync ruff format --check guildbotics tests
@@ -81,7 +56,7 @@ commands = ['''
 set -eu
 export UV_CACHE_DIR=/work/.ci/uv UV_LOCKED=1
 uv sync --only-group repo-policy
-uv run --no-sync python -m pytest --noconftest -m repo_policy tests/test_retired_names.py tests/test_cargo_workspace.py tests/test_npm_workspace.py tests/guildbotics/test_layer_boundaries.py tests/guildbotics/test_no_compat_code.py tests/scripts/test_check_schema_raise.py::test_repository_itself tests/scripts/test_go_port_table.py tests/test_go_module.py
+uv run --no-sync python -m pytest --noconftest -m repo_policy tests/test_retired_names.py tests/test_npm_workspace.py tests/guildbotics/test_layer_boundaries.py tests/guildbotics/test_no_compat_code.py tests/scripts/test_check_schema_raise.py::test_repository_itself tests/test_go_module.py
 ''']
 timeout_secs = 300
 cache = { paths = [".ci/uv"], key_files = ["uv.lock"] }
@@ -100,13 +75,13 @@ timeout_secs = 300
 name = "markdown-links"
 required = true
 image = "guildbotics/agent-environment:dev"
-commands = ["lychee --no-progress --scheme file --include-fragments --extensions md './*.md' desktop skills crates"]
+commands = ["lychee --no-progress --scheme file --include-fragments --extensions md './*.md' desktop skills .agents/skills"]
 timeout_secs = 300
 
 [[jobs]]
 name = "desktop-quality"
 required = true
-paths = ["desktop/**", "guildbotics/templates/locales/app_api/ticket_timeline.json", "guildbotics/templates/locales/integrations/branvil/ci.json", "crates/branvil/tests/fixtures/**", "package.json", "package-lock.json", ".prettierrc.json", "jscpd.config.json"]
+paths = ["desktop/**", "guildbotics/templates/locales/app_api/ticket_timeline.json", "guildbotics/templates/locales/integrations/branvil/ci.json", "go/internal/branvil/testdata/markdown-references.json", "package.json", "package-lock.json", ".prettierrc.json", "jscpd.config.json"]
 image = "guildbotics/agent-environment:dev"
 commands = [
   "npm_config_cache=/work/.ci/npm npm ci",
@@ -116,199 +91,8 @@ timeout_secs = 1800
 cache = { paths = [".ci/npm"], key_files = ["package-lock.json"] }
 artifacts = [{ name = "web-tests", paths = ["desktop/test-results/timing.json"] }]
 
-[[jobs]]
-name = "rust-fmt"
-required = true
-paths = [
-  "crates/*/src/**",
-  "crates/*/tests/**",
-  "crates/*/examples/**",
-  "crates/*/Cargo.toml",
-  "crates/*/build.rs",
-  "Cargo.toml",
-  "Cargo.lock",
-  "rust-toolchain*",
-  ".cargo/**",
-  "clippy.toml",
-  "rustfmt.toml",
-]
-image = "guildbotics/agent-environment:dev"
-commands = ["CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER= cargo fmt --all --check"]
-timeout_secs = 300
-
-[[jobs]]
-name = "rust-clippy"
-required = true
-# Leaves room above the 2.02 GiB restored target for dependency rebuilds.
-# With 1024 MiB of command headroom, it fits the Hub's 6144 MiB VM.
-ram_workspace = { paths = ["target"], max_mib = 3072 }
-paths = [
-  "crates/*/src/**",
-  "crates/*/tests/**",
-  "crates/*/examples/**",
-  "crates/*/Cargo.toml",
-  "crates/*/build.rs",
-  "Cargo.toml",
-  "Cargo.lock",
-  # gb-server embeds the locale files it says things from.
-  "guildbotics/templates/locales/**",
-  # gb-wire generates its types from the schemas.
-  "wire/schema/**",
-  "rust-toolchain*",
-  ".cargo/**",
-  "clippy.toml",
-  "rustfmt.toml",
-]
-image = "guildbotics/agent-environment:dev"
-commands = ['''
-set -eu
-export CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER= CARGO_INCREMENTAL=0
-find crates -exec touch -c {} +
-python3 .cargo/ci-cache.py run cargo clippy --locked --workspace --all-targets -- -D warnings
-python3 .cargo/ci-cache.py run cargo clippy --locked -p guildbotics --no-default-features --target x86_64-pc-windows-gnu -- -D warnings
-cargo clean --workspace --offline --locked --target x86_64-pc-windows-gnu
-cargo clean --workspace --offline --locked
-python3 .cargo/ci-cache.py prune
-''']
-timeout_secs = 1800
-cache = { paths = [".ci/cargo-home/registry", "target"], key_files = ["Cargo.lock"] }
-
-[[jobs]]
-name = "rust-test"
-required = true
-tmpfs_mib = 2048
-ram_workspace = { paths = ["target"], max_mib = 4608 }
-paths = [
-  ".github/workflows/ci.yml",
-  "crates/*/src/**",
-  "crates/*/tests/**",
-  "crates/*/examples/**",
-  "crates/*/Cargo.toml",
-  "crates/*/build.rs",
-  "Cargo.toml",
-  "Cargo.lock",
-  # gb-server embeds the locale files it says things from.
-  "guildbotics/templates/locales/**",
-  # The records both versions write, which the golden tests read.
-  "records/**",
-  # gb-wire generates its types from the schemas, and the golden tests read
-  # the wire's cases and the bundled commands.
-  "wire/**",
-  "guildbotics/templates/commands/**",
-  # The CLI help test checks that the catalog matches the Rust options.
-  "guildbotics/templates/member/catalog.json",
-  "rust-toolchain*",
-  ".cargo/**",
-  # The nextest settings every run of the tests reads.
-  ".config/nextest.toml",
-  "scripts/ci-measure-tmp.py",
-  "clippy.toml",
-  "rustfmt.toml",
-]
-image = "guildbotics/agent-environment:dev"
-commands = ['''
-set -eu
-python3 scripts/ci-measure-tmp.py target/nextest/ci/tmp-usage.json sh -eu <<'RUST_TEST'
-export CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER= CARGO_INCREMENTAL=0
-# Keep each build's timings report as an artifact outside the cached target,
-# also when a test fails; the job's exit status stays the script's.
-trap 'set +e; mkdir -p .ci/cargo-timings; mv target/cargo-timings/cargo-timing-*.html .ci/cargo-timings/ 2>/dev/null; rm -rf target/cargo-timings' EXIT
-find crates -exec touch -c {} +
-python3 .cargo/ci-cache.py run cargo nextest run --locked --timings --profile ci --workspace --exclude branvil --exclude loopback-auth
-# Make room in the RAM workspace before building the client-only test binaries.
-cargo clean --workspace --offline --locked
-python3 .cargo/ci-cache.py run cargo nextest run --locked --timings -p guildbotics --no-default-features --test main
-cargo clean --workspace --offline --locked
-python3 .cargo/ci-cache.py prune
-RUST_TEST
-''']
-artifacts = [
-  { name = "rust-test-results", paths = ["target/nextest/ci/junit.xml", "target/nextest/ci/tmp-usage.json"], junit = "target/nextest/ci/junit.xml" },
-  { name = "rust-test-timings", paths = [".ci/cargo-timings/"] },
-]
-timeout_secs = 1800
-cache = { paths = [".ci/cargo-home/registry", "target"], key_files = ["Cargo.lock"] }
-
-[[jobs]]
-name = "rust-test-branvil"
-required = true
-tmpfs_mib = 2048
-ram_workspace = { paths = ["target"], max_mib = 4608 }
-paths = [
-  "crates/branvil/**", "crates/gb-runner/**", "crates/gb-vm/**",
-  "crates/loopback-auth/**",
-  "crates/gb-base/**",
-  "guildbotics/templates/locales/integrations/branvil/ci.json",
-  "Cargo.toml",
-  "Cargo.lock",
-  "rust-toolchain*",
-  ".cargo/**",
-  # The nextest settings every run of the tests reads.
-  ".config/nextest.toml",
-]
-image = "guildbotics/agent-environment:dev"
-commands = ['''
-set -eu
-export CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER= CARGO_INCREMENTAL=0
-# Keep each build's timings report as an artifact outside the cached target,
-# also when a test fails; the job's exit status stays the script's.
-trap 'set +e; mkdir -p .ci/cargo-timings; mv target/cargo-timings/cargo-timing-*.html .ci/cargo-timings/ 2>/dev/null; rm -rf target/cargo-timings' EXIT
-find crates -exec touch -c {} +
-python3 .cargo/ci-cache.py run cargo nextest run --locked --timings --profile ci -p branvil -p loopback-auth --features branvil/test-support
-cargo clean --workspace --offline --locked
-python3 .cargo/ci-cache.py prune
-''']
-artifacts = [
-  { name = "test-results", paths = ["target/nextest/ci/junit.xml"], junit = "target/nextest/ci/junit.xml" },
-  { name = "rust-test-branvil-timings", paths = [".ci/cargo-timings/"] },
-]
-timeout_secs = 1800
-cache = { paths = [".ci/cargo-home/registry", "target"], key_files = ["Cargo.lock"] }
-
-# Drive the public command line and its HTTP server with the same Rust binary.
-[[jobs]]
-name = "rust-cli-blackbox"
-post_merge = true
-# The restored target is 3.16 GiB and rebuilds need room to grow. With
-# 1024 MiB of command headroom, this requires an 8224 MiB VM, so only the
-# Linux runner uses RAM. The black-box tests already peak near 6 GiB on disk.
-ram_workspace = { paths = ["target"], max_mib = 7200 }
-paths = ["crates/**", "guildbotics/**", "skills/guildbotics/**", "tests/blackbox/**", "tests/integration/**", "tests/conftest.py", "pyproject.toml", "uv.lock", "Cargo.toml", "Cargo.lock", "rust-toolchain*", ".cargo/**"]
-image = "guildbotics/agent-environment:dev"
-commands = ['''
-set -eu
-export UV_CACHE_DIR=/work/.ci/uv UV_LOCKED=1 CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER= CARGO_INCREMENTAL=0
-uv sync --extra test
-find crates -exec touch -c {} +
-python3 .cargo/ci-cache.py run cargo build --locked -p gb-server --example browser-test-server
-python3 .cargo/ci-cache.py run cargo build --locked -p gb-environment --example worktree-transfer
-python3 .cargo/ci-cache.py run cargo build --locked -p gb-base --example worktree-list
-export GUILDBOTICS_WORKTREE_HOST=rust
-python3 .cargo/ci-cache.py run cargo build --locked -p guildbotics
-export GUILDBOTICS_BLACKBOX_CLI="$PWD/target/debug/guildbotics"
-export GUILDBOTICS_BLACKBOX_MEMBER_CLI="$PWD/target/debug/examples/browser-test-server"
-export GUILDBOTICS_BLACKBOX_SERVER="$PWD/target/debug/examples/browser-test-server"
-uv run --no-sync python -m pytest -rP --junitxml=.ci/blackbox-junit.xml -o junit_logging=system-err tests/blackbox/test_member.py tests/blackbox/test_code_host.py tests/blackbox/test_current_git.py tests/blackbox/test_config_service.py tests/blackbox/test_harness.py tests/blackbox/test_golden.py tests/integration/test_worktree_transfer.py
-cargo clean --workspace --offline --locked
-python3 .cargo/ci-cache.py prune
-''']
-artifacts = [{ name = "test-results", paths = [".ci/blackbox-junit.xml"] }]
-timeout_secs = 1800
-cache = { paths = [".ci/cargo-home/registry", "target", ".ci/uv"], key_files = ["Cargo.lock", "uv.lock"] }
-
-# Duplicated Rust code, by the same jscpd as desktop's `npm run duplicates`.
-[[jobs]]
-name = "rust-duplicates"
-required = true
-paths = ["crates/**/*.rs", "jscpd.rust.json"]
-image = "guildbotics/agent-environment:dev"
-commands = ["npm_config_cache=/work/.ci/npm npx --yes jscpd@5.0.14 --config jscpd.rust.json"]
-timeout_secs = 300
-cache = { paths = [".ci/npm"], key_files = ["jscpd.rust.json"] }
-
-# The Go port (#623) checks its module like the Rust jobs check the Cargo
-# workspace: go-check runs the static checks for each client and Hub target
-# (macOS's in .github/workflows/ci.yml), go-test runs every package's tests
+# go-check runs static checks for each client and Hub target
+# (macOS in .github/workflows/ci.yml), go-test runs every package's tests
 # with the race detector. Test results are never reused (-count=1): Go cannot
 # see the child processes and files outside the module that tests read. The
 # module and build caches are content-addressed, so a restored cache needs no
@@ -321,8 +105,7 @@ paths = [
   # assets.go embeds them.
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
   "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",
-  "crates/gb-member/src/baseline-policy.txt",
-  "hub-update.json", "crates/gb-server/src/client/*.ps1",
+  "hub-update.json",
 ]
 image = "guildbotics/agent-environment:dev"
 commands = ['''
@@ -353,16 +136,13 @@ cache = { paths = [".ci/go"], key_files = ["go.sum"] }
 name = "go-test"
 required = true
 paths = [
-  "go/**", "go.mod", "go.sum", "assets.go", "records/golden/api-routes.json",
+  "go/**", "go.mod", "go.sum", "assets.go", "records/golden/**", "wire/**",
   "scripts/go-build.sh", "pyproject.toml", "uv.lock",
   "scripts/hub-server.sh", "tests/fixtures/hub-tools.sh",
   # assets.go embeds them.
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
   "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",
-  "crates/gb-member/src/baseline-policy.txt",
-  "hub-update.json", "crates/gb-server/src/client/*.ps1",
-  # The Go tests read the Rust build's store from it.
-  "crates/branvil/tests/fixtures/schema-58/**",
+  "hub-update.json",
 ]
 image = "guildbotics/agent-environment:dev"
 commands = ['''
@@ -380,21 +160,18 @@ required = true
 paths = [
   "go/**", "go.mod", "go.sum", "assets.go", "scripts/go-build.sh",
   "guildbotics/**", "skills/guildbotics/**", "hub-update.json",
-  "crates/gb-member/src/baseline-policy.txt", "crates/gb-server/src/client/*.ps1",
-  "crates/gb-environment/src/language_aliases.json",
   "tests/blackbox/**", "tests/integration/**", "tests/conftest.py", "pyproject.toml", "uv.lock",
 ]
 image = "guildbotics/agent-environment:dev"
 commands = ['''
 set -eu
 export GOMODCACHE=/work/.ci/go/mod GOCACHE=/work/.ci/go/build GOFLAGS=-modcacherw
-export UV_CACHE_DIR=/work/.ci/uv UV_LOCKED=1 CARGO_HOME=/work/.ci/cargo-home RUSTC_WRAPPER=
+export UV_CACHE_DIR=/work/.ci/uv UV_LOCKED=1
 uv sync --extra test
 scripts/go-build.sh -o target/go/browser-test-server ./go/cmd/browser-test-server
 scripts/go-build.sh -o target/go/guildbotics ./go/cmd/guildbotics
 go build -o target/go/worktree-transfer ./go/cmd/worktree-transfer
 go build -o target/go/worktree-list ./go/cmd/worktree-list
-export GUILDBOTICS_WORKTREE_HOST=go
 export GUILDBOTICS_BLACKBOX_SERVER="$PWD/target/go/browser-test-server"
 export GUILDBOTICS_BLACKBOX_MEMBER_CLI="$GUILDBOTICS_BLACKBOX_SERVER"
 export GUILDBOTICS_BLACKBOX_CLI="$PWD/target/go/guildbotics"
@@ -403,7 +180,6 @@ uv run --no-sync python -m pytest -rP --junitxml=.ci/blackbox-junit.xml -o junit
 timeout_secs = 1800
 cache = { paths = [".ci/go", ".ci/uv"], key_files = ["go.sum", "uv.lock"] }
 
-# Duplicated Go code, by the same jscpd and limits as rust-duplicates.
 [[jobs]]
 name = "go-duplicates"
 required = true
@@ -424,8 +200,7 @@ paths = [
   # assets.go embeds them.
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
   "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",
-  "crates/gb-member/src/baseline-policy.txt",
-  "hub-update.json", "crates/gb-server/src/client/*.ps1",
+  "hub-update.json",
 ]
 image = "guildbotics/agent-environment:dev"
 commands = ['''
@@ -453,8 +228,7 @@ paths = [
   # assets.go embeds them.
   "skills/guildbotics/SKILL.md", "guildbotics/templates/locales/**",
   "guildbotics/templates/member/**", "guildbotics/templates/environment/cli_provision.json",
-  "crates/gb-member/src/baseline-policy.txt",
-  "hub-update.json", "crates/gb-server/src/client/*.ps1",
+  "hub-update.json",
 ]
 image = "guildbotics/agent-environment:dev"
 commands = ['''

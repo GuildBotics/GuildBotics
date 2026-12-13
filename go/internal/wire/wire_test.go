@@ -224,7 +224,7 @@ func TestAMemberReadsItsTypeClosedOrOpenAsItsSchemaSays(t *testing.T) {
 	if err := Read([]byte(`{}`), new(EvidenceArgumentsJson)); err != nil {
 		t.Errorf("empty arguments: %v", err)
 	}
-	// Members are named exactly, as Python and Rust read them.
+	// Members are named exactly, as Python reads them.
 	var open ConversationKeyJson
 	if err := Read([]byte(`{"person_id":"mirabel","adapter":"a","ADAPTER":"other","work_kind":"k","work_identity":"w"}`), &open); err != nil || open.Adapter != "a" {
 		t.Errorf("a member named in another case read %q, %v", open.Adapter, err)

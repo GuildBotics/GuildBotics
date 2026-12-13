@@ -244,10 +244,10 @@ func TestCacheRoundTripAndEviction(t *testing.T) {
 	dir := t.TempDir()
 	work, root := filepath.Join(dir, "work"), filepath.Join(dir, "cache")
 	must(t, os.MkdirAll(filepath.Join(work, "target"), 0o777))
-	write(t, filepath.Join(work, "Cargo.lock"), "v1")
+	write(t, filepath.Join(work, "go.sum"), "v1")
 	write(t, filepath.Join(work, "target", "a.o"), "object")
 	job := &ci.JobDef{Name: "t"}
-	def := &ci.CacheDef{Paths: []string{"target"}, KeyFiles: []string{"Cargo.lock"}}
+	def := &ci.CacheDef{Paths: []string{"target"}, KeyFiles: []string{"go.sum"}}
 	k1 := CacheKey("acme/demo", job, image, def, 2048, work)
 	if k1 == CacheKey("acme/demo", job, strings.ReplaceAll(image, "1", "2"), def, 2048, work) {
 		t.Fatal("the image's digest is not in the key")
@@ -267,7 +267,7 @@ func TestCacheRoundTripAndEviction(t *testing.T) {
 	write(t, archive, "changed")
 	fresh := filepath.Join(dir, "fresh")
 	must(t, os.MkdirAll(fresh, 0o777))
-	write(t, filepath.Join(fresh, "Cargo.lock"), "v1")
+	write(t, filepath.Join(fresh, "go.sum"), "v1")
 	if CacheKey("acme/demo", job, image, def, 2048, fresh) != k1 {
 		t.Fatal("the key depends on more than the key files' content")
 	}
@@ -277,7 +277,7 @@ func TestCacheRoundTripAndEviction(t *testing.T) {
 			t.Fatal(content, size)
 		}
 	}
-	write(t, filepath.Join(fresh, "Cargo.lock"), "v2")
+	write(t, filepath.Join(fresh, "go.sum"), "v2")
 	// What the saving VM measured its file system holds is what a restore
 	// says, whatever the image takes.
 	_, err = newTestCache(root).save(k1, o, packed(t, dir, "object"), 200<<20, 1<<30)

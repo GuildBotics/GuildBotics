@@ -1,4 +1,4 @@
-// Package memberrun ports what the Hub and an enrolled runner exchange for
+// Package memberrun implements what the Hub and an enrolled runner exchange for
 // a member run: the controls and their packets, the relay that carries them
 // and the run's TCP connections over one WebSocket, and the archives of the
 // run's files.

@@ -1,4 +1,4 @@
-// Real Rust HTTP API and browser stacks with private temporary state.
+// Real Go HTTP API and browser stacks with private temporary state.
 // Each stack has an ephemeral vault and AI CLI tripwires. Its microVM runtime
 // is blocked, except the "environment" stack's, which borrows this device's.
 

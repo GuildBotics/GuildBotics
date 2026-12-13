@@ -20,7 +20,7 @@ import (
 // schema58 is a backup the Rust build (schema version 58) took of a
 // service its tests drove through every table, the listing of that
 // backup's tables, and what its API answered then.
-const schema58 = "../../../crates/branvil/tests/fixtures/schema-58"
+const schema58 = "testdata/schema-58"
 
 func fixtureJSON(t *testing.T, name string, v any) {
 	t.Helper()
@@ -162,7 +162,7 @@ func TestAnUpgradedStoreServesOnlyAfterACheck(t *testing.T) {
 		t.Fatalf("configuration: %q %v", got, err)
 	}
 	// The Rust store is kept as it was, and its place holds the file the
-	// Rust build refuses (crates/branvil/tests/maintenance.rs).
+	// previous build refuses.
 	if string(keptRedb(t, data)) != string(fixtureFile(t, "backup/branvil.redb")) {
 		t.Error("the kept Rust store differs from the store upgraded")
 	}

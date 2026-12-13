@@ -49,36 +49,29 @@ func TestTheRootIsTheConfiguredOneOrUnderHome(t *testing.T) {
 
 func TestASourceTreeIsRemovedOnlyOnceNoProcessHoldsIt(t *testing.T) {
 	t.Parallel()
-	for _, mark := range sourceMarks {
-		t.Run(mark, func(t *testing.T) {
-			t.Parallel()
-			tree := filepath.Join(t.TempDir(), "build")
-			writeTestFile(t, filepath.Join(tree, "guildbotics", "x"), "")
-			for _, each := range sourceMarks {
-				writeTestFile(t, filepath.Join(tree, each), "")
-			}
-			holder, err := os.Open(filepath.Join(tree, mark))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := lockShared(holder); err != nil {
-				t.Fatal(err)
-			}
-			if removed, err := RemoveUnusedTree(tree); removed || err != nil {
-				t.Fatalf("a held tree was removed: %v, %v", removed, err)
-			}
-			if _, err := os.Stat(filepath.Join(tree, "guildbotics")); err != nil {
-				t.Fatal(err)
-			}
-			_ = unlockFile(holder, false)
-			_ = holder.Close()
-			if removed, err := RemoveUnusedTree(tree); !removed || err != nil {
-				t.Fatalf("an unused tree was kept: %v, %v", removed, err)
-			}
-			if _, err := os.Lstat(tree); !os.IsNotExist(err) {
-				t.Errorf("the tree is still there: %v", err)
-			}
-		})
+	tree := filepath.Join(t.TempDir(), "build")
+	writeTestFile(t, filepath.Join(tree, "guildbotics", "x"), "")
+	writeTestFile(t, filepath.Join(tree, "go.mod"), "")
+	holder, err := os.Open(filepath.Join(tree, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lockShared(holder); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := RemoveUnusedTree(tree); removed || err != nil {
+		t.Fatalf("a held tree was removed: %v, %v", removed, err)
+	}
+	if _, err := os.Stat(filepath.Join(tree, "guildbotics")); err != nil {
+		t.Fatal(err)
+	}
+	_ = unlockFile(holder, false)
+	_ = holder.Close()
+	if removed, err := RemoveUnusedTree(tree); !removed || err != nil {
+		t.Fatalf("an unused tree was kept: %v, %v", removed, err)
+	}
+	if _, err := os.Lstat(tree); !os.IsNotExist(err) {
+		t.Errorf("the tree is still there: %v", err)
 	}
 	interrupted := filepath.Join(t.TempDir(), "interrupted")
 	writeTestFile(t, filepath.Join(interrupted, "node_modules", "x"), "")

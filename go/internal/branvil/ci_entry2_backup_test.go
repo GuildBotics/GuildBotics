@@ -12,8 +12,7 @@ import (
 	bt "guildbotics/go/internal/branvil/branviltest"
 )
 
-// CI records, logs and artifacts across a backup and restore (Rust
-// tests/ci.rs).
+// CI records, logs and artifacts across a backup and restore.
 
 // ciLog is the log line the job writes before the backup.
 const ciLog = "kept in the backup\n"

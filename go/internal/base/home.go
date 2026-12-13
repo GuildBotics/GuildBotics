@@ -126,10 +126,7 @@ func PythonPackage() string {
 	return filepath.Join(SourceRoot(), "guildbotics")
 }
 
-// sourceMarks are the files of a source tree that a process using the tree
-// holds shared: go.mod for Go builds, Cargo.toml for the Rust builds still
-// running beside them.
-var sourceMarks = []string{"go.mod", "Cargo.toml"}
+const sourceMark = "go.mod"
 
 // HoldSourceTree marks this executable's source tree in use until the
 // process exits: the Hub update removes a build's tree only when no process
@@ -142,7 +139,7 @@ var sourceTreeHold = sync.OnceValue(func() *os.File {
 	if runtime.GOOS == "windows" || SourceRoot() == "" {
 		return nil
 	}
-	file, err := os.Open(filepath.Join(SourceRoot(), sourceMarks[0]))
+	file, err := os.Open(filepath.Join(SourceRoot(), sourceMark))
 	if err != nil {
 		return nil
 	}
@@ -155,19 +152,15 @@ var sourceTreeHold = sync.OnceValue(func() *os.File {
 })
 
 // RemoveUnusedTree removes the source tree unless a process holds it, and
-// says whether it did. A tree without its marks is an interrupted build
+// says whether it did. A tree without its mark is an interrupted build
 // that never ran.
 func RemoveUnusedTree(tree string) (bool, error) {
-	for _, mark := range sourceMarks {
-		// The marks stay locked while the tree goes, so no process starts
-		// holding it meanwhile.
-		file, err := OpenDeletable(filepath.Join(tree, mark))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return false, err
-		}
+	// Hold the lock until removal so another process cannot acquire it.
+	file, err := OpenDeletable(filepath.Join(tree, sourceMark))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	if err == nil {
 		lock, err := TryLockWholeFile(file, false)
 		if lock == nil {
 			_ = file.Close()

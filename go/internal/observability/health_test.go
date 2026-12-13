@@ -1,8 +1,6 @@
 package observability
 
-// Device health folded from recorded facts (crates/gb-observability/tests/health.rs).
-// The alerts still carry their screen-facing `code` and `actions`, so the
-// tests compare them as the Rust ones do.
+// Device health folded from recorded facts.
 
 import (
 	"context"

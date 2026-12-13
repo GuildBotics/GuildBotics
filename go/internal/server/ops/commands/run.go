@@ -1,6 +1,6 @@
 // Package commands runs a command a person asks for: which member runs it,
 // which file it is and what it may do, where it works, and its run in an
-// isolated environment of its own, as gb-server's commands.rs does.
+// isolated environment of its own.
 package commands
 
 import (

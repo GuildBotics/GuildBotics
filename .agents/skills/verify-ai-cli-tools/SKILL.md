@@ -1,6 +1,6 @@
 ---
 name: verify-ai-cli-tools
-description: Verify pinned AI CLI releases on an existing GuildBotics update PR. Run selected Rust real-device tests with the owner's approval and observation for each execution.
+description: Verify pinned AI CLI releases on an existing GuildBotics update PR. Run selected Go real-device tests with the owner's approval and observation for each execution.
 ---
 
 # Verify AI CLI releases on an update PR
@@ -9,13 +9,11 @@ Inspect the PR's current head, changed pins, and verification already reported. 
 
 ## Prepare an isolated snapshot
 
-Compile the Rust binary and test targets with the checkout's pinned toolchain:
+Compile the Go binary and test targets with the checkout's pinned toolchain:
 
 ```bash
-cargo build --locked -p guildbotics
-cargo test --locked -p guildbotics --test main --no-run
-cargo test --locked -p gb-server --lib --no-run
-cargo test --locked -p gb-environment --lib --no-run
+scripts/go-build.sh --embed-runtime -o target/go/guildbotics ./go/cmd/guildbotics
+go test -list '^TestRealDevice' ./go/cmd/guildbotics ./go/internal/server/ops/toollogin
 ```
 
 On macOS or Linux, create a short disposable root to fit the microVM runtime's Unix socket paths:
@@ -30,37 +28,33 @@ export MSB_CONFIG_PATH="$ROOT/runtime-config.toml"
 
 Leave `runtime-config.toml` absent so the test runtime uses its own storage paths.
 
-Before **each** snapshot build, login, or real-device test, show the owner the exact command and revision, what traffic can leave the device, the effect on authentication, and the quota it can spend. Obtain explicit approval and run only while the owner can observe. The ignored-test flag merely selects the test.
+Before **each** snapshot build, login, or real-device test, show the owner the exact command and revision, what traffic can leave the device, the effect on authentication, and the quota it can spend. Obtain explicit approval and run only while the owner can observe.
 
 After build approval:
 
 ```bash
 HOME="$ROOT/host-home" GUILDBOTICS_HOME="$ROOT/machine" \
-  target/debug/guildbotics environment build --workspace "$ROOT/workspace"
+  target/go/guildbotics environment build --workspace "$ROOT/workspace"
 ```
 
 The build downloads the base image and packages. It uses no provider login or inference quota. The build's recipe includes the pins. Rebuild after changing pins or the recipe. The disposable HOME stands for the host's; every microVM's own home is fixed, so the snapshot does not depend on it.
 
 ## Run one approved test at a time
 
-The `real_device` tests are marked `#[ignore]`, so regular Cargo and nextest runs compile them and skip their bodies. To inspect names, use `-- --list` with the test targets above. Substitute one complete name in an exact-match invocation and check that the output says it ran one test:
+Set `GUILDBOTICS_REAL_DEVICE_RUNTIME` to the absolute runtime home used to build the snapshot. Select one listed test by exact name and verify it ran without skipping.
 
 ```bash
-cargo test --locked -p guildbotics --test main \
-  server::real_device::real_device_snapshot_loads_the_read_only_guest_package \
-  -- --ignored --exact --nocapture
+GUILDBOTICS_REAL_DEVICE=1 go test -v -count=1 ./go/cmd/guildbotics -run '^TestRealDeviceSnapshotLoadsTheReadOnlyGuestPackage$'
 
-NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 cargo test --locked -p gb-server --lib \
-  tool_login::tests::real_device::real_device_provider_turn_keeps_the_login_on_the_host \
-  -- --ignored --exact --nocapture
+NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 GUILDBOTICS_REAL_DEVICE=1 go test -v -count=1 ./go/internal/server/ops/toollogin -run '^TestRealDeviceProviderTurnsKeepTheLoginOnTheHost$'
 ```
 
 - The server tests for code mounting, commands, PDF, artifact extraction, and member git use a disposable workspace, runtime, and local Git repository. They use no provider login or inference quota.
-- The server crate's synthetic login tests exercise the installed snapshot, credential loans, and private guest memory. The environment crate's owner-exit test kills the test-owned process and checks that its VM is removed. The fixture reclaims its named scratch disk. The gateway case forwards only to a loopback recorder. It uses synthetic credentials and has no inference quota cost.
-- The server crate's `tool_login::tests::real_device::provider_contracts` tests run the pinned CLIs with synthetic credentials. Select the affected CLI's exact test name. A loopback HTTP and TLS recorder supplies scripted responses and captures direct provider destinations. These tests use no provider login or inference quota.
-- For Codex and Claude Code, run `real_device_codex_pong` or `real_device_claude_pong` in the server test target to check one turn through the product. For Codex also run `real_device_codex_sandbox` to check that a shell can use `/dev/null` and write to the VM disk while the permission profile denies reads of `~/.codex/auth.json`. These are separately approved inference turns with the tool's verification account. The account runs for the #95 port are tracked in #108.
+- The server's synthetic login tests exercise the installed snapshot, credential loans, and private guest memory. The VM package's owner-exit test kills the test-owned process and checks that its VM is removed. The fixture reclaims its named scratch disk. The gateway case forwards only to a loopback recorder. It uses synthetic credentials and has no inference quota cost.
+- The server's `TestRealDevicePinnedCLIProviderContracts` tests run the pinned CLIs with synthetic credentials. Select the affected CLI's exact test name. A loopback HTTP and TLS recorder supplies scripted responses and captures direct provider destinations. These tests use no provider login or inference quota.
+- For Codex and Claude Code, run `TestRealDeviceAgentRepliesInOneTurn/codex` or `TestRealDeviceAgentRepliesInOneTurn/claude` in the server test target to check one turn through the product. For Codex also run `TestRealDeviceCodexSandbox` to check that a shell can use `/dev/null` and write to the VM disk while the permission profile denies reads of `~/.codex/auth.json`. These are separately approved inference turns with the tool's verification account. The account runs for the #95 port are tracked in #108.
 - Keep bubblewrap out of the snapshot image so Codex uses its bundled helper. In the Codex turn logs, look for “Codex could not find bubblewrap on PATH”.
-- The `real_device_grok_resume` and `real_device_grok_read_only` tests make provider requests and spend inference quota. The `real_device_grok_usage` test reads account quota without an inference turn. Both turns and usage probes may rotate authentication.
+- The `TestRealDeviceGrokResume` and `TestRealDeviceGrokReadOnly` tests make provider requests and spend inference quota. The `TestRealDeviceGrokUsage` test reads account quota without an inference turn. Both turns and usage probes may rotate authentication.
 
 For account tests, use a separate OS account with a dedicated keychain and provider test accounts. On that OS account, get approval for each `environment login TOOL` using the same `HOME`, `GUILDBOTICS_HOME`, and `--workspace` as the build. A login contacts that provider and saves a sealed login under the disposable machine root. Only then add `GUILDBOTICS_REAL_DEVICE_ACCOUNT=1` to the exact test command. The tests copy that tool's sealed login to their own temporary machine state. Refresh may invalidate a provider token even when local files are separate, so use test accounts throughout.
 

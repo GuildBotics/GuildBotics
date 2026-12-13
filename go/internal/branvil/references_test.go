@@ -19,7 +19,7 @@ func referenceNames(markdown string) []string {
 
 func TestSharedDisplayAndPublishingExamples(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile("../../../crates/branvil/tests/fixtures/markdown-references.json")
+	raw, err := os.ReadFile("testdata/markdown-references.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -165,7 +165,7 @@ func guestPath(t *testing.T, path string) string {
 func TestStagingPreservesGuestMountsAndCopiesOnlyTheAllowedInputs(t *testing.T) {
 	s, root := stagingRun(t)
 	cloneRoot := filepath.Join(s.workspace, ".guildbotics", "local", "clones", "aiko")
-	cache := environment.SccacheDir(s.workspace, "aiko")
+	cache := environment.BuildCacheDir(s.workspace, "aiko")
 	config := filepath.Join(s.workspace, ".guildbotics", "config")
 	members := filepath.Join(root, "identity", ".guildbotics", "config", "team", "members")
 	diagnostics := filepath.Join(s.workspace, ".guildbotics", "local", "run")
@@ -202,7 +202,7 @@ func TestStagingPreservesGuestMountsAndCopiesOnlyTheAllowedInputs(t *testing.T) 
 		Boot: vm.Boot{Mounts: []vm.Mount{
 			{Guest: environment.CodeRoot, Host: s.pkg, Readonly: true},
 			{Guest: guestPath(t, cloneRoot), QuotaMiB: environment.CloneVolumeMiB, Volume: environment.CloneVolume(slot)},
-			{Guest: guestPath(t, cache), QuotaMiB: environment.SccacheQuotaMiB, Volume: "sccache"},
+			{Guest: guestPath(t, cache), QuotaMiB: environment.BuildCacheQuotaMiB, Volume: "go-build"},
 			{Guest: guestPath(t, cwd), Host: cwd},
 			{Guest: readonly[0], Host: config, Readonly: true},
 			{Guest: readonly[1], Host: members, Readonly: true},
@@ -233,7 +233,7 @@ func TestStagingPreservesGuestMountsAndCopiesOnlyTheAllowedInputs(t *testing.T) 
 		t.Fatalf("read-only copies %v", sharedCopies)
 	}
 	// The runner puts the clones and the build cache on disks of its own.
-	if want := [][2]any{{guestPath(t, cloneRoot), environment.CloneVolumeMiB}, {guestPath(t, cache), environment.SccacheQuotaMiB}}; !slices.Equal(disks, want) {
+	if want := [][2]any{{guestPath(t, cloneRoot), environment.CloneVolumeMiB}, {guestPath(t, cache), environment.BuildCacheQuotaMiB}}; !slices.Equal(disks, want) {
 		t.Fatalf("disks %v, want %v", disks, want)
 	}
 	if len(mounts) != len(entry.Boot.Mounts) {

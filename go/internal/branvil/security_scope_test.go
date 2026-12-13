@@ -81,7 +81,7 @@ func TestARevokedTokenNoLongerOpensTheApiOrGit(t *testing.T) {
 }
 
 // All registered methods, not a hand-picked sample of the API. The host
-// checks Host and Origin (gb-server's classification tests).
+// checks Host and Origin.
 func TestClassifiedRoutesEnforceCredentials(t *testing.T) {
 	t.Parallel()
 	w := branviltest.NewWorld(t, nil)

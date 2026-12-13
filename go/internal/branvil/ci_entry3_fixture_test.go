@@ -8,8 +8,7 @@ import (
 )
 
 // The checks the tests drive: each head's result is its own, a merge uses
-// the real heads, and a failed check is retried on the same head. Rust's
-// fixture registers and finishes them in the store; here the scripted
+// the real heads, and a failed check is retried on the same head. The scripted
 // runner concludes them over the runner API.
 
 // checkPipelineOnMain lands the one-job pipeline on main and returns main.

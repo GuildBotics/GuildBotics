@@ -9,8 +9,8 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-STORE = "crates/branvil/src/store.rs"
-UPGRADE = "crates/branvil/src/upgrade.rs"
+STORE = "go/internal/branvil/store/schema.go"
+UPGRADE = "go/internal/branvil/upgrade.go"
 
 
 def git(*args: str) -> subprocess.CompletedProcess:
@@ -18,9 +18,9 @@ def git(*args: str) -> subprocess.CompletedProcess:
 
 
 def version(source: bytes) -> int:
-    matches = re.findall(rb"^pub const SCHEMA_VERSION: u64 = ([0-9]+);$", source, re.M)
+    matches = re.findall(rb"^const SchemaVersion = ([0-9]+)\r?$", source, re.M)
     if len(matches) != 1:
-        raise ValueError(f"Expected exactly one SCHEMA_VERSION declaration in {STORE}")
+        raise ValueError(f"Expected exactly one SchemaVersion declaration in {STORE}")
     return int(matches[0])
 
 
@@ -39,7 +39,7 @@ def main() -> int:
     elif after == before and (ROOT / UPGRADE).read_bytes() != git(
         "show", f"{verified}:{UPGRADE}"
     ).stdout:
-        reason = "upgrade.rs changed without raising the verified version"
+        reason = "upgrade.go changed without raising the verified version"
     if reason:
         print(
             f"schema-raise failed: verified version {before}, checkout version {after}: "

@@ -7,7 +7,7 @@
 # that verification is optional and recorded separately on the update PR.
 #
 # A workspace may instead start from an image it built itself, for another
-# toolchain (a Python interpreter, Rust, a browser). Build it FROM the default
+# toolchain (a Python interpreter, Go, a browser). Build it FROM the default
 # image, or from one that gives the build the same: Node.js with npm, curl and
 # tar, gcc, g++ and make, which build the Python dependencies that have no
 # wheel for GuildBotics' Python, and git, which the member's git work runs
@@ -54,8 +54,8 @@ network:
     - codeload.github.com
     - objects.githubusercontent.com
     - release-assets.githubusercontent.com
-    - static.crates.io
-    - index.crates.io
+    - proxy.golang.org
+    - sum.golang.org
   allow_local_network: false
 
 # The upstream DNS resolvers the environment forwards queries to: a list of

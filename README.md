@@ -13,7 +13,7 @@ GuildBotics includes a code host with repositories, pull requests, CI and ticket
 
 ## What You Need
 
-- The Hub, where GuildBotics and the members run: an Apple Silicon Mac with Git, the Rust toolchain pinned in `rust-toolchain.toml`, Go at the version in `go.mod` or later (`scripts/hub-server.sh` builds with it), and Node.js 24 with npm.
+- The Hub, where GuildBotics and the members run: an Apple Silicon Mac with Git, Go at the version in `go.mod` or later (`scripts/hub-server.sh` builds with it), and Node.js 24 with npm.
 - An API key for OpenAI, Anthropic or Google Gemini, and an account for Codex, Claude Code or Grok Build.
 - Other machines (Windows, Linux or macOS) need only an OpenSSH client; enable Remote Login on the Hub.
 
@@ -25,8 +25,8 @@ On the Hub:
 git clone https://github.com/GuildBotics/GuildBotics.git
 cd GuildBotics
 npm ci && npm run build --workspace desktop
-cargo build --locked -p guildbotics
-target/debug/guildbotics install
+scripts/go-build.sh --embed-runtime -o target/go/guildbotics ./go/cmd/guildbotics
+target/go/guildbotics install
 "$HOME/.guildbotics/bin/guildbotics" server start
 ```
 

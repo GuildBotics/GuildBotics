@@ -270,16 +270,16 @@
    "id": "commands_and_team",
    "config": {
     "team/project.yml": "name: Golden\nlanguage: ja-JP\n",
-    "team/members/aiko/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/aira/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
     "team/members/owner/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
-    "team/members/kenji/member.yml": "is_active: false\n",
+    "team/members/kiren/member.yml": "is_active: false\n",
     "team/members/ghost/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
     "team/members/aaron/member.yml": "is_active: false\n",
     "team/members/abe/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
     "commands/hello.md": "---\nread_only: true\n---\nHello\n",
     "commands/hello.ja.md": "こんにちは\n",
-    "team/members/aiko/commands/hello.py": "def main(context):\n    return 'aiko'\n",
-    "team/members/aiko/commands/only_aiko.sh": "echo aiko\n",
+    "team/members/aira/commands/hello.py": "def main(context):\n    return 'aira'\n",
+    "team/members/aira/commands/only_aira.sh": "echo aira\n",
     "commands/functions/get_os_ui_language.py": "def main(context):\n    return {}\n",
     "commands/x.metadata.yml": "description: not a command\n",
     "commands/dup.md": "---\ndescription: one\ndescription: two\nread_only: true\n---\nbody\n",
@@ -292,9 +292,9 @@
     "commands/capitalized.md": "---\nread_only: True\n---\n"
    },
    "identity": {
-    "team/members/aiko/identity.yml": "person_id: aiko\nname: Aiko Takahashi\nperson_type: agent\n",
+    "team/members/aira/identity.yml": "person_id: aira\nname: Aira Vale\nperson_type: agent\n",
     "team/members/owner/identity.yml": "person_id: owner\nname: Owner\nperson_type: human\n",
-    "team/members/kenji/identity.yml": "person_id: kenji\nname: Kenji\nperson_type: agent\n",
+    "team/members/kiren/identity.yml": "person_id: kiren\nname: Kiren\nperson_type: agent\n",
     "team/members/aaron/identity.yml": "person_id: aaron\nname: Aaron\nperson_type: agent\n",
     "team/members/abe/identity.yml": "person_id: abe\nname: Abe\nperson_type: human\n",
     "team/members/lax/identity.yml": "person_id: lax\nname: Lax\nperson_type: agent\n"
@@ -313,12 +313,12 @@
     [
      "hello",
      "ja",
-     "aiko"
+     "aira"
     ],
     [
      "hello.py",
      "ja",
-     "aiko"
+     "aira"
     ],
     [
      "hello.md",
@@ -326,12 +326,12 @@
      null
     ],
     [
-     "only_aiko",
+     "only_aira",
      "en",
-     "aiko"
+     "aira"
     ],
     [
-     "only_aiko",
+     "only_aira",
      "en",
      null
     ],
@@ -370,11 +370,11 @@
     "resolved": {
      "hello@ja@None": "config/commands/hello.ja.md",
      "hello@en@None": "config/commands/hello.md",
-     "hello@ja@aiko": "config/commands/hello.ja.md",
-     "hello.py@ja@aiko": "config/team/members/aiko/commands/hello.py",
+     "hello@ja@aira": "config/commands/hello.ja.md",
+     "hello.py@ja@aira": "config/team/members/aira/commands/hello.py",
      "hello.md@ja@None": "config/commands/hello.ja.md",
-     "only_aiko@en@aiko": "config/team/members/aiko/commands/only_aiko.sh",
-     "only_aiko@en@None": null,
+     "only_aira@en@aira": "config/team/members/aira/commands/only_aira.sh",
+     "only_aira@en@None": null,
      "functions/get_os_ui_language@ja@None": "config/commands/functions/get_os_ui_language.py",
      "functions/talk_as@ja@None": "templates/commands/functions/talk_as.ja.md",
      "functions/talk_as@fr@None": "templates/commands/functions/talk_as.en.md",
@@ -423,7 +423,7 @@
     },
     "team": {
      "language": "ja",
-     "default_person_id": "aiko",
+     "default_person_id": "aira",
      "members": [
       {
        "person_id": "aaron",
@@ -438,14 +438,14 @@
        "is_active": true
       },
       {
-       "person_id": "aiko",
-       "name": "Aiko Takahashi",
+       "person_id": "aira",
+       "name": "Aira Vale",
        "person_type": "agent",
        "is_active": true
       },
       {
-       "person_id": "kenji",
-       "name": "Kenji",
+       "person_id": "kiren",
+       "name": "Kiren",
        "person_type": "agent",
        "is_active": false
       },
@@ -468,18 +468,18 @@
   {
    "id": "a_configured_default",
    "config": {
-    "team/project.yml": "name: Golden\nlanguage: en\ndefault_person_id: kenji\n",
-    "team/members/aiko/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/project.yml": "name: Golden\nlanguage: en\ndefault_person_id: kiren\n",
+    "team/members/aira/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
     "team/members/owner/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
-    "team/members/kenji/member.yml": "is_active: false\n",
+    "team/members/kiren/member.yml": "is_active: false\n",
     "team/members/ghost/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
     "team/members/aaron/member.yml": "is_active: false\n",
     "team/members/abe/member.yml": "is_active: true\nprofile:\n  roles: {}\n"
    },
    "identity": {
-    "team/members/aiko/identity.yml": "person_id: aiko\nname: Aiko Takahashi\nperson_type: agent\n",
+    "team/members/aira/identity.yml": "person_id: aira\nname: Aira Vale\nperson_type: agent\n",
     "team/members/owner/identity.yml": "person_id: owner\nname: Owner\nperson_type: human\n",
-    "team/members/kenji/identity.yml": "person_id: kenji\nname: Kenji\nperson_type: agent\n",
+    "team/members/kiren/identity.yml": "person_id: kiren\nname: Kiren\nperson_type: agent\n",
     "team/members/aaron/identity.yml": "person_id: aaron\nname: Aaron\nperson_type: agent\n",
     "team/members/abe/identity.yml": "person_id: abe\nname: Abe\nperson_type: human\n"
    },
@@ -489,7 +489,7 @@
     "access": {},
     "team": {
      "language": "en",
-     "default_person_id": "kenji",
+     "default_person_id": "kiren",
      "members": [
       {
        "person_id": "aaron",
@@ -504,14 +504,14 @@
        "is_active": true
       },
       {
-       "person_id": "aiko",
-       "name": "Aiko Takahashi",
+       "person_id": "aira",
+       "name": "Aira Vale",
        "person_type": "agent",
        "is_active": true
       },
       {
-       "person_id": "kenji",
-       "name": "Kenji",
+       "person_id": "kiren",
+       "name": "Kiren",
        "person_type": "agent",
        "is_active": false
       },
@@ -529,17 +529,17 @@
    "id": "a_field_in_the_other_file",
    "config": {
     "team/project.yml": "name: Golden\nlanguage: ja-JP\n",
-    "team/members/aiko/member.yml": "name: Aiko\nis_active: true\n",
+    "team/members/aira/member.yml": "name: Aira\nis_active: true\n",
     "team/members/owner/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
-    "team/members/kenji/member.yml": "is_active: false\n",
+    "team/members/kiren/member.yml": "is_active: false\n",
     "team/members/ghost/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
     "team/members/aaron/member.yml": "is_active: false\n",
     "team/members/abe/member.yml": "is_active: true\nprofile:\n  roles: {}\n"
    },
    "identity": {
-    "team/members/aiko/identity.yml": "person_id: aiko\nname: Aiko Takahashi\nperson_type: agent\n",
+    "team/members/aira/identity.yml": "person_id: aira\nname: Aira Vale\nperson_type: agent\n",
     "team/members/owner/identity.yml": "person_id: owner\nname: Owner\nperson_type: human\n",
-    "team/members/kenji/identity.yml": "person_id: kenji\nname: Kenji\nperson_type: agent\n",
+    "team/members/kiren/identity.yml": "person_id: kiren\nname: Kiren\nperson_type: agent\n",
     "team/members/aaron/identity.yml": "person_id: aaron\nname: Aaron\nperson_type: agent\n",
     "team/members/abe/identity.yml": "person_id: abe\nname: Abe\nperson_type: human\n"
    },
@@ -554,17 +554,17 @@
    "id": "an_identity_of_another_member",
    "config": {
     "team/project.yml": "name: Golden\nlanguage: ja-JP\n",
-    "team/members/aiko/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/aira/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
     "team/members/owner/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
-    "team/members/kenji/member.yml": "is_active: false\n",
+    "team/members/kiren/member.yml": "is_active: false\n",
     "team/members/ghost/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
     "team/members/aaron/member.yml": "is_active: false\n",
     "team/members/abe/member.yml": "is_active: true\nprofile:\n  roles: {}\n"
    },
    "identity": {
-    "team/members/aiko/identity.yml": "person_id: aiko\nname: Aiko Takahashi\nperson_type: agent\n",
+    "team/members/aira/identity.yml": "person_id: aira\nname: Aira Vale\nperson_type: agent\n",
     "team/members/owner/identity.yml": "person_id: owner\nname: Owner\nperson_type: human\n",
-    "team/members/kenji/identity.yml": "person_id: aiko\nname: Kenji\nperson_type: agent\n",
+    "team/members/kiren/identity.yml": "person_id: aira\nname: Kiren\nperson_type: agent\n",
     "team/members/aaron/identity.yml": "person_id: aaron\nname: Aaron\nperson_type: agent\n",
     "team/members/abe/identity.yml": "person_id: abe\nname: Abe\nperson_type: human\n"
    },
@@ -579,20 +579,20 @@
    "id": "a_language_of_no_text",
    "config": {
     "team/project.yml": "name: Golden\nlanguage:\n",
-    "team/members/aiko/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
+    "team/members/aira/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
     "team/members/owner/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
-    "team/members/kenji/member.yml": "is_active: false\n",
+    "team/members/kiren/member.yml": "is_active: false\n",
     "team/members/ghost/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
     "team/members/aaron/member.yml": "is_active: false\n",
     "team/members/abe/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
-    "team/members/aiko/commands/hello.py": "def main(context):\n    return 'aiko'\n",
-    "team/members/aiko/commands/only_aiko.sh": "echo aiko\n",
+    "team/members/aira/commands/hello.py": "def main(context):\n    return 'aira'\n",
+    "team/members/aira/commands/only_aira.sh": "echo aira\n",
     "team/members/lax/member.yml": "is_active: false\nis_active: \"yes\"\n"
    },
    "identity": {
-    "team/members/aiko/identity.yml": "person_id: aiko\nname: Aiko Takahashi\nperson_type: agent\n",
+    "team/members/aira/identity.yml": "person_id: aira\nname: Aira Vale\nperson_type: agent\n",
     "team/members/owner/identity.yml": "person_id: owner\nname: Owner\nperson_type: human\n",
-    "team/members/kenji/identity.yml": "person_id: kenji\nname: Kenji\nperson_type: agent\n",
+    "team/members/kiren/identity.yml": "person_id: kiren\nname: Kiren\nperson_type: agent\n",
     "team/members/aaron/identity.yml": "person_id: aaron\nname: Aaron\nperson_type: agent\n",
     "team/members/abe/identity.yml": "person_id: abe\nname: Abe\nperson_type: human\n",
     "team/members/lax/identity.yml": "person_id: lax\nname: Lax\nperson_type: agent\n"
@@ -608,16 +608,16 @@
    "id": "pyyaml_plain_scalars",
    "config": {
     "team/project.yml": "name: Golden\nlanguage: ja-JP\n",
-    "team/members/aiko/member.yml": "is_active: ON\nprofile:\n  roles: {}\n",
+    "team/members/aira/member.yml": "is_active: ON\nprofile:\n  roles: {}\n",
     "team/members/owner/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
-    "team/members/kenji/member.yml": "is_active: off\n",
+    "team/members/kiren/member.yml": "is_active: off\n",
     "team/members/ghost/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
     "team/members/aaron/member.yml": "is_active: false\n",
     "team/members/abe/member.yml": "is_active: true\nprofile:\n  roles: {}\n",
     "commands/hello.md": "---\nread_only: true\n---\nHello\n",
     "commands/hello.ja.md": "こんにちは\n",
-    "team/members/aiko/commands/hello.py": "def main(context):\n    return 'aiko'\n",
-    "team/members/aiko/commands/only_aiko.sh": "echo aiko\n",
+    "team/members/aira/commands/hello.py": "def main(context):\n    return 'aira'\n",
+    "team/members/aira/commands/only_aira.sh": "echo aira\n",
     "commands/functions/get_os_ui_language.py": "def main(context):\n    return {}\n",
     "commands/x.metadata.yml": "description: not a command\n",
     "commands/dup.md": "---\ndescription: one\ndescription: two\nread_only: true\n---\nbody\n",
@@ -641,9 +641,9 @@
     "commands/scalar_null.md": "---\nread_only: null\n---\n"
    },
    "identity": {
-    "team/members/aiko/identity.yml": "person_id: aiko\nname: 08\nperson_type: agent\n",
+    "team/members/aira/identity.yml": "person_id: aira\nname: 08\nperson_type: agent\n",
     "team/members/owner/identity.yml": "person_id: owner\nname: 0o10\nperson_type: human\n",
-    "team/members/kenji/identity.yml": "person_id: kenji\nname: Kenji\nperson_type: agent\n",
+    "team/members/kiren/identity.yml": "person_id: kiren\nname: Kiren\nperson_type: agent\n",
     "team/members/aaron/identity.yml": "person_id: aaron\nname: Aaron\nperson_type: agent\n",
     "team/members/abe/identity.yml": "person_id: abe\nname: Abe\nperson_type: human\n",
     "team/members/lax/identity.yml": "person_id: lax\nname: Lax\nperson_type: agent\n"
@@ -662,12 +662,12 @@
     [
      "hello",
      "ja",
-     "aiko"
+     "aira"
     ],
     [
      "hello.py",
      "ja",
-     "aiko"
+     "aira"
     ],
     [
      "hello.md",
@@ -675,12 +675,12 @@
      null
     ],
     [
-     "only_aiko",
+     "only_aira",
      "en",
-     "aiko"
+     "aira"
     ],
     [
-     "only_aiko",
+     "only_aira",
      "en",
      null
     ],
@@ -719,11 +719,11 @@
     "resolved": {
      "hello@ja@None": "config/commands/hello.ja.md",
      "hello@en@None": "config/commands/hello.md",
-     "hello@ja@aiko": "config/commands/hello.ja.md",
-     "hello.py@ja@aiko": "config/team/members/aiko/commands/hello.py",
+     "hello@ja@aira": "config/commands/hello.ja.md",
+     "hello.py@ja@aira": "config/team/members/aira/commands/hello.py",
      "hello.md@ja@None": "config/commands/hello.ja.md",
-     "only_aiko@en@aiko": "config/team/members/aiko/commands/only_aiko.sh",
-     "only_aiko@en@None": null,
+     "only_aira@en@aira": "config/team/members/aira/commands/only_aira.sh",
+     "only_aira@en@None": null,
      "functions/get_os_ui_language@ja@None": "config/commands/functions/get_os_ui_language.py",
      "functions/talk_as@ja@None": "templates/commands/functions/talk_as.ja.md",
      "functions/talk_as@fr@None": "templates/commands/functions/talk_as.en.md",
@@ -801,7 +801,7 @@
     },
     "team": {
      "language": "ja",
-     "default_person_id": "aiko",
+     "default_person_id": "aira",
      "members": [
       {
        "person_id": "aaron",
@@ -816,14 +816,14 @@
        "is_active": true
       },
       {
-       "person_id": "aiko",
+       "person_id": "aira",
        "name": "08",
        "person_type": "agent",
        "is_active": true
       },
       {
-       "person_id": "kenji",
-       "name": "Kenji",
+       "person_id": "kiren",
+       "name": "Kiren",
        "person_type": "agent",
        "is_active": false
       },

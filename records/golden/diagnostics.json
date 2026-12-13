@@ -3,7 +3,7 @@
   "id": "finished",
   "trace": {
    "source": "manual",
-   "person_id": "aiko",
+   "person_id": "aira",
    "command": "repository/issue_inspect",
    "workflow": "",
    "attributes": {
@@ -12,7 +12,7 @@
   },
   "run": {
    "command": "repository/issue_inspect",
-   "person": "aiko",
+   "person": "aira",
    "ends": "finished"
   },
   "index": [
@@ -26,7 +26,7 @@
     "call_id": null,
     "span": "",
     "source": "manual",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/issue_inspect",
     "workflow": "",
     "attributes": {
@@ -46,7 +46,7 @@
     "call_id": null,
     "span": "",
     "source": "manual",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/issue_inspect",
     "workflow": "",
     "attributes": {
@@ -54,7 +54,7 @@
     },
     "payload": {
      "command": "repository/issue_inspect",
-     "person": "aiko"
+     "person": "aira"
     },
     "timestamp": "<timestamp>"
    },
@@ -67,7 +67,7 @@
     "call_id": null,
     "span": "",
     "source": "manual",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/issue_inspect",
     "workflow": "",
     "attributes": {
@@ -75,7 +75,7 @@
     },
     "payload": {
      "command": "repository/issue_inspect",
-     "person": "aiko",
+     "person": "aira",
      "event_count": 2,
      "log_count": 0,
      "error_count": 0,
@@ -94,7 +94,7 @@
     "call_id": null,
     "span": "",
     "source": "manual",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/issue_inspect",
     "workflow": "",
     "attributes": {
@@ -102,7 +102,7 @@
     },
     "payload": {
      "command": "repository/issue_inspect",
-     "person": "aiko"
+     "person": "aira"
     },
     "timestamp": "<timestamp>"
    },
@@ -115,7 +115,7 @@
     "call_id": null,
     "span": "",
     "source": "manual",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/issue_inspect",
     "workflow": "",
     "attributes": {
@@ -123,7 +123,7 @@
     },
     "payload": {
      "command": "repository/issue_inspect",
-     "person": "aiko",
+     "person": "aira",
      "event_count": 2,
      "log_count": 0,
      "error_count": 0,
@@ -138,7 +138,7 @@
   "id": "failed",
   "trace": {
    "source": "manual",
-   "person_id": "aiko",
+   "person_id": "aira",
    "command": "repository/issue_inspect",
    "workflow": "",
    "attributes": {
@@ -147,7 +147,7 @@
   },
   "run": {
    "command": "repository/issue_inspect",
-   "person": "aiko",
+   "person": "aira",
    "ends": {
     "failed": {
      "error_type": "CommandError",
@@ -166,7 +166,7 @@
     "call_id": null,
     "span": "",
     "source": "manual",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/issue_inspect",
     "workflow": "",
     "attributes": {
@@ -186,7 +186,7 @@
     "call_id": null,
     "span": "",
     "source": "manual",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/issue_inspect",
     "workflow": "",
     "attributes": {
@@ -194,7 +194,7 @@
     },
     "payload": {
      "command": "repository/issue_inspect",
-     "person": "aiko"
+     "person": "aira"
     },
     "timestamp": "<timestamp>"
    },
@@ -207,7 +207,7 @@
     "call_id": null,
     "span": "",
     "source": "manual",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/issue_inspect",
     "workflow": "",
     "attributes": {
@@ -215,7 +215,7 @@
     },
     "payload": {
      "command": "repository/issue_inspect",
-     "person": "aiko",
+     "person": "aira",
      "error_type": "CommandError",
      "code": "",
      "event_count": 2,
@@ -236,7 +236,7 @@
     "call_id": null,
     "span": "",
     "source": "manual",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/issue_inspect",
     "workflow": "",
     "attributes": {
@@ -244,7 +244,7 @@
     },
     "payload": {
      "command": "repository/issue_inspect",
-     "person": "aiko"
+     "person": "aira"
     },
     "timestamp": "<timestamp>"
    },
@@ -257,7 +257,7 @@
     "call_id": null,
     "span": "",
     "source": "manual",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/issue_inspect",
     "workflow": "",
     "attributes": {
@@ -265,7 +265,7 @@
     },
     "payload": {
      "command": "repository/issue_inspect",
-     "person": "aiko",
+     "person": "aira",
      "error_type": "CommandError",
      "code": "",
      "event_count": 2,
@@ -282,7 +282,7 @@
   "id": "cancelled",
   "trace": {
    "source": "manual",
-   "person_id": "aiko",
+   "person_id": "aira",
    "command": "repository/issue_inspect",
    "workflow": "",
    "attributes": {
@@ -291,7 +291,7 @@
   },
   "run": {
    "command": "repository/issue_inspect",
-   "person": "aiko",
+   "person": "aira",
    "ends": "cancelled"
   },
   "index": [
@@ -305,7 +305,7 @@
     "call_id": null,
     "span": "",
     "source": "manual",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/issue_inspect",
     "workflow": "",
     "attributes": {
@@ -325,7 +325,7 @@
     "call_id": null,
     "span": "",
     "source": "manual",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/issue_inspect",
     "workflow": "",
     "attributes": {
@@ -333,7 +333,7 @@
     },
     "payload": {
      "command": "repository/issue_inspect",
-     "person": "aiko"
+     "person": "aira"
     },
     "timestamp": "<timestamp>"
    },
@@ -346,7 +346,7 @@
     "call_id": null,
     "span": "",
     "source": "manual",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/issue_inspect",
     "workflow": "",
     "attributes": {
@@ -354,7 +354,7 @@
     },
     "payload": {
      "command": "repository/issue_inspect",
-     "person": "aiko",
+     "person": "aira",
      "error_type": "CancelledError",
      "code": "cancelled",
      "event_count": 2,
@@ -375,7 +375,7 @@
     "call_id": null,
     "span": "",
     "source": "manual",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/issue_inspect",
     "workflow": "",
     "attributes": {
@@ -383,7 +383,7 @@
     },
     "payload": {
      "command": "repository/issue_inspect",
-     "person": "aiko"
+     "person": "aira"
     },
     "timestamp": "<timestamp>"
    },
@@ -396,7 +396,7 @@
     "call_id": null,
     "span": "",
     "source": "manual",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/issue_inspect",
     "workflow": "",
     "attributes": {
@@ -404,7 +404,7 @@
     },
     "payload": {
      "command": "repository/issue_inspect",
-     "person": "aiko",
+     "person": "aira",
      "error_type": "CancelledError",
      "code": "cancelled",
      "event_count": 2,
@@ -421,7 +421,7 @@
   "id": "the_run_names_its_command_and_not_its_member",
   "trace": {
    "source": "scheduled",
-   "person_id": "aiko",
+   "person_id": "aira",
    "command": "workflows/ticket_driven_workflow",
    "workflow": "ticket",
    "attributes": {
@@ -444,7 +444,7 @@
     "call_id": null,
     "span": "",
     "source": "scheduled",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/pr_inspect",
     "workflow": "ticket",
     "attributes": {
@@ -464,7 +464,7 @@
     "call_id": null,
     "span": "",
     "source": "scheduled",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/pr_inspect",
     "workflow": "ticket",
     "attributes": {
@@ -485,7 +485,7 @@
     "call_id": null,
     "span": "",
     "source": "scheduled",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/pr_inspect",
     "workflow": "ticket",
     "attributes": {
@@ -512,7 +512,7 @@
     "call_id": null,
     "span": "",
     "source": "scheduled",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/pr_inspect",
     "workflow": "ticket",
     "attributes": {
@@ -533,7 +533,7 @@
     "call_id": null,
     "span": "",
     "source": "scheduled",
-    "person_id": "aiko",
+    "person_id": "aira",
     "command": "repository/pr_inspect",
     "workflow": "ticket",
     "attributes": {

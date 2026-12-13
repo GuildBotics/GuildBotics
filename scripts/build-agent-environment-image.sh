@@ -23,7 +23,7 @@
 #
 # GUILDBOTICS_CLI names the CLI that loads and declares (default: the
 # Desktop's managed CLI, or `guildbotics` on PATH); set it to this checkout's
-# compiled Rust executable to use a development version. Extra arguments for
+# compiled Go executable to use a development version. Extra arguments for
 # it (such as `--workspace <dir>`) go in GUILDBOTICS_CLI_ARGS.
 set -euo pipefail
 

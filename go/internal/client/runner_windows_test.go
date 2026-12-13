@@ -22,7 +22,7 @@ func TestWindowsTaskReplacementAndSupervisorExecute(t *testing.T) {
 	if err := os.WriteFile(installer, []byte(serviceScript(stub, 7878, root)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	harness, err := os.ReadFile(filepath.Join("..", "..", "..", "crates", "gb-server", "src", "client", "runner-tests.ps1"))
+	harness, err := os.ReadFile("runner-tests.ps1")
 	if err != nil {
 		t.Fatal(err)
 	}

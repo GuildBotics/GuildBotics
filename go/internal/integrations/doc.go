@@ -1,2 +1,2 @@
-// Package integrations ports gb-integrations: the chat providers.
+// Package integrations implements the chat providers.
 package integrations

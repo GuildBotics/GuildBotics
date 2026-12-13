@@ -860,26 +860,22 @@ func TestHubScriptRetainsBusySourcesAcrossUpdates(t *testing.T) {
 	requireHubFile(t, h.buildFile("interrupted"), false)
 	requireHubFile(t, h.buildFile("linked"), true)
 	requireHubFile(t, elsewhere, true)
-	var locks []*base.FileLock
-	for _, mark := range []string{"Cargo.toml", "go.mod"} {
-		path := filepath.Join(old, mark)
-		writeFixture(t, path, "", 0o600)
-		file, err := os.Open(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		lock, err := base.TryLockWholeFile(file, true)
-		if err != nil || lock == nil {
-			_ = file.Close()
-			t.Fatalf("lock the running source: %v", err)
-		}
-		locks = append(locks, lock)
-		t.Cleanup(func() {
-			if locks != nil {
-				lock.Release()
-			}
-		})
+	path := filepath.Join(old, "go.mod")
+	writeFixture(t, path, "", 0o600)
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
 	}
+	lock, err := base.TryLockWholeFile(file, true)
+	if err != nil || lock == nil {
+		_ = file.Close()
+		t.Fatalf("lock the running source: %v", err)
+	}
+	t.Cleanup(func() {
+		if lock != nil {
+			lock.Release()
+		}
+	})
 	for _, candidate := range []string{"newer", "newest"} {
 		h.commit(candidate, 10)
 		h.operation("update", true)
@@ -887,10 +883,8 @@ func TestHubScriptRetainsBusySourcesAcrossUpdates(t *testing.T) {
 	}
 	requireHubFile(t, old, true)
 	requireHubFile(t, newBuild, false)
-	for _, lock := range locks {
-		lock.Release()
-	}
-	locks = nil
+	lock.Release()
+	lock = nil
 	newest := h.activeSource()
 	h.commit("final", 10)
 	h.operation("update", true)
@@ -902,14 +896,10 @@ func TestHubScriptRetainsBusySourcesAcrossUpdates(t *testing.T) {
 func TestHubPruneRemovesUnusedBuildsEvenWhenAnotherCannotBeRemoved(t *testing.T) {
 	env := cliTestEnv(t)
 	builds := filepath.Join(env.Home, "builds")
-	for _, tree := range []string{"kept", "unused", "held-go", "held-rust"} {
-		mark := "go.mod"
-		if tree == "held-rust" {
-			mark = "Cargo.toml"
-		}
-		path := filepath.Join(builds, tree, mark)
+	for _, tree := range []string{"kept", "unused", "held-go"} {
+		path := filepath.Join(builds, tree, "go.mod")
 		writeFixture(t, path, "", 0o600)
-		if strings.HasPrefix(tree, "held-") {
+		if tree == "held-go" {
 			file, err := os.Open(path)
 			if err != nil {
 				t.Fatal(err)
@@ -941,8 +931,8 @@ func TestHubPruneRemovesUnusedBuildsEvenWhenAnotherCannotBeRemoved(t *testing.T)
 	if err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 {
 		t.Fatalf("hub-prune: %v\n%s", err, output)
 	}
-	requireHubText(t, string(output), "held-go is in use", "held-rust is in use", "1 builds could not be removed")
-	for _, entry := range []string{"kept", "held-go", "held-rust", "a-stuck", "current", "linked"} {
+	requireHubText(t, string(output), "held-go is in use", "1 builds could not be removed")
+	for _, entry := range []string{"kept", "held-go", "a-stuck", "current", "linked"} {
 		requireHubFile(t, filepath.Join(builds, entry), true)
 	}
 	for _, entry := range []string{"unused", "interrupted"} {

@@ -3,7 +3,7 @@
 //
 // An agent takes up its ready tickets from the top of the Ready lane (its
 // rank): the agent module
-// (`crates/branvil/src/agent/patrol.rs`, `ticket_candidates`).
+// (`go/internal/branvil/agent_patrol.go`, `TicketCandidates`).
 // The owner sets that order; when a ticket that is not yet started then waits
 // for one another member is working on, the system decides when it starts.
 

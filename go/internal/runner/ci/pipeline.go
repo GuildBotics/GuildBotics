@@ -145,7 +145,7 @@ type CacheDef struct {
 	// and saved after the job.
 	Paths []string `json:"paths"`
 	// KeyFiles are files whose content is part of the cache key
-	// (`Cargo.lock`, ...); a missing member is none.
+	// (`go.sum`, ...); a missing member is none.
 	KeyFiles []string `json:"key_files,omitzero"`
 }
 

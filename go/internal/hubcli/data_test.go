@@ -40,7 +40,7 @@ func TestHubDataRestoresAnActualRustBackupAndMigratesOnlyCopiedRoots(t *testing.
 	if err := writeBackupManifest(archive, []string{identity, workspace}); err != nil {
 		t.Fatal(err)
 	}
-	fixture := filepath.Join("..", "..", "..", "crates", "branvil", "tests", "fixtures", "schema-58", "backup")
+	fixture := filepath.Join("..", "branvil", "testdata", "schema-58", "backup")
 	if err := os.CopyFS(filepath.Join(archive, backupCodeHost), os.DirFS(fixture)); err != nil {
 		t.Fatal(err)
 	}

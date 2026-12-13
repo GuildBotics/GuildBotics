@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Export the CLI provisioning data consumed by the Rust snapshot recipe."""
+"""Export the CLI provisioning data consumed by the Go snapshot recipe."""
 
 from __future__ import annotations
 

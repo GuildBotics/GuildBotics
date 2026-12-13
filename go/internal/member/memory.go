@@ -547,7 +547,7 @@ func (m Memory) Context() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	baseline, err := guildbotics.Assets.ReadFile("crates/gb-member/src/baseline-policy.txt")
+	baseline, err := guildbotics.Assets.ReadFile("go/internal/member/baseline-policy.txt")
 	if err != nil {
 		return nil, err
 	}

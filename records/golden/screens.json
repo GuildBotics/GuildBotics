@@ -1,7 +1,7 @@
 {
   "config": {
     "team/project.yml": "name: Example\nlanguage: ja\n",
-    "team/members/aiko/member.yml": "is_active: true\nprofile: {roles: {}}\n",
+    "team/members/aira/member.yml": "is_active: true\nprofile: {roles: {}}\n",
     "commands/look.md": "---\nname: {en: Look, ja: 調べる}\ndescription: Inspect {target}\nread_only: true\nargs:\n  target: {default: example}\ninputs: {message: hidden}\n---\nInspect ${1}, {{ other }} and {target}\n",
     "commands/look.fr.md": "French\n",
     "commands/look.en.md": "---\nname: English\n---\nEnglish\n",
@@ -28,7 +28,7 @@
     "commands/ßeta-ǳUNG-ΟΣ.md": "Unicode\n"
   },
   "identity": {
-    ".guildbotics/config/team/members/aiko/identity.yml": "person_id: aiko\nname: Aiko\nperson_type: agent\n"
+    ".guildbotics/config/team/members/aira/identity.yml": "person_id: aira\nname: Aira\nperson_type: agent\n"
   },
   "expected": {
     "files": {
@@ -187,14 +187,14 @@
       },
       "members": [
         {
-          "person_id": "aiko",
-          "name": "Aiko",
+          "person_id": "aira",
+          "name": "Aira",
           "person_type": "agent",
           "is_active": true,
           "roles": []
         }
       ],
-      "default_person_id": "aiko",
+      "default_person_id": "aira",
       "problem": ""
     },
     "details": [
@@ -614,7 +614,7 @@
         "call_id": null,
         "span": "",
         "source": "manual",
-        "person_id": "aiko",
+        "person_id": "aira",
         "command": "look",
         "workflow": "",
         "attributes": {
@@ -631,7 +631,7 @@
         "type": "command.started",
         "trace_id": "success",
         "timestamp": "2026-11-03T00:00:00+00:00",
-        "person_id": "aiko",
+        "person_id": "aira",
         "source": "manual",
         "command": "look",
         "attributes": {
@@ -640,7 +640,7 @@
         },
         "payload": {
           "command": "look",
-          "person": "aiko"
+          "person": "aira"
         }
       },
       {
@@ -648,7 +648,7 @@
         "type": "command.finished",
         "trace_id": "success",
         "timestamp": "2026-11-03T00:00:02+00:00",
-        "person_id": "aiko",
+        "person_id": "aira",
         "source": "manual",
         "command": "look",
         "attributes": {
@@ -672,7 +672,7 @@
         "call_id": null,
         "span": "",
         "source": "manual",
-        "person_id": "aiko",
+        "person_id": "aira",
         "command": "look",
         "workflow": "",
         "attributes": {
@@ -689,7 +689,7 @@
         "type": "command.started",
         "trace_id": "failure",
         "timestamp": "2026-11-03T00:00:10+00:00",
-        "person_id": "aiko",
+        "person_id": "aira",
         "source": "manual",
         "command": "look",
         "attributes": {
@@ -698,7 +698,7 @@
         },
         "payload": {
           "command": "look",
-          "person": "aiko"
+          "person": "aira"
         }
       },
       {
@@ -706,7 +706,7 @@
         "type": "command.failed",
         "trace_id": "failure",
         "timestamp": "2026-11-03T00:00:12+00:00",
-        "person_id": "aiko",
+        "person_id": "aira",
         "source": "manual",
         "command": "look",
         "attributes": {
@@ -731,7 +731,7 @@
         "call_id": null,
         "span": "",
         "source": "manual",
-        "person_id": "aiko",
+        "person_id": "aira",
         "command": "look",
         "workflow": "",
         "attributes": {
@@ -748,7 +748,7 @@
         "type": "command.started",
         "trace_id": "running",
         "timestamp": "2026-11-03T00:00:20+00:00",
-        "person_id": "aiko",
+        "person_id": "aira",
         "source": "manual",
         "command": "look",
         "attributes": {
@@ -757,21 +757,21 @@
         },
         "payload": {
           "command": "look",
-          "person": "aiko"
+          "person": "aira"
         }
       }
     ],
     "sessions": {
-      "failure.jsonl": "{\"kind\": \"event\", \"type\": \"command.started\", \"trace_id\": \"failure\", \"timestamp\": \"2026-11-03T00:00:10+00:00\", \"person_id\": \"aiko\", \"source\": \"manual\", \"command\": \"look\", \"attributes\": {\"run.entry\": \"command\", \"test\": \"failure\"}, \"payload\": {\"command\": \"look\", \"person\": \"aiko\"}}\n{\"kind\": \"io\", \"type\": \"command.output\", \"trace_id\": \"failure\", \"timestamp\": \"2026-11-03T00:00:11+00:00\", \"person_id\": \"aiko\", \"source\": \"manual\", \"command\": \"look\", \"attributes\": {\"run.entry\": \"command\", \"test\": \"failure\"}, \"payload\": {\"output\": \"result 日本語\\n\"}}\n{\"kind\": \"event\", \"type\": \"command.failed\", \"trace_id\": \"failure\", \"timestamp\": \"2026-11-03T00:00:12+00:00\", \"person_id\": \"aiko\", \"source\": \"manual\", \"command\": \"look\", \"attributes\": {\"run.entry\": \"command\", \"test\": \"failure\"}, \"payload\": {\"error_type\": \"CommandError\", \"event_count\": 2, \"log_count\": 0, \"error_count\": 1, \"span_count\": 0}}\n",
-      "success.jsonl": "{\"kind\": \"event\", \"type\": \"command.started\", \"trace_id\": \"success\", \"timestamp\": \"2026-11-03T00:00:00+00:00\", \"person_id\": \"aiko\", \"source\": \"manual\", \"command\": \"look\", \"attributes\": {\"run.entry\": \"command\", \"test\": \"success\"}, \"payload\": {\"command\": \"look\", \"person\": \"aiko\"}}\n{\"kind\": \"io\", \"type\": \"command.output\", \"trace_id\": \"success\", \"timestamp\": \"2026-11-03T00:00:01+00:00\", \"person_id\": \"aiko\", \"source\": \"manual\", \"command\": \"look\", \"attributes\": {\"run.entry\": \"command\", \"test\": \"success\"}, \"payload\": {\"output\": \"result 日本語\\n\"}}\n{\"kind\": \"event\", \"type\": \"command.finished\", \"trace_id\": \"success\", \"timestamp\": \"2026-11-03T00:00:02+00:00\", \"person_id\": \"aiko\", \"source\": \"manual\", \"command\": \"look\", \"attributes\": {\"run.entry\": \"command\", \"test\": \"success\"}, \"payload\": {\"event_count\": 2, \"log_count\": 0, \"error_count\": 0, \"span_count\": 0}}\n",
-      "running.jsonl": "{\"kind\": \"event\", \"type\": \"command.started\", \"trace_id\": \"running\", \"timestamp\": \"2026-11-03T00:00:20+00:00\", \"person_id\": \"aiko\", \"source\": \"manual\", \"command\": \"look\", \"attributes\": {\"run.entry\": \"command\", \"test\": \"running\"}, \"payload\": {\"command\": \"look\", \"person\": \"aiko\"}}\n{\"kind\": \"io\", \"type\": \"command.output\", \"trace_id\": \"running\", \"timestamp\": \"2026-11-03T00:00:21+00:00\", \"person_id\": \"aiko\", \"source\": \"manual\", \"command\": \"look\", \"attributes\": {\"run.entry\": \"command\", \"test\": \"running\"}, \"payload\": {\"output\": \"result 日本語\\n\"}}\n"
+      "failure.jsonl": "{\"kind\": \"event\", \"type\": \"command.started\", \"trace_id\": \"failure\", \"timestamp\": \"2026-11-03T00:00:10+00:00\", \"person_id\": \"aira\", \"source\": \"manual\", \"command\": \"look\", \"attributes\": {\"run.entry\": \"command\", \"test\": \"failure\"}, \"payload\": {\"command\": \"look\", \"person\": \"aira\"}}\n{\"kind\": \"io\", \"type\": \"command.output\", \"trace_id\": \"failure\", \"timestamp\": \"2026-11-03T00:00:11+00:00\", \"person_id\": \"aira\", \"source\": \"manual\", \"command\": \"look\", \"attributes\": {\"run.entry\": \"command\", \"test\": \"failure\"}, \"payload\": {\"output\": \"result 日本語\\n\"}}\n{\"kind\": \"event\", \"type\": \"command.failed\", \"trace_id\": \"failure\", \"timestamp\": \"2026-11-03T00:00:12+00:00\", \"person_id\": \"aira\", \"source\": \"manual\", \"command\": \"look\", \"attributes\": {\"run.entry\": \"command\", \"test\": \"failure\"}, \"payload\": {\"error_type\": \"CommandError\", \"event_count\": 2, \"log_count\": 0, \"error_count\": 1, \"span_count\": 0}}\n",
+      "success.jsonl": "{\"kind\": \"event\", \"type\": \"command.started\", \"trace_id\": \"success\", \"timestamp\": \"2026-11-03T00:00:00+00:00\", \"person_id\": \"aira\", \"source\": \"manual\", \"command\": \"look\", \"attributes\": {\"run.entry\": \"command\", \"test\": \"success\"}, \"payload\": {\"command\": \"look\", \"person\": \"aira\"}}\n{\"kind\": \"io\", \"type\": \"command.output\", \"trace_id\": \"success\", \"timestamp\": \"2026-11-03T00:00:01+00:00\", \"person_id\": \"aira\", \"source\": \"manual\", \"command\": \"look\", \"attributes\": {\"run.entry\": \"command\", \"test\": \"success\"}, \"payload\": {\"output\": \"result 日本語\\n\"}}\n{\"kind\": \"event\", \"type\": \"command.finished\", \"trace_id\": \"success\", \"timestamp\": \"2026-11-03T00:00:02+00:00\", \"person_id\": \"aira\", \"source\": \"manual\", \"command\": \"look\", \"attributes\": {\"run.entry\": \"command\", \"test\": \"success\"}, \"payload\": {\"event_count\": 2, \"log_count\": 0, \"error_count\": 0, \"span_count\": 0}}\n",
+      "running.jsonl": "{\"kind\": \"event\", \"type\": \"command.started\", \"trace_id\": \"running\", \"timestamp\": \"2026-11-03T00:00:20+00:00\", \"person_id\": \"aira\", \"source\": \"manual\", \"command\": \"look\", \"attributes\": {\"run.entry\": \"command\", \"test\": \"running\"}, \"payload\": {\"command\": \"look\", \"person\": \"aira\"}}\n{\"kind\": \"io\", \"type\": \"command.output\", \"trace_id\": \"running\", \"timestamp\": \"2026-11-03T00:00:21+00:00\", \"person_id\": \"aira\", \"source\": \"manual\", \"command\": \"look\", \"attributes\": {\"run.entry\": \"command\", \"test\": \"running\"}, \"payload\": {\"output\": \"result 日本語\\n\"}}\n"
     },
     "traces": {
       "traces": [
         {
           "trace_id": "running",
           "source": "manual",
-          "person_id": "aiko",
+          "person_id": "aira",
           "command": "look",
           "workflow": "",
           "title": "look",
@@ -791,7 +791,7 @@
         {
           "trace_id": "failure",
           "source": "manual",
-          "person_id": "aiko",
+          "person_id": "aira",
           "command": "look",
           "workflow": "",
           "title": "look",
@@ -811,7 +811,7 @@
         {
           "trace_id": "success",
           "source": "manual",
-          "person_id": "aiko",
+          "person_id": "aira",
           "command": "look",
           "workflow": "",
           "title": "look",
@@ -836,7 +836,7 @@
         "summary": {
           "trace_id": "success",
           "source": "manual",
-          "person_id": "aiko",
+          "person_id": "aira",
           "command": "look",
           "workflow": "",
           "title": "look",
@@ -863,7 +863,7 @@
             "call_id": null,
             "span": "",
             "source": "manual",
-            "person_id": "aiko",
+            "person_id": "aira",
             "command": "look",
             "workflow": "",
             "type": "command.started",
@@ -875,7 +875,7 @@
             },
             "payload": {
               "command": "look",
-              "person": "aiko"
+              "person": "aira"
             },
             "presentation": {
               "label_key": "diagnostics.executions.eventTypes.command_started",
@@ -896,7 +896,7 @@
             "call_id": null,
             "span": "",
             "source": "manual",
-            "person_id": "aiko",
+            "person_id": "aira",
             "command": "look",
             "workflow": "",
             "type": "command.output",
@@ -928,7 +928,7 @@
             "call_id": null,
             "span": "",
             "source": "manual",
-            "person_id": "aiko",
+            "person_id": "aira",
             "command": "look",
             "workflow": "",
             "type": "command.finished",
@@ -962,7 +962,7 @@
         "summary": {
           "trace_id": "failure",
           "source": "manual",
-          "person_id": "aiko",
+          "person_id": "aira",
           "command": "look",
           "workflow": "",
           "title": "look",
@@ -989,7 +989,7 @@
             "call_id": null,
             "span": "",
             "source": "manual",
-            "person_id": "aiko",
+            "person_id": "aira",
             "command": "look",
             "workflow": "",
             "type": "command.started",
@@ -1001,7 +1001,7 @@
             },
             "payload": {
               "command": "look",
-              "person": "aiko"
+              "person": "aira"
             },
             "presentation": {
               "label_key": "diagnostics.executions.eventTypes.command_started",
@@ -1022,7 +1022,7 @@
             "call_id": null,
             "span": "",
             "source": "manual",
-            "person_id": "aiko",
+            "person_id": "aira",
             "command": "look",
             "workflow": "",
             "type": "command.output",
@@ -1054,7 +1054,7 @@
             "call_id": null,
             "span": "",
             "source": "manual",
-            "person_id": "aiko",
+            "person_id": "aira",
             "command": "look",
             "workflow": "",
             "type": "command.failed",
@@ -1089,7 +1089,7 @@
         "summary": {
           "trace_id": "running",
           "source": "manual",
-          "person_id": "aiko",
+          "person_id": "aira",
           "command": "look",
           "workflow": "",
           "title": "look",
@@ -1116,7 +1116,7 @@
             "call_id": null,
             "span": "",
             "source": "manual",
-            "person_id": "aiko",
+            "person_id": "aira",
             "command": "look",
             "workflow": "",
             "type": "command.started",
@@ -1128,7 +1128,7 @@
             },
             "payload": {
               "command": "look",
-              "person": "aiko"
+              "person": "aira"
             },
             "presentation": {
               "label_key": "diagnostics.executions.eventTypes.command_started",
@@ -1149,7 +1149,7 @@
             "call_id": null,
             "span": "",
             "source": "manual",
-            "person_id": "aiko",
+            "person_id": "aira",
             "command": "look",
             "workflow": "",
             "type": "command.output",

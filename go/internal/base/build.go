@@ -1,4 +1,4 @@
-// Package base ports gb-base: where the machine's records are, host paths,
+// Package base implements where the machine's records are, host paths,
 // file locks, shared writes and the build's version.
 package base
 

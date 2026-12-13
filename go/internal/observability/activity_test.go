@@ -1,7 +1,6 @@
 package observability
 
-// The activity facts' own reads and recovery writes
-// (crates/gb-observability/src/activity.rs tests).
+// The activity facts' own reads and recovery writes.
 
 import (
 	"os"

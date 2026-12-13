@@ -1038,7 +1038,7 @@ func errorPath(err error) string {
 // BuildCacheKey names the build cache of person's runs from workspace on
 // a runner.
 func BuildCacheKey(workspace, person string) string {
-	return environment.VolumeKey(environment.SccacheDir(workspace, person))
+	return environment.VolumeKey(environment.BuildCacheDir(workspace, person))
 }
 
 func registeredWorkspaces(data string) ([]string, error) { return workspace.Registered(data) }

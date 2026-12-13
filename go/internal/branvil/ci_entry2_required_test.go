@@ -11,7 +11,7 @@ import (
 )
 
 // Required checks and the merge gate through the service, its Git and a
-// scripted runner (Rust tests/ci.rs).
+// scripted runner.
 
 const ciPipelineFile = ".guildbotics-ci.toml"
 

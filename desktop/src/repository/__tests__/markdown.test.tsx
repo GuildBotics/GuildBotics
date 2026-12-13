@@ -12,7 +12,7 @@ import { href } from "../router/routes";
 import { keys } from "../query/keys";
 import { applyChange } from "../query/events";
 import { fakeApi, json, apiError } from "../test/fakeApi";
-import examples from "../../../../crates/branvil/tests/fixtures/markdown-references.json";
+import examples from "../../../../go/internal/branvil/testdata/markdown-references.json";
 import { drawDiagram } from "../../ui/diagram";
 
 // Mermaid needs a layout engine to measure text, which jsdom does not have.
