@@ -14,8 +14,7 @@ permissions:
 
 jobs:
   go-macos:
-    # The darwin half of go-check in .guildbotics-ci.toml. The job runs for
-    # every change, so its check always reports.
+    # Keep the job itself unconditional so the required check always reports.
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -32,7 +31,7 @@ jobs:
           go=false
           while IFS= read -r path; do
             case "$path" in
-              .github/workflows/ci.yml | *.go | go.mod | go.sum) go=true ;;
+              .github/workflows/ci.yml | go/* | *.go | go.mod | go.sum | guildbotics/templates/* | skills/guildbotics/SKILL.md | hub-update.json) go=true ;;
             esac
           done <<<"$changed"
           echo "go=$go" >> "$GITHUB_OUTPUT"
@@ -40,16 +39,14 @@ jobs:
         if: steps.changes.outputs.go == 'true'
         with:
           go-version-file: go.mod
-      - name: Go static checks
+      - name: Darwin SDK checks and native tests
         if: steps.changes.outputs.go == 'true'
-        run: |
-          go vet ./go/... .
-          go tool staticcheck ./go/... .
+        env:
+          CGO_ENABLED: "1"
+        run: go run ./go/cmd/native-ci
 
   go-windows:
-    # The packages the Go client is built from, tested on Windows with the
-    # same MinGW cgo as its cross-build; go-test runs every package on Linux.
-    # Then the client built from them keeps client-windows' contracts.
+    # Branvil cross-checks the client and runs the shared tests on Linux.
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -69,7 +66,7 @@ jobs:
           go=false
           while IFS= read -r path; do
             case "$path" in
-              .github/workflows/ci.yml | *.go | go.mod | go.sum | scripts/go-build.sh) go=true ;;
+              .github/workflows/ci.yml | go/* | *.go | go.mod | go.sum | guildbotics/templates/* | skills/guildbotics/SKILL.md | hub-update.json | scripts/go-build.sh) go=true ;;
             esac
           done <<<"$changed"
           echo "go=$go" >> "$GITHUB_OUTPUT"
@@ -83,16 +80,14 @@ jobs:
           msystem: MINGW64
           path-type: inherit
           install: mingw-w64-x86_64-gcc
-      - name: Windows client packages
+      - name: Native Windows client tests
         shell: msys2 {0}
         if: steps.changes.outputs.go == 'true'
         env:
           CGO_ENABLED: "1"
-        run: |
-          packages=$(go list -deps -f '{{with .Module}}{{if eq .Path "guildbotics"}}{{$.ImportPath}}{{end}}{{end}}' ./go/cmd/guildbotics-client) || exit 1
-          go test -count=1 $packages
-      # Branvil's client-windows job builds the distributed release binary
-      # with the same script.
+        run: go run ./go/cmd/native-ci
+      # Build a local copy for the isolated smoke test. Branvil's
+      # client-windows owns the release artifact.
       - name: Build the Windows client
         shell: msys2 {0}
         if: steps.changes.outputs.go == 'true'

@@ -67,12 +67,14 @@ func TestCanonicalizeResolvesLinksAsTheOSSpellsThem(t *testing.T) {
 	}
 	real := filepath.Join(root, "Real")
 	writeTestFile(t, filepath.Join(real, "f"), "")
-	if err := os.Symlink(real, filepath.Join(root, "link")); err != nil {
-		t.Skipf("no links here: %v", err)
-	}
-	if got, err := Canonicalize(filepath.Join(root, "link", "f")); err != nil || got != filepath.Join(real, "f") {
-		t.Errorf("through the link: %q, %v", got, err)
-	}
+	t.Run("symlink", func(t *testing.T) {
+		if err := os.Symlink(real, filepath.Join(root, "link")); err != nil {
+			t.Skipf("no links here: %v", err)
+		}
+		if got, err := Canonicalize(filepath.Join(root, "link", "f")); err != nil || got != filepath.Join(real, "f") {
+			t.Errorf("through the link: %q, %v", got, err)
+		}
+	})
 	if _, err := os.Stat(filepath.Join(root, "real")); err == nil && runtime.GOOS != "linux" {
 		// A case-insensitive volume: the name is spelled as on disk.
 		if got, err := Canonicalize(filepath.Join(root, "real")); err != nil || got != real {
