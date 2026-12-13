@@ -3,9 +3,34 @@ package main
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"testing"
 )
+
+func TestNewClientTestsRunUnlessTheirSuiteIsPortable(t *testing.T) {
+	p := pkg{Dir: t.TempDir(), ImportPath: "guildbotics/go/internal/base"}
+	for name, source := range map[string]string{
+		"new_test.go": "func TestIndirect(t *testing.T) { helper(t) }",
+		"json_test.go": `
+func TestPortable(t *testing.T) {}
+func TestPlatform(t *testing.T) { check(runtime.GOOS) }
+func TestPath(t *testing.T) { check(filepath.Separator) }`,
+		"new_windows_test.go": `
+func TestNative(t *testing.T) {}
+func TestRealDeviceSession(t *testing.T) {}`,
+	} {
+		if err := os.WriteFile(filepath.Join(p.Dir, name), []byte("package base\n"+source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		p.TestGoFiles = append(p.TestGoFiles, name)
+	}
+	got := p.tests("windows", nil)
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"TestIndirect", "TestNative", "TestPath", "TestPlatform"}) {
+		t.Fatal(got)
+	}
+}
 
 // Exercise both build selections on Branvil without running foreign binaries.
 func TestNativePlans(t *testing.T) {
@@ -24,6 +49,18 @@ func TestNativePlans(t *testing.T) {
 		p := selectTests(c.target, out)
 		t.Logf("%s: %d static packages, %d test packages, %d tests", c.target, len(p.checks), len(p.packages), len(p.names))
 		const prefix = "guildbotics/go/internal/"
+		if c.target == "windows" {
+			for _, test := range []string{
+				"client.TestCallerPathAcceptsMissingDestinationsButRejectsAFileAsParent",
+				"client.TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles",
+				"workspace.TestTheWorkspaceFilesAreWrittenAsTheFixtureHasThem",
+				"environment.TestAPrivateRunCwdMountsOnlyItsOwnDirectory",
+			} {
+				if !p.pending[prefix+test] {
+					t.Errorf("missing Windows contract %s", test)
+				}
+			}
+		}
 		if !p.pending[prefix+c.hostOnly] || !p.pending[prefix+c.shared] || slices.Contains(p.packages, prefix+"wire") || slices.Contains(p.names, "TestRealDeviceOwnerExitStopsTheVM") {
 			t.Errorf("%s: %v", c.target, p.pending)
 		}

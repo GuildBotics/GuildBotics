@@ -66,7 +66,7 @@ jobs:
           go=false
           while IFS= read -r path; do
             case "$path" in
-              .github/workflows/ci.yml | go/* | *.go | go.mod | go.sum | guildbotics/templates/* | skills/guildbotics/SKILL.md | hub-update.json | scripts/go-build.sh) go=true ;;
+              .github/workflows/ci.yml | go/* | *.go | go.mod | go.sum | guildbotics/templates/* | skills/guildbotics/SKILL.md | hub-update.json | records/golden/* | scripts/go-build.sh) go=true ;;
             esac
           done <<<"$changed"
           echo "go=$go" >> "$GITHUB_OUTPUT"

@@ -18,9 +18,52 @@ import (
 	"strings"
 )
 
-// Tests in host-only files are automatic. For shared files, name the
-// contracts that exercise native implementations even without a build tag.
-const both = `
+// Host-only tests are automatic. These contracts must be present even if
+// build tags change or a test is moved to a different file.
+const windows = `
+TestWindowsInstallUsesUserprofileAndUpdatesUserPathOnce
+TestWindowsReplacesARunningImage
+TestWindowsTaskReplacementAndSupervisorExecute
+TestWindowsZonesAreToldByTheirIANANames
+TestRelocatedClientInstallsEmbeddedSkillsAndHasOnlyClientCommands
+`
+
+// New client test files run by default. These suites cover shared formats,
+// protocols, calculations and stand-ins that Branvil already exercises.
+const portable = `
+base/i18n base/json base/service base/shell base/timefmt base/url base/utf8lossy
+cli/commands client/connect config/catalog config/debug config/golden config/pyliteral
+config/resolvedguest config/team config/yaml config/agentenvironment
+config/keychain/credentialmanager config/keychain/secretservice
+environment/cancellation environment/guest_path environment/guestprocess
+environment/image_sweep environment/image environment/language environment/microvm environment/settle
+loopbackauth/codes loopbackauth/consent loopbackauth/origin loopbackauth/routes loopbackauth/secret loopbackauth/session
+member/command member/output observability/activity observability/boundaries
+observability/diagnostics observability/health observability/reader observability/resolution
+observability/run_index observability/streams observability/trace
+protocol/auth protocol/command protocol/endpoint protocol/member
+protocol/memberrun/relay_flush protocol/memberrun/relay protocol/memberrun/wire
+runner/ci/api runner/ci/config runner/ci/images runner/ci/queue
+runner/executor/images runner/host/host runner/images
+vm/exec vm/image vm/job vm/mount vm/network vm/sigchld_other wire/golden wire/wire
+`
+
+// These tests require Unix semantics or external fixtures and explicitly
+// skip Windows. Keep skips fatal for every selected top-level test.
+const unsupported = `
+TestTheOSLinksAtTheTopAreSpelledAsWhatTheyName
+TestInstallOnlyDeletesListedDesktopCopiesAfterConfirmation
+TestReloadedCommandWritebackRefusesAReplacedRootAndInvalidIDs
+TestAFailedApplyPutsBackWhatItHadWritten
+TestConfigDirectoryRevisionsMatchPython
+TestInterruptedAlertSavePreservesDismissedState
+TestExistingRecordEndpointsMatchProductionGolden
+TestAMemberProcessInheritsHomeTimeZoneAndLanguageWithExplicitOverrides
+TestCredentialsEnterOnStdinAndLeaveOnlyAsRegularUnlinkedFiles
+`
+
+const darwin = `
+TestExistingSymlinkAncestorsDecideTheLockScope
 TestANameIsAbsolutePlainAndClimbsNowhere
 TestCanonicalizeResolvesLinksAsTheOSSpellsThem
 TestAnotherProcessObservesTheSameLock
@@ -29,51 +72,6 @@ TestRuntimeMountsAcceptPreciseFilesUnderDeniedAncestorsButNeverLinks
 TestDeviceSnapshotRefusalPrecedesFilesystemAndReadySnapshotExposesFilesystemProblem
 TestTheMachineIsNamedAfterItsHostOnce
 TestAMicroVMsMetricsAreItsHostUsage
-`
-
-const windows = `
-TestWindowsInstallUsesUserprofileAndUpdatesUserPathOnce
-TestWindowsReplacesARunningImage
-TestWindowsTaskReplacementAndSupervisorExecute
-TestWindowsZonesAreToldByTheirIANANames
-TestRelocatedClientInstallsEmbeddedSkillsAndHasOnlyClientCommands
-TestTheRootIsTheConfiguredOneOrUnderHome
-TestASourceTreeIsRemovedOnlyOnceNoProcessHoldsIt
-TestAHeldLockMakesTheNextHolderWaitUntilItIsReleased
-TestAContenderReadsTheOwnerAfterTheReservedLockByte
-TestAWriteReplacesTheFileWholeAndLeavesNothingBesideIt
-TestFilesAreRenamedAndRemovedOnlyUnderTheHeldDirectory
-TestACommandRunsWithOnlyItsOwnEnvironmentAndDirectory
-TestALinkedWorktreeSelectsLikeARepositoryDirectory
-TestTrackedFilesKeepTheirOnDiskSpelling
-TestFirstExecutableOnPathIsReportedOnlyWhenItShadowsManaged
-TestRetryFinishesAnInterruptedManagedSkillInstall
-TestCleanupRemovesOnlyThisExecutablesOldImages
-TestReplacementIsCompleteAndHashFailurePreservesTheExecutable
-TestSecretsCommandsKeepValuesOutOfRecordsAndExportWithPrivatePermissions
-TestSharedCommandFilesAreWrittenOnlyAsTheyRun
-TestPathsCannotEscapeConfigAndIOErrorsAreNotContention
-TestTwoStoresShareOneImmutableKeyAndPersistOnlyCiphertext
-TestLocalViewKeepsWrittenSpellingAndDocumentDriveRelativeNames
-TestGrantDocumentsLocalPathsOptionalFilesAndInvalidPopulation
-TestWorkspaceFreeClientProtectsEverySensitiveHomeDirectory
-TestRetriesReuseFilesOnlyAfterWritersAndReadersRelease
-TestRunDirectoriesArePrivateUntilFinishedAndRejectLinks
-TestACrashedProcessReleasesTheLeaseAndOrphansExpire
-TestColonNamesFollowTheHostPlatform
-TestWriteBackIsConfinedAndChecksEveryChangeFirst
-TestWritesAndDeletesOnlyWhileTheOriginalsMatch
-TestExportedFingerprintsKeepAClientWriteBackAtomicOnConflict
-TestArtifactValidatesEntriesBeforeWriting
-TestAnArchiveHoldsOnlyPlainNamesOfFilesAndDirectories
-TestRecoverySkipsDamagedHistoryAndPreservesReadableSiblings
-TestReturnedArchivesUnpackOnlyInsideTheirDirectory
-TestArtifactsSkipLinksAndStayInsideTheWorkDirectory
-TestAClosedImageCanBeFlushed
-TestProcessesStartingTogetherGetTheSameIdentity
-`
-
-const darwin = `
 TestMacOSLockedStatusIsLockedAndOthersUnavailable
 TestTheOSLinksAtTheTopAreSpelledAsWhatTheyName
 TestAnUnreadableAncestorOrFileStopsBeforeWriting
@@ -124,21 +122,41 @@ func (p pkg) native() bool {
 	return false
 }
 
-func (p pkg) tests(shared []string) []string {
+// A platform assertion in a shared suite takes precedence over its classification.
+func platformTest(f *ast.FuncDecl) bool {
+	for selector := range ast.Preorder(f) {
+		if s, ok := selector.(*ast.SelectorExpr); ok {
+			switch s.Sel.Name {
+			case "GOOS", "Separator", "ListSeparator", "PathSeparator", "PathListSeparator":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (p pkg) tests(target string, required []string) []string {
 	var tests []string
+	portableFiles, unavailable := strings.Fields(portable), strings.Fields(unsupported)
 	for _, name := range slices.Concat(p.TestGoFiles, p.XTestGoFiles) {
 		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(p.Dir, name), nil, parser.SkipObjectResolution)
 		if err != nil {
 			log.Fatal(err)
 		}
 		native := !linuxFile(p.Dir, name)
+		suite := strings.TrimPrefix(p.ImportPath, "guildbotics/go/internal/") + "/" + strings.TrimSuffix(name, "_test.go")
+		shared := slices.Contains(portableFiles, suite)
 		for _, decl := range file.Decls {
 			f, ok := decl.(*ast.FuncDecl)
 			if !ok || f.Recv != nil {
 				continue
 			}
 			n := f.Name.Name
-			if strings.HasPrefix(n, "Test") && n != "TestMain" && !strings.HasPrefix(n, "TestRealDevice") && (native || slices.Contains(shared, n)) {
+			if !strings.HasPrefix(n, "Test") || n == "TestMain" || strings.HasPrefix(n, "TestRealDevice") {
+				continue
+			}
+			client := target == "windows" && !slices.Contains(unavailable, n) && (!shared || platformTest(f))
+			if native || slices.Contains(required, n) || client {
 				tests = append(tests, n)
 			}
 		}
@@ -163,7 +181,7 @@ type plan struct {
 }
 
 func selectTests(target string, listing []byte) plan {
-	required := strings.Fields(both + map[string]string{"windows": windows, "darwin": darwin}[target])
+	required := strings.Fields(map[string]string{"windows": windows, "darwin": darwin}[target])
 	result := plan{pending: map[string]bool{}}
 	dec := json.NewDecoder(bytes.NewReader(listing))
 	for dec.More() {
@@ -177,7 +195,7 @@ func selectTests(target string, listing []byte) plan {
 		if target == "darwin" && p.native() {
 			result.checks = append(result.checks, p.ImportPath)
 		}
-		tests := p.tests(required)
+		tests := p.tests(target, required)
 		if len(tests) > 0 {
 			result.packages = append(result.packages, p.ImportPath)
 			result.names = append(result.names, tests...)
