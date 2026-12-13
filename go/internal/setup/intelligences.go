@@ -192,7 +192,7 @@ func (c IntelligenceConfig) slots(view config.View, person *string, name string)
 	return slots, nil
 }
 
-func textAt(data map[string]any, key, fallback string) string {
+func pythonTextAt(data map[string]any, key, fallback string) string {
 	if value, ok := data[key]; ok {
 		return pythonText(value)
 	}
@@ -318,7 +318,7 @@ func (c IntelligenceConfig) definitions(view config.View, person *string, mappin
 			}
 			row["name"], row["effort_supported"] = provider, supported
 		} else {
-			row["provider"], row["model_class"] = provider, textAt(data, "model_class", "")
+			row["provider"], row["model_class"] = provider, pythonTextAt(data, "model_class", "")
 		}
 		rows = append(rows, row)
 	}
@@ -410,7 +410,7 @@ func (c IntelligenceConfig) read(view config.View, person *string, revisions con
 				return nil, invalidSetting("Unsupported brain kind for " + feature)
 			}
 			brains = append(brains, map[string]string{"name": feature, "brain_class": brainClasses[engine],
-				"engine": engine, "target": textAt(data, slotFor(engine), "default")})
+				"engine": engine, "target": pythonTextAt(data, slotFor(engine), "default")})
 		}
 		answer[section.mapping] = brains
 	}
@@ -790,8 +790,8 @@ func Providers(roots ...string) ([]Provider, error) {
 				order = n
 			}
 		}
-		result = append(result, Provider{name, label, order, textAt(data, "api_key_env", ""),
-			textAt(data, "model_class", ""), textAt(mappingValue(data["parameters"]), "id", ""), effort, fields})
+		result = append(result, Provider{name, label, order, pythonTextAt(data, "api_key_env", ""),
+			pythonTextAt(data, "model_class", ""), pythonTextAt(mappingValue(data["parameters"]), "id", ""), effort, fields})
 	}
 	slices.SortFunc(result, func(a, b Provider) int { return cmp.Or(cmp.Compare(a.Order, b.Order), cmp.Compare(a.Name, b.Name)) })
 	return result, nil

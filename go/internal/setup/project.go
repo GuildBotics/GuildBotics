@@ -88,7 +88,7 @@ func (s Setup) ReadProject() (map[string]any, error) {
 	for provider, key := range s.providerKeys(view) {
 		present[provider] = keys[key] != ""
 	}
-	lang := textAt(project, "language", "en")
+	lang := textAt(project, "language", "")
 	if lang == "" {
 		lang = "en"
 	}
@@ -99,8 +99,22 @@ func (s Setup) ReadProject() (map[string]any, error) {
 	}, nil
 }
 
+func textAt(data map[string]any, key, fallback string) string {
+	if value, ok := data[key]; ok {
+		return configText(value)
+	}
+	return fallback
+}
+
+func configText(value any) string {
+	if value == nil {
+		return ""
+	}
+	return pythonText(value)
+}
+
 func selectionName(mapping map[string]any, family string) string {
-	parts := strings.Split(textAt(mapping, "default", ""), "/")
+	parts := strings.Split(pythonTextAt(mapping, "default", ""), "/")
 	if len(parts) >= 3 && (family == "" || parts[0] == family) {
 		return parts[1]
 	}
@@ -218,7 +232,7 @@ func (s Setup) providerKeys(view config.View) map[string]string {
 			if err != nil || len(data) == 0 {
 				continue
 			}
-			if key := textAt(data, "api_key_env", ""); key != "" {
+			if key := pythonTextAt(data, "api_key_env", ""); key != "" {
 				keys[name] = key
 			} else {
 				delete(keys, name)
@@ -268,7 +282,7 @@ func (s Setup) SaveProject(form ProjectForm, expected config.Revisions, initiali
 			delete(project, "services")
 		}
 		if choice := strings.TrimSpace(form.Model); choice != "" {
-			files[1]["default"] = textAt(files[1], choice, "")
+			files[1]["default"] = pythonTextAt(files[1], choice, "")
 			if files[1]["default"] == "" {
 				files[1]["default"] = "models/" + choice + "/default.yml"
 			}

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,11 +21,15 @@ func TestBackfillUsesTimeWindowsAndDisablesMissingThread(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(file, []byte(`{"message_id":"M2","thread_id":"M1","occurred_at":"2026-11-05T00:01:01Z","author":"owner"}
+	history := []byte(`{"message_id":"M2","thread_id":"M1","occurred_at":"2026-11-05T00:01:01Z","author":"owner"}
 {"message_id":"M1","thread_id":"M1","occurred_at":"2026-11-05T00:01:00Z","author":"owner"}
 {"message_id":"M0","thread_id":"M0","occurred_at":"2026-11-05T00:00:30Z","author":"owner"}
 {"message_id":"M3","thread_id":"M1","occurred_at":"2026-11-05T00:01:01Z","author":"owner"}
-`), 0o600); err != nil {
+`)
+	for i := range 100 {
+		history = fmt.Appendf(history, `{"message_id":"older-%d","thread_id":"M1","occurred_at":"2026-11-05T00:00:59Z","author":"owner"}`+"\n", i)
+	}
+	if err := os.WriteFile(file, history, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	client, err := integrations.NewFactory(integrations.Config{ChatProvider: "local", PersonID: "alice", LocalRoot: local}, nil).ChatService()
@@ -43,7 +48,7 @@ func TestBackfillUsesTimeWindowsAndDisablesMissingThread(t *testing.T) {
 	}
 	r := receiver{store: store, chat: chat, service: "local", person: "alice"}
 	now, _ := time.Parse(time.RFC3339, "2026-11-05T00:02:00Z")
-	if err := r.backfill(t.Context(), subscription{ID: "C1", Startup: time.Hour, Overlap: time.Minute, Limit: 1}, now); err != nil {
+	if err := r.backfill(t.Context(), subscription{ID: "C1"}, now); err != nil {
 		t.Fatal(err)
 	}
 	_, queue, err := store.ReadQueue("local", "alice", "C1")

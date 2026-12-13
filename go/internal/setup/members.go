@@ -228,7 +228,7 @@ func (s Setup) ReadMember(id string) (map[string]any, error) {
 	}
 	if stored, ok := participation["routine_commands"].([]any); ok {
 		for _, item := range stored {
-			if text := strings.TrimSpace(pythonText(item)); text != "" {
+			if text := strings.TrimSpace(configText(item)); text != "" {
 				routine = append(routine, text)
 			}
 		}

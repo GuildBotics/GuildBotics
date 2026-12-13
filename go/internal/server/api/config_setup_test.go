@@ -160,6 +160,25 @@ func TestConfigProjectRoundTripRevisionsAndWorkspaceSecrets(t *testing.T) {
 	f.request(t, "PUT", "/config/project", update, 200)
 }
 
+func TestConfigProjectRoundTripWithNullDescription(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, nil)
+	project := filepath.Join(f.config(), "team", "project.yml")
+	replaceFixtureFile(t, project, "language: en\ndescription:\n")
+
+	view := f.result(t, "GET", "/config/project", nil, 200)
+	if view["description"] != "" {
+		t.Errorf("null description returned as %q", view["description"])
+	}
+	form := map[string]any{"config_dir": f.config(), "language": view["language"],
+		"description": view["description"], "expected_revisions": view["revisions"]}
+	f.request(t, "PUT", "/config/project", form, 200)
+	if value := configValue(t, project)["description"]; value != nil && value != "" {
+		t.Errorf("saved description = %q, want empty", value)
+	}
+}
+
 func TestConfigProjectRejectsUnavailableSecretStore(t *testing.T) {
 	t.Parallel()
 	for _, lang := range []string{"en", "ja"} {
@@ -490,6 +509,41 @@ func TestConfigMemberIdentityAndParticipationRoundTripAndOmitClearedFields(t *te
 	wantCleared := map[string]any{"account_info": map[string]any{"git_user": "Ann"}, "name": "Ann", "person_id": "alice", "person_type": "agent"}
 	if got := configValue(t, identity); !reflect.DeepEqual(got, wantCleared) {
 		t.Fatalf("cleared identity %v", got)
+	}
+}
+
+func TestConfigMemberRoundTripWithNullFields(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, nil)
+	f.add(t, agentSetup("alice"))
+	identity := filepath.Join(f.identity(), "team", "members", "alice", "identity.yml")
+	member := filepath.Join(f.config(), "team", "members", "alice", "member.yml")
+	replaceFixtureFile(t, identity, "person_id: alice\nname: Test\nperson_type: agent\nspeaking_style:\naccount_info:\n  git_email:\n")
+	replaceFixtureFile(t, member, "is_active: true\nmessage_channels:\n- name:\n  chat: {enabled: true}\nroutine_commands: [null]\n")
+
+	const memberPath = "/config/members/alice"
+	view := f.result(t, "GET", memberPath, nil, 200)
+	if view["speaking_style"] != "" || view["git_email"] != "" || !reflect.DeepEqual(view["chat_channels"], []any{}) {
+		t.Errorf("null fields returned as speaking_style=%q, git_email=%q, chat_channels=%v",
+			view["speaking_style"], view["git_email"], view["chat_channels"])
+	}
+	if !reflect.DeepEqual(view["routine_commands"], []any{}) {
+		t.Errorf("null routine command returned as %v", view["routine_commands"])
+	}
+	form := map[string]any{"config_dir": f.config(), "person_id": view["person_id"],
+		"person_name": view["person_name"], "person_type": view["person_type"], "is_active": view["is_active"],
+		"speaking_style": view["speaking_style"], "git_email": view["git_email"],
+		"chat_channels": view["chat_channels"], "routine_commands": view["routine_commands"], "expected_revisions": view["revisions"]}
+	f.request(t, "PUT", memberPath, form, 200)
+	saved := configValue(t, identity)
+	account := saved["account_info"].(map[string]any)
+	if style, email := saved["speaking_style"], account["git_email"]; (style != nil && style != "") || (email != nil && email != "") {
+		t.Errorf("saved speaking_style=%q, git_email=%q, want empty", style, email)
+	}
+	participation := configValue(t, member)
+	if participation["message_channels"] != nil || participation["routine_commands"] != nil {
+		t.Errorf("saved phantom channels or commands: %v", participation)
 	}
 }
 

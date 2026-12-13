@@ -9,8 +9,6 @@ import (
 
 const (
 	HubUpdateStateFile        = "auto-update.json"
-	HubUpdateStatusKey        = "status"
-	HubUpdateFailureKey       = "update_failure"
 	hubUpdateConfirmationFile = "auto-update-confirmed.json"
 )
 

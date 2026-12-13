@@ -12,6 +12,13 @@ import (
 	"guildbotics/go/internal/integrations"
 )
 
+const (
+	startupBackfillWindow = time.Hour
+	backfillInterval      = 5 * time.Minute
+	backfillOverlap       = time.Minute
+	backfillLimit         = 100
+)
+
 type receiver struct {
 	store           Store
 	service, person string
@@ -37,16 +44,14 @@ func (r receiver) backfill(ctx context.Context, policy subscription, now time.Ti
 		return err
 	}
 	previous, _ := time.Parse(time.RFC3339Nano, recordText(cursor, "watermark"))
-	since := now.Add(-policy.Startup)
+	since := now.Add(-startupBackfillWindow)
 	if !previous.IsZero() {
-		since = previous.Add(-policy.Overlap)
-	} else if policy.Startup == 0 {
-		return r.backfillThreads(ctx, root, policy, cutoff)
+		since = previous.Add(-backfillOverlap)
 	}
 	if cutoff.After(since) {
 		since = cutoff
 	}
-	query := integrations.ChannelEventsQuery{Since: since, Limit: policy.Limit}
+	query := integrations.ChannelEventsQuery{Since: since, Limit: backfillLimit}
 	seen := map[string]bool{}
 	watermark := previous
 	for {
@@ -119,11 +124,11 @@ func (r receiver) backfillThreads(ctx context.Context, root string, policy subsc
 		var since time.Time
 		if len(cached) != 0 {
 			at, _ := time.Parse(time.RFC3339Nano, recordText(cached[len(cached)-1], "occurred_at"))
-			since = at.Add(-policy.Overlap)
+			since = at.Add(-backfillOverlap)
 		}
 		seen := map[string]bool{}
 		for cursor := ""; ; {
-			page, err := r.chat.ListThreadEvents(ctx, policy.ID, thread, cursor, policy.Limit)
+			page, err := r.chat.ListThreadEvents(ctx, policy.ID, thread, cursor, backfillLimit)
 			if service, ok := errors.AsType[*base.ServiceError](err); ok && service.IsNotFound() {
 				if err := r.store.saveThread(r.service, r.person, policy.ID, thread, nil, func(row map[string]any) {
 					row["backfill_disabled_reason"], row["last_backfill_error"] = "thread_not_found", "thread_not_found"
@@ -258,7 +263,7 @@ func (c *Connections) Receive(ctx context.Context, store Store, service, person 
 				state = "catching_up"
 			}
 			previous := last[channel]
-			if !catchingUp[channel] && (previous.IsZero() || policy.Interval > 0 && at.Sub(previous) >= policy.Interval) {
+			if !catchingUp[channel] && (previous.IsZero() || at.Sub(previous) >= backfillInterval) {
 				catchingUp[channel] = true
 				workers.Go(func() {
 					err := r.backfill(catchupCtx, policy, at)
