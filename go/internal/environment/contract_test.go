@@ -531,6 +531,34 @@ func TestEveryPlannedGrantIsCheckedBeforeCreatingAny(t *testing.T) {
 	}
 }
 
+func TestDefaultNetworkForGoModuleDownloads(t *testing.T) {
+	t.Parallel()
+	templates := filepath.Join("..", "..", "..", "guildbotics", "templates")
+	configDir := t.TempDir()
+	for _, readOnly := range []bool{false, true} {
+		network, _, err := ReadNetwork(configDir, templates, readOnly, noResolvers(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if network.Unrestricted || network.LocalNetwork || readOnly && len(network.Domains) != 0 {
+			t.Fatalf("unexpected access for readOnly=%v: %+v", readOnly, network)
+		}
+		if readOnly {
+			continue
+		}
+		for _, host := range []string{"proxy.golang.org", "sum.golang.org", "storage.googleapis.com"} {
+			if !slices.Contains(network.Domains, host) {
+				t.Errorf("Go module downloads cannot reach %s", host)
+			}
+		}
+	}
+	put(t, configDir, config.AgentEnvironmentPath, "network: {mode: allowlist, allowed_domains: [example.org]}\ndns: {nameservers: [1.1.1.1]}\n")
+	network, _, err := ReadNetwork(configDir, templates, false, noResolvers(t))
+	if err != nil || !slices.Equal(network.Domains, []string{"example.org"}) {
+		t.Errorf("workspace policy was not preserved: %+v, %v", network, err)
+	}
+}
+
 func TestNetworkIsClosedForReadonlyAndRejectsInconsistentDeclarations(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
