@@ -1,5 +1,6 @@
 en:
   record: "Cannot decode record %{source}: %{reason}"
+  record_yaml_mapping: "Cannot read record %{source}: expected a YAML mapping"
   response: "Cannot decode response (%{source}): %{reason}"
   unexpected_end: "Unexpected end of JSON"
   duplicate_name: "Duplicate JSON object member"

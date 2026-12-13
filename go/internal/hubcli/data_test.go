@@ -101,8 +101,6 @@ func TestHubDataChecksEveryRecordAndValidatesAllRootsBeforeUpgrading(t *testing.
 		{"bad.yaml", "a: [\n", "Invalid YAML"},
 		{"wrong-schema.json", `{"schema_version":[1]}`, "Go uint64"},
 		{"syntax.json", "{@", "Invalid JSON syntax near byte"},
-		{"bad.json", `{"schema_version":[1]}`, "Go uint64"},
-		{"syntax.json", `{\`, "Invalid JSON syntax near byte"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			env := cliTestEnv(t).With("LANGUAGE", "en")
@@ -144,6 +142,25 @@ func TestHubDataChecksEveryRecordAndValidatesAllRootsBeforeUpgrading(t *testing.
 				t.Errorf("schema was not updated: %q, %v", raw, err)
 			}
 		})
+	}
+}
+
+func TestHubDataUpgradeReportsAnIdentityThatIsNotAMapping(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t).With("LANGUAGE", "en")
+	root := filepath.Join(env.Home, "archive")
+	identity := filepath.Join(root, "0", ".guildbotics", "config", "team", "members", "mira", "identity.yml")
+	writeFixture(t, identity, "- fixture\n", 0o600)
+	if err := writeBackupManifest(root, []string{filepath.Join(env.Home, "identity")}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := basetest.Command(t, "guildbotics", env, "server", "hub-data", "upgrade", "--data-dir", root)
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), identity) || !strings.Contains(string(out), "expected a YAML mapping") {
+		t.Fatalf("upgrade: %v %s", err, out)
+	}
+	if data, err := os.ReadFile(identity); err != nil || string(data) != "- fixture\n" {
+		t.Errorf("identity changed after a refused upgrade: %q %v", data, err)
 	}
 }
 
