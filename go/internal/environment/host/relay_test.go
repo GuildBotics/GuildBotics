@@ -6,7 +6,6 @@ import (
 	"crypto/x509"
 	"fmt"
 	"io"
-
 	"net/http"
 	"net/http/httptest"
 	"strings"
