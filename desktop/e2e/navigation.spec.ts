@@ -558,22 +558,27 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
     .filter({ has: page.getByRole("rowheader", { name: "Sam Reed" }) });
   const running = alex.getByRole("cell").nth(0);
   const assigned = alex.getByRole("cell").nth(1);
-  const workFor = (name: string) =>
+  const workFor = (url: string) =>
     running.locator(".member-status-lines").filter({
-      has: page.getByRole("link", { name, exact: true }),
+      has: page.locator(`a[href="${url}"]`),
     });
   const pullLabel = "!16 Show active work and assigned tickets";
-  const waitingLabel = `#43 ${waiting.title}`;
-  const pullWork = workFor(pullLabel);
-  const waitingWork = workFor(waitingLabel);
+  const pullWork = workFor(change.url);
+  const waitingWork = workFor(waiting.url);
   const pull = pullWork.getByRole("link", { name: pullLabel, exact: true });
   const sourceTicket = pullWork.getByRole("link", { name: `#42 ${active.title}` });
-  const waitingTicket = waitingWork.getByRole("link", { name: waitingLabel, exact: true });
+  const waitingLabel = `#43 ${waiting.title}`;
+  const waitingTicket = waitingWork
+    .getByRole("link", { name: waitingLabel, exact: true })
+    .or(
+      waitingWork.getByRole("link", { name: `${waiting.repository}${waitingLabel}`, exact: true }),
+    );
   const capacity = waitingWork.getByText("Waiting for capacity", { exact: true });
   const waitingLog = waitingWork.getByRole("link", { name: "Execution log 180 min" });
   await expect(pull).toBeVisible();
   await expect(sourceTicket).toBeVisible();
   await expect(waitingTicket).toBeVisible();
+  await expect(waitingTicket).toHaveAttribute("href", waiting.url);
   await expect(capacity).toBeVisible();
   await expect(pullWork.getByRole("img", { name: "Running now" })).toHaveCount(1);
   await expect(waitingWork.getByRole("img", { name: "Running now" })).toHaveCount(0);
