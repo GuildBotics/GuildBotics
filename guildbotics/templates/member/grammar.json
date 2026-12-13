@@ -1784,7 +1784,7 @@
       {
         "spelling": "--subject",
         "required": true,
-        "help": "What the resource is part of: the ticket's or pull request's URL, or the tracker/repository path (tracker_tickets searches a tracker)."
+        "help": "Ticket URL. For tracker_tickets, use the tracker path instead."
       },
       {
         "spelling": "--params",
@@ -1831,7 +1831,7 @@
       {
         "spelling": "--subject",
         "required": true,
-        "help": "What the resource is part of: the ticket's or pull request's URL, or the tracker/repository path (tracker_tickets searches a tracker)."
+        "help": "Pull request URL. This command cannot list a repository's pull requests. Use guildbotics member pr create to reuse an open pull request with the same head and base branches."
       },
       {
         "spelling": "--params",
@@ -1873,7 +1873,7 @@
       {
         "spelling": "--subject",
         "required": true,
-        "help": "What the resource is part of: the ticket's or pull request's URL, or the tracker/repository path (tracker_tickets searches a tracker)."
+        "help": "Repository path."
       },
       {
         "spelling": "--params",
