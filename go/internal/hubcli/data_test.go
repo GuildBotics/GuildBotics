@@ -98,7 +98,11 @@ func TestHubDataChecksEveryRecordAndValidatesAllRootsBeforeUpgrading(t *testing.
 		{"bad.json", `{"schema_version":0}`, "unsupported record schema"},
 		{"bad.yml", "schema_version: 999\n", "unsupported record schema"},
 		{"bad.jsonl", "torn row\n" + `{"schema_version":4}` + "\n" + `{"schema_version":999}` + "\n", "unsupported record schema"},
-		{"bad.yaml", "a: [\n", "invalid data file"},
+		{"bad.yaml", "a: [\n", "Invalid YAML"},
+		{"wrong-schema.json", `{"schema_version":[1]}`, "Go uint64"},
+		{"syntax.json", "{@", "Invalid JSON syntax near byte"},
+		{"bad.json", `{"schema_version":[1]}`, "Go uint64"},
+		{"syntax.json", `{\`, "Invalid JSON syntax near byte"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			env := cliTestEnv(t).With("LANGUAGE", "en")

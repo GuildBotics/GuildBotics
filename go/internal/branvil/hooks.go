@@ -113,7 +113,7 @@ func callHook(kind string, env func(string) string, stdin io.Reader) error {
 	defer resp.Body.Close()
 	var answer hookAnswer
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&answer); err != nil {
-		return errors.New("unexpected answer from the service")
+		return base.ResponseDecodeError("", "Branvil Git "+kind+" hook", err)
 	}
 	if !answer.OK {
 		return errors.New(answer.Message)

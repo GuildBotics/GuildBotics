@@ -43,7 +43,7 @@ func checkClosed(data jsontext.Value, t reflect.Type, closedHere bool) error {
 			}
 			// A closed schema that is a map names no members at all.
 			if (closed[t] || closedHere) && len(members) > 0 {
-				return fmt.Errorf("unknown member %q in %s", slices.Sorted(maps.Keys(members))[0], t.Name())
+				return fmt.Errorf("unknown member %q in %s: %w", slices.Sorted(maps.Keys(members))[0], t.Name(), json.ErrUnknownName)
 			}
 			inner = slices.Collect(maps.Values(members))
 		}
@@ -68,7 +68,7 @@ func checkClosed(data jsontext.Value, t reflect.Type, closedHere bool) error {
 		}
 		if (closed[t] || closedHere) && len(members) > 0 {
 			unknown := slices.Sorted(maps.Keys(members))
-			return fmt.Errorf("unknown member %q in %s", unknown[0], t.Name())
+			return fmt.Errorf("unknown member %q in %s: %w", unknown[0], t.Name(), json.ErrUnknownName)
 		}
 	}
 	return nil

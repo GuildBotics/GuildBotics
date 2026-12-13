@@ -7,10 +7,42 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"guildbotics/go/internal/base"
 )
+
+func TestMalformedSecretRecordsReportTheirSource(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		file, data, reason string
+	}{
+		{"config/secrets.yml", "keys: [\n", "Invalid YAML"},
+		{"local/secrets.json", "{", "Unexpected end"},
+		{"local/secrets.enc.json", `{"version":1,"nonce":"fixture-nonce"}`, "missing field `ciphertext`"},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			dir := t.TempDir()
+			store, err := NewSecretStore(base.NewSharedWrites(filepath.Join(dir, "identity"), ""), IdentityScope,
+				DeviceKey{MachineRoot: dir, Keychain: presentKey{t}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Set("FIXTURE", "synthetic"); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(store.root, tc.file)
+			if err := os.WriteFile(path, []byte(tc.data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.Values(); err == nil || !strings.Contains(err.Error(), path) ||
+				!strings.Contains(err.Error(), tc.reason) || strings.Contains(err.Error(), "fixture-nonce") {
+				t.Fatalf("read %s: %v", tc.file, err)
+			}
+		})
+	}
+}
 
 // presentKey holds the key [19; 32] and fails the test that creates one.
 type presentKey struct{ t *testing.T }

@@ -310,7 +310,7 @@ func finishResult(lease *Lease, log *slog.Logger, packet []byte) (memberrun.Memb
 	}
 	control, archive, err := memberrun.Decode(packet)
 	if err != nil {
-		return memberrun.MemberReply{}, nil, transferFailed(log, err)
+		return memberrun.MemberReply{}, nil, runnerDecodeFailure("member result", err)
 	}
 	if control.Kind != memberrun.ControlFinish {
 		return memberrun.MemberReply{}, nil, transferFailed(log, errors.New("unexpected member result"))
@@ -330,9 +330,14 @@ func replyOf(log *slog.Logger, finished memberrun.Finish) (wire.CommandReplyJson
 	}
 	var out wire.CommandReplyJson
 	if err := wire.Read(reply.Reply, &out); err != nil {
-		return wire.CommandReplyJson{}, transferFailed(log, err)
+		return wire.CommandReplyJson{}, runnerDecodeFailure("command guest reply", err)
 	}
 	return out, nil
+}
+
+func runnerDecodeFailure(source string, err error) error {
+	return &vm.Failure{Key: base.ResponseDecodeKey, Runtime: true,
+		Params: []string{"source", "runner " + source, "reason", base.DecodeReason("", err)}}
 }
 
 // remoteFailure is the runner's failure as the person reads it: the
@@ -544,7 +549,7 @@ func (b *commandBridge) run(ctx context.Context, stop vm.Stop, jobs *environment
 			}
 			control, payload, err := memberrun.Decode(packet)
 			if err != nil {
-				return nil, transferFailed(b.log, err)
+				return nil, runnerDecodeFailure("member relay", err)
 			}
 			switch {
 			case control.Kind == memberrun.ControlFinish:

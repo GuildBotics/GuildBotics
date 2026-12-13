@@ -147,7 +147,10 @@ func (c *OwnerClient) health(ctx context.Context, value any) error {
 		return errors.New(base.T(c.language, "cli.server.health_http_error", "reason", reason))
 	}
 	if err := json.UnmarshalRead(io.LimitReader(res.Body, 1<<20), value); err != nil {
-		return failed(err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return failed(err)
+		}
+		return base.ResponseDecodeError(c.language, "Hub GET /health", err)
 	}
 	return nil
 }

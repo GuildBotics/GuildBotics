@@ -239,7 +239,8 @@ func liveRoots(data string) (dataRoots, error) {
 }
 
 func archivedRoots(archive string) (dataRoots, error) {
-	raw, found, err := base.ReadHostFileIfPresent(filepath.Join(archive, backupManifest))
+	path := filepath.Join(archive, backupManifest)
+	raw, found, err := base.ReadHostFileIfPresent(path)
 	if err != nil {
 		return dataRoots{}, err
 	}
@@ -248,7 +249,7 @@ func archivedRoots(archive string) (dataRoots, error) {
 	}
 	var manifest backup
 	if err := json.Unmarshal(raw, &manifest); err != nil {
-		return dataRoots{}, errors.New("invalid backup manifest")
+		return dataRoots{}, base.RecordDecodeError("", path, err)
 	}
 	if manifest.Version != 2 {
 		return dataRoots{}, errors.New("unsupported backup manifest")
@@ -441,7 +442,10 @@ func checkRecord(path, relative string, info fs.DirEntry) error {
 	verify := func(record map[string]jsontext.Value) error {
 		if raw, found := record["schema_version"]; found {
 			var version uint64
-			if json.Unmarshal(raw, &version) != nil || version < 1 || version > base.SharedRecordSchemaVersion {
+			if err := json.Unmarshal(raw, &version); err != nil {
+				return base.RecordDecodeError("", path, err)
+			}
+			if version < 1 || version > base.SharedRecordSchemaVersion {
 				return fmt.Errorf("unsupported record schema: %s", path)
 			}
 		}
@@ -450,7 +454,7 @@ func checkRecord(path, relative string, info fs.DirEntry) error {
 	if ext == ".yaml" || ext == ".yml" {
 		doc, err := config.ParseYAML(string(data))
 		if err != nil {
-			return fmt.Errorf("invalid data file: %s", path)
+			return base.RecordDecodeError("", path, err)
 		}
 		if fields, ok := doc.(map[string]any); ok {
 			if version, found := fields["schema_version"]; found {
@@ -463,27 +467,27 @@ func checkRecord(path, relative string, info fs.DirEntry) error {
 		}
 		return nil
 	}
+	if ext == ".json" {
+		var raw jsontext.Value
+		if err := json.Unmarshal(data, &raw); err != nil {
+			return base.RecordDecodeError("", path, err)
+		}
+		if raw.Kind() != '{' {
+			return nil
+		}
+		var record map[string]jsontext.Value
+		if err := json.Unmarshal(raw, &record); err != nil {
+			return base.RecordDecodeError("", path, err)
+		}
+		return verify(record)
+	}
+	// JSONL can end with a partial append. Check the complete objects.
 	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
-		if ext == ".json" {
-			line = data
-		}
-		raw := jsontext.Value(line)
-		valid := raw.IsValid()
-		if !valid && ext == ".json" {
-			return fmt.Errorf("invalid data file: %s", path)
-		}
-		if valid && raw.Kind() == '{' {
-			var record map[string]jsontext.Value
-			if err := json.Unmarshal(line, &record); err == nil {
-				if err := verify(record); err != nil {
-					return err
-				}
-			} else if ext == ".json" {
-				return fmt.Errorf("invalid data file: %s", path)
+		var record map[string]jsontext.Value
+		if err := json.Unmarshal(line, &record); err == nil {
+			if err := verify(record); err != nil {
+				return err
 			}
-		}
-		if ext == ".json" {
-			break
 		}
 	}
 	return nil

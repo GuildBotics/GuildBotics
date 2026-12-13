@@ -1,0 +1,11 @@
+en:
+  record: "Cannot decode record %{source}: %{reason}"
+  response: "Cannot decode response (%{source}): %{reason}"
+  unexpected_end: "Unexpected end of JSON"
+  duplicate_name: "Duplicate JSON object member"
+  unknown_name: "Unknown JSON object member"
+  syntax: "Invalid JSON syntax near byte %{offset}"
+  wrong_type: "Expected %{type} near byte %{offset}"
+  number_range: "JSON number is out of range"
+  yaml: "Invalid configuration YAML"
+  yaml_line: "Invalid YAML at line %{line}"

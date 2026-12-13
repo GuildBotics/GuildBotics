@@ -203,17 +203,22 @@ type migrationDeclaration struct {
 
 func parseMigration(raw []byte) (migrationDeclaration, error) {
 	var fields map[string]jsontext.Value
-	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-		return migrationDeclaration{}, errors.New("invalid migration declaration")
+	if err := base.DecodeJSON(raw, &fields); err != nil {
+		return migrationDeclaration{}, base.RecordDecodeError("", "hub-update.json", err)
 	}
 	var out migrationDeclaration
 	if raw, set := fields["manual_update_version"]; set {
-		if string(raw) == "null" || json.Unmarshal(raw, &out.Version) != nil {
-			return migrationDeclaration{}, errors.New("invalid manual_update_version")
+		if err := base.DecodeJSON(raw, &out.Version); err != nil {
+			return migrationDeclaration{}, base.RecordDecodeError("", "hub-update.json (manual_update_version)", err)
 		}
 	}
 	if out.Version > 0 {
-		if err := json.Unmarshal(fields["instructions"], &out.Ticket); err != nil || out.Ticket == nil {
+		if instructions, found := fields["instructions"]; found {
+			if err := json.Unmarshal(instructions, &out.Ticket); err != nil {
+				return migrationDeclaration{}, base.RecordDecodeError("", "hub-update.json (instructions)", err)
+			}
+		}
+		if out.Ticket == nil {
 			return migrationDeclaration{}, errors.New("manual update needs a ticket URL")
 		}
 		u, err := url.Parse(*out.Ticket)

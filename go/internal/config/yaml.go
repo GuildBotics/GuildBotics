@@ -30,6 +30,13 @@ type YAMLError struct{ Line, Column int }
 
 func (e *YAMLError) Error() string { return "Invalid configuration YAML" }
 
+func (e *YAMLError) DecodeReason(language string) string {
+	if e.Line == 0 {
+		return base.T(language, "runtime.decode.yaml")
+	}
+	return base.T(language, "runtime.decode.yaml_line", "line", strconv.Itoa(e.Line))
+}
+
 // ParseYAML is the document text holds, mappings as map[string]any; nil when it holds none.
 func ParseYAML(text string) (any, error) {
 	value, err := parseYAMLOrdered(text)

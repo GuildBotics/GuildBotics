@@ -106,7 +106,7 @@ func UnsealCredentials(device DeviceKey, path, label string) (CredentialFiles, b
 	defer clear(key)
 	value, err := base.ParseJSON(raw)
 	if err != nil {
-		return nil, false, errors.New("credentials malformed")
+		return nil, false, base.RecordDecodeError("", path, err)
 	}
 	envelope, _ := value.(map[string]any)
 	if envelope["version"] != uint64(1) {
@@ -214,7 +214,7 @@ func (l *Login) JSON(name string) (any, error) {
 	}
 	value, err := base.ParseJSON(data)
 	if err != nil {
-		return nil, errors.New("credential file malformed")
+		return nil, base.RecordDecodeError("", filepath.Join(l.path, name), err)
 	}
 	return value, nil
 }

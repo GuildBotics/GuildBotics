@@ -58,7 +58,7 @@ type Snapshot struct {
 func (s *Snapshot) Value() (any, error) {
 	value, err := ParseYAML(s.Content)
 	if err != nil {
-		return nil, errors.New("invalid config YAML: " + s.RelativePath)
+		return nil, base.RecordDecodeError("", s.RelativePath, err)
 	}
 	return value, nil
 }

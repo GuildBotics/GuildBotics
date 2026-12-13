@@ -88,6 +88,10 @@ func TestCommandReceiptRetainsUncertainResultsAndDropsCompletedOnes(t *testing.T
 				if test.succeeds != (err == nil) {
 					t.Errorf("status %d: %v", test.code, err)
 				}
+				if strings.Contains(test.body, `"worktree_changes":42`) &&
+					(err == nil || !strings.Contains(err.Error(), "Hub command result") || !strings.Contains(err.Error(), "Go string")) {
+					t.Errorf("command result decode failure: %v", err)
+				}
 				if receipt, err := loadWriteback(c.data, "run.2"); (receipt != nil) != test.remains || err != nil {
 					t.Errorf("status %d: retained %t, %v", test.code, receipt != nil, err)
 				}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/environment/host"
 )
 
 func readBytes(t *testing.T, path string) []byte {
@@ -24,6 +25,21 @@ func readBytes(t *testing.T, path string) []byte {
 func exists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
+}
+
+func TestGitReportsTheUnreadableCheckoutRecord(t *testing.T) {
+	e := newGitEntry(t)
+	clone := e.prepare("one", "ticket/1")
+	path := filepath.Join(e.s.Workspace, ".guildbotics/local/member_git/alex/checkouts", filepath.Base(clone)+".json")
+	memberFile(t, path, `{"repository":"acme/demo","owner":"fixture","branch":"ticket/1","removed":false}`)
+	for _, reply := range []host.MemberResult{
+		e.prepareFor(manual("one"), gitRepo, "ticket/1"),
+		e.commit("one", clone, "fixture"),
+	} {
+		if reply.ExitCode == 0 || !strings.Contains(reply.Stderr, path) || !strings.Contains(reply.Stderr, "missing field `discarded`") {
+			t.Errorf("checkout record failure: %+v", reply)
+		}
+	}
 }
 
 func TestGitLaunchesForPrepareReuseAndPushDoNotScaleWithRefs(t *testing.T) {

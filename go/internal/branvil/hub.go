@@ -112,7 +112,8 @@ func hubJSON(ctx context.Context, hub, token, path string, value any) error {
 	}
 	defer resp.Body.Close()
 	if err := json.NewDecoder(resp.Body).Decode(value); err != nil {
-		return errors.New("invalid Hub response")
+		endpoint, _, _ := strings.Cut(path, "?")
+		return base.ResponseDecodeError("", "Hub GET "+endpoint, err)
 	}
 	return nil
 }

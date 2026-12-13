@@ -1,0 +1,11 @@
+ja:
+  record: "記録 %{source} をデコードできません: %{reason}"
+  response: "応答（%{source}）をデコードできません: %{reason}"
+  unexpected_end: "JSON が途中で終わっています"
+  duplicate_name: "JSON オブジェクトの項目が重複しています"
+  unknown_name: "JSON オブジェクトに未定義の項目があります"
+  syntax: "JSON の %{offset} バイト付近に構文エラーがあります"
+  wrong_type: "%{offset} バイト付近の型は %{type} である必要があります"
+  number_range: "JSON の数値が範囲外です"
+  yaml: "設定の YAML が不正です"
+  yaml_line: "YAML の %{line} 行目が不正です"

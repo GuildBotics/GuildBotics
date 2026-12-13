@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"guildbotics/go/internal/base"
@@ -115,5 +116,19 @@ func TestAClaimCarriesTheHubsLimitsBesideTheAttempt(t *testing.T) {
 			got.ArtifactsMaxMiB != 64 || claimed.attempt.QueuedSecs != 3 {
 			t.Errorf("execution %+v, attempt %+v", got, claimed.attempt)
 		}
+	}
+}
+
+func TestMalformedHealthResponseIdentifiesTheResponseAndMissingField(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/runner/health", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("{}"))
+	})
+	api := NewAPI("http://hub.test", "fixture", basetest.ServeInMemory(t, mux).Transport)
+	_, err := api.Health(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "response") ||
+		!strings.Contains(err.Error(), "/runner/health") || !strings.Contains(err.Error(), "missing field `version`") ||
+		strings.Contains(err.Error(), "not reachable") {
+		t.Fatalf("health response failure: %v", err)
 	}
 }

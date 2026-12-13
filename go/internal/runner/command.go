@@ -281,7 +281,9 @@ func RegisterMember(ctx context.Context, url, ownerToken, name string, transport
 		return err
 	}
 	var created map[string]any
-	_ = json.Unmarshal(reply, &created)
+	if err := json.Unmarshal(reply, &created); err != nil {
+		return base.ResponseDecodeError("", "Hub runner registration", err)
+	}
 	token, ok := created["token"].(string)
 	if !ok {
 		return errors.New("the service did not return a token")

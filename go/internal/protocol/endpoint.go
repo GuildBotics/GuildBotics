@@ -83,7 +83,10 @@ func Running(data, language string) (*RunningServer, error) {
 		return nil, err
 	}
 	var owner RunningServer
-	if base.DecodeJSON(record, &owner) != nil || owner.PID <= 0 || owner.Port <= 0 || owner.Port > 65535 {
+	if err := base.DecodeJSON(record, &owner); err != nil {
+		return nil, base.RecordDecodeError(language, file.Name(), err)
+	}
+	if owner.PID <= 0 || owner.Port <= 0 || owner.Port > 65535 {
 		return nil, errors.New(base.T(language, "runtime.service_lock.invalid_metadata"))
 	}
 	return &owner, nil

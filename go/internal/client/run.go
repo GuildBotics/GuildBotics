@@ -248,7 +248,7 @@ func (c commandConnection) preflight(ctx context.Context, request protocol.RunRe
 	}
 	var declaration runDeclaration
 	if err := base.DecodeJSON([]byte(response.Output), &declaration); err != nil {
-		return runDeclaration{}, c.invalidOutput()
+		return runDeclaration{}, base.ResponseDecodeError(c.language, "Hub command declaration", err)
 	}
 	return declaration, nil
 }
@@ -392,7 +392,10 @@ func (c commandConnection) finish(ctx context.Context, id string, status int, bo
 		Output  *string `json:"output"`
 		Changes *string `json:"worktree_changes"`
 	}
-	if err := json.Unmarshal(body, &result); err != nil || result.Output == nil {
+	if err := json.Unmarshal(body, &result); err != nil {
+		return "", base.ResponseDecodeError(c.language, "Hub command result", err)
+	}
+	if result.Output == nil {
 		return "", c.invalidOutput()
 	}
 	if result.Changes != nil {

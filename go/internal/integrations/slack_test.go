@@ -182,6 +182,13 @@ func TestStrictAnswersAndErrorTaxonomy(t *testing.T) {
 	if _, err := chat.BotIdentity(t.Context()); serviceError(t, err).IsUnavailable() {
 		t.Errorf("a refusal over HTTP is unavailable: %v", err)
 	}
+	double.Reply("auth.test", http.StatusOK, nil)
+	_, err := chat.BotIdentity(t.Context())
+	decode := serviceError(t, err)
+	if decode.Key() != base.ResponseDecodeKey || decode.Args()["source"] != "Slack auth.test" ||
+		!strings.Contains(decode.Args()["reason"], "Unexpected end") {
+		t.Errorf("Slack response decode failure: %v %v", err, decode.Args())
+	}
 	store := secretStore(t, t.TempDir(), &memoryKeychain{})
 	if err := store.Set("ALICE_SLACK_BOT_TOKEN", "synthetic-bot"); err != nil {
 		t.Fatal(err)

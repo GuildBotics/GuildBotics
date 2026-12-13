@@ -46,8 +46,10 @@ func (t *turns) conversation(call string, args jsontext.Value) (any, *host.CallE
 		return nil, t.recordError("host_conversation_unavailable")
 	}
 	var previous map[string]any
-	if found && (json.Unmarshal(data, &previous) != nil || previous == nil) {
-		return nil, t.recordError("host_conversation_unavailable")
+	if found {
+		if err := base.DecodeJSON(data, &previous); err != nil {
+			return nil, host.Refused(base.RecordDecodeError(t.lang, path, err).Error())
+		}
 	}
 	now := t.started.setting.now().UTC()
 	if call == "resolve" {

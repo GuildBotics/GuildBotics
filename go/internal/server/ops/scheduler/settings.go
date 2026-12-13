@@ -38,10 +38,13 @@ func ReadSettings(workspace string) (Settings, error) {
 		return settings, errors.New("invalid UTF-8 in service settings")
 	}
 	if err := decoder.Decode(&settings); err != nil {
-		return settings, err
+		return settings, base.RecordDecodeError("", path, err)
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
+		if err != nil {
+			return settings, base.RecordDecodeError("", path, err)
+		}
 		return settings, errors.New("expected one service settings document")
 	}
 	return settings, settings.validate()

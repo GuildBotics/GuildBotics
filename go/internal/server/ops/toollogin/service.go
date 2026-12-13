@@ -296,7 +296,10 @@ func (s *Service) Usage(ctx context.Context, workspace string, t Tool, lang stri
 		return nil, s.problem(t, lang, "login_refused")
 	}
 	var parsed map[string]any
-	if err := json.Unmarshal(result.Ended.Reply, &parsed); err != nil || !usageReported(t, parsed) {
+	if err := json.Unmarshal(result.Ended.Reply, &parsed); err != nil {
+		return nil, host.LoginRefusal(base.ResponseDecodeError(lang, t.Name+" usage probe", err).Error())
+	}
+	if !usageReported(t, parsed) {
 		return nil, s.problem(t, lang, "credentials_unavailable")
 	}
 	return parsed, s.Outcome(t, false)
