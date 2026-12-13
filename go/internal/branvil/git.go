@@ -80,6 +80,15 @@ func (c *capped) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// A request can end between the last successful Git operation or
+// permit acquisition and Start. Only a live request needs a diagnostic.
+func gitStartError(ctx context.Context, command string, err error) *AppError {
+	if ctx.Err() != nil {
+		return errUnavailable("Git is shutting down.")
+	}
+	return errInternal(fmt.Sprintf("cannot start %s: %v", command, err))
+}
+
 // run runs git with args, on the repository dir unless it is empty.
 func (g *Git) run(ctx context.Context, dir string, args ...string) (*Output, error) {
 	return g.runEnv(ctx, dir, nil, args...)
@@ -115,10 +124,7 @@ func (g *Git) runInput(ctx context.Context, dir string, env []string, input io.R
 	cmd.Cancel = func() error { return stopGroup(cmd.Process) }
 	cmd.WaitDelay = termGrace
 	if err := cmd.Start(); err != nil {
-		if ctx.Err() != nil {
-			return nil, errUnavailable("Git is shutting down.")
-		}
-		return nil, errInternal(fmt.Sprintf("cannot start git: %v", err))
+		return nil, gitStartError(ctx, "git", err)
 	}
 	err := cmd.Wait()
 	if err != nil && runCtx.Err() != nil {

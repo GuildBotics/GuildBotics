@@ -755,7 +755,7 @@ func (a *App) source(r *request, w http.ResponseWriter) {
 	defer cancel()
 	stream, err := a.packObjects(ctx, dir, tips)
 	if err != nil {
-		writeError(w, errInternal("cannot start git pack-objects: "+err.Error()))
+		writeError(w, gitStartError(r.ctx(), "git pack-objects", err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-git-bundle")
