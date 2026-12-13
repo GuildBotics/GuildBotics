@@ -375,9 +375,6 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 			s.place.Hold(c.TraceID, c.RunID)
 		}
 		ran, refusal = s.runTraced(ctx)
-		if refusal != nil && ctx.Err() == nil && s.Interrupted() {
-			refusal = refused(503, "execution_interrupted")
-		}
 		if s.after != nil {
 			refusal = s.after(ctx, s, refusal)
 		}
@@ -454,6 +451,9 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 		case ctx.Err() != nil:
 			answer = &Refusal{Status: 503, Code: "command_cancelled", Context: traced}
 			return struct{}{}, ctx.Err()
+		case (err != nil || reply.Failure != nil) && s.Interrupted():
+			answer = refused(503, "execution_interrupted")
+			return struct{}{}, &failed{errorType: "InterruptedForStopError", code: "interrupted_for_stop", deferred: true}
 		case err != nil:
 			diagnostic := func(reason string) string {
 				if !s.maskComplete {
