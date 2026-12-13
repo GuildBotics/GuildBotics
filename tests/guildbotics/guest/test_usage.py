@@ -391,6 +391,9 @@ def test_parse_grok_billing_tolerates_empty_and_malformed_input() -> None:
     [
         ("Aug 8, 3pm (UTC)", "2026-08-08T15:00:00+00:00"),
         ("August 8, 11:10am (Asia/Tokyo)", "2026-08-08T11:10:00+09:00"),
+        ("Dec 19, 10am (Asia/Tokyo)", "2026-12-19T10:00:00+09:00"),
+        ("Dec 19 at 10am (Asia/Tokyo)", "2026-12-19T10:00:00+09:00"),
+        ("Dec 13 at 10:50pm (Asia/Tokyo)", "2026-12-13T22:50:00+09:00"),
         # A missing timezone or an unknown one makes the instant ambiguous,
         # and a malformed phrase must not survive as a bogus timestamp.
         ("Aug 8, 11:10am", ""),

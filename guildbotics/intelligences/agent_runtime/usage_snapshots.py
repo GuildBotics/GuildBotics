@@ -317,15 +317,13 @@ def _minutes_between(start_iso: str, end_iso: str) -> int | None:
 
 #: One usage line of the ``/usage`` panel, e.g.
 #: ``Current session: 24% used · resets Aug 8, 11:10am (Asia/Tokyo)``.
-_CLAUDE_USAGE_LINE = re.compile(
-    r"^(?P<name>[^:\n]+):\s+(?P<percent>\d+(?:\.\d+)?)% used"
-    r"(?:\s+·\s+resets\s+(?P<reset>[^\n]+?))?\s*$",
-    re.MULTILINE,
+_CLAUDE_USAGE_HEADER = re.compile(
+    r"(?P<name>[^:]+):\s+(?P<percent>\d+(?:\.\d+)?)% used"
 )
 _CLAUDE_WEEK_MODEL = re.compile(r"^Current week \((?P<model>[^)]+)\)$")
-#: ``Aug 8, 11:10am (Asia/Tokyo)`` / ``Aug 8, 10am (Asia/Tokyo)``.
+#: ``Aug 8, 11:10am (Asia/Tokyo)`` / ``Dec 19 at 10am (Asia/Tokyo)``.
 _CLAUDE_RESET = re.compile(
-    r"^(?P<month>[A-Za-z]{3,9})\s+(?P<day>\d{1,2}),\s+"
+    r"^(?P<month>[A-Za-z]{3,9})\s+(?P<day>\d{1,2})(?:,|\s+at)\s+"
     r"(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?(?P<ampm>am|pm)"
     r"(?:\s+\((?P<tz>[^)]+)\))?$"
 )
@@ -339,17 +337,27 @@ def parse_claude_usage(
     """Build a usage snapshot from the ``claude -p /usage`` result text.
 
     The panel is text, so parsing is tolerant: only lines shaped like
-    ``<name>: <n>% used[ · resets <time>]`` become windows, and a reset time
+    ``<name>: <n>% used`` followed by optional middle-dot fields become
+    windows. Only the resets field supplies a timestamp. A reset time
     that cannot be interpreted is dropped rather than guessed.  An
     unrecognized budget line keeps its name as the label and has no known
     period.
     """
     text = result if isinstance(result, str) else ""
     windows: list[CliAgentUsageWindow] = []
-    for match in _CLAUDE_USAGE_LINE.finditer(text):
+    for line in text.splitlines():
+        header, *fields = line.split("·")
+        match = _CLAUDE_USAGE_HEADER.fullmatch(header.strip())
+        if not match:
+            continue
         name = match.group("name").strip()
         used_percent = float(match.group("percent"))
-        resets_at = _parse_claude_reset(match.group("reset") or "", now)
+        resets_at = ""
+        for raw_item in fields:
+            item = raw_item.strip()
+            if item.startswith("resets "):
+                resets_at = _parse_claude_reset(item.removeprefix("resets "), now)
+                break
         if name == "Current session":
             windows.append(
                 CliAgentUsageWindow(
