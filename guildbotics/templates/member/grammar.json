@@ -1910,12 +1910,12 @@
       },
       {
         "spelling": "--runner",
-        "help": "Run this pull request check on the named runner."
+        "help": "Retry this check on the named runner."
       },
       {
         "spelling": "--exclude-runner",
         "multiple": true,
-        "help": "Exclude the named runner from this pull request check."
+        "help": "Exclude the named runner when retrying this check."
       },
       {
         "spelling": "--format",

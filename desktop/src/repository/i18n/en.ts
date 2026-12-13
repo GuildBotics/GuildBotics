@@ -404,8 +404,6 @@ export const en = {
   "ci.noTestFailures": "No recorded failures for this test.",
   "ci.failedAttempt": "Attempt",
   "ci.artifacts": "Artifacts",
-  "ci.error.retry_pr_head_required":
-    "Runner selection requires a current, unprotected pull request head.",
   "ci.error.retry_runner_ineligible": "Select a runner with the job's image and the Hub version.",
   "ci.error.retry_runner_excluded": "The selected runner is also excluded.",
   "ci.error.runner_builtin": ciMessages.en.runner_builtin,
