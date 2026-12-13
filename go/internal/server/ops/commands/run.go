@@ -451,7 +451,7 @@ func (s *Started) runTraced(ctx context.Context) (Ran, *Refusal) {
 		case ctx.Err() != nil:
 			answer = &Refusal{Status: 503, Code: "command_cancelled", Context: traced}
 			return struct{}{}, ctx.Err()
-		case s.Interrupted():
+		case (err != nil || reply.Failure != nil) && s.Interrupted():
 			answer = refused(503, "execution_interrupted")
 			return struct{}{}, &failed{errorType: "InterruptedForStopError", code: "interrupted_for_stop", deferred: true}
 		case err != nil:
