@@ -128,7 +128,7 @@ func TestRealDeviceProviderTurnsKeepTheLoginOnTheHost(t *testing.T) {
 			defer answer.Close()
 			b := &tool.Provision.Broker
 			b.Upstream = answer.URL
-			loan, err := service.OpenLoan("workspace", tool, "en")
+			loan, err := service.OpenLoan("workspace", tool, "en", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -260,7 +260,7 @@ func TestRealDeviceExpiredLoginIsRefreshedBeforeItIsLent(t *testing.T) {
 		t.Fatal(err)
 	}
 	tool.Provision.Broker.Refresh = []string{"sh", "-ec", `printf '%s' "$1" > "$CODEX_HOME/auth.json"`, "sh", string(fresh[tool.Provision.Auth])}
-	loan, err := service.OpenLoan("workspace", tool, "en")
+	loan, err := service.OpenLoan("workspace", tool, "en", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

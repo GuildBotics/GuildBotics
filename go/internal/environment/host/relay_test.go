@@ -1,13 +1,12 @@
 package host
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
 	"io"
-	"log/slog"
+
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -32,7 +31,7 @@ func TestGatewayAuthenticatesBeforeLookingUpThePinnedUpstream(t *testing.T) {
 		func(context.Context, string) (string, error) {
 			lookedUp.Add(1)
 			return "synthetic", nil
-		}, nil, slog.New(slog.DiscardHandler))
+		}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +96,7 @@ func TestTLSGatewayRetriesTheSameRequestAndMasksTheStream(t *testing.T) {
 			return "first-token", nil
 		}
 		return "second-token", nil
-	}, []string{"127.0.0.1", "host.microsandbox.internal"}, slog.New(slog.DiscardHandler))
+	}, []string{"127.0.0.1", "host.microsandbox.internal"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +141,7 @@ func TestGatewayRevocationStopsAnUpstreamStreamBeforeItsNextChunk(t *testing.T) 
 	t.Cleanup(upstream.Close)
 	g, err := OpenGateway(Policy{Origin: upstream.URL, Routes: []Route{{"GET", "/stream"}}},
 		func(context.Context, string) (string, error) { return "token-from-host", nil },
-		nil, slog.New(slog.DiscardHandler))
+		nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +200,7 @@ func TestGatewayStopsAfterTwoUnauthorizedAnswersAndNeverFollowsRedirects(t *test
 						return "fresh", nil
 					}
 					return "old", nil
-				}, nil, slog.New(slog.DiscardHandler))
+				}, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -229,13 +228,13 @@ func TestGatewayStopsAfterTwoUnauthorizedAnswersAndNeverFollowsRedirects(t *test
 	}
 }
 
-func TestGatewayLogsARefusedPathOncePerLeaseWithoutRequestData(t *testing.T) {
+func TestGatewayReportsARefusedPathOncePerLeaseWithoutRequestData(t *testing.T) {
 	t.Parallel()
-	var logs bytes.Buffer
+	var routes []Route
 	g, err := OpenGateway(Policy{}, func(context.Context, string) (string, error) {
 		t.Error("looked up a credential for a refused path")
 		return "", nil
-	}, nil, slog.New(slog.NewJSONHandler(&logs, nil)))
+	}, nil, func(route Route) { routes = append(routes, route) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,9 +254,9 @@ func TestGatewayLogsARefusedPathOncePerLeaseWithoutRequestData(t *testing.T) {
 			}
 		}
 	}
-	text := logs.String()
-	if strings.Count(text, "/not-allowed") != 2 || strings.Contains(text, "synthetic-") || strings.Contains(text, "turn-one") {
-		t.Fatalf("unsafe or duplicate route diagnostics: %s", text)
+	want := Route{"POST", "/not-allowed"}
+	if len(routes) != 2 || routes[0] != want || routes[1] != want {
+		t.Fatal("unsafe or duplicate route diagnostics")
 	}
 }
 
@@ -267,7 +266,7 @@ func TestTLSGatewayTrustsOnlyItsOwnCAAndNames(t *testing.T) {
 	var gateways [2]*Gateway
 	for i := range gateways {
 		var err error
-		gateways[i], err = OpenGateway(Policy{}, source, []string{"127.0.0.1"}, slog.New(slog.DiscardHandler))
+		gateways[i], err = OpenGateway(Policy{}, source, []string{"127.0.0.1"}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -322,7 +321,7 @@ func TestEverySDKHeaderReachesOnlyItsPinnedUpstreamAndMasksEchoes(t *testing.T) 
 			}))
 			defer remote.Close()
 			policy := Policy{Provider: provider, Origin: remote.URL, Routes: []Route{{"POST", "/sdk"}}}
-			g, err := OpenGateway(policy, func(context.Context, string) (string, error) { return real, nil }, nil, slog.New(slog.DiscardHandler))
+			g, err := OpenGateway(policy, func(context.Context, string) (string, error) { return real, nil }, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

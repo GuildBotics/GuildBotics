@@ -143,6 +143,9 @@ func (p *recordPresentation) event(raw, data, attrs map[string]any, event string
 		}
 	case prefix == "agent_runtime":
 		p.agentEvent(data, event, suffix)
+	case event == "gateway.route_refused":
+		p.LabelKey, p.Tone = diagnosticLabels+"gateway_route_refused", "info"
+		p.Message = strings.TrimSpace(jsonTextField(data, "method") + " " + jsonTextField(data, "path"))
 	case event == "agent_environment.network_egress_candidate":
 		p.LabelKey, p.Tone = diagnosticLabels+"network_egress_candidate", "info"
 		var destinations []string

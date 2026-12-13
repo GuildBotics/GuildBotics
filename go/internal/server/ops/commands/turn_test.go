@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json/v2"
@@ -20,8 +21,10 @@ import (
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
+	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/ops/toollogin"
 	"guildbotics/go/internal/vm"
+	"guildbotics/go/internal/wire"
 )
 
 type withSyntheticKey struct{}
@@ -61,7 +64,7 @@ func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepa
 	if err != nil {
 		t.Fatal(err)
 	}
-	loan, err := service.OpenLoan(root, tool, "en")
+	loan, err := service.OpenLoan(root, tool, "en", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,4 +240,44 @@ func TestInferenceAcquisitionWaitsForTheOldestRequestInTheModelWindow(t *testing
 			t.Fatal("the next request did not wait one sliding window")
 		}
 	})
+}
+
+func TestRefusedGatewayRouteIsRecordedInCommandTrace(t *testing.T) {
+	t.Parallel()
+	var warnings bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&warnings, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	root := t.TempDir()
+	diagnostics := observability.NewRecorder(log).Diagnostics(root)
+	trace := observability.OpenTrace(diagnostics, "command")
+	started := Started{trace: trace, setting: Setting{Workspace: root, Log: log}, runner: &Runner{
+		ToolLogin: &toollogin.Service{Log: log},
+		Inherited: func(string) (string, bool) { return "synthetic", true },
+	}}
+	guest := wire.ResolvedGuestJson{Brains: wire.ResolvedGuestJsonBrains{
+		"model": {Kind: wire.ResolvedBrainKindModel, Definition: wire.ResolvedBrainDefinition{"model_class": []byte(`"openai"`)}},
+	}}
+	_, closeSession, err := started.commandSession(t.Context(), environment.Command{Workspace: root}, &guest, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeSession()
+	origin := strings.Replace(strings.TrimSuffix(guest.InferenceUrls["openai"], "/v1"), "host.microsandbox.internal", "127.0.0.1", 1)
+	req, err := http.NewRequestWithContext(t.Context(), "POST", origin+"/not-allowed?hidden=query", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+guest.InferenceKeys["openai"])
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusForbidden || warnings.Len() != 0 {
+		t.Errorf("status %d, server warnings %d bytes", res.StatusCode, warnings.Len())
+	}
+	event, err := diagnostics.Event(trace.ID(), "gateway.route_refused")
+	payload, _ := event["payload"].(map[string]any)
+	if err != nil || payload["method"] != "POST" || payload["path"] != "/not-allowed" {
+		t.Fatalf("missing refused route in command trace: %v", err)
+	}
 }
