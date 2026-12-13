@@ -695,3 +695,66 @@ func TestPatrolStartsReviewAndFeedbackWhileTicketsAreAtLimit(t *testing.T) {
 	}
 	stopScheduler(t, f, false)
 }
+
+func TestFailedRepairDoesNotCountTowardSchedulerErrorLimit(t *testing.T) {
+	t.Parallel()
+	var repair string
+	f, _ := runFixture(t, func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+		request, err := envtest.Request(entry)
+		if err != nil || request.Name != patrol {
+			return wire.CommandReplyJson{}, err
+		}
+		facts, err := envtest.Facts(entry)
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		if facts.WorkIdentity == repair {
+			return wire.CommandReplyJson{}, errors.New("fixture repair did not pass")
+		}
+		if err := hostMember(ctx, entry, "Checked the ticket.", "ticket", "comment", "--url", facts.WorkIdentity); err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		return wire.CommandReplyJson{}, hostMember(ctx, entry, "Done.", "task", "complete", "--status", "done")
+	})
+	w := pullPatrolFixture(t, f)
+	path := w.RepoPath() + "/tickets"
+	repair = readyFixtureTicket(t, w.Server, path, "Repair main")
+	head := w.Git("rev-parse", "main")
+	if err := w.Service.Store.Write(func(writer *store.Writer) error {
+		tickets, err := store.PrefixAll[branvil.Ticket](&writer.Reader, store.Tickets, nil)
+		if err != nil {
+			return err
+		}
+		ticket := tickets[0]
+		ticket.Repair = &branvil.Repair{Jobs: []string{"test"}, Reported: head}
+		return writer.Put(store.Tickets, store.Key{}.S(ticket.Repo).U(ticket.Number), &ticket)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ordinary := readyFixtureTicket(t, w.Server, path, "Independent ticket")
+	setRoutine(t, f, patrol, 1)
+	f.RunService(t)
+
+	until(t, "the repair run fails", func() bool {
+		for _, record := range must(observability.OpenRunStore(f.Workspace()).MemberRecords(member)) {
+			if record.WorkIdentity["ticket_url"] == repair && record.Status == observability.Failed {
+				return true
+			}
+		}
+		return false
+	})
+	waitForScheduler(t, f, "start the next ticket after the repair fails", func(state map[string]any) bool {
+		if state["cycle_failure_count"] != float64(0) {
+			t.Fatalf("the repair was counted against the worker: %v", state)
+		}
+		for _, record := range must(observability.OpenRunStore(f.Workspace()).MemberRecords(member)) {
+			if record.WorkIdentity["ticket_url"] == ordinary && record.Status == observability.Succeeded {
+				return true
+			}
+		}
+		return false
+	})
+	if view := stopScheduler(t, f, false)["scheduler"].(map[string]any); view["cycle_failure_count"] != float64(0) {
+		t.Fatalf("the repair was counted against the worker: %v", view)
+	}
+}

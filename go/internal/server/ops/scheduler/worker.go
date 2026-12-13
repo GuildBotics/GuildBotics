@@ -33,6 +33,7 @@ const (
 	deferred outcome = iota
 	succeeded
 	failed
+	failedRepair
 	launched
 )
 
@@ -43,8 +44,8 @@ type heartbeat struct {
 }
 
 type pendingSchedule struct {
-	index int
-	at    time.Time
+	index       int
+	at, readyAt time.Time
 }
 
 type member struct {
@@ -191,7 +192,7 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 	now := wallTime(local)
 	started := r.opts.Setting.Now()
 	settings := r.settings
-	if settings.Scheduled && !now.Before(m.nextCheck) && len(m.pending) == 0 {
+	if settings.Scheduled && !now.Before(m.nextCheck) {
 		m.nextCheck = now.Add(time.Minute)
 		for i := range m.scheduled {
 			ready, err := m.scheduled[i].ready(now)
@@ -199,21 +200,24 @@ func (m *member) cycle(ctx context.Context, r *running, wake bool, local time.Ti
 				return failed
 			}
 			if ready {
-				m.pending = append(m.pending, pendingSchedule{i, now})
+				m.pending = append(m.pending, pendingSchedule{index: i, at: now, readyAt: now})
 			}
 		}
 	}
-	if settings.Scheduled && len(m.pending) > 0 {
-		pending := m.pending[0]
-		m.pending = m.pending[1:]
-		s := &m.scheduled[pending.index]
-		m.lastSource = "scheduled"
-		return m.runLine(ctx, r, s.line, "scheduled", pending.at, func(result outcome) {
-			if result == deferred {
-				s.executed = false
-				m.nextCheck = time.Time{}
-			}
-		})
+	if settings.Scheduled {
+		i := slices.IndexFunc(m.pending, func(p pendingSchedule) bool { return !now.Before(p.readyAt) })
+		if i >= 0 {
+			pending := m.pending[i]
+			m.pending = slices.Delete(m.pending, i, i+1)
+			m.lastSource = "scheduled"
+			return m.runLine(ctx, r, m.scheduled[pending.index].line, "scheduled", pending.at, func(result outcome) {
+				if result == deferred || result == failedRepair {
+					// Retry the same occurrence even if the schedule has advanced while it ran.
+					pending.readyAt = wallTime(r.opts.Setting.Now().Local()).Truncate(time.Minute).Add(time.Minute)
+					m.pending = append(m.pending, pending)
+				}
+			})
+		}
 	}
 	routineDue := !now.Before(m.nextRoutineCheck) && (m.patrol || !now.Before(m.nextRoutine))
 	woken := !routineDue && m.woken && slices.Contains(m.routines, TicketCommand)
@@ -397,10 +401,20 @@ func (m *member) patrolWithFinish(ctx context.Context, r *running, source string
 	} else if task != nil {
 		result = m.submit(ctx, source, func(ctx context.Context) outcome {
 			_, refusal := m.runTicket(ctx, r, task, source, at, protocol.RunRequest{Command: TicketCommand, Person: &m.person, Args: args})
-			return m.disposition(ctx, r, TicketCommand, refusal)
+			result := m.disposition(ctx, r, TicketCommand, refusal)
+			if task.Repair && result == failed {
+				// Failed repairs count as attempts but do not stop the worker.
+				return failedRepair
+			}
+			return result
 		}, func(result outcome) {
 			if result == deferred {
 				delete(m.attempted, task.URL)
+				if source == "routine" && m.dispatch != nil {
+					// A launched run can defer after its scan ended.
+					m.woken = true
+					m.patrolRetry = wallTime(r.opts.Setting.Now().Local()).Add(time.Minute)
+				}
 			}
 			if finish != nil {
 				finish(result)
@@ -410,9 +424,6 @@ func (m *member) patrolWithFinish(ctx context.Context, r *running, source string
 			exhausted = false
 		} else {
 			m.attempted[task.URL] = true
-		}
-		if task.Repair && result == failed {
-			result = deferred
 		}
 	} else if finish != nil {
 		finish(result)

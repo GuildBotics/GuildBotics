@@ -362,11 +362,64 @@ func TestPatrolFailedRepairDoesNotStarveLaterWork(t *testing.T) {
 	f.cycle(t.Context(), succeeded, false, first.S("url"))
 	repairURL := w.Want(200, "PUT", w.RepoPath()+"/tickets/"+repair.S("key")+"/board", w.Owner, map[string]any{"lane": "ready"}).S("url")
 	f.guest = func(wire.CommandFactsJson) error { return errors.New("repair guest failure") }
-	f.cycle(t.Context(), deferred, false, repairURL)
+	f.cycle(t.Context(), failedRepair, false, repairURL)
 	f.guest = nil
 	f.cycle(t.Context(), succeeded, true, ticket.S("url"))
 	f.faults.Fail("refresh", base.ErrServiceFailed)
 	f.cycle(t.Context(), failed, true, "")
 	f.faults.Clear()
 	f.cycle(t.Context(), succeeded, true, repairURL)
+}
+
+func TestScheduledCompletionRetriesItsOwnOccurrence(t *testing.T) {
+	for _, result := range []outcome{deferred, failedRepair} {
+		w := branviltest.NewWorld(t, nil)
+		f := newPatrolFixture(t, w)
+		f.now = time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)
+		command, err := parseSchedule(TicketCommand, "0 0 * * *", f.now.Add(-time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.run.settings.Scheduled, f.run.settings.Routine = true, false
+		f.member.scheduled = []scheduled{command}
+		f.ticket("Scheduled work")
+		var complete func(outcome)
+		f.member.dispatch = func(_ string, _ func(context.Context) outcome, finish func(outcome)) outcome {
+			complete = finish
+			return launched
+		}
+
+		now := f.now
+		if got := f.member.cycle(t.Context(), f.run, false, f.now); got != launched {
+			t.Fatalf("schedule did not launch: %v", got)
+		}
+		f.now = now.Add(time.Minute)
+		f.member.cycle(t.Context(), f.run, false, f.now)
+		if !f.member.scheduled[0].due.After(f.now) {
+			t.Fatal("schedule did not advance while the occurrence ran")
+		}
+		complete(result)
+		if len(f.member.pending) != 1 || !f.member.pending[0].at.Equal(now) {
+			t.Fatalf("the original schedule slot was lost after result %v: %v", result, f.member.pending)
+		}
+	}
+}
+
+func TestDeferredRoutineCompletionWakesAnExhaustedPatrol(t *testing.T) {
+	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
+	f.ticket("Retry when the service is back")
+	var complete func(outcome)
+	f.member.dispatch = func(_ string, _ func(context.Context) outcome, finish func(outcome)) outcome {
+		complete = finish
+		return launched
+	}
+	now := f.now
+	if got := f.member.cycle(t.Context(), f.run, false, now.Local()); got != launched || f.member.patrol {
+		t.Fatalf("first scan did not launch its final candidate: %v", got)
+	}
+	complete(deferred)
+	f.now = now.Add(time.Minute)
+	if got := f.member.cycle(t.Context(), f.run, false, f.now.Local()); got != launched {
+		t.Fatalf("deferred candidate stayed out of the next patrol: %v", got)
+	}
 }

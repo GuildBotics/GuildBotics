@@ -582,3 +582,114 @@ func TestRemoteServiceRunsWithTheHubDisabled(t *testing.T) {
 		})
 	}
 }
+
+func TestHubRunsMountSeparateCheckoutDisksAndKeepItemlessClonesPrivate(t *testing.T) {
+	t.Parallel()
+	type launch struct {
+		facts                wire.CommandFactsJson
+		runner, slot, volume string
+		mounted              bool
+	}
+	started := make(chan launch, 3)
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	f, host, path := memberRunFixture(t, func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+		facts, err := envtest.Facts(entry)
+		if err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		runner, slot, _ := entry.Processes.Location()
+		view := launch{facts: facts, runner: runner, slot: slot}
+		for _, mount := range entry.Boot.Mounts {
+			if mount.QuotaMiB == environment.CloneVolumeMiB {
+				view.volume, view.mounted = mount.Volume, true
+				break
+			}
+		}
+		started <- view
+		select {
+		case <-ctx.Done():
+			return wire.CommandReplyJson{}, ctx.Err()
+		case <-release:
+		}
+		if facts.WorkKind != "ticket" {
+			return wire.CommandReplyJson{}, nil
+		}
+		if err := hostMember(ctx, entry, "Checked the ticket.", "ticket", "comment", "--url", facts.WorkIdentity); err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		return wire.CommandReplyJson{}, hostMember(ctx, entry, "Done.", "task", "complete", "--status", "done")
+	})
+	t.Cleanup(unblock)
+	replaceFixtureFile(t, configPath(f, "intelligences/agent_environment.yml"), "resources:\n  memory_mib: 64\n  cpus: 1\ndns: {nameservers: [192.0.2.53]}\n")
+	replaceFixtureFile(t, configPath(f, "commands/itemless.md"), "---\nbrain: none\n---\n")
+	settings := host.Service.App.CISettings()
+	limits, _ := settings.RunnerLimits(memberruns.HubRunner)
+	limits.MaxJobs, limits.MemoryReservePercent = 2, 0
+	if err := settings.SetLimits(memberruns.HubRunner, limits); err != nil {
+		t.Fatal(err)
+	}
+	first := readyFixtureTicket(t, host, path, "First checkout")
+	second := readyFixtureTicket(t, host, path, "Second checkout")
+	setRoutine(t, f, patrol, 1)
+	hubRunner := enrollStandIn(t, host, memberruns.HubRunner)
+	f.RunService(t)
+	next := func() launch {
+		t.Helper()
+		var view launch
+		until(t, "the next Hub guest starts", func() bool {
+			select {
+			case view = <-started:
+				return true
+			default:
+				hubRunner.claim()
+				return false
+			}
+		})
+		if view.runner != memberruns.HubRunner || view.facts.PersonID != member || view.facts.Access.ReadOnly || !view.mounted {
+			t.Fatalf("expected a writable Hub launch with a clone mount: %+v", view)
+		}
+		return view
+	}
+	a, b := next(), next()
+	var placements map[string]struct {
+		Subject string `json:"subject"`
+		Slot    string `json:"slot"`
+	}
+	if err := json.Unmarshal(must(os.ReadFile(filepath.Join(f.Data(), memberruns.PlacementsFile))), &placements); err != nil {
+		t.Fatal(err)
+	}
+	slots := map[string]string{}
+	for _, placement := range placements {
+		slots[placement.Subject] = placement.Slot
+	}
+	if len(slots) != 2 || slots[first] == "" || slots[second] == "" || slots[first] == slots[second] {
+		t.Fatalf("expected two distinct Hub checkout slots: %v", slots)
+	}
+	seen := map[string]bool{}
+	for _, view := range []launch{a, b} {
+		subject := view.facts.WorkIdentity
+		if slot := slots[subject]; slot == "" || view.slot != slot || view.volume != environment.CloneVolume(slot) || seen[subject] {
+			t.Fatalf("launch did not mount its assigned checkout disk: %+v, slots %v", view, slots)
+		}
+		seen[subject] = true
+	}
+	unblock()
+	for _, run := range []launch{a, b} {
+		if record := finished(t, f, run.facts.RunID); record.Status != observability.Succeeded {
+			t.Fatalf("ticket run ended %s", record.Status)
+		}
+	}
+	stopScheduler(t, f, false)
+
+	response := make(chan servertest.Response, 1)
+	go func() {
+		response <- f.Call(t, "POST", runPath, map[string]any{"command": "itemless", "person": member})
+	}()
+	if view := next(); view.volume != "" {
+		t.Fatalf("itemless command mounted a named clone disk: %+v", view)
+	}
+	if got := <-response; got.Status != http.StatusOK {
+		t.Fatalf("itemless command: %d %s", got.Status, got.Body)
+	}
+}
