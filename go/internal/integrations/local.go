@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -65,6 +66,21 @@ func parseLocalRecord(line []byte) (map[string]any, bool) {
 		}
 	}
 	return record, true
+}
+
+// CheckLocalChat reads every saved message and reaction with the channel reader.
+func CheckLocalChat(data []byte) error {
+	lineNumber := 0
+	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
+		lineNumber++
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		if _, ok := parseLocalRecord(line); !ok {
+			return fmt.Errorf("line %d: invalid chat message or reaction", lineNumber)
+		}
+	}
+	return nil
 }
 
 func isReaction(record map[string]any) bool {

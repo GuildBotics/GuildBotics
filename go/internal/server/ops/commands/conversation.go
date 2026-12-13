@@ -46,8 +46,11 @@ func (t *turns) conversation(call string, args jsontext.Value) (any, *host.CallE
 		return nil, t.recordError("host_conversation_unavailable")
 	}
 	var previous map[string]any
-	if found && (json.Unmarshal(data, &previous) != nil || previous == nil) {
-		return nil, t.recordError("host_conversation_unavailable")
+	if found {
+		previous, err = readConversation(data)
+		if err != nil {
+			return nil, t.recordError("host_conversation_unavailable")
+		}
 	}
 	now := t.started.setting.now().UTC()
 	if call == "resolve" {
@@ -86,7 +89,7 @@ func (t *turns) conversation(call string, args jsontext.Value) (any, *host.CallE
 		record["created_at"] = base.FormatRFC3339(now)
 	}
 	record["updated_at"] = base.FormatRFC3339(now)
-	record["version"] = 1
+	record["version"] = conversationVersion
 	value, err := base.CompactJSON(record)
 	if err != nil || base.AtomicWriteMode(path, []byte(value), 0o600) != nil {
 		return nil, t.recordError("host_conversation_unavailable")
@@ -176,10 +179,29 @@ func ProviderSessionID(workspace, person, adapter, kind, identity string) (id st
 	if err != nil || !present {
 		return "", false, err
 	}
-	var record map[string]any
-	if err := json.Unmarshal(data, &record); err != nil {
+	record, err := readConversation(data)
+	if err != nil {
 		return "", false, err
 	}
 	id, found = record["provider_session_id"].(string)
 	return id, found, nil
+}
+
+const conversationVersion = 1
+
+func readConversation(data []byte) (map[string]any, error) {
+	var record map[string]any
+	if err := json.Unmarshal(data, &record); err != nil {
+		return nil, err
+	}
+	if record["version"] != float64(conversationVersion) {
+		return nil, errors.New("unsupported conversation record version")
+	}
+	return record, nil
+}
+
+// CheckConversation reads the saved conversation without resuming it.
+func CheckConversation(data []byte) error {
+	_, err := readConversation(data)
+	return err
 }

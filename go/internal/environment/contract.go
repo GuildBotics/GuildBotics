@@ -203,6 +203,24 @@ func loadGrants(path string, grants any) error {
 	if err != nil {
 		return err
 	}
+	return decodeGrants(path, data, grants)
+}
+
+// CheckGrantFile decodes a saved grant file without probing its device paths.
+func CheckGrantFile(path string, data []byte, local bool) error {
+	var err error
+	if local {
+		err = decodeGrants(path, data, &LocalGrants{})
+	} else {
+		err = decodeGrants(path, data, &SharedGrants{})
+	}
+	if problem, ok := errors.AsType[*vm.Failure](err); ok && problem.Cause != nil {
+		return problem.Cause
+	}
+	return err
+}
+
+func decodeGrants(path string, data []byte, grants any) error {
 	invalid := func(err error) error {
 		return &vm.Failure{Key: grantKeys + "invalid", Params: []string{"where", path}, Cause: err}
 	}

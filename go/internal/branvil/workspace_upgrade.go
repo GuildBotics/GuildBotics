@@ -19,7 +19,7 @@ func BindExecutionRoots(dataDir string, roots map[string]string) error {
 	if len(roots) == 0 {
 		return nil
 	}
-	db, found, err := openOffline(dataDir, io.Discard)
+	db, found, err := openOffline(dataDir, io.Discard, store.OpenExisting)
 	if err != nil || !found {
 		return err
 	}

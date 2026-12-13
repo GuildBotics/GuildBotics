@@ -82,8 +82,30 @@ def test_schema_steps(repo: Path, number: int, changed: bool, success: bool) -> 
     assert "25" in output and str(number) in output
     if not success:
         assert "still-unverified" in output and "single step" in output
+    next_version = 26
     point = f"::release-point::Branvil storage format 25 → {number}\n"
-    assert (point in result.stdout) is (success and number == 26)
+    assert (point in result.stdout) is (success and number == next_version)
+
+
+def test_local_format_needs_a_one_step_conversion(repo: Path) -> None:
+    source = repo / "go/internal/base/local_schema.go"
+    upgrade = repo / "go/internal/hubcli/local_migration.go"
+    source.parent.mkdir()
+    upgrade.parent.mkdir()
+    source.write_text("const LocalRecordSchemaVersion = 6\n")
+    upgrade.write_text("unversioned to 6\n")
+    first = run(repo, "HEAD")
+    assert first.returncode == 0, first.stderr
+    assert "::release-point::Local record format 5 → 6" in first.stdout
+    verified = commit(repo)
+    source.write_text("const LocalRecordSchemaVersion = 7\n")
+    assert run(repo, verified).returncode == 1
+    upgrade.write_text("6 to 7\n")
+    result = run(repo, verified)
+    assert result.returncode == 0, result.stderr
+    assert "::release-point::Local record format 6 → 7" in result.stdout
+    source.write_text("const LocalRecordSchemaVersion = 8\n")
+    assert run(repo, verified).returncode == 1
 
 
 @pytest.mark.parametrize("verified", [None, ""])

@@ -28,8 +28,9 @@
 ## 保存形式を変えるとき
 
 - GuildBoticsの共有記録を古い版で読めない形へ変えるときは `base.SharedRecordSchemaVersion` を上げ、`go/internal/hubcli/data.go` の `server hub-data upgrade` に直前の1版からの変換と `check` の検査を足す。
+- ワークスペースと identity の `local/` の保存記録は、互換性のない変更で `base.LocalRecordSchemaVersion` を上げ、`go/internal/hubcli/local_migration.go` に直前の1版からの変換を置く。保存記録を追加するときは `go/internal/hubcli/data_records.go` で読み取り処理を登録する。
 - Branvilのstoreは `go/internal/branvil/store/schema.go` の `SchemaVersion` を上げ、`go/internal/branvil/upgrade.go` に直前の1版からの変換を置く。
-- どちらも、それより古い形式を通常の読み取りで扱わない。変換は退避の写しだけでも実行でき、失敗時に本物へ切り替えず、旧ビルドの検査で止まることをテストする。
+- 変換が必要な旧形式は通常の読み取りで扱わない。変換は退避の写しだけでも実行でき、失敗時に本物へ切り替えず、旧ビルドの検査で止まることをテストする。
 
 ## Hub の手作業が必要な更新
 
