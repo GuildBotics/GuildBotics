@@ -80,6 +80,9 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 			Cwd: c.Cwd, Access: c.Access, Repair: s.repair, ChatSubject: subject,
 		}, r.MemberHandler(c.Workspace, session.Processes), nil)
 	}
+	onDenied := func(route host.Route) {
+		s.trace.Event("gateway.route_refused", map[string]any{"method": s.mask.Local(route.Method), "path": s.mask.Local(route.Path)})
+	}
 	var gateways []*host.Gateway
 	closeSession := func() {
 		if t.broker != nil {
@@ -115,7 +118,7 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 				if !found {
 					continue
 				}
-				loan, err := r.ToolLogin.OpenLoan(c.Workspace, tool, t.lang)
+				loan, err := r.ToolLogin.OpenLoan(c.Workspace, tool, t.lang, onDenied)
 				if err != nil {
 					return environment.Session{}, nil, err
 				}
@@ -155,7 +158,7 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 			if err != nil {
 				return environment.Session{}, nil, err
 			}
-			gateway, err := host.OpenGateway(policy, func(context.Context, string) (string, error) { return token, nil }, nil, s.setting.Log)
+			gateway, err := host.OpenGateway(policy, func(context.Context, string) (string, error) { return token, nil }, nil, onDenied)
 			if err != nil {
 				return environment.Session{}, nil, err
 			}

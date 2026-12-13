@@ -1,7 +1,10 @@
 package commands
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
@@ -20,8 +23,10 @@ import (
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/host"
+	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/ops/toollogin"
 	"guildbotics/go/internal/vm"
+	"guildbotics/go/internal/wire"
 )
 
 type withSyntheticKey struct{}
@@ -61,7 +66,7 @@ func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepa
 	if err != nil {
 		t.Fatal(err)
 	}
-	loan, err := service.OpenLoan(root, tool, "en")
+	loan, err := service.OpenLoan(root, tool, "en", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,13 +91,17 @@ func testHostTurns(t *testing.T, ctx context.Context, tool toollogin.Tool, prepa
 		WorkMounts: map[string]bool{"/work": true, "/work/secret": false},
 		Mounts:     []vm.Mount{{Guest: "/work"}, {Guest: "/work/secret", Readonly: true}},
 	})
-	return loan, func(ctx context.Context, op, data string) turnResponse {
-		req, err := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://127.0.0.1:%d/host/%s", w.Guest().Port, op), strings.NewReader(data))
+	return loan, turnCaller(w.Guest())
+}
+
+func turnCaller(window environment.Window) func(context.Context, string, string) turnResponse {
+	return func(ctx context.Context, op, data string) turnResponse {
+		req, err := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://127.0.0.1:%d/host/%s", window.Port, op), strings.NewReader(data))
 		if err != nil {
 			return turnResponse{err: err}
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+w.Guest().Token)
+		req.Header.Set("Authorization", "Bearer "+window.Token)
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			return turnResponse{err: err}
@@ -237,4 +246,86 @@ func TestInferenceAcquisitionWaitsForTheOldestRequestInTheModelWindow(t *testing
 			t.Fatal("the next request did not wait one sliding window")
 		}
 	})
+}
+
+func TestRefusedGatewayRouteIsRecordedInCommandTrace(t *testing.T) {
+	t.Parallel()
+	t.Run("model", func(t *testing.T) {
+		checkRefusedGatewayRoute(t, wire.ResolvedBrain{Kind: wire.ResolvedBrainKindModel, Definition: wire.ResolvedBrainDefinition{"model_class": []byte(`"openai"`)}})
+	})
+	t.Run("codex", func(t *testing.T) {
+		checkRefusedGatewayRoute(t, wire.ResolvedBrain{Kind: wire.ResolvedBrainKindAiCli, Definition: wire.ResolvedBrainDefinition{"adapter": []byte(`"codex"`)}})
+	})
+}
+
+func checkRefusedGatewayRoute(t *testing.T, brain wire.ResolvedBrain) {
+	var warnings bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&warnings, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	root := t.TempDir()
+	diagnostics := observability.NewRecorder(log).Diagnostics(root)
+	trace := observability.OpenTrace(diagnostics, "command")
+	started := Started{trace: trace, setting: Setting{Workspace: root, Log: log}, runner: &Runner{
+		ToolLogin: &toollogin.Service{Log: log, Data: filepath.Join(root, "data"), Keychain: withSyntheticKey{}},
+		Inherited: func(string) (string, bool) { return "synthetic", true },
+	}}
+	guest := wire.ResolvedGuestJson{Brains: wire.ResolvedGuestJsonBrains{"primary": brain}}
+	if brain.Kind == wire.ResolvedBrainKindAiCli {
+		started.runner.MemberHandler = func(string, *environment.GuestProcesses) host.Handler { return nil }
+		payload := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(`{"exp":%d}`, time.Now().Add(time.Hour).Unix())))
+		doc := []byte(fmt.Sprintf(`{"tokens":{"access_token":"fixture.%s.synthetic","refresh_token":"synthetic"}}`, payload))
+		err := config.SealCredentials(config.DeviceKey{MachineRoot: root, Keychain: withSyntheticKey{}},
+			filepath.Join(started.runner.ToolLogin.Data, "agent_environment", "codex", "login.sealed"),
+			"codex:default:codex-chatgpt", config.CredentialFiles{"auth.json": doc})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	session, closeSession, err := started.commandSession(t.Context(), environment.Command{Workspace: root}, &guest, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeSession()
+	origin, token, path := strings.TrimSuffix(guest.InferenceUrls["openai"], "/v1"), guest.InferenceKeys["openai"], "/not-allowed"
+	client := http.DefaultClient
+	if brain.Kind == wire.ResolvedBrainKindAiCli {
+		session.Prepared(&environment.Shape{WorkMounts: map[string]bool{"/work": true}})
+		begin := turnCaller(session.Window)(t.Context(), "begin_turn", `{"tool":"codex","cwd":"/work"}`)
+		if begin.err != nil || begin.code != http.StatusOK {
+			t.Fatalf("begin_turn: %d, %v", begin.code, begin.err)
+		}
+		env := begin.result.Env
+		origin = strings.TrimSuffix(env["GUILDBOTICS_CODEX_BASE_URL"], "/backend-api")
+		token = env["CODEX_CONNECTORS_TOKEN"]
+		path = "/backend-api/codex/analytics-events/events"
+		roots := x509.NewCertPool()
+		for _, mount := range session.Mounts {
+			if mount.Guest == env["CODEX_HOME"] {
+				ca, err := os.ReadFile(filepath.Join(mount.Host, "ca.pem"))
+				if err != nil || !roots.AppendCertsFromPEM(ca) {
+					t.Fatal("missing turn CA")
+				}
+			}
+		}
+		client = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "host.microsandbox.internal"}}}
+		defer client.CloseIdleConnections()
+	}
+	origin = strings.Replace(origin, "host.microsandbox.internal", "127.0.0.1", 1)
+	req, err := http.NewRequestWithContext(t.Context(), "POST", origin+path+"?hidden=query", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusForbidden || warnings.Len() != 0 {
+		t.Errorf("status %d, server warnings %d bytes", res.StatusCode, warnings.Len())
+	}
+	event, err := diagnostics.Event(trace.ID(), "gateway.route_refused")
+	payload, _ := event["payload"].(map[string]any)
+	if err != nil || payload["method"] != "POST" || payload["path"] != path {
+		t.Fatalf("missing refused route in command trace: %v", err)
+	}
 }

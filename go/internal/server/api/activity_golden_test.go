@@ -156,6 +156,8 @@ func TestFrozenPresentationBranches(t *testing.T) {
 		{"event", "command.finished", map[string]any{"effort": map[string]any{"resolved": "high"}}, map[string]any{"effort": ""}},
 		{"event", "command.deferred", map[string]any{"message": "Service unavailable."},
 			map[string]any{"label_key": diagnosticLabels + "command_deferred", "message": "Service unavailable.", "tone": "info"}},
+		{"event", "gateway.route_refused", map[string]any{"method": "POST", "path": "/not-allowed"},
+			map[string]any{"label_key": diagnosticLabels + "gateway_route_refused", "message": "POST /not-allowed", "tone": "info"}},
 		{"event", "agent_environment.network_egress_candidate", map[string]any{"candidates": []any{
 			map[string]any{"destination": "blocked.example", "port": uint64(443)}, map[string]any{"destination": "203.0.113.8"},
 		}}, map[string]any{"label_key": diagnosticLabels + "network_egress_candidate", "message": "blocked.example:443, 203.0.113.8", "tone": "info"}},

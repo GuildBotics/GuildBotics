@@ -37,7 +37,7 @@ type Loan struct {
 
 // OpenLoan prepares the command's gateway before the microVM opens its
 // network. No credential is lent until Begin.
-func (s *Service) OpenLoan(workspace string, t Tool, lang string) (*Loan, error) {
+func (s *Service) OpenLoan(workspace string, t Tool, lang string, onDenied func(host.Route)) (*Loan, error) {
 	broker := t.Provision.Broker
 	var routes []host.Route
 	for _, route := range broker.Routes {
@@ -66,7 +66,7 @@ func (s *Service) OpenLoan(workspace string, t Tool, lang string) (*Loan, error)
 		loan.mu.Lock()
 		defer loan.mu.Unlock()
 		return loan.access(ctx, workspace, lang, rejected)
-	}, names, s.Log)
+	}, names, onDenied)
 	if err != nil {
 		os.RemoveAll(root)
 		return nil, err

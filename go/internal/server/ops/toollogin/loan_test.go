@@ -92,7 +92,7 @@ func TestEveryToolLendsOnlyItselfAndRewritesMountedFilesInPlace(t *testing.T) {
 			if err := service.seal(tool, files); err != nil {
 				t.Fatal(err)
 			}
-			loan, err := service.OpenLoan("workspace", tool, "en")
+			loan, err := service.OpenLoan("workspace", tool, "en", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -152,12 +152,12 @@ func TestParallelLoansSpendOneRefreshAndARejectedFreshLoginIsSticky(t *testing.T
 	}))
 	t.Cleanup(answer.Close)
 	tool.Provision.Broker.Upstream = answer.URL
-	first, err := service.OpenLoan("workspace", tool, "ja")
+	first, err := service.OpenLoan("workspace", tool, "ja", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(first.Close)
-	second, err := service.OpenLoan("workspace", tool, "ja")
+	second, err := service.OpenLoan("workspace", tool, "ja", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

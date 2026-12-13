@@ -524,6 +524,7 @@ export const resources = {
             chat_receive_state_reset: "Chat receive state reset",
             workspace_changed: "Workspace switched",
             network_egress_candidate: "Network destination candidate",
+            gateway_route_refused: "Gateway refused route",
           },
           messages: {
             scheduler_starting: "Member workers are starting.",
@@ -2638,6 +2639,7 @@ export const resources = {
             chat_receive_state_reset: "チャット受信状態リセット",
             workspace_changed: "ワークスペースの切り替え",
             network_egress_candidate: "ネットワーク接続先候補",
+            gateway_route_refused: "ゲートウェイが拒否した経路",
           },
           messages: {
             scheduler_starting: "メンバーワーカーを開始しています。",

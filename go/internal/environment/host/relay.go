@@ -49,7 +49,7 @@ type Gateway struct {
 
 // OpenGateway serves HTTP on loopback. With names, it serves TLS for those
 // names and returns only the public CA certificate to give to the guest.
-func OpenGateway(policy Policy, source TokenSource, names []string, log *slog.Logger) (*Gateway, error) {
+func OpenGateway(policy Policy, source TokenSource, names []string, onDenied func(Route)) (*Gateway, error) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -70,7 +70,7 @@ func OpenGateway(policy Policy, source TokenSource, names []string, log *slog.Lo
 		ForceAttemptHTTP2: true, IdleConnTimeout: 90 * time.Second,
 	}
 	g.server = &http.Server{
-		Handler:           &relay{gateway: g, policy: policy, source: source, log: log},
+		Handler:           &relay{gateway: g, policy: policy, source: source, onDenied: onDenied},
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(slog.NewTextHandler(io.Discard, nil), slog.LevelError),
 	}
@@ -142,17 +142,15 @@ func (g *Gateway) Close() error {
 	return g.server.Close()
 }
 
-type refusalKey struct{ method, path string }
-
 type relay struct {
-	gateway *Gateway
-	policy  Policy
-	source  TokenSource
-	log     *slog.Logger
+	gateway  *Gateway
+	policy   Policy
+	source   TokenSource
+	onDenied func(Route)
 
 	mu         sync.Mutex
 	generation uint64
-	denied     map[refusalKey]struct{}
+	denied     map[Route]struct{}
 }
 
 func (g *relay) deniedRoute(generation uint64, method, path string) {
@@ -162,12 +160,12 @@ func (g *relay) deniedRoute(generation uint64, method, path string) {
 		return
 	}
 	if generation != g.generation {
-		g.generation, g.denied = generation, make(map[refusalKey]struct{})
+		g.generation, g.denied = generation, make(map[Route]struct{})
 	}
-	key := refusalKey{method, path}
-	if _, seen := g.denied[key]; !seen {
+	key := Route{method, path}
+	if _, seen := g.denied[key]; !seen && g.onDenied != nil {
 		g.denied[key] = struct{}{}
-		g.log.Warn("Gateway refused a route", "method", method, "path", path)
+		g.onDenied(key)
 	}
 }
 
