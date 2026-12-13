@@ -12,7 +12,12 @@ import (
 
 // Retries, the attempts of a job and of a pull request, and archiving.
 
-func TestPRRetryRoutesOnlyToSelectedRunnersAndReportsRecovery(t *testing.T) {
+func TestRetryRoutesOnlyToSelectedRunners(t *testing.T) {
+	t.Run("pull request", func(t *testing.T) { checkRetryRouting(t, false) })
+	t.Run("main", func(t *testing.T) { checkRetryRouting(t, true) })
+}
+
+func checkRetryRouting(t *testing.T, main bool) {
 	t.Parallel()
 	w := newCIWorld(t)
 	first := branviltest.NewRunner(w.World, "runner1")
@@ -20,13 +25,21 @@ func TestPRRetryRoutesOnlyToSelectedRunnersAndReportsRecovery(t *testing.T) {
 	third := branviltest.NewRunner(w.World, "runner3")
 	noClaim(t, second, "runner2 before any work")
 	noClaim(t, third, "runner3 before any work")
-	head := w.PushChange("feature", ".guildbotics-ci.toml", branviltest.Pipeline("test"))
-	w.OpenPull("feature", []any{})
+	pipeline := branviltest.Pipeline("test")
+	var head string
+	conclusion := "failure"
+	if main {
+		head = w.land("setup", nil, ".guildbotics-ci.toml", ciMark(pipeline, "post_merge", "test"))
+		conclusion = "success" // A failure on main would queue an automatic retry.
+	} else {
+		head = w.PushChange("feature", ".guildbotics-ci.toml", pipeline)
+		w.OpenPull("feature", []any{})
+	}
 	a := first.NextClaim()
 	if a.S("sha") != head {
 		t.Fatalf("%v", a)
 	}
-	finishOK(t, first, a, "failure")
+	finishOK(t, first, a, conclusion)
 
 	id := a.S("attempt_id")
 	ciEqual(t, w.OK(w.job(id), w.Mira).At("retry_runners"), []string{"runner1", "runner2", "runner3"}, "retry_runners")
@@ -49,7 +62,7 @@ func TestPRRetryRoutesOnlyToSelectedRunnersAndReportsRecovery(t *testing.T) {
 	if b.S("attempt_id") != pinned.S("id") {
 		t.Fatalf("%v, not %v", b, pinned)
 	}
-	finishOK(t, second, b, "failure")
+	finishOK(t, second, b, conclusion)
 
 	status, excluded := w.retry(b.S("attempt_id"), w.Mira, map[string]any{"exclude_runners": []string{"runner1", "runner2"}})
 	wantStatus(t, status, 200, excluded, "excluding retry")
@@ -61,6 +74,9 @@ func TestPRRetryRoutesOnlyToSelectedRunnersAndReportsRecovery(t *testing.T) {
 		t.Fatalf("%v, not %v", c, excluded)
 	}
 	passed := finishOK(t, third, c, "success")
+	if main {
+		return
+	}
 	recovery := map[string]any{"failed_attempt": b.S("attempt_id"), "failed_runner": "runner2", "successful_runner": "runner3"}
 	ciEqual(t, passed.At("runner_recovery"), recovery, "finish")
 	ciEqual(t, branviltest.Check(t, w.CommitChecks(head), "test").At("runner_recovery"), recovery, "check")

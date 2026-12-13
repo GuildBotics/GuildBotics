@@ -463,20 +463,6 @@ func Register(w *store.Writer, reg Registration, queueMax int, now string) (bool
 	if run.CacheScope == "protected" {
 		run.Selection = nil
 	}
-	if run.CacheScope == "protected" && old != nil && old.CacheScope != "protected" {
-		attempts, err := AttemptsOf(r, run.Repo, run.SHA)
-		if err != nil {
-			return false, err
-		}
-		for i := range attempts {
-			a := &attempts[i]
-			if a.RetryDecision != nil && !a.RetryDecision.Selection.IsEmpty() {
-				if _, err := stop(w, a, "Stopped: protected-branch checks select their runner automatically.", true, now); err != nil {
-					return false, err
-				}
-			}
-		}
-	}
 	// Skipped attempts consume no queue capacity, including while waiting.
 	skipped, err := registerSkips(w, &run, reg.Network, now)
 	if err != nil {
@@ -1776,21 +1762,6 @@ func Cancel(w *store.Writer, id, who, now string) (*Attempt, error) {
 	return &a, putAttempt(w, old, &a)
 }
 
-// RunnerSelectionSupported is whether a manual retry of run may select its
-// runner: an unprotected commit some open pull request has as head.
-func RunnerSelectionSupported(r *store.Reader, run *Run) (bool, error) {
-	if run.CacheScope == "protected" {
-		return false, nil
-	}
-	for _, branch := range run.Branches {
-		raws, err := r.PrefixRaw(store.IxOpenPulls, store.Key{}.S(run.Repo).S(branch), nil, 1)
-		if err != nil || len(raws) > 0 {
-			return err == nil, err
-		}
-	}
-	return false, nil
-}
-
 // RetrySelected queues, on who's request, a new attempt of the same job
 // (with the same recorded definition) after the job's latest current
 // attempt completed, on the runners selection allows.
@@ -1822,15 +1793,6 @@ func RetrySelected(w *store.Writer, id string, queueMax int, now, who string, se
 	}
 	if !slices.ContainsFunc(current, func(a Attempt) bool { return a.ID == old.ID }) {
 		return nil, errConflict("Attempt %s is not the latest attempt of job %s as the commit's pipeline defines it.", id, old.Job.Name)
-	}
-	if !selection.IsEmpty() {
-		supported, err := RunnerSelectionSupported(r, run)
-		if err != nil {
-			return nil, err
-		}
-		if !supported {
-			return nil, errConflictCode("retry_pr_head_required", "Runner selection requires a current, unprotected pull request head.")
-		}
 	}
 	decision := retryDecisionOf(old, &who, selection)
 	replacement := *old

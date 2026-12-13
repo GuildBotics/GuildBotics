@@ -123,7 +123,7 @@ func (p *prio) wantDetails(a *Attempt, want *string) {
 	}
 }
 
-func TestProtectedRegistrationReplacesAQueuedPRRetryWithRunnerSelection(t *testing.T) {
+func TestProtectedRegistrationKeepsAQueuedPRRetryWithRunnerSelection(t *testing.T) {
 	t.Parallel()
 	prioTest(t, func(p *prio) {
 		p.repo(1)
@@ -133,13 +133,9 @@ func TestProtectedRegistrationReplacesAQueuedPRRetryWithRunnerSelection(t *testi
 		selected := must[*Attempt](t)(RetrySelected(p.w, old.ID, 100, ciT0, "author",
 			RunnerSelection{Runner: ptr("other"), ExcludeRunners: []string{}}))
 		p.enqueue("head", "main")
-		cancelled := must[*Attempt](t)(GetAttempt(&p.w.Reader, selected.ID))
-		if *cancelled.Conclusion != "cancelled" || !sameJSON(cancelled.RetryDecision, selected.RetryDecision) {
-			t.Errorf("the selected retry: %+v", cancelled)
-		}
-		protected := p.take().Attempt
-		if protected.CacheScope != "protected" || protected.RetryDecision != nil {
-			t.Errorf("the protected attempt: %+v", protected)
+		queued := p.attempts("head")
+		if len(queued) != 2 || queued[1].ID != selected.ID || queued[1].Status != "queued" || !sameJSON(queued[1].RetryDecision, selected.RetryDecision) {
+			t.Errorf("expected the selected retry to stay queued: %+v", queued)
 		}
 	})
 }

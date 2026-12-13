@@ -404,8 +404,6 @@ export const ja: Record<MessageKey, string> = {
   "ci.noTestFailures": "このテストの失敗は記録されていません。",
   "ci.failedAttempt": "試行",
   "ci.artifacts": "成果物",
-  "ci.error.retry_pr_head_required":
-    "ランナーを指定できるのは、保護ブランチではない現在のプルリクエストの head です。",
   "ci.error.retry_runner_ineligible":
     "ジョブのイメージを持ち、Hub と同じ版のランナーを選んでください。",
   "ci.error.retry_runner_excluded": "指定したランナーが除外にも含まれています。",

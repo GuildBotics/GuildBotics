@@ -78,19 +78,10 @@ func (a *App) attemptView(x *Attempt) (*AttemptView, error) {
 	}
 	s, err := read(a.Store, func(r *store.Reader) (*state, error) {
 		s := &state{runners: []string{}}
-		run, err := GetRun(r, x.Repo, x.SHA)
-		if err != nil {
-			return nil, err
-		}
-		if run != nil && x.Status == "completed" && x.Purpose == PurposeCheck {
-			supported, err := RunnerSelectionSupported(r, run)
-			if err != nil {
+		var err error
+		if x.Status == "completed" && x.Purpose == PurposeCheck {
+			if s.runners, err = a.matchingRunners(r, x.Job.Image); err != nil {
 				return nil, err
-			}
-			if supported {
-				if s.runners, err = a.matchingRunners(r, x.Job.Image); err != nil {
-					return nil, err
-				}
 			}
 		}
 		if x.Number > 1 && x.concluded("success") {

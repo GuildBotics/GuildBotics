@@ -201,8 +201,6 @@ func agentError(err error, operation string) error {
 		return agentDiagnostic(base.ServiceFailure, "ticket_ready_current")
 	case "ticket_ready_closed":
 		return agentDiagnostic(base.ServiceFailure, "ticket_ready_closed")
-	case "retry_pr_head_required":
-		return agentDiagnostic(base.ServiceFailure, "retry_pr_head_required")
 	case "retry_runner_ineligible":
 		return agentDiagnostic(base.ServiceFailure, "retry_runner_ineligible")
 	case "retry_runner_excluded":
