@@ -153,7 +153,10 @@ func (s InteractiveSessions) Record(writer *base.Writer, session InteractiveSess
 			target[k] = v
 		}
 	}
-	firstSeen(merged, target, redactor)
+	// Keep the action with the target it describes.
+	if merged["target.url"] == "" {
+		firstSeen(merged, target, redactor)
+	}
 	// A conversation may work on several tickets and pull requests: each one
 	// it worked on (not only read) is kept once in `targets`, with when it
 	// was first and last worked on, so each gets only its part.
