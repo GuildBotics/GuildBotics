@@ -1,14 +1,21 @@
 package branvil_test
 
 import (
+	"bytes"
+	"context"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/runner/ci"
 )
 
 func TestSmartHTTPCloneFetchAndPushRequireTheMembersToken(t *testing.T) {
@@ -144,4 +151,93 @@ func TestHookCallbacksRequireTheProcessSecret(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Git derives its command deadline after acquiring a permit. Act there
+// so the request ends before Start without racing the permit select.
+type onDeadline struct {
+	context.Context
+	action func()
+}
+
+func (c onDeadline) Deadline() (time.Time, bool) {
+	c.action()
+	return c.Context.Deadline()
+}
+
+// Give only the handler under test a removable Git executable. Background
+// jobs in the world keep their own Git and cannot race the error check.
+func checkGitStart(t *testing.T, w *branviltest.World, req *http.Request, command string, beforeStart func(context.Context, func()) context.Context) {
+	t.Helper()
+	git := filepath.Join(t.TempDir(), "git")
+	if err := os.Symlink(branviltest.GitPath(t), git); err != nil {
+		t.Fatal(err)
+	}
+	app := branvil.NewApp(w.Service.Config, w.URL, w.Service.Store, w.Vault, git)
+	defer app.Close()
+	handler := app.Handler()
+	var logged bytes.Buffer
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelError})))
+	read := func(ctx context.Context, action func()) int {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req.WithContext(beforeStart(ctx, sync.OnceFunc(action))))
+		return rec.Code
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if status := read(ctx, cancel); status != http.StatusServiceUnavailable || logged.Len() != 0 {
+		t.Fatalf("expected 503 without errors, got %d, log: %s", status, logged.String())
+	}
+	remove := func() {
+		if err := os.Remove(git); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status := read(t.Context(), remove); status != http.StatusInternalServerError || !strings.Contains(logged.String(), "cannot start "+command+":") {
+		t.Fatalf("expected 500 and a Git startup error, got %d, log: %s", status, logged.String())
+	}
+}
+
+func TestBranchReadGitStartErrors(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	req := httptest.NewRequest(http.MethodGet, w.URL+branvil.APIPrefix+w.RepoPath()+"/branches/main", nil)
+	req.Header.Set("Authorization", "Bearer "+w.Mira)
+	checkGitStart(t, w, req, "git", func(ctx context.Context, action func()) context.Context {
+		return onDeadline{ctx, action}
+	})
+}
+
+// Run the action when for-each-ref releases its timeout context, before
+// pack-objects starts. Hide the underlying cancelCtx so context.WithTimeout
+// registers through AfterFunc.
+type afterRefs struct {
+	context.Context
+	action func()
+}
+
+func (c afterRefs) Value(any) any { return nil }
+
+func (c afterRefs) AfterFunc(f func()) func() bool {
+	stop := context.AfterFunc(c.Context, f)
+	return func() bool {
+		stopped := stop()
+		c.action()
+		return stopped
+	}
+}
+
+func TestSourceGitStartErrors(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	runner := branviltest.NewRunner(w, "builder")
+	w.PushChange("feature", ciPipelineFile, branviltest.Pipeline("test"))
+	w.OpenPull("feature", []any{})
+	claim := runner.NextClaim()
+	url := w.URL + branvil.APIPrefix + "/runner/attempts/" + claim.S("attempt_id") + "/source"
+	req := httptest.NewRequest(http.MethodGet, url, nil)
+	req.Header.Set("Authorization", "Bearer "+runner.Token)
+	req.Header.Set(ci.LeaseHeader, claim.S("lease"))
+	checkGitStart(t, w, req, "git pack-objects", func(ctx context.Context, action func()) context.Context {
+		return afterRefs{ctx, action}
+	})
 }
