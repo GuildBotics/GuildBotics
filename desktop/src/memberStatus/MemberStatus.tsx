@@ -361,7 +361,7 @@ function ActiveWork({
         repo={card?.repository ?? repo}
         except={authoredPull}
       />
-      <div className="list-line-group">
+      <div className="list-line-group member-status-progress">
         {work.waiting_for_capacity && (
           <StateBadge tone="warning">{t("memberStatus.waitingForCapacity")}</StateBadge>
         )}
