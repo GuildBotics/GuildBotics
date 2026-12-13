@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/host"
 	"guildbotics/go/internal/vm"
@@ -237,10 +236,9 @@ func (m *Microsandbox) runJob(ctx context.Context, job *JobRun, disk diskMount, 
 	return outcome
 }
 
-// CI commands have no secrets in their environment. Keep boot logs in the
-// job log and apply the same per-file size limit as member diagnostics.
+// Boot logs are already bounded by vm and use the job log's usual size limit.
 func recordBootLogs(log chan<- []byte, err error) {
-	if text := vm.BootLogText(err, observability.Redactor{}.TextTail); text != "" {
+	if text := vm.BootLogText(err, nil); text != "" {
 		say(log, "microVM boot diagnostics"+text)
 	}
 }

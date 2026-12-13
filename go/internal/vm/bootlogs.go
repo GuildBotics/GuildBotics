@@ -44,14 +44,17 @@ func BootLogs(err error) map[string]string {
 	return nil
 }
 
-// BootLogText formats the boot logs with the caller's diagnostic redactor.
+// BootLogText formats the captured tails, applying redact if supplied.
 func BootLogText(err error, redact func(string) string) string {
 	logs := BootLogs(err)
 	var text strings.Builder
 	for _, name := range bootLogNames {
 		if tail := logs[name]; tail != "" {
+			if redact != nil {
+				tail = redact(tail)
+			}
 			text.WriteString("\n" + name + ":\n")
-			text.WriteString(redact(tail))
+			text.WriteString(tail)
 		}
 	}
 	return text.String()
